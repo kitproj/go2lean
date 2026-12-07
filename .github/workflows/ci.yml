@@ -49,6 +49,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Differential test (Go against the Lean models)
+      - name: Differential test (Go against the Lean models) and the bounded check of concurrent programs
         working-directory: .
-        run: go test ./internal/diff/ -v
+        run: go test ./internal/diff/ ./internal/explore/ -v

@@ -18,6 +18,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
+| Concurrent programs: a `//lean:system` function and the functions that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `sync.WaitGroup`, `sync.Mutex`, `defer` of these calls | A state machine. See "Concurrency" below. |
 | `defer f(args)` at the top level of a function | The arguments are evaluated at the `defer`; the call runs before each `return`. It does not run on a panic, because the model has no `recover`. |
 
 ## Shared memory
@@ -44,6 +45,15 @@ The translator rejects the code where two pointers to the same value can both be
 
 A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
 
+## Concurrency
+
+A function with `//lean:system` in its doc comment starts a concurrent program. It and the functions that it starts with `go` become a state machine (`lean/Go2Lean/Conc.lean`): one step is one channel, `WaitGroup` or mutex operation of one goroutine, so the steps of the goroutines interleave in each possible order. A send on an unbuffered channel and its receive are one step. As in Go, the program ends when the `//lean:system` function returns.
+
+- `go2lean explore` searches all the interleavings and prints the steps to a deadlock or a panic, with their Go positions.
+- The proof stub `S.safe` proves that no reachable state is deadlocked or panicked (send on a closed channel, close of a closed channel, a negative `WaitGroup` counter, unlock of an unlocked mutex). The Lean kernel computes the check of all the reachable states; `Conc.check_sound` proves that the check is sufficient.
+
+Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`), so there are no data races; values are integers and booleans (no overflow); the number of reachable states must be finite and small (the kernel check of the worker pool, 228 states, takes about 15 seconds); no `select`, no calls other than `go` in these functions, no `//lean:always` properties yet.
+
 ## Not yet
 
 | Construct | Issue |
@@ -52,5 +62,6 @@ A function that only reads can copy pointers, for example to walk a list. A cycl
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |
-| Goroutines, channels, `select`, `sync` | #7 |
+| `select`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
+| Liveness properties (`eventually`, `leads_to`) | #8 |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

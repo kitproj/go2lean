@@ -17,6 +17,15 @@ func ProofStub(fn Func) string {
 	return b.String()
 }
 
+// SystemProofStub gives the proof that a concurrent program does not
+// deadlock or panic: the Lean kernel computes the check of all its reachable
+// states (see lean/Go2Lean/Conc.lean).
+func SystemProofStub(name string) string {
+	return fmt.Sprintf("set_option maxRecDepth 100000 in\n"+
+		"/-- No reachable state of the program that %s starts is deadlocked or panicked. -/\n"+
+		"theorem %s.safe : Conc.Safe %s.system :=\n  Conc.check_sound _ 100000 (by decide +kernel)\n", name, name, name)
+}
+
 // ProofFile gives the content of the proof file of a package. existing is
 // the current content, or "" if there is no file. ProofFile adds a stub for
 // each function that has no theorem F.correct, before the end of the
@@ -24,6 +33,11 @@ func ProofStub(fn Func) string {
 // who writes them.
 func ProofFile(res *Result, root, existing string) string {
 	var missing []string
+	for _, sys := range res.Systems {
+		if !strings.Contains(existing, "theorem "+sys+".safe ") {
+			missing = append(missing, SystemProofStub(sys))
+		}
+	}
 	for _, fn := range res.Funcs {
 		if fn.Trusted {
 			continue // the generated file has the axiom

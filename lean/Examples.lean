@@ -10,3 +10,4 @@ import Examples.Proofs.Lru
 import Examples.Proofs.Stats
 import Examples.Proofs.Shapes
 import Examples.Proofs.Fraction
+import Examples.Proofs.Pool

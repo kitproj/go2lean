@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/kitproj/go2lean/internal/diff"
+	"github.com/kitproj/go2lean/internal/explore"
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
@@ -24,6 +25,7 @@ Usage:
   go2lean gen [flags] dir...     translate the Go package in each dir
   go2lean check [flags] dir...   gen, then build the Lean project and check the proofs
   go2lean run-diff [flags] dir... run the Go code and the Lean model on the same inputs
+  go2lean explore [flags] dir...  search the concurrent programs (//lean:system) for a deadlock
   go2lean version                print the version
 
 For a package "abs", gen writes:
@@ -86,6 +88,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 			rep.Print(stdout, dir)
 			if len(rep.Mismatches) > 0 {
 				code = 1
+			}
+		}
+		return code
+	case "explore":
+		fs := flags(stderr)
+		leanDir := fs.String("lean", "lean", "the Lean project directory, with Go2Lean built")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		code := 0
+		for _, dir := range fs.Args() {
+			results, err := explore.Run(dir, *leanDir)
+			if err != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", dir, err)
+				code = 1
+				continue
+			}
+			for _, r := range results {
+				fmt.Fprintf(stdout, "%s: %s: %s", dir, r.System, r.Output)
+				if !r.OK {
+					code = 1
+				}
 			}
 		}
 		return code

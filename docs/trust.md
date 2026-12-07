@@ -21,5 +21,5 @@ The proof is about your Go code only if the model does what the Go code does. Th
 - **Shared memory.** A slice and a pointer are values with one owner in the model. The translator rejects the Go code where two of them can share memory and a write through one can be seen through the other (see `docs/subset.md`). Structures with more than one owner (a doubly linked list, a graph) are not supported.
 - **`defer` and panics.** A deferred call runs before each return, but not on a panic: the model has no `recover`, so a panic ends the program.
 - **Memory.** `append` panics in the model when a length gets to 2^63 − 1; a real program runs out of memory before that.
-- **Concurrency.** Not in the model yet (issue #7).
+- **Concurrency.** The model of a concurrent program is a state machine with one step for each channel, `WaitGroup` or mutex operation. The local steps of a goroutine (assignments and jumps) run at once with its next visible step: they cannot change what the other goroutines can do. The proof covers all the interleavings, because the Lean kernel computes the full set of reachable states and checks that it is closed under steps.
 - **The differential test is a test.** It can miss a difference that its inputs do not reach. It uses equal values and edge values on purpose, because most differences are at a boundary.
