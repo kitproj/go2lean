@@ -9,6 +9,8 @@ A contract is a set of `//lean:` comments. The Go file stays valid Go.
 | `//lean:invariant e` | directly before a `for` or `range` loop | `e` is true before each iteration and when the loop ends. More than one line means "all of them". |
 | `//lean:decreases e` | directly before a `for` loop | An integer that is not negative and gets smaller in each iteration. Required on each `for` loop; not necessary on a `range` loop. |
 
+| `//lean:trusted` | the doc comment of a function | go2lean does not translate the body. The contract is an axiom: the proofs of callers use it, and the axiom check lists it. Use it for code that go2lean cannot translate yet. |
+
 A `//lean:` comment in another place is an error.
 
 ## The expression language

@@ -13,6 +13,8 @@ The proof is about your Go code only if the model does what the Go code does. Th
 | The `Go2Lean` library | The model of Go: integer types, `goDiv`, `goMod`, `conv`, `Slice`, and the specs of its operations. | The specs are proved in Lean. The definitions are compared with Go by the differential test. |
 | The translator | Makes the Lean model from the Go source. The ownership checks (no shared memory) are part of it. | The golden tests, and the differential test (not yet for functions with pointers): `go2lean run-diff` runs the Go functions and their Lean models on the same inputs (edge values such as `MinInt64`, and random values) and compares the results, panics included. CI runs it on all the examples. A test checks that it finds a translator defect that is put in on purpose. |
 | `go/types` | Type-checks the Go code and the contracts. | It is the Go type checker. |
+| Trusted contracts (`//lean:trusted`) | A contract that is not proved. | The axiom check lists each one that a proof uses. |
+| Standard library models (`lean/Go2Lean/Std.lean`) | The model of a Go library function, such as `sort.Ints`. | The spec of each model is proved in Lean; the differential test compares the model with Go. |
 
 ## Known limits of the model
 
