@@ -1,2 +1,0 @@
-input.go:3:1: unsupported: slices (issue #3)
-input.go:4:9: unsupported: index expressions (issue #3)

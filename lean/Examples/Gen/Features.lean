@@ -55,9 +55,9 @@ abbrev Sign.spec : Prop :=
 
 /-- `func Move(p Point) Point` -/
 def Move (p : Point) : GoM Point := do
-  let mut p := p
-  p := { p with X := (p.X + 1) }
-  return p
+  let mut p_1 := p
+  p_1 := { p_1 with X := (p_1.X + 1) }
+  return p_1
 
 /-- The contract of `Move`. -/
 abbrev Move.spec : Prop :=
@@ -66,9 +66,9 @@ abbrev Move.spec : Prop :=
 
 /-- `func Widen(r Rect) Rect` -/
 def Widen (r : Rect) : GoM Rect := do
-  let mut r := r
-  r := { r with Max := { r.Max with X := (r.Max.X + 1) } }
-  return r
+  let mut r_1 := r
+  r_1 := { r_1 with Max := { r_1.Max with X := (r_1.Max.X + 1) } }
+  return r_1
 
 /-- The contract of `Widen`. -/
 abbrev Widen.spec : Prop :=
@@ -77,13 +77,13 @@ abbrev Widen.spec : Prop :=
 
 /-- `func Swap(a int, b int) (int, int)` -/
 def Swap (a : Int64) (b : Int64) : GoM (Int64 × Int64) := do
-  let mut a := a
-  let mut b := b
-  let t := b
-  let t_1 := a
-  a := t
-  b := t_1
-  return (a, b)
+  let mut a_1 := a
+  let mut b_1 := b
+  let t := b_1
+  let t_1 := a_1
+  a_1 := t
+  b_1 := t_1
+  return (a_1, b_1)
 
 /-- The contract of `Swap`. -/
 abbrev Swap.spec : Prop :=
@@ -150,16 +150,16 @@ abbrev Bits.spec : Prop :=
 
 /-- `func CountDown(n int) (steps int)` -/
 def CountDown (n : Int64) : GoM Int64 := do
-  let mut n := n
+  let mut n_1 := n
   let mut steps : Int64 := 0
-  while n > 0
+  while n_1 > 0
     invariant done =>
-      (((n.toInt ≥ 0) ∧ (steps.toInt ≥ 0)) ∧ (steps.toInt ≤ 1000))
-    decreasing n.toInt.toNat
+      (((n_1.toInt ≥ 0) ∧ (steps.toInt ≥ 0)) ∧ (steps.toInt ≤ 1000))
+    decreasing n_1.toInt.toNat
   do
     if steps = 1000 then
       break
-    n := n - 1
+    n_1 := n_1 - 1
     steps := steps + 1
   return steps
 

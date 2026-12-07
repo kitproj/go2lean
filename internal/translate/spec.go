@@ -21,7 +21,15 @@ import (
 //     Named results have their names.
 //   - == on two conditions is "if and only if".
 //
-// Contracts cannot call functions.
+//   - forall i, j int :: e and exists i int :: e quantify over mathematical
+//     integers. A quantifier extends to the end of its parentheses.
+//   - a ==> b is "a implies b". It has the lowest precedence.
+//   - old(e) is the value of e at the call. In //lean:ensures, a slice
+//     parameter that the function writes is its final value.
+//   - len(a), a[i] and perm(a, b) (a and b have the same elements) are
+//     permitted on slices.
+//
+// Contracts cannot call other functions.
 
 type directive struct {
 	kind string // requires, ensures, invariant, decreases
@@ -102,10 +110,9 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 
 // loopContracts reads the //lean:invariant and //lean:decreases lines
 // directly before a for loop.
-func (f *funcCtx) loopContracts(s *ast.ForStmt) (invs []string, dec string) {
+func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (invs []string, dec string) {
 	t := f.t
 	g := t.commentBefore(s)
-	pos := s.Body.Lbrace
 	for _, d := range t.directives(g) {
 		switch d.kind {
 		case "invariant":
@@ -119,7 +126,7 @@ func (f *funcCtx) loopContracts(s *ast.ForStmt) (invs []string, dec string) {
 			t.errorf(d.pos, "//lean:%s is not permitted on a loop; use invariant or decreases", d.kind)
 		}
 	}
-	if dec == "" {
+	if dec == "" && !optionalDec {
 		t.errorf(s.Pos(), "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates")
 		dec = "0"
 	}
@@ -147,7 +154,11 @@ func (t *translator) commentBefore(n ast.Node) *ast.CommentGroup {
 // the result is a Nat; else it is a condition and the result is a Prop.
 func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Object]string, measure bool) string {
 	t := f.t
-	e, err := parser.ParseExpr(d.text)
+	text, err := rewriteContract(d.text)
+	if err != nil {
+		return t.errorf(d.pos, "//lean:%s: %v", d.kind, err)
+	}
+	e, err := parser.ParseExpr(text)
 	if err != nil {
 		msg := err.Error()
 		if el, ok := err.(scanner.ErrorList); ok && len(el) > 0 {
@@ -158,6 +169,8 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	if err := types.CheckExpr(t.fset, t.pkg, scopePos, e, info); err != nil {
@@ -167,7 +180,8 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		}
 		return t.errorf(d.pos, "//lean:%s: %s", d.kind, msg)
 	}
-	sc := &specCtx{f: f, info: info, res: resObjs, d: d}
+	sc := &specCtx{f: f, info: info, res: resObjs, d: d, bound: map[types.Object]string{},
+		contract: d.kind == "requires" || d.kind == "ensures", ensures: d.kind == "ensures"}
 	v := sc.expr(e)
 	if measure {
 		if v.kind != kInt {
@@ -186,6 +200,7 @@ type specKind int
 const (
 	kProp specKind = iota
 	kInt
+	kSlice
 	kOther
 )
 
@@ -195,10 +210,37 @@ type specVal struct {
 }
 
 type specCtx struct {
-	f    *funcCtx
-	info *types.Info
-	res  map[types.Object]string
-	d    directive
+	f     *funcCtx
+	info  *types.Info
+	res   map[types.Object]string
+	d     directive
+	bound map[types.Object]string // variables of quantifiers
+
+	contract bool // requires or ensures: a parameter is its value at the call
+	ensures  bool // a slice parameter that the function writes is its final value
+	old      bool // in old(…)
+}
+
+// name gives the Lean name of a variable in a contract.
+func (c *specCtx) name(obj types.Object) (string, bool) {
+	f := c.f
+	if c.ensures && !c.old {
+		for i, p := range f.inout {
+			if p == obj {
+				return f.finalNames[i], true
+			}
+		}
+	}
+	if c.contract || c.old {
+		if n, ok := f.paramNames[obj]; ok {
+			return n, true
+		}
+		if c.old {
+			return "", false
+		}
+	}
+	n, ok := f.names[obj]
+	return n, ok
 }
 
 func (c *specCtx) errorf(format string, args ...any) specVal {
@@ -214,6 +256,10 @@ func (c *specCtx) typed(s string, ty types.Type) specVal {
 		return specVal{s: s + ".toInt", kind: kInt}
 	case isInteger(ty):
 		return specVal{s: "(" + s + ".toNat : Int)", kind: kInt}
+	}
+	switch ty.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		return specVal{s: s, kind: kSlice}
 	}
 	return specVal{s: s, kind: kOther}
 }
@@ -241,13 +287,35 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.expr(e.X)
 	case *ast.Ident:
 		obj := c.info.Uses[e]
+		if n, ok := c.bound[obj]; ok {
+			return specVal{s: n, kind: kInt}
+		}
 		if n, ok := c.res[obj]; ok {
+			if c.old {
+				return c.errorf("old cannot name the result")
+			}
 			return c.typed(n, obj.Type())
 		}
-		if n, ok := c.f.names[obj]; ok {
+		if n, ok := c.name(obj); ok {
 			return c.typed(n, obj.Type())
+		}
+		if c.old {
+			return c.errorf("old can name only parameters")
 		}
 		return c.errorf("unknown name %s", e.Name)
+	case *ast.IndexExpr:
+		x, i := c.expr(e.X), c.expr(e.Index)
+		if x.kind != kSlice || i.kind != kInt {
+			return c.errorf("unsupported index expression")
+		}
+		var elem types.Type
+		switch u := c.info.Types[e.X].Type.Underlying().(type) {
+		case *types.Slice:
+			elem = u.Elem()
+		case *types.Array:
+			elem = u.Elem()
+		}
+		return c.typed("("+atom(x.s)+".at! "+atom(i.s)+".toNat)", elem)
 	case *ast.SelectorExpr:
 		sel, ok := c.info.Selections[e]
 		if !ok || sel.Kind() != types.FieldVal {
@@ -317,7 +385,231 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		}
 		return c.errorf("unsupported operator %s", e.Op)
 	case *ast.CallExpr:
-		return c.errorf("contracts cannot call functions")
+		return c.call(e)
 	}
 	return c.errorf("unsupported expression")
+}
+
+func (c *specCtx) call(e *ast.CallExpr) specVal {
+	id, ok := ast.Unparen(e.Fun).(*ast.Ident)
+	if !ok {
+		return c.errorf("contracts cannot call functions")
+	}
+	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
+		x := c.expr(e.Args[0])
+		if x.kind != kSlice {
+			return c.errorf("len needs a slice")
+		}
+		return specVal{s: "(" + atom(x.s) + ".size : Int)", kind: kInt}
+	}
+	switch id.Name {
+	case "lean_forall", "lean_exists":
+		fl, ok := e.Args[0].(*ast.FuncLit)
+		if !ok || len(fl.Body.List) != 1 {
+			return c.errorf("bad quantifier")
+		}
+		var binders []string
+		for _, fld := range fl.Type.Params.List {
+			for _, n := range fld.Names {
+				obj := c.info.Defs[n]
+				if obj == nil {
+					// CheckExpr does not record Defs; find the object by scope.
+					obj = c.info.Scopes[fl.Type].Lookup(n.Name)
+				}
+				if obj == nil || !isInteger(obj.Type()) {
+					return c.errorf("a quantifier variable must be an integer")
+				}
+				// A Go quantifier hides an outer variable of the same name,
+				// so the Lean binder can have the same name.
+				ln := leanName(n.Name)
+				c.bound[obj] = ln
+				binders = append(binders, "("+ln+" : Int)")
+			}
+		}
+		ret, ok := fl.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			return c.errorf("bad quantifier")
+		}
+		body := c.expr(ret.Results[0])
+		if body.kind != kProp {
+			return c.errorf("a quantifier needs a condition")
+		}
+		q := "∀"
+		if id.Name == "lean_exists" {
+			q = "∃"
+		}
+		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
+	case "lean_implies":
+		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
+		if a.kind != kProp || b.kind != kProp {
+			return c.errorf("==> needs conditions")
+		}
+		return specVal{s: "(" + atom(a.s) + " → " + atom(b.s) + ")", kind: kProp}
+	case "lean_old":
+		saved := c.old
+		c.old = true
+		v := c.expr(e.Args[0])
+		c.old = saved
+		return v
+	case "lean_perm":
+		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
+		if a.kind != kSlice || b.kind != kSlice {
+			return c.errorf("perm needs two slices")
+		}
+		return specVal{s: "(" + atom(a.s) + ".data.toList.Perm " + atom(b.s) + ".data.toList)", kind: kProp}
+	}
+	return c.errorf("contracts cannot call functions")
+}
+
+// rewriteContract rewrites the contract syntax that is not Go into calls
+// that go/types can check:
+//
+//	forall i, j int :: e   →  lean_forall(func(i, j int) bool { return e })
+//	exists i int :: e      →  lean_exists(func(i int) bool { return e })
+//	a ==> b                →  lean_implies(a, b)
+//	old(e)                 →  lean_old(e)
+//	perm(a, b)             →  lean_perm(a, b)
+func rewriteContract(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	// A quantifier at the top level extends to the end of s.
+	if q, ok := quantifierAt(s, 0); ok {
+		rest := s[len(q)+1:]
+		binders, body, found := strings.Cut(rest, "::")
+		if !found {
+			return "", fmt.Errorf("%s needs ::", q)
+		}
+		binders = strings.TrimSpace(binders)
+		if !strings.HasSuffix(binders, " int") && !strings.HasSuffix(binders, " int64") {
+			binders += " int"
+		}
+		b, err := rewriteContract(body)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("lean_%s(func(%s) bool { return %s })", q, binders, b), nil
+	}
+	// Split at the first top-level ==>, before a top-level quantifier.
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+		if depth != 0 {
+			continue
+		}
+		if _, ok := quantifierAt(s, i); ok {
+			a, err := rewriteGroups(s[:i])
+			if err != nil {
+				return "", err
+			}
+			b, err := rewriteContract(s[i:])
+			if err != nil {
+				return "", err
+			}
+			return a + b, nil
+		}
+		if strings.HasPrefix(s[i:], "==>") {
+			a, err := rewriteContract(s[:i])
+			if err != nil {
+				return "", err
+			}
+			b, err := rewriteContract(s[i+3:])
+			if err != nil {
+				return "", err
+			}
+			return "lean_implies(" + a + ", " + b + ")", nil
+		}
+	}
+	return rewriteGroups(s)
+}
+
+// rewriteGroups rewrites the inside of each parenthesized group, and the
+// names old and perm.
+func rewriteGroups(s string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == '(' {
+			depth, j := 0, i
+			for ; j < len(s); j++ {
+				if s[j] == '(' {
+					depth++
+				} else if s[j] == ')' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+			}
+			if j == len(s) {
+				return "", fmt.Errorf("( without )")
+			}
+			inner, err := rewriteArgs(s[i+1 : j])
+			if err != nil {
+				return "", err
+			}
+			b.WriteString("(" + inner + ")")
+			i = j + 1
+			continue
+		}
+		for _, name := range []string{"old", "perm"} {
+			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
+				b.WriteString("lean_")
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String(), nil
+}
+
+// rewriteArgs rewrites each comma-separated part of the inside of a group.
+func rewriteArgs(s string) (string, error) {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, s[start:])
+	// A quantifier has commas in its binders: keep the part after it whole.
+	for i, p := range parts {
+		if _, ok := quantifierAt(strings.TrimSpace(p), 0); ok {
+			parts = append(parts[:i], strings.Join(parts[i:], ","))
+			break
+		}
+	}
+	for i, p := range parts {
+		r, err := rewriteContract(p)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = r
+	}
+	return strings.Join(parts, ", "), nil
+}
+
+// quantifierAt tells if s has "forall " or "exists " at i, as a word.
+func quantifierAt(s string, i int) (string, bool) {
+	for _, q := range []string{"forall", "exists"} {
+		if strings.HasPrefix(s[i:], q+" ") && (i == 0 || !isIdentByte(s[i-1])) {
+			return q, true
+		}
+	}
+	return "", false
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }

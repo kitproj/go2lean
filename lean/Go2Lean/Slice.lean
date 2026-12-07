@@ -33,6 +33,8 @@ def ofList (l : List α) (h : l.length < 2 ^ 63 := by decide) : Slice α :=
 /-- The number of elements, as a `Nat`. Specifications use this. -/
 abbrev size (a : Slice α) : Nat := a.data.size
 
+@[go_simp] theorem size_eq (a : Slice α) : a.size = a.data.size := rfl
+
 /-- Element `i` of the slice, for specifications. `Inhabited α` is the Go zero value. -/
 abbrev at! [Inhabited α] (a : Slice α) (i : Nat) : α := a.data[i]!
 
@@ -53,6 +55,101 @@ def get [Inhabited α] (a : Slice α) (i : GoInt) : GoM α :=
     ⦃ 0 ≤ i.toInt ∧ i.toInt < a.size ⦄ a.get i ⦃ fun r => r = a.at! i.toInt.toNat ⦄ := by
   vcgen [get]
   contradiction
+
+/-- Go `a[i] = v`. It panics if `i` is not in range. A slice is a value in this
+model: the translator rejects code where another slice shares the memory. -/
+def set [Inhabited α] (a : Slice α) (i : GoInt) (v : α) : GoM (Slice α) :=
+  if 0 ≤ i.toInt ∧ i.toInt < a.size then
+    pure ⟨a.data.setIfInBounds i.toInt.toNat v, by simp [a.size_lt]⟩
+  else throw (.panic "index out of range")
+
+theorem getElem!_swap' [Inhabited α] (a : Array α) (i j k : Nat) (hi : i < a.size)
+    (hj : j < a.size) :
+    (a.swap i j hi hj)[k]! = if k = i then a[j]! else if k = j then a[i]! else a[k]! := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_swap,
+    Array.getElem?_eq_getElem hi, Array.getElem?_eq_getElem hj]
+  by_cases h1 : k = i <;> by_cases h2 : k = j <;> subst_vars <;> simp_all [eq_comm]
+
+theorem getElem!_setIfInBounds' [Inhabited α] (a : Array α) (i k : Nat) (v : α) (h : i < a.size) :
+    (a.setIfInBounds i v)[k]! = if k = i then v else a[k]! := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
+  by_cases hk : k = i
+  · subst hk; simp [h]
+  · simp [hk, Ne.symm hk]
+
+theorem getElem!_replicate' [Inhabited α] (n k : Nat) :
+    (Array.replicate n (default : α))[k]! = default := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_replicate]
+  split <;> rfl
+
+theorem getElem!_push' [Inhabited α] (a : Array α) (v : α) (k : Nat) :
+    (a.push v)[k]! = if k = a.size then v else a[k]! := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_push]
+  split <;> simp_all
+
+@[spec] theorem set_spec [Inhabited α] (a : Slice α) (i : GoInt) (v : α) :
+    ⦃ 0 ≤ i.toInt ∧ i.toInt < a.size ⦄ a.set i v
+    ⦃ fun r => r.size = a.size ∧ ∀ k : Nat, r.at! k = if k = i.toInt.toNat then v else a.at! k ⦄ := by
+  vcgen [set]
+  case vc1 => simp
+  case vc2 k =>
+    dsimp only
+    exact getElem!_setIfInBounds' a.data i.toInt.toNat k v
+      (by simp only [natCast_eq_cast] at *; omega)
+  case vc3 => contradiction
+
+/-- Go `a[i], a[j] = a[j], a[i]`. It panics if `i` or `j` is not in range.
+The result is a permutation of `a`. -/
+def swap [Inhabited α] (a : Slice α) (i j : GoInt) : GoM (Slice α) :=
+  if h : (0 ≤ i.toInt ∧ i.toInt < a.size) ∧ (0 ≤ j.toInt ∧ j.toInt < a.size) then
+    pure ⟨a.data.swap i.toInt.toNat j.toInt.toNat
+      (by simp only [size] at h; omega) (by simp only [size] at h; omega), by simp [a.size_lt]⟩
+  else throw (.panic "index out of range")
+
+@[spec] theorem swap_spec [Inhabited α] (a : Slice α) (i j : GoInt) :
+    ⦃ (0 ≤ i.toInt ∧ i.toInt < a.size) ∧ (0 ≤ j.toInt ∧ j.toInt < a.size) ⦄ a.swap i j
+    ⦃ fun r => r.size = a.size ∧
+        (∀ k : Nat, r.at! k = if k = i.toInt.toNat then a.at! j.toInt.toNat
+          else if k = j.toInt.toNat then a.at! i.toInt.toNat else a.at! k) ∧
+        r.data.toList.Perm a.data.toList ⦄ := by
+  vcgen [swap]
+  all_goals first
+    | contradiction
+    | (simp; done)
+    | exact (Array.swap_perm _ _).toList
+    | (rename_i k; dsimp only; rw [getElem!_swap'])
+
+/-- Go `make([]T, n)`. It panics if `n` is negative. -/
+def make [Inhabited α] (n : GoInt) : GoM (Slice α) :=
+  if h : 0 ≤ n.toInt then
+    pure ⟨Array.replicate n.toInt.toNat default, by
+      simp only [Array.size_replicate]; have := n.toInt_lt; omega⟩
+  else throw (.panic "makeslice: len out of range")
+
+@[spec] theorem make_spec [Inhabited α] (n : GoInt) :
+    ⦃ 0 ≤ n.toInt ⦄ (make n : GoM (Slice α))
+    ⦃ fun r => (r.size : Int) = n.toInt ∧ ∀ k : Nat, r.at! k = default ⦄ := by
+  vcgen [make]
+  all_goals first
+    | contradiction
+    | (dsimp only; rw [Array.size_replicate]; exact Int.toNat_of_nonneg ‹_›)
+    | (rename_i k; dsimp only; exact getElem!_replicate' (α := α) _ _)
+
+/-- Go `a = append(a, v)`, where the result goes back to the same variable.
+A real program runs out of memory before the length reaches 2^63 - 1;
+the model panics there. -/
+def push (a : Slice α) (v : α) : GoM (Slice α) :=
+  if h : a.size + 1 < 2 ^ 63 then pure ⟨a.data.push v, by simpa using h⟩
+  else throw (.panic "out of memory")
+
+@[spec] theorem push_spec [Inhabited α] (a : Slice α) (v : α) :
+    ⦃ a.size + 1 < 2 ^ 63 ⦄ a.push v
+    ⦃ fun r => r.size = a.size + 1 ∧ ∀ k : Nat, r.at! k = if k = a.size then v else a.at! k ⦄ := by
+  vcgen [push]
+  all_goals first
+    | contradiction
+    | (simp; done)
+    | (rename_i k; dsimp only; exact getElem!_push' _ _ _)
 
 end Slice
 

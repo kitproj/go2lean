@@ -90,13 +90,22 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 	}
 	sort.Strings(names)
 	var files []*ast.File
+	pkgName := ""
 	for _, n := range names {
 		f, err := parser.ParseFile(fset, n, srcs[n], parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, f)
+		pkgName = f.Name.Name
 	}
+	// The contract built-ins (forall, exists, ==>, old, perm) are rewritten
+	// to calls of these functions, so that go/types can check contracts.
+	bf, err := parser.ParseFile(fset, builtinsFile, "package "+pkgName+"\n"+contractBuiltins, 0)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, bf)
 	info := &types.Info{
 		Types:  map[ast.Expr]types.TypeAndValue{},
 		Defs:   map[*ast.Ident]types.Object{},
@@ -106,7 +115,7 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check(files[0].Name.Name, fset, files, info)
+	pkg, err := conf.Check(pkgName, fset, files, info)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +140,141 @@ type translator struct {
 	used  map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
 	funcNames map[string]bool // package-level function names
+
+	// inout gives, for each function, the indexes of its slice parameters
+	// that it writes. The Lean function returns their final values after
+	// its results. See findInOut.
+	inout map[*types.Func][]int
+}
+
+const builtinsFile = "lean_contracts.go"
+
+const contractBuiltins = `
+func lean_forall(f any) bool          { return true }
+func lean_exists(f any) bool          { return true }
+func lean_implies(a, b bool) bool     { return true }
+func lean_old[T any](x T) T           { return x }
+func lean_perm[T any](a, b []T) bool  { return true }
+`
+
+// valueReceiver tells if a method has a value receiver of a struct type of
+// the package.
+func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
+	sig := t.info.Defs[d.Name].Type().(*types.Signature)
+	named, ok := sig.Recv().Type().(*types.Named)
+	if !ok || named.Obj().Pkg() != t.pkg {
+		return false
+	}
+	_, ok = named.Underlying().(*types.Struct)
+	return ok
+}
+
+// funcObj gives the types.Func of a function declaration.
+func (t *translator) funcObj(fd *ast.FuncDecl) *types.Func {
+	return t.info.Defs[fd.Name].(*types.Func)
+}
+
+// funcLeanName gives the Lean name of a function or method: F or T.M.
+func (t *translator) funcLeanName(fn *types.Func) string {
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() != nil {
+		named := sig.Recv().Type().(*types.Named)
+		return leanName(named.Obj().Name()) + "." + leanName(fn.Name())
+	}
+	return leanName(fn.Name())
+}
+
+// allParams gives the parameters of a function, with the receiver first.
+func allParams(sig *types.Signature) []*types.Var {
+	var ps []*types.Var
+	if sig.Recv() != nil {
+		ps = append(ps, sig.Recv())
+	}
+	for i := 0; i < sig.Params().Len(); i++ {
+		ps = append(ps, sig.Params().At(i))
+	}
+	return ps
+}
+
+// findInOut finds the slice parameters that each function writes: with
+// a[i] = v, a swap, or by passing a to a function that writes that parameter.
+// In Go the caller sees these writes, because a slice shares its memory. In
+// the model a slice is a value, so the function returns the final value and
+// the caller assigns it back. This is the same as Go if no other slice shares
+// the memory, which the translator checks (see checkAliasing).
+func (t *translator) findInOut(funcs []*ast.FuncDecl) {
+	t.inout = map[*types.Func][]int{}
+	for changed := true; changed; {
+		changed = false
+		for _, fd := range funcs {
+			fn := t.funcObj(fd)
+			params := allParams(fn.Type().(*types.Signature))
+			written := map[types.Object]bool{}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.AssignStmt:
+					for _, l := range n.Lhs {
+						if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok {
+							if id, ok := ast.Unparen(ix.X).(*ast.Ident); ok {
+								written[t.info.Uses[id]] = true
+							}
+						}
+					}
+				case *ast.IncDecStmt:
+					if ix, ok := ast.Unparen(n.X).(*ast.IndexExpr); ok {
+						if id, ok := ast.Unparen(ix.X).(*ast.Ident); ok {
+							written[t.info.Uses[id]] = true
+						}
+					}
+				case *ast.CallExpr:
+					callee := t.calledFunc(n)
+					if callee == nil {
+						return true
+					}
+					args := n.Args
+					if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
+						args = append([]ast.Expr{sel.X}, args...)
+					}
+					for _, i := range t.inout[callee] {
+						if i < len(args) {
+							if id, ok := ast.Unparen(args[i]).(*ast.Ident); ok {
+								written[t.info.Uses[id]] = true
+							}
+						}
+					}
+				}
+				return true
+			})
+			var idx []int
+			for i, p := range params {
+				if _, ok := p.Type().Underlying().(*types.Slice); ok && written[p] {
+					idx = append(idx, i)
+				}
+			}
+			if len(idx) != len(t.inout[fn]) {
+				t.inout[fn] = idx
+				changed = true
+			}
+		}
+	}
+}
+
+// calledFunc gives the function or method of the package that a call calls,
+// or nil.
+func (t *translator) calledFunc(c *ast.CallExpr) *types.Func {
+	switch fn := ast.Unparen(c.Fun).(type) {
+	case *ast.Ident:
+		if f, ok := t.info.Uses[fn].(*types.Func); ok && f.Pkg() == t.pkg {
+			return f
+		}
+	case *ast.SelectorExpr:
+		if sel, ok := t.info.Selections[fn]; ok && sel.Kind() == types.MethodVal {
+			if f, ok := sel.Obj().(*types.Func); ok && f.Pkg() == t.pkg {
+				return f
+			}
+		}
+	}
+	return nil
 }
 
 // errorf records an error at the position of n and returns a placeholder,
@@ -154,12 +298,17 @@ func (t *translator) run() (*Result, error) {
 	var funcs []*ast.FuncDecl
 	t.funcNames = map[string]bool{}
 	for _, f := range t.files {
+		if t.fset.Position(f.Pos()).Filename == builtinsFile {
+			continue
+		}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
 				if d.Recv != nil {
-					t.unsupported(d, "methods", 3)
-					continue
+					if !t.valueReceiver(d) {
+						t.unsupported(d, "methods with pointer receivers or on types that are not structs", 5)
+						continue
+					}
 				}
 				if d.Body == nil {
 					t.unsupported(d, "functions without a body", 6)
@@ -174,7 +323,9 @@ func (t *translator) run() (*Result, error) {
 					continue
 				}
 				funcs = append(funcs, d)
-				t.funcNames[d.Name.Name] = true
+				if d.Recv == nil {
+					t.funcNames[d.Name.Name] = true
+				}
 			case *ast.GenDecl:
 				switch d.Tok {
 				case token.IMPORT, token.CONST:
@@ -196,6 +347,7 @@ func (t *translator) run() (*Result, error) {
 	}
 
 	funcs = t.order(funcs)
+	t.findInOut(funcs)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-\nGenerated by go2lean from package %s. Do not edit:\n`go2lean gen` overwrites this file.\n-/\n", t.pkg.Name())
@@ -266,9 +418,11 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 		}
 		state[fd] = active
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if callee, ok := byObj[t.info.Uses[id]]; ok {
-					visit(callee)
+			if c, ok := n.(*ast.CallExpr); ok {
+				if fn := t.calledFunc(c); fn != nil {
+					if callee, ok := byObj[fn]; ok {
+						visit(callee)
+					}
 				}
 			}
 			return true
@@ -336,6 +490,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 // read, for example a contract in the wrong place.
 func (t *translator) checkUnusedDirectives() {
 	for _, f := range t.files {
+		if t.fset.Position(f.Pos()).Filename == builtinsFile {
+			continue
+		}
 		for _, g := range f.Comments {
 			if t.used[g] {
 				continue
