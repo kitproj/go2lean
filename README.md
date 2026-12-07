@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M5. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`. generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, and trusted contracts. Maps, strings and `error` values are #12. See [PLAN.md](PLAN.md) and the issues.
+Status: M6. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`. generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom, proved for all interleavings). Maps, strings and `error` values are #12. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
@@ -37,6 +37,7 @@ go2lean init -root Verify                    # make a Lake project in lean/ that
 go2lean gen -root Verify ./mypkg             # translate; make a proof stub for each new function
 go2lean check -root Verify ./mypkg           # gen, then build and check the proofs
 go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
+go2lean explore ./mypkg                      # search the concurrent programs for a deadlock or a panic
 ```
 
 When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.

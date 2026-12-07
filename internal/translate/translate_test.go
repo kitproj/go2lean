@@ -29,7 +29,13 @@ func TestExamplesUpToDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
+	// pooldeadlock has a deadlock on purpose, so its safety proof is false:
+	// it is not in the Lean project. internal/explore tests it.
+	skip := map[string]bool{"pooldeadlock": true}
 	for _, d := range dirs {
+		if skip[d.Name()] {
+			continue
+		}
 		dir := filepath.Join(root, "examples", d.Name())
 		res, err := Dir(dir, Options{Root: "Examples"})
 		if err != nil {

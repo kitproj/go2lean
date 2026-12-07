@@ -1,0 +1,18 @@
+/-
+Proofs of the contracts in Pool.
+
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
+-/
+import Examples.Gen.Pool
+
+open Go2Lean Std.WP
+
+namespace Examples.Pool
+
+set_option maxRecDepth 100000 in
+/-- No reachable state of the program that Pool starts is deadlocked or panicked. -/
+theorem Pool.safe : Conc.Safe Pool.system :=
+  Conc.check_sound _ 100000 (by decide +kernel)
+
+end Examples.Pool

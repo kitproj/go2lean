@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 7, 2026-12-06, with the M0 to M5 results (sections 8.1 to 8.6). Alex can overrule each line that starts with "Decided:".
+Status: draft 8, 2026-12-06, with the M0 to M6 results (sections 8.1 to 8.7). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -260,6 +260,15 @@ If they are not, we change the encoding before we write the translator.
 - Calls to other packages of the program: the generated file imports the other model, and the proof file imports the other proofs, so the contracts of the other package are used.
 - The default proof got `go_auto` (the automatic steps, which leave a goal for a proof by hand) and a step that splits a conjunction in the goal.
 - Not done: embedded structs, interfaces of other packages, other constraints, closures, and most of the standard library.
+
+### 8.7 M6 results (issue #7)
+
+- The exit test passes. `go2lean explore` finds the seeded deadlock of the worker pool, and prints the steps to it with the Go positions of the blocked goroutines (`wg.Wait()` and the send of a result). The corrected pool is proved deadlock-free and panic-free for all interleavings.
+- Decided: the model is a small instruction language in Lean (`Go2Lean.Conc`), with one interpreter, because then one soundness theorem covers every program, and the translator stays simple.
+- Decided: the proof is a check of all reachable states that the Lean kernel computes (`decide +kernel`), plus one theorem, `check_sound`: if the set of states has the initial state, is closed under steps and has no bad state, then no reachable state is bad. This is in place of the inductive invariants of the plan, because it needs no invariant by hand, and it adds no axiom (unlike `native_decide`). It works when the state space is small.
+- Decided: the local steps of a goroutine (assign, jump) run at once with its next visible step, because they cannot change what the other goroutines can do. The worker pool has 228 states in place of 1415, and the kernel check takes about 15 seconds in place of more than 10 minutes.
+- Decided: the program ends when the `//lean:system` function returns, as in Go. A goroutine that is blocked then is a leak, not a deadlock.
+- The goroutines share no memory, so there are no data races. Not done: `select`, shared memory, `//lean:always` properties.
 
 ## 9. Risks
 
