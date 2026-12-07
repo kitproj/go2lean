@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/types"
 	"strings"
@@ -30,12 +31,15 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		case types.Uint32:
 			return "UInt32"
 		case types.String:
-			return t.unsupported(at, "strings", 3)
+			return t.unsupported(at, "strings", 12)
 		}
 		return t.unsupported(at, "type "+ty.String(), 3)
 	case *types.Named:
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
 			return leanName(ty.Obj().Name())
+		}
+		if ty.Obj().Name() == "error" && ty.Obj().Pkg() == nil {
+			return t.unsupported(at, "error values", 12)
 		}
 		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 6)
 	case *types.Tuple:
@@ -51,11 +55,12 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		return "(" + strings.Join(parts, " × ") + ")"
 	case *types.Slice:
-		return t.unsupported(at, "slices", 3)
-	case *types.Map:
-		return t.unsupported(at, "maps", 3)
+		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Array:
-		return t.unsupported(at, "arrays", 3)
+		// An array is a value in Go, and so is a Slice in the model.
+		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
+	case *types.Map:
+		return t.unsupported(at, "maps", 12)
 	case *types.Pointer:
 		return t.unsupported(at, "pointers", 5)
 	case *types.Signature:
@@ -80,6 +85,10 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		}
 	case *types.Struct:
 		return "{}"
+	case *types.Slice:
+		return "default"
+	case *types.Array:
+		return fmt.Sprintf("Slice.ofList (List.replicate %d %s)", u.Len(), atom(t.zero(u.Elem(), at)))
 	}
 	return t.unsupported(at, "zero value of "+types.TypeString(ty, t.qualifier), 3)
 }

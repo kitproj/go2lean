@@ -51,16 +51,22 @@ end Go2Lean
 
 open Lean Elab Tactic Meta in
 /-- `go_bounds` adds `-2^63 ≤ x.toInt` and `x.toInt < 2^63` for each `x : Int64`
-in the context. `omega` needs these facts to show that there is no overflow. -/
+in the context, and `a.data.size < 2^63` for each slice `a`. `omega` needs these facts to show that there is no overflow. -/
 elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
   let mut g := g
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
-    if (← instantiateMVars d.type).isConstOf ``Int64 then
+    let ty ← instantiateMVars d.type
+    if ty.isConstOf ``Int64 then
       for lem in [``Int64.le_toInt, ``Int64.toInt_lt] do
         let pf ← mkAppM lem #[d.toExpr]
         let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
         g := g'
+    -- A Go slice is shorter than 2^63 (Go2Lean.Slice.size_lt).
+    if ty.isAppOfArity `Go2Lean.Slice 1 then
+      let pf ← mkAppM `Go2Lean.Slice.size_lt #[d.toExpr]
+      let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+      g := g'
   return [g]
 
 /-- `go_norm` puts a verification condition from `vcgen` in a form for `omega`

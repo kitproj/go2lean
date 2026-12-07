@@ -86,9 +86,21 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.FuncLit:
 		return val{s: t.unsupported(e, "function literals", 5)}
 	case *ast.IndexExpr:
-		return val{s: t.unsupported(e, "index expressions", 3)}
+		xt := t.info.Types[e.X].Type.Underlying()
+		switch xt.(type) {
+		case *types.Slice, *types.Array:
+		default:
+			return val{s: t.unsupported(e, "index of "+types.TypeString(xt, t.qualifier), 12)}
+		}
+		a := atom(f.value(e.X))
+		i := atom(f.value(e.Index))
+		if f.pure {
+			// For an invariant: the loop ends only after the index was in range.
+			return val{s: fmt.Sprintf("(%s.at! %s.toInt.toNat)", a, i)}
+		}
+		return val{s: fmt.Sprintf("(← %s.get %s)", a, i)}
 	case *ast.SliceExpr:
-		return val{s: t.unsupported(e, "slices", 3)}
+		return val{s: t.unsupported(e, "slice expressions share memory", 5)}
 	case *ast.StarExpr:
 		return val{s: t.unsupported(e, "pointers", 5)}
 	case *ast.TypeAssertExpr:
@@ -189,7 +201,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 		if op == token.REM {
 			sym, fn = "%", "goMod"
 		}
-		if c := t.info.Types[y].Value; f.pureDiv || (c != nil && constant.Sign(c) != 0) {
+		if c := t.info.Types[y].Value; f.pure || (c != nil && constant.Sign(c) != 0) {
 			return "(" + xs + " " + sym + " " + ys + ")"
 		}
 		// Go panics on division by zero; Lean gives 0.
@@ -239,9 +251,29 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				return val{s: s}
 			case "panic":
 				return val{s: "(← throw " + f.panicValue(c) + ")"}
+			case "len":
+				switch t.info.Types[c.Args[0]].Type.Underlying().(type) {
+				case *types.Slice, *types.Array:
+					return val{s: atom(f.value(c.Args[0])) + ".len"}
+				}
+				return val{s: t.unsupported(c, "len of this type", 12)}
+			case "make":
+				st, ok := t.info.Types[c.Args[0]].Type.Underlying().(*types.Slice)
+				if !ok {
+					return val{s: t.unsupported(c, "make of this type", 12)}
+				}
+				if len(c.Args) != 2 {
+					return val{s: t.unsupported(c, "make with a capacity", 3)}
+				}
+				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.value(c.Args[1])), t.leanType(st.Elem(), c))}
+			case "append":
+				return val{s: t.unsupported(c, "append other than a = append(a, …)", 5)}
 			}
 			return val{s: t.unsupported(c, "builtin "+b.Name(), 3)}
 		}
+	}
+	if len(t.inoutArgs(c)) > 0 {
+		return val{s: t.unsupported(c, "a call of a function that writes a slice argument, in an expression", 3)}
 	}
 	return val{s: "(← " + f.callTerm(c) + ")"}
 }
@@ -249,15 +281,14 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
-	id, ok := ast.Unparen(c.Fun).(*ast.Ident)
-	if !ok {
-		return t.unsupported(c, "calls of functions in other packages, methods or function values", 6)
+	fn := t.calledFunc(c)
+	if fn == nil {
+		return t.unsupported(c, "calls of functions in other packages, of methods with pointer receivers, or of function values", 6)
 	}
-	fn, ok := t.info.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() != t.pkg {
-		return t.unsupported(c, "calls of function values", 5)
+	s := t.funcLeanName(fn)
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
+		s += " " + atom(f.value(sel.X))
 	}
-	s := leanName(id.Name)
 	if c.Ellipsis.IsValid() {
 		t.unsupported(c, "variadic calls", 3)
 	}
@@ -307,9 +338,27 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 func (f *funcCtx) compositeLit(e *ast.CompositeLit) string {
 	t := f.t
 	ty := t.info.Types[e].Type
+	switch u := ty.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		var elems []string
+		for _, el := range e.Elts {
+			if _, ok := el.(*ast.KeyValueExpr); ok {
+				return t.unsupported(el, "keys in a slice literal", 3)
+			}
+			elems = append(elems, strip(f.value(el)))
+		}
+		if a, ok := u.(*types.Array); ok {
+			if int64(len(elems)) != a.Len() {
+				for int64(len(elems)) < a.Len() {
+					elems = append(elems, t.zero(a.Elem(), e))
+				}
+			}
+		}
+		return fmt.Sprintf("(Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(ty, e))
+	}
 	st, ok := ty.Underlying().(*types.Struct)
 	if !ok {
-		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 3)
+		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 12)
 	}
 	lt := t.leanType(ty, e)
 	if len(e.Elts) == 0 {

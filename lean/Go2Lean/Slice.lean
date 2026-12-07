@@ -33,6 +33,8 @@ def ofList (l : List α) (h : l.length < 2 ^ 63 := by decide) : Slice α :=
 /-- The number of elements, as a `Nat`. Specifications use this. -/
 abbrev size (a : Slice α) : Nat := a.data.size
 
+@[go_simp] theorem size_eq (a : Slice α) : a.size = a.data.size := rfl
+
 /-- Element `i` of the slice, for specifications. `Inhabited α` is the Go zero value. -/
 abbrev at! [Inhabited α] (a : Slice α) (i : Nat) : α := a.data[i]!
 
