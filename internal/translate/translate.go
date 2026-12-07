@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -32,6 +31,10 @@ type Options struct {
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤. Only for tests.
 	Defect string
+
+	// Dir is the directory of the package, used to find its dependencies.
+	// Dir sets it. If it is empty, dependencies are type-checked from source.
+	Dir string
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -92,6 +95,7 @@ func Dir(dir string, opts Options) (*Result, error) {
 	if len(srcs) == 0 {
 		return nil, fmt.Errorf("%s: no Go files", dir)
 	}
+	opts.Dir = dir
 	return Sources(srcs, opts)
 }
 
@@ -133,7 +137,7 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 		Instances:  map[*ast.Ident]types.Instance{},
 		Implicits:  map[ast.Node]types.Object{},
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	conf := types.Config{Importer: newImporter(fset, opts.Dir)}
 	pkg, err := conf.Check(pkgName, fset, files, info)
 	if err != nil {
 		return nil, err
