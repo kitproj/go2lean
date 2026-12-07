@@ -6,10 +6,11 @@ package abs
 
 // Abs returns the absolute value of x.
 //
-// Without the requires line the proof fails: -math.MinInt64 overflows to
-// math.MinInt64, which is negative.
+// Without the requires line the proof fails: -MinInt64 overflows to
+// MinInt64, which is negative. (A contract can name constants only from
+// packages that the file imports, so this one is written as -1 << 63.)
 //
-//lean:requires x != math.MinInt64
+//lean:requires x != -1 << 63
 //lean:ensures  result >= 0
 func Abs(x int64) int64 {
 	if x < 0 {

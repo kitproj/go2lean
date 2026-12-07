@@ -13,8 +13,8 @@ func TestRun(t *testing.T) {
 		{nil, 2},
 		{[]string{"version"}, 0},
 		{[]string{"help"}, 0},
-		{[]string{"gen", "./..."}, 1},
-		{[]string{"check", "./..."}, 1},
+		{[]string{"gen"}, 2},
+		{[]string{"check", "-lean", "x", "does-not-exist"}, 1},
 		{[]string{"nope"}, 2},
 	} {
 		var out, errOut bytes.Buffer

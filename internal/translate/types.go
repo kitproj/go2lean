@@ -1,0 +1,152 @@
+package translate
+
+import (
+	"go/ast"
+	"go/types"
+	"strings"
+)
+
+// leanType gives the Lean type of a Go type. Go int and uint are 64 bits wide.
+func (t *translator) leanType(ty types.Type, at ast.Node) string {
+	switch ty := ty.(type) {
+	case *types.Basic:
+		switch ty.Kind() {
+		case types.Bool, types.UntypedBool:
+			return "Bool"
+		case types.Int, types.Int64:
+			return "Int64"
+		case types.Int8:
+			return "Int8"
+		case types.Int16:
+			return "Int16"
+		case types.Int32: // also rune
+			return "Int32"
+		case types.Uint, types.Uint64:
+			return "UInt64"
+		case types.Uint8: // also byte
+			return "UInt8"
+		case types.Uint16:
+			return "UInt16"
+		case types.Uint32:
+			return "UInt32"
+		case types.String:
+			return t.unsupported(at, "strings", 3)
+		}
+		return t.unsupported(at, "type "+ty.String(), 3)
+	case *types.Named:
+		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
+			return leanName(ty.Obj().Name())
+		}
+		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 6)
+	case *types.Tuple:
+		if ty.Len() == 0 {
+			return "Unit"
+		}
+		parts := make([]string, ty.Len())
+		for i := range parts {
+			parts[i] = t.leanType(ty.At(i).Type(), at)
+		}
+		if len(parts) == 1 {
+			return parts[0]
+		}
+		return "(" + strings.Join(parts, " × ") + ")"
+	case *types.Slice:
+		return t.unsupported(at, "slices", 3)
+	case *types.Map:
+		return t.unsupported(at, "maps", 3)
+	case *types.Array:
+		return t.unsupported(at, "arrays", 3)
+	case *types.Pointer:
+		return t.unsupported(at, "pointers", 5)
+	case *types.Signature:
+		return t.unsupported(at, "function values", 5)
+	case *types.Interface:
+		return t.unsupported(at, "interfaces", 6)
+	case *types.Chan:
+		return t.unsupported(at, "channels", 7)
+	}
+	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 3)
+}
+
+// zero gives the Go zero value of a type, as a Lean term.
+func (t *translator) zero(ty types.Type, at ast.Node) string {
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		if u.Info()&types.IsBoolean != 0 {
+			return "false"
+		}
+		if u.Info()&types.IsInteger != 0 {
+			return "0"
+		}
+	case *types.Struct:
+		return "{}"
+	}
+	return t.unsupported(at, "zero value of "+types.TypeString(ty, t.qualifier), 3)
+}
+
+func (t *translator) qualifier(p *types.Package) string {
+	if p == t.pkg {
+		return ""
+	}
+	return p.Name()
+}
+
+func isSigned(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0 && b.Info()&types.IsUnsigned == 0
+}
+
+func isInteger(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0
+}
+
+func isBool(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsBoolean != 0
+}
+
+// intBits gives the width of a Go integer type.
+func intBits(ty types.Type) int {
+	b, _ := ty.Underlying().(*types.Basic)
+	if b == nil {
+		return 0
+	}
+	switch b.Kind() {
+	case types.Int8, types.Uint8:
+		return 8
+	case types.Int16, types.Uint16:
+		return 16
+	case types.Int32, types.Uint32:
+		return 32
+	case types.Int, types.Int64, types.Uint, types.Uint64:
+		return 64
+	}
+	return 0
+}
+
+// leanKeywords are words that a Lean identifier cannot be without «».
+var leanKeywords = map[string]bool{
+	"at": true, "by": true, "do": true, "else": true, "end": true, "fun": true,
+	"have": true, "if": true, "in": true, "let": true, "match": true, "mut": true,
+	"namespace": true, "open": true, "return": true, "show": true, "then": true,
+	"theorem": true, "def": true, "where": true, "with": true, "from": true,
+	"structure": true, "class": true, "instance": true, "import": true,
+	"for": true, "unless": true, "try": true, "catch": true, "finally": true,
+	"break": true, "continue": true, "true": true, "false": true, "variable": true,
+	"universe": true, "section": true, "abbrev": true, "example": true,
+	"inductive": true, "deriving": true, "calc": true, "suffices": true,
+	"obtain": true, "λ": true, "Type": true, "Prop": true, "Sort": true,
+	"local": true, "private": true, "protected": true, "partial": true,
+	"noncomputable": true, "macro": true, "syntax": true, "notation": true,
+	"invariant": true, "decreasing": true, "while": true, "repeat": true,
+	"result": false,
+}
+
+// leanName makes a Go identifier into a Lean identifier.
+func leanName(s string) string {
+	if leanKeywords[s] {
+		return "«" + s + "»"
+	}
+	return s
+}
