@@ -245,9 +245,9 @@ func (g *gen) int(t *types.Basic) value {
 	case g.rng.Intn(2) == 0:
 		s = edges[g.rng.Intn(len(edges))]
 	case g.small && unsigned:
-		s = strconv.Itoa(g.rng.Intn(1001))
+		s = strconv.FormatUint(uint64(g.rng.Intn(1001))%(hiU+1), 10)
 	case g.small:
-		s = strconv.Itoa(g.rng.Intn(2001) - 1000)
+		s = strconv.FormatInt(max(lo, min(hi, int64(g.rng.Intn(2001)-1000))), 10)
 	case unsigned:
 		s = strconv.FormatUint(g.rng.Uint64()&hiU, 10)
 	default:
