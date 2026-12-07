@@ -30,6 +30,16 @@ func TestSameAsStd(t *testing.T) {
 		if RuneCount(p) != std.RuneCount(p) || RuneLen(r) != std.RuneLen(r) || ValidRune(r) != std.ValidRune(r) {
 			t.Fatalf("RuneCount, RuneLen or ValidRune: %q %d", p, r)
 		}
+		if Valid(p) != std.Valid(p) || ValidString(s) != std.ValidString(s) {
+			t.Fatalf("Valid(%q)", p)
+		}
+		long := append([]byte("hello, world, this is ASCII text "), p...)
+		if Valid(long) != std.Valid(long) || ValidString(string(long)) != std.ValidString(string(long)) {
+			t.Fatalf("Valid(%q)", long)
+		}
+		if string(AppendRune([]byte("x"), r)) != string(std.AppendRune([]byte("x"), r)) {
+			t.Fatalf("AppendRune(%d)", r)
+		}
 		a, b := make([]byte, 4), make([]byte, 4)
 		if EncodeRune(a, r) != std.EncodeRune(b, r) || string(a) != string(b) {
 			t.Fatalf("EncodeRune(%d)", r)

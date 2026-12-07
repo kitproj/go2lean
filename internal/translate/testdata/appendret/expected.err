@@ -1,0 +1,1 @@
+input.go:17:7: unsupported: the result of Add can share memory with its slice argument: assign it to the same variable (v = Add(v, …)) (issue #5)

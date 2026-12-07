@@ -51,6 +51,26 @@ def slice (a : Slice α) (lo hi : GoInt) : GoM (Slice α) :=
     exact getElem!_extract' _ _ _ _ hk
   case vc3 => contradiction
 
+/-- Go `a[lo:hi:max]`. The model has no capacity (it is the length), so it
+panics if `max ≤ len(a)` is false; Go panics only if `max ≤ cap(a)` is false.
+The value is `a[lo:hi]`. -/
+def slice3 (a : Slice α) (lo hi max : GoInt) : GoM (Slice α) :=
+  if hi.toInt ≤ max.toInt ∧ max.toInt ≤ a.size then a.slice lo hi
+  else throw (.panic "slice bounds out of range")
+
+@[spec] theorem slice3_spec [Inhabited α] (a : Slice α) (lo hi max : GoInt) :
+    ⦃ 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ max.toInt ∧ max.toInt ≤ a.size ⦄ a.slice3 lo hi max
+    ⦃ fun r => (r.size : Int) = hi.toInt - lo.toInt ∧
+        ∀ k : Nat, k < r.size → r.at! k = a.at! (lo.toInt.toNat + k) ⦄ := by
+  vcgen [slice3]
+  case vc1 h =>
+    simp only [Array.size_extract, Nat.min_def, Go2Lean.natCast_eq_cast] at *
+    split <;> omega
+  case vc2 h k hk =>
+    simp only [Array.size_extract] at hk
+    exact getElem!_extract' _ _ _ _ hk
+  all_goals simp_all <;> omega
+
 end Slice
 
 namespace GoString

@@ -218,7 +218,7 @@ type gen struct {
 
 func (g *gen) int(t *types.Basic) value {
 	bits := map[types.BasicKind]uint{types.Int8: 8, types.Int16: 16, types.Int32: 32, types.Int64: 64, types.Int: 64,
-		types.Uint8: 8, types.Uint16: 16, types.Uint32: 32, types.Uint64: 64, types.Uint: 64}[t.Kind()]
+		types.Uint8: 8, types.Uint16: 16, types.Uint32: 32, types.Uint64: 64, types.Uint: 64, types.Uintptr: 64}[t.Kind()]
 	unsigned := t.Info()&types.IsUnsigned != 0
 	var lo, hi int64
 	var hiU uint64
@@ -261,7 +261,7 @@ func (g *gen) int(t *types.Basic) value {
 	}
 	lt := map[string]string{"int": "Int64", "int8": "Int8", "int16": "Int16", "int32": "Int32", "int64": "Int64",
 		"uint": "UInt64", "uint8": "UInt8", "uint16": "UInt16", "uint32": "UInt32", "uint64": "UInt64",
-		"byte": "UInt8", "rune": "Int32"}[name]
+		"byte": "UInt8", "rune": "Int32", "uintptr": "UInt64"}[name]
 	leanLit := "(" + s + " : " + lt + ")"
 	if strings.HasPrefix(s, "-") {
 		// Lean elaborates a large negative literal by unification, which
@@ -395,7 +395,7 @@ func leanType(t types.Type) string {
 		}
 		return map[types.BasicKind]string{types.Int: "Int64", types.Int8: "Int8", types.Int16: "Int16", types.Int32: "Int32",
 			types.Int64: "Int64", types.Uint: "UInt64", types.Uint8: "UInt8", types.Uint16: "UInt16",
-			types.Uint32: "UInt32", types.Uint64: "UInt64"}[u.Kind()]
+			types.Uint32: "UInt32", types.Uint64: "UInt64", types.Uintptr: "UInt64"}[u.Kind()]
 	case *types.Slice:
 		return "(Slice " + leanType(u.Elem()) + ")"
 	case *types.Array:

@@ -11,6 +11,11 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Package-level variables that no function changes, with a value that has no call (lookup tables) | A Lean definition. An array also gets a lemma for its size. A variable that a function changes is shared state, which the model does not have. |
 | Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
+| 3-index slices `a[lo:hi:max]` | The model has no capacity, so it panics if `max > len(a)` (Go panics only if `max > cap(a)`). The value is `a[lo:hi]`. |
+| Append functions: a function that returns `append(p, …)` on its slice parameter `p` (or `p`, or the result of another append function on `p`) | The caller must assign the result to the same variable, `v = F(v, …)`, or return it from an append function for the same parameter. Then the old slice has no other name, so the memory that Go shares cannot be seen. |
+| Generic functions whose constraints are unions of types, such as `[T string \| []byte]` | Translated once for each combination of the types (`F_string`, `F_slice_byte`). A call uses the instance of its type arguments. |
+| `uintptr` | 64 bits, as on the platforms of the releases. |
+| Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
 | Structs (values), struct literals, field assignment | |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
@@ -91,7 +96,6 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | Construct | Issue |
 |---|---|
 | String operations other than reading (`+`, conversions to and from `[]rune`, the `strings` package), `fmt.Errorf`, `errors.Is`, error types of the package | not in an issue yet |
-| `return append(p, …)` on a parameter, `uintptr`, type-set constraints such as `string \| []byte`, 3-index slices | #22 |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |

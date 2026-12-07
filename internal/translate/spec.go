@@ -260,6 +260,7 @@ func (c *specCtx) errorf(format string, args ...any) specVal {
 
 // typed gives a variable or field of Go type ty as a contract value.
 func (c *specCtx) typed(s string, ty types.Type) specVal {
+	ty = c.f.t.substType(ty)
 	switch {
 	case isBool(ty):
 		return specVal{s: "(" + s + " = true)", kind: kProp}

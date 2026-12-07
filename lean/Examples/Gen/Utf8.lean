@@ -29,7 +29,7 @@ def acceptRanges : (Slice acceptRange) :=
 
 @[go_simp] theorem acceptRanges.size_eq : acceptRanges.data.size = 16 := rfl
 
-/-- `func FullRune(p []byte) bool` (utf8.go:117) -/
+/-- `func FullRune(p []byte) bool` (utf8.go:113) -/
 def FullRune (p : (Slice UInt8)) : GoM Bool := do
   let n : Int64 := p.len
   if n = 0 then
@@ -50,7 +50,7 @@ abbrev FullRune.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ FullRune p ⦃ fun _ => True ⦄
 
-/-- `func FullRuneInString(s string) bool` (utf8.go:137) -/
+/-- `func FullRuneInString(s string) bool` (utf8.go:133) -/
 def FullRuneInString (s : GoString) : GoM Bool := do
   let n : Int64 := s.len
   if n = 0 then
@@ -71,7 +71,7 @@ abbrev FullRuneInString.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ FullRuneInString s ⦃ fun _ => True ⦄
 
-/-- `func decodeRuneSlow(p []byte) (r rune, size int)` (utf8.go:185) -/
+/-- `func decodeRuneSlow(p []byte) (r rune, size int)` (utf8.go:181) -/
 def decodeRuneSlow (p : (Slice UInt8)) : GoM (Int32 × Int64) := do
   let mut r : Int32 := 0
   let mut size : Int64 := 0
@@ -107,7 +107,7 @@ abbrev decodeRuneSlow.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ decodeRuneSlow p ⦃ fun (r, size) => (((0 ≤ size.toInt) ∧ (size.toInt ≤ 4)) ∧ (size.toInt ≤ (p.size : Int))) ∧ (((p.size : Int) > 0) ↔ (size.toInt > 0)) ⦄
 
-/-- `func DecodeRune(p []byte) (r rune, size int)` (utf8.go:167) -/
+/-- `func DecodeRune(p []byte) (r rune, size int)` (utf8.go:163) -/
 def DecodeRune (p : (Slice UInt8)) : GoM (Int32 × Int64) := do
   let mut r : Int32 := 0
   let mut size : Int64 := 0
@@ -140,7 +140,7 @@ abbrev DecodeRune.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ DecodeRune p ⦃ fun (r, size) => (((0 ≤ size.toInt) ∧ (size.toInt ≤ 4)) ∧ (size.toInt ≤ (p.size : Int))) ∧ (((p.size : Int) > 0) ↔ (size.toInt > 0)) ⦄
 
-/-- `func decodeRuneInStringSlow(s string) (rune, int)` (utf8.go:252) -/
+/-- `func decodeRuneInStringSlow(s string) (rune, int)` (utf8.go:248) -/
 def decodeRuneInStringSlow (s : GoString) : GoM (Int32 × Int64) := do
   let n : Int64 := s.len
   if n < 1 then
@@ -174,7 +174,7 @@ abbrev decodeRuneInStringSlow.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ decodeRuneInStringSlow s ⦃ fun (result0, result1) => (((0 ≤ result1.toInt) ∧ (result1.toInt ≤ 4)) ∧ (result1.toInt ≤ (s.size : Int))) ∧ (((s.size : Int) > 0) ↔ (result1.toInt > 0)) ⦄
 
-/-- `func DecodeRuneInString(s string) (r rune, size int)` (utf8.go:236) -/
+/-- `func DecodeRuneInString(s string) (r rune, size int)` (utf8.go:232) -/
 def DecodeRuneInString (s : GoString) : GoM (Int32 × Int64) := do
   let mut r : Int32 := 0
   let mut size : Int64 := 0
@@ -191,7 +191,7 @@ abbrev DecodeRuneInString.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ DecodeRuneInString s ⦃ fun (r, size) => (((0 ≤ size.toInt) ∧ (size.toInt ≤ 4)) ∧ (size.toInt ≤ (s.size : Int))) ∧ (((s.size : Int) > 0) ↔ (size.toInt > 0)) ⦄
 
-/-- `func RuneStart(b byte) bool` (utf8.go:481) -/
+/-- `func RuneStart(b byte) bool` (utf8.go:509) -/
 def RuneStart (b : UInt8) : GoM Bool := do
   return decide ((b &&& (0xC0 : UInt8)) ≠ 128)
 
@@ -200,7 +200,7 @@ abbrev RuneStart.spec : Prop :=
   ∀ (b : UInt8),
     ⦃ True ⦄ RuneStart b ⦃ fun _ => True ⦄
 
-/-- `func DecodeLastRune(p []byte) (r rune, size int)` (utf8.go:303) -/
+/-- `func DecodeLastRune(p []byte) (r rune, size int)` (utf8.go:299) -/
 def DecodeLastRune (p : (Slice UInt8)) : GoM (Int32 × Int64) := do
   let mut r : Int32 := 0
   let mut size : Int64 := 0
@@ -235,7 +235,7 @@ abbrev DecodeLastRune.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ DecodeLastRune p ⦃ fun (r, size) => (((0 ≤ size.toInt) ∧ (size.toInt ≤ 4)) ∧ (size.toInt ≤ (p.size : Int))) ∧ (((p.size : Int) > 0) ↔ (size.toInt > 0)) ⦄
 
-/-- `func DecodeLastRuneInString(s string) (r rune, size int)` (utf8.go:345) -/
+/-- `func DecodeLastRuneInString(s string) (r rune, size int)` (utf8.go:341) -/
 def DecodeLastRuneInString (s : GoString) : GoM (Int32 × Int64) := do
   let mut r : Int32 := 0
   let mut size : Int64 := 0
@@ -270,7 +270,7 @@ abbrev DecodeLastRuneInString.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ DecodeLastRuneInString s ⦃ fun (r, size) => (((0 ≤ size.toInt) ∧ (size.toInt ≤ 4)) ∧ (size.toInt ≤ (s.size : Int))) ∧ (((s.size : Int) > 0) ↔ (size.toInt > 0)) ⦄
 
-/-- `func RuneLen(r rune) int` (utf8.go:381) -/
+/-- `func RuneLen(r rune) int` (utf8.go:377) -/
 def RuneLen (r : Int32) : GoM Int64 := do
   if r < 0 then
     return -1
@@ -291,7 +291,7 @@ abbrev RuneLen.spec : Prop :=
   ∀ (r : Int32),
     ⦃ True ⦄ RuneLen r ⦃ fun result => ((result.toInt = (-1)) ∨ ((1 ≤ result.toInt) ∧ (result.toInt ≤ 4))) ∧ ((result.toInt = (-1)) ↔ (((r.toInt < 0) ∨ ((55296 ≤ r.toInt) ∧ (r.toInt ≤ 57343))) ∨ (r.toInt > 1114111))) ⦄
 
-/-- `func encodeRuneNonASCII(p []byte, r rune) int` (utf8.go:419) -/
+/-- `func encodeRuneNonASCII(p []byte, r rune) int` (utf8.go:415) -/
 def encodeRuneNonASCII (p : (Slice UInt8)) (r : Int32) : GoM (Int64 × (Slice UInt8)) := do
   let mut p_1 := p
   let i : UInt32 := (conv r : UInt32)
@@ -325,7 +325,7 @@ abbrev encodeRuneNonASCII.spec : Prop :=
   ∀ (p : (Slice UInt8)) (r : Int32),
     ⦃ (p.size : Int) ≥ 4 ⦄ encodeRuneNonASCII p r ⦃ fun (result, p') => ((2 ≤ result.toInt) ∧ (result.toInt ≤ 4)) ∧ ((p'.size : Int) = (p.size : Int)) ⦄
 
-/-- `func EncodeRune(p []byte, r rune) int` (utf8.go:406) -/
+/-- `func EncodeRune(p []byte, r rune) int` (utf8.go:402) -/
 def EncodeRune (p : (Slice UInt8)) (r : Int32) : GoM (Int64 × (Slice UInt8)) := do
   let mut p_1 := p
   if (conv r : UInt32) ≤ 127 then
@@ -340,7 +340,35 @@ abbrev EncodeRune.spec : Prop :=
   ∀ (p : (Slice UInt8)) (r : Int32),
     ⦃ (p.size : Int) ≥ 4 ⦄ EncodeRune p r ⦃ fun (result, p') => (((1 ≤ result.toInt) ∧ (result.toInt ≤ 4)) ∧ ((p'.size : Int) = (p.size : Int))) ∧ (((0 ≤ r.toInt) ∧ (r.toInt < 128)) → ((result.toInt = 1) ∧ (((p'.at! (Int.toNat 0)).toNat : Int) = r.toInt))) ⦄
 
-/-- `func RuneCountInString(s string) (n int)` (utf8.go:470) -/
+/-- `func appendRuneNonASCII(p []byte, r rune) []byte` (utf8.go:463) -/
+def appendRuneNonASCII (p : (Slice UInt8)) (r : Int32) : GoM (Slice UInt8) := do
+  let i : UInt32 := (conv r : UInt32)
+  if i ≤ 2047 then
+    return (← (← p.push ((192 : UInt8) ||| (conv (r >>> 6) : UInt8))).push ((128 : UInt8) ||| ((conv r : UInt8) &&& (63 : UInt8))))
+  else if (i < 55296) ∨ ((57343 < i) ∧ (i ≤ 65535)) then
+    return (← (← (← p.push ((224 : UInt8) ||| (conv (r >>> 12) : UInt8))).push ((128 : UInt8) ||| ((conv (r >>> 6) : UInt8) &&& (63 : UInt8)))).push ((128 : UInt8) ||| ((conv r : UInt8) &&& (63 : UInt8))))
+  else if (i > 65535) ∧ (i ≤ 1114111) then
+    return (← (← (← (← p.push ((240 : UInt8) ||| (conv (r >>> 18) : UInt8))).push ((128 : UInt8) ||| ((conv (r >>> 12) : UInt8) &&& (63 : UInt8)))).push ((128 : UInt8) ||| ((conv (r >>> 6) : UInt8) &&& (63 : UInt8)))).push ((128 : UInt8) ||| ((conv r : UInt8) &&& (63 : UInt8))))
+  else
+    return (← (← (← p.push 239).push 191).push 189)
+
+/-- The contract of `appendRuneNonASCII`. -/
+abbrev appendRuneNonASCII.spec : Prop :=
+  ∀ (p : (Slice UInt8)) (r : Int32),
+    ⦃ (p.size : Int) ≤ 1000000000000 ⦄ appendRuneNonASCII p r ⦃ fun result => (((p.size : Int) + 2) ≤ (result.size : Int)) ∧ ((result.size : Int) ≤ ((p.size : Int) + 4)) ⦄
+
+/-- `func AppendRune(p []byte, r rune) []byte` (utf8.go:451) -/
+def AppendRune (p : (Slice UInt8)) (r : Int32) : GoM (Slice UInt8) := do
+  if (conv r : UInt32) ≤ 127 then
+    return (← p.push (conv r : UInt8))
+  return (← appendRuneNonASCII p r)
+
+/-- The contract of `AppendRune`. -/
+abbrev AppendRune.spec : Prop :=
+  ∀ (p : (Slice UInt8)) (r : Int32),
+    ⦃ (p.size : Int) ≤ 1000000000000 ⦄ AppendRune p r ⦃ fun result => (((p.size : Int) + 1) ≤ (result.size : Int)) ∧ ((result.size : Int) ≤ ((p.size : Int) + 4)) ⦄
+
+/-- `func RuneCountInString(s string) (n int)` (utf8.go:498) -/
 def RuneCountInString (s : GoString) : GoM Int64 := do
   let mut n : Int64 := 0
   let xs := s.runeSlice
@@ -363,7 +391,7 @@ abbrev RuneCountInString.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ RuneCountInString s ⦃ fun n => (0 ≤ n.toInt) ∧ (n.toInt ≤ (s.size : Int)) ⦄
 
-/-- `func RuneCount(p []byte) int` (utf8.go:453) -/
+/-- `func RuneCount(p []byte) int` (utf8.go:481) -/
 def RuneCount (p : (Slice UInt8)) : GoM Int64 := do
   let mut ret : Option Int64 := none
   let np : Int64 := p.len
@@ -390,7 +418,142 @@ abbrev RuneCount.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ RuneCount p ⦃ fun result => (0 ≤ result.toInt) ∧ (result.toInt ≤ (p.size : Int)) ⦄
 
-/-- `func ValidRune(r rune) bool` (utf8.go:487) -/
+/-- `func word[T string | []byte](s T) uintptr` (utf8.go:517) -/
+def word_string (s : GoString) : GoM UInt64 := do
+  if false then
+    return (((conv (← s.get 0) : UInt64) ||| ((conv (← s.get 1) : UInt64) <<< 8)) ||| ((conv (← s.get 2) : UInt64) <<< 16)) ||| ((conv (← s.get 3) : UInt64) <<< 24)
+  return (((((((conv (← s.get 0) : UInt64) ||| ((conv (← s.get 1) : UInt64) <<< 8)) ||| ((conv (← s.get 2) : UInt64) <<< 16)) ||| ((conv (← s.get 3) : UInt64) <<< 24)) ||| ((conv (← s.get 4) : UInt64) <<< 32)) ||| ((conv (← s.get 5) : UInt64) <<< 40)) ||| ((conv (← s.get 6) : UInt64) <<< 48)) ||| ((conv (← s.get 7) : UInt64) <<< 56)
+
+/-- The contract of `word`. -/
+abbrev word_string.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ (s.size : Int) ≥ 8 ⦄ word_string s ⦃ fun _ => True ⦄
+
+/-- `func word[T string | []byte](s T) uintptr` (utf8.go:517) -/
+def word_slice_byte (s : (Slice UInt8)) : GoM UInt64 := do
+  if false then
+    return (((conv (← s.get 0) : UInt64) ||| ((conv (← s.get 1) : UInt64) <<< 8)) ||| ((conv (← s.get 2) : UInt64) <<< 16)) ||| ((conv (← s.get 3) : UInt64) <<< 24)
+  return (((((((conv (← s.get 0) : UInt64) ||| ((conv (← s.get 1) : UInt64) <<< 8)) ||| ((conv (← s.get 2) : UInt64) <<< 16)) ||| ((conv (← s.get 3) : UInt64) <<< 24)) ||| ((conv (← s.get 4) : UInt64) <<< 32)) ||| ((conv (← s.get 5) : UInt64) <<< 40)) ||| ((conv (← s.get 6) : UInt64) <<< 48)) ||| ((conv (← s.get 7) : UInt64) <<< 56)
+
+/-- The contract of `word`. -/
+abbrev word_slice_byte.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ (s.size : Int) ≥ 8 ⦄ word_slice_byte s ⦃ fun _ => True ⦄
+
+/-- `func Valid(p []byte) bool` (utf8.go:525) -/
+def Valid (p : (Slice UInt8)) : GoM Bool := do
+  let mut p_1 := p
+  let mut ret : Option Bool := none
+  p_1 := (← p_1.slice3 0 p_1.len p_1.len)
+  while p_1.len > 0
+    invariant done =>
+      (done → ret = none → ¬ (p_1.len > 0))
+    decreasing (p_1.size : Int).toNat
+  do
+    let p0 : UInt8 := (← p_1.get 0)
+    if p0 < 128 then
+      p_1 := (← p_1.slice 1 p_1.len)
+      if (← if (p_1.len > 8) then (do return decide (((← word_slice_byte p_1) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+        p_1 := (← p_1.slice 8 p_1.len)
+        if (← if (p_1.len > 16) then (do return decide ((((← word_slice_byte p_1) ||| (← word_slice_byte (← p_1.slice 8 p_1.len))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+          p_1 := (← p_1.slice 16 p_1.len)
+          while true
+            invariant done =>
+              True
+            decreasing (p_1.size : Int).toNat
+          do
+            if ¬ (← if (p_1.len > 32) then (do return decide (((((← word_slice_byte p_1) ||| (← word_slice_byte (← p_1.slice 8 p_1.len))) ||| ((← word_slice_byte (← p_1.slice 16 p_1.len)) ||| (← word_slice_byte (← p_1.slice 24 p_1.len)))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+              break
+            p_1 := (← p_1.slice 32 p_1.len)
+      continue
+    let x : UInt8 := (← first.get (conv p0 : Int64))
+    let size : Int64 := (conv (x &&& (7 : UInt8)) : Int64)
+    let accept : acceptRange := (← acceptRanges.get (conv (x >>> 4) : Int64))
+    if size = 2 then
+      if (← if (← if (p_1.len < 2) then pure true else (do return decide ((← p_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← p_1.get 1)))) then
+        ret := some false
+        break
+      p_1 := (← p_1.slice 2 p_1.len)
+    else if size = 3 then
+      if (← if (← if (← if (← if (p_1.len < 3) then pure true else (do return decide ((← p_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← p_1.get 1)))) then pure true else (do return decide ((← p_1.get 2) < 128))) then pure true else (do return decide (191 < (← p_1.get 2)))) then
+        ret := some false
+        break
+      p_1 := (← p_1.slice 3 p_1.len)
+    else if size = 4 then
+      if (← if (← if (← if (← if (← if (← if (p_1.len < 4) then pure true else (do return decide ((← p_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← p_1.get 1)))) then pure true else (do return decide ((← p_1.get 2) < 128))) then pure true else (do return decide (191 < (← p_1.get 2)))) then pure true else (do return decide ((← p_1.get 3) < 128))) then pure true else (do return decide (191 < (← p_1.get 3)))) then
+        ret := some false
+        break
+      p_1 := (← p_1.slice 4 p_1.len)
+    else
+      ret := some false
+      break
+  match ret with
+  | some v => return v
+  | none => pure ()
+  return true
+
+/-- The contract of `Valid`. -/
+abbrev Valid.spec : Prop :=
+  ∀ (p : (Slice UInt8)),
+    ⦃ True ⦄ Valid p ⦃ fun _ => True ⦄
+
+/-- `func ValidString(s string) bool` (utf8.go:579) -/
+def ValidString (s : GoString) : GoM Bool := do
+  let mut s_1 := s
+  let mut ret : Option Bool := none
+  while s_1.len > 0
+    invariant done =>
+      (done → ret = none → ¬ (s_1.len > 0))
+    decreasing (s_1.size : Int).toNat
+  do
+    let s0 : UInt8 := (← s_1.get 0)
+    if s0 < 128 then
+      s_1 := (← s_1.slice 1 s_1.len)
+      if (← if (s_1.len > 8) then (do return decide (((← word_string s_1) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+        s_1 := (← s_1.slice 8 s_1.len)
+        if (← if (s_1.len > 16) then (do return decide ((((← word_string s_1) ||| (← word_string (← s_1.slice 8 s_1.len))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+          s_1 := (← s_1.slice 16 s_1.len)
+          while true
+            invariant done =>
+              True
+            decreasing (s_1.size : Int).toNat
+          do
+            if ¬ (← if (s_1.len > 32) then (do return decide (((((← word_string s_1) ||| (← word_string (← s_1.slice 8 s_1.len))) ||| ((← word_string (← s_1.slice 16 s_1.len)) ||| (← word_string (← s_1.slice 24 s_1.len)))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
+              break
+            s_1 := (← s_1.slice 32 s_1.len)
+      continue
+    let x : UInt8 := (← first.get (conv s0 : Int64))
+    let size : Int64 := (conv (x &&& (7 : UInt8)) : Int64)
+    let accept : acceptRange := (← acceptRanges.get (conv (x >>> 4) : Int64))
+    if size = 2 then
+      if (← if (← if (s_1.len < 2) then pure true else (do return decide ((← s_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← s_1.get 1)))) then
+        ret := some false
+        break
+      s_1 := (← s_1.slice 2 s_1.len)
+    else if size = 3 then
+      if (← if (← if (← if (← if (s_1.len < 3) then pure true else (do return decide ((← s_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← s_1.get 1)))) then pure true else (do return decide ((← s_1.get 2) < 128))) then pure true else (do return decide (191 < (← s_1.get 2)))) then
+        ret := some false
+        break
+      s_1 := (← s_1.slice 3 s_1.len)
+    else if size = 4 then
+      if (← if (← if (← if (← if (← if (← if (s_1.len < 4) then pure true else (do return decide ((← s_1.get 1) < accept.lo))) then pure true else (do return decide (accept.hi < (← s_1.get 1)))) then pure true else (do return decide ((← s_1.get 2) < 128))) then pure true else (do return decide (191 < (← s_1.get 2)))) then pure true else (do return decide ((← s_1.get 3) < 128))) then pure true else (do return decide (191 < (← s_1.get 3)))) then
+        ret := some false
+        break
+      s_1 := (← s_1.slice 4 s_1.len)
+    else
+      ret := some false
+      break
+  match ret with
+  | some v => return v
+  | none => pure ()
+  return true
+
+/-- The contract of `ValidString`. -/
+abbrev ValidString.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ ValidString s ⦃ fun _ => True ⦄
+
+/-- `func ValidRune(r rune) bool` (utf8.go:631) -/
 def ValidRune (r : Int32) : GoM Bool := do
   if (0 ≤ r) ∧ (r < 55296) then
     return true
