@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 10, 2026-12-07, with the M0 to M7 results and issue #12 (sections 8.1 to 8.9). All the milestones are done. Alex can overrule each line that starts with "Decided:".
+Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12 and unicode/utf8 (sections 8.1 to 8.10). All the milestones are done. Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -288,6 +288,13 @@ If they are not, we change the encoding before we write the translator.
 - Added for contracts: `has(m, k)`, `m != nil`, and `iterations()` in the invariant of a `range` loop.
 - The proofs found a real overflow: `DigitSum` overflows on a string of about 2^60 digits, so its contract has a limit on `len(s)`.
 - Not done: string operations other than reading, `fmt.Errorf`, `errors.Is`, error types of the package. A `return` in a loop cannot be named by the invariant (see `docs/subset.md`).
+
+### 8.10 A real package: unicode/utf8
+
+- `examples/utf8` is a copy of `unicode/utf8` from Go 1.27.4, with `//lean:` contracts and no change to the code. A Go test checks that it gives the same results as the standard library. All its 15 functions are proved: no panic, the size of a decoded rune is from 0 to 4 and not more than the input, `RuneLen` and `ValidRune` are exact, and `EncodeRune` writes a byte that equals an ASCII rune. 12 proofs are the default proof; 3 have short proofs by hand that use one table fact (`first_len`, checked by the kernel over 256 entries).
+- To translate it, go2lean got: package-level variables that no function changes (tables), keyed array literals, indexes of other integer types, slice expressions that only read, `string(p)` and `[]byte(s)`, integer conversions in contracts, and a return in a loop that the invariant can name. Lemmas for bytes (shifts, masks), `uint32(r)`, `byte(r)` and `max` went into the library.
+- Decided: a `return` in a loop becomes `ret := some v; break`, with an invariant that `ret` satisfies the contract, because then the proof of each return is where it is, with no change for the user.
+- Not translated (#22): `AppendRune` (`return append(p, …)` on a parameter), and `Valid` and `ValidString` (`uintptr`, a generic `string | []byte` helper, 3-index slices).
 
 ## 9. Risks
 

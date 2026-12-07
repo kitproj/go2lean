@@ -1,0 +1,1 @@
+input.go:4:7: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory) (issue #5)

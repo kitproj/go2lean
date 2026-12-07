@@ -14,3 +14,4 @@ import Examples.Proofs.Pool
 import Examples.Proofs.Mutex
 import Examples.Proofs.Wordcount
 import Examples.Proofs.Parse
+import Examples.Proofs.Utf8

@@ -48,6 +48,12 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	if n, ok := f.names[obj]; ok {
 		return n
 	}
+	if n, ok := f.t.pkgVarNames[obj]; ok {
+		return n
+	}
+	if v, ok := obj.(*types.Var); ok && v.Parent() == f.t.pkg.Scope() {
+		return "sorry" // pkgVars gave the error at the declaration
+	}
 	return f.t.unsupported(id, "the name "+id.Name, 3)
 }
 
@@ -127,13 +133,33 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		}
 		a := atom(f.value(e.X))
 		i := atom(f.value(e.Index))
+		if it := t.info.Types[e.Index].Type; t.info.Types[e.Index].Value == nil && t.leanType(it, e) != "Int64" {
+			// An index of another integer type, such as a byte.
+			i = "(conv " + i + " : Int64)"
+		}
 		if f.pure {
 			// For an invariant: the loop ends only after the index was in range.
 			return val{s: fmt.Sprintf("(%s.at! %s.toInt.toNat)", a, i)}
 		}
 		return val{s: fmt.Sprintf("(← %s.get %s)", a, i)}
 	case *ast.SliceExpr:
-		return val{s: t.unsupported(e, "slice expressions share memory", 5)}
+		// A copy (lean/Go2Lean/Sub.lean). checkAliasing permits a slice
+		// expression on a slice only where no write can be seen through it.
+		if e.Slice3 {
+			return val{s: t.unsupported(e, "slice expressions with a capacity", 5)}
+		}
+		if f.pure {
+			return val{s: t.unsupported(e, "a slice expression in a loop condition", 5)}
+		}
+		x := atom(f.value(e.X))
+		lo, hi := "0", x+".len"
+		if e.Low != nil {
+			lo = atom(f.intIndex(e.Low))
+		}
+		if e.High != nil {
+			hi = atom(f.intIndex(e.High))
+		}
+		return val{s: fmt.Sprintf("(← %s.slice %s %s)", x, lo, hi)}
 	case *ast.StarExpr:
 		return val{s: f.deref(f.value(e.X))}
 	case *ast.TypeAssertExpr:
@@ -158,6 +184,15 @@ func stringLit(v string) string {
 		bs[i] = strconv.Itoa(int(v[i]))
 	}
 	return "(GoString.ofList [" + strings.Join(bs, ", ") + "])"
+}
+
+// intIndex translates an index or a bound as an Int64.
+func (f *funcCtx) intIndex(e ast.Expr) string {
+	i := f.value(e)
+	if f.t.info.Types[e].Value == nil && f.t.leanType(f.t.info.Types[e].Type, e) != "Int64" {
+		i = "(conv " + atom(i) + " : Int64)"
+	}
+	return i
 }
 
 // constant gives a Go constant as a Lean literal.
@@ -320,6 +355,18 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 		}
 		// Go panics on division by zero; Lean gives 0.
 		return "(← " + fn + " " + xs + " " + ys + ")"
+	case token.AND, token.OR, token.XOR, token.AND_NOT:
+		// Lean does not give a literal the type of the other operand of a
+		// bit operation, so a constant gets its type.
+		lt := t.leanType(ty, at)
+		if t.info.Types[x].Value != nil {
+			xs = "(" + strip(xs) + " : " + lt + ")"
+		}
+		if t.info.Types[y].Value != nil {
+			ys = "(" + strip(ys) + " : " + lt + ")"
+		}
+	}
+	switch op {
 	case token.AND:
 		return "(" + xs + " &&& " + ys + ")"
 	case token.OR:
@@ -501,6 +548,17 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	if types.Identical(from.Underlying(), to.Underlying()) {
 		return f.value(c.Args[0])
 	}
+	// string(p) and []byte(s): copies of the bytes.
+	isBytes := func(ty types.Type) bool {
+		sl, ok := ty.Underlying().(*types.Slice)
+		return ok && types.Identical(sl.Elem(), types.Typ[types.Byte])
+	}
+	if isString(to) && isBytes(from) {
+		return "(GoString.ofSlice " + atom(f.value(c.Args[0])) + ")"
+	}
+	if isBytes(to) && isString(from) {
+		return "(GoString.toSlice " + atom(f.value(c.Args[0])) + ")"
+	}
 	if !isInteger(from) || !isInteger(to) {
 		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier), 3)
 	}
@@ -512,16 +570,42 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 }
 
 func (f *funcCtx) compositeLit(e *ast.CompositeLit) string {
+	return f.compositeLitOf(e, f.t.info.Types[e].Type)
+}
+
+// compositeLitOf translates a composite literal of type ty.
+func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 	t := f.t
-	ty := t.info.Types[e].Type
 	switch u := ty.Underlying().(type) {
 	case *types.Slice, *types.Array:
 		var elems []string
+		var elemType types.Type
+		if a, ok := u.(*types.Array); ok {
+			elemType = a.Elem()
+		} else {
+			elemType = u.(*types.Slice).Elem()
+		}
+		pos := 0
 		for _, el := range e.Elts {
-			if _, ok := el.(*ast.KeyValueExpr); ok {
-				return t.unsupported(el, "keys in a slice literal", 3)
+			// A key is a constant index: [16]T{0: a, 4: b}.
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				k, ok := constant.Int64Val(t.info.Types[kv.Key].Value)
+				if !ok || k < int64(pos) {
+					return t.unsupported(el, "keys in a slice literal that are not in increasing order", 3)
+				}
+				for int64(pos) < k {
+					elems = append(elems, t.zero(elemType, e))
+					pos++
+				}
+				el = kv.Value
 			}
-			elems = append(elems, strip(f.value(el)))
+			if cl, ok := el.(*ast.CompositeLit); ok && cl.Type == nil {
+				// An element with no type: {lo, hi}.
+				elems = append(elems, strip(f.compositeLitOf(cl, elemType)))
+			} else {
+				elems = append(elems, strip(f.valueAs(el, elemType)))
+			}
+			pos++
 		}
 		if a, ok := u.(*types.Array); ok {
 			if int64(len(elems)) != a.Len() {

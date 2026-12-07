@@ -80,6 +80,21 @@ elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
       let pf ← mkAppM `Go2Lean.GoMap.size_lt #[d.toExpr]
       let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
       g := g'
+  -- A string has no more runes than bytes (GoString.size_runeSlice_le).
+  let mut seen : Array Expr := #[]
+  let mut terms : Array Expr := #[]
+  terms := terms.push (← instantiateMVars (← g.getType))
+  for d in ← getLCtx do
+    unless d.isImplementationDetail do terms := terms.push (← instantiateMVars d.type)
+  for t in terms do
+    let found := (Expr.find? (fun e => e.isAppOfArity `Go2Lean.GoString.runeSlice 1) t)
+    if let some e := found then
+      let s := e.appArg!
+      unless seen.contains s do
+        seen := seen.push s
+        let pf ← mkAppM `Go2Lean.GoString.size_runeSlice_le #[s]
+        let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+        g := g'
   return [g]
 
 open Lean Elab Tactic Meta in
@@ -142,7 +157,7 @@ macro "go_norm" : tactic => `(tactic| (
     Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not, Bool.and_eq_true, Bool.or_eq_true,
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
-    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow, Nat.reduceMod, UInt8.reduceToNat,
+    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow, Nat.reduceMod, UInt8.reduceToNat, UInt32.reduceToNat,
     Int.natCast_add, Int.natCast_one, Classical.not_not,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
     and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,

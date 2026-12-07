@@ -33,6 +33,7 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 - On `error` values: `err == nil` and `err != nil`.
 - On pointers: `p == nil`, `p != nil`, `p.f` and `*p`. A nil pointer reads as the zero value in a contract, so guard it with `p != nil`. `old(p).f` is the field at the call.
 - `length(p)`: the number of nodes in a chain from `p`, for a struct type with one field that points to the same type (a linked list). It is a good `//lean:decreases` measure for a loop that walks a list.
+- `T(x)` between integer types, where `T` holds each value of `x` (for example `rune(b)` for a byte `b`).
 - A contract cannot call a function.
 
 ## In a range loop
@@ -43,4 +44,4 @@ In each `range` loop, `iterations()` is the number of iterations that are done. 
 
 ## Examples
 
-See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`).
+See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`), `utf8` (a copy of the standard library package `unicode/utf8`, with tables, bytes and slice expressions).
