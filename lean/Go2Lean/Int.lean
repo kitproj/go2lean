@@ -39,6 +39,10 @@ theorem bmod_ediv_of_nonneg' {x y : Int} (h₁ : 0 ≤ x) (h₂ : x < 9223372036
     (x / y).bmod 18446744073709551616 = x / y :=
   bmod_ediv_of_nonneg h₁ (by omega) h₃
 
+/-- `simp` writes `x.toInt.toNat` as `x.toNatClampNeg`, which `omega` does not
+know. -/
+theorem toNatClampNeg_eq (x : Int64) : x.toNatClampNeg = x.toInt.toNat := rfl
+
 /-- `vcgen` and the integer lemmas make two forms of the same cast. `omega` reads
 them as two different values, so `go_int` makes them one form. -/
 theorem natCast_eq_cast (n : Nat) : (NatCast.natCast n : Int) = (n : Int) := rfl
@@ -76,7 +80,7 @@ macro "go_norm" : tactic => `(tactic| (
     Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not,
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
-    Go2Lean.natCast_eq_cast, Int.reducePow,
+    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
     and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,
     false_and, and_false, go_simp] at *) <;>
