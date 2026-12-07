@@ -454,6 +454,20 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 }
 
 func (c *specCtx) call(e *ast.CallExpr) specVal {
+	// T(x) between integer types, where T holds each value of x: the value
+	// does not change, so the contract value is the same integer.
+	if tv := c.info.Types[e.Fun]; tv.IsType() && len(e.Args) == 1 {
+		from, to := c.info.Types[e.Args[0]].Type, tv.Type
+		if !isInteger(from) || !isInteger(to) {
+			return c.errorf("a conversion other than between integer types")
+		}
+		fs, ts := isSigned(from), isSigned(to)
+		fb, tb := intBits(from), intBits(to)
+		if c.info.Types[e.Args[0]].Value == nil && !((fs == ts && fb <= tb) || (!fs && ts && fb < tb)) {
+			return c.errorf("a conversion that can change the value (use a wider type)")
+		}
+		return c.expr(e.Args[0])
+	}
 	id, ok := ast.Unparen(e.Fun).(*ast.Ident)
 	if !ok {
 		return c.errorf("contracts cannot call functions")

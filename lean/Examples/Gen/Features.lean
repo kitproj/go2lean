@@ -139,8 +139,8 @@ abbrev Sum3.spec : Prop :=
 
 /-- `func Bits(x uint32) uint32` (features.go:102) -/
 def Bits (x : UInt32) : GoM UInt32 := do
-  let y : UInt32 := ((x &&& ~~~0xF0) ||| (x &&& 0x0F)) ^^^ 0x3
-  return ((y <<< 2) >>> 1) + (conv ((← Sum3 1 2 3) &&& 0) : UInt32)
+  let y : UInt32 := ((x &&& ~~~(0xF0 : UInt32)) ||| (x &&& (0x0F : UInt32))) ^^^ (0x3 : UInt32)
+  return ((y <<< 2) >>> 1) + (conv ((← Sum3 1 2 3) &&& (0 : Int64)) : UInt32)
 
 /-- The contract of `Bits`. -/
 abbrev Bits.spec : Prop :=

@@ -33,19 +33,26 @@ abbrev Gcd.spec : Prop :=
 
 /-- `func IsPrime(n int) bool` (numbers.go:26) -/
 def IsPrime (n : Int64) : GoM Bool := do
+  let mut ret : Option Bool := none
   if n < 2 then
     return false
   let mut i : Int64 := 2
   while true
     invariant done =>
-      ((2 ≤ i.toInt) ∧ (i.toInt ≤ n.toInt))
+      ((2 ≤ i.toInt) ∧ (i.toInt ≤ n.toInt)) ∧
+        (match ret with | none => True | some result => (¬ (result = true)) ∨ (n.toInt ≥ 2)) ∧
+        (done → ret = none → ¬ (i ≤ (n / i)))
     decreasing (n.toInt - i.toInt).toNat
   do
     if ¬ (i ≤ (← goDiv n i)) then
       break
     if (← goMod n i) = 0 then
-      return false
+      ret := some false
+      break
     i := i + 1
+  match ret with
+  | some v => return v
+  | none => pure ()
   return true
 
 /-- The contract of `IsPrime`. -/

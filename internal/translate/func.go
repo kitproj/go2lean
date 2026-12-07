@@ -42,6 +42,19 @@ type funcCtx struct {
 	// statements. They run before each return, the last one first.
 	deferred []string
 
+	// lastCallResult is the name of the result of the last callWithWriteBack.
+	lastCallResult string
+
+	// retVar is the Lean variable that holds the value of a return in a
+	// loop, or "". A return in a loop becomes ret := some v and break, so
+	// that the loop invariant can say that v satisfies the contract
+	// (retPost). After the loop, the function returns v.
+	retVar  string
+	retPost string
+	// inLoopReturn: the lines that returnStmt writes now are a return in a
+	// loop.
+	inLoopReturn bool
+
 	// pure makes / and % plain Lean operations and a[i] a plain element
 	// access, for a loop condition in an invariant. See forStmt.
 	pure bool
@@ -150,6 +163,22 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	}
 	for i, r := range f.results {
 		f.line(1, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
+	}
+	if returnInLoop(fd.Body) && len(f.inout) == 0 && !hasDefer(fd.Body) {
+		f.retVar = f.tmp("ret")
+		f.line(1, fmt.Sprintf("let mut %s : Option %s := none", f.retVar, atom(resultType)))
+		if post := conj(ensures); post != "True" {
+			pats := append([]string{}, f.resultNames...)
+			pat := "()"
+			switch len(pats) {
+			case 0:
+			case 1:
+				pat = pats[0]
+			default:
+				pat = "(" + strings.Join(pats, ", ") + ")"
+			}
+			f.retPost = fmt.Sprintf("(match %s with | none => True | some %s => %s)", f.retVar, pat, post)
+		}
 	}
 	f.block(fd.Body.List, 1)
 	if sig.Results().Len() == 0 && !terminates(fd.Body.List) {
@@ -387,6 +416,10 @@ func (f *funcCtx) findMutable() {
 }
 
 func (f *funcCtx) line(indent int, s string) {
+	if f.inLoopReturn && strings.HasPrefix(s, "return ") {
+		f.line(indent, fmt.Sprintf("%s := some %s", f.retVar, atom(strings.TrimPrefix(s, "return "))))
+		s = "break"
+	}
 	f.b.WriteString(strings.Repeat("  ", indent))
 	f.b.WriteString(s)
 	f.b.WriteString("\n")
@@ -916,6 +949,7 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	args := t.inoutArgs(call)
 	total := nres + len(args)
 	r := f.tmp("r")
+	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
 	for k, a := range args {
 		id, ok := ast.Unparen(a).(*ast.Ident)
@@ -1020,6 +1054,42 @@ func (f *funcCtx) checkAliasing() {
 		return true
 	})
 
+	// A function that writes no slice can read through slice expressions:
+	// no write can be seen through the copy.
+	writesSlice := false
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		isSlice := func(e ast.Expr) bool {
+			_, ok := t.info.Types[e].Type.Underlying().(*types.Slice)
+			return ok
+		}
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok && isSlice(ix.X) {
+					writesSlice = true
+				}
+			}
+			for _, r := range n.Rhs {
+				if c, ok := ast.Unparen(r).(*ast.CallExpr); ok {
+					if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && id.Name == "append" {
+						writesSlice = true
+					}
+				}
+			}
+		case *ast.IncDecStmt:
+			if ix, ok := ast.Unparen(n.X).(*ast.IndexExpr); ok && isSlice(ix.X) {
+				writesSlice = true
+			}
+		case *ast.CallExpr:
+			for _, a := range t.inoutArgs(n) {
+				if isSlice(a) {
+					writesSlice = true
+				}
+			}
+		}
+		return true
+	})
+
 	// Local pointer variables that hold only new pointers.
 	freshLocals = map[types.Object]bool{}
 	assigned := map[types.Object][]ast.Expr{}
@@ -1114,6 +1184,9 @@ func (f *funcCtx) checkAliasing() {
 			}
 		case *ast.ReturnStmt:
 			for _, r := range n.Results {
+				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
+					t.unsupported(r, "return of a slice expression shares memory with the caller", 5)
+				}
 				if isSliceVar(r) {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
 						t.unsupported(r, "return of a slice or map parameter shares memory with the caller", 5)
@@ -1125,7 +1198,9 @@ func (f *funcCtx) checkAliasing() {
 				checkLit(r, nil)
 			}
 		case *ast.SliceExpr:
-			t.unsupported(n, "slice expressions share memory", 5)
+			if !isString(t.info.Types[n.X].Type) && writesSlice {
+				t.unsupported(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)", 5)
+			}
 		case *ast.CallExpr:
 			seen := map[types.Object]bool{}
 			for _, a := range n.Args {
@@ -1148,6 +1223,42 @@ func (f *funcCtx) checkAliasing() {
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
+	if f.loops > 0 && f.retVar != "" {
+		f.inLoopReturn = true
+		defer func() { f.inLoopReturn = false }()
+	}
+	// return g(p, …) where g writes p: the call and its write-back first,
+	// then the return of its results.
+	var override []string
+	if len(s.Results) == 1 {
+		if call, ok := ast.Unparen(s.Results[0]).(*ast.CallExpr); ok && len(f.t.inoutArgs(call)) > 0 {
+			callee := f.t.calledFunc(call)
+			nres := callee.Type().(*types.Signature).Results().Len()
+			if nres != f.sig.Results().Len() {
+				f.t.unsupported(s, "this return", 3)
+				return
+			}
+			total := nres + len(f.t.inoutArgs(call))
+			f.callWithWriteBack(call, nil, ind)
+			override = make([]string, nres)
+			last := f.lastCallResult
+			for k := range override {
+				override[k] = last + proj(k, total)
+			}
+		}
+	}
+	resVal := func(i int, r ast.Expr) string {
+		if override != nil {
+			return override[i]
+		}
+		return f.valueAs(r, f.sig.Results().At(i).Type())
+	}
+	if override != nil {
+		s = &ast.ReturnStmt{Return: s.Return, Results: make([]ast.Expr, len(override))}
+		for k := range s.Results {
+			s.Results[k] = &ast.BadExpr{}
+		}
+	}
 	if len(f.deferred) > 0 {
 		// Go evaluates the results, then runs the deferred calls.
 		if len(s.Results) == 1 && f.sig.Results().Len() > 1 {
@@ -1158,7 +1269,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		for i, r := range s.Results {
 			tn := f.tmp("rv")
 			ty := f.t.leanType(f.sig.Results().At(i).Type(), s)
-			f.line(ind, fmt.Sprintf("let %s : %s := %s", tn, ty, strip(f.valueAs(r, f.sig.Results().At(i).Type()))))
+			f.line(ind, fmt.Sprintf("let %s : %s := %s", tn, ty, strip(resVal(i, r))))
 			vals = append(vals, tn)
 		}
 		if len(s.Results) == 0 && len(f.results) > 0 {
@@ -1183,7 +1294,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 			return
 		default:
 			for i, r := range s.Results {
-				vals = append(vals, f.valueAs(r, f.sig.Results().At(i).Type()))
+				vals = append(vals, resVal(i, r))
 			}
 		}
 		f.line(ind, "return "+tuple(append(vals, f.inoutValues()...)))
@@ -1194,7 +1305,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		f.line(ind, "return "+tuple(f.resultNames))
 	case len(s.Results) == 0:
 		f.line(ind, "return ()")
-	case len(s.Results) == 1 && f.sig.Results().Len() > 1:
+	case override == nil && len(s.Results) == 1 && f.sig.Results().Len() > 1:
 		call, ok := ast.Unparen(s.Results[0]).(*ast.CallExpr)
 		if !ok {
 			f.t.unsupported(s, "this return", 3)
@@ -1204,7 +1315,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 	default:
 		vals := make([]string, len(s.Results))
 		for i, r := range s.Results {
-			vals[i] = f.valueAs(r, f.sig.Results().At(i).Type())
+			vals[i] = resVal(i, r)
 		}
 		if len(vals) == 1 {
 			vals[0] = strip(vals[0])
@@ -1274,6 +1385,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 		// When the loop ends, the condition is false.
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
+	invs = append(invs, f.retInvariants(s, s.Body, atom(exitCond))...)
 	inv := "True"
 	if len(invs) > 0 {
 		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
@@ -1300,6 +1412,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	}
 	f.switches = saved
 	f.loops--
+	f.afterLoop(s.Body, ind)
 }
 
 func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
@@ -1652,6 +1765,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	if !loopHasExit(s, s.Body) {
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s < %s)", counter, n))
 	}
+	invs = append(invs, f.retInvariants(s, s.Body, fmt.Sprintf("%s < %s", counter, n))...)
 	if dec == "" {
 		dec = fmt.Sprintf("(%s.toInt - %s.toInt).toNat", n, counter)
 	}
@@ -1690,6 +1804,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.block(s.Body.List, ind+1)
 	f.switches = saved
 	f.loops--
+	f.afterLoop(s.Body, ind)
 	_ = elem
 }
 
@@ -1727,6 +1842,100 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	src := f.tmp("xs")
 	f.line(ind, fmt.Sprintf("let %s := %s.%s", src, f.ident(id), fn))
 	return src
+}
+
+// retInvariants gives the invariants of a loop about the return variable:
+// a value in it satisfies the contract, and if the loop ends with no return
+// and has no break, its condition is false.
+func (f *funcCtx) retInvariants(loop ast.Node, body *ast.BlockStmt, cond string) []string {
+	if f.retVar == "" {
+		return nil
+	}
+	var invs []string
+	if f.retPost != "" {
+		invs = append(invs, f.retPost)
+	}
+	if hasReturn(body) && !hasBreak(body) {
+		invs = append(invs, fmt.Sprintf("(done → %s = none → ¬ %s)", f.retVar, cond))
+	}
+	return invs
+}
+
+// afterLoop ends a loop whose body can return: the function returns the
+// value, or an outer loop ends too.
+func (f *funcCtx) afterLoop(body *ast.BlockStmt, ind int) {
+	if f.retVar == "" || !hasReturn(body) {
+		return
+	}
+	if f.loops > 0 {
+		f.line(ind, fmt.Sprintf("if %s.isSome then", f.retVar))
+		f.line(ind+1, "break")
+		return
+	}
+	f.line(ind, fmt.Sprintf("match %s with", f.retVar))
+	f.line(ind, "| some v => return v")
+	f.line(ind, "| none => pure ()")
+}
+
+// hasReturn tells if a body has a return (not in a function literal).
+func hasReturn(body ast.Node) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// hasBreak tells if a loop body has a break of that loop.
+func hasBreak(body ast.Node) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
+			return false
+		case *ast.BranchStmt:
+			if n.Tok == token.BREAK {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// returnInLoop tells if a function body has a return in a loop.
+func returnInLoop(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ForStmt:
+			found = found || hasReturn(n.Body)
+		case *ast.RangeStmt:
+			found = found || hasReturn(n.Body)
+		}
+		return !found
+	})
+	return found
+}
+
+// hasDefer tells if a function body has a defer statement.
+func hasDefer(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.DeferStmt); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // loopHasExit tells if a break or a return in the body of loop can end it.

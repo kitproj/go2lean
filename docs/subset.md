@@ -8,6 +8,9 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. Shift counts must be constants less than the width. |
 | Conversions between integer types | Modulo 2^n, as in Go. |
 | Constants, `min`, `max`, `panic` | |
+| Package-level variables that no function changes, with a value that has no call (lookup tables) | A Lean definition. An array also gets a lemma for its size. A variable that a function changes is shared state, which the model does not have. |
+| Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
+| `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | Structs (values), struct literals, field assignment | |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
@@ -54,7 +57,9 @@ An `error` value is nil or a value that `errors.New` made, with its text. Only a
 
 ## Loops
 
-In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. A `return` in the body of a loop cannot be named by the invariant, so if the proof needs the value that the loop returns, set a variable and `break` (or end the loop with its condition), and return after the loop. See `DigitSum` in `examples/parse`.
+In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done.
+
+A `return` in the body of a loop becomes `ret := some v` and `break` in the model, and the function returns `v` after the loop. The translator adds to each loop invariant that a value in `ret` satisfies the contract (`//lean:ensures`), so the proof of the return is at the `return`. This needs a function with no `defer` that writes no slice parameter; in other functions the invariant cannot name the value, so set a variable, `break`, and return after the loop (see `DigitSum` in `examples/parse`).
 
 ## Pointers
 
@@ -85,7 +90,8 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 
 | Construct | Issue |
 |---|---|
-| String operations other than reading (`+`, `s[i:j]`, conversions, the `strings` package), `fmt.Errorf`, `errors.Is`, error types of the package | not in an issue yet |
+| String operations other than reading (`+`, conversions to and from `[]rune`, the `strings` package), `fmt.Errorf`, `errors.Is`, error types of the package | not in an issue yet |
+| `return append(p, …)` on a parameter, `uintptr`, type-set constraints such as `string \| []byte`, 3-index slices | #22 |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |

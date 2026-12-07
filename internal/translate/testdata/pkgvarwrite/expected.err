@@ -1,0 +1,1 @@
+input.go:3:5: unsupported: package-level variables that a function changes, or with no value or a call in the value (issue #5)
