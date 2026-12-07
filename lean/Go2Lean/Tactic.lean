@@ -26,6 +26,8 @@ macro "go_auto" : tactic => `(tactic| (
     | (go_norm <;> go_heap <;> go_fieldbounds <;> go_nowrap <;> go_tmod <;> go_divmod <;>
         go_inst <;> go_nowrap <;> go_clean <;> omega)
     | (go_norm <;> simp_all <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;> omega)
+    | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;>
+        ((repeat' apply And.intro) <;> first | assumption | omega))
     | (go_norm <;> simp_all <;> done)
     | grind
     | skip))
@@ -48,6 +50,8 @@ macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
     | (go_norm <;> go_heap <;> go_fieldbounds <;> go_nowrap <;> go_tmod <;> go_divmod <;>
         go_inst <;> go_nowrap <;> go_clean <;> omega)
     | (go_norm <;> simp_all <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;> omega)
+    | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;>
+        ((repeat' apply And.intro) <;> first | assumption | omega))
     | (go_norm <;> simp_all <;> done)
     | grind
     | bv_decide

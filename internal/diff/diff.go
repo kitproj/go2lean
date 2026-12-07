@@ -81,7 +81,7 @@ func Run(dir string, opts Options) (*Report, error) {
 				ok = false
 			}
 		}
-		if !ok {
+		if !ok || fn.Trusted {
 			rep.Skipped = append(rep.Skipped, fn.Name)
 			continue
 		}

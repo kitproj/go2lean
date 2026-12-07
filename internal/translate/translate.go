@@ -42,6 +42,7 @@ type Func struct {
 	Obj     *types.Func // the Go function
 	InOut   []int       // the slice parameters that it writes (see findInOut)
 	HasLoop bool        // the body has a loop
+	Trusted bool        // //lean:trusted: no Lean body, and the contract is an axiom
 }
 
 // Result is the translation of one Go package.
@@ -125,6 +126,7 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Instances:  map[*ast.Ident]types.Instance{},
+		Implicits:  map[ast.Node]types.Object{},
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check(pkgName, fset, files, info)
@@ -153,6 +155,11 @@ type translator struct {
 
 	funcNames map[string]bool // package-level function names
 
+	// impls gives, for each interface of the package, the struct types of
+	// the package that implement it. See interfaceDecl.
+	impls      map[*types.TypeName][]*types.TypeName
+	dispatched map[string]bool
+
 	// inout gives, for each function, the indexes of its slice parameters
 	// that it writes. The Lean function returns their final values after
 	// its results. See findInOut.
@@ -169,6 +176,34 @@ func lean_implies(a, b bool) bool     { return true }
 func lean_old[T any](x T) T           { return x }
 func lean_perm[T any](a, b []T) bool  { return true }
 `
+
+// stdModel is the Lean model of a Go standard library function (see
+// lean/Go2Lean/Std.lean).
+type stdModel struct {
+	lean  string // the Lean function
+	inout []int  // the slice arguments that it writes
+}
+
+// stdModels are the standard library functions that have a Lean model.
+var stdModels = map[string]stdModel{
+	"sort.Ints": {lean: "Std.sortInts", inout: []int{0}},
+}
+
+func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
+	if fn.Pkg() == nil || fn.Pkg() == t.pkg {
+		return stdModel{}, false
+	}
+	m, ok := stdModels[fn.Pkg().Path()+"."+fn.Name()]
+	return m, ok
+}
+
+// inoutOf gives the slice and pointer parameters that a function writes.
+func (t *translator) inoutOf(fn *types.Func) []int {
+	if m, ok := t.stdModel(fn); ok {
+		return m.inout
+	}
+	return t.inout[fn]
+}
 
 // valueReceiver tells if a method has a receiver of a struct type of the
 // package, or a pointer to one.
@@ -194,6 +229,9 @@ func (t *translator) funcObj(fd *ast.FuncDecl) *types.Func {
 // funcLeanName gives the Lean name of a function or method: F or T.M.
 func (t *translator) funcLeanName(fn *types.Func) string {
 	sig := fn.Type().(*types.Signature)
+	if m, ok := t.stdModel(fn); ok {
+		return m.lean
+	}
 	if sig.Recv() != nil {
 		rt := sig.Recv().Type()
 		if p, ok := rt.(*types.Pointer); ok {
@@ -252,7 +290,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 					if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
 						args = append([]ast.Expr{sel.X}, args...)
 					}
-					for _, i := range t.inout[callee] {
+					for _, i := range t.inoutOf(callee) {
 						if i < len(args) {
 							if id, ok := ast.Unparen(args[i]).(*ast.Ident); ok {
 								written[t.info.Uses[id]] = true
@@ -366,6 +404,12 @@ func (t *translator) calledFunc(c *ast.CallExpr) *types.Func {
 				return f
 			}
 		}
+		// pkg.F of a standard library package with a model.
+		if f, ok := t.info.Uses[fn.Sel].(*types.Func); ok {
+			if _, ok := t.stdModel(f); ok {
+				return f
+			}
+		}
 	}
 	return nil
 }
@@ -387,7 +431,7 @@ func (t *translator) run() (*Result, error) {
 	mod := pascal(t.pkg.Name())
 	ns := t.opts.Root + "." + mod
 
-	var structs []*ast.TypeSpec
+	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
 	t.funcNames = map[string]bool{}
 	for _, f := range t.files {
@@ -425,6 +469,10 @@ func (t *translator) run() (*Result, error) {
 				case token.TYPE:
 					for _, s := range d.Specs {
 						ts := s.(*ast.TypeSpec)
+						if _, ok := ts.Type.(*ast.InterfaceType); ok && !ts.Assign.IsValid() && ts.TypeParams == nil {
+							ifaces = append(ifaces, ts)
+							continue
+						}
 						if _, ok := ts.Type.(*ast.StructType); !ok || ts.Assign.IsValid() {
 							t.unsupported(ts, "type declarations other than structs", 3)
 							continue
@@ -452,7 +500,15 @@ func (t *translator) run() (*Result, error) {
 		res.Structs = append(res.Structs, t.info.Defs[s.Name].(*types.TypeName))
 	}
 
+	for _, is := range ifaces {
+		b.WriteString("\n")
+		b.WriteString(t.interfaceDecl(is))
+	}
+
+	t.dispatched = map[string]bool{}
 	for _, fd := range funcs {
+		// The dispatchers of the interface methods that fd calls come first.
+		b.WriteString(t.dispatchers(fd))
 		fn := t.funcDecl(fd)
 		b.WriteString("\n")
 		b.WriteString(fn.text)
@@ -466,7 +522,7 @@ func (t *translator) run() (*Result, error) {
 		})
 		obj := t.funcObj(fd)
 		res.Funcs = append(res.Funcs, Func{Name: fn.name, Params: fn.params, Obj: obj,
-			InOut: t.inout[obj], HasLoop: hasLoop})
+			InOut: t.inout[obj], HasLoop: hasLoop, Trusted: fn.trusted})
 	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
@@ -522,6 +578,12 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 			if c, ok := n.(*ast.CallExpr); ok {
 				if fn := t.calledFunc(c); fn != nil {
 					if callee, ok := byObj[fn]; ok {
+						visit(callee)
+					}
+				}
+				// A call of an interface method calls each implementation.
+				for _, m := range t.implMethods(c) {
+					if callee, ok := byObj[m]; ok {
 						visit(callee)
 					}
 				}

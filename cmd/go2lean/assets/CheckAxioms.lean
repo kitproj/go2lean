@@ -28,10 +28,16 @@ def main (args : List String) : IO UInt32 := do
   let thms := env.constants.toList.filterMap fun (n, ci) =>
     if isThm ci && roots.contains n.getRoot && !n.isInternalDetail then some n else none
   let mut bad := 0
+  let mut trusted : Array Name := #[]
   for n in thms do
     let axs ← (collectAxioms n : CoreM (Array Name)).toIO'
       { fileName := "CheckAxioms", fileMap := default } { env }
-    let extra := axs.filter (!allowedAxioms.contains ·)
+    -- A trusted contract (//lean:trusted) is an axiom F.trusted. It is
+    -- permitted, and listed below.
+    for a in axs do
+      if a.isStr && a.getString! == "trusted" && !trusted.contains a then
+        trusted := trusted.push a
+    let extra := axs.filter fun a => !allowedAxioms.contains a && !(a.isStr && a.getString! == "trusted")
     unless extra.isEmpty do
       IO.eprintln s!"{n} uses {extra.toList}"
       bad := bad + 1
@@ -44,9 +50,12 @@ def main (args : List String) : IO UInt32 := do
   let mut unproved := 0
   for n in specs do
     let c := n.getPrefix ++ `correct
-    unless env.contains c do
+    -- A trusted contract has the axiom F.trusted instead of a proof.
+    unless env.contains c || env.contains (n.getPrefix ++ `trusted) do
       IO.eprintln s!"{n} has no proof {c}"
       unproved := unproved + 1
   IO.println s!"checked {thms.length} theorems, {bad} with sorry or other axioms"
+  unless trusted.isEmpty do
+    IO.println s!"the proofs trust these contracts (//lean:trusted): {trusted.toList}"
   IO.println s!"checked {specs.length} contracts, {unproved} without a proof"
   return if bad == 0 && unproved == 0 then 0 else 1

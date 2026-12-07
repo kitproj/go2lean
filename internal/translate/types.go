@@ -47,6 +47,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			}
 			return leanName(ty.Obj().Name())
 		}
+		if it := t.ifaceOf(ty); it != nil {
+			return leanName(it.Name())
+		}
 		if ty.Obj().Name() == "error" && ty.Obj().Pkg() == nil {
 			return t.unsupported(at, "error values", 12)
 		}
@@ -87,6 +90,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 func (t *translator) zero(ty types.Type, at ast.Node) string {
 	if _, ok := ty.(*types.TypeParam); ok {
 		return "default"
+	}
+	if it := t.ifaceOf(ty); it != nil {
+		return leanName(it.Name()) + ".nil"
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:

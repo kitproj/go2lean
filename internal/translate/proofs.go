@@ -25,6 +25,9 @@ func ProofStub(fn Func) string {
 func ProofFile(res *Result, root, existing string) string {
 	var missing []string
 	for _, fn := range res.Funcs {
+		if fn.Trusted {
+			continue // the generated file has the axiom
+		}
 		if !strings.Contains(existing, "theorem "+fn.Name+".correct ") {
 			missing = append(missing, ProofStub(fn))
 		}

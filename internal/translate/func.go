@@ -29,6 +29,10 @@ type funcCtx struct {
 	loops    int // depth of loops
 	switches int // depth of switch statements in the current loop
 
+	// trusted is set by //lean:trusted: the body is not translated, and the
+	// contract is an axiom.
+	trusted bool
+
 	// deferred are the calls of the defer statements so far, as Lean
 	// statements. They run before each return, the last one first.
 	deferred []string
@@ -41,9 +45,10 @@ type funcCtx struct {
 }
 
 type funcOut struct {
-	name   string
-	params []string
-	text   string
+	name    string
+	params  []string
+	text    string
+	trusted bool
 }
 
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
@@ -125,6 +130,9 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Contracts. They must be read before the body, because the results
 	// are added to the function scope.
 	requires, ensures := f.contracts()
+	if f.trusted {
+		return f.trustedDecl(name, tbinders, binders, tparams, params, resultType, requires, ensures)
+	}
 
 	// Body. A parameter that the function changes gets a mutable copy with
 	// its own name, so that old(p) in a loop invariant can name the value at
@@ -167,40 +175,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	fmt.Fprintf(&b, " : GoM %s := do\n", atom(resultType))
 	b.WriteString(f.b.String())
 
-	// The contract.
-	pre := conj(requires)
-	post := conj(ensures)
-	fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
-	fmt.Fprintf(&b, "abbrev %s.spec : Prop :=\n", name)
-	call := name
-	// Name the type arguments: Lean cannot infer a type that only the
-	// result has.
-	for _, tp := range tparams {
-		if tp != "_" {
-			call += fmt.Sprintf(" (%s := %s)", tp, tp)
-		}
-	}
-	for _, p := range params {
-		call += " " + p
-	}
-	resPat := "_"
-	pats := append(append([]string{}, f.resultNames...), f.finalNames...)
-	switch len(pats) {
-	case 0:
-	case 1:
-		resPat = pats[0]
-	default:
-		resPat = "(" + strings.Join(pats, ", ") + ")"
-	}
-	if post == "True" {
-		resPat = "_"
-	}
-	if all := append(tbinders, binders...); len(all) > 0 {
-		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
-		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
-	} else {
-		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
-	}
+	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
 	return funcOut{name: name, params: append(tparams, params...), text: b.String()}
 }
 
@@ -264,6 +239,70 @@ func (f *funcCtx) runDeferred(ind int) {
 	}
 }
 
+// specText gives the contract of a function as a Lean definition F.spec.
+func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []string, requires, ensures []string) string {
+	var b strings.Builder
+	fd := f.fd
+	// The contract.
+	pre := conj(requires)
+	post := conj(ensures)
+	fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
+	fmt.Fprintf(&b, "abbrev %s.spec : Prop :=\n", name)
+	call := name
+	// Name the type arguments: Lean cannot infer a type that only the
+	// result has.
+	for _, tp := range tparams {
+		if tp != "_" {
+			call += fmt.Sprintf(" (%s := %s)", tp, tp)
+		}
+	}
+	for _, p := range params {
+		call += " " + p
+	}
+	resPat := "_"
+	pats := append(append([]string{}, f.resultNames...), f.finalNames...)
+	switch len(pats) {
+	case 0:
+	case 1:
+		resPat = pats[0]
+	default:
+		resPat = "(" + strings.Join(pats, ", ") + ")"
+	}
+	if post == "True" {
+		resPat = "_"
+	}
+	if all := append(tbinders, binders...); len(all) > 0 {
+		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
+		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+	} else {
+		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+	}
+	return b.String()
+}
+
+// trustedDecl translates a function with //lean:trusted: an opaque Lean
+// function, its contract, and the axiom that the contract holds. The axiom
+// check lists each such axiom, so a trusted contract is never hidden.
+func (f *funcCtx) trustedDecl(name string, tbinders, binders, tparams, params []string, resultType string,
+	requires, ensures []string) funcOut {
+	t := f.t
+	fd := f.fd
+	sig := f.sig
+	var b strings.Builder
+	pos := t.fset.Position(fd.Pos())
+	fmt.Fprintf(&b, "/-- `func %s%s` (%s:%d), trusted: go2lean did not translate its body. -/\n",
+		fd.Name.Name, strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"), filepath.Base(pos.Filename), pos.Line)
+	fmt.Fprintf(&b, "opaque %s", name)
+	for _, bd := range append(append([]string{}, tbinders...), binders...) {
+		b.WriteString(" " + bd)
+	}
+	fmt.Fprintf(&b, " : GoM %s\n", atom(resultType))
+	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
+	fmt.Fprintf(&b, "\n/-- The contract of `%s` is trusted (//lean:trusted). -/\n", fd.Name.Name)
+	fmt.Fprintf(&b, "axiom %s.trusted : %s.spec\ngo_spec %s.trusted\n", name, name, name)
+	return funcOut{name: name, params: append(tparams, params...), text: b.String(), trusted: true}
+}
+
 // inoutValues gives the current values of the slice parameters that the
 // function writes.
 func (f *funcCtx) inoutValues() []string {
@@ -309,7 +348,7 @@ func (f *funcCtx) findMutable() {
 				if sel, ok := ast.Unparen(s.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
 					args = append([]ast.Expr{sel.X}, args...)
 				}
-				for _, i := range f.t.inout[callee] {
+				for _, i := range f.t.inoutOf(callee) {
 					if i < len(args) {
 						mark(args[i])
 					}
@@ -413,7 +452,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.LabeledStmt:
 		t.unsupported(s, "labels", 3)
 	case *ast.TypeSwitchStmt:
-		t.unsupported(s, "type switches", 6)
+		f.typeSwitch(s, ind)
 	default:
 		t.unsupported(s, fmt.Sprintf("statement %T", s), 3)
 	}
@@ -445,7 +484,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 					f.t.unsupported(vs, "var with a multi-value call", 3)
 					return
 				}
-				v = f.value(vs.Values[i])
+				v = f.valueAs(vs.Values[i], obj.Type())
 			}
 			f.let(obj, id, v, ind)
 		}
@@ -503,6 +542,31 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		return ok && id.Name == "_"
 	}
 
+	// v, ok := x.(T)
+	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
+		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok {
+			named, ok := t.info.Types[ta.Type].Type.(*types.Named)
+			if t.ifaceOf(t.info.Types[ta.X].Type) == nil || !ok {
+				t.unsupported(s, "this type assertion", 6)
+				return
+			}
+			r := f.tmp("r")
+			f.line(ind, fmt.Sprintf("let %s := match %s with | .%s v => (v, true) | _ => (default, false)",
+				r, atom(f.value(ta.X)), leanName(named.Obj().Name())))
+			for i, l := range s.Lhs {
+				v := r + proj(i, 2)
+				switch {
+				case isBlank(l):
+				case isNew(l) != nil:
+					f.let(isNew(l), l, v, ind)
+				default:
+					f.assign(l, v, ind)
+				}
+			}
+			return
+		}
+	}
+
 	if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
 		// a, b := f(x)
 		call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
@@ -531,9 +595,9 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		case isBlank(l):
 			f.line(ind, "let _ := "+f.value(s.Rhs[0]))
 		case isNew(l) != nil:
-			f.let(isNew(l), l, f.value(s.Rhs[0]), ind)
+			f.let(isNew(l), l, f.valueAs(s.Rhs[0], isNew(l).Type()), ind)
 		default:
-			f.assign(l, f.value(s.Rhs[0]), ind)
+			f.assign(l, f.valueAs(s.Rhs[0], t.info.Types[l].Type), ind)
 		}
 		return
 	}
@@ -788,7 +852,7 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 		args = append([]ast.Expr{sel.X}, args...)
 	}
 	var out []ast.Expr
-	for _, i := range t.inout[callee] {
+	for _, i := range t.inoutOf(callee) {
 		if i < len(args) {
 			out = append(out, args[i])
 		}
@@ -1091,7 +1155,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 	default:
 		vals := make([]string, len(s.Results))
 		for i, r := range s.Results {
-			vals[i] = f.value(r)
+			vals[i] = f.valueAs(r, f.sig.Results().At(i).Type())
 		}
 		if len(vals) == 1 {
 			vals[0] = strip(vals[0])
@@ -1576,4 +1640,59 @@ func loopHasExit(loop ast.Node, body *ast.BlockStmt) bool {
 		return true
 	})
 	return hasExit
+}
+
+// typeSwitch translates `switch v := x.(type)` on an interface of the package
+// to a match on its cases.
+func (f *funcCtx) typeSwitch(s *ast.TypeSwitchStmt, ind int) {
+	t := f.t
+	if s.Init != nil {
+		f.stmt(s.Init, ind)
+	}
+	var x ast.Expr
+	switch a := s.Assign.(type) {
+	case *ast.AssignStmt:
+		x = a.Rhs[0].(*ast.TypeAssertExpr).X
+	case *ast.ExprStmt:
+		x = a.X.(*ast.TypeAssertExpr).X
+	}
+	it := t.ifaceOf(t.info.Types[x].Type)
+	if it == nil {
+		t.unsupported(s, "a type switch on this type", 6)
+		return
+	}
+	f.line(ind, "match "+atom(f.value(x))+" with")
+	hasDefault := false
+	f.switches++
+	for _, c := range s.Body.List {
+		cc := c.(*ast.CaseClause)
+		obj := t.info.Implicits[cc]
+		bind := "_"
+		if obj != nil {
+			bind = f.declare(obj, obj.Name(), 0)
+		}
+		switch {
+		case cc.List == nil:
+			hasDefault = true
+			f.line(ind, "| _ =>")
+		case len(cc.List) != 1:
+			t.unsupported(cc, "a type switch case with more than one type", 6)
+			continue
+		case isNil(t.info, cc.List[0]):
+			f.line(ind, "| .nil =>")
+		default:
+			named, ok := t.info.Types[cc.List[0]].Type.(*types.Named)
+			if !ok {
+				t.unsupported(cc, "this type switch case", 6)
+				continue
+			}
+			f.line(ind, fmt.Sprintf("| .%s %s =>", leanName(named.Obj().Name()), bind))
+		}
+		f.block(cc.Body, ind+1)
+	}
+	f.switches--
+	if !hasDefault {
+		f.line(ind, "| _ =>")
+		f.line(ind+1, "pure ()")
+	}
 }

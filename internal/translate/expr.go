@@ -26,6 +26,12 @@ func (f *funcCtx) value(e ast.Expr) string {
 	return v.s
 }
 
+// valueAs translates an expression to a value of type to: a struct value or
+// nil becomes a case of an interface.
+func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
+	return f.t.convert(f.value(e), f.t.info.Types[e].Type, to)
+}
+
 func (f *funcCtx) ident(id *ast.Ident) string {
 	obj := f.t.info.Uses[id]
 	if obj == nil {
@@ -115,7 +121,13 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.StarExpr:
 		return val{s: f.deref(f.value(e.X))}
 	case *ast.TypeAssertExpr:
-		return val{s: t.unsupported(e, "type assertions", 6)}
+		it := t.ifaceOf(t.info.Types[e.X].Type)
+		named, ok := t.info.Types[e.Type].Type.(*types.Named)
+		if it == nil || !ok {
+			return val{s: t.unsupported(e, "this type assertion", 6)}
+		}
+		return val{s: fmt.Sprintf("(← match %s with | .%s v => pure v | _ => throw (.panic \"interface conversion\"))",
+			atom(f.value(e.X)), leanName(named.Obj().Name()))}
 	}
 	return val{s: t.unsupported(e, fmt.Sprintf("expression %T", e), 3)}
 }
@@ -169,6 +181,18 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		return val{s: "(" + atom(f.boolOf(x)) + op + atom(f.boolOf(y)) + ")"}
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if it := t.ifaceOf(xt); it != nil || (isNil(t.info, e.X) && t.ifaceOf(t.info.Types[e.Y].Type) != nil) {
+			other := e.X
+			if isNil(t.info, e.X) {
+				other = e.Y
+			} else if !isNil(t.info, e.Y) {
+				return val{s: t.unsupported(e, "comparison of two interface values", 6)}
+			}
+			if e.Op == token.EQL {
+				return val{s: atom(f.value(other)) + ".isNil"}
+			}
+			return val{s: "(!" + atom(f.value(other)) + ".isNil)"}
+		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) {
 			// Only a comparison with nil: the model has no pointer identity.
 			other := e.X
@@ -333,7 +357,16 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
 	fn := t.calledFunc(c)
 	if fn == nil {
-		return t.unsupported(c, "calls of functions in other packages, of methods with pointer receivers, or of function values", 6)
+		if it, m := t.ifaceCall(c); it != nil {
+			sel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+			s := leanName(it.Name()) + "." + leanName(m.Name()) + " " + atom(f.value(sel.X))
+			sig := m.Type().(*types.Signature)
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s
+		}
+		return t.unsupported(c, "calls of functions in other packages, of function values, or of methods of interfaces of other packages", 6)
 	}
 	s := t.funcLeanName(fn)
 	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
@@ -352,7 +385,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 		}
 	}
-	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil && fn.Pkg() == t.pkg {
 		recv := f.value(sel.X)
 		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)
 		_, havePtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer)
@@ -372,8 +405,13 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			return t.unsupported(c, "f(g()) with a multi-value g", 3)
 		}
 	}
-	for _, a := range c.Args {
-		s += " " + atom(f.value(a))
+	params := fn.Type().(*types.Signature).Params()
+	for i, a := range c.Args {
+		if i < params.Len() {
+			s += " " + atom(f.valueAs(a, params.At(i).Type()))
+		} else {
+			s += " " + atom(f.value(a))
+		}
 	}
 	return s
 }
