@@ -1,0 +1,193 @@
+# Tutorial: verify your first Go functions
+
+This tutorial verifies two small functions and one concurrent program. Each output below is from a real run.
+
+You need Go, and Lean 4 with `elan` (`curl https://elan.lean-lang.org/elan-init.sh -sSf | sh`). `go2lean init` writes the Lean version (`lean-toolchain`), and `elan` installs it at the first build.
+
+## 1. Install go2lean and make the Lean project
+
+Get the `go2lean` binary for your system from the [releases](https://github.com/kitproj/go2lean/releases), or build it:
+
+```sh
+go install github.com/kitproj/go2lean/cmd/go2lean@latest
+```
+
+In the root of your Go module:
+
+```sh
+$ go2lean init -root Verify
+lean/Verify.lean: made
+lean/scripts/CheckAxioms.lean: made
+lean/.gitignore: made
+lean/lean-toolchain: made
+lean/lakefile.toml: made
+Next: go2lean gen -lean lean -root Verify <package dir>, then go2lean check.
+```
+
+`lean/lakefile.toml` requires the `Go2Lean` Lean library at the tag of your `go2lean` release (for example `v0.1.0`), so the translator and the library agree. A `go2lean` that you build from source uses `main`.
+
+## 2. Write a contract
+
+`mathx/mathx.go`:
+
+```go
+// Package mathx has small integer functions.
+package mathx
+
+// Clamp returns x, limited to the range lo to hi.
+//
+//lean:ensures lo <= result && result <= hi
+func Clamp(x, lo, hi int) int {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+```
+
+A contract is a set of `//lean:` comments in the doc comment of the function. `//lean:ensures` is what is true when the function returns. `result` is the return value. The contract language is Go expressions on mathematical integers, plus `forall`, `exists`, `==>` and `old` (see [contracts.md](contracts.md)).
+
+## 3. Check it
+
+```sh
+$ go2lean check -root Verify ./mathx
+...
+The Go functions with errors:
+mathx.go:7: Clamp: the proof of its contract failed
+    Verify/Proofs/Mathx.lean:15: go_verify could not prove this condition. Write its proof by hand in the proof file, or correct the contract or the code.
+```
+
+`check` translates the package to `lean/Verify/Gen/Mathx.lean`, writes a proof stub to `lean/Verify/Proofs/Mathx.lean` (one time only), and builds the Lean project. The proof failed, and Lean is correct: when `lo > hi`, no result can be in the range. The contract must say that the caller gives `lo <= hi`:
+
+```go
+//lean:requires lo <= hi
+//lean:ensures  lo <= result && result <= hi
+```
+
+Now `check` passes. The proof is about the Lean model of `Clamp`, for all the `int` values that satisfy `//lean:requires`.
+
+## 4. A loop
+
+```go
+// Sum returns the sum of the numbers 0, 1, ..., n-1.
+//
+//lean:requires 0 <= n && n <= 1000000
+//lean:ensures  2*result == n*(n-1)
+func Sum(n int) int {
+	s := 0
+	//lean:invariant 0 <= i && i <= n && 2*s == i*(i-1)
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		s += i
+	}
+	return s
+}
+```
+
+A loop needs an invariant (true before each iteration) and a measure that gets smaller in each iteration (`//lean:decreases`), so that the proof also shows that the loop stops.
+
+`check` fails on `Sum`. The build output shows the condition that `go_verify` could not prove. Its goal has `(s.toInt + i.toInt).bmod (2 ^ 64)`: the proof must show that `s += i` does not overflow. The invariant gives a bound on `s` only through a multiplication, and the automatic proof uses linear arithmetic. So add a linear bound:
+
+```go
+	//lean:invariant 0 <= i && i <= n && 2*s == i*(i-1)
+	//lean:invariant 0 <= s && s <= i*1000000
+```
+
+Now there is no overflow condition, but one condition stays: after one iteration, `2*(s+i) == (i+1)*i`. This is algebra, not linear arithmetic. Write its proof in `lean/Verify/Proofs/Mathx.lean`. `go2lean gen` does not change this file after it makes it:
+
+```lean
+theorem Sum.correct : Sum.spec := by
+  intro n
+  vcgen [Sum]
+  all_goals go_auto
+  -- One iteration: s + i keeps the invariant 2*s == i*(i-1).
+  case vc3 =>
+    have key : (i.toInt + 1) * (i.toInt + 1 - 1) = i.toInt * (i.toInt - 1) + 2 * i.toInt := by
+      grind
+    go_norm
+    all_goals (rw [key]; omega)
+go_spec Sum.correct
+```
+
+`vcgen` makes the verification conditions, `go_auto` proves all of them that it can, and the `case` proves the one that stays (its name, `vc3`, is in the build output).
+
+```sh
+$ go2lean check -root Verify ./mathx
+./mathx → lean/Verify/Gen/Mathx.lean
+Build completed successfully (35 jobs).
+checked 6 theorems, 0 with sorry or other axioms
+checked 2 contracts, 0 without a proof
+```
+
+The last two lines are the axiom check: no proof uses `sorry` or an axiom that is not permitted, and each contract has a proof.
+
+## 5. Compare the model with Go
+
+The proof is about the Lean model. `run-diff` runs the Go functions and their models on the same inputs (edge values such as `MinInt64`, and random values), and compares the results:
+
+```sh
+$ go2lean run-diff ./mathx
+./mathx: 80 calls, 0 with different results
+```
+
+## 6. A concurrent program
+
+`//lean:system` on a function makes it and its goroutines into a state machine. `//lean:terminates` asks for a proof that every execution ends.
+
+```go
+//lean:system
+//lean:terminates
+func Run() {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	out := make(chan int, 3)
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go worker(i, &mu, &wg, out)
+	}
+	wg.Wait()
+	close(out)
+	for range out {
+	}
+}
+
+func worker(id int, mu *sync.Mutex, wg *sync.WaitGroup, out chan<- int) {
+	defer wg.Done()
+	mu.Lock()
+	out <- id
+	mu.Unlock()
+}
+```
+
+First search all the interleavings:
+
+```sh
+$ go2lean explore ./locks
+./locks: Run: no deadlock and no panic in 250 reachable states
+```
+
+Then prove it. `check` writes three proofs: `Run.safe` (no deadlock and no panic, in every schedule), `Run.terminates` (every execution ends), and `Run.locksGranted` (a goroutine that waits at `mu.Lock()` gets the lock: a `leads_to` property). The kernel checks them in a few seconds.
+
+If you remove `mu.Unlock()`, `explore` prints the steps to the deadlock, with Go positions:
+
+```
+./locks: Run: DEADLOCK
+after 12 steps:
+  goroutine 0 (Run): locks.go:16
+  ...
+  goroutine 1 (worker): locks.go:34
+the goroutines that cannot continue:
+  goroutine 0 (Run) at locks.go:23
+  goroutine 2 (worker) at locks.go:31
+  goroutine 3 (worker) at locks.go:31
+```
+
+## Next
+
+- [contracts.md](contracts.md): the contract language.
+- [subset.md](subset.md): the Go that go2lean translates, and its limits.
+- [trust.md](trust.md): what a proof means, and what you must trust.
+- `examples/`: verified examples, from integer functions to an LRU cache and a worker pool.

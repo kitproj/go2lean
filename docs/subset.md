@@ -50,9 +50,12 @@ A function that only reads can copy pointers, for example to walk a list. A cycl
 A function with `//lean:system` in its doc comment starts a concurrent program. It and the functions that it starts with `go` become a state machine (`lean/Go2Lean/Conc.lean`): one step is one channel, `WaitGroup` or mutex operation of one goroutine, so the steps of the goroutines interleave in each possible order. A send on an unbuffered channel and its receive are one step. As in Go, the program ends when the `//lean:system` function returns.
 
 - `go2lean explore` searches all the interleavings and prints the steps to a deadlock or a panic, with their Go positions.
-- The proof stub `S.safe` proves that no reachable state is deadlocked or panicked (send on a closed channel, close of a closed channel, a negative `WaitGroup` counter, unlock of an unlocked mutex). The Lean kernel computes the check of all the reachable states; `Conc.check_sound` proves that the check is sufficient.
+- The proof stub `S.safe` proves that no reachable state is deadlocked or panicked (send on a closed channel, close of a closed channel, a negative `WaitGroup` counter, unlock of an unlocked mutex).
+- With `//lean:terminates` also in the doc comment, the stub `S.terminates` proves that every execution, in every schedule, ends with each goroutine at its end (`Conc.Terminates`). Its corollary `S.locksGranted` is a liveness property (`leads_to`): a goroutine that waits at a `Lock` gets the lock (`Conc.LeadsTo`, `Conc.lock_leadsTo`). See `examples/mutex`.
 
-Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`), so there are no data races; values are integers and booleans (no overflow); the number of reachable states must be finite and small (the kernel check of the worker pool, 228 states, takes about 15 seconds); no `select`, no calls other than `go` in these functions, no `//lean:always` properties yet.
+How the proofs work: compiled Lean code computes a certificate, which is the list of all the reachable states, with the successors and a layer for each state (`conc_cert%`). The Lean kernel then checks the certificate (`Conc.checkCert`): the first state is the initial state, each successor is in the list, no state is deadlocked or panicked, and for termination each step goes to a lower layer. `Conc.cert_safe` and `Conc.cert_terminates` prove that this check is sufficient. The code that computes the certificate is not trusted: if it is wrong, the kernel check fails.
+
+Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`), so there are no data races; values are integers and booleans (no overflow); the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds); no `select`, no `context` package, no calls other than `go` in these functions, no `//lean:always` properties yet. Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
 
 ## Not yet
 
@@ -62,6 +65,6 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |
-| `select`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
-| Liveness properties (`eventually`, `leads_to`) | #8 |
+| `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
+| Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

@@ -1,3 +1,4 @@
+import Lean
 /-
 The model of concurrent Go programs: a state machine, as in TLA+.
 
@@ -32,7 +33,7 @@ inductive Expr where
   | le (a b : Expr)
   | eq (a b : Expr)
   | not (a : Expr)
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 def Expr.eval (locals : List Int) : Expr → Int
   | .lit n => n
@@ -66,7 +67,7 @@ inductive Instr where
   /-- `go f(args)`: start a goroutine that runs function `fn`. -/
   | spawn (fid : Nat) (args : List Expr)
   | halt
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 /-- A function: its instructions, the number of its variables, and the Go
 position of each instruction (for traces). -/
@@ -87,13 +88,13 @@ structure Proc where
   fid : Nat
   pc : Nat
   locals : List Int
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 structure Chan where
   cap : Nat
   buf : List Int
   closed : Bool
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 structure St where
   procs : List Proc
@@ -101,7 +102,7 @@ structure St where
   wgs : List Int
   mutexes : List Bool
   panicked : Bool
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 def instrOf (sys : Sys) (p : Proc) : Instr :=
   ((sys.funcs.getD p.fid default).code).getD p.pc .halt
@@ -275,6 +276,243 @@ theorem check_sound (sys : Sys) (fuel : Nat) (h : check sys fuel = true) :
 /-- No reachable state is deadlocked or panicked. -/
 def Safe (sys : Sys) : Prop :=
   ∀ s, Reachable sys s → deadlocked sys s = false ∧ s.panicked = false
+
+/-! ## Liveness: every goroutine ends
+
+`checkTerm` checks that the reachable states have no cycle: it puts them in
+layers, so that each step goes to a lower layer, and it checks that in each
+state with no step, each goroutine is at its end. Then every execution, in
+every schedule, ends with each goroutine at its end (`checkTerm_sound`). No
+fairness assumption is necessary, because the property holds for every
+schedule. A program that can run forever (a spin lock, a server) has a
+cycle, and the check fails.
+-/
+
+/-- Each goroutine is at its end. -/
+def allDone (sys : Sys) (s : St) : Bool :=
+  s.procs.all fun p => instrOf sys p == .halt
+
+/-- The layer of a state, if it has one. -/
+def rankOf (R : List (St × Nat)) (s : St) : Option Nat :=
+  (R.find? (fun e => e.1 == s)).map (·.2)
+
+/-- Put the states in layers: a state goes in layer k when each of its
+successors is in a layer below k. -/
+def layers (sys : Sys) (S : List St) : Nat → List (St × Nat) → Nat → List (St × Nat)
+  | 0, R, _ => R
+  | fuel + 1, R, k =>
+    let ready := S.filter fun s =>
+      (rankOf R s).isNone && (successors sys s).all (fun t => (rankOf R t).isSome)
+    if ready.isEmpty then R else layers sys S fuel (R ++ ready.map (·, k)) (k + 1)
+
+/-- Each step from a state goes to a state in a lower layer. -/
+def decreases (sys : Sys) (R : List (St × Nat)) (s : St) : Bool :=
+  match rankOf R s with
+  | none => false
+  | some r => (successors sys s).all fun t =>
+    match rankOf R t with
+    | some r' => decide (r' < r)
+    | none => false
+
+def checkTerm (sys : Sys) (fuel : Nat) : Bool :=
+  let S := closure sys fuel [initial sys]
+  let R := layers sys S fuel [] 0
+  S.contains (initial sys) &&
+  S.all (fun s => (successors sys s).all (fun t => S.contains t)) &&
+  S.all (fun s => decreases sys R s) &&
+  S.all (fun s => !(successors sys s).isEmpty || allDone sys s)
+
+/-- `P` holds now, or there is a step and `P` eventually holds after each
+step: on every path from the state, `P` eventually holds. -/
+inductive Eventually (sys : Sys) (P : St → Prop) : St → Prop where
+  | now {s : St} : P s → Eventually sys P s
+  | later {s : St} : successors sys s ≠ [] → (∀ t ∈ successors sys s, Eventually sys P t) →
+      Eventually sys P s
+
+theorem Eventually.mono {sys : Sys} {P Q : St → Prop} (hpq : ∀ s, P s → Q s) :
+    ∀ {s}, Eventually sys P s → Eventually sys Q s := by
+  intro s h
+  induction h with
+  | now hp => exact .now (hpq _ hp)
+  | later hne _ ih => exact .later hne ih
+
+/-- In every execution from a reachable state where `P` holds, `Q` holds later. -/
+def LeadsTo (sys : Sys) (P Q : St → Prop) : Prop :=
+  ∀ s, Reachable sys s → P s → Eventually sys Q s
+
+/-- Every execution ends with each goroutine at its end. -/
+def Terminates (sys : Sys) : Prop :=
+  ∀ s, Reachable sys s → Eventually sys (fun t => allDone sys t = true) s
+
+theorem checkTerm_sound (sys : Sys) (fuel : Nat) (h : checkTerm sys fuel = true) :
+    Terminates sys := by
+  simp only [checkTerm, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
+  obtain ⟨⟨⟨hinit, hclosed⟩, hdec⟩, hend⟩ := h
+  generalize hS : closure sys fuel [initial sys] = S at *
+  generalize hR : layers sys S fuel [] 0 = R at *
+  have hclosed' : ∀ s ∈ S, ∀ t ∈ successors sys s, t ∈ S := fun s hs t ht => by
+    simpa using hclosed s hs t ht
+  -- For each state of S with layer r, P eventually holds: by induction on r.
+  have key : ∀ r, ∀ s ∈ S, rankOf R s = some r → Eventually sys (fun t => allDone sys t = true) s := by
+    intro r
+    induction r using Nat.strongRecOn with
+    | _ r ih =>
+      intro s hs hr
+      by_cases hne : successors sys s = []
+      · have := hend s hs
+        simp [hne] at this
+        exact .now this
+      · refine .later hne fun t ht => ?_
+        have hd := hdec s hs
+        simp only [decreases, hr] at hd
+        have := (List.all_eq_true.mp hd) t ht
+        cases hrt : rankOf R t with
+        | none => simp [hrt] at this
+        | some r' =>
+          simp [hrt] at this
+          exact ih r' this t (hclosed' s hs t ht) hrt
+  intro s hs
+  have hm := reachable_mem hinit hclosed' s hs
+  have hd := hdec s hm
+  cases hr : rankOf R s with
+  | none => simp [decreases, hr] at hd
+  | some r => exact key r s hm hr
+
+/-- Goroutine `i` waits at a `Lock`. -/
+def waitingLock (sys : Sys) (s : St) (i : Nat) : Prop :=
+  i < s.procs.length ∧ ∃ mu, instrOf sys (s.procs.getD i default) = .lock mu
+
+/-- If every execution ends, a goroutine that waits at a `Lock` gets the lock:
+it does not wait there forever. -/
+theorem lock_leadsTo (sys : Sys) (hterm : Terminates sys) (i : Nat) :
+    LeadsTo sys (fun s => waitingLock sys s i) (fun s => ¬ waitingLock sys s i) := by
+  intro s hs _
+  apply Eventually.mono _ (hterm s hs)
+  intro t hdone
+  rintro ⟨hi, mu, hmu⟩
+  simp only [allDone, List.all_eq_true] at hdone
+  have := hdone (t.procs.getD i default) (by simp [List.getD_eq_getElem?_getD, hi])
+  rw [hmu] at this
+  simp at this
+
+/-! ## Certificates
+
+The checks above compute the reachable states in the kernel, which computes
+each state's successors many times. A certificate is faster: compiled code
+computes each reachable state, the indexes of its successors, and its layer;
+`conc_cert%` puts that list in the proof; and the kernel only checks it,
+with one computation of the successors of each state.
+-/
+
+/-- An entry: a state, its layer, and the indexes of its successors. -/
+abbrev Entry := St × Nat × List Nat
+
+/-- The certificate of a system: entry 0 is the initial state. -/
+def certificate (sys : Sys) (fuel : Nat) : List Entry :=
+  let S := closure sys fuel [initial sys]
+  let R := layers sys S fuel [] 0
+  S.map fun s =>
+    (s, (rankOf R s).getD 0, (successors sys s).map fun t => (S.idxOf t))
+
+/-- The entry `j`: its state. -/
+def stateAt (C : List Entry) (j : Nat) : St := (C.getD j default).1
+
+/-- The checks of one entry: the successors are the listed states, and the
+state is not deadlocked or panicked. With `term`, each step goes to a lower
+layer, and a state with no step has each goroutine at its end. -/
+def entryOK (sys : Sys) (C : List Entry) (term : Bool) (e : Entry) : Bool :=
+  let (s, r, js) := e
+  js.all (fun j => decide (j < C.length)) &&
+  successors sys s == js.map (stateAt C) &&
+  !deadlocked sys s && !s.panicked &&
+  (!term || (js.all (fun j => decide ((C.getD j default).2.1 < r)) &&
+    (!js.isEmpty || allDone sys s)))
+
+def checkCert (sys : Sys) (C : List Entry) (term : Bool) : Bool :=
+  (C.head?.map (·.1)) == some (initial sys) && C.all (entryOK sys C term)
+
+theorem stateAt_mem {C : List Entry} {j : Nat} (h : j < C.length) :
+    ∃ e ∈ C, e.1 = stateAt C j := by
+  refine ⟨C[j], List.getElem_mem h, ?_⟩
+  simp [stateAt, List.getD_eq_getElem?_getD, h]
+
+theorem cert_mem {sys : Sys} {C : List Entry} {term : Bool} (h : checkCert sys C term = true) :
+    ∀ s, Reachable sys s → ∃ e ∈ C, e.1 = s := by
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hinit, hall⟩ := h
+  intro s hs
+  induction hs with
+  | init =>
+    cases C with
+    | nil => simp at hinit
+    | cons e C => exact ⟨e, by simp, by simpa using hinit⟩
+  | step _ ht ih =>
+    obtain ⟨e, he, rfl⟩ := ih
+    have hok := hall e he
+    obtain ⟨s, r, js⟩ := e
+    simp only [entryOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
+    obtain ⟨⟨⟨⟨hjs, hsucc⟩, _⟩, _⟩, _⟩ := hok
+    simp only at ht
+    rw [hsucc] at ht
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
+    exact stateAt_mem (hjs j hj)
+
+/-- A certificate that passes the check proves that no reachable state is
+deadlocked or panicked. -/
+theorem cert_safe (sys : Sys) (C : List Entry) (term : Bool) (h : checkCert sys C term = true) :
+    Safe sys := by
+  intro s hs
+  obtain ⟨e, he, rfl⟩ := cert_mem h s hs
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  have hok := h.2 e he
+  obtain ⟨s, r, js⟩ := e
+  simp only [entryOK, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hok
+  exact ⟨hok.1.1.2, hok.1.2⟩
+
+/-- A certificate with `term` that passes the check proves that every
+execution ends with each goroutine at its end. -/
+theorem cert_terminates (sys : Sys) (C : List Entry) (h : checkCert sys C true = true) :
+    Terminates sys := by
+  have hmem := cert_mem h
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  have hall := h.2
+  -- By induction on the layer of the entry.
+  have key : ∀ r, ∀ e ∈ C, e.2.1 = r → Eventually sys (fun t => allDone sys t = true) e.1 := by
+    intro r
+    induction r using Nat.strongRecOn with
+    | _ r ih =>
+      intro e he hr
+      have hok := hall e he
+      obtain ⟨s, r', js⟩ := e
+      simp only at hr
+      subst hr
+      simp only [entryOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq,
+        Bool.not_true, Bool.false_or] at hok
+      obtain ⟨⟨⟨⟨hjs, hsucc⟩, _⟩, _⟩, hlow, hend⟩ := hok
+      by_cases hne : js = []
+      · subst hne
+        simp at hend
+        exact .now hend
+      · have hsne : successors sys s ≠ [] := by
+          rw [hsucc]; simpa using hne
+        refine .later hsne fun t ht => ?_
+        rw [hsucc] at ht
+        obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
+        have hjl := hjs j hj
+        refine ih _ (hlow j hj) (C.getD j default) ?_ rfl
+        simp [List.getD_eq_getElem?_getD, hjl]
+  intro s hs
+  obtain ⟨e, he, rfl⟩ := hmem s hs
+  exact key _ e he rfl
+
+open Lean Elab Term Meta in
+/-- `conc_cert% sys` computes the certificate of `sys` with compiled code,
+and puts it in the term as a literal. The kernel checks it (`checkCert`). -/
+elab "conc_cert% " sys:term : term => do
+  let sysE ← elabTerm sys (some (mkConst ``Sys))
+  let certE := mkApp2 (mkConst ``certificate) sysE (toExpr (100000 : Nat))
+  let C ← unsafe evalExpr (List Entry) (← inferType certE) certE
+  return toExpr C
 
 /-! ## A counterexample trace, for `go2lean explore` -/
 

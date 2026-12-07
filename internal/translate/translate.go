@@ -56,6 +56,9 @@ type Result struct {
 	Structs []*types.TypeName // the struct types, in the order of the model
 	Deps    []string          // the Lean modules of the other packages that it calls
 	Systems []string          // the //lean:system functions: S.system is the state machine
+	// Terminating are the systems with //lean:terminates: every execution
+	// ends with each goroutine at its end.
+	Terminating []string
 }
 
 // Error is a translation error at a source position.
@@ -610,6 +613,11 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))
 		res.Systems = append(res.Systems, leanName(e.Name.Name))
+		for _, d := range t.directives(e.Doc) {
+			if d.kind == "terminates" {
+				res.Terminating = append(res.Terminating, leanName(e.Name.Name))
+			}
+		}
 	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 

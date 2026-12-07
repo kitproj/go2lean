@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 8, 2026-12-06, with the M0 to M6 results (sections 8.1 to 8.7). Alex can overrule each line that starts with "Decided:".
+Status: draft 9, 2026-12-06, with the M0 to M7 results (sections 8.1 to 8.8). All the milestones are done. Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -270,6 +270,15 @@ If they are not, we change the encoding before we write the translator.
 - Decided: the program ends when the `//lean:system` function returns, as in Go. A goroutine that is blocked then is a leak, not a deadlock.
 - The goroutines share no memory, so there are no data races. Not done: `select`, shared memory, `//lean:always` properties.
 
+### 8.8 M7 results (issue #8)
+
+- The exit test passes. `examples/mutex` has three workers that take a `sync.Mutex`. `Run.locksGranted` proves a `leads_to` property: a goroutine that waits at `mu.Lock()` gets the lock. It is a corollary of `Run.terminates`: every execution ends with each goroutine at its end, in every schedule.
+- Decided: liveness is proved through termination (`//lean:terminates`), because a terminating state machine needs no fairness assumption, and the check is a ranking: each state gets a layer, and each step goes to a lower layer. `Conc.Eventually` and `Conc.LeadsTo` are defined for all programs, so general `leads_to` contracts and fairness can come later without a change to the model.
+- Decided: the kernel checks a certificate in place of the full search. Compiled code computes the reachable states, their successors and their layers (`conc_cert%`); the kernel checks the list once (`Conc.checkCert`, with `cert_safe` and `cert_terminates`). The mutex proofs (250 states) take about 3 seconds in place of more than 10 minutes, and the worker pool proof is faster too. The code that computes the certificate is not trusted, and no axiom is added.
+- Documentation: `docs/tutorial.md`, from a real run in a new project. `context` and `select` are not supported (`docs/subset.md`).
+- Release: a tag `v*` builds the `go2lean` binaries for Linux and macOS (amd64 and arm64) and makes a GitHub release. The tag is also the version of the Lean library: `go2lean init` of a release requires `Go2Lean` at that tag, and the release fails if `lean/lakefile.toml` has a different version.
+- Not done: general `//lean:eventually` and `//lean:leads_to` contracts, fairness, and programs that run forever. Maps, strings and errors are #12.
+
 ## 9. Risks
 
 | Risk | Answer |
@@ -285,4 +294,4 @@ If they are not, we change the encoding before we write the translator.
 1. Done: Lean 4.36.0 is installed with `elan` (Homebrew `elan-init`).
 2. Order of work. This plan does sequential code first (M1 to M5) and concurrency after that (M6, M7). If the TLA+ part is the primary interest, M6 can come directly after M2.
 3. Target code. A real Go package that you want to verify would set the feature order better than textbook examples.
-4. Repository: private or public, and the licence.
+4. Repository: private or public, and the licence. The repository is private and has no licence. `go install` and the Lean `require` in `go2lean init` work only for people with access to it.

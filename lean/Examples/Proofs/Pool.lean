@@ -13,6 +13,6 @@ namespace Examples.Pool
 set_option maxRecDepth 100000 in
 /-- No reachable state of the program that Pool starts is deadlocked or panicked. -/
 theorem Pool.safe : Conc.Safe Pool.system :=
-  Conc.check_sound _ 100000 (by decide +kernel)
+  Conc.cert_safe _ (conc_cert% Pool.system) false (by decide +kernel)
 
 end Examples.Pool

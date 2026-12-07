@@ -18,12 +18,28 @@ func ProofStub(fn Func) string {
 }
 
 // SystemProofStub gives the proof that a concurrent program does not
-// deadlock or panic: the Lean kernel computes the check of all its reachable
-// states (see lean/Go2Lean/Conc.lean).
+// deadlock or panic. Compiled code computes a certificate (all reachable
+// states and their successors), and the Lean kernel checks it (see
+// lean/Go2Lean/Conc.lean).
 func SystemProofStub(name string) string {
 	return fmt.Sprintf("set_option maxRecDepth 100000 in\n"+
 		"/-- No reachable state of the program that %s starts is deadlocked or panicked. -/\n"+
-		"theorem %s.safe : Conc.Safe %s.system :=\n  Conc.check_sound _ 100000 (by decide +kernel)\n", name, name, name)
+		"theorem %s.safe : Conc.Safe %s.system :=\n  Conc.cert_safe _ (conc_cert%% %s.system) false (by decide +kernel)\n", name, name, name, name)
+}
+
+// TerminationProofStub gives the proof that every execution of a concurrent
+// program ends with each goroutine at its end, and its corollary for locks:
+// a goroutine that waits at a Lock gets it (leads_to).
+func TerminationProofStub(name string) string {
+	return fmt.Sprintf("set_option maxRecDepth 100000 in\n"+
+		"/-- Every execution of the program that %s starts, in every schedule, ends with each\n"+
+		"goroutine at its end. -/\n"+
+		"theorem %s.terminates : Conc.Terminates %s.system :=\n  Conc.cert_terminates _ (conc_cert%% %s.system) (by decide +kernel)\n\n"+
+		"/-- A goroutine that waits at a Lock gets the lock: it does not wait there forever. -/\n"+
+		"theorem %s.locksGranted (i : Nat) :\n"+
+		"    Conc.LeadsTo %s.system (fun s => Conc.waitingLock %s.system s i)\n"+
+		"      (fun s => ¬ Conc.waitingLock %s.system s i) :=\n"+
+		"  Conc.lock_leadsTo _ %s.terminates i\n", name, name, name, name, name, name, name, name, name)
 }
 
 // ProofFile gives the content of the proof file of a package. existing is
@@ -36,6 +52,11 @@ func ProofFile(res *Result, root, existing string) string {
 	for _, sys := range res.Systems {
 		if !strings.Contains(existing, "theorem "+sys+".safe ") {
 			missing = append(missing, SystemProofStub(sys))
+		}
+	}
+	for _, sys := range res.Terminating {
+		if !strings.Contains(existing, "theorem "+sys+".terminates ") {
+			missing = append(missing, TerminationProofStub(sys))
 		}
 	}
 	for _, fn := range res.Funcs {
