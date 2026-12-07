@@ -9,6 +9,7 @@ A contract is a set of `//lean:` comments. The Go file stays valid Go.
 | `//lean:invariant e` | directly before a `for` or `range` loop | `e` is true before each iteration and when the loop ends. More than one line means "all of them". |
 | `//lean:decreases e` | directly before a `for` loop | An integer that is not negative and gets smaller in each iteration. Required on each `for` loop; not necessary on a `range` loop. |
 | `//lean:trusted` | the doc comment of a function | go2lean does not translate the body. The contract is an axiom: the proofs of callers use it, and the axiom check lists it. Use it for code that go2lean cannot translate yet. |
+| `//lean:may_panic` | the doc comment of a function | The function can panic. The postcondition is true when it returns. Without it, each contract also says that the function does not panic. |
 | `//lean:system` | the doc comment of a function | The function starts a concurrent program. go2lean proves that no schedule deadlocks or panics (`S.safe`). See [subset.md](subset.md#concurrency). |
 | `//lean:terminates` | with `//lean:system` | go2lean also proves that every execution ends (`S.terminates`), and that a goroutine that waits at a `Lock` gets it (`S.locksGranted`, a `leads_to` property). |
 
@@ -27,6 +28,9 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 - `old(x)` is the value of the parameter `x` at the call. In `//lean:ensures`, a slice parameter that the function writes is its final value; `old(a)` is its value at the call.
 - `len(a)` and `a[i]` on slices and arrays. `a[i]` out of range in a contract is the zero value, so guard it with a range condition.
 - `perm(a, b)`: `a` and `b` have the same elements, in any order.
+- On strings: `len(s)` (bytes), `s[i]` (a byte, from 0 to 255), `==`, and string literals.
+- On maps: `m[k]` (the value of `k`, or the zero value), `has(m, k)` (`k` is a key of `m`), `len(m)`, `m == nil` and `m != nil`.
+- On `error` values: `err == nil` and `err != nil`.
 - On pointers: `p == nil`, `p != nil`, `p.f` and `*p`. A nil pointer reads as the zero value in a contract, so guard it with `p != nil`. `old(p).f` is the field at the call.
 - `length(p)`: the number of nodes in a chain from `p`, for a struct type with one field that points to the same type (a linked list). It is a good `//lean:decreases` measure for a loop that walks a list.
 - A contract cannot call a function.
@@ -35,6 +39,8 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 
 In `//lean:invariant` of `for i, v := range a`, `i` is the number of iterations that are done (from 0 to `len(a)`). The translator adds `0 <= i <= len(a)` and `len(a)` does not change.
 
+In each `range` loop, `iterations()` is the number of iterations that are done. Use it in a loop over a map or a string, where the key is not a count: for example `//lean:invariant n <= iterations()`.
+
 ## Examples
 
-See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results).
+See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`).

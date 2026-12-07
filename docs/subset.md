@@ -10,7 +10,10 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Constants, `min`, `max`, `panic` | |
 | Structs (values), struct literals, field assignment | |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
-| `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays and integers, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. |
+| Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
+| Strings (read only): literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes | See "Strings" below. |
+| `error` values: `nil`, `errors.New`, `err == nil`, `err != nil`, `err.Error()` | See "Errors" below. |
+| `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
 | Generic functions, types and methods with the constraints `any` and `comparable` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`). A contract can use `==` only where Go can. |
@@ -18,6 +21,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
+| `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. |
 | Concurrent programs: a `//lean:system` function and the functions that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `sync.WaitGroup`, `sync.Mutex`, `defer` of these calls | A state machine. See "Concurrency" below. |
 | `defer f(args)` at the top level of a function | The arguments are evaluated at the `defer`; the call runs before each `return`. It does not run on a panic, because the model has no `recover`. |
 
@@ -31,6 +35,26 @@ A slice parameter that a function writes (`a[i] = v`, a swap, or a call that wri
 - a return of a slice parameter,
 - the same slice two times in one call,
 - a slice in a struct literal.
+
+The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in one call are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
+
+## Maps
+
+The model of a map is a list of its entries, with no key two times (`lean/Go2Lean/Map.lean`). Contracts use `m[k]` (the value, or the zero value), `has(m, k)`, `len(m)` and `m != nil`.
+
+`for k, v := range m` reads the entries in the order `GoMap.order`, a permutation of the entries that the proofs do not know: its only property is that it is a permutation (`order_perm`). So a proof of a function with `range` over a map holds for each order, as Go requires. The loop must not change the map. The differential test runs the Lean model with the order of the entries, and Go with its random order, so a function whose result depends on the order shows as a difference.
+
+## Strings
+
+A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. Not yet: `+`, conversions between strings and `[]byte` or `[]rune`, `s[i:j]`, and the `strings` and `strconv` packages.
+
+## Errors
+
+An `error` value is nil or a value that `errors.New` made, with its text. Only a comparison with `nil` is permitted: in Go each `errors.New` makes a new pointer, so two errors are not equal. A contract uses `err == nil` and `err != nil`. Not yet: `fmt.Errorf`, `errors.Is`, `errors.As`, and types of the package that implement `error`.
+
+## Loops
+
+In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. A `return` in the body of a loop cannot be named by the invariant, so if the proof needs the value that the loop returns, set a variable and `break` (or end the loop with its condition), and return after the loop. See `DigitSum` in `examples/parse`.
 
 ## Pointers
 
@@ -61,7 +85,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 
 | Construct | Issue |
 |---|---|
-| Maps, strings, `error` values, `//lean:may_panic` | #12 |
+| String operations other than reading (`+`, `s[i:j]`, conversions, the `strings` package), `fmt.Errorf`, `errors.Is`, error types of the package | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |

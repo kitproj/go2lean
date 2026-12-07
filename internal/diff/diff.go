@@ -179,7 +179,12 @@ func allParams(sig *types.Signature) []*types.Var {
 func supported(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		return u.Info()&(types.IsInteger|types.IsBoolean) != 0
+		return u.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0
+	case *types.Map:
+		kb, ok := u.Key().Underlying().(*types.Basic)
+		return ok && kb.Info()&(types.IsInteger|types.IsString) != 0 && supported(u.Elem())
+	case *types.Interface:
+		return isError(t)
 	case *types.Slice:
 		return supported(u.Elem())
 	case *types.Array:
@@ -278,7 +283,40 @@ func (g *gen) value(t types.Type) value {
 			b := strconv.FormatBool(g.rng.Intn(2) == 0)
 			return value{goLit: b, leanLit: b, show: b}
 		}
+		if u.Info()&types.IsString != 0 {
+			return g.str()
+		}
 		return g.int(u)
+	case *types.Interface: // error
+		if g.rng.Intn(2) == 0 {
+			return value{goLit: "error(nil)", leanLit: "(none : Option Err)", show: "nil"}
+		}
+		m := g.str()
+		return value{goLit: "fmt.Errorf(\"%s\", " + m.goLit + ")", leanLit: "(errorsNew " + m.leanLit + ")", show: "error(" + m.show + ")"}
+	case *types.Map:
+		n := g.rng.Intn(5)
+		if g.edge == 0 {
+			n = 0
+		}
+		seen := map[string]bool{}
+		var gs, ls, ss []string
+		for i := 0; i < n; i++ {
+			k := g.value(u.Key())
+			if seen[k.show] {
+				continue
+			}
+			seen[k.show] = true
+			v := g.value(u.Elem())
+			gs = append(gs, k.goLit+": "+v.goLit)
+			ls = append(ls, "("+k.leanLit+", "+v.leanLit+")")
+			ss = append(ss, k.show+":"+v.show)
+		}
+		lt := leanType(t)
+		return value{
+			goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
+			leanLit: "(GoMap.ofList [" + strings.Join(ls, ", ") + "] : " + lt + ")",
+			show:    "map[" + strings.Join(ss, " ") + "]",
+		}
 	case *types.Slice, *types.Array:
 		var elem types.Type
 		n := g.rng.Intn(7)
@@ -320,6 +358,30 @@ func (g *gen) value(t types.Type) value {
 	panic("unsupported type " + t.String())
 }
 
+// str makes a string input: often digits and letters, sometimes a rune of
+// two bytes, and sometimes a byte that is not valid UTF-8.
+func (g *gen) str() value {
+	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff"}
+	n := g.rng.Intn(6)
+	if g.edge == 0 {
+		n = 0
+	}
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString(parts[g.rng.Intn(len(parts))])
+	}
+	s := b.String()
+	bs := make([]string, len(s))
+	for i := 0; i < len(s); i++ {
+		bs[i] = strconv.Itoa(int(s[i]))
+	}
+	return value{goLit: strconv.Quote(s), leanLit: "(GoString.ofList [" + strings.Join(bs, ", ") + "])", show: strconv.Quote(s)}
+}
+
+func isError(t types.Type) bool {
+	return types.Identical(t, types.Universe.Lookup("error").Type())
+}
+
 func qualifier(*types.Package) string { return "" }
 
 func leanType(t types.Type) string {
@@ -328,6 +390,9 @@ func leanType(t types.Type) string {
 		if u.Info()&types.IsBoolean != 0 {
 			return "Bool"
 		}
+		if u.Info()&types.IsString != 0 {
+			return "GoString"
+		}
 		return map[types.BasicKind]string{types.Int: "Int64", types.Int8: "Int8", types.Int16: "Int16", types.Int32: "Int32",
 			types.Int64: "Int64", types.Uint: "UInt64", types.Uint8: "UInt8", types.Uint16: "UInt16",
 			types.Uint32: "UInt32", types.Uint64: "UInt64"}[u.Kind()]
@@ -335,6 +400,11 @@ func leanType(t types.Type) string {
 		return "(Slice " + leanType(u.Elem()) + ")"
 	case *types.Array:
 		return "(Slice " + leanType(u.Elem()) + ")"
+	case *types.Map:
+		return "(GoMap " + leanType(u.Key()) + " " + leanType(u.Elem()) + ")"
+	}
+	if isError(t) {
+		return "(Option Err)"
 	}
 	return types.TypeString(t, qualifier)
 }
@@ -351,7 +421,22 @@ const goHelpers = `func go2leanRun(i int, f func() string) {
 		}()
 		return f()
 	}()
-	fmt.Printf("RESULT %d %s\n", i, s)
+	fmt.Printf("RESULT %d %s\n", i, go2leanEsc(s))
+}
+
+// go2leanEsc writes each byte that is not printable ASCII as \xHH, as the
+// Lean side does: Lean strings cannot hold bytes that are not UTF-8.
+func go2leanEsc(s string) string {
+	var b []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x20 && c < 0x7f && c != '\\' {
+			b = append(b, c)
+		} else {
+			b = append(b, fmt.Sprintf("\\x%02x", c)...)
+		}
+	}
+	return string(b)
 }
 
 `

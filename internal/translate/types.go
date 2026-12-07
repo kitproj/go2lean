@@ -31,7 +31,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		case types.Uint32:
 			return "UInt32"
 		case types.String:
-			return t.unsupported(at, "strings", 12)
+			return "GoString"
 		}
 		return t.unsupported(at, "type "+ty.String(), 3)
 	case *types.TypeParam:
@@ -54,8 +54,8 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			t.useDep(ty.Obj().Pkg())
 			return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
 		}
-		if ty.Obj().Name() == "error" && ty.Obj().Pkg() == nil {
-			return t.unsupported(at, "error values", 12)
+		if isError(ty) {
+			return "(Option Err)"
 		}
 		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 6)
 	case *types.Tuple:
@@ -76,7 +76,12 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		// An array is a value in Go, and so is a Slice in the model.
 		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Map:
-		return t.unsupported(at, "maps", 12)
+		switch ty.Elem().Underlying().(type) {
+		case *types.Slice, *types.Map, *types.Pointer:
+			// m[k] would be a second name for the same memory.
+			return t.unsupported(at, "a map of slices, maps or pointers (shared memory)", 5)
+		}
+		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		return "(Option " + t.leanType(ty.Elem(), at) + ")"
@@ -98,6 +103,9 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	if it := t.ifaceOf(ty); it != nil {
 		return leanName(it.Name()) + ".nil"
 	}
+	if isError(ty) {
+		return "none"
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {
@@ -106,6 +114,11 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		if u.Info()&types.IsInteger != 0 {
 			return "0"
 		}
+		if u.Info()&types.IsString != 0 {
+			return "default"
+		}
+	case *types.Map:
+		return "default"
 	case *types.Struct:
 		return "{}"
 	case *types.Slice:
@@ -183,4 +196,21 @@ func leanName(s string) string {
 		return "«" + s + "»"
 	}
 	return s
+}
+
+// isError tells if a type is the predeclared error interface.
+func isError(ty types.Type) bool {
+	return types.Identical(ty, types.Universe.Lookup("error").Type())
+}
+
+// isString tells if a type is a string type.
+func isString(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+// isMap tells if a type is a map type.
+func isMap(ty types.Type) bool {
+	_, ok := ty.Underlying().(*types.Map)
+	return ok
 }

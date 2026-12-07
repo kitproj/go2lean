@@ -12,3 +12,5 @@ import Examples.Proofs.Shapes
 import Examples.Proofs.Fraction
 import Examples.Proofs.Pool
 import Examples.Proofs.Mutex
+import Examples.Proofs.Wordcount
+import Examples.Proofs.Parse

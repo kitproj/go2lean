@@ -183,6 +183,8 @@ func lean_exists(f any) bool          { return true }
 func lean_implies(a, b bool) bool     { return true }
 func lean_old[T any](x T) T           { return x }
 func lean_perm[T any](a, b []T) bool  { return true }
+func lean_has[K comparable, V any](m map[K]V, k K) bool { return true }
+func lean_iterations() int { return 0 }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
@@ -349,6 +351,13 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						written[t.info.Uses[id]] = true
 					}
 				case *ast.CallExpr:
+					if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 {
+						if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "delete" {
+							if root, _ := ast.Unparen(n.Args[0]).(*ast.Ident); root != nil {
+								written[t.info.Uses[root]] = true
+							}
+						}
+					}
 					callee := t.calledFunc(n)
 					if callee == nil {
 						return true
@@ -370,7 +379,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 			var idx []int
 			for i, p := range params {
 				switch p.Type().Underlying().(type) {
-				case *types.Slice, *types.Pointer:
+				case *types.Slice, *types.Pointer, *types.Map:
 					if written[p] {
 						idx = append(idx, i)
 					}
@@ -404,7 +413,8 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 			}
 			e = x.X
 		case *ast.IndexExpr:
-			if _, isSlice := t.info.Types[x.X].Type.Underlying().(*types.Slice); isSlice {
+			switch t.info.Types[x.X].Type.Underlying().(type) {
+			case *types.Slice, *types.Map:
 				shared = true
 			}
 			e = x.X
