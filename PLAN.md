@@ -294,4 +294,4 @@ If they are not, we change the encoding before we write the translator.
 1. Done: Lean 4.36.0 is installed with `elan` (Homebrew `elan-init`).
 2. Order of work. This plan does sequential code first (M1 to M5) and concurrency after that (M6, M7). If the TLA+ part is the primary interest, M6 can come directly after M2.
 3. Target code. A real Go package that you want to verify would set the feature order better than textbook examples.
-4. Repository: private or public, and the licence. The repository is private and has no licence. `go install` and the Lean `require` in `go2lean init` work only for people with access to it.
+4. Decided by Alex on 2026-12-07: the repository is public, with the MIT licence. Alex changes the visibility in the GitHub settings.

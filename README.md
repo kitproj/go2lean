@@ -106,3 +106,7 @@ make test
 This runs `gofmt`, `go vet`, `go test`, `lake build` and the axiom check. CI runs the same checks. A Go test checks that the models in `lean/Examples/Gen/` are up to date with the Go examples.
 
 `lake build` alone passes if a proof has `sorry`. The axiom check finds it.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
