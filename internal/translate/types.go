@@ -211,6 +211,9 @@ func isString(ty types.Type) bool {
 
 // isMap tells if a type is a map type.
 func isMap(ty types.Type) bool {
+	if ty == nil {
+		return false
+	}
 	_, ok := ty.Underlying().(*types.Map)
 	return ok
 }
