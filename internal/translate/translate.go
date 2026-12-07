@@ -451,6 +451,33 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 	}
 }
 
+// typeOf gives the type of an expression, or nil if go/types records none:
+// it records no type for a package name, as in pkg.Var, or for the v.(type)
+// of a type switch.
+func (t *translator) typeOf(e ast.Expr) types.Type {
+	return t.info.Types[e].Type
+}
+
+// isPointer tells if an expression has a pointer type.
+func (t *translator) isPointer(e ast.Expr) bool {
+	if typ := t.typeOf(e); typ != nil {
+		_, ok := typ.Underlying().(*types.Pointer)
+		return ok
+	}
+	return false
+}
+
+// isSliceOrMap tells if an expression has a slice or map type.
+func (t *translator) isSliceOrMap(e ast.Expr) bool {
+	if typ := t.typeOf(e); typ != nil {
+		switch typ.Underlying().(type) {
+		case *types.Slice, *types.Map:
+			return true
+		}
+	}
+	return false
+}
+
 // sharedRoot gives the root variable of an assignment target, if the
 // target is memory that the root shares with other code: an element of a
 // slice, or a value that a pointer points to. Else it gives nil: an
@@ -466,13 +493,12 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 			}
 			return nil
 		case *ast.SelectorExpr:
-			if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+			if t.isPointer(x.X) {
 				shared = true
 			}
 			e = x.X
 		case *ast.IndexExpr:
-			switch t.info.Types[x.X].Type.Underlying().(type) {
-			case *types.Slice, *types.Map:
+			if t.isSliceOrMap(x.X) {
 				shared = true
 			}
 			e = x.X
@@ -501,7 +527,7 @@ func (t *translator) throughPointer(l ast.Expr) bool {
 	for {
 		switch x := ast.Unparen(e).(type) {
 		case *ast.SelectorExpr:
-			if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+			if t.isPointer(x.X) {
 				return true
 			}
 			e = x.X
