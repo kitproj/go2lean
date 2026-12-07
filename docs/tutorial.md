@@ -6,25 +6,29 @@ You need Go, and Lean 4 with `elan` (`curl https://elan.lean-lang.org/elan-init.
 
 ## 1. Install go2lean and make the Lean project
 
-Get the `go2lean` binary for your system from the [releases](https://github.com/kitproj/go2lean/releases), or build it:
+The best way is to add go2lean as a tool of your Go module (Go 1.24 or later). Then `go.mod` records its version, and you and CI use the same version:
 
 ```sh
-go install github.com/kitproj/go2lean/cmd/go2lean@latest
+go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest
 ```
+
+Then the command is `go tool go2lean`. In this tutorial, `go2lean` means `go tool go2lean`. You can also get a binary from the [releases](https://github.com/kitproj/go2lean/releases), or `go install github.com/kitproj/go2lean/cmd/go2lean@latest`.
 
 In the root of your Go module:
 
 ```sh
-$ go2lean init -root Verify
+$ go tool go2lean init
 lean/Verify.lean: made
 lean/scripts/CheckAxioms.lean: made
 lean/.gitignore: made
 lean/lean-toolchain: made
 lean/lakefile.toml: made
-Next: go2lean gen -lean lean -root Verify <package dir>, then go2lean check.
+Next: add //lean: contracts to your Go functions, then go2lean check ./...
 ```
 
-`lean/lakefile.toml` requires the `Go2Lean` Lean library at the tag of your `go2lean` release (for example `v0.1.0`), so the translator and the library agree. A `go2lean` that you build from source uses `main`.
+`lean/lakefile.toml` requires the `Go2Lean` Lean library at the version of your `go2lean` (for example `v0.1.1`), so the translator and the library agree. A `go2lean` that you build from a clone uses `main`.
+
+The other commands find the `lean` directory in the current directory or a parent directory (up to the root of the Go module), and the library name (`Verify`) in its `lakefile.toml`. So you can run them from each directory of the module. `./...` means each package of the module that has a `//lean:` comment; go2lean does not translate the other packages.
 
 ## 2. Write a contract
 
@@ -53,7 +57,7 @@ A contract is a set of `//lean:` comments in the doc comment of the function. `/
 ## 3. Check it
 
 ```sh
-$ go2lean check -root Verify ./mathx
+$ go2lean check ./mathx
 ...
 The Go functions with errors:
 mathx.go:7: Clamp: the proof of its contract failed
@@ -115,7 +119,7 @@ go_spec Sum.correct
 `vcgen` makes the verification conditions, `go_auto` proves all of them that it can, and the `case` proves the one that stays (its name, `vc3`, is in the build output).
 
 ```sh
-$ go2lean check -root Verify ./mathx
+$ go2lean check ./mathx
 ./mathx → lean/Verify/Gen/Mathx.lean
 Build completed successfully (35 jobs).
 checked 6 theorems, 0 with sorry or other axioms
@@ -169,7 +173,7 @@ $ go2lean explore ./locks
 ./locks: Run: no deadlock and no panic in 250 reachable states
 ```
 
-Then prove it. `check` writes three proofs: `Run.safe` (no deadlock and no panic, in every schedule), `Run.terminates` (every execution ends), and `Run.locksGranted` (a goroutine that waits at `mu.Lock()` gets the lock: a `leads_to` property). The kernel checks them in a few seconds.
+Then prove it. `go2lean check ./locks` writes three proofs: `Run.safe` (no deadlock and no panic, in every schedule), `Run.terminates` (every execution ends), and `Run.locksGranted` (a goroutine that waits at `mu.Lock()` gets the lock: a `leads_to` property). The kernel checks them in a few seconds.
 
 If you remove `mu.Unlock()`, `explore` prints the steps to the deadlock, with Go positions:
 
@@ -184,6 +188,24 @@ the goroutines that cannot continue:
   goroutine 2 (worker) at locks.go:31
   goroutine 3 (worker) at locks.go:31
 ```
+
+## 7. In CI, and with go generate
+
+`go tool go2lean check ./...` translates each package with contracts, builds the Lean project and checks the proofs. It exits with a status that is not zero when a proof fails, so it can be a CI step:
+
+```yaml
+- run: go tool go2lean check ./...
+```
+
+CI needs Lean too: install `elan` as in the first step.
+
+If you want `go generate` to make the Lean files, add this line to a package. It is optional: `check` translates the package too.
+
+```go
+//go:generate go tool go2lean gen .
+```
+
+`go generate ./...` then writes `lean/Verify/Gen/<Package>.lean`, and a proof stub when there is none.
 
 ## Next
 

@@ -12,4 +12,4 @@ go:
 
 lean:
 	cd lean && lake build && lake env lean --run scripts/CheckAxioms.lean
-	go test ./internal/diff/ ./internal/explore/
+	go test ./internal/diff/ ./internal/explore/ ./cmd/go2lean/

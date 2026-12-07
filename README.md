@@ -32,14 +32,22 @@ go run ./cmd/go2lean check -root Examples examples/numbers
 
 ## Install
 
-Get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://github.com/kitproj/go2lean/releases), or `go install github.com/kitproj/go2lean/cmd/go2lean@latest`. Then follow [the tutorial](docs/tutorial.md).
+Add go2lean as a tool of your Go module, so that `go.mod` records its version:
+
+```sh
+go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest
+go tool go2lean init
+go tool go2lean check ./...
+```
+
+Or get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://github.com/kitproj/go2lean/releases). Then follow [the tutorial](docs/tutorial.md). `//go:generate go tool go2lean gen .` in a package is optional.
 
 ## Commands
 
 ```sh
-go2lean init -root Verify                    # make a Lake project in lean/ that uses the Go2Lean library
-go2lean gen -root Verify ./mypkg             # translate; make a proof stub for each new function
-go2lean check -root Verify ./mypkg           # gen, then build and check the proofs
+go2lean init                                 # make a Lake project in lean/ that uses the Go2Lean library
+go2lean gen ./mypkg                          # translate; make a proof stub for each new function
+go2lean check ./...                          # gen each package with contracts, then build and check the proofs
 go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
 go2lean explore ./mypkg                      # search the concurrent programs for a deadlock or a panic
 ```

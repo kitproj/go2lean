@@ -49,7 +49,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintln(stdout, version)
+		fmt.Fprintln(stdout, buildVersion())
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
@@ -71,14 +71,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "run-diff":
 		fs := flags(stderr)
-		leanDir := fs.String("lean", "lean", "the Lean project directory, with Go2Lean built")
+		leanDir := fs.String("lean", "", leanHelp+", with Go2Lean built")
 		cases := fs.Int("cases", 40, "inputs for each function")
 		seed := fs.Int64("seed", 1, "the seed of the random inputs")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		defaults(leanDir, nil)
+		dirs, err := packageDirs(fs.Args())
+		if err != nil {
+			fmt.Fprintf(stderr, "go2lean %s: %v\n", args[0], err)
+			return 1
+		}
 		code := 0
-		for _, dir := range fs.Args() {
+		for _, dir := range dirs {
 			rep, err := diff.Run(dir, diff.Options{LeanDir: *leanDir, Cases: *cases, Seed: *seed})
 			if err != nil {
 				fmt.Fprintf(stderr, "%s: %v\n", dir, err)
@@ -93,12 +99,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return code
 	case "explore":
 		fs := flags(stderr)
-		leanDir := fs.String("lean", "lean", "the Lean project directory, with Go2Lean built")
+		leanDir := fs.String("lean", "", leanHelp+", with Go2Lean built")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		defaults(leanDir, nil)
+		dirs, err := packageDirs(fs.Args())
+		if err != nil {
+			fmt.Fprintf(stderr, "go2lean %s: %v\n", args[0], err)
+			return 1
+		}
 		code := 0
-		for _, dir := range fs.Args() {
+		for _, dir := range dirs {
 			results, err := explore.Run(dir, *leanDir)
 			if err != nil {
 				fmt.Fprintf(stderr, "%s: %v\n", dir, err)
@@ -115,16 +127,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return code
 	case "gen", "check":
 		fs := flags(stderr)
-		leanDir := fs.String("lean", "lean", "the Lean project directory")
-		root := fs.String("root", "Verify", "the Lean library for the generated files")
+		leanDir := fs.String("lean", "", leanHelp)
+		root := fs.String("root", "", rootHelp)
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		defaults(leanDir, root)
 		if fs.NArg() == 0 {
 			fmt.Fprintf(stderr, "go2lean %s: no package directories\n", args[0])
 			return 2
 		}
-		for _, dir := range fs.Args() {
+		dirs, err := packageDirs(fs.Args())
+		if err != nil {
+			fmt.Fprintf(stderr, "go2lean %s: %v\n", args[0], err)
+			return 1
+		}
+		for _, dir := range dirs {
 			if err := gen(dir, *leanDir, *root, stdout); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
@@ -140,6 +158,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "go2lean: unknown command %q\n\n%s", args[0], usage)
 		return 2
+	}
+}
+
+const (
+	leanHelp = "the Lean project directory (default: the lean directory of this directory or a parent, up to the Go module root)"
+	rootHelp = "the Lean library for the generated files (default: the default target of the lakefile.toml, or Verify)"
+)
+
+// defaults sets the flags that were not given.
+func defaults(leanDir, root *string) {
+	if *leanDir == "" {
+		*leanDir = findLeanDir()
+	}
+	if root != nil && *root == "" {
+		*root = findRoot(*leanDir)
 	}
 }
 
