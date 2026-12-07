@@ -40,6 +40,11 @@ type Options struct {
 	// of the package is translated with the exports of the package, which
 	// already include all of its own dependencies.
 	exports map[string]string
+
+	// depFuncs gives the in-out parameters of the functions of the other
+	// packages, by import path. It is shared by all the packages of a run, so
+	// that a package is analysed once.
+	depFuncs map[string]map[string][]int
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -81,6 +86,16 @@ func (e *Error) Error() string {
 
 // Dir translates the Go package in dir. Test files are not read.
 func Dir(dir string, opts Options) (*Result, error) {
+	srcs, err := readDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	opts.Dir = dir
+	return Sources(srcs, opts)
+}
+
+// readDir reads the Go files of the package in dir, except test files.
+func readDir(dir string) (map[string][]byte, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -100,12 +115,20 @@ func Dir(dir string, opts Options) (*Result, error) {
 	if len(srcs) == 0 {
 		return nil, fmt.Errorf("%s: no Go files", dir)
 	}
-	opts.Dir = dir
-	return Sources(srcs, opts)
+	return srcs, nil
 }
 
 // Sources translates one package, given as a map from file name to source.
 func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
+	t, err := check(srcs, opts)
+	if err != nil {
+		return nil, err
+	}
+	return t.run()
+}
+
+// check parses and type-checks one package and makes a translator for it.
+func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.Root == "" {
 		opts.Root = "Gen"
 	}
@@ -147,15 +170,17 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &translator{
+	if opts.depFuncs == nil {
+		opts.depFuncs = map[string]map[string][]int{}
+	}
+	return &translator{
 		fset:  fset,
 		files: files,
 		pkg:   pkg,
 		info:  info,
 		opts:  opts,
 		used:  map[*ast.CommentGroup]bool{},
-	}
-	return t.run()
+	}, nil
 }
 
 type translator struct {
@@ -174,8 +199,7 @@ type translator struct {
 	impls      map[*types.TypeName][]*types.TypeName
 	dispatched map[string]bool
 
-	depFuncs map[string]map[string][]int // in-out parameters of other packages
-	deps     map[string]bool             // Lean modules of other packages that are used
+	deps map[string]bool // Lean modules of other packages that are used
 
 	// inout gives, for each function, the indexes of its slice parameters
 	// that it writes. The Lean function returns their final values after
@@ -243,25 +267,50 @@ func (t *translator) depModule(p *types.Package) string {
 	return t.opts.Root + "." + pascal(p.Name())
 }
 
-// depInOut gives the in-out parameters of a function of another package:
-// the translator translates that package to find them.
+// depInOut gives the in-out parameters of a function of another package.
+// It only analyses that package, as findInOut does, and does not translate
+// it: a large dependency would take minutes.
 func (t *translator) depInOut(fn *types.Func) []int {
-	if t.depFuncs == nil {
-		t.depFuncs = map[string]map[string][]int{}
-	}
 	path := fn.Pkg().Path()
-	funcs, ok := t.depFuncs[path]
+	funcs, ok := t.opts.depFuncs[path]
 	if !ok {
 		funcs = map[string][]int{}
+		// Set first, so that a cycle that go list would reject cannot loop.
+		t.opts.depFuncs[path] = funcs
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
-		if res, err := Dir(dir, Options{Root: t.opts.Root, exports: t.opts.exports}); err == nil {
-			for _, f := range res.Funcs {
-				funcs[f.Obj.Name()] = f.InOut
+		if srcs, err := readDir(dir); err == nil {
+			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs}
+			if dt, err := check(srcs, opts); err == nil {
+				dt.findInOut(dt.funcDecls())
+				for fn, idx := range dt.inout {
+					funcs[fn.Name()] = idx
+				}
 			}
 		}
-		t.depFuncs[path] = funcs
 	}
 	return funcs[fn.Name()]
+}
+
+// funcDecls gives the functions of the package that the translator can
+// translate, in the order of the files.
+func (t *translator) funcDecls() []*ast.FuncDecl {
+	var funcs []*ast.FuncDecl
+	for _, f := range t.files {
+		if t.fset.Position(f.Pos()).Filename == builtinsFile {
+			continue
+		}
+		for _, d := range f.Decls {
+			d, ok := d.(*ast.FuncDecl)
+			if !ok || d.Body == nil || d.Name.Name == "init" || d.Name.Name == "_" {
+				continue
+			}
+			if d.Recv != nil && !t.valueReceiver(d) {
+				continue
+			}
+			funcs = append(funcs, d)
+		}
+	}
+	return funcs
 }
 
 func (t *translator) useDep(p *types.Package) {
