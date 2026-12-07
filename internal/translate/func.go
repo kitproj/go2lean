@@ -54,6 +54,9 @@ type funcCtx struct {
 	// inLoopReturn: the lines that returnStmt writes now are a return in a
 	// loop.
 	inLoopReturn bool
+	// loopInd is the indent of the loop whose contracts are read now: a
+	// value for entry(x) is saved there, before the loop.
+	loopInd int
 
 	// pure makes / and % plain Lean operations and a[i] a plain element
 	// access, for a loop condition in an invariant. See forStmt.
@@ -88,14 +91,18 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		t.unsupported(fd, "variadic functions", 3)
 	}
 	name := t.funcLeanName(obj)
+	if t.monoSuffix != "" {
+		name += "_" + t.monoSuffix
+	}
 
 	// Type parameters: implicit, with instances for the zero value and ==.
+	// An instance of a function with union constraints has none.
 	var tbinders, tparams []string
 	tpl := sig.TypeParams()
 	if sig.RecvTypeParams().Len() > 0 {
 		tpl = sig.RecvTypeParams()
 	}
-	if tpl != nil && tpl.Len() > 0 {
+	if tpl != nil && tpl.Len() > 0 && t.typeSubst == nil {
 		var names, insts []string
 		for i := 0; i < tpl.Len(); i++ {
 			tp := tpl.At(i)
@@ -144,6 +151,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.mut[p] = true
 	}
 	f.checkAliasing()
+	f.checkAppendRet()
 
 	// Contracts. They must be read before the body, because the results
 	// are added to the function scope.
@@ -1192,7 +1200,7 @@ func (f *funcCtx) checkAliasing() {
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
 					t.unsupported(r, "return of a slice expression shares memory with the caller", 5)
 				}
-				if isSliceVar(r) {
+				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
 						t.unsupported(r, "return of a slice or map parameter shares memory with the caller", 5)
 					}
@@ -1370,13 +1378,23 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	}
 	cond, exitCond := "true", "true"
 	if s.Cond != nil {
-		if hasCall(f.t.info, s.Cond) {
-			f.t.unsupported(s.Cond, "a function call in a loop condition", 3)
-		}
 		cond = f.cond(s.Cond)
-		f.pure = true
-		exitCond = f.cond(s.Cond)
-		f.pure = false
+		// A condition with a call or a slice expression is evaluated in the
+		// body (checkInBody), and the invariant cannot repeat it.
+		impure := hasCall(f.t.info, s.Cond)
+		ast.Inspect(s.Cond, func(n ast.Node) bool {
+			if _, ok := n.(*ast.SliceExpr); ok {
+				impure = true
+			}
+			return !impure
+		})
+		if impure {
+			exitCond = ""
+		} else {
+			f.pure = true
+			exitCond = f.cond(s.Cond)
+			f.pure = false
+		}
 	}
 	// If the condition divides by a variable, it can panic, so it has
 	// (← goDiv …), which cannot be in the while condition or in the
@@ -1384,13 +1402,14 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// The invariant uses plain division: the loop exits only after the
 	// condition was evaluated without a panic, so the divisor is not zero.
 	checkInBody := strings.Contains(cond, "(←")
+	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, false)
 	hasExit := loopHasExit(s, s.Body)
-	if !hasExit {
+	if !hasExit && exitCond != "" {
 		// When the loop ends, the condition is false.
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
-	invs = append(invs, f.retInvariants(s, s.Body, atom(exitCond))...)
+	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	inv := "True"
 	if len(invs) > 0 {
 		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
@@ -1760,6 +1779,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.line(ind, fmt.Sprintf("let mut %s : %s := 0", counter, cty))
 
 	f.rangeCounter = counter
+	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, true)
 	f.rangeCounter = ""
 	auto := []string{fmt.Sprintf("(0 ≤ %s.toInt ∧ %s.toInt ≤ %s.toInt)", counter, counter, n)}
@@ -1860,8 +1880,8 @@ func (f *funcCtx) retInvariants(loop ast.Node, body *ast.BlockStmt, cond string)
 	if f.retPost != "" {
 		invs = append(invs, f.retPost)
 	}
-	if hasReturn(body) && !hasBreak(body) {
-		invs = append(invs, fmt.Sprintf("(done → %s = none → ¬ %s)", f.retVar, cond))
+	if hasReturn(body) && !hasBreak(body) && cond != "" {
+		invs = append(invs, fmt.Sprintf("(done → %s = none → ¬ %s)", f.retVar, atom(cond)))
 	}
 	return invs
 }

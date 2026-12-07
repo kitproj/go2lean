@@ -194,6 +194,11 @@ type translator struct {
 
 	funcNames map[string]bool // package-level function names
 
+	// typeSubst and monoSuffix are the instance of a generic function with
+	// union constraints that is translated now (see mono.go).
+	typeSubst  map[*types.TypeParam]types.Type
+	monoSuffix string
+
 	// pkgVarNames are the package-level variables that no function changes:
 	// constants in the model, with their Lean names.
 	pkgVarNames map[types.Object]string
@@ -209,6 +214,10 @@ type translator struct {
 	// that it writes. The Lean function returns their final values after
 	// its results. See findInOut.
 	inout map[*types.Func][]int
+
+	// appendRet gives, for each append function, the index of its slice
+	// parameter (see appendret.go).
+	appendRet map[*types.Func]int
 }
 
 const builtinsFile = "lean_contracts.go"
@@ -222,6 +231,7 @@ func lean_old[T any](x T) T           { return x }
 func lean_perm[T any](a, b []T) bool  { return true }
 func lean_has[K comparable, V any](m map[K]V, k K) bool { return true }
 func lean_iterations() int { return 0 }
+func lean_entry[T any](x T) T { return x }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
@@ -457,9 +467,13 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 
 // typeOf gives the type of an expression, or nil if go/types records none:
 // it records no type for a package name, as in pkg.Var, or for the v.(type)
-// of a type switch.
+// of a type switch. In an instance of a generic function with union
+// constraints (mono.go), a type parameter is its type in the instance.
 func (t *translator) typeOf(e ast.Expr) types.Type {
-	return t.info.Types[e].Type
+	if ty := t.info.Types[e].Type; ty != nil {
+		return t.substType(ty)
+	}
+	return nil
 }
 
 // isPointer tells if an expression has a pointer type.
@@ -670,6 +684,7 @@ func (t *translator) run() (*Result, error) {
 	allFuncs := funcs
 	funcs = t.order(seq)
 	t.findInOut(funcs)
+	t.findAppendRet(funcs)
 	vars := t.pkgVars(varDecls, allFuncs)
 
 	var b strings.Builder
@@ -699,20 +714,28 @@ func (t *translator) run() (*Result, error) {
 	for _, fd := range funcs {
 		// The dispatchers of the interface methods that fd calls come first.
 		b.WriteString(t.dispatchers(fd))
-		fn := t.funcDecl(fd)
-		b.WriteString("\n")
-		b.WriteString(fn.text)
-		hasLoop := false
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			switch n.(type) {
-			case *ast.ForStmt, *ast.RangeStmt:
-				hasLoop = true
-			}
-			return !hasLoop
-		})
-		obj := t.funcObj(fd)
-		res.Funcs = append(res.Funcs, Func{Name: fn.name, Params: fn.params, Obj: obj,
-			InOut: t.inout[obj], HasLoop: hasLoop, Trusted: fn.trusted})
+		insts := t.monoInstances(t.funcObj(fd))
+		if insts == nil {
+			insts = []monoInst{{}}
+		}
+		for _, in := range insts {
+			t.typeSubst, t.monoSuffix = in.subst, in.suffix
+			fn := t.funcDecl(fd)
+			t.typeSubst, t.monoSuffix = nil, ""
+			b.WriteString("\n")
+			b.WriteString(fn.text)
+			hasLoop := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				switch n.(type) {
+				case *ast.ForStmt, *ast.RangeStmt:
+					hasLoop = true
+				}
+				return !hasLoop
+			})
+			obj := t.funcObj(fd)
+			res.Funcs = append(res.Funcs, Func{Name: fn.name, Params: fn.params, Obj: obj,
+				InOut: t.inout[obj], HasLoop: hasLoop, Trusted: fn.trusted})
+		}
 	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")

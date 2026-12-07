@@ -9,6 +9,7 @@ import (
 
 // leanType gives the Lean type of a Go type. Go int and uint are 64 bits wide.
 func (t *translator) leanType(ty types.Type, at ast.Node) string {
+	ty = t.substType(ty)
 	switch ty := ty.(type) {
 	case *types.Basic:
 		switch ty.Kind() {
@@ -22,7 +23,8 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return "Int16"
 		case types.Int32: // also rune
 			return "Int32"
-		case types.Uint, types.Uint64:
+		case types.Uint, types.Uint64, types.Uintptr:
+			// uintptr is 64 bits, as on the platforms of the releases.
 			return "UInt64"
 		case types.Uint8: // also byte
 			return "UInt8"
@@ -97,6 +99,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 
 // zero gives the Go zero value of a type, as a Lean term.
 func (t *translator) zero(ty types.Type, at ast.Node) string {
+	ty = t.substType(ty)
 	if _, ok := ty.(*types.TypeParam); ok {
 		return "default"
 	}
@@ -166,7 +169,7 @@ func intBits(ty types.Type) int {
 		return 16
 	case types.Int32, types.Uint32:
 		return 32
-	case types.Int, types.Int64, types.Uint, types.Uint64:
+	case types.Int, types.Int64, types.Uint, types.Uint64, types.Uintptr:
 		return 64
 	}
 	return 0

@@ -120,7 +120,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.FuncLit:
 		return val{s: t.unsupported(e, "function literals", 5)}
 	case *ast.IndexExpr:
-		xt := t.info.Types[e.X].Type.Underlying()
+		xt := t.typeOf(e.X).Underlying()
 		switch xt.(type) {
 		case *types.Slice, *types.Array:
 		case *types.Map:
@@ -145,9 +145,6 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.SliceExpr:
 		// A copy (lean/Go2Lean/Sub.lean). checkAliasing permits a slice
 		// expression on a slice only where no write can be seen through it.
-		if e.Slice3 {
-			return val{s: t.unsupported(e, "slice expressions with a capacity", 5)}
-		}
 		if f.pure {
 			return val{s: t.unsupported(e, "a slice expression in a loop condition", 5)}
 		}
@@ -158,6 +155,10 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		}
 		if e.High != nil {
 			hi = atom(f.intIndex(e.High))
+		}
+		if e.Slice3 {
+			// The model has no capacity: see Slice.slice3.
+			return val{s: fmt.Sprintf("(← %s.slice3 %s %s %s)", x, lo, hi, atom(f.intIndex(e.Max)))}
 		}
 		return val{s: fmt.Sprintf("(← %s.slice %s %s)", x, lo, hi)}
 	case *ast.StarExpr:
@@ -413,7 +414,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 			case "panic":
 				return val{s: "(← throw " + f.panicValue(c) + ")"}
 			case "len":
-				at := t.info.Types[c.Args[0]].Type
+				at := t.typeOf(c.Args[0])
 				switch at.Underlying().(type) {
 				case *types.Slice, *types.Array, *types.Map:
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
@@ -443,6 +444,17 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.value(c.Args[1])), t.leanType(st.Elem(), c))}
 			case "append":
+				// append(p, …) on the parameter of an append function, in a
+				// return (checkAppendRet): a new slice in the model.
+				if own := f.appendParam(); own != nil && len(c.Args) > 0 && !c.Ellipsis.IsValid() {
+					if id, ok := ast.Unparen(c.Args[0]).(*ast.Ident); ok && t.info.Uses[id] == own {
+						cur := f.ident(id)
+						for _, x := range c.Args[1:] {
+							cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
+						}
+						return val{s: cur}
+					}
+				}
 				return val{s: t.unsupported(c, "append other than a = append(a, …)", 5)}
 			case "delete":
 				return val{s: t.unsupported(c, "delete other than as a statement on a map variable", 12)}
@@ -479,6 +491,10 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		return t.unsupported(c, "calls of functions in other packages, of function values, or of methods of interfaces of other packages", 6)
 	}
 	s := t.funcLeanName(fn)
+	if suffix := t.callInstance(c, fn); suffix != "" {
+		// An instance of a function with union constraints: no type arguments.
+		return f.instanceCall(s+"_"+suffix, c, fn)
+	}
 	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
 	var targs []ast.Expr
 	switch ix := ast.Unparen(c.Fun).(type) {
@@ -651,4 +667,19 @@ func isErrorsNew(info *types.Info, c *ast.CallExpr) bool {
 	}
 	fn, ok := info.Uses[sel.Sel].(*types.Func)
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == "New"
+}
+
+// instanceCall translates a call of an instance of a generic function with
+// union constraints: the arguments, with no type arguments.
+func (f *funcCtx) instanceCall(name string, c *ast.CallExpr, fn *types.Func) string {
+	params := fn.Type().(*types.Signature).Params()
+	s := name
+	for i, a := range c.Args {
+		if i < params.Len() {
+			s += " " + atom(f.valueAs(a, f.t.substType(params.At(i).Type())))
+		} else {
+			s += " " + atom(f.value(a))
+		}
+	}
+	return s
 }

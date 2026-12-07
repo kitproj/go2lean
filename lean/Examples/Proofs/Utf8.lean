@@ -115,4 +115,38 @@ theorem ValidRune.correct : ValidRune.spec := by
   go_verify [ValidRune]
 go_spec ValidRune.correct
 
+theorem appendRuneNonASCII.correct : appendRuneNonASCII.spec := by
+  intro p r
+  go_verify [appendRuneNonASCII]
+go_spec appendRuneNonASCII.correct
+
+theorem AppendRune.correct : AppendRune.spec := by
+  intro p r
+  go_verify [AppendRune]
+go_spec AppendRune.correct
+
+theorem word_string.correct : word_string.spec := by
+  intro s
+  go_verify [word_string]
+go_spec word_string.correct
+
+theorem word_slice_byte.correct : word_slice_byte.spec := by
+  intro s
+  go_verify [word_slice_byte]
+go_spec word_slice_byte.correct
+
+set_option maxHeartbeats 2000000 in
+/-- No panic: the checks of the length come before each index. -/
+theorem Valid.correct : Valid.spec := by
+  intro p
+  go_verify [Valid]
+go_spec Valid.correct
+
+set_option maxHeartbeats 2000000 in
+/-- No panic: the checks of the length come before each index. -/
+theorem ValidString.correct : ValidString.spec := by
+  intro s
+  go_verify [ValidString]
+go_spec ValidString.correct
+
 end Examples.Utf8

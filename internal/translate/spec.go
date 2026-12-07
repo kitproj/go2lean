@@ -260,6 +260,7 @@ func (c *specCtx) errorf(format string, args ...any) specVal {
 
 // typed gives a variable or field of Go type ty as a contract value.
 func (c *specCtx) typed(s string, ty types.Type) specVal {
+	ty = c.f.t.substType(ty)
 	switch {
 	case isBool(ty):
 		return specVal{s: "(" + s + " = true)", kind: kProp}
@@ -539,6 +540,20 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		v := c.expr(e.Args[0])
 		c.old = saved
 		return v
+	case "lean_entry":
+		// The value of a variable when the loop starts: saved before it.
+		id, ok := ast.Unparen(e.Args[0]).(*ast.Ident)
+		if !ok || c.d.kind != "invariant" {
+			return c.errorf("entry(x) needs a variable, in a loop invariant")
+		}
+		obj := c.info.Uses[id]
+		n, ok := c.f.names[obj]
+		if !ok {
+			return c.errorf("entry(x) needs a variable of the function")
+		}
+		saved := c.f.tmp(n + "_entry")
+		c.f.line(c.f.loopInd, fmt.Sprintf("let %s := %s", saved, n))
+		return c.typed(saved, obj.Type())
 	case "lean_iterations":
 		if c.f.rangeCounter == "" {
 			return c.errorf("iterations() is permitted only in an invariant of a range loop")
@@ -582,6 +597,7 @@ func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
 //	old(e)                 →  lean_old(e)
 //	perm(a, b)             →  lean_perm(a, b)
 //	has(m, k)              →  lean_has(m, k)
+//	entry(x)               →  lean_entry(x)
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -667,7 +683,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm", "length", "has", "iterations"} {
+		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry"} {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
 				b.WriteString("lean_")
 			}
