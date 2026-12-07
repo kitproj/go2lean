@@ -39,8 +39,8 @@ name = "%[2]s"
 // project uses: the tag of this release (such as v0.1.0), or main for a
 // build that is not a release.
 func libraryRev() string {
-	if strings.HasPrefix(version, "v") {
-		return version
+	if v := buildVersion(); strings.HasPrefix(v, "v") {
+		return v
 	}
 	return "main"
 }
@@ -68,6 +68,6 @@ func initProject(leanDir, root string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "%s: made\n", path)
 	}
-	fmt.Fprintf(stdout, "Next: go2lean gen -lean %s -root %s <package dir>, then go2lean check.\n", leanDir, root)
+	fmt.Fprintln(stdout, "Next: add //lean: contracts to your Go functions, then go2lean check ./...")
 	return nil
 }
