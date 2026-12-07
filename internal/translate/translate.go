@@ -124,6 +124,7 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 		Scopes: map[ast.Node]*types.Scope{},
 
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Instances:  map[*ast.Ident]types.Instance{},
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check(pkgName, fset, files, info)
@@ -311,6 +312,16 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 	}
 }
 
+func identOf(e ast.Expr) *ast.Ident {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x
+	case *ast.SelectorExpr:
+		return x.Sel
+	}
+	return nil
+}
+
 // throughPointer tells if an assignment target is behind a pointer.
 func (t *translator) throughPointer(l ast.Expr) bool {
 	e := l
@@ -334,7 +345,17 @@ func (t *translator) throughPointer(l ast.Expr) bool {
 // calledFunc gives the function or method of the package that a call calls,
 // or nil.
 func (t *translator) calledFunc(c *ast.CallExpr) *types.Func {
-	switch fn := ast.Unparen(c.Fun).(type) {
+	fun := ast.Unparen(c.Fun)
+	// F[int](x): an explicit instantiation.
+	switch ix := fun.(type) {
+	case *ast.IndexExpr:
+		if _, ok := t.info.Instances[identOf(ix.X)]; ok {
+			fun = ix.X
+		}
+	case *ast.IndexListExpr:
+		fun = ix.X
+	}
+	switch fn := fun.(type) {
 	case *ast.Ident:
 		if f, ok := t.info.Uses[fn].(*types.Func); ok && f.Pkg() == t.pkg {
 			return f
@@ -386,10 +407,7 @@ func (t *translator) run() (*Result, error) {
 					t.unsupported(d, "functions without a body", 6)
 					continue
 				}
-				if d.Type.TypeParams != nil {
-					t.unsupported(d, "generic functions", 6)
-					continue
-				}
+
 				if d.Name.Name == "init" || d.Name.Name == "_" {
 					t.unsupported(d, "init functions", 6)
 					continue
@@ -407,7 +425,7 @@ func (t *translator) run() (*Result, error) {
 				case token.TYPE:
 					for _, s := range d.Specs {
 						ts := s.(*ast.TypeSpec)
-						if _, ok := ts.Type.(*ast.StructType); !ok || ts.TypeParams != nil || ts.Assign.IsValid() {
+						if _, ok := ts.Type.(*ast.StructType); !ok || ts.Assign.IsValid() {
 							t.unsupported(ts, "type declarations other than structs", 3)
 							continue
 						}
@@ -555,7 +573,18 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	st := obj.Type().Underlying().(*types.Struct)
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-- `type %s struct` -/\n", s.Name.Name)
-	fmt.Fprintf(&b, "structure %s where\n", leanName(s.Name.Name))
+	tparams := ""
+	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
+		var names []string
+		var insts []string
+		for i := 0; i < named.TypeParams().Len(); i++ {
+			tp := named.TypeParams().At(i)
+			names = append(names, leanName(tp.Obj().Name()))
+			insts = append(insts, t.constraintInstances(tp, s)...)
+		}
+		tparams = " (" + strings.Join(names, " ") + " : Type) " + strings.Join(insts, " ")
+	}
+	fmt.Fprintf(&b, "structure %s%s where\n", leanName(s.Name.Name), tparams)
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
 		if f.Embedded() {
@@ -573,7 +602,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			selfPtr = append(selfPtr, st.Field(i).Name())
 		}
 	}
-	if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) {
+	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
+		// A generic structure: Lean derives Inhabited from the instances of
+		// its parameters.
+		b.WriteString("  deriving Inhabited\n")
+	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) {
 		b.WriteString("  deriving Repr, Inhabited\n")
 	} else {
 		b.WriteString("  deriving Repr, DecidableEq, Inhabited\n")
@@ -588,6 +621,24 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some (n : %s) :\n    %s.chainLength (some n) = %s.chainLength n.%s + 1 := by\n  rw [%s.chainLength]\n", n, n, n, n, f, n)
 	}
 	return b.String()
+}
+
+// constraintInstances gives the Lean instance binders for a type parameter:
+// [Inhabited T] for the zero value, and [DecidableEq T] for comparable.
+// Other constraints are not supported yet.
+func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
+	n := leanName(tp.Obj().Name())
+	out := []string{"[Inhabited " + n + "]"}
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	switch {
+	case ok && iface.Empty():
+	case ok && iface.NumMethods() == 0 && iface.IsComparable() &&
+		types.Identical(tp.Constraint(), types.Universe.Lookup("comparable").Type()):
+		out = append(out, "[DecidableEq "+n+"]")
+	default:
+		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any and comparable are supported)", 6)
+	}
+	return out
 }
 
 // containsRecursive tells if a type contains a struct type that contains

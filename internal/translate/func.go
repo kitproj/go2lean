@@ -66,6 +66,27 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	}
 	name := t.funcLeanName(obj)
 
+	// Type parameters: implicit, with instances for the zero value and ==.
+	var tbinders, tparams []string
+	tpl := sig.TypeParams()
+	if sig.RecvTypeParams().Len() > 0 {
+		tpl = sig.RecvTypeParams()
+	}
+	if tpl != nil && tpl.Len() > 0 {
+		var names, insts []string
+		for i := 0; i < tpl.Len(); i++ {
+			tp := tpl.At(i)
+			names = append(names, leanName(tp.Obj().Name()))
+			f.usedNames[leanName(tp.Obj().Name())] = true
+			insts = append(insts, t.constraintInstances(tp, fd)...)
+		}
+		tbinders = append([]string{"{" + strings.Join(names, " ") + " : Type}"}, insts...)
+		tparams = append(names, make([]string, len(insts))...)
+		for i := len(names); i < len(tparams); i++ {
+			tparams[i] = "_"
+		}
+	}
+
 	// Parameters, with the receiver first.
 	var params, binders []string
 	allPs := allParams(sig)
@@ -140,7 +161,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	fmt.Fprintf(&b, "/-- `func %s%s%s` (%s:%d) -/\n", recv, fd.Name.Name,
 		strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"), filepath.Base(pos.Filename), pos.Line)
 	fmt.Fprintf(&b, "def %s", name)
-	for _, bd := range binders {
+	for _, bd := range append(tbinders, binders...) {
 		b.WriteString(" " + bd)
 	}
 	fmt.Fprintf(&b, " : GoM %s := do\n", atom(resultType))
@@ -152,6 +173,13 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
 	fmt.Fprintf(&b, "abbrev %s.spec : Prop :=\n", name)
 	call := name
+	// Name the type arguments: Lean cannot infer a type that only the
+	// result has.
+	for _, tp := range tparams {
+		if tp != "_" {
+			call += fmt.Sprintf(" (%s := %s)", tp, tp)
+		}
+	}
 	for _, p := range params {
 		call += " " + p
 	}
@@ -167,13 +195,13 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if post == "True" {
 		resPat = "_"
 	}
-	if len(binders) > 0 {
-		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(binders, " "))
+	if all := append(tbinders, binders...); len(all) > 0 {
+		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
 		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
 	} else {
 		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
 	}
-	return funcOut{name: name, params: params, text: b.String()}
+	return funcOut{name: name, params: append(tparams, params...), text: b.String()}
 }
 
 // declare gives a variable a Lean name that is not used yet in the function.
@@ -585,6 +613,24 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 	return nil, nil, false
 }
 
+// pathRoot gives the root variable of a path such as c.entries[i].val.
+func (f *funcCtx) pathRoot(e ast.Expr) (*ast.Ident, bool, bool) {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			return x, true, true
+		case *ast.SelectorExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		default:
+			return nil, false, false
+		}
+	}
+}
+
 // update gives a GoM term that changes the part of cur at the steps to value.
 func update(cur string, steps []step, value string, depth int) string {
 	if len(steps) == 0 {
@@ -693,9 +739,25 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 	if b, ok := f.t.info.Uses[fn].(*types.Builtin); !ok || b.Name() != "append" {
 		return false
 	}
-	l, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
-	if !ok || len(call.Args) == 0 || call.Ellipsis.IsValid() {
+	if len(call.Args) == 0 || call.Ellipsis.IsValid() {
 		f.t.unsupported(s, "this use of append", 5)
+		return true
+	}
+	l, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
+	if !ok {
+		// x.f = append(x.f, v): the field has one owner, so this is the
+		// same as for a variable.
+		if types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
+			f.t.unsupported(s, "append to a different slice: the two slices can share memory", 5)
+			return true
+		}
+		cur := f.value(s.Lhs[0])
+		for _, x := range call.Args[1:] {
+			v := f.tmp("v")
+			f.line(ind, fmt.Sprintf("let %s := %s", v, strip(f.value(x))))
+			cur = fmt.Sprintf("(← %s.push %s)", atom(cur), v)
+		}
+		f.assign(s.Lhs[0], cur, ind)
 		return true
 	}
 	src, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
@@ -1372,23 +1434,40 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	var elem types.Type
 	switch u := xt.Underlying().(type) {
 	case *types.Slice, *types.Array:
-		id, ok := ast.Unparen(s.X).(*ast.Ident)
-		if !ok {
-			t.unsupported(s.X, "range over an expression that is not a variable", 3)
+		if hasCall(t.info, s.X) {
+			t.unsupported(s.X, "range over an expression with a call", 3)
 			return
 		}
-		obj := t.info.Uses[id]
+		// Go evaluates the range expression one time. The model reads the
+		// elements from that value, so the body must not change the slice
+		// (other than its elements, for a variable).
+		root, _, _ := f.pathRoot(s.X)
+		_, isVar := ast.Unparen(s.X).(*ast.Ident)
 		ast.Inspect(s.Body, func(nd ast.Node) bool {
-			if as, ok := nd.(*ast.AssignStmt); ok {
-				for _, l := range as.Lhs {
-					if lid, ok := ast.Unparen(l).(*ast.Ident); ok && t.info.Uses[lid] == obj {
-						t.unsupported(l, "assignment to the slice of a range loop in its body", 3)
+			check := func(l ast.Expr) {
+				lr, _, _ := f.pathRoot(l)
+				if root != nil && lr != nil && t.info.Uses[lr] == t.info.Uses[root] {
+					if _, isID := ast.Unparen(l).(*ast.Ident); isID || !isVar {
+						t.unsupported(l, "a change of the slice of a range loop in its body", 3)
 					}
 				}
 			}
+			switch as := nd.(type) {
+			case *ast.AssignStmt:
+				for _, l := range as.Lhs {
+					check(l)
+				}
+			case *ast.IncDecStmt:
+				check(as.X)
+			}
 			return true
 		})
-		src = f.ident(id)
+		if isVar {
+			src = f.ident(ast.Unparen(s.X).(*ast.Ident))
+		} else {
+			src = f.tmp("xs")
+			f.line(ind, fmt.Sprintf("let %s := %s", src, strip(f.value(s.X))))
+		}
 		n = f.tmp("n")
 		f.line(ind, fmt.Sprintf("let %s := %s.len", n, src))
 		if sl, ok := u.(*types.Slice); ok {

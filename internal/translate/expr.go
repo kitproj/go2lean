@@ -183,7 +183,8 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: atom(f.value(other)) + fn}
 		}
-		if !isInteger(xt) && !isBool(xt) {
+		_, isTP := xt.(*types.TypeParam)
+		if !isInteger(xt) && !isBool(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier), 3)}
 			}
@@ -335,6 +336,22 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		return t.unsupported(c, "calls of functions in other packages, of methods with pointer receivers, or of function values", 6)
 	}
 	s := t.funcLeanName(fn)
+	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
+	var targs []ast.Expr
+	switch ix := ast.Unparen(c.Fun).(type) {
+	case *ast.IndexExpr:
+		targs = []ast.Expr{ix.Index}
+	case *ast.IndexListExpr:
+		targs = ix.Indices
+	}
+	if len(targs) > 0 {
+		tps := fn.Type().(*types.Signature).TypeParams()
+		for i, ta := range targs {
+			if tps != nil && i < tps.Len() {
+				s += fmt.Sprintf(" (%s := %s)", leanName(tps.At(i).Obj().Name()), t.leanType(t.info.Types[ta].Type, c))
+			}
+		}
+	}
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
 		recv := f.value(sel.X)
 		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)
