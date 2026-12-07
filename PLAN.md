@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 1, 2026-12-06. Alex can overrule each line that starts with "Decided:".
+Status: draft 2, 2026-12-06, with the M0 results (section 8.1). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -21,7 +21,7 @@ The result is verifiable Go code: a `go2lean check` command passes only if Lean 
 | Aeneas (Rust to Lean) | Translates safe Rust to pure functional Lean. | Translate to pure functions when the code permits it. Keep the Lean output readable. |
 | Goose (Go to Rocq) | Translates a Go subset to GooseLang. Proofs use separation logic (Perennial, Iris). | A defined Go subset. The translator is written in Go and uses `go/types`. |
 | Gobra (Go to Viper) | Separation logic contracts, SMT automation. | The contract vocabulary: `requires`, `ensures`, `invariant`. |
-| Lean `Std.Do` and `mvcgen` | Hoare triples and a verification condition generator for monadic Lean programs. | The proof engine. We do not write our own. |
+| Lean `Std.WP` and `vcgen` | Hoare triples, loop invariants and a verification condition generator for monadic Lean programs. | The proof engine. We do not write our own. (`Std.Do` and `mvcgen` are deprecated in Lean 4.36; see section 8.1.) |
 
 A general Go to Lean 4 translator does not exist at this time.
 The nearest tool is `reilabs/lean-circuit-compiler`, which translates only gnark circuits.
@@ -40,7 +40,9 @@ graph LR
   G --> I[Pass or fail, with Go source positions]
 ```
 
-### 3.1 Example (sketch, not final syntax)
+### 3.1 Example
+
+This is the M0 form. The files are `examples/abs/abs.go`, `lean/Examples/Gen/Abs.lean` and `lean/Examples/Proofs/Abs.lean`.
 
 Go input:
 
@@ -59,35 +61,54 @@ Generated Lean (`Gen/Mypkg.lean`, the tool overwrites it):
 
 ```lean
 def Abs (x : Int64) : GoM Int64 := do
-  if x < 0 then return -x else return x
+  if x < 0 then
+    return -x
+  return x
 
 def Abs.spec : Prop :=
   ∀ x : Int64, x ≠ Int64.minValue →
-    ⦃⌜True⌝⦄ Abs x ⦃⇓ r => ⌜0 ≤ r⌝⦄
+    ⦃ True ⦄ Abs x ⦃ fun result => result ≥ 0 ⦄
 ```
 
 Proof file (`Proofs/Mypkg.lean`, the tool creates it one time and then does not change it):
 
 ```lean
 theorem Abs.correct : Abs.spec := by
-  go_verify   -- our tactic: unfold, mvcgen, then omega / bv_decide / grind
+  intro x _
+  go_verify [Abs]   -- our tactic: vcgen, then omega / grind / bv_decide
 ```
 
 Without the `requires` line, the proof fails, because `-MinInt64` overflows.
+`bv_decide` gives the counterexample `x = -9223372036854775808`, and the proof
+file also proves that the contract without `requires` is false.
 This is the type of defect that the tool must find.
+
+A Go loop becomes a Lean `while` loop. The `//lean:invariant` and
+`//lean:decreases` comments become the `invariant` and `decreasing` clauses,
+which Lean removes when it runs the code:
+
+```lean
+  while lo < hi
+    invariant done => … ∧ (done → ¬ lo < hi)
+    decreasing (hi.toInt - lo.toInt).toNat
+  do
+    let mid := lo + (hi - lo) / 2
+    …
+```
 
 ### 3.2 Design decisions
 
 - Decided: the translator is written in Go, because `go/parser`, `go/types` and `go/packages` give a correct frontend at no cost.
 - Decided: translate from the typed AST, not from SSA, because the Lean output must look like the Go source. People must read it to prove things about it.
-- Decided: a shallow embedding. Go functions become Lean functions in a monad `GoM` (panic, heap state, divergence), because then `mvcgen`, `omega`, `bv_decide` and `grind` work directly.
+- Decided: a shallow embedding. Go functions become Lean functions in a monad `GoM` (`Except GoError` in M0; heap state comes in stage C), because then `vcgen`, `omega`, `grind` and `bv_decide` work directly.
+- Decided: each loop must have a `//lean:decreases` measure, so each proof is a proof of total correctness. A proof that a function does not panic also proves that it terminates.
 - Decided: pure Go functions (no heap, no panic possible) become pure Lean functions, because their proofs are much shorter.
 - Decided: Go integers are fixed-width (`Int64`, `UInt8`, …) with wrap-around, because that is the Go specification. Overflow becomes a proof obligation only when the contract needs it.
 - Decided: a panic is a failure. Each proof also shows that the function does not panic (index range, nil, division by zero), unless a `//lean:may_panic` comment says otherwise.
 - Decided: specifications are Go boolean expressions (`go/parser.ParseExpr`), plus `result`, `old(e)`, `forall` and `exists`. For anything more, write a Lean theorem in the proof file.
 - Decided: generated files and proof files are separate, because a new generation must not delete proofs. If the Go code changes, the proof breaks, and that is correct.
 - Decided: unsupported Go gives an error with the source position. The tool never drops code silently, because a silent drop makes the proof false.
-- Decided: `sorry` and new axioms make `go2lean check` fail.
+- Decided: `sorry` and new axioms make `go2lean check` fail. Only `propext`, `Classical.choice` and `Quot.sound` are permitted. A `bv_decide` proof adds a native-code axiom (it trusts the compiled SAT proof checker), so it is not permitted by default; use it to find counterexamples.
 
 ### 3.3 What you must trust
 
@@ -169,8 +190,18 @@ Each milestone ends with a verified example in `examples/` and passes in CI.
 | M6 | Stage E: state machine extraction, `explore`, invariant proofs. | A worker pool: bounded check finds a seeded deadlock; the corrected version is proved deadlock-free. |
 | M7 | Liveness properties; documentation; first release. | A mutual exclusion example with `leads_to` is proved. |
 
-M0 has the most important risk: it shows if `mvcgen` proofs of Go-shaped code are short enough.
+M0 has the most important risk: it shows if `vcgen` proofs of Go-shaped code are short enough.
 If they are not, we change the encoding before we write the translator.
+
+### 8.1 M0 results
+
+- The encoding works. `Abs` and binary search (sorted input, correct partition, no panic, termination, no overflow in `lo + (hi-lo)/2`) are proved. All proofs use only the three standard axioms.
+- Proof size. `Abs`: 2 lines, all automatic. Binary search: the tactics prove 8 of 10 verification conditions. The other 2 are the loop steps that use the sorted order, about 8 lines each, written by hand.
+- Lean 4.36 deprecates `Std.Do` and `mvcgen`. The replacement is `Std.WP` and `vcgen`, which are experimental. The project uses `Std.WP`, and turns on `experimental.vcgen` and `experimental.intrinsic` in `lakefile.toml`. This is a risk (section 9).
+- Lean 4.36 has `while … invariant … decreasing … do`. A Go `for` loop maps to it one to one, so the generated Lean looks like the Go code. M0 first had its own loop combinator; it was removed because the native loop needs less trusted code.
+- Integer facts need a normalisation step, `go_norm`: move `Int64` to `Int`, remove each `bmod` (wrap-around) where `omega` shows there is no overflow, and add the range of each `Int64` variable. The range of a slice length (less than 2^63) must be in the context; the translator must add it for each slice parameter.
+- `grind` fails with a time-out when `bmod` terms with 2^64 are still in the goal. After `go_norm` it is fast.
+- `lake build` passes with `sorry`. Only the axiom check (`lean/scripts/CheckAxioms.lean`) finds it, so CI runs both.
 
 ## 9. Risks
 
@@ -179,12 +210,12 @@ If they are not, we change the encoding before we write the translator.
 | The model of Go semantics is incorrect. | Differential tests from M3. Small, readable Lean library. Each semantic rule cites the Go specification. |
 | Proofs are too much work for normal Go programmers. | Strong default tactic. Bounded check before proof. Proof files are a good task for an AI agent, and Lean checks the result. |
 | Aliasing makes stage C proofs very long. | Value semantics where the tool can show there is no aliasing. Separation logic only as a last step. |
-| Lean versions change `Std.Do`. | Pin the toolchain in `lean-toolchain`. Update on a schedule. |
+| Lean versions change `Std.WP` and `vcgen`. They are experimental in Lean 4.36, and `Std.Do` was deprecated in the same release. | Pin the toolchain in `lean-toolchain`. Update on a schedule. Keep the encoding in the `Go2Lean` library, so that the translator does not change when the proof engine changes. |
 | The Go subset is too small to be useful. | Select the examples from real code first, and let them set the order of features. |
 
 ## 10. Open items for Alex
 
-1. Lean 4 is not installed on this Mac (`elan`, `lake` are missing). M0 needs `brew install elan-init` or the `elan` installer.
+1. Done: Lean 4.36.0 is installed with `elan` (Homebrew `elan-init`).
 2. Order of work. This plan does sequential code first (M1 to M5) and concurrency after that (M6, M7). If the TLA+ part is the primary interest, M6 can come directly after M2.
 3. Target code. A real Go package that you want to verify would set the feature order better than textbook examples.
 4. Repository: private or public, and the licence.

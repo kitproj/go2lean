@@ -1,0 +1,76 @@
+/-
+Go integer types, and the `go_int` tactic.
+
+Go integers have a fixed width and wrap around on overflow (Go specification,
+"Integer overflow"). Thus `int64` is Lean `Int64`, `uint8` is `UInt8`, and so on.
+Go `int` and `uint` are 64 bits wide on the platforms that go2lean supports.
+
+Go `/` truncates toward zero, and so does Lean `Int64./`. Go `%` has the sign of
+the dividend, and so does Lean `Int64.%`.
+-/
+import Std.WP
+import Std.Tactic.BVDecide
+import Go2Lean.SimpAttr
+
+namespace Go2Lean
+
+/-- Go `int`. -/
+abbrev GoInt := Int64
+
+/-- Go `uint`. -/
+abbrev GoUint := UInt64
+
+theorem bmod_of_range {x : Int} (h₁ : -2 ^ 63 ≤ x) (h₂ : x < 2 ^ 63) :
+    x.bmod (2 ^ 64) = x :=
+  Int.bmod_eq_of_le (by omega) (by omega)
+
+theorem bmod_of_range' {x : Int} (h₁ : -9223372036854775808 ≤ x)
+    (h₂ : x < 9223372036854775808) : x.bmod 18446744073709551616 = x :=
+  Int.bmod_eq_of_le (by omega) (by omega)
+
+/-- `vcgen` and the integer lemmas make two forms of the same cast. `omega` reads
+them as two different values, so `go_int` makes them one form. -/
+theorem natCast_eq_cast (n : Nat) : (NatCast.natCast n : Int) = (n : Int) := rfl
+
+end Go2Lean
+
+open Lean Elab Tactic Meta in
+/-- `go_bounds` adds `-2^63 ≤ x.toInt` and `x.toInt < 2^63` for each `x : Int64`
+in the context. `omega` needs these facts to show that there is no overflow. -/
+elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
+  let mut g := g
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← instantiateMVars d.type).isConstOf ``Int64 then
+      for lem in [``Int64.le_toInt, ``Int64.toInt_lt] do
+        let pf ← mkAppM lem #[d.toExpr]
+        let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+        g := g'
+  return [g]
+
+/-- `go_norm` puts a verification condition from `vcgen` in a form for `omega`
+and `grind`.
+
+1. It removes the loop-measure and lattice terms that `vcgen` makes.
+2. It moves `Int64` facts in the goal and the hypotheses to `Int` with `toInt`.
+   The arithmetic lemmas give `Int.bmod (2^64)` terms, that is, wrap-around.
+3. It removes each `bmod` where `omega` shows that the value is in range,
+   that is, where there is no overflow. -/
+macro "go_norm" : tactic => `(tactic| (
+  simp only [Std.WP.Variant.evalsTo_ofMeasure, Std.WP.Assertion.NondetFun.evalsTo_pure,
+    Std.WP.Variant.evalsBelow_ofMeasure_nat, Lean.Order.meet_prop_eq_and,
+    Lean.Order.CompleteLattice.ofProp_prop_eq,
+    Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le, ← Int64.toInt_inj,
+    Int64.toInt_add, Int64.toInt_sub, Int64.toInt_neg, Int64.toInt_mul, Int64.toInt_div,
+    Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
+    Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
+    Go2Lean.natCast_eq_cast, Int.reducePow,
+    ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
+    and_true, true_and, go_simp] at *
+  go_bounds
+  try simp (disch := omega) only [Go2Lean.bmod_of_range, Go2Lean.bmod_of_range',
+    Int.tdiv_eq_ediv_of_nonneg] at *))
+
+/-- `go_int` proves a verification condition about Go integers: `go_norm`, then
+`omega`. -/
+macro "go_int" : tactic => `(tactic| (go_norm; omega))
