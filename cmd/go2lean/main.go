@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,14 +13,17 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kitproj/go2lean/internal/diff"
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
 const usage = `go2lean translates Go into Lean 4 for verification.
 
 Usage:
+  go2lean init [flags]           make a Lake project that uses the Go2Lean library
   go2lean gen [flags] dir...     translate the Go package in each dir
   go2lean check [flags] dir...   gen, then build the Lean project and check the proofs
+  go2lean run-diff [flags] dir... run the Go code and the Lean model on the same inputs
   go2lean version                print the version
 
 For a package "abs", gen writes:
@@ -51,6 +55,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs := flags(stdout)
 		fs.PrintDefaults()
 		return 0
+	case "init":
+		fs := flags(stderr)
+		leanDir := fs.String("lean", "lean", "the Lean project directory")
+		root := fs.String("root", "Verify", "the Lean library for the generated files")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if err := initProject(*leanDir, *root, stdout); err != nil {
+			fmt.Fprintln(stderr, "go2lean init:", err)
+			return 1
+		}
+		return 0
+	case "run-diff":
+		fs := flags(stderr)
+		leanDir := fs.String("lean", "lean", "the Lean project directory, with Go2Lean built")
+		cases := fs.Int("cases", 40, "inputs for each function")
+		seed := fs.Int64("seed", 1, "the seed of the random inputs")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		code := 0
+		for _, dir := range fs.Args() {
+			rep, err := diff.Run(dir, diff.Options{LeanDir: *leanDir, Cases: *cases, Seed: *seed})
+			if err != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", dir, err)
+				code = 1
+				continue
+			}
+			rep.Print(stdout, dir)
+			if len(rep.Mismatches) > 0 {
+				code = 1
+			}
+		}
+		return code
 	case "gen", "check":
 		fs := flags(stderr)
 		leanDir := fs.String("lean", "lean", "the Lean project directory")
@@ -69,7 +107,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if args[0] == "check" {
-			if err := check(*leanDir, stdout, stderr); err != nil {
+			if err := check(*leanDir, *root, stdout, stderr); err != nil {
 				fmt.Fprintln(stderr, "go2lean check:", err)
 				return 1
 			}
@@ -131,16 +169,24 @@ func writeFile(path, content string) error {
 
 // check builds the Lean project, and then runs the axiom check, which fails
 // on sorry and on axioms other than the standard three.
-func check(leanDir string, stdout, stderr io.Writer) error {
+func check(leanDir, root string, stdout, stderr io.Writer) error {
 	steps := [][]string{{"lake", "build"}}
 	if _, err := os.Stat(filepath.Join(leanDir, "scripts", "CheckAxioms.lean")); err == nil {
-		steps = append(steps, []string{"lake", "env", "lean", "--run", "scripts/CheckAxioms.lean"})
+		steps = append(steps, []string{"lake", "env", "lean", "--run", "scripts/CheckAxioms.lean", root})
 	}
 	for _, s := range steps {
+		var buf bytes.Buffer
 		cmd := exec.Command(s[0], s[1:]...)
 		cmd.Dir = leanDir
-		cmd.Stdout, cmd.Stderr = stdout, stderr
+		cmd.Stdout = io.MultiWriter(stdout, &buf)
+		cmd.Stderr = io.MultiWriter(stderr, &buf)
 		if err := cmd.Run(); err != nil {
+			if pos := goPositions(leanDir, buf.String()); len(pos) > 0 {
+				fmt.Fprintln(stderr, "\nThe Go functions with errors:")
+				for _, p := range pos {
+					fmt.Fprintln(stderr, p)
+				}
+			}
 			return fmt.Errorf("%s: %w", strings.Join(s, " "), err)
 		}
 	}

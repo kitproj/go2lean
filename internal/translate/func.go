@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"strings"
 )
 
@@ -128,7 +129,9 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if sig.Recv() != nil {
 		recv = fmt.Sprintf("(%s %s) ", sig.Recv().Name(), types.TypeString(sig.Recv().Type(), t.qualifier))
 	}
-	fmt.Fprintf(&b, "/-- `func %s%s%s` -/\n", recv, fd.Name.Name, strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"))
+	pos := t.fset.Position(fd.Pos())
+	fmt.Fprintf(&b, "/-- `func %s%s%s` (%s:%d) -/\n", recv, fd.Name.Name,
+		strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"), filepath.Base(pos.Filename), pos.Line)
 	fmt.Fprintf(&b, "def %s", name)
 	for _, bd := range binders {
 		b.WriteString(" " + bd)

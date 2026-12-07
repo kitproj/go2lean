@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M2. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions and methods with value receivers. Maps, strings and `error` values are #12; pointers and shared memory are #5. See [PLAN.md](PLAN.md) and the issues.
+Status: M3. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions and methods with value receivers. Maps, strings and `error` values are #12; pointers and shared memory are #5. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
@@ -29,6 +29,23 @@ go run ./cmd/go2lean check -root Examples examples/numbers
 ```
 
 `go2lean` writes the Lean model to `lean/Examples/Gen/Numbers.lean`, and a proof stub for each function to `lean/Examples/Proofs/Numbers.lean`. Then it builds the Lean project. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
+
+## Commands
+
+```sh
+go2lean init -root Verify                    # make a Lake project in lean/ that uses the Go2Lean library
+go2lean gen -root Verify ./mypkg             # translate; make a proof stub for each new function
+go2lean check -root Verify ./mypkg           # gen, then build and check the proofs
+go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
+```
+
+When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.
+
+## Documents
+
+- [docs/contracts.md](docs/contracts.md): the contract language.
+- [docs/subset.md](docs/subset.md): the Go that go2lean translates, and what comes later.
+- [docs/trust.md](docs/trust.md): what a proof means, and what you must trust.
 
 ## Contracts
 
@@ -63,6 +80,7 @@ The proof file belongs to you. `go2lean gen` adds a stub for a new function, and
 |---|---|
 | `cmd/go2lean` | The command: `gen` and `check` |
 | `internal/translate` | The translator, and its golden tests in `testdata/` |
+| `internal/diff` | The differential test (`run-diff`) |
 | `internal/golden` | The golden test harness for the translator |
 | `examples/` | Go examples with `//lean:` contracts |
 | `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, the `go_verify` tactic |

@@ -10,7 +10,7 @@ set_option linter.unusedVariables false
 
 namespace Examples.Sort
 
-/-- `func InsertionSort(a []int)` -/
+/-- `func InsertionSort(a []int)` (sort.go:8) -/
 def InsertionSort (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut a_1 := a
   let mut i : Int64 := 1

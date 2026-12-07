@@ -1,0 +1,35 @@
+# Contracts
+
+A contract is a set of `//lean:` comments. The Go file stays valid Go.
+
+| Comment | Where | Meaning |
+|---|---|---|
+| `//lean:requires e` | the doc comment of a function | The caller must make `e` true. |
+| `//lean:ensures e` | the doc comment of a function | The function makes `e` true when it returns. |
+| `//lean:invariant e` | directly before a `for` or `range` loop | `e` is true before each iteration and when the loop ends. More than one line means "all of them". |
+| `//lean:decreases e` | directly before a `for` loop | An integer that is not negative and gets smaller in each iteration. Required on each `for` loop; not necessary on a `range` loop. |
+
+A `//lean:` comment in another place is an error.
+
+## The expression language
+
+A contract is a Go expression, type-checked by `go/types` in the scope of the function (or of the loop), with these differences:
+
+- **Integers are mathematical.** `x + 1` does not overflow in a contract. An `int64` value `x` is `x.toInt` in Lean. This is on purpose: the contract says what the program must compute, and the proof must find overflow in the code.
+- `/` and `%` truncate toward zero, as in Go (`Int.tdiv`, `Int.tmod`).
+- `==` between two conditions means "if and only if".
+- `result` is the result of the function. With more than one unnamed result: `result0`, `result1`, …. Named results have their names.
+- `forall i, j int :: e` and `exists i int :: e` quantify over mathematical integers. A quantifier extends to the end of its parentheses.
+- `a ==> b` means "a implies b". It has the lowest precedence: `p && q ==> r` is `(p && q) ==> r`.
+- `old(x)` is the value of the parameter `x` at the call. In `//lean:ensures`, a slice parameter that the function writes is its final value; `old(a)` is its value at the call.
+- `len(a)` and `a[i]` on slices and arrays. `a[i]` out of range in a contract is the zero value, so guard it with a range condition.
+- `perm(a, b)`: `a` and `b` have the same elements, in any order.
+- A contract cannot call a function.
+
+## In a range loop
+
+In `//lean:invariant` of `for i, v := range a`, `i` is the number of iterations that are done (from 0 to `len(a)`). The translator adds `0 <= i <= len(a)` and `len(a)` does not change.
+
+## Examples
+
+See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results).

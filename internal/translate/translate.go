@@ -28,12 +28,20 @@ type Options struct {
 	// Root is the first part of the Lean module and namespace names,
 	// for example "Examples" gives Examples.Gen.Abs and Examples.Abs.
 	Root string
+
+	// Defect puts a known defect into the translation, to test that the
+	// differential test finds it. "lt-as-le" translates < as ≤. Only for tests.
+	Defect string
 }
 
-// Func is a translated function, for the proof stubs.
+// Func is a translated function, for the proof stubs and the differential
+// test.
 type Func struct {
-	Name   string   // Lean name
-	Params []string // Lean parameter names
+	Name    string      // Lean name: F, or T.M for a method
+	Params  []string    // Lean parameter names, with the receiver first
+	Obj     *types.Func // the Go function
+	InOut   []int       // the slice parameters that it writes (see findInOut)
+	HasLoop bool        // the body has a loop
 }
 
 // Result is the translation of one Go package.
@@ -42,6 +50,9 @@ type Result struct {
 	Namespace string // Root.Module
 	Gen       string // the content of Gen/<Module>.lean
 	Funcs     []Func // the functions, in dependency order
+
+	Package *types.Package
+	Structs []*types.TypeName // the struct types, in the order of the model
 }
 
 // Error is a translation error at a source position.
@@ -355,17 +366,28 @@ func (t *translator) run() (*Result, error) {
 	b.WriteString("set_option linter.unusedVariables false\n\n")
 	fmt.Fprintf(&b, "namespace %s\n", ns)
 
+	res := &Result{Module: mod, Namespace: ns, Package: t.pkg}
 	for _, s := range t.orderStructs(structs) {
 		b.WriteString("\n")
 		b.WriteString(t.structDecl(s))
+		res.Structs = append(res.Structs, t.info.Defs[s.Name].(*types.TypeName))
 	}
 
-	res := &Result{Module: mod, Namespace: ns}
 	for _, fd := range funcs {
 		fn := t.funcDecl(fd)
 		b.WriteString("\n")
 		b.WriteString(fn.text)
-		res.Funcs = append(res.Funcs, Func{Name: fn.name, Params: fn.params})
+		hasLoop := false
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			switch n.(type) {
+			case *ast.ForStmt, *ast.RangeStmt:
+				hasLoop = true
+			}
+			return !hasLoop
+		})
+		obj := t.funcObj(fd)
+		res.Funcs = append(res.Funcs, Func{Name: fn.name, Params: fn.params, Obj: obj,
+			InOut: t.inout[obj], HasLoop: hasLoop})
 	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 

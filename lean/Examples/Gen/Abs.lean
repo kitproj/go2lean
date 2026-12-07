@@ -10,7 +10,7 @@ set_option linter.unusedVariables false
 
 namespace Examples.Abs
 
-/-- `func Abs(x int64) int64` -/
+/-- `func Abs(x int64) int64` (abs.go:15) -/
 def Abs (x : Int64) : GoM Int64 := do
   if x < 0 then
     return -x

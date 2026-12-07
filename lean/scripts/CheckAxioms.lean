@@ -3,7 +3,8 @@ Fail if a theorem in the Go2Lean library or the examples uses `sorry` or an
 axiom other than the three standard axioms of Lean, or if a contract `F.spec`
 has no theorem `F.correct`.
 
-Run: lake env lean --run scripts/CheckAxioms.lean
+Run: lake env lean --run scripts/CheckAxioms.lean [library…]
+The default libraries are Go2Lean and Examples.
 -/
 import Lean
 
@@ -13,10 +14,11 @@ open Lean
 native axioms; they are not in this list. -/
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
-/-- The modules to check, and the name prefixes of their declarations. -/
-def roots : List Name := [`Go2Lean, `Examples]
+/-- The default modules to check, and the name prefixes of their declarations. -/
+def defaultRoots : List Name := [`Go2Lean, `Examples]
 
-def main : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
+  let roots := if args.isEmpty then defaultRoots else args.map String.toName
   initSearchPath (← findSysroot)
   let imports : Array Import := (roots.map fun r => ({ module := r } : Import)).toArray
   let env ← importModules imports {} (trustLevel := 1024)

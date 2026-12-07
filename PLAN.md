@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 4, 2026-12-06, with the M0, M1 and M2 results (sections 8.1 to 8.3). Alex can overrule each line that starts with "Decided:".
+Status: draft 5, 2026-12-06, with the M0 to M3 results (sections 8.1 to 8.4). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -226,6 +226,18 @@ If they are not, we change the encoding before we write the translator.
 - Decided: maps, strings, `error` values and `//lean:may_panic` move to #12, because the exit test does not need them and #5 to #8 are more important for the goal.
 - `forall`, `exists`, `==>`, `old` and `perm` are rewritten to calls of declared Go functions, so that `go/types` checks contracts with the same rules as code.
 - `grind` runs out of time on these quantified goals; `omega` with explicit instances is fast.
+
+### 8.4 M3 results (issue #4)
+
+- `go2lean run-diff` runs each translated function in Go and in Lean on the same inputs and compares the results, panics included. On the examples, over 2000 calls agree. A new `semantics` example has the edge cases of Go integer arithmetic (wrap-around, `MinInt64 / -1`, the sign of `%`, shifts, conversions); 900 calls on edge inputs agree.
+- The exit test passes: with a translator defect put in on purpose (`<` as `≤`), `run-diff` finds `Clamp(0, 0, 1)`: Go `(0, false)`, Lean `(0, true)`.
+- The first version did not find the defect: random inputs are rarely equal, and a comparison changes only at equality. Decided: the input generator reuses an earlier argument's value with probability 1/4, because most differences are at a boundary.
+- Decided: the Go side is a test file added with `go test -overlay`, because then the package directory does not change and unexported functions can be called.
+- Decided: the Lean side runs the model in a temporary file with only the Go2Lean library, because then it also tests a model from a translator with a defect.
+- `go2lean check` maps a failed proof to the Go function and position (the generated doc comment has the position).
+- `go2lean init` makes a Lake project that requires this repository's `lean/` package.
+- Documents: `docs/contracts.md`, `docs/subset.md`, `docs/trust.md`.
+- A function with a loop gets small inputs in `run-diff`, because the Lean interpreter is slow (a loop of 3·10^9 iterations is not possible).
 
 ## 9. Risks
 

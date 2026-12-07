@@ -10,7 +10,7 @@ set_option linter.unusedVariables false
 
 namespace Test.Slice
 
-/-- `func First(a []int) int` -/
+/-- `func First(a []int) int` (input.go:3) -/
 def First (a : (Slice Int64)) : GoM Int64 := do
   return (← a.get 0)
 

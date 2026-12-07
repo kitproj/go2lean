@@ -46,3 +46,9 @@ jobs:
         run: lake build
       - name: Fail on sorry and on axioms other than the standard three
         run: lake env lean --run scripts/CheckAxioms.lean
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Differential test (Go against the Lean models)
+        working-directory: .
+        run: go test ./internal/diff/ -v

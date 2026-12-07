@@ -10,7 +10,7 @@ set_option linter.unusedVariables false
 
 namespace Examples.Binsearch
 
-/-- `func Search(a []int64, target int64) int` -/
+/-- `func Search(a []int64, target int64) int` (binsearch.go:16) -/
 def Search (a : (Slice Int64)) (target : Int64) : GoM Int64 := do
   let mut lo : Int64 := 0
   let mut hi : Int64 := a.len

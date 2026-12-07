@@ -1,0 +1,532 @@
+// Package diff is the differential test: it runs the Go functions of a
+// package and their Lean models on the same inputs, and compares the results.
+//
+// A proof is about the Lean model. If the model does not do what the Go code
+// does, the proof is about a different program. The translator and the
+// Go2Lean library are not proved, so this test checks them.
+//
+// The Go side is a test file that `go test -overlay` adds to the package, so
+// the package directory does not change. The Lean side is a file with the
+// generated model and a main function, run with `lake env lean --run`.
+package diff
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/types"
+	"io"
+	"math"
+	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/kitproj/go2lean/internal/translate"
+)
+
+// Options control the test.
+type Options struct {
+	LeanDir string // the Lean project, with the Go2Lean library built
+	Cases   int    // inputs for each function
+	Seed    int64
+	Defect  string // passed to the translator; only for tests
+}
+
+// Mismatch is a call where Go and Lean give different results.
+type Mismatch struct {
+	Call string
+	Go   string
+	Lean string
+}
+
+// Report is the result of a test of one package.
+type Report struct {
+	Calls      int
+	Skipped    []string // functions with types that the test cannot make inputs for
+	Mismatches []Mismatch
+}
+
+// Run tests the package in dir.
+func Run(dir string, opts Options) (*Report, error) {
+	if opts.Cases == 0 {
+		opts.Cases = 40
+	}
+	res, err := translate.Dir(dir, translate.Options{Root: "Diff", Defect: opts.Defect})
+	if err != nil {
+		return nil, err
+	}
+	rng := rand.New(rand.NewSource(opts.Seed))
+	rep := &Report{}
+
+	type call struct {
+		fn   translate.Func
+		args []value
+	}
+	var calls []call
+	for _, fn := range res.Funcs {
+		params := allParams(fn.Obj.Type().(*types.Signature))
+		ok := true
+		for _, p := range params {
+			if !supported(p.Type()) {
+				ok = false
+			}
+		}
+		sig := fn.Obj.Type().(*types.Signature)
+		for i := 0; i < sig.Results().Len(); i++ {
+			if !supported(sig.Results().At(i).Type()) {
+				ok = false
+			}
+		}
+		if !ok {
+			rep.Skipped = append(rep.Skipped, fn.Name)
+			continue
+		}
+		for k := 0; k < opts.Cases; k++ {
+			g := &gen{rng: rng, small: fn.HasLoop, edge: k}
+			var args []value
+			for _, p := range params {
+				args = append(args, g.value(p.Type()))
+			}
+			calls = append(calls, call{fn, args})
+		}
+	}
+	if len(calls) == 0 {
+		return rep, nil
+	}
+
+	// Go.
+	var goTest strings.Builder
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"fmt\"\n\t\"testing\"\n)\n\n", res.Package.Name())
+	goTest.WriteString(goHelpers)
+	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n")
+	for i, c := range calls {
+		fmt.Fprintf(&goTest, "\tgo2leanRun(%d, func() string {\n%s\t})\n", i, goCall(c.fn, c.args))
+	}
+	goTest.WriteString("}\n")
+	goOut, err := runGo(dir, goTest.String())
+	if err != nil {
+		return nil, err
+	}
+
+	// Lean.
+	var lean strings.Builder
+	gen := res.Gen
+	// The model, without its end, then the printing and main in the namespace.
+	end := "end " + res.Namespace
+	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
+	lean.WriteString("\n")
+	for _, s := range res.Structs {
+		lean.WriteString(leanShowInstance(s))
+	}
+	// A do block with hundreds of lines nests too deep for the elaborator,
+	// so main calls parts of 50 calls.
+	const partSize = 50
+	var parts []string
+	for i, c := range calls {
+		if i%partSize == 0 {
+			name := fmt.Sprintf("diffPart%d", i/partSize)
+			parts = append(parts, name)
+			fmt.Fprintf(&lean, "\ndef %s : IO Unit := do\n", name)
+		}
+		fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ %s)\n", i, leanCall(c.fn, c.args))
+	}
+	lean.WriteString("\ndef main : IO Unit := do\n")
+	for _, p := range parts {
+		fmt.Fprintf(&lean, "  %s\n", p)
+	}
+	fmt.Fprintf(&lean, "\n%s\n\ndef main : IO Unit := %s.main\n", end, res.Namespace)
+	if os.Getenv("GO2LEAN_DIFF_KEEP") != "" {
+		_ = os.WriteFile(os.Getenv("GO2LEAN_DIFF_KEEP"), []byte(lean.String()), 0o644)
+	}
+	leanOut, err := runLean(opts.LeanDir, lean.String())
+	if err != nil {
+		return nil, err
+	}
+
+	for i, c := range calls {
+		rep.Calls++
+		g, gok := goOut[i]
+		l, lok := leanOut[i]
+		if !gok {
+			g = "<no result>"
+		}
+		if !lok {
+			l = "<no result>"
+		}
+		if !gok || !lok || g != l {
+			rep.Mismatches = append(rep.Mismatches, Mismatch{Call: callString(c.fn, c.args), Go: g, Lean: l})
+		}
+	}
+	return rep, nil
+}
+
+func allParams(sig *types.Signature) []*types.Var {
+	var ps []*types.Var
+	if sig.Recv() != nil {
+		ps = append(ps, sig.Recv())
+	}
+	for i := 0; i < sig.Params().Len(); i++ {
+		ps = append(ps, sig.Params().At(i))
+	}
+	return ps
+}
+
+// supported tells if the test can make inputs of a type and print it.
+func supported(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsInteger|types.IsBoolean) != 0
+	case *types.Slice:
+		return supported(u.Elem())
+	case *types.Array:
+		return supported(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if !supported(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// value is an input, as a Go literal and as a Lean literal.
+type value struct {
+	goLit, leanLit, show string
+}
+
+type gen struct {
+	rng   *rand.Rand
+	small bool // the function has a loop: keep values small
+	edge  int  // the case number; the first cases use edge values
+
+	// earlier gives the integer values of this call so far, by type. A new
+	// value is sometimes an earlier one, because equal values are the
+	// boundary of each comparison.
+	earlier map[string][]value
+}
+
+func (g *gen) int(t *types.Basic) value {
+	bits := map[types.BasicKind]uint{types.Int8: 8, types.Int16: 16, types.Int32: 32, types.Int64: 64, types.Int: 64,
+		types.Uint8: 8, types.Uint16: 16, types.Uint32: 32, types.Uint64: 64, types.Uint: 64}[t.Kind()]
+	unsigned := t.Info()&types.IsUnsigned != 0
+	var lo, hi int64
+	var hiU uint64
+	if unsigned {
+		hiU = math.MaxUint64 >> (64 - bits)
+	} else {
+		lo = math.MinInt64 >> (64 - bits)
+		hi = math.MaxInt64 >> (64 - bits)
+	}
+	var edges []string
+	if g.small {
+		edges = []string{"0", "1", "2", "3", "7", "10", "16", "100"}
+		if !unsigned {
+			edges = append(edges, "-1", "-2", "-7")
+		}
+	} else if unsigned {
+		edges = []string{"0", "1", "2", strconv.FormatUint(hiU, 10), strconv.FormatUint(hiU-1, 10), "7", "100"}
+	} else {
+		edges = []string{"0", "1", "-1", "2", "-2", strconv.FormatInt(lo, 10), strconv.FormatInt(lo+1, 10),
+			strconv.FormatInt(hi, 10), strconv.FormatInt(hi-1, 10), "7", "-100"}
+	}
+	var s string
+	switch {
+	case g.rng.Intn(2) == 0:
+		s = edges[g.rng.Intn(len(edges))]
+	case g.small && unsigned:
+		s = strconv.Itoa(g.rng.Intn(1001))
+	case g.small:
+		s = strconv.Itoa(g.rng.Intn(2001) - 1000)
+	case unsigned:
+		s = strconv.FormatUint(g.rng.Uint64()&hiU, 10)
+	default:
+		v := int64(g.rng.Uint64())
+		v = v << (64 - bits) >> (64 - bits)
+		s = strconv.FormatInt(v, 10)
+	}
+	name := t.Name()
+	if prev := g.earlier[name]; len(prev) > 0 && g.rng.Intn(4) == 0 {
+		return prev[g.rng.Intn(len(prev))]
+	}
+	lt := map[string]string{"int": "Int64", "int8": "Int8", "int16": "Int16", "int32": "Int32", "int64": "Int64",
+		"uint": "UInt64", "uint8": "UInt8", "uint16": "UInt16", "uint32": "UInt32", "uint64": "UInt64",
+		"byte": "UInt8", "rune": "Int32"}[name]
+	leanLit := "(" + s + " : " + lt + ")"
+	if strings.HasPrefix(s, "-") {
+		// Lean elaborates a large negative literal by unification, which
+		// can reach its recursion limit; ofInt has no such problem.
+		leanLit = "(" + lt + ".ofInt (" + s + "))"
+	}
+	v := value{goLit: name + "(" + s + ")", leanLit: leanLit, show: s}
+	if g.earlier == nil {
+		g.earlier = map[string][]value{}
+	}
+	g.earlier[name] = append(g.earlier[name], v)
+	return v
+}
+
+func (g *gen) value(t types.Type) value {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		if u.Info()&types.IsBoolean != 0 {
+			b := strconv.FormatBool(g.rng.Intn(2) == 0)
+			return value{goLit: b, leanLit: b, show: b}
+		}
+		return g.int(u)
+	case *types.Slice, *types.Array:
+		var elem types.Type
+		n := g.rng.Intn(7)
+		if g.edge == 0 {
+			n = 0
+		}
+		if a, ok := u.(*types.Array); ok {
+			elem, n = a.Elem(), int(a.Len())
+		} else {
+			elem = u.(*types.Slice).Elem()
+		}
+		var gs, ls, ss []string
+		for i := 0; i < n; i++ {
+			v := g.value(elem)
+			gs, ls, ss = append(gs, v.goLit), append(ls, v.leanLit), append(ss, v.show)
+		}
+		lt := leanType(t)
+		return value{
+			goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
+			leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + lt + ")",
+			show:    "[" + strings.Join(ss, " ") + "]",
+		}
+	case *types.Struct:
+		var gs, ls, ss []string
+		for i := 0; i < u.NumFields(); i++ {
+			f := u.Field(i)
+			v := g.value(f.Type())
+			gs = append(gs, f.Name()+": "+v.goLit)
+			ls = append(ls, f.Name()+" := "+v.leanLit)
+			ss = append(ss, v.show)
+		}
+		name := types.TypeString(t, qualifier)
+		return value{
+			goLit:   name + "{" + strings.Join(gs, ", ") + "}",
+			leanLit: "({ " + strings.Join(ls, ", ") + " } : " + name + ")",
+			show:    "{" + strings.Join(ss, " ") + "}",
+		}
+	}
+	panic("unsupported type " + t.String())
+}
+
+func qualifier(*types.Package) string { return "" }
+
+func leanType(t types.Type) string {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		if u.Info()&types.IsBoolean != 0 {
+			return "Bool"
+		}
+		return map[types.BasicKind]string{types.Int: "Int64", types.Int8: "Int8", types.Int16: "Int16", types.Int32: "Int32",
+			types.Int64: "Int64", types.Uint: "UInt64", types.Uint8: "UInt8", types.Uint16: "UInt16",
+			types.Uint32: "UInt32", types.Uint64: "UInt64"}[u.Kind()]
+	case *types.Slice:
+		return "(Slice " + leanType(u.Elem()) + ")"
+	case *types.Array:
+		return "(Slice " + leanType(u.Elem()) + ")"
+	}
+	return types.TypeString(t, qualifier)
+}
+
+// The Go side prints each result with fmt.Sprint. A tuple is (a, b). The
+// final values of the slice arguments that the function writes come after
+// the results, as in the Lean model.
+const goHelpers = `func go2leanRun(i int, f func() string) {
+	s := func() (s string) {
+		defer func() {
+			if recover() != nil {
+				s = "panic"
+			}
+		}()
+		return f()
+	}()
+	fmt.Printf("RESULT %d %s\n", i, s)
+}
+
+`
+
+func goCall(fn translate.Func, args []value) string {
+	var b strings.Builder
+	sig := fn.Obj.Type().(*types.Signature)
+	for i, a := range args {
+		fmt.Fprintf(&b, "\t\ta%d := %s\n", i, a.goLit)
+	}
+	var argNames []string
+	for i := range args {
+		argNames = append(argNames, fmt.Sprintf("a%d", i))
+	}
+	callee := fn.Obj.Name() + "(" + strings.Join(argNames, ", ") + ")"
+	if sig.Recv() != nil {
+		callee = "a0." + fn.Obj.Name() + "(" + strings.Join(argNames[1:], ", ") + ")"
+	}
+	var results []string
+	for i := 0; i < sig.Results().Len(); i++ {
+		results = append(results, fmt.Sprintf("r%d", i))
+	}
+	if len(results) > 0 {
+		fmt.Fprintf(&b, "\t\t%s := %s\n", strings.Join(results, ", "), callee)
+	} else {
+		fmt.Fprintf(&b, "\t\t%s\n", callee)
+	}
+	shown := append([]string{}, results...)
+	for _, i := range fn.InOut {
+		shown = append(shown, fmt.Sprintf("a%d", i))
+	}
+	for i, s := range shown {
+		shown[i] = "fmt.Sprint(" + s + ")"
+	}
+	switch len(shown) {
+	case 0:
+		b.WriteString("\t\treturn \"()\"\n")
+	case 1:
+		fmt.Fprintf(&b, "\t\treturn %s\n", shown[0])
+	default:
+		fmt.Fprintf(&b, "\t\treturn \"(\" + %s + \")\"\n", strings.Join(shown, " + \", \" + "))
+	}
+	b.WriteString("\t\t_ = 0\n")
+	return strings.Replace(b.String(), "\t\t_ = 0\n", "", 1)
+}
+
+func leanCall(fn translate.Func, args []value) string {
+	call := fn.Name
+	for _, a := range args {
+		call += " " + a.leanLit
+	}
+	sig := fn.Obj.Type().(*types.Signature)
+	n := sig.Results().Len() + len(fn.InOut)
+	var show string
+	switch n {
+	case 0:
+		show = "fun _ => \"()\""
+	case 1:
+		show = "goShow"
+	default:
+		var parts []string
+		for i := 0; i < n; i++ {
+			parts = append(parts, "goShow r"+proj(i, n))
+		}
+		show = "fun r => \"(\" ++ " + strings.Join(parts, " ++ \", \" ++ ") + " ++ \")\""
+	}
+	return "showResult (" + show + ") (" + call + ")"
+}
+
+func proj(i, n int) string {
+	s := ""
+	for j := 0; j < i; j++ {
+		s += ".2"
+	}
+	if i < n-1 {
+		s += ".1"
+	}
+	return s
+}
+
+func callString(fn translate.Func, args []value) string {
+	var ss []string
+	for _, a := range args {
+		ss = append(ss, a.show)
+	}
+	return fn.Name + "(" + strings.Join(ss, ", ") + ")"
+}
+
+func leanShowInstance(s *types.TypeName) string {
+	st := s.Type().Underlying().(*types.Struct)
+	var parts []string
+	for i := 0; i < st.NumFields(); i++ {
+		parts = append(parts, "goShow x."+st.Field(i).Name())
+	}
+	body := `"{}"`
+	if len(parts) > 0 {
+		body = `"{" ++ " ".intercalate [` + strings.Join(parts, ", ") + `] ++ "}"`
+	}
+	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", s.Name(), body)
+}
+
+// runGo adds the test file to the package with -overlay and runs it.
+func runGo(dir, src string) (map[int]string, error) {
+	tmp, err := os.MkdirTemp("", "go2lean-diff")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	abs, err := filepath.Abs(filepath.Join(dir, "zz_go2lean_diff_test.go"))
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(tmp, "diff_test.go")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		return nil, err
+	}
+	overlay, _ := json.Marshal(map[string]any{"Replace": map[string]string{abs: file}})
+	ov := filepath.Join(tmp, "overlay.json")
+	if err := os.WriteFile(ov, overlay, 0o644); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("go", "test", "-overlay", ov, "-run", "^TestGo2LeanDiff$", "-count=1", "-v", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("go test: %v\n%s", err, out)
+	}
+	return results(out), nil
+}
+
+// runLean runs the Lean file in the Lean project.
+func runLean(leanDir, src string) (map[int]string, error) {
+	tmp, err := os.MkdirTemp("", "go2lean-diff")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	file := filepath.Join(tmp, "Diff.lean")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("lake", "env", "lean", "--run", file)
+	cmd.Dir = leanDir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("lean: %v\n%s%s", err, out, stderr.String())
+	}
+	return results(out), nil
+}
+
+func results(out []byte) map[int]string {
+	m := map[int]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "RESULT ")
+		if !ok {
+			continue
+		}
+		num, val, _ := strings.Cut(rest, " ")
+		if i, err := strconv.Atoi(num); err == nil {
+			m[i] = val
+		}
+	}
+	return m
+}
+
+// Print writes a report.
+func (r *Report) Print(w io.Writer, dir string) {
+	fmt.Fprintf(w, "%s: %d calls, %d with different results\n", dir, r.Calls, len(r.Mismatches))
+	sort.Strings(r.Skipped)
+	for _, s := range r.Skipped {
+		fmt.Fprintf(w, "  skipped %s: the test cannot make inputs of its types\n", s)
+	}
+	for _, m := range r.Mismatches {
+		fmt.Fprintf(w, "  %s\n    Go:   %s\n    Lean: %s\n", m.Call, m.Go, m.Lean)
+	}
+}

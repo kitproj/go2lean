@@ -167,6 +167,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			token.EQL: " = ", token.NEQ: " ≠ ", token.LSS: " < ",
 			token.LEQ: " ≤ ", token.GTR: " > ", token.GEQ: " ≥ ",
 		}[e.Op]
+		if t.opts.Defect == "lt-as-le" && e.Op == token.LSS {
+			op = " ≤ "
+		}
 		return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
 	}
 	return val{s: f.binop(e.Op, e.X, e.Y, t.info.Types[e].Type, e)}
