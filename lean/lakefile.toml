@@ -1,0 +1,15 @@
+name = "go2lean"
+version = "0.1.0"
+defaultTargets = ["Go2Lean", "Examples"]
+
+[leanOptions]
+autoImplicit = false
+# Std.WP, vcgen and the loop invariant syntax are experimental in Lean 4.36.
+experimental.vcgen = true
+experimental.intrinsic = true
+
+[[lean_lib]]
+name = "Go2Lean"
+
+[[lean_lib]]
+name = "Examples"
