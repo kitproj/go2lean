@@ -62,9 +62,22 @@ elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
         let pf ← mkAppM lem #[d.toExpr]
         let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
         g := g'
+    if ty.isConstOf ``UInt8 then
+      let pf ← mkAppM ``UInt8.toNat_lt #[d.toExpr]
+      let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+      g := g'
     -- A Go slice is shorter than 2^63 (Go2Lean.Slice.size_lt).
     if ty.isAppOfArity `Go2Lean.Slice 1 then
       let pf ← mkAppM `Go2Lean.Slice.size_lt #[d.toExpr]
+      let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+      g := g'
+    -- A string and a map are smaller than 2^63 too.
+    if ty.isConstOf `Go2Lean.GoString then
+      let pf ← mkAppM `Go2Lean.GoString.size_lt #[d.toExpr]
+      let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+      g := g'
+    if ty.isAppOfArity `Go2Lean.GoMap 2 then
+      let pf ← mkAppM `Go2Lean.GoMap.size_lt #[d.toExpr]
       let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
       g := g'
   return [g]
@@ -126,10 +139,10 @@ macro "go_norm" : tactic => `(tactic| (
     Lean.Order.CompleteLattice.ofProp_prop_eq,
     Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le, ← Int64.toInt_inj,
     Int64.toInt_add, Int64.toInt_sub, Int64.toInt_neg, Int64.toInt_mul, Int64.toInt_div,
-    Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not,
+    Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not, Bool.and_eq_true, Bool.or_eq_true,
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
-    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow,
+    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow, Nat.reduceMod, UInt8.reduceToNat,
     Int.natCast_add, Int.natCast_one, Classical.not_not,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
     and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,

@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"strconv"
 	"strings"
 )
 
@@ -106,10 +107,12 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 			}
 		case "trusted":
 			f.trusted = true
+		case "may_panic":
+			f.mayPanic = true
 		case "terminates":
 			t.errorf(d.pos, "//lean:terminates is permitted only on a //lean:system function")
 		default:
-			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures or trusted", d.kind)
+			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures, trusted or may_panic", d.kind)
 		}
 	}
 	return requires, ensures
@@ -207,7 +210,8 @@ type specKind int
 const (
 	kProp specKind = iota
 	kInt
-	kSlice
+	kSlice // a slice or a string: .size and .at!
+	kMap
 	kOther
 )
 
@@ -267,6 +271,11 @@ func (c *specCtx) typed(s string, ty types.Type) specVal {
 	switch ty.Underlying().(type) {
 	case *types.Slice, *types.Array:
 		return specVal{s: s, kind: kSlice}
+	case *types.Map:
+		return specVal{s: s, kind: kMap}
+	}
+	if isString(ty) {
+		return specVal{s: s, kind: kSlice}
 	}
 	return specVal{s: s, kind: kOther}
 }
@@ -286,6 +295,8 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 				s = "(" + s + ")"
 			}
 			return specVal{s: s, kind: kInt}
+		case constant.String:
+			return specVal{s: stringLit(constant.StringVal(tv.Value)), kind: kSlice}
 		}
 		return c.errorf("unsupported constant")
 	}
@@ -315,17 +326,24 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.errorf("unknown name %s", e.Name)
 	case *ast.IndexExpr:
 		x, i := c.expr(e.X), c.expr(e.Index)
+		if mt, ok := c.info.Types[e.X].Type.Underlying().(*types.Map); ok {
+			return c.typed("("+atom(x.s)+".find "+atom(c.mapKey(i, mt))+")", mt.Elem())
+		}
 		if x.kind != kSlice || i.kind != kInt {
 			return c.errorf("unsupported index expression")
 		}
-		var elem types.Type
+		var elem types.Type = types.Typ[types.Byte] // a string
 		switch u := c.info.Types[e.X].Type.Underlying().(type) {
 		case *types.Slice:
 			elem = u.Elem()
 		case *types.Array:
 			elem = u.Elem()
 		}
-		return c.typed("("+atom(x.s)+".at! "+atom(i.s)+".toNat)", elem)
+		idx := atom(i.s) + ".toNat"
+		if _, err := strconv.Atoi(i.s); err == nil {
+			idx = "(Int.toNat " + i.s + ")" // 0.toNat is not a Lean term
+		}
+		return c.typed("("+atom(x.s)+".at! "+idx+")", elem)
 	case *ast.SelectorExpr:
 		sel, ok := c.info.Selections[e]
 		if !ok || sel.Kind() != types.FieldVal {
@@ -381,6 +399,17 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 					}
 				}
 			}
+			// m == nil on a map: the map is nil.
+			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				if isNil(c.info, pair[1]) && isMap(c.info.Types[pair[0]].Type) {
+					v := c.expr(pair[0])
+					want := "false"
+					if e.Op == token.NEQ {
+						want = "true"
+					}
+					return specVal{s: "(" + atom(v.s) + ".live = " + want + ")", kind: kProp}
+				}
+			}
 			switch {
 			case x.kind == kProp && y.kind == kProp:
 				s := "(" + atom(x.s) + " ↔ " + atom(y.s) + ")"
@@ -431,8 +460,8 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	}
 	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
 		x := c.expr(e.Args[0])
-		if x.kind != kSlice {
-			return c.errorf("len needs a slice")
+		if x.kind != kSlice && x.kind != kMap {
+			return c.errorf("len needs a slice, a string or a map")
 		}
 		return specVal{s: "(" + atom(x.s) + ".size : Int)", kind: kInt}
 	}
@@ -496,6 +525,18 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		v := c.expr(e.Args[0])
 		c.old = saved
 		return v
+	case "lean_iterations":
+		if c.f.rangeCounter == "" {
+			return c.errorf("iterations() is permitted only in an invariant of a range loop")
+		}
+		return specVal{s: c.f.rangeCounter + ".toInt", kind: kInt}
+	case "lean_has":
+		mt, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Map)
+		if !ok {
+			return c.errorf("has needs a map")
+		}
+		m, k := c.expr(e.Args[0]), c.expr(e.Args[1])
+		return specVal{s: "(" + atom(m.s) + ".has " + atom(c.mapKey(k, mt)) + " = true)", kind: kProp}
 	case "lean_perm":
 		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
 		if a.kind != kSlice || b.kind != kSlice {
@@ -506,6 +547,18 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	return c.errorf("contracts cannot call functions")
 }
 
+// mapKey gives a key of a map in a contract: an integer of the contract is
+// a mathematical integer, so it becomes a value of the key type again.
+func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
+	if k.kind == kInt {
+		return "(" + c.f.t.leanType(mt.Key(), nil) + ".ofInt " + atom(k.s) + ")"
+	}
+	if k.kind == kProp {
+		return "(decide " + atom(k.s) + ")"
+	}
+	return k.s
+}
+
 // rewriteContract rewrites the contract syntax that is not Go into calls
 // that go/types can check:
 //
@@ -514,6 +567,7 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 //	a ==> b                →  lean_implies(a, b)
 //	old(e)                 →  lean_old(e)
 //	perm(a, b)             →  lean_perm(a, b)
+//	has(m, k)              →  lean_has(m, k)
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -599,7 +653,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm", "length"} {
+		for _, name := range []string{"old", "perm", "length", "has", "iterations"} {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
 				b.WriteString("lean_")
 			}

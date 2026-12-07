@@ -32,6 +32,11 @@ type funcCtx struct {
 	// trusted is set by //lean:trusted: the body is not translated, and the
 	// contract is an axiom.
 	trusted bool
+	// mayPanic: //lean:may_panic, the contract permits a panic.
+	mayPanic bool
+	// rangeCounter is the Lean name of the iteration counter of the range
+	// loop whose invariants are translated now: iterations() in a contract.
+	rangeCounter string
 
 	// deferred are the calls of the defer statements so far, as Lean
 	// statements. They run before each return, the last one first.
@@ -271,11 +276,17 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	if post == "True" {
 		resPat = "_"
 	}
+	// With //lean:may_panic, the error postcondition is True: the function
+	// can panic, and the postcondition is true if it returns.
+	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
+	if f.mayPanic {
+		postFn += "; fun _ => True"
+	}
 	if all := append(tbinders, binders...); len(all) > 0 {
 		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
-		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ %s ⦄\n", pre, call, postFn)
 	} else {
-		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ %s ⦄\n", pre, call, postFn)
 	}
 	return b.String()
 }
@@ -343,6 +354,9 @@ func (f *funcCtx) findMutable() {
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.CallExpr:
+			if id, ok := ast.Unparen(s.Fun).(*ast.Ident); ok && id.Name == "delete" && len(s.Args) > 0 {
+				mark(s.Args[0])
+			}
 			if callee := f.t.calledFunc(s); callee != nil {
 				args := s.Args
 				if sel, ok := ast.Unparen(s.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
@@ -414,6 +428,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
 				f.line(ind, "throw "+f.panicValue(call))
+				return
+			}
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "delete" {
+				f.assign(call.Args[0], "("+atom(f.value(call.Args[0]))+".erase "+atom(f.value(call.Args[1]))+")", ind)
 				return
 			}
 		}
@@ -542,6 +560,26 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		return ok && id.Name == "_"
 	}
 
+	// v, ok := m[k]
+	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
+		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok && isMap(t.info.Types[ix.X].Type) {
+			r := f.tmp("r")
+			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
+			f.line(ind, fmt.Sprintf("let %s := (%s.find %s, %s.has %s)", r, m, k, m, k))
+			for i, l := range s.Lhs {
+				v := r + proj(i, 2)
+				switch {
+				case isBlank(l):
+				case isNew(l) != nil:
+					f.let(isNew(l), l, v, ind)
+				default:
+					f.assign(l, v, ind)
+				}
+			}
+			return
+		}
+	}
+
 	// v, ok := x.(T)
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok {
@@ -639,10 +677,10 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 }
 
-// step is one step of an assignment path: a field, a slice element, or the
-// value that a pointer points to.
+// step is one step of an assignment path: a field, a slice element, a map
+// entry, or the value that a pointer points to.
 type step struct {
-	kind  byte // 'f' field, 'i' index, 'd' dereference
+	kind  byte // 'f' field, 'i' index, 'm' map key, 'd' dereference
 	name  string
 	index string
 }
@@ -669,7 +707,11 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
 		}
-		return root, append(steps, step{kind: 'i', index: atom(i)}), ok
+		kind := byte('i')
+		if isMap(t.info.Types[x.X].Type) {
+			kind = 'm'
+		}
+		return root, append(steps, step{kind: kind, index: atom(i)}), ok
 	case *ast.StarExpr:
 		root, steps, ok := f.path(x.X, ind)
 		return root, append(steps, step{kind: 'd'}), ok
@@ -708,6 +750,9 @@ func update(cur string, steps []step, value string, depth int) string {
 			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
 		}
 		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
+	case 'm':
+		// Go does not permit m[k].f = v: an entry is not addressable.
+		return fmt.Sprintf("%s.insert %s %s", atom(cur), st.index, atom(strip(value)))
 	case 'i':
 		if len(steps) == 1 {
 			return fmt.Sprintf("%s.set %s %s", atom(cur), st.index, atom(strip(value)))
@@ -913,6 +958,7 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 // local variable that holds only such values.
 func (f *funcCtx) checkAliasing() {
 	t := f.t
+	// A map variable is the same as a slice variable: a copy shares the map.
 	isSliceVar := func(e ast.Expr) bool {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		if !ok {
@@ -922,8 +968,11 @@ func (f *funcCtx) checkAliasing() {
 		if !ok {
 			return false
 		}
-		_, ok = v.Type().Underlying().(*types.Slice)
-		return ok
+		switch v.Type().Underlying().(type) {
+		case *types.Slice, *types.Map:
+			return true
+		}
+		return false
 	}
 	isPtr := func(e ast.Expr) bool {
 		_, ok := t.info.Types[e].Type.Underlying().(*types.Pointer)
@@ -1037,7 +1086,7 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.AssignStmt:
 			for i, r := range n.Rhs {
 				if isSliceVar(r) {
-					t.unsupported(r, "a copy of a slice shares its memory", 5)
+					t.unsupported(r, "a copy of a slice or map shares its memory", 5)
 				}
 				// A move such as l.head = l.head.Next: the old value of the
 				// target has no owner after the assignment.
@@ -1056,7 +1105,7 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.ValueSpec:
 			for _, r := range n.Values {
 				if isSliceVar(r) {
-					t.unsupported(r, "a copy of a slice shares its memory", 5)
+					t.unsupported(r, "a copy of a slice or map shares its memory", 5)
 				}
 				if writes && isPtr(r) && !fresh(r) {
 					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer", 5)
@@ -1067,7 +1116,7 @@ func (f *funcCtx) checkAliasing() {
 			for _, r := range n.Results {
 				if isSliceVar(r) {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
-						t.unsupported(r, "return of a slice parameter shares memory with the caller", 5)
+						t.unsupported(r, "return of a slice or map parameter shares memory with the caller", 5)
 					}
 				}
 				if isPtr(r) && !fresh(r) {
@@ -1109,7 +1158,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		for i, r := range s.Results {
 			tn := f.tmp("rv")
 			ty := f.t.leanType(f.sig.Results().At(i).Type(), s)
-			f.line(ind, fmt.Sprintf("let %s : %s := %s", tn, ty, strip(f.value(r))))
+			f.line(ind, fmt.Sprintf("let %s : %s := %s", tn, ty, strip(f.valueAs(r, f.sig.Results().At(i).Type()))))
 			vals = append(vals, tn)
 		}
 		if len(s.Results) == 0 && len(f.results) > 0 {
@@ -1133,8 +1182,8 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 			f.t.unsupported(s, "return f() in a function that writes a slice parameter", 3)
 			return
 		default:
-			for _, r := range s.Results {
-				vals = append(vals, f.value(r))
+			for i, r := range s.Results {
+				vals = append(vals, f.valueAs(r, f.sig.Results().At(i).Type()))
 			}
 		}
 		f.line(ind, "return "+tuple(append(vals, f.inoutValues()...)))
@@ -1496,6 +1545,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	xt := t.info.Types[s.X].Type
 	var src, n string
 	var elem types.Type
+	pairs := false // the source is a slice of (key, value) pairs
 	switch u := xt.Underlying().(type) {
 	case *types.Slice, *types.Array:
 		if hasCall(t.info, s.X) {
@@ -1540,15 +1590,33 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 			elem = u.(*types.Array).Elem()
 		}
 	case *types.Basic:
+		if isString(xt) {
+			// for i, r := range s: the byte index and the rune.
+			src = f.rangePairs(s, "runeSlice", ind)
+			if src == "" {
+				return
+			}
+			pairs = true
+			n = f.tmp("n")
+			f.line(ind, fmt.Sprintf("let %s := %s.len", n, src))
+			break
+		}
 		if !isSigned(xt) {
-			t.unsupported(s.X, "range over this type", 12)
+			t.unsupported(s.X, "range over this type", 3)
 			return
 		}
 		n = f.tmp("n")
 		f.line(ind, fmt.Sprintf("let %s : %s := %s", n, t.leanType(xt, s), strip(f.value(s.X))))
 	case *types.Map:
-		t.unsupported(s.X, "range over a map", 12)
-		return
+		// for k, v := range m: the entries in an order that the proof does
+		// not know (GoMap.order), so the proof holds for each order.
+		src = f.rangePairs(s, "orderSlice", ind)
+		if src == "" {
+			return
+		}
+		pairs = true
+		n = f.tmp("n")
+		f.line(ind, fmt.Sprintf("let %s := %s.len", n, src))
 	default:
 		t.unsupported(s.X, "range over "+types.TypeString(xt, t.qualifier), 12)
 		return
@@ -1566,14 +1634,16 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		cty = t.leanType(xt, s)
 	}
 	var counter string
-	if keyObj != nil {
+	if keyObj != nil && !pairs {
 		counter = f.declare(keyObj, keyObj.Name(), 0)
 	} else {
 		counter = f.tmp("i")
 	}
 	f.line(ind, fmt.Sprintf("let mut %s : %s := 0", counter, cty))
 
+	f.rangeCounter = counter
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, true)
+	f.rangeCounter = ""
 	auto := []string{fmt.Sprintf("(0 ≤ %s.toInt ∧ %s.toInt ≤ %s.toInt)", counter, counter, n)}
 	if src != "" {
 		auto = append(auto, fmt.Sprintf("((%s.size : Int) = %s.toInt)", src, n))
@@ -1593,10 +1663,21 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.loops++
 	saved := f.switches
 	f.switches = 0
-	if valObj != nil {
+	if pairs {
+		if keyObj != nil || valObj != nil {
+			e := f.tmp("e")
+			f.line(ind+1, fmt.Sprintf("let %s ← %s.get %s", e, src, counter))
+			if keyObj != nil {
+				f.let(keyObj, s.Key, e+".1", ind+1)
+			}
+			if valObj != nil {
+				f.let(valObj, s.Value, e+".2", ind+1)
+			}
+		}
+	} else if valObj != nil {
 		f.let(valObj, s.Value, fmt.Sprintf("(← %s.get %s)", src, counter), ind+1)
 	}
-	if keyObj != nil {
+	if keyObj != nil && !pairs {
 		// The body sees the index of this iteration, in its own variable.
 		cur := f.declare(keyObj, keyObj.Name(), 0)
 		kw := "let"
@@ -1610,6 +1691,42 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.switches = saved
 	f.loops--
 	_ = elem
+}
+
+// rangePairs starts a range loop over a map or a string: it gives the name
+// of a slice of pairs (fn is GoMap.orderSlice or GoString.runeSlice). The
+// range expression must be a variable that the body does not change.
+func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
+	t := f.t
+	id, ok := ast.Unparen(s.X).(*ast.Ident)
+	if !ok {
+		t.unsupported(s.X, "range over an expression that is not a variable", 12)
+		return ""
+	}
+	obj := t.info.Uses[id]
+	ast.Inspect(s.Body, func(nd ast.Node) bool {
+		check := func(l ast.Expr) {
+			if lr, _, _ := f.pathRoot(l); lr != nil && t.info.Uses[lr] == obj {
+				t.unsupported(l, "a change of the map or string of a range loop in its body", 12)
+			}
+		}
+		switch x := nd.(type) {
+		case *ast.AssignStmt:
+			for _, l := range x.Lhs {
+				check(l)
+			}
+		case *ast.IncDecStmt:
+			check(x.X)
+		case *ast.CallExpr:
+			if b, ok := ast.Unparen(x.Fun).(*ast.Ident); ok && b.Name == "delete" && len(x.Args) > 0 {
+				check(x.Args[0])
+			}
+		}
+		return true
+	})
+	src := f.tmp("xs")
+	f.line(ind, fmt.Sprintf("let %s := %s.%s", src, f.ident(id), fn))
+	return src
 }
 
 // loopHasExit tells if a break or a return in the body of loop can end it.

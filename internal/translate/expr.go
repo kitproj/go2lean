@@ -29,6 +29,14 @@ func (f *funcCtx) value(e ast.Expr) string {
 // valueAs translates an expression to a value of type to: a struct value or
 // nil becomes a case of an interface.
 func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
+	if isNil(f.t.info, e) && f.t.ifaceOf(to) == nil {
+		switch {
+		case isError(to):
+			return "(none : Option Err)"
+		case isMap(to):
+			return "(default : " + f.t.leanType(to, e) + ")"
+		}
+	}
 	return f.t.convert(f.value(e), f.t.info.Types[e].Type, to)
 }
 
@@ -55,10 +63,13 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		return val{s: atom(v.s), prop: v.prop}
 	case *ast.Ident:
 		if _, ok := t.info.Uses[e].(*types.Nil); ok {
-			if _, isPtr := tv.Type.Underlying().(*types.Pointer); isPtr {
+			if _, isPtr := tv.Type.Underlying().(*types.Pointer); isPtr || isError(tv.Type) {
 				return val{s: "(none : " + t.leanType(tv.Type, e) + ")"}
 			}
-			return val{s: t.unsupported(e, "nil of this type", 12)}
+			if isMap(tv.Type) {
+				return val{s: "(default : " + t.leanType(tv.Type, e) + ")"}
+			}
+			return val{s: t.unsupported(e, "nil of this type", 6)}
 		}
 		return val{s: f.ident(e)}
 	case *ast.BinaryExpr:
@@ -106,8 +117,13 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		xt := t.info.Types[e.X].Type.Underlying()
 		switch xt.(type) {
 		case *types.Slice, *types.Array:
+		case *types.Map:
+			// m[k] is the value of k, or the zero value: it does not panic.
+			return val{s: fmt.Sprintf("(%s.find %s)", atom(f.value(e.X)), atom(f.value(e.Index)))}
 		default:
-			return val{s: t.unsupported(e, "index of "+types.TypeString(xt, t.qualifier), 12)}
+			if !isString(xt) {
+				return val{s: t.unsupported(e, "index of "+types.TypeString(xt, t.qualifier), 6)}
+			}
 		}
 		a := atom(f.value(e.X))
 		i := atom(f.value(e.Index))
@@ -132,6 +148,18 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	return val{s: t.unsupported(e, fmt.Sprintf("expression %T", e), 3)}
 }
 
+// stringLit gives a Go string constant as a Lean GoString: its bytes.
+func stringLit(v string) string {
+	if v == "" {
+		return "(default : GoString)"
+	}
+	bs := make([]string, len(v))
+	for i := 0; i < len(v); i++ {
+		bs[i] = strconv.Itoa(int(v[i]))
+	}
+	return "(GoString.ofList [" + strings.Join(bs, ", ") + "])"
+}
+
 // constant gives a Go constant as a Lean literal.
 func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 	switch tv.Value.Kind() {
@@ -143,6 +171,8 @@ func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 			return "(" + s + ")"
 		}
 		return s
+	case constant.String:
+		return stringLit(constant.StringVal(tv.Value))
 	}
 	return f.t.unsupported(at, "this constant", 3)
 }
@@ -193,7 +223,20 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: "(!" + atom(f.value(other)) + ".isNil)"}
 		}
-		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) {
+		if isMap(xt) || (isNil(t.info, e.X) && isMap(t.info.Types[e.Y].Type)) {
+			other := e.X
+			if isNil(t.info, e.X) {
+				other = e.Y
+			}
+			if e.Op == token.EQL {
+				return val{s: "(" + atom(f.value(other)) + ".live = false)", prop: true}
+			}
+			return val{s: "(" + atom(f.value(other)) + ".live = true)", prop: true}
+		}
+		if isError(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
+			return val{s: t.unsupported(e, "comparison of two error values (each errors.New makes a new error)", 12)}
+		}
+		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
 			other := e.X
 			if isNil(t.info, e.X) {
@@ -208,7 +251,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			return val{s: atom(f.value(other)) + fn}
 		}
 		_, isTP := xt.(*types.TypeParam)
-		if !isInteger(xt) && !isBool(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
+		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier), 3)}
 			}
@@ -258,7 +301,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 	}
 	xs := atom(f.value(x))
 	var ys string
-	if lit, ok := y.(*ast.BasicLit); ok {
+	if lit, ok := y.(*ast.BasicLit); ok && lit.Kind == token.INT {
 		ys = lit.Value
 	} else {
 		ys = atom(f.value(y))
@@ -323,18 +366,30 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 			case "panic":
 				return val{s: "(← throw " + f.panicValue(c) + ")"}
 			case "len":
-				switch t.info.Types[c.Args[0]].Type.Underlying().(type) {
-				case *types.Slice, *types.Array:
+				at := t.info.Types[c.Args[0]].Type
+				switch at.Underlying().(type) {
+				case *types.Slice, *types.Array, *types.Map:
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
 				}
-				return val{s: t.unsupported(c, "len of this type", 12)}
+				if isString(at) {
+					return val{s: atom(f.value(c.Args[0])) + ".len"}
+				}
+				return val{s: t.unsupported(c, "len of this type", 6)}
 			case "new":
 				et := t.info.Types[c.Args[0]].Type
 				return val{s: "(some (" + t.zero(et, c) + " : " + t.leanType(et, c) + "))"}
 			case "make":
-				st, ok := t.info.Types[c.Args[0]].Type.Underlying().(*types.Slice)
+				mt := t.info.Types[c.Args[0]].Type
+				if isMap(mt) {
+					// A size hint has no effect on the map.
+					if len(c.Args) == 2 && t.info.Types[c.Args[1]].Value == nil {
+						return val{s: t.unsupported(c, "make of a map with a size hint that is not a constant", 12)}
+					}
+					return val{s: "(GoMap.make : " + t.leanType(mt, c) + ")"}
+				}
+				st, ok := mt.Underlying().(*types.Slice)
 				if !ok {
-					return val{s: t.unsupported(c, "make of this type", 12)}
+					return val{s: t.unsupported(c, "make of this type", 7)}
 				}
 				if len(c.Args) != 2 {
 					return val{s: t.unsupported(c, "make with a capacity", 3)}
@@ -342,9 +397,17 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.value(c.Args[1])), t.leanType(st.Elem(), c))}
 			case "append":
 				return val{s: t.unsupported(c, "append other than a = append(a, …)", 5)}
+			case "delete":
+				return val{s: t.unsupported(c, "delete other than as a statement on a map variable", 12)}
 			}
 			return val{s: t.unsupported(c, "builtin "+b.Name(), 3)}
 		}
+	}
+	if isErrorsNew(t.info, c) {
+		return val{s: "(errorsNew " + atom(f.value(c.Args[0])) + ")"}
+	}
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && isError(t.info.Types[sel.X].Type) {
+		return val{s: "(← Err.error " + atom(f.value(sel.X)) + ")"}
 	}
 	if len(t.inoutArgs(c)) > 0 {
 		return val{s: t.unsupported(c, "a call of a function that writes a slice argument, in an expression", 3)}
@@ -469,9 +532,17 @@ func (f *funcCtx) compositeLit(e *ast.CompositeLit) string {
 		}
 		return fmt.Sprintf("(Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(ty, e))
 	}
+	if isMap(ty) {
+		var pairs []string
+		for _, el := range e.Elts {
+			kv := el.(*ast.KeyValueExpr)
+			pairs = append(pairs, "("+strip(f.value(kv.Key))+", "+strip(f.value(kv.Value))+")")
+		}
+		return fmt.Sprintf("(GoMap.ofList [%s] : %s)", strings.Join(pairs, ", "), t.leanType(ty, e))
+	}
 	st, ok := ty.Underlying().(*types.Struct)
 	if !ok {
-		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 12)
+		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 6)
 	}
 	lt := t.leanType(ty, e)
 	if len(e.Elts) == 0 {
@@ -486,4 +557,14 @@ func (f *funcCtx) compositeLit(e *ast.CompositeLit) string {
 		}
 	}
 	return "({ " + strings.Join(fields, ", ") + " } : " + lt + ")"
+}
+
+// isErrorsNew tells if c is a call of errors.New.
+func isErrorsNew(info *types.Info, c *ast.CallExpr) bool {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := info.Uses[sel.Sel].(*types.Func)
+	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == "New"
 }

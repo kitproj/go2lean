@@ -1,1 +1,1 @@
-input.go:4:7: unsupported: a copy of a slice shares its memory (issue #5)
+input.go:4:7: unsupported: a copy of a slice or map shares its memory (issue #5)

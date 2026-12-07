@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 9, 2026-12-06, with the M0 to M7 results (sections 8.1 to 8.8). All the milestones are done. Alex can overrule each line that starts with "Decided:".
+Status: draft 10, 2026-12-07, with the M0 to M7 results and issue #12 (sections 8.1 to 8.9). All the milestones are done. Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -278,6 +278,16 @@ If they are not, we change the encoding before we write the translator.
 - Documentation: `docs/tutorial.md`, from a real run in a new project. `context` and `select` are not supported (`docs/subset.md`).
 - Release: a tag `v*` builds the `go2lean` binaries for Linux and macOS (amd64 and arm64) and makes a GitHub release. The tag is also the version of the Lean library: `go2lean init` of a release requires `Go2Lean` at that tag, and the release fails if `lean/lakefile.toml` has a different version.
 - Not done: general `//lean:eventually` and `//lean:leads_to` contracts, fairness, and programs that run forever. Maps, strings and errors are #12.
+
+### 8.9 Maps, strings and errors (issue #12)
+
+- The exit test passes. `examples/wordcount` counts words in a `map[string]int`: each word is a key, with a count from 1 to `len(words)`, and the map has no more keys than words. `examples/parse` has functions that return an `error` (`Digit`, `DigitSum`), `err.Error()`, a `//lean:may_panic` function, and `range` over the runes of a string.
+- Decided: a map is a value with one owner, as a slice is, because then the ownership rules and the in-out parameters of slices apply with no new model of memory. A map of slices, maps or pointers is rejected.
+- Decided: `range` over a map uses `GoMap.order`, a permutation that the proofs do not know (`Classical.choose`, with `implemented_by` for the compiled model), because then a proof holds for each order with no change to the loop rules.
+- Decided: an `error` is `Option Err`, and only a comparison with `nil` is permitted, because each `errors.New` makes a new pointer in Go.
+- Added for contracts: `has(m, k)`, `m != nil`, and `iterations()` in the invariant of a `range` loop.
+- The proofs found a real overflow: `DigitSum` overflows on a string of about 2^60 digits, so its contract has a limit on `len(s)`.
+- Not done: string operations other than reading, `fmt.Errorf`, `errors.Is`, error types of the package. A `return` in a loop cannot be named by the invariant (see `docs/subset.md`).
 
 ## 9. Risks
 

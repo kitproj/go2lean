@@ -6,5 +6,7 @@ import Go2Lean.Show
 import Go2Lean.Std
 import Go2Lean.Conc
 import Go2Lean.Slice
+import Go2Lean.Map
+import Go2Lean.Str
 import Go2Lean.Ptr
 import Go2Lean.Tactic

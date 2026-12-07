@@ -1,2 +1,2 @@
 input.go:4:2: unsupported: append to a slice parameter: the result can share memory with the caller's slice (issue #5)
-input.go:5:9: unsupported: return of a slice parameter shares memory with the caller (issue #5)
+input.go:5:9: unsupported: return of a slice or map parameter shares memory with the caller (issue #5)
