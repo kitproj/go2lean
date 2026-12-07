@@ -62,7 +62,8 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Map:
 		return t.unsupported(at, "maps", 12)
 	case *types.Pointer:
-		return t.unsupported(at, "pointers", 5)
+		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
+		return "(Option " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Signature:
 		return t.unsupported(at, "function values", 5)
 	case *types.Interface:
@@ -87,6 +88,8 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		return "{}"
 	case *types.Slice:
 		return "default"
+	case *types.Pointer:
+		return "none"
 	case *types.Array:
 		return fmt.Sprintf("Slice.ofList (List.replicate %d %s)", u.Len(), atom(t.zero(u.Elem(), at)))
 	}

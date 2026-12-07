@@ -161,6 +161,7 @@ type translator struct {
 const builtinsFile = "lean_contracts.go"
 
 const contractBuiltins = `
+func lean_length(p any) int           { return 0 }
 func lean_forall(f any) bool          { return true }
 func lean_exists(f any) bool          { return true }
 func lean_implies(a, b bool) bool     { return true }
@@ -168,11 +169,15 @@ func lean_old[T any](x T) T           { return x }
 func lean_perm[T any](a, b []T) bool  { return true }
 `
 
-// valueReceiver tells if a method has a value receiver of a struct type of
-// the package.
+// valueReceiver tells if a method has a receiver of a struct type of the
+// package, or a pointer to one.
 func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
 	sig := t.info.Defs[d.Name].Type().(*types.Signature)
-	named, ok := sig.Recv().Type().(*types.Named)
+	rt := sig.Recv().Type()
+	if p, ok := rt.(*types.Pointer); ok {
+		rt = p.Elem()
+	}
+	named, ok := rt.(*types.Named)
 	if !ok || named.Obj().Pkg() != t.pkg {
 		return false
 	}
@@ -189,7 +194,11 @@ func (t *translator) funcObj(fd *ast.FuncDecl) *types.Func {
 func (t *translator) funcLeanName(fn *types.Func) string {
 	sig := fn.Type().(*types.Signature)
 	if sig.Recv() != nil {
-		named := sig.Recv().Type().(*types.Named)
+		rt := sig.Recv().Type()
+		if p, ok := rt.(*types.Pointer); ok {
+			rt = p.Elem()
+		}
+		named := rt.(*types.Named)
 		return leanName(named.Obj().Name()) + "." + leanName(fn.Name())
 	}
 	return leanName(fn.Name())
@@ -225,17 +234,13 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 				switch n := n.(type) {
 				case *ast.AssignStmt:
 					for _, l := range n.Lhs {
-						if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok {
-							if id, ok := ast.Unparen(ix.X).(*ast.Ident); ok {
-								written[t.info.Uses[id]] = true
-							}
+						if id := t.sharedRoot(l); id != nil {
+							written[t.info.Uses[id]] = true
 						}
 					}
 				case *ast.IncDecStmt:
-					if ix, ok := ast.Unparen(n.X).(*ast.IndexExpr); ok {
-						if id, ok := ast.Unparen(ix.X).(*ast.Ident); ok {
-							written[t.info.Uses[id]] = true
-						}
+					if id := t.sharedRoot(n.X); id != nil {
+						written[t.info.Uses[id]] = true
 					}
 				case *ast.CallExpr:
 					callee := t.calledFunc(n)
@@ -258,14 +263,70 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 			})
 			var idx []int
 			for i, p := range params {
-				if _, ok := p.Type().Underlying().(*types.Slice); ok && written[p] {
-					idx = append(idx, i)
+				switch p.Type().Underlying().(type) {
+				case *types.Slice, *types.Pointer:
+					if written[p] {
+						idx = append(idx, i)
+					}
 				}
 			}
 			if len(idx) != len(t.inout[fn]) {
 				t.inout[fn] = idx
 				changed = true
 			}
+		}
+	}
+}
+
+// sharedRoot gives the root variable of an assignment target, if the
+// target is memory that the root shares with other code: an element of a
+// slice, or a value that a pointer points to. Else it gives nil: an
+// assignment to a variable or to a field of a struct value is local.
+func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
+	shared := false
+	e := l
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			if shared {
+				return x
+			}
+			return nil
+		case *ast.SelectorExpr:
+			if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+				shared = true
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			if _, isSlice := t.info.Types[x.X].Type.Underlying().(*types.Slice); isSlice {
+				shared = true
+			}
+			e = x.X
+		case *ast.StarExpr:
+			shared = true
+			e = x.X
+		default:
+			return nil
+		}
+	}
+}
+
+// throughPointer tells if an assignment target is behind a pointer.
+func (t *translator) throughPointer(l ast.Expr) bool {
+	e := l
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.SelectorExpr:
+			if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+				return true
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.StarExpr:
+			return true
+		default:
+			return false
 		}
 	}
 }
@@ -317,7 +378,7 @@ func (t *translator) run() (*Result, error) {
 			case *ast.FuncDecl:
 				if d.Recv != nil {
 					if !t.valueReceiver(d) {
-						t.unsupported(d, "methods with pointer receivers or on types that are not structs", 5)
+						t.unsupported(d, "methods on types that are not structs", 6)
 						continue
 					}
 				}
@@ -504,8 +565,56 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		ty := t.leanType(f.Type(), s)
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanName(f.Name()), ty, t.zero(f.Type(), s))
 	}
-	b.WriteString("  deriving Repr, DecidableEq, Inhabited\n")
+	// Lean cannot derive DecidableEq for a structure that contains itself,
+	// or for one that contains such a structure.
+	selfPtr := []string{}
+	for i := 0; i < st.NumFields(); i++ {
+		if p, ok := st.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), obj.Type()) {
+			selfPtr = append(selfPtr, st.Field(i).Name())
+		}
+	}
+	if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) {
+		b.WriteString("  deriving Repr, Inhabited\n")
+	} else {
+		b.WriteString("  deriving Repr, DecidableEq, Inhabited\n")
+	}
+	if len(selfPtr) == 1 {
+		// The contract built-in length(p): the number of nodes in the chain.
+		n, f := leanName(s.Name.Name), leanName(selfPtr[0])
+		fmt.Fprintf(&b, "\n/-- The number of nodes in the chain from `p`, along `%s`: `length(p)` in a contract. -/\n", selfPtr[0])
+		fmt.Fprintf(&b, "def %s.chainLength : Option %s → Nat\n  | none => 0\n  | some n => %s.chainLength n.%s + 1\n", n, n, n, f)
+		b.WriteString("termination_by p => sizeOf p\ndecreasing_by cases n; simp; omega\n")
+		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_none : %s.chainLength none = 0 := by\n  rw [%s.chainLength]\n", n, n, n)
+		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some (n : %s) :\n    %s.chainLength (some n) = %s.chainLength n.%s + 1 := by\n  rw [%s.chainLength]\n", n, n, n, n, f, n)
+	}
 	return b.String()
+}
+
+// containsRecursive tells if a type contains a struct type that contains
+// itself through a pointer.
+func containsRecursive(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := ty.(type) {
+	case *types.Pointer:
+		return containsRecursive(u.Elem(), seen)
+	case *types.Slice:
+		return containsRecursive(u.Elem(), seen)
+	case *types.Array:
+		return containsRecursive(u.Elem(), seen)
+	case *types.Named:
+		if seen[u] {
+			return true
+		}
+		seen[u] = true
+		defer delete(seen, u)
+		return containsRecursive(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsRecursive(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkUnusedDirectives reports //lean: comments that the translator did not

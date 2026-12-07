@@ -3,7 +3,18 @@ The default proof tactic.
 -/
 import Go2Lean.Slice
 import Go2Lean.DivMod
+import Go2Lean.Ptr
 import Go2Lean.GoSpec
+
+/-- After `go_nowrap`, a Go `/` or `%` (truncating) on a value that is not
+negative is the Lean `/` or `%`, which `go_divmod` knows. -/
+macro "go_tmod" : tactic => `(tactic| (try simp (disch := omega) only
+  [Int.tmod_eq_emod_of_nonneg, Int.tdiv_eq_ediv_of_nonneg] at *))
+
+/-- Remove `True` parts that the other steps leave, because `omega` does not
+read them. -/
+macro "go_clean" : tactic => `(tactic| (try simp only [and_true, true_and, iff_true, true_iff,
+  not_false_eq_true, iff_self] at *))
 
 /-- `go_verify` is the default proof of a generated specification.
 It makes the verification conditions with `vcgen`, and then tries `go_int`
@@ -18,6 +29,12 @@ macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
   vcgen [$defs,*]
   all_goals first
     | (go_norm <;> go_divmod <;> go_square <;> go_nowrap <;> go_divmod <;> go_square <;> omega)
+    | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
+        go_tmod <;> go_divmod <;> go_clean <;> omega)
+    | (go_norm <;> go_heap <;> go_fieldbounds <;> go_nowrap <;> go_tmod <;> go_divmod <;>
+        go_inst <;> go_nowrap <;> go_clean <;> omega)
+    | (go_norm <;> simp_all <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;> omega)
+    | (go_norm <;> simp_all <;> done)
     | grind
     | bv_decide
     | (go_norm <;> fail "go_verify could not prove this condition. \

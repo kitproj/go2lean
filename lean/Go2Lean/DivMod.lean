@@ -41,6 +41,17 @@ theorem lt_mul_self' {a : Int} : 1 < a → a < a * a := fun h => by
   have := Int.mul_lt_mul_of_pos_left h (show 0 < a by omega)
   simpa using this
 
+theorem emod_self_of_lt {x y : Int} : 0 ≤ x → x < y → x % y = x :=
+  fun h1 h2 => Int.emod_eq_of_lt h1 h2
+
+theorem emod_sub_of_lt {x y : Int} : y ≤ x → x < 2 * y → 0 < y → x % y = x - y := by
+  intro h1 h2 h3
+  have h := Int.emod_eq_of_lt (show 0 ≤ x - y by omega) (show x - y < y by omega)
+  have e : (x - y) % y = x % y := by
+    rw [Int.sub_emod, Int.emod_self, Int.sub_zero, Int.emod_emod]
+  rw [← e]
+  exact h
+
 theorem emod_nonneg' {x y : Int} : y ≠ 0 → 0 ≤ x % y :=
   fun hy => Int.emod_nonneg x hy
 
@@ -100,6 +111,7 @@ private def proveByOmega (ty : Expr) : TacticM (Option Expr) := withMainContext 
 /-- Remove each `bmod` where `omega` shows that there is no overflow. -/
 elab "go_nowrap" : tactic => do
   for _ in [0:64] do
+    if (← getUnsolvedGoals).isEmpty then return
     let terms ← collectTerms isBmod
     let mut progress := false
     for t in terms do
@@ -145,9 +157,78 @@ elab "go_divmod" : tactic => do
     let lemmas := if t.isAppOf ``HDiv.hDiv then
         [``Go2Lean.ediv_nonneg', ``Go2Lean.ediv_le_self', ``Go2Lean.ediv_lt_self',
          ``Go2Lean.le_ediv_self_iff]
-      else [``Go2Lean.emod_nonneg', ``Go2Lean.emod_lt']
+      else [``Go2Lean.emod_nonneg', ``Go2Lean.emod_lt', ``Go2Lean.emod_self_of_lt,
+        ``Go2Lean.emod_sub_of_lt]
     for l in lemmas do
       liftMetaTactic fun g => g.withContext do
         let pf ← mkAppOptM l #[x, y]
         let (_, g') ← (← g.assert `hdivmod (← inferType pf) pf).intro1P
         return [g']
+
+/-- `go_fieldbounds` adds the range of each `Int64` value `e` in `e.toInt`, and
+`s.data.size < 2^63` for each slice `s.data`, in the goal and the
+hypotheses. `go_bounds` does this only for variables; this also covers
+fields, such as `r.start` and `r.buf`. -/
+elab "go_fieldbounds" : tactic => do
+  let ints ← collectTerms fun e => e.isAppOfArity ``Int64.toInt 1 && !e.hasLooseBVars
+  for t in ints do
+    let x := t.appArg!
+    for l in [``Int64.le_toInt, ``Int64.toInt_lt] do
+      liftMetaTactic fun g => g.withContext do
+        let pf ← mkAppM l #[x]
+        let (_, g') ← (← g.assert `hfield (← inferType pf) pf).intro1P
+        return [g']
+  let slices ← collectTerms fun e =>
+    e.isAppOfArity `Go2Lean.Slice.data 2 && !e.hasLooseBVars
+  for t in slices do
+    let s := t.appArg!
+    liftMetaTactic fun g => g.withContext do
+      let pf ← mkAppM `Go2Lean.Slice.size_lt #[s]
+      let (_, g') ← (← g.assert `hfield (← inferType pf) pf).intro1P
+      return [g']
+
+/-- `go_inst` adds, for each hypothesis `∀ k : Nat, P k` (such as the element
+fact of a slice update), its instance at each index `i` that the goal reads
+with `xs[i]!`, and splits the `if` in each instance. -/
+elab "go_inst" : tactic => do
+  let idxs ← withMainContext do
+    let goal ← instantiateMVars (← getMainTarget)
+    let mut out : Array Expr := #[]
+    let mut stack := #[goal]
+    while h : stack.size > 0 do
+      let e := stack.back
+      stack := stack.pop
+      if e.isAppOf ``GetElem?.getElem! && e.getAppNumArgs ≥ 2 && !e.hasLooseBVars then
+        let i := e.appArg!
+        if (← inferType i).isConstOf ``Nat && !out.contains i then out := out.push i
+      match e with
+      | .app f a => stack := stack.push f |>.push a
+      | .mdata _ b => stack := stack.push b
+      | _ => pure ()
+    return out
+  let foralls ← withMainContext do
+    (← getLCtx).foldlM (init := #[]) fun acc d => do
+      if d.isImplementationDetail then return acc
+      match ← instantiateMVars d.type with
+      | .forallE _ (.const ``Nat []) _ _ => return acc.push d.fvarId
+      | _ => return acc
+  for h in foralls do
+    for i in idxs do
+      liftMetaTactic fun g => g.withContext do
+        let pf := mkApp (mkFVar h) i
+        let (_, g') ← (← g.assert `hinst (← inferType pf) pf).intro1P
+        return [g']
+      -- Split on the condition of the first if in the instance.
+      let cond? ← withMainContext do
+        let some d := (← getLCtx).findFromUserName? `hinst | return none
+        let ty ← instantiateMVars d.type
+        return (ty.find? fun e => e.isAppOfArity ``ite 5).map (·.getArg! 1)
+      if let some c := cond? then
+        let cs ← withMainContext <| Term.exprToSyntax c
+        let hi := mkIdent `hinst
+        let hc := mkIdent `hcond
+        evalTactic (← `(tactic| by_cases $hc:ident : $cs <;>
+          first
+            | rw [if_pos $hc:ident] at $hi:ident
+            | rw [if_neg $hc:ident] at $hi:ident
+            | skip))

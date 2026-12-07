@@ -28,6 +28,9 @@ import (
 //     parameter that the function writes is its final value.
 //   - len(a), a[i] and perm(a, b) (a and b have the same elements) are
 //     permitted on slices.
+//   - p == nil and p != nil on pointers; p.f and *p read the value, or the
+//     zero value if p is nil. length(p) is the number of nodes in a chain
+//     of a struct type with one field that points to the same type.
 //
 // Contracts cannot call other functions.
 
@@ -287,6 +290,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.expr(e.X)
 	case *ast.Ident:
 		obj := c.info.Uses[e]
+		if _, ok := obj.(*types.Nil); ok {
+			return specVal{s: "none", kind: kOther}
+		}
 		if n, ok := c.bound[obj]; ok {
 			return specVal{s: n, kind: kInt}
 		}
@@ -322,7 +328,16 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			return c.errorf("unsupported selector")
 		}
 		x := c.expr(e.X)
-		return c.typed(atom(x.s)+"."+leanName(e.Sel.Name), sel.Type())
+		base := atom(x.s)
+		if _, isPtr := c.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
+			// In a contract, a nil pointer reads as the zero value; guard it with p != nil.
+			base = "(" + base + ".getD default)"
+		}
+		return c.typed(base+"."+leanName(e.Sel.Name), sel.Type())
+	case *ast.StarExpr:
+		x := c.expr(e.X)
+		pt := c.info.Types[e.X].Type.Underlying().(*types.Pointer)
+		return c.typed("("+atom(x.s)+".getD default)", pt.Elem())
 	case *ast.UnaryExpr:
 		x := c.expr(e.X)
 		switch {
@@ -439,6 +454,17 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			q = "∃"
 		}
 		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
+	case "lean_length":
+		pt, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Pointer)
+		if !ok {
+			return c.errorf("length needs a pointer to a struct with one field that points to the same struct")
+		}
+		named, ok := pt.Elem().(*types.Named)
+		if !ok {
+			return c.errorf("length needs a pointer to a struct type")
+		}
+		x := c.expr(e.Args[0])
+		return specVal{s: "(" + leanName(named.Obj().Name()) + ".chainLength " + atom(x.s) + " : Int)", kind: kInt}
 	case "lean_implies":
 		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
 		if a.kind != kProp || b.kind != kProp {
@@ -554,7 +580,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm"} {
+		for _, name := range []string{"old", "perm", "length"} {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
 				b.WriteString("lean_")
 			}
