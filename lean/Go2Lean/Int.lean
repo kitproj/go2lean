@@ -28,6 +28,17 @@ theorem bmod_of_range' {x : Int} (h₁ : -9223372036854775808 ≤ x)
     (h₂ : x < 9223372036854775808) : x.bmod 18446744073709551616 = x :=
   Int.bmod_eq_of_le (by omega) (by omega)
 
+/-- A quotient of a non-negative value that is in range is in range. -/
+theorem bmod_ediv_of_nonneg {x y : Int} (h₁ : 0 ≤ x) (h₂ : x < 2 ^ 63) (h₃ : 0 ≤ y) :
+    (x / y).bmod (2 ^ 64) = x / y := by
+  have := Int.ediv_nonneg h₁ h₃
+  have := Int.ediv_le_self y h₁
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+theorem bmod_ediv_of_nonneg' {x y : Int} (h₁ : 0 ≤ x) (h₂ : x < 9223372036854775808) (h₃ : 0 ≤ y) :
+    (x / y).bmod 18446744073709551616 = x / y :=
+  bmod_ediv_of_nonneg h₁ (by omega) h₃
+
 /-- `vcgen` and the integer lemmas make two forms of the same cast. `omega` reads
 them as two different values, so `go_int` makes them one form. -/
 theorem natCast_eq_cast (n : Nat) : (NatCast.natCast n : Int) = (n : Int) := rfl
@@ -57,20 +68,23 @@ and `grind`.
 3. It removes each `bmod` where `omega` shows that the value is in range,
    that is, where there is no overflow. -/
 macro "go_norm" : tactic => `(tactic| (
-  simp only [Std.WP.Variant.evalsTo_ofMeasure, Std.WP.Assertion.NondetFun.evalsTo_pure,
+  (try simp only [Std.WP.Variant.evalsTo_ofMeasure, Std.WP.Assertion.NondetFun.evalsTo_pure,
     Std.WP.Variant.evalsBelow_ofMeasure_nat, Lean.Order.meet_prop_eq_and,
     Lean.Order.CompleteLattice.ofProp_prop_eq,
     Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le, ← Int64.toInt_inj,
     Int64.toInt_add, Int64.toInt_sub, Int64.toInt_neg, Int64.toInt_mul, Int64.toInt_div,
+    Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not,
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
     Go2Lean.natCast_eq_cast, Int.reducePow,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
-    and_true, true_and, go_simp] at *
-  go_bounds
-  try simp (disch := omega) only [Go2Lean.bmod_of_range, Go2Lean.bmod_of_range',
-    Int.tdiv_eq_ediv_of_nonneg] at *))
+    and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,
+    false_and, and_false, go_simp] at *) <;>
+  go_bounds <;>
+  (try simp (disch := omega) only [Go2Lean.bmod_of_range, Go2Lean.bmod_of_range',
+    Int.tdiv_eq_ediv_of_nonneg, Int.tmod_eq_emod_of_nonneg,
+    Go2Lean.bmod_ediv_of_nonneg, Go2Lean.bmod_ediv_of_nonneg'] at *)))
 
 /-- `go_int` proves a verification condition about Go integers: `go_norm`, then
 `omega`. -/
-macro "go_int" : tactic => `(tactic| (go_norm; omega))
+macro "go_int" : tactic => `(tactic| (go_norm <;> omega))

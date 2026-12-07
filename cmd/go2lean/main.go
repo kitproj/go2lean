@@ -1,21 +1,33 @@
 // Command go2lean translates Go source code into Lean 4, so that you can prove
 // that a Go program is correct.
-//
-// M0 has only the command skeleton. The translator is issue #2.
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/kitproj/go2lean/internal/translate"
 )
 
 const usage = `go2lean translates Go into Lean 4 for verification.
 
 Usage:
-  go2lean gen ./...      translate packages (not implemented: issue #2)
-  go2lean check ./...    translate, then check the proofs (not implemented: issue #2)
-  go2lean version        print the version
+  go2lean gen [flags] dir...     translate the Go package in each dir
+  go2lean check [flags] dir...   gen, then build the Lean project and check the proofs
+  go2lean version                print the version
+
+For a package "abs", gen writes:
+  <lean>/<root>/Gen/Abs.lean      the model and the contracts (overwritten each time)
+  <lean>/<root>/Proofs/Abs.lean   the proofs (made one time; new functions get a stub)
+  <lean>/<root>.lean              imports the proofs
+
+Flags:
 `
 
 var version = "dev"
@@ -33,14 +45,104 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return 0
-	case "gen", "check":
-		fmt.Fprintf(stderr, "go2lean %s: not implemented (issue #2)\n", args[0])
-		return 1
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
+		flags(io.Discard).SetOutput(stdout)
+		fs := flags(stdout)
+		fs.PrintDefaults()
+		return 0
+	case "gen", "check":
+		fs := flags(stderr)
+		leanDir := fs.String("lean", "lean", "the Lean project directory")
+		root := fs.String("root", "Verify", "the Lean library for the generated files")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			fmt.Fprintf(stderr, "go2lean %s: no package directories\n", args[0])
+			return 2
+		}
+		for _, dir := range fs.Args() {
+			if err := gen(dir, *leanDir, *root, stdout); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+		}
+		if args[0] == "check" {
+			if err := check(*leanDir, stdout, stderr); err != nil {
+				fmt.Fprintln(stderr, "go2lean check:", err)
+				return 1
+			}
+		}
 		return 0
 	default:
 		fmt.Fprintf(stderr, "go2lean: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+func flags(out io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("go2lean", flag.ContinueOnError)
+	fs.SetOutput(out)
+	return fs
+}
+
+func gen(dir, leanDir, root string, stdout io.Writer) error {
+	res, err := translate.Dir(dir, translate.Options{Root: root})
+	if err != nil {
+		return err
+	}
+	genPath := filepath.Join(leanDir, root, "Gen", res.Module+".lean")
+	proofPath := filepath.Join(leanDir, root, "Proofs", res.Module+".lean")
+	if err := writeFile(genPath, res.Gen); err != nil {
+		return err
+	}
+	old, err := os.ReadFile(proofPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if proofs := translate.ProofFile(res, root, string(old)); proofs != string(old) {
+		if err := writeFile(proofPath, proofs); err != nil {
+			return err
+		}
+	}
+	// The library root imports the proofs, so that lake build checks them.
+	rootPath := filepath.Join(leanDir, root+".lean")
+	imp := "import " + root + ".Proofs." + res.Module + "\n"
+	rootSrc, err := os.ReadFile(rootPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !strings.Contains(string(rootSrc), imp) {
+		if err := writeFile(rootPath, string(rootSrc)+imp); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(stdout, "%s → %s\n", dir, genPath)
+	return nil
+}
+
+func writeFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+// check builds the Lean project, and then runs the axiom check, which fails
+// on sorry and on axioms other than the standard three.
+func check(leanDir string, stdout, stderr io.Writer) error {
+	steps := [][]string{{"lake", "build"}}
+	if _, err := os.Stat(filepath.Join(leanDir, "scripts", "CheckAxioms.lean")); err == nil {
+		steps = append(steps, []string{"lake", "env", "lean", "--run", "scripts/CheckAxioms.lean"})
+	}
+	for _, s := range steps {
+		cmd := exec.Command(s[0], s[1:]...)
+		cmd.Dir = leanDir
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s: %w", strings.Join(s, " "), err)
+		}
+	}
+	return nil
 }

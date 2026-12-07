@@ -1,7 +1,8 @@
 /-
-Proof of the contract of examples/abs/abs.go.
+Proofs of the contracts in Abs.
 
-The translator makes this file one time, and does not change it after that.
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
 -/
 import Examples.Gen.Abs
 
@@ -10,8 +11,13 @@ open Go2Lean Std.WP
 namespace Examples.Abs
 
 theorem Abs.correct : Abs.spec := by
-  intro x _
+  intro x
   go_verify [Abs]
+go_spec Abs.correct
+
+/-- The contract of `Abs` without the requires line. -/
+def Abs.specNoRequires : Prop :=
+  ∀ x : Int64, ⦃ True ⦄ Abs x ⦃ fun result => result.toInt ≥ 0 ⦄
 
 /-- Without the requires line the contract is false: `Abs MinInt64` returns
 `MinInt64`, which is negative. (If you try to prove `Abs.specNoRequires` with

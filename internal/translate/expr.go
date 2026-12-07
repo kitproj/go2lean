@@ -1,0 +1,327 @@
+package translate
+
+import (
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"strconv"
+	"strings"
+)
+
+// val is a translated expression. A Go comparison becomes a decidable Lean
+// Prop, because the proof tactics work better on Props than on Bools.
+type val struct {
+	s    string
+	prop bool
+}
+
+// value translates an expression to a Lean value. A Prop becomes a Bool.
+func (f *funcCtx) value(e ast.Expr) string {
+	v := f.expr(e)
+	if v.prop {
+		return "decide " + atom(v.s)
+	}
+	return v.s
+}
+
+func (f *funcCtx) ident(id *ast.Ident) string {
+	obj := f.t.info.Uses[id]
+	if obj == nil {
+		obj = f.t.info.Defs[id]
+	}
+	if n, ok := f.names[obj]; ok {
+		return n
+	}
+	return f.t.unsupported(id, "the name "+id.Name, 3)
+}
+
+func (f *funcCtx) expr(e ast.Expr) val {
+	t := f.t
+	tv := t.info.Types[e]
+	if tv.Value != nil {
+		return val{s: f.constant(tv, e)}
+	}
+	switch e := e.(type) {
+	case *ast.ParenExpr:
+		v := f.expr(e.X)
+		return val{s: atom(v.s), prop: v.prop}
+	case *ast.Ident:
+		if _, ok := t.info.Uses[e].(*types.Nil); ok {
+			return val{s: t.unsupported(e, "nil", 5)}
+		}
+		return val{s: f.ident(e)}
+	case *ast.BinaryExpr:
+		return f.binary(e)
+	case *ast.UnaryExpr:
+		x := f.expr(e.X)
+		switch e.Op {
+		case token.SUB:
+			return val{s: "(-" + atom(x.s) + ")"}
+		case token.ADD:
+			return x
+		case token.XOR:
+			return val{s: "(~~~" + atom(x.s) + ")"}
+		case token.NOT:
+			if x.prop {
+				return val{s: "(¬ " + atom(x.s) + ")", prop: true}
+			}
+			return val{s: "(!" + atom(x.s) + ")"}
+		case token.AND:
+			return val{s: t.unsupported(e, "pointers", 5)}
+		case token.ARROW:
+			return val{s: t.unsupported(e, "channels", 7)}
+		}
+	case *ast.CallExpr:
+		return f.call(e)
+	case *ast.SelectorExpr:
+		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.FieldVal {
+			x := f.value(e.X)
+			return val{s: atom(x) + "." + leanName(e.Sel.Name)}
+		}
+		return val{s: t.unsupported(e, "this selector", 6)}
+	case *ast.CompositeLit:
+		return val{s: f.compositeLit(e)}
+	case *ast.FuncLit:
+		return val{s: t.unsupported(e, "function literals", 5)}
+	case *ast.IndexExpr:
+		return val{s: t.unsupported(e, "index expressions", 3)}
+	case *ast.SliceExpr:
+		return val{s: t.unsupported(e, "slices", 3)}
+	case *ast.StarExpr:
+		return val{s: t.unsupported(e, "pointers", 5)}
+	case *ast.TypeAssertExpr:
+		return val{s: t.unsupported(e, "type assertions", 6)}
+	}
+	return val{s: t.unsupported(e, fmt.Sprintf("expression %T", e), 3)}
+}
+
+// constant gives a Go constant as a Lean literal.
+func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
+	switch tv.Value.Kind() {
+	case constant.Bool:
+		return strconv.FormatBool(constant.BoolVal(tv.Value))
+	case constant.Int:
+		s := tv.Value.ExactString()
+		if strings.HasPrefix(s, "-") {
+			return "(" + s + ")"
+		}
+		return s
+	}
+	return f.t.unsupported(at, "this constant", 3)
+}
+
+func (f *funcCtx) binary(e *ast.BinaryExpr) val {
+	t := f.t
+	xt := t.info.Types[e.X].Type
+	switch e.Op {
+	case token.LAND, token.LOR:
+		x := f.expr(e.X)
+		y := f.expr(e.Y)
+		if strings.Contains(y.s, "(←") {
+			// Go does not evaluate the right side if the left side decides
+			// the result. Lean lifts (← …) to before the expression, so the
+			// right side must be in its own branch.
+			ys := y.s
+			if y.prop {
+				ys = "decide " + atom(ys)
+			}
+			xs := x.s
+			if e.Op == token.LAND {
+				return val{s: fmt.Sprintf("(← if %s then (do return %s) else pure false)", xs, ys)}
+			}
+			return val{s: fmt.Sprintf("(← if %s then pure true else (do return %s))", xs, ys)}
+		}
+		if x.prop && y.prop {
+			op := " ∧ "
+			if e.Op == token.LOR {
+				op = " ∨ "
+			}
+			return val{s: "(" + atom(x.s) + op + atom(y.s) + ")", prop: true}
+		}
+		op := " && "
+		if e.Op == token.LOR {
+			op = " || "
+		}
+		return val{s: "(" + atom(f.boolOf(x)) + op + atom(f.boolOf(y)) + ")"}
+	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if !isInteger(xt) && !isBool(xt) {
+			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
+				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier), 3)}
+			}
+		}
+		op := map[token.Token]string{
+			token.EQL: " = ", token.NEQ: " ≠ ", token.LSS: " < ",
+			token.LEQ: " ≤ ", token.GTR: " > ", token.GEQ: " ≥ ",
+		}[e.Op]
+		return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
+	}
+	return val{s: f.binop(e.Op, e.X, e.Y, t.info.Types[e].Type, e)}
+}
+
+func (f *funcCtx) boolOf(v val) string {
+	if v.prop {
+		return "decide " + atom(v.s)
+	}
+	return v.s
+}
+
+// binop translates an integer operation x op y of type ty.
+func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Node) string {
+	t := f.t
+	if !isInteger(ty) {
+		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier), 3)
+	}
+	xs := atom(f.value(x))
+	var ys string
+	if lit, ok := y.(*ast.BasicLit); ok {
+		ys = lit.Value
+	} else {
+		ys = atom(f.value(y))
+	}
+	switch op {
+	case token.ADD, token.SUB, token.MUL:
+		return "(" + xs + " " + op.String() + " " + ys + ")"
+	case token.QUO, token.REM:
+		sym := "/"
+		fn := "goDiv"
+		if op == token.REM {
+			sym, fn = "%", "goMod"
+		}
+		if c := t.info.Types[y].Value; f.pureDiv || (c != nil && constant.Sign(c) != 0) {
+			return "(" + xs + " " + sym + " " + ys + ")"
+		}
+		// Go panics on division by zero; Lean gives 0.
+		return "(← " + fn + " " + xs + " " + ys + ")"
+	case token.AND:
+		return "(" + xs + " &&& " + ys + ")"
+	case token.OR:
+		return "(" + xs + " ||| " + ys + ")"
+	case token.XOR:
+		return "(" + xs + " ^^^ " + ys + ")"
+	case token.AND_NOT:
+		return "(" + xs + " &&& ~~~" + ys + ")"
+	case token.SHL, token.SHR:
+		c := t.info.Types[y].Value
+		if c == nil {
+			return t.unsupported(at, "shift by a value that is not a constant", 3)
+		}
+		n, ok := constant.Int64Val(constant.ToInt(c))
+		if !ok || n < 0 || n >= int64(intBits(ty)) {
+			return t.unsupported(at, "shift count that is not less than the width of the type", 3)
+		}
+		sym := " <<< "
+		if op == token.SHR {
+			sym = " >>> "
+		}
+		return "(" + xs + sym + strconv.FormatInt(n, 10) + ")"
+	}
+	return t.unsupported(at, "operator "+op.String(), 3)
+}
+
+func (f *funcCtx) call(c *ast.CallExpr) val {
+	t := f.t
+	if tv := t.info.Types[c.Fun]; tv.IsType() {
+		return val{s: f.conversion(c, tv.Type)}
+	}
+	if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
+		if b, ok := t.info.Uses[id].(*types.Builtin); ok {
+			switch b.Name() {
+			case "min", "max":
+				if len(c.Args) == 0 || !isInteger(t.info.Types[c].Type) {
+					return val{s: t.unsupported(c, b.Name()+" on this type", 3)}
+				}
+				s := f.value(c.Args[0])
+				for _, a := range c.Args[1:] {
+					s = fmt.Sprintf("(%s %s %s)", b.Name(), atom(s), atom(f.value(a)))
+				}
+				return val{s: s}
+			case "panic":
+				return val{s: "(← throw " + f.panicValue(c) + ")"}
+			}
+			return val{s: t.unsupported(c, "builtin "+b.Name(), 3)}
+		}
+	}
+	return val{s: "(← " + f.callTerm(c) + ")"}
+}
+
+// callTerm translates a call of a function in the package to a GoM term.
+func (f *funcCtx) callTerm(c *ast.CallExpr) string {
+	t := f.t
+	id, ok := ast.Unparen(c.Fun).(*ast.Ident)
+	if !ok {
+		return t.unsupported(c, "calls of functions in other packages, methods or function values", 6)
+	}
+	fn, ok := t.info.Uses[id].(*types.Func)
+	if !ok || fn.Pkg() != t.pkg {
+		return t.unsupported(c, "calls of function values", 5)
+	}
+	s := leanName(id.Name)
+	if c.Ellipsis.IsValid() {
+		t.unsupported(c, "variadic calls", 3)
+	}
+	if len(c.Args) == 1 {
+		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
+			return t.unsupported(c, "f(g()) with a multi-value g", 3)
+		}
+	}
+	for _, a := range c.Args {
+		s += " " + atom(f.value(a))
+	}
+	return s
+}
+
+// panicValue gives the GoError of a call of panic.
+func (f *funcCtx) panicValue(c *ast.CallExpr) string {
+	msg := "panic"
+	if len(c.Args) == 1 {
+		if v := f.t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
+			msg = constant.StringVal(v)
+		}
+	}
+	return "(.panic " + strconv.Quote(msg) + ")"
+}
+
+// conversion translates T(x) for integer types. Go converts by truncation
+// or sign extension, that is, modulo 2^n.
+func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
+	t := f.t
+	if len(c.Args) != 1 {
+		return t.unsupported(c, "this conversion", 3)
+	}
+	from := t.info.Types[c.Args[0]].Type
+	if types.Identical(from.Underlying(), to.Underlying()) {
+		return f.value(c.Args[0])
+	}
+	if !isInteger(from) || !isInteger(to) {
+		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier), 3)
+	}
+	lt := t.leanType(to, c)
+	if lt == t.leanType(from, c) {
+		return f.value(c.Args[0])
+	}
+	return fmt.Sprintf("(conv %s : %s)", atom(f.value(c.Args[0])), lt)
+}
+
+func (f *funcCtx) compositeLit(e *ast.CompositeLit) string {
+	t := f.t
+	ty := t.info.Types[e].Type
+	st, ok := ty.Underlying().(*types.Struct)
+	if !ok {
+		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 3)
+	}
+	lt := t.leanType(ty, e)
+	if len(e.Elts) == 0 {
+		return "({} : " + lt + ")"
+	}
+	var fields []string
+	for i, el := range e.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			fields = append(fields, leanName(kv.Key.(*ast.Ident).Name)+" := "+f.value(kv.Value))
+		} else {
+			fields = append(fields, leanName(st.Field(i).Name())+" := "+f.value(el))
+		}
+	}
+	return "({ " + strings.Join(fields, ", ") + " } : " + lt + ")"
+}

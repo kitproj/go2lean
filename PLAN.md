@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 2, 2026-12-06, with the M0 results (section 8.1). Alex can overrule each line that starts with "Decided:".
+Status: draft 3, 2026-12-06, with the M0 and M1 results (sections 8.1 and 8.2). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -124,8 +124,8 @@ We also run the applicable parts of the Go specification tests through the trans
 
 | Stage | Go features |
 |---|---|
-| A. Pure | `bool`, integers, strings (read only), constants, `if`, `for`, `switch`, functions, multiple results, structs as values, arrays |
-| B. Data | slices, maps, `range`, `append`, `len`, `cap`, panics, `error` values, methods with value receivers |
+| A. Pure | `bool`, integers, constants, `if`, `for`, `switch`, functions, multiple results, structs as values |
+| B. Data | arrays, slices, strings (read only), maps, `range`, `append`, `len`, `cap`, panics, `error` values, methods with value receivers |
 | C. Heap | pointers, pointer receivers, slice aliasing, `new`, `make`, closures, `defer` |
 | D. Abstraction | interfaces, generics, embedded structs, packages and imports, standard library models (`sort`, `strings`, `math/bits`, `errors`) |
 | E. Concurrency | goroutines, channels, `select`, `sync.Mutex`, `sync.WaitGroup`, `context` |
@@ -193,7 +193,7 @@ Each milestone ends with a verified example in `examples/` and passes in CI.
 M0 has the most important risk: it shows if `vcgen` proofs of Go-shaped code are short enough.
 If they are not, we change the encoding before we write the translator.
 
-### 8.1 M0 results
+### 8.1 M0 results (issue #1)
 
 - The encoding works. `Abs` and binary search (sorted input, correct partition, no panic, termination, no overflow in `lo + (hi-lo)/2`) are proved. All proofs use only the three standard axioms.
 - Proof size. `Abs`: 2 lines, all automatic. Binary search: the tactics prove 8 of 10 verification conditions. The other 2 are the loop steps that use the sorted order, about 8 lines each, written by hand.
@@ -202,6 +202,19 @@ If they are not, we change the encoding before we write the translator.
 - Integer facts need a normalisation step, `go_norm`: move `Int64` to `Int`, remove each `bmod` (wrap-around) where `omega` shows there is no overflow, and add the range of each `Int64` variable. The range of a slice length (less than 2^63) must be in the context; the translator must add it for each slice parameter.
 - `grind` fails with a time-out when `bmod` terms with 2^64 are still in the goal. After `go_norm` it is fast.
 - `lake build` passes with `sorry`. Only the axiom check (`lean/scripts/CheckAxioms.lean`) finds it, so CI runs both.
+
+### 8.2 M1 results (issue #2)
+
+- `go2lean gen` and `go2lean check` translate a package. The exit test passes: `Abs`, `Gcd`, `IsPrime` and integer square root are proved from Go source, and all of them by the default proof stub, with no proof written by hand. The `features` example proves 12 more contracts (structs, `switch`, multiple and named results, parallel assignment, shadowing, conversions, `&&` that must not evaluate a division by zero, bit operations, calls).
+- Decided: contracts use mathematical integers (`x` is `x.toInt`), because a contract states what the program must compute, and overflow is what the proof must find in the code.
+- Decided: each function returns `GoM`, also a function that cannot panic, because one form is simpler to translate and to prove. Pure functions can come later if proofs need them.
+- Decided: no separate IR package yet, because Lean `do`-notation is close to Go. An IR comes when the heap (#5) or concurrency (#7) needs it.
+- Decided: arrays and strings move from stage A to stage B (#3), with slices, because they need the same index model.
+- Decided: every function gets a contract and a proof obligation (at least: no panic, and termination), because a function without one is a function that is not verified.
+- The default proof, `go_verify`, now has three helper tactics: `go_nowrap` (remove wrap-around where `omega` proves that there is no overflow), `go_divmod` (facts about `x / y` and `x % y`) and `go_square` (facts about `a * a`). With these, the exit-test proofs are automatic.
+- A `return` or `break` in a loop also ends the loop with `done = true`, so the translator states "the condition is false at the end" only for loops without them.
+- A loop condition that divides by a variable becomes `while true … if ¬ cond then break`, because the division can panic.
+- `go_spec F.correct` registers a proved contract, so that the proof of a function uses the contracts of the functions that it calls, not their code.
 
 ## 9. Risks
 

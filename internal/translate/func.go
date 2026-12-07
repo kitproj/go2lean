@@ -1,0 +1,806 @@
+package translate
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+)
+
+// funcCtx is the state of the translation of one function.
+type funcCtx struct {
+	t   *translator
+	fd  *ast.FuncDecl
+	sig *types.Signature
+
+	names     map[types.Object]string // Lean name of each parameter and local variable
+	usedNames map[string]bool
+	mut       map[types.Object]bool // variables that are assigned after their declaration
+
+	results     []types.Object // named results, or nil
+	resultNames []string       // Lean names of the results in contracts and bare returns
+
+	loops    int // depth of loops
+	switches int // depth of switch statements in the current loop
+
+	// pureDiv makes / and % plain Lean operations, for a loop condition in
+	// an invariant. See forStmt.
+	pureDiv bool
+
+	b strings.Builder
+}
+
+type funcOut struct {
+	name   string
+	params []string
+	text   string
+}
+
+func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
+	obj := t.info.Defs[fd.Name].(*types.Func)
+	sig := obj.Type().(*types.Signature)
+	f := &funcCtx{
+		t:         t,
+		fd:        fd,
+		sig:       sig,
+		names:     map[types.Object]string{},
+		usedNames: map[string]bool{},
+		mut:       map[types.Object]bool{},
+	}
+	for n := range t.funcNames {
+		f.usedNames[leanName(n)] = true
+	}
+	if sig.Variadic() {
+		t.unsupported(fd, "variadic functions", 3)
+	}
+	name := leanName(fd.Name.Name)
+
+	// Parameters.
+	var params, binders []string
+	for i := 0; i < sig.Params().Len(); i++ {
+		p := sig.Params().At(i)
+		n := f.declare(p, p.Name(), i)
+		params = append(params, n)
+		binders = append(binders, fmt.Sprintf("(%s : %s)", n, t.leanType(p.Type(), fd)))
+	}
+	resultType := t.leanType(sig.Results(), fd.Type)
+
+	f.findMutable()
+
+	// Contracts. They must be read before the body, because the results
+	// are added to the function scope.
+	requires, ensures := f.contracts()
+
+	// Body.
+	for i, p := range params {
+		if f.mut[sig.Params().At(i)] {
+			f.line(1, fmt.Sprintf("let mut %s := %s", p, p))
+		}
+	}
+	for i, r := range f.results {
+		f.line(1, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
+	}
+	f.block(fd.Body.List, 1)
+	if sig.Results().Len() == 0 {
+		f.line(1, "pure ()")
+	} else if !terminates(fd.Body.List) {
+		f.line(1, `throw (.panic "unreachable")`)
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "/-- `func %s%s` -/\n", fd.Name.Name, strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"))
+	fmt.Fprintf(&b, "def %s", name)
+	for _, bd := range binders {
+		b.WriteString(" " + bd)
+	}
+	fmt.Fprintf(&b, " : GoM %s := do\n", atom(resultType))
+	b.WriteString(f.b.String())
+
+	// The contract.
+	pre := conj(requires)
+	post := conj(ensures)
+	fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
+	fmt.Fprintf(&b, "abbrev %s.spec : Prop :=\n", name)
+	call := name
+	for _, p := range params {
+		call += " " + p
+	}
+	resPat := "_"
+	switch len(f.resultNames) {
+	case 0:
+	case 1:
+		resPat = f.resultNames[0]
+	default:
+		resPat = "(" + strings.Join(f.resultNames, ", ") + ")"
+	}
+	if post == "True" {
+		resPat = "_"
+	}
+	if len(binders) > 0 {
+		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(binders, " "))
+		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+	} else {
+		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ fun %s => %s ⦄\n", pre, call, resPat, post)
+	}
+	return funcOut{name: name, params: params, text: b.String()}
+}
+
+// declare gives a variable a Lean name that is not used yet in the function.
+// Go can shadow a name in an inner block, and Lean let-bindings do not end
+// at the end of a Go block, so each Go variable gets its own Lean name.
+func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
+	base := goName
+	if base == "" || base == "_" {
+		base = fmt.Sprintf("arg%d", index)
+	}
+	base = leanName(base)
+	n := base
+	for i := 1; f.usedNames[n]; i++ {
+		n = fmt.Sprintf("%s_%d", strings.Trim(base, "«»"), i)
+	}
+	f.usedNames[n] = true
+	if obj != nil {
+		f.names[obj] = n
+	}
+	return n
+}
+
+// tmp gives a new name for a temporary value.
+func (f *funcCtx) tmp(base string) string { return f.declare(nil, base, 0) }
+
+// findMutable finds the variables that are assigned after their declaration.
+// They become `let mut` in Lean.
+func (f *funcCtx) findMutable() {
+	mark := func(e ast.Expr) {
+		for {
+			switch x := e.(type) {
+			case *ast.Ident:
+				if o := f.t.info.Uses[x]; o != nil {
+					f.mut[o] = true
+				}
+				return
+			case *ast.SelectorExpr:
+				e = x.X
+			case *ast.ParenExpr:
+				e = x.X
+			default:
+				return
+			}
+		}
+	}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range s.Lhs {
+				if s.Tok == token.DEFINE {
+					// := assigns to a variable that is already declared in the same scope.
+					if id, ok := l.(*ast.Ident); ok && f.t.info.Defs[id] == nil {
+						mark(id)
+					}
+					continue
+				}
+				mark(l)
+			}
+		case *ast.IncDecStmt:
+			mark(s.X)
+		}
+		return true
+	})
+}
+
+func (f *funcCtx) line(indent int, s string) {
+	f.b.WriteString(strings.Repeat("  ", indent))
+	f.b.WriteString(s)
+	f.b.WriteString("\n")
+}
+
+// block translates a list of statements. An empty block becomes `pure ()`.
+func (f *funcCtx) block(list []ast.Stmt, ind int) {
+	start := f.b.Len()
+	for _, s := range list {
+		f.stmt(s, ind)
+	}
+	if f.b.Len() == start {
+		f.line(ind, "pure ()")
+	}
+}
+
+func (f *funcCtx) stmt(s ast.Stmt, ind int) {
+	t := f.t
+	switch s := s.(type) {
+	case *ast.EmptyStmt:
+	case *ast.BlockStmt:
+		f.block(s.List, ind)
+	case *ast.DeclStmt:
+		f.declStmt(s, ind)
+	case *ast.AssignStmt:
+		f.assignStmt(s, ind)
+	case *ast.IncDecStmt:
+		op := token.ADD
+		if s.Tok == token.DEC {
+			op = token.SUB
+		}
+		f.assign(s.X, f.binop(op, s.X, &ast.BasicLit{Kind: token.INT, Value: "1"}, t.info.Types[s.X].Type, s), ind)
+	case *ast.ExprStmt:
+		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
+		if !ok {
+			t.unsupported(s, "expression statement", 3)
+			return
+		}
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
+				f.line(ind, "throw "+f.panicValue(call))
+				return
+			}
+		}
+		f.line(ind, "let _ ← "+f.callTerm(call))
+	case *ast.ReturnStmt:
+		f.returnStmt(s, ind)
+	case *ast.IfStmt:
+		f.ifStmt(s, ind)
+	case *ast.ForStmt:
+		f.forStmt(s, ind)
+	case *ast.SwitchStmt:
+		f.switchStmt(s, ind)
+	case *ast.BranchStmt:
+		switch {
+		case s.Label != nil:
+			t.unsupported(s, "labels", 3)
+		case s.Tok == token.BREAK && f.switches > 0:
+			t.unsupported(s, "break in a switch", 3)
+		case (s.Tok == token.BREAK || s.Tok == token.CONTINUE) && f.loops > 0:
+			f.line(ind, s.Tok.String())
+		default:
+			t.unsupported(s, s.Tok.String(), 3)
+		}
+	case *ast.RangeStmt:
+		t.unsupported(s, "range loops", 3)
+	case *ast.GoStmt:
+		t.unsupported(s, "go statements", 7)
+	case *ast.SendStmt, *ast.SelectStmt:
+		t.unsupported(s, "channels", 7)
+	case *ast.DeferStmt:
+		t.unsupported(s, "defer", 5)
+	case *ast.LabeledStmt:
+		t.unsupported(s, "labels", 3)
+	case *ast.TypeSwitchStmt:
+		t.unsupported(s, "type switches", 6)
+	default:
+		t.unsupported(s, fmt.Sprintf("statement %T", s), 3)
+	}
+}
+
+func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
+	g := s.Decl.(*ast.GenDecl)
+	switch g.Tok {
+	case token.CONST:
+		return // folded where used
+	case token.VAR:
+	default:
+		f.t.unsupported(s, "local type declarations", 3)
+		return
+	}
+	for _, sp := range g.Specs {
+		vs := sp.(*ast.ValueSpec)
+		for i, id := range vs.Names {
+			obj := f.t.info.Defs[id]
+			if obj == nil || id.Name == "_" {
+				if i < len(vs.Values) {
+					f.line(ind, "let _ := "+f.value(vs.Values[i]))
+				}
+				continue
+			}
+			v := f.t.zero(obj.Type(), id)
+			if i < len(vs.Values) {
+				if len(vs.Values) != len(vs.Names) {
+					f.t.unsupported(vs, "var with a multi-value call", 3)
+					return
+				}
+				v = f.value(vs.Values[i])
+			}
+			f.let(obj, id, v, ind)
+		}
+	}
+}
+
+// let declares a new local variable.
+func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
+	n := f.declare(obj, obj.Name(), 0)
+	kw := "let"
+	if f.mut[obj] {
+		kw = "let mut"
+	}
+	f.line(ind, fmt.Sprintf("%s %s : %s := %s", kw, n, f.t.leanType(obj.Type(), at), strip(value)))
+}
+
+func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
+	t := f.t
+	switch s.Tok {
+	case token.DEFINE, token.ASSIGN:
+	default:
+		// x op= e
+		op := map[token.Token]token.Token{
+			token.ADD_ASSIGN: token.ADD, token.SUB_ASSIGN: token.SUB, token.MUL_ASSIGN: token.MUL,
+			token.QUO_ASSIGN: token.QUO, token.REM_ASSIGN: token.REM, token.AND_ASSIGN: token.AND,
+			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
+			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
+		}[s.Tok]
+		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
+		return
+	}
+
+	// target i is new (declared here) or existing.
+	isNew := func(l ast.Expr) types.Object {
+		if s.Tok != token.DEFINE {
+			return nil
+		}
+		if id, ok := l.(*ast.Ident); ok {
+			return t.info.Defs[id]
+		}
+		return nil
+	}
+	isBlank := func(l ast.Expr) bool {
+		id, ok := l.(*ast.Ident)
+		return ok && id.Name == "_"
+	}
+
+	if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
+		// a, b := f(x)
+		call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+		if !ok {
+			t.unsupported(s, "this multi-value assignment", 3)
+			return
+		}
+		r := f.tmp("r")
+		f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
+		for i, l := range s.Lhs {
+			v := r + proj(i, len(s.Lhs))
+			switch {
+			case isBlank(l):
+			case isNew(l) != nil:
+				f.let(isNew(l), l, v, ind)
+			default:
+				f.assign(l, v, ind)
+			}
+		}
+		return
+	}
+
+	if len(s.Lhs) == 1 {
+		l := s.Lhs[0]
+		switch {
+		case isBlank(l):
+			f.line(ind, "let _ := "+f.value(s.Rhs[0]))
+		case isNew(l) != nil:
+			f.let(isNew(l), l, f.value(s.Rhs[0]), ind)
+		default:
+			f.assign(l, f.value(s.Rhs[0]), ind)
+		}
+		return
+	}
+
+	allNew := true
+	for _, l := range s.Lhs {
+		if isNew(l) == nil && !isBlank(l) {
+			allNew = false
+		}
+	}
+	if allNew {
+		// Each new variable has its own Lean name, so the right-hand sides
+		// cannot name them.
+		for i, l := range s.Lhs {
+			if isBlank(l) {
+				f.line(ind, "let _ := "+f.value(s.Rhs[i]))
+			} else {
+				f.let(isNew(l), l, f.value(s.Rhs[i]), ind)
+			}
+		}
+		return
+	}
+
+	// a, b = b, a: Go evaluates all the right-hand sides first.
+	vals := make([]string, len(s.Rhs))
+	for i, r := range s.Rhs {
+		tn := f.tmp("t")
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, f.value(r)))
+		vals[i] = tn
+	}
+	for i, l := range s.Lhs {
+		switch {
+		case isBlank(l):
+		case isNew(l) != nil:
+			f.let(isNew(l), l, vals[i], ind)
+		default:
+			f.assign(l, vals[i], ind)
+		}
+	}
+}
+
+// assign translates an assignment to x, or to a field x.f.g.
+func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
+	l = ast.Unparen(l)
+	switch x := l.(type) {
+	case *ast.Ident:
+		f.line(ind, fmt.Sprintf("%s := %s", f.ident(x), strip(value)))
+	case *ast.SelectorExpr:
+		// p.a.b = v  →  p := { p with a := { p.a with b := v } }
+		var path []string
+		e := ast.Expr(x)
+		for {
+			sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+			if !ok {
+				break
+			}
+			path = append([]string{leanName(sel.Sel.Name)}, path...)
+			e = sel.X
+		}
+		root, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			f.t.unsupported(l, "assignment to this expression", 5)
+			return
+		}
+		base := f.ident(root)
+		v := value
+		for i := len(path) - 1; i >= 0; i-- {
+			obj := base
+			if i > 0 {
+				obj = base + "." + strings.Join(path[:i], ".")
+			}
+			v = fmt.Sprintf("{ %s with %s := %s }", obj, path[i], v)
+		}
+		f.line(ind, fmt.Sprintf("%s := %s", base, v))
+	default:
+		f.t.unsupported(l, "assignment to this expression", 3)
+	}
+}
+
+func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
+	switch {
+	case len(s.Results) == 0 && len(f.results) > 0:
+		f.line(ind, "return "+tuple(f.resultNames))
+	case len(s.Results) == 0:
+		f.line(ind, "return ()")
+	case len(s.Results) == 1 && f.sig.Results().Len() > 1:
+		call, ok := ast.Unparen(s.Results[0]).(*ast.CallExpr)
+		if !ok {
+			f.t.unsupported(s, "this return", 3)
+			return
+		}
+		f.line(ind, "return (← "+f.callTerm(call)+")")
+	default:
+		vals := make([]string, len(s.Results))
+		for i, r := range s.Results {
+			vals[i] = f.value(r)
+		}
+		if len(vals) == 1 {
+			vals[0] = strip(vals[0])
+		}
+		f.line(ind, "return "+tuple(vals))
+	}
+}
+
+func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
+	if s.Init != nil {
+		f.stmt(s.Init, ind)
+	}
+	f.line(ind, "if "+f.cond(s.Cond)+" then")
+	f.block(s.Body.List, ind+1)
+	switch e := s.Else.(type) {
+	case nil:
+	case *ast.BlockStmt:
+		f.line(ind, "else")
+		f.block(e.List, ind+1)
+	case *ast.IfStmt:
+		f.line(ind, "else")
+		f.ifStmt(e, ind+1)
+	}
+}
+
+// cond translates a condition of an if, a for or a switch case.
+func (f *funcCtx) cond(e ast.Expr) string {
+	return strip(f.expr(e).s)
+}
+
+func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
+	if s.Init != nil {
+		f.stmt(s.Init, ind)
+	}
+	if s.Post != nil {
+		ast.Inspect(s.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
+				return false
+			case *ast.BranchStmt:
+				if n.Tok == token.CONTINUE {
+					f.t.unsupported(n, "continue in a for loop with a post statement", 3)
+				}
+			}
+			return true
+		})
+	}
+	cond, exitCond := "true", "true"
+	if s.Cond != nil {
+		if hasCall(f.t.info, s.Cond) {
+			f.t.unsupported(s.Cond, "a function call in a loop condition", 3)
+		}
+		cond = f.cond(s.Cond)
+		f.pureDiv = true
+		exitCond = f.cond(s.Cond)
+		f.pureDiv = false
+	}
+	// If the condition divides by a variable, it can panic, so it has
+	// (← goDiv …), which cannot be in the while condition or in the
+	// invariant. The loop becomes while true … do if ¬ cond then break.
+	// The invariant uses plain division: the loop exits only after the
+	// condition was evaluated without a panic, so the divisor is not zero.
+	checkInBody := strings.Contains(cond, "(←")
+	invs, dec := f.loopContracts(s)
+	// A break or a return in the body also ends the loop with done = true.
+	// (A return in a nested loop also ends this loop.)
+	hasExit := false
+	ast.Inspect(s.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ForStmt, *ast.RangeStmt:
+			if n != ast.Node(s) {
+				// A break in a nested loop ends only that loop, but a
+				// return in it ends this loop too.
+				ast.Inspect(n, func(m ast.Node) bool {
+					if _, ok := m.(*ast.ReturnStmt); ok {
+						hasExit = true
+					}
+					return true
+				})
+				return false
+			}
+		case *ast.BranchStmt:
+			if n.Tok == token.BREAK {
+				hasExit = true
+			}
+		case *ast.ReturnStmt:
+			hasExit = true
+		}
+		return true
+	})
+	if !hasExit {
+		// When the loop ends, the condition is false.
+		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
+	}
+	inv := "True"
+	if len(invs) > 0 {
+		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
+	}
+	if checkInBody {
+		f.line(ind, "while true")
+	} else {
+		f.line(ind, "while "+cond)
+	}
+	f.line(ind+1, "invariant done =>")
+	f.line(ind+2, inv)
+	f.line(ind+1, "decreasing "+dec)
+	f.line(ind, "do")
+	f.loops++
+	saved := f.switches
+	f.switches = 0
+	if checkInBody {
+		f.line(ind+1, "if ¬ "+atom(cond)+" then")
+		f.line(ind+2, "break")
+	}
+	f.block(s.Body.List, ind+1)
+	if s.Post != nil {
+		f.stmt(s.Post, ind+1)
+	}
+	f.switches = saved
+	f.loops--
+}
+
+func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
+	if s.Init != nil {
+		f.stmt(s.Init, ind)
+	}
+	tag := ""
+	if s.Tag != nil {
+		tag = f.value(s.Tag)
+		if hasCall(f.t.info, s.Tag) || strings.ContainsAny(tag, " (") {
+			tn := f.tmp("tag")
+			f.line(ind, fmt.Sprintf("let %s := %s", tn, tag))
+			tag = tn
+		}
+	}
+	var def *ast.CaseClause
+	var cases []*ast.CaseClause
+	for _, c := range s.Body.List {
+		cc := c.(*ast.CaseClause)
+		for _, st := range cc.Body {
+			if b, ok := st.(*ast.BranchStmt); ok && b.Tok == token.FALLTHROUGH {
+				f.t.unsupported(b, "fallthrough", 3)
+			}
+		}
+		if cc.List == nil {
+			def = cc
+			continue
+		}
+		cases = append(cases, cc)
+	}
+	f.switches++
+	for i, cc := range cases {
+		var conds []string
+		for _, e := range cc.List {
+			if hasCall(f.t.info, e) {
+				f.t.unsupported(e, "a function call in a switch case", 3)
+			}
+			if tag != "" {
+				conds = append(conds, fmt.Sprintf("%s = %s", tag, atom(f.value(e))))
+			} else {
+				conds = append(conds, f.cond(e))
+			}
+		}
+		kw := "if"
+		if i > 0 {
+			kw = "else if"
+		}
+		if len(conds) > 1 {
+			for i := range conds {
+				conds[i] = atom(conds[i])
+			}
+		}
+		f.line(ind, kw+" "+strings.Join(conds, " ∨ ")+" then")
+		f.block(cc.Body, ind+1)
+	}
+	if def != nil {
+		if len(cases) == 0 {
+			f.block(def.Body, ind)
+		} else {
+			f.line(ind, "else")
+			f.block(def.Body, ind+1)
+		}
+	}
+	f.switches--
+}
+
+// terminates tells if a list of statements ends with a terminating statement
+// (Go specification, "Terminating statements") that Lean accepts as the end
+// of a function: a return, a panic, or an if or switch where each branch ends
+// so. An infinite for loop is not one.
+func terminates(list []ast.Stmt) bool {
+	if len(list) == 0 {
+		return false
+	}
+	switch s := list[len(list)-1].(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.ExprStmt:
+		if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "panic" {
+				return true
+			}
+		}
+	case *ast.BlockStmt:
+		return terminates(s.List)
+	case *ast.IfStmt:
+		if s.Else == nil || !terminates(s.Body.List) {
+			return false
+		}
+		return terminates([]ast.Stmt{s.Else})
+	case *ast.SwitchStmt:
+		hasDefault := false
+		for _, c := range s.Body.List {
+			cc := c.(*ast.CaseClause)
+			if cc.List == nil {
+				hasDefault = true
+			}
+			if !terminates(cc.Body) {
+				return false
+			}
+		}
+		return hasDefault
+	}
+	return false
+}
+
+// hasCall tells if an expression has a function call (not a conversion).
+func hasCall(info *types.Info, e ast.Expr) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && !info.Types[c.Fun].IsType() {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// proj gives the Lean projection of element i of an n-tuple.
+func proj(i, n int) string {
+	if n == 1 {
+		return ""
+	}
+	s := ""
+	for j := 0; j < i; j++ {
+		s += ".2"
+	}
+	if i < n-1 {
+		s += ".1"
+	}
+	return s
+}
+
+func tuple(vals []string) string {
+	if len(vals) == 1 {
+		return vals[0]
+	}
+	return "(" + strings.Join(vals, ", ") + ")"
+}
+
+func conj(parts []string) string {
+	if len(parts) == 0 {
+		return "True"
+	}
+	if len(parts) == 1 {
+		return strip(parts[0])
+	}
+	ps := make([]string, len(parts))
+	for i, p := range parts {
+		ps[i] = atom(p)
+	}
+	return strings.Join(ps, " ∧ ")
+}
+
+// atom puts parentheses around a term if it has a space and is not already
+// in parentheses.
+// strip removes the outer parentheses of a term, if they enclose all of it.
+// It keeps the parentheses of a type ascription (x : T) and of a nested
+// action (← x).
+func strip(s string) string {
+	for strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && balanced(s[1:len(s)-1]) &&
+		!strings.HasPrefix(s, "(←") && !hasTopLevelColon(s[1:len(s)-1]) {
+		s = s[1 : len(s)-1]
+	}
+	return s
+}
+
+// hasTopLevelColon tells if s has " : " outside parentheses and braces.
+func hasTopLevelColon(s string) bool {
+	d := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '{', '[':
+			d++
+		case ')', '}', ']':
+			d--
+		case ':':
+			if d == 0 && i > 0 && s[i-1] == ' ' && i+1 < len(s) && s[i+1] == ' ' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func atom(s string) string {
+	if !strings.ContainsAny(s, " \n") {
+		return s
+	}
+	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && balanced(s[1:len(s)-1]) {
+		return s
+	}
+	return "(" + s + ")"
+}
+
+func balanced(s string) bool {
+	d := 0
+	for _, r := range s {
+		switch r {
+		case '(':
+			d++
+		case ')':
+			d--
+			if d < 0 {
+				return false
+			}
+		}
+	}
+	return d == 0
+}
