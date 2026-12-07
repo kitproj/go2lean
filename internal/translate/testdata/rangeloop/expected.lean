@@ -16,7 +16,7 @@ structure Point where
   Y : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func Sum(a []int) int` -/
+/-- `func Sum(a []int) int` (input.go:8) -/
 def Sum (a : (Slice Int64)) : GoM Int64 := do
   let mut s : Int64 := 0
   let n := a.len
@@ -39,7 +39,7 @@ abbrev Sum.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ (∀ (i : Int), ((0 ≤ i) ∧ (i < (a.size : Int))) → ((((a.at! i.toNat).toInt) ≥ 0) ∧ (((a.at! i.toNat).toInt) ≤ 1000))) ∧ ((a.size : Int) ≤ 1000) ⦄ Sum a ⦃ fun result => result.toInt ≥ 0 ⦄
 
-/-- `func (p Point) Sum() int` -/
+/-- `func (p Point) Sum() int` (input.go:22) -/
 def Point.Sum (p : Point) : GoM Int64 := do
   return p.X + p.Y
 

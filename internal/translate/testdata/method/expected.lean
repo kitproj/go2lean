@@ -15,7 +15,7 @@ structure T where
   X : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func (t T) Get() int` -/
+/-- `func (t T) Get() int` (input.go:5) -/
 def T.Get (t : T) : GoM Int64 := do
   return t.X
 

@@ -10,7 +10,7 @@ set_option linter.unusedVariables false
 
 namespace Test.Loop
 
-/-- `func Sum(n int) int` -/
+/-- `func Sum(n int) int` (input.go:7) -/
 def Sum (n : Int64) : GoM Int64 := do
   let mut s : Int64 := 0
   let mut i : Int64 := 0
