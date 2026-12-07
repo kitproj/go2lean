@@ -124,7 +124,11 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "/-- `func %s%s` -/\n", fd.Name.Name, strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"))
+	recv := ""
+	if sig.Recv() != nil {
+		recv = fmt.Sprintf("(%s %s) ", sig.Recv().Name(), types.TypeString(sig.Recv().Type(), t.qualifier))
+	}
+	fmt.Fprintf(&b, "/-- `func %s%s%s` -/\n", recv, fd.Name.Name, strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"))
 	fmt.Fprintf(&b, "def %s", name)
 	for _, bd := range binders {
 		b.WriteString(" " + bd)
@@ -961,14 +965,25 @@ func terminates(list []ast.Stmt) bool {
 	return false
 }
 
-// hasCall tells if an expression has a function call (not a conversion).
+// hasCall tells if an expression has a function call. A conversion and the
+// built-ins len, min and max are not calls: they have no effects.
 func hasCall(info *types.Info, e ast.Expr) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok && !info.Types[c.Fun].IsType() {
-			found = true
+		c, ok := n.(*ast.CallExpr)
+		if !ok || info.Types[c.Fun].IsType() {
+			return !found
 		}
-		return !found
+		if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
+			if b, ok := info.Uses[id].(*types.Builtin); ok {
+				switch b.Name() {
+				case "len", "min", "max":
+					return true
+				}
+			}
+		}
+		found = true
+		return false
 	})
 	return found
 }

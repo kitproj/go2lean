@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 3, 2026-12-06, with the M0 and M1 results (sections 8.1 and 8.2). Alex can overrule each line that starts with "Decided:".
+Status: draft 4, 2026-12-06, with the M0, M1 and M2 results (sections 8.1 to 8.3). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -215,6 +215,17 @@ If they are not, we change the encoding before we write the translator.
 - A `return` or `break` in a loop also ends the loop with `done = true`, so the translator states "the condition is false at the end" only for loops without them.
 - A loop condition that divides by a variable becomes `while true … if ¬ cond then break`, because the division can panic.
 - `go_spec F.correct` registers a proved contract, so that the proof of a function uses the contracts of the functions that it calls, not their code.
+
+### 8.3 M2 results (issue #3)
+
+- The exit test passes: binary search and insertion sort are translated from Go and proved. Binary search: sorted input gives the first index with `a[i] >= target`. Insertion sort: the result is sorted, is a permutation of the input, and has the same length. Both have no panic, no overflow, and loops that terminate.
+- Proof size: the default stub proves most conditions. Binary search needs about 35 lines by hand, insertion sort about 90. The hand-written parts are the steps that use a `forall`: instantiate the old invariant at two or three indices, and `omega` does the rest.
+- Decided: a slice parameter that the function writes is in-out: the Lean function returns its final value and the caller assigns it back, because this is the same as Go when no other slice shares the memory, and the translator rejects the code where memory can be shared (see the README). Shared memory is #5.
+- Decided: `a[i], a[j] = a[j], a[i]` becomes `Slice.swap`, because its spec includes the permutation fact that a proof of a sort needs.
+- Decided: a `range` loop becomes a counted `while` loop, with automatic invariants (`0 ≤ i ≤ n`, `len(a) = n`) and an automatic termination measure.
+- Decided: maps, strings, `error` values and `//lean:may_panic` move to #12, because the exit test does not need them and #5 to #8 are more important for the goal.
+- `forall`, `exists`, `==>`, `old` and `perm` are rewritten to calls of declared Go functions, so that `go/types` checks contracts with the same rules as code.
+- `grind` runs out of time on these quantified goals; `omega` with explicit instances is fast.
 
 ## 9. Risks
 

@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M1. The translator handles integers, booleans, structs, `if`, `switch`, `for` loops and calls between functions. Slices, maps and strings come next (#3). See [PLAN.md](PLAN.md) and the issues.
+Status: M2. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions and methods with value receivers. Maps, strings and `error` values are #12; pointers and shared memory are #5. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
@@ -39,7 +39,19 @@ go run ./cmd/go2lean check -root Examples examples/numbers
 | `//lean:invariant e` | directly before a `for` | `e` is true before each iteration and after the loop. |
 | `//lean:decreases e` | directly before a `for` | Required on each loop. `e` is an integer that is not negative and gets smaller in each iteration. |
 
-A contract is a Go expression, with two differences: integer arithmetic has no overflow (it is on mathematical integers), and `==` between two conditions means "if and only if". A contract cannot call a function.
+A contract is a Go expression, with these differences:
+
+- Integer arithmetic has no overflow: it is on mathematical integers.
+- `==` between two conditions means "if and only if".
+- `forall i, j int :: e` and `exists i int :: e` quantify over integers. A quantifier extends to the end of its parentheses.
+- `a ==> b` means "a implies b". It has the lowest precedence.
+- `old(x)` is the value of the parameter `x` at the call. In `//lean:ensures`, a slice parameter that the function writes is its final value.
+- `len(a)`, `a[i]` and `perm(a, b)` (the same elements, in any order) are permitted on slices.
+- A contract cannot call a function.
+
+In a `range` loop, `//lean:decreases` is not necessary, and in `//lean:invariant` the index variable is the number of iterations that are done.
+
+A slice is a value in the model. A function that writes the elements of a slice parameter returns its final value, and the caller takes it back; this is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared: a copy of a slice variable, a slice expression `a[i:j]`, `append` other than `a = append(a, …)` on a local slice, a return of a slice parameter, and the same slice two times in one call.
 
 Each function also gets the obligation that it does not panic (division by zero, and later index out of range and nil).
 
@@ -54,7 +66,7 @@ The proof file belongs to you. `go2lean gen` adds a stub for a new function, and
 | `internal/golden` | The golden test harness for the translator |
 | `examples/` | Go examples with `//lean:` contracts |
 | `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, the `go_verify` tactic |
-| `lean/Examples/Gen/` | Lean models of the examples, made by the translator (`BinSearch` is still by hand, until #3) |
+| `lean/Examples/Gen/` | Lean models of the examples, made by the translator |
 | `lean/Examples/Proofs/` | Proofs of the contracts |
 | `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, or if a contract has no proof |
 
