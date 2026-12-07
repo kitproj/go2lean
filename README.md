@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M6. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`. generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom, proved for all interleavings). Maps, strings and `error` values are #12. See [PLAN.md](PLAN.md) and the issues.
+Status: M7, release v0.1.0. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`; generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom and termination, proved for all interleavings, and `leads_to` for locks). Maps, strings and `error` values are #12. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
@@ -30,6 +30,10 @@ go run ./cmd/go2lean check -root Examples examples/numbers
 
 `go2lean` writes the Lean model to `lean/Examples/Gen/Numbers.lean`, and a proof stub for each function to `lean/Examples/Proofs/Numbers.lean`. Then it builds the Lean project. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
 
+## Install
+
+Get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://github.com/kitproj/go2lean/releases), or `go install github.com/kitproj/go2lean/cmd/go2lean@latest`. Then follow [the tutorial](docs/tutorial.md).
+
 ## Commands
 
 ```sh
@@ -44,6 +48,7 @@ When a proof fails, `check` names the Go function and its position, for example 
 
 ## Documents
 
+- [docs/tutorial.md](docs/tutorial.md): verify your first Go functions, step by step.
 - [docs/contracts.md](docs/contracts.md): the contract language.
 - [docs/subset.md](docs/subset.md): the Go that go2lean translates, and what comes later.
 - [docs/trust.md](docs/trust.md): what a proof means, and what you must trust.
@@ -56,6 +61,7 @@ When a proof fails, `check` names the Go function and its position, for example 
 | `//lean:ensures e` | doc comment of a function | The function makes `e` true when it returns. `result` is the result (`result0`, `result1`, … for more than one; named results by their names). |
 | `//lean:invariant e` | directly before a `for` | `e` is true before each iteration and after the loop. |
 | `//lean:decreases e` | directly before a `for` | Required on each loop. `e` is an integer that is not negative and gets smaller in each iteration. |
+| `//lean:system`, `//lean:terminates` | doc comment of a function | A concurrent program: proofs of no deadlock, of termination, and that each `Lock` is granted. |
 
 A contract is a Go expression, with these differences:
 
@@ -79,12 +85,12 @@ The proof file belongs to you. `go2lean gen` adds a stub for a new function, and
 
 | Path | What it is |
 |---|---|
-| `cmd/go2lean` | The command: `gen` and `check` |
+| `cmd/go2lean` | The command: `init`, `gen`, `check`, `run-diff` and `explore` |
 | `internal/translate` | The translator, and its golden tests in `testdata/` |
 | `internal/diff` | The differential test (`run-diff`) |
 | `internal/golden` | The golden test harness for the translator |
 | `examples/` | Go examples with `//lean:` contracts |
-| `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, the `go_verify` tactic |
+| `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, pointers, the `go_verify` tactic, and the concurrency model (`Conc.lean`) |
 | `lean/Examples/Gen/` | Lean models of the examples, made by the translator |
 | `lean/Examples/Proofs/` | Proofs of the contracts |
 | `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, or if a contract has no proof |

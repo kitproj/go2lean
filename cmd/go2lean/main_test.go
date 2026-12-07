@@ -37,7 +37,7 @@ func TestInitProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`name = "Proofs"`, `subDir = "lean"`, `git = "https://github.com/kitproj/go2lean"`} {
+	for _, s := range []string{`name = "Proofs"`, `subDir = "lean"`, `git = "https://github.com/kitproj/go2lean"`, `rev = "main"`} {
 		if !strings.Contains(string(lake), s) {
 			t.Errorf("lakefile.toml has no %q:\n%s", s, lake)
 		}
@@ -65,6 +65,16 @@ func TestAssetsUpToDate(t *testing.T) {
 		b, err2 := os.ReadFile(src)
 		if err1 != nil || err2 != nil || string(a) != string(b) {
 			t.Errorf("%s is not the same as %s; copy it", asset, src)
+		}
+	}
+}
+
+func TestLibraryRev(t *testing.T) {
+	defer func(v string) { version = v }(version)
+	for v, want := range map[string]string{"dev": "main", "v0.1.0": "v0.1.0"} {
+		version = v
+		if got := libraryRev(); got != want {
+			t.Errorf("version %s: libraryRev() = %s, want %s", v, got, want)
 		}
 	}
 }

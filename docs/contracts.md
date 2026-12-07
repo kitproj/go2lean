@@ -8,8 +8,9 @@ A contract is a set of `//lean:` comments. The Go file stays valid Go.
 | `//lean:ensures e` | the doc comment of a function | The function makes `e` true when it returns. |
 | `//lean:invariant e` | directly before a `for` or `range` loop | `e` is true before each iteration and when the loop ends. More than one line means "all of them". |
 | `//lean:decreases e` | directly before a `for` loop | An integer that is not negative and gets smaller in each iteration. Required on each `for` loop; not necessary on a `range` loop. |
-
 | `//lean:trusted` | the doc comment of a function | go2lean does not translate the body. The contract is an axiom: the proofs of callers use it, and the axiom check lists it. Use it for code that go2lean cannot translate yet. |
+| `//lean:system` | the doc comment of a function | The function starts a concurrent program. go2lean proves that no schedule deadlocks or panics (`S.safe`). See [subset.md](subset.md#concurrency). |
+| `//lean:terminates` | with `//lean:system` | go2lean also proves that every execution ends (`S.terminates`), and that a goroutine that waits at a `Lock` gets it (`S.locksGranted`, a `leads_to` property). |
 
 A `//lean:` comment in another place is an error.
 

@@ -28,19 +28,29 @@ experimental.intrinsic = true
 [[require]]
 name = "go2lean"
 git = "https://github.com/kitproj/go2lean"
-rev = "main"
+rev = "%[3]s"
 subDir = "lean"
 
 [[lean_lib]]
 name = "%[2]s"
 `
 
+// libraryRev is the git revision of the Go2Lean Lean library that a new
+// project uses: the tag of this release (such as v0.1.0), or main for a
+// build that is not a release.
+func libraryRev() string {
+	if strings.HasPrefix(version, "v") {
+		return version
+	}
+	return "main"
+}
+
 // initProject makes a Lake project in leanDir for the generated files of
 // library root. It does not change a file that is there.
 func initProject(leanDir, root string, stdout io.Writer) error {
 	files := map[string]string{
 		"lean-toolchain":           leanToolchain,
-		"lakefile.toml":            fmt.Sprintf(lakefileTemplate, strings.ToLower(root), root),
+		"lakefile.toml":            fmt.Sprintf(lakefileTemplate, strings.ToLower(root), root, libraryRev()),
 		root + ".lean":             "",
 		"scripts/CheckAxioms.lean": checkAxioms,
 		".gitignore":               ".lake/\n",

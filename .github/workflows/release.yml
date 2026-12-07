@@ -1,0 +1,45 @@
+name: Release
+
+# A tag v* makes a GitHub release with the go2lean binaries. The same tag is
+# the version of the Lean library: `go2lean init` of a release requires the
+# Go2Lean library at that tag.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: The Lean library has the version of the tag
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" lean/lakefile.toml
+      - run: go test ./...
+      - name: Build
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            name=go2lean_${VERSION}_${os}_${arch}
+            mkdir "dist/$name"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" -o "dist/$name/go2lean" ./cmd/go2lean
+            cp README.md "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          done
+          cd dist && sha256sum *.tar.gz > checksums.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" dist/*.tar.gz dist/checksums.txt \
+            --title "go2lean $VERSION" --generate-notes
