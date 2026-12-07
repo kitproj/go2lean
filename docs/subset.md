@@ -13,6 +13,11 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays and integers, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
+| Generic functions, types and methods with the constraints `any` and `comparable` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`). A contract can use `==` only where Go can. |
+| Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
+| Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
+| `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
+| `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
 | `defer f(args)` at the top level of a function | The arguments are evaluated at the `defer`; the call runs before each `return`. It does not run on a panic, because the model has no `recover`. |
 
 ## Shared memory
@@ -45,7 +50,7 @@ A function that only reads can copy pointers, for example to walk a list. A cycl
 |---|---|
 | Maps, strings, `error` values, `//lean:may_panic` | #12 |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
-| Closures and function values | #6 |
-| Interfaces, generics, other packages, the standard library | #6 |
+| Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
+| Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |
 | Goroutines, channels, `select`, `sync` | #7 |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M4. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`. Maps, strings and `error` values are #12; interfaces, generics and closures are #6. See [PLAN.md](PLAN.md) and the issues.
+Status: M5. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`. generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, and trusted contracts. Maps, strings and `error` values are #12. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 

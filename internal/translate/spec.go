@@ -104,8 +104,10 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 			} else {
 				ensures = append(ensures, s)
 			}
+		case "trusted":
+			f.trusted = true
 		default:
-			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires or ensures", d.kind)
+			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures or trusted", d.kind)
 		}
 	}
 	return requires, ensures
@@ -362,6 +364,21 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			}
 			return specVal{s: "(" + atom(x.s) + op + atom(y.s) + ")", kind: kProp}
 		case token.EQL, token.NEQ:
+			// x == nil on an interface: the nil case of its sum type.
+			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				if id, ok := ast.Unparen(pair[1]).(*ast.Ident); ok {
+					if _, isNil := c.info.Uses[id].(*types.Nil); isNil {
+						if it := c.f.t.ifaceOf(c.info.Types[pair[0]].Type); it != nil {
+							v := c.expr(pair[0])
+							op := " = "
+							if e.Op == token.NEQ {
+								op = " ≠ "
+							}
+							return specVal{s: "(" + atom(v.s) + op + leanName(it.Name()) + ".nil)", kind: kProp}
+						}
+					}
+				}
+			}
 			switch {
 			case x.kind == kProp && y.kind == kProp:
 				s := "(" + atom(x.s) + " ↔ " + atom(y.s) + ")"

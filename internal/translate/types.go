@@ -34,9 +34,25 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return t.unsupported(at, "strings", 12)
 		}
 		return t.unsupported(at, "type "+ty.String(), 3)
+	case *types.TypeParam:
+		return leanName(ty.Obj().Name())
 	case *types.Named:
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
+			if ty.TypeArgs().Len() > 0 {
+				args := []string{leanName(ty.Obj().Name())}
+				for i := 0; i < ty.TypeArgs().Len(); i++ {
+					args = append(args, atom(t.leanType(ty.TypeArgs().At(i), at)))
+				}
+				return "(" + strings.Join(args, " ") + ")"
+			}
 			return leanName(ty.Obj().Name())
+		}
+		if it := t.ifaceOf(ty); it != nil {
+			return leanName(it.Name())
+		}
+		if _, ok := ty.Underlying().(*types.Struct); ok && t.isDep(ty.Obj().Pkg()) && ty.TypeArgs().Len() == 0 {
+			t.useDep(ty.Obj().Pkg())
+			return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
 		}
 		if ty.Obj().Name() == "error" && ty.Obj().Pkg() == nil {
 			return t.unsupported(at, "error values", 12)
@@ -76,6 +92,12 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 
 // zero gives the Go zero value of a type, as a Lean term.
 func (t *translator) zero(ty types.Type, at ast.Node) string {
+	if _, ok := ty.(*types.TypeParam); ok {
+		return "default"
+	}
+	if it := t.ifaceOf(ty); it != nil {
+		return leanName(it.Name()) + ".nil"
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {

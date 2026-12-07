@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 6, 2026-12-06, with the M0 to M4 results (sections 8.1 to 8.5). Alex can overrule each line that starts with "Decided:".
+Status: draft 7, 2026-12-06, with the M0 to M5 results (sections 8.1 to 8.6). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -248,6 +248,18 @@ If they are not, we change the encoding before we write the translator.
 - The default proof got stronger: `go_heap` (split conjunctions, use `p = some v` and `p = none`, substitute pointer and struct values), `go_fieldbounds` (ranges of fields), `go_inst` (instances of the element facts of a slice update at the indices that the goal reads), `go_tmod`, and more remainder facts in `go_divmod`.
 - `defer` at the top level of a function: the call runs before each `return`. Closures move to #6.
 - The differential test does not cover functions with pointers yet.
+
+### 8.6 M5 results (issue #6)
+
+- The exit test passes: a generic LRU cache (`New`, `Get`, `Put`, `Len`) is verified: the capacity is never exceeded, and `Get` and `Put` find and store the value for the key. About 15 lines of the proof are by hand: one loop step with a `forall`, and the witness of an `exists`.
+- Decided: the LRU cache does not use `container/list`, because a doubly linked list has two owners for each node, which the ownership rules of M4 reject. Each entry has the time of its last use, and `Put` removes the entry with the oldest time.
+- Generics: type parameters with the constraints `any` and `comparable` become implicit Lean type parameters with `Inhabited` and `DecidableEq` instances.
+- Decided: an interface is a closed sum type of the struct types of the package that implement it, because then a proof can do a case analysis on it. Values of other packages cannot be in it.
+- Decided: `//lean:trusted` makes a contract an axiom, and the axiom check lists it, because code that go2lean cannot translate (closures, other libraries) must not stop the proof of the code that calls it, and a trusted contract must never be hidden.
+- `sort.Ints` has a Lean model with a proved spec (sorted, a permutation, the same length), built on `List.mergeSort`.
+- Calls to other packages of the program: the generated file imports the other model, and the proof file imports the other proofs, so the contracts of the other package are used.
+- The default proof got `go_auto` (the automatic steps, which leave a goal for a proof by hand) and a step that splits a conjunction in the goal.
+- Not done: embedded structs, interfaces of other packages, other constraints, closures, and most of the standard library.
 
 ## 9. Risks
 
