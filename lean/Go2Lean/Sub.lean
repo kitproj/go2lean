@@ -63,13 +63,12 @@ def slice3 (a : Slice α) (lo hi max : GoInt) : GoM (Slice α) :=
     ⦃ fun r => (r.size : Int) = hi.toInt - lo.toInt ∧
         ∀ k : Nat, k < r.size → r.at! k = a.at! (lo.toInt.toNat + k) ⦄ := by
   vcgen [slice3]
-  case vc1 h =>
-    simp only [Array.size_extract, Nat.min_def, Go2Lean.natCast_eq_cast] at *
-    split <;> omega
-  case vc2 h k hk =>
-    simp only [Array.size_extract] at hk
-    exact getElem!_extract' _ _ _ _ hk
-  all_goals simp_all <;> omega
+  -- The goals are the preconditions of `slice`, and its postcondition.
+  all_goals first
+    | omega
+    | (simp_all; done)
+    | (simp_all <;> omega)
+    | (rename_i h; exact h)
 
 end Slice
 
