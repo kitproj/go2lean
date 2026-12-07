@@ -11,7 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 )
+
+var warnOnce sync.Once
 
 // newImporter returns an importer for the dependencies of the package in dir.
 //
@@ -21,7 +24,14 @@ import (
 // source importer.
 func newImporter(fset *token.FileSet, opts *Options) types.Importer {
 	if opts.exports == nil && opts.Dir != "" {
-		if exports, err := listExports(opts.Dir); err == nil {
+		exports, err := listExports(opts.Dir)
+		if err != nil {
+			// Say so: type-checking the dependencies from source can take
+			// minutes, and it would look like a hang.
+			warnOnce.Do(func() {
+				fmt.Fprintf(os.Stderr, "go2lean: warning: %v\ngo2lean: type-checking dependencies from source, which is slow\n", err)
+			})
+		} else {
 			opts.exports = exports
 		}
 	}
