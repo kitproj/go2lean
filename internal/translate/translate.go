@@ -231,6 +231,7 @@ func lean_old[T any](x T) T           { return x }
 func lean_perm[T any](a, b []T) bool  { return true }
 func lean_has[K comparable, V any](m map[K]V, k K) bool { return true }
 func lean_iterations() int { return 0 }
+func lean_entry[T any](x T) T { return x }
 `
 
 // stdModel is the Lean model of a Go standard library function (see

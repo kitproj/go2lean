@@ -541,6 +541,7 @@ func Valid(p []byte) bool {
 				p = p[ptrSize:]
 				if len(p) > 2*ptrSize && (word(p)|word(p[ptrSize:]))&hiBits == 0 {
 					p = p[2*ptrSize:]
+					//lean:invariant len(p) <= len(entry(p))
 					//lean:decreases len(p)
 					for len(p) > 4*ptrSize && ((word(p)|word(p[ptrSize:]))|(word(p[2*ptrSize:])|word(p[3*ptrSize:])))&hiBits == 0 {
 						p = p[4*ptrSize:]
@@ -590,6 +591,7 @@ func ValidString(s string) bool {
 				s = s[ptrSize:]
 				if len(s) > 2*ptrSize && (word(s)|word(s[ptrSize:]))&hiBits == 0 {
 					s = s[2*ptrSize:]
+					//lean:invariant len(s) <= len(entry(s))
 					//lean:decreases len(s)
 					for len(s) > 4*ptrSize && ((word(s)|word(s[ptrSize:]))|(word(s[2*ptrSize:])|word(s[3*ptrSize:])))&hiBits == 0 {
 						s = s[4*ptrSize:]

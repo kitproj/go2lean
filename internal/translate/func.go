@@ -54,6 +54,9 @@ type funcCtx struct {
 	// inLoopReturn: the lines that returnStmt writes now are a return in a
 	// loop.
 	inLoopReturn bool
+	// loopInd is the indent of the loop whose contracts are read now: a
+	// value for entry(x) is saved there, before the loop.
+	loopInd int
 
 	// pure makes / and % plain Lean operations and a[i] a plain element
 	// access, for a loop condition in an invariant. See forStmt.
@@ -1399,6 +1402,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// The invariant uses plain division: the loop exits only after the
 	// condition was evaluated without a panic, so the divisor is not zero.
 	checkInBody := strings.Contains(cond, "(←")
+	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, false)
 	hasExit := loopHasExit(s, s.Body)
 	if !hasExit && exitCond != "" {
@@ -1775,6 +1779,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.line(ind, fmt.Sprintf("let mut %s : %s := 0", counter, cty))
 
 	f.rangeCounter = counter
+	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, true)
 	f.rangeCounter = ""
 	auto := []string{fmt.Sprintf("(0 ≤ %s.toInt ∧ %s.toInt ≤ %s.toInt)", counter, counter, n)}

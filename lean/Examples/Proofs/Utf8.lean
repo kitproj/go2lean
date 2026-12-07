@@ -135,11 +135,15 @@ theorem word_slice_byte.correct : word_slice_byte.spec := by
   go_verify [word_slice_byte]
 go_spec word_slice_byte.correct
 
+set_option maxHeartbeats 2000000 in
+/-- No panic: the checks of the length come before each index. -/
 theorem Valid.correct : Valid.spec := by
   intro p
   go_verify [Valid]
 go_spec Valid.correct
 
+set_option maxHeartbeats 2000000 in
+/-- No panic: the checks of the length come before each index. -/
 theorem ValidString.correct : ValidString.spec := by
   intro s
   go_verify [ValidString]

@@ -457,9 +457,10 @@ def Valid (p : (Slice UInt8)) : GoM Bool := do
         p_1 := (← p_1.slice 8 p_1.len)
         if (← if (p_1.len > 16) then (do return decide ((((← word_slice_byte p_1) ||| (← word_slice_byte (← p_1.slice 8 p_1.len))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
           p_1 := (← p_1.slice 16 p_1.len)
+          let p_1_entry := p_1
           while true
             invariant done =>
-              True
+              ((p_1.size : Int) ≤ (p_1_entry.size : Int))
             decreasing (p_1.size : Int).toNat
           do
             if ¬ (← if (p_1.len > 32) then (do return decide (((((← word_slice_byte p_1) ||| (← word_slice_byte (← p_1.slice 8 p_1.len))) ||| ((← word_slice_byte (← p_1.slice 16 p_1.len)) ||| (← word_slice_byte (← p_1.slice 24 p_1.len)))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
@@ -497,7 +498,7 @@ abbrev Valid.spec : Prop :=
   ∀ (p : (Slice UInt8)),
     ⦃ True ⦄ Valid p ⦃ fun _ => True ⦄
 
-/-- `func ValidString(s string) bool` (utf8.go:579) -/
+/-- `func ValidString(s string) bool` (utf8.go:580) -/
 def ValidString (s : GoString) : GoM Bool := do
   let mut s_1 := s
   let mut ret : Option Bool := none
@@ -513,9 +514,10 @@ def ValidString (s : GoString) : GoM Bool := do
         s_1 := (← s_1.slice 8 s_1.len)
         if (← if (s_1.len > 16) then (do return decide ((((← word_string s_1) ||| (← word_string (← s_1.slice 8 s_1.len))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
           s_1 := (← s_1.slice 16 s_1.len)
+          let s_1_entry := s_1
           while true
             invariant done =>
-              True
+              ((s_1.size : Int) ≤ (s_1_entry.size : Int))
             decreasing (s_1.size : Int).toNat
           do
             if ¬ (← if (s_1.len > 32) then (do return decide (((((← word_string s_1) ||| (← word_string (← s_1.slice 8 s_1.len))) ||| ((← word_string (← s_1.slice 16 s_1.len)) ||| (← word_string (← s_1.slice 24 s_1.len)))) &&& (9259542123273814144 : UInt64)) = 0)) else pure false) then
@@ -553,7 +555,7 @@ abbrev ValidString.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ ValidString s ⦃ fun _ => True ⦄
 
-/-- `func ValidRune(r rune) bool` (utf8.go:631) -/
+/-- `func ValidRune(r rune) bool` (utf8.go:633) -/
 def ValidRune (r : Int32) : GoM Bool := do
   if (0 ≤ r) ∧ (r < 55296) then
     return true
