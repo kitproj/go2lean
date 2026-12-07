@@ -11,7 +11,9 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Structs (values), struct literals, field assignment | |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays and integers, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. |
-| Functions, multiple and named results, methods with value receivers | No recursion yet. |
+| Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
+| Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
+| `defer f(args)` at the top level of a function | The arguments are evaluated at the `defer`; the call runs before each `return`. It does not run on a panic, because the model has no `recover`. |
 
 ## Shared memory
 
@@ -24,12 +26,26 @@ A slice parameter that a function writes (`a[i] = v`, a swap, or a call that wri
 - the same slice two times in one call,
 - a slice in a struct literal.
 
+## Pointers
+
+A pointer `*T` is a value with one owner in the model (`Option T`), like a box in Rust. A linked list or a tree is a nested value. A method with a pointer receiver, or a function that writes through a pointer parameter, returns the final value, and the caller takes it back.
+
+The translator rejects the code where two pointers to the same value can both be used:
+
+- in a function that writes through a pointer, a copy of a pointer (other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`),
+- a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
+- the same pointer two times in one call,
+- the address of a variable (`&x`), and a comparison of two pointers (the model has no pointer identity).
+
+A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
+
 ## Not yet
 
 | Construct | Issue |
 |---|---|
 | Maps, strings, `error` values, `//lean:may_panic` | #12 |
-| Pointers, pointer receivers, closures, `defer`, shared memory | #5 |
+| Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
+| Closures and function values | #6 |
 | Interfaces, generics, other packages, the standard library | #6 |
 | Goroutines, channels, `select`, `sync` | #7 |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

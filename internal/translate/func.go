@@ -29,6 +29,10 @@ type funcCtx struct {
 	loops    int // depth of loops
 	switches int // depth of switch statements in the current loop
 
+	// deferred are the calls of the defer statements so far, as Lean
+	// statements. They run before each return, the last one first.
+	deferred []string
+
 	// pure makes / and % plain Lean operations and a[i] a plain element
 	// access, for a loop condition in an invariant. See forStmt.
 	pure bool
@@ -114,6 +118,9 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.line(1, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
 	}
 	f.block(fd.Body.List, 1)
+	if sig.Results().Len() == 0 && !terminates(fd.Body.List) {
+		f.runDeferred(1)
+	}
 	if sig.Results().Len() == 0 {
 		if len(f.inout) > 0 {
 			f.line(1, "return "+tuple(f.inoutValues()))
@@ -189,6 +196,46 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 	return n
 }
 
+// deferStmt records a defer statement. Go evaluates the function and its
+// arguments at the defer statement, and runs the call when the function
+// returns. The model runs it before each return; it does not run it on a
+// panic, which ends the program in the model (recover is not supported).
+func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
+	t := f.t
+	if ind != 1 {
+		t.unsupported(s, "defer in a nested block or a loop", 5)
+		return
+	}
+	call := s.Call
+	if len(t.inoutArgs(call)) > 0 {
+		t.unsupported(s, "defer of a call that writes a slice or pointer argument", 5)
+		return
+	}
+	fn := t.calledFunc(call)
+	if fn == nil {
+		t.unsupported(s, "defer of this call", 6)
+		return
+	}
+	term := t.funcLeanName(fn)
+	args := call.Args
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
+		args = append([]ast.Expr{sel.X}, args...)
+	}
+	for _, a := range args {
+		tn := f.tmp("d")
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(a))))
+		term += " " + tn
+	}
+	f.deferred = append(f.deferred, "let _ ← "+term)
+}
+
+// runDeferred writes the deferred calls, the last one first.
+func (f *funcCtx) runDeferred(ind int) {
+	for i := len(f.deferred) - 1; i >= 0; i-- {
+		f.line(ind, f.deferred[i])
+	}
+}
+
 // inoutValues gives the current values of the slice parameters that the
 // function writes.
 func (f *funcCtx) inoutValues() []string {
@@ -218,6 +265,8 @@ func (f *funcCtx) findMutable() {
 			case *ast.ParenExpr:
 				e = x.X
 			case *ast.IndexExpr:
+				e = x.X
+			case *ast.StarExpr:
 				e = x.X
 			default:
 				return
@@ -332,7 +381,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.SendStmt, *ast.SelectStmt:
 		t.unsupported(s, "channels", 7)
 	case *ast.DeferStmt:
-		t.unsupported(s, "defer", 5)
+		f.deferStmt(s, ind)
 	case *ast.LabeledStmt:
 		t.unsupported(s, "labels", 3)
 	case *ast.TypeSwitchStmt:
@@ -498,50 +547,105 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 }
 
-// assign translates an assignment to x, or to a field x.f.g.
-func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
-	l = ast.Unparen(l)
-	switch x := l.(type) {
+// step is one step of an assignment path: a field, a slice element, or the
+// value that a pointer points to.
+type step struct {
+	kind  byte // 'f' field, 'i' index, 'd' dereference
+	name  string
+	index string
+}
+
+// path splits an assignment target into its root variable and the steps
+// to the part that changes. An index with an effect is evaluated first, as
+// in Go.
+func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
+	t := f.t
+	switch x := ast.Unparen(l).(type) {
 	case *ast.Ident:
-		f.line(ind, fmt.Sprintf("%s := %s", f.ident(x), strip(value)))
+		return x, nil, true
 	case *ast.SelectorExpr:
+		root, steps, ok := f.path(x.X, ind)
+		if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+			steps = append(steps, step{kind: 'd'})
+		}
+		return root, append(steps, step{kind: 'f', name: leanName(x.Sel.Name)}), ok
+	case *ast.IndexExpr:
+		root, steps, ok := f.path(x.X, ind)
+		i := f.value(x.Index)
+		if strings.Contains(i, "(←") {
+			tn := f.tmp("i")
+			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
+			i = tn
+		}
+		return root, append(steps, step{kind: 'i', index: atom(i)}), ok
+	case *ast.StarExpr:
+		root, steps, ok := f.path(x.X, ind)
+		return root, append(steps, step{kind: 'd'}), ok
+	}
+	return nil, nil, false
+}
+
+// update gives a GoM term that changes the part of cur at the steps to value.
+func update(cur string, steps []step, value string, depth int) string {
+	if len(steps) == 0 {
+		return "pure " + atom(value)
+	}
+	st := steps[0]
+	v := fmt.Sprintf("s%d", depth)
+	switch st.kind {
+	case 'f':
+		if len(steps) == 1 {
+			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
+		}
+		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
+	case 'i':
+		if len(steps) == 1 {
+			return fmt.Sprintf("%s.set %s %s", atom(cur), st.index, atom(strip(value)))
+		}
+		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, update(v, steps[1:], value, depth+1))
+	default:
+		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, update(v, steps[1:], value, depth+1))
+	}
+}
+
+// assign translates an assignment to a variable, or to a part of one.
+func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
+	if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+		f.line(ind, fmt.Sprintf("%s := %s", f.ident(id), strip(value)))
+		return
+	}
+	if strings.Contains(value, "(←") {
+		// Go evaluates the value before the assignment.
+		tn := f.tmp("v")
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(value)))
+		value = tn
+	}
+	root, steps, ok := f.path(l, ind)
+	if !ok {
+		f.t.unsupported(l, "assignment to this expression", 5)
+		return
+	}
+	base := f.ident(root)
+	onlyFields := true
+	for _, st := range steps {
+		if st.kind != 'f' {
+			onlyFields = false
+		}
+	}
+	if onlyFields {
 		// p.a.b = v  →  p := { p with a := { p.a with b := v } }
-		var path []string
-		e := ast.Expr(x)
-		for {
-			sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-			if !ok {
-				break
-			}
-			path = append([]string{leanName(sel.Sel.Name)}, path...)
-			e = sel.X
-		}
-		root, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok {
-			f.t.unsupported(l, "assignment to this expression", 5)
-			return
-		}
-		base := f.ident(root)
-		v := value
-		for i := len(path) - 1; i >= 0; i-- {
+		v := strip(value)
+		for i := len(steps) - 1; i >= 0; i-- {
 			obj := base
-			if i > 0 {
-				obj = base + "." + strings.Join(path[:i], ".")
+			for _, s := range steps[:i] {
+				obj += "." + s.name
 			}
-			v = fmt.Sprintf("{ %s with %s := %s }", obj, path[i], v)
+			v = fmt.Sprintf("{ %s with %s := %s }", obj, steps[i].name, v)
 		}
 		f.line(ind, fmt.Sprintf("%s := %s", base, v))
-	case *ast.IndexExpr:
-		root, ok := ast.Unparen(x.X).(*ast.Ident)
-		if !ok {
-			f.t.unsupported(l, "assignment to an element of this expression", 5)
-			return
-		}
-		a := f.ident(root)
-		f.line(ind, fmt.Sprintf("%s ← %s.set %s %s", a, a, atom(f.value(x.Index)), atom(strip(value))))
-	default:
-		f.t.unsupported(l, "assignment to this expression", 3)
+		return
 	}
+	f.line(ind, fmt.Sprintf("%s ← %s", base, update(base, steps, value, 0)))
 }
 
 // swapIdiom translates a[i], a[j] = a[j], a[i] to a swap, which keeps the
@@ -669,8 +773,18 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	}
 }
 
-// checkAliasing rejects code where two slices can share memory, because the
-// model treats a slice as a value. Stage C (issue #5) adds shared memory.
+// checkAliasing rejects code where two slices or two pointers can share
+// memory and a write through one can be seen through the other, because the
+// model treats a slice and a pointer as a value with one owner.
+//
+// Slices: no copy of a slice variable, no slice expression, no return of a
+// slice parameter, and not the same slice two times in a call.
+//
+// Pointers: a function that writes through a pointer has no copy of a
+// pointer, other than a move such as l.head = &Node{Next: l.head}. A function
+// that only reads can copy pointers, for example to walk a list. A function
+// returns only a new pointer: &T{…}, new(T), nil, the result of a call, or a
+// local variable that holds only such values.
 func (f *funcCtx) checkAliasing() {
 	t := f.t
 	isSliceVar := func(e ast.Expr) bool {
@@ -685,19 +799,143 @@ func (f *funcCtx) checkAliasing() {
 		_, ok = v.Type().Underlying().(*types.Slice)
 		return ok
 	}
+	isPtr := func(e ast.Expr) bool {
+		_, ok := t.info.Types[e].Type.Underlying().(*types.Pointer)
+		return ok
+	}
+	// fresh: an expression that makes a pointer that nothing else has.
+	var freshLocals map[types.Object]bool
+	fresh := func(e ast.Expr) bool {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.UnaryExpr:
+			return x.Op == token.AND
+		case *ast.CallExpr:
+			return true
+		case *ast.Ident:
+			if _, ok := t.info.Uses[x].(*types.Nil); ok {
+				return true
+			}
+			return freshLocals[t.info.Uses[x]]
+		}
+		return false
+	}
+
+	// A function writes through a pointer if an assignment changes memory
+	// behind a pointer, or a call writes a pointer argument.
+	writes := false
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
-			for _, r := range n.Rhs {
+			for _, l := range n.Lhs {
+				if t.sharedRoot(l) != nil && t.throughPointer(l) {
+					writes = true
+				}
+			}
+		case *ast.IncDecStmt:
+			if t.sharedRoot(n.X) != nil && t.throughPointer(n.X) {
+				writes = true
+			}
+		case *ast.CallExpr:
+			for _, a := range t.inoutArgs(n) {
+				if isPtr(a) {
+					writes = true
+				}
+			}
+		}
+		return true
+	})
+
+	// Local pointer variables that hold only new pointers.
+	freshLocals = map[types.Object]bool{}
+	assigned := map[types.Object][]ast.Expr{}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				if id, ok := l.(*ast.Ident); ok {
+					o := t.info.Defs[id]
+					if o == nil {
+						o = t.info.Uses[id]
+					}
+					assigned[o] = append(assigned[o], as.Rhs[i])
+				}
+			}
+		}
+		return true
+	})
+	for o, rs := range assigned {
+		if o == nil {
+			continue // the blank identifier
+		}
+		if _, isParam := f.paramNames[o]; isParam {
+			continue
+		}
+		if _, ok := o.Type().Underlying().(*types.Pointer); !ok {
+			continue
+		}
+		all := true
+		for _, r := range rs {
+			if !fresh(r) {
+				all = false
+			}
+		}
+		freshLocals[o] = all
+	}
+
+	checkLit := func(lit ast.Expr, moved ast.Expr) {
+		u, ok := ast.Unparen(lit).(*ast.UnaryExpr)
+		var cl *ast.CompositeLit
+		if ok && u.Op == token.AND {
+			cl, _ = ast.Unparen(u.X).(*ast.CompositeLit)
+		} else {
+			cl, _ = ast.Unparen(lit).(*ast.CompositeLit)
+		}
+		if cl == nil {
+			return
+		}
+		for _, e := range cl.Elts {
+			if kv, ok := e.(*ast.KeyValueExpr); ok {
+				e = kv.Value
+			}
+			if isSliceVar(e) {
+				t.unsupported(e, "a slice in a struct or a slice shares its memory", 5)
+			}
+			if writes && isPtr(e) && !fresh(e) &&
+				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
+				t.unsupported(e, "a copy of a pointer in a function that writes through a pointer", 5)
+			}
+		}
+	}
+
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i, r := range n.Rhs {
 				if isSliceVar(r) {
 					t.unsupported(r, "a copy of a slice shares its memory", 5)
 				}
+				// A move such as l.head = l.head.Next: the old value of the
+				// target has no owner after the assignment.
+				move := len(n.Lhs) == len(n.Rhs) &&
+					strings.HasPrefix(types.ExprString(r), types.ExprString(n.Lhs[i])+".")
+				if writes && isPtr(r) && !fresh(r) && !move {
+					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer", 5)
+				}
+				var moved ast.Expr
+				if len(n.Lhs) == len(n.Rhs) {
+					moved = n.Lhs[i]
+				}
+				checkLit(r, moved)
 			}
+			return true
 		case *ast.ValueSpec:
 			for _, r := range n.Values {
 				if isSliceVar(r) {
 					t.unsupported(r, "a copy of a slice shares its memory", 5)
 				}
+				if writes && isPtr(r) && !fresh(r) {
+					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer", 5)
+				}
+				checkLit(r, nil)
 			}
 		case *ast.ReturnStmt:
 			for _, r := range n.Results {
@@ -706,28 +944,28 @@ func (f *funcCtx) checkAliasing() {
 						t.unsupported(r, "return of a slice parameter shares memory with the caller", 5)
 					}
 				}
+				if isPtr(r) && !fresh(r) {
+					t.unsupported(r, "return of a pointer that is not new shares memory with the caller", 5)
+				}
+				checkLit(r, nil)
 			}
 		case *ast.SliceExpr:
 			t.unsupported(n, "slice expressions share memory", 5)
-		case *ast.CompositeLit:
-			for _, e := range n.Elts {
-				if kv, ok := e.(*ast.KeyValueExpr); ok {
-					e = kv.Value
-				}
-				if isSliceVar(e) {
-					t.unsupported(e, "a slice in a struct or a slice shares its memory", 5)
-				}
-			}
 		case *ast.CallExpr:
 			seen := map[types.Object]bool{}
 			for _, a := range n.Args {
-				if isSliceVar(a) {
-					o := t.info.Uses[ast.Unparen(a).(*ast.Ident)]
+				if isSliceVar(a) || (isPtr(a) && !fresh(a)) {
+					id, ok := ast.Unparen(a).(*ast.Ident)
+					if !ok {
+						continue
+					}
+					o := t.info.Uses[id]
 					if seen[o] {
-						t.unsupported(a, "the same slice two times in one call", 5)
+						t.unsupported(a, "the same slice or pointer two times in one call", 5)
 					}
 					seen[o] = true
 				}
+				checkLit(a, nil)
 			}
 		}
 		return true
@@ -735,6 +973,31 @@ func (f *funcCtx) checkAliasing() {
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
+	if len(f.deferred) > 0 {
+		// Go evaluates the results, then runs the deferred calls.
+		if len(s.Results) == 1 && f.sig.Results().Len() > 1 {
+			f.t.unsupported(s, "return f() in a function with defer", 5)
+			return
+		}
+		var vals []string
+		for i, r := range s.Results {
+			tn := f.tmp("rv")
+			ty := f.t.leanType(f.sig.Results().At(i).Type(), s)
+			f.line(ind, fmt.Sprintf("let %s : %s := %s", tn, ty, strip(f.value(r))))
+			vals = append(vals, tn)
+		}
+		if len(s.Results) == 0 && len(f.results) > 0 {
+			vals = append(vals, f.resultNames...)
+		}
+		f.runDeferred(ind)
+		all := append(vals, f.inoutValues()...)
+		if len(all) == 0 {
+			f.line(ind, "return ()")
+		} else {
+			f.line(ind, "return "+tuple(all))
+		}
+		return
+	}
 	if len(f.inout) > 0 {
 		var vals []string
 		switch {

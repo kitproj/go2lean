@@ -69,6 +69,43 @@ elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
       g := g'
   return [g]
 
+open Lean Elab Tactic Meta in
+/-- `go_subst_some` substitutes each hypothesis `x = e` or `e = x` where `x`
+is a variable of a struct, `Option` (a pointer) or slice type: the value of a
+pointer or of a struct. It does not substitute integer variables, so that
+proofs by hand keep the hypotheses that they name. -/
+elab "go_subst_some" : tactic => do
+  let substable (e : Expr) : MetaM Bool := do
+    if !e.isFVar then return false
+    let ty ← whnfR (← inferType e)
+    let numeric := ty.isConstOf ``Int64 || ty.isConstOf ``Int || ty.isConstOf ``Nat ||
+      ty.isConstOf ``Bool || ty.isConstOf ``Int32 || ty.isConstOf ``UInt64 ||
+      ty.isConstOf ``Int8 || ty.isConstOf ``Int16 || ty.isConstOf ``UInt8 ||
+      ty.isConstOf ``UInt16 || ty.isConstOf ``UInt32
+    return !numeric && !(← inferType ty).isProp
+  for _ in [0:64] do
+    let some (fv, symm) ← withMainContext do
+        let lctx ← getLCtx
+        lctx.findDeclM? fun d => do
+          if d.isImplementationDetail then return none
+          let ty ← instantiateMVars d.type
+          match ty.eq? with
+          | some (_, lhs, rhs) =>
+            if (← substable lhs) && !rhs.containsFVar lhs.fvarId! then
+              return some (d.fvarId, true)
+            else if (← substable rhs) && !lhs.containsFVar rhs.fvarId! then
+              return some (d.fvarId, false)
+            else return none
+          | none => return none
+      | return
+    let _ := symm
+    let ok ← liftMetaTacticAux fun g => do
+      try
+        let g' ← subst g fv
+        return (true, [g'])
+      catch _ => return (false, [g])
+    unless ok do return
+
 /-- `go_norm` puts a verification condition from `vcgen` in a form for `omega`
 and `grind`.
 
@@ -78,6 +115,12 @@ and `grind`.
 3. It removes each `bmod` where `omega` shows that the value is in range,
    that is, where there is no overflow. -/
 macro "go_norm" : tactic => `(tactic| (
+  (try simp only [Option.some.injEq, Option.not_isSome, Option.isNone_iff_eq_none,
+    Option.isSome_iff_ne_none, Bool.not_eq_true, Option.isSome_eq_false_iff, ne_eq,
+    Classical.not_not] at *) <;>
+  (try go_subst_some) <;>
+  (try simp only [Option.some.injEq] at *) <;>
+  (try go_subst_some) <;>
   (try simp only [Std.WP.Variant.evalsTo_ofMeasure, Std.WP.Assertion.NondetFun.evalsTo_pure,
     Std.WP.Variant.evalsBelow_ofMeasure_nat, Lean.Order.meet_prop_eq_and,
     Lean.Order.CompleteLattice.ofProp_prop_eq,
@@ -87,9 +130,10 @@ macro "go_norm" : tactic => `(tactic| (
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
     Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow,
+    Int.natCast_add, Int.natCast_one, Classical.not_not,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
     and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,
-    false_and, and_false, go_simp] at *) <;>
+    false_and, and_false, Option.some_ne_none, reduceCtorEq, Option.getD_some, go_simp] at *) <;>
   go_bounds <;>
   (try simp (disch := omega) only [Go2Lean.bmod_of_range, Go2Lean.bmod_of_range',
     Int.tdiv_eq_ediv_of_nonneg, Int.tmod_eq_emod_of_nonneg,

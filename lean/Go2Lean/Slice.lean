@@ -23,6 +23,14 @@ namespace Slice
 
 variable {α : Type}
 
+instance [Repr α] : Repr (Slice α) := ⟨fun a n => reprPrec a.data n⟩
+
+instance [DecidableEq α] : DecidableEq (Slice α) := fun a b =>
+  if h : a.data = b.data then
+    isTrue (by cases a; cases b; simp_all)
+  else
+    isFalse (by intro e; subst e; exact h rfl)
+
 /-- The Go zero value of a slice type is an empty (nil) slice. -/
 instance : Inhabited (Slice α) := ⟨⟨#[], by simp⟩⟩
 

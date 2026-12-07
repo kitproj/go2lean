@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 5, 2026-12-06, with the M0 to M3 results (sections 8.1 to 8.4). Alex can overrule each line that starts with "Decided:".
+Status: draft 6, 2026-12-06, with the M0 to M4 results (sections 8.1 to 8.5). Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -238,6 +238,16 @@ If they are not, we change the encoding before we write the translator.
 - `go2lean init` makes a Lake project that requires this repository's `lean/` package.
 - Documents: `docs/contracts.md`, `docs/subset.md`, `docs/trust.md`.
 - A function with a loop gets small inputs in `run-diff`, because the Lean interpreter is slow (a loop of 3·10^9 iterations is not possible).
+
+### 8.5 M4 results (issue #5)
+
+- The exit test passes: a ring buffer (`New`, `Push`, `Pop`, `Len`) and a linked list (`PushFront`, `PopFront`, `Len`, which walks the list) are verified, all by the default proof stubs, with no proof written by hand.
+- Decided: a pointer is a value with one owner (`Option T`), and the translator enforces ownership rules, because then the proofs stay free of heap reasoning, as the plan wanted. Separation logic is not necessary for these examples. Structures with more than one owner (doubly linked lists, graphs) are not supported yet.
+- Decided: a method with a pointer receiver that writes through it returns the final receiver, like the in-out slices of M2.
+- The proof found a real overflow in the first ring buffer: `(start + n) % len(buf)` overflows when `len(buf) > 2^62`. The example now computes `start - (len - n)`, which cannot overflow.
+- The default proof got stronger: `go_heap` (split conjunctions, use `p = some v` and `p = none`, substitute pointer and struct values), `go_fieldbounds` (ranges of fields), `go_inst` (instances of the element facts of a slice update at the indices that the goal reads), `go_tmod`, and more remainder facts in `go_divmod`.
+- `defer` at the top level of a function: the call runs before each `return`. Closures move to #6.
+- The differential test does not cover functions with pointers yet.
 
 ## 9. Risks
 

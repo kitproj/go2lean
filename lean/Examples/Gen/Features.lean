@@ -56,7 +56,7 @@ abbrev Sign.spec : Prop :=
 /-- `func Move(p Point) Point` (features.go:50) -/
 def Move (p : Point) : GoM Point := do
   let mut p_1 := p
-  p_1 := { p_1 with X := (p_1.X + 1) }
+  p_1 := { p_1 with X := p_1.X + 1 }
   return p_1
 
 /-- The contract of `Move`. -/
@@ -67,7 +67,7 @@ abbrev Move.spec : Prop :=
 /-- `func Widen(r Rect) Rect` (features.go:59) -/
 def Widen (r : Rect) : GoM Rect := do
   let mut r_1 := r
-  r_1 := { r_1 with Max := { r_1.Max with X := (r_1.Max.X + 1) } }
+  r_1 := { r_1 with Max := { r_1.Max with X := r_1.Max.X + 1 } }
   return r_1
 
 /-- The contract of `Widen`. -/

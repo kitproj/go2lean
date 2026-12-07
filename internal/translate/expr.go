@@ -49,7 +49,10 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		return val{s: atom(v.s), prop: v.prop}
 	case *ast.Ident:
 		if _, ok := t.info.Uses[e].(*types.Nil); ok {
-			return val{s: t.unsupported(e, "nil", 5)}
+			if _, isPtr := tv.Type.Underlying().(*types.Pointer); isPtr {
+				return val{s: "(none : " + t.leanType(tv.Type, e) + ")"}
+			}
+			return val{s: t.unsupported(e, "nil of this type", 12)}
 		}
 		return val{s: f.ident(e)}
 	case *ast.BinaryExpr:
@@ -69,7 +72,11 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			}
 			return val{s: "(!" + atom(x.s) + ")"}
 		case token.AND:
-			return val{s: t.unsupported(e, "pointers", 5)}
+			// &T{…} allocates: the new pointer has one owner.
+			if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok {
+				return val{s: "(some " + f.compositeLit(lit) + ")"}
+			}
+			return val{s: t.unsupported(e, "the address of a variable (two names for one value)", 5)}
 		case token.ARROW:
 			return val{s: t.unsupported(e, "channels", 7)}
 		}
@@ -78,6 +85,10 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.SelectorExpr:
 		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.FieldVal {
 			x := f.value(e.X)
+			if _, isPtr := t.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
+				// p.f with a pointer p reads (*p).f.
+				x = f.deref(x)
+			}
 			return val{s: atom(x) + "." + leanName(e.Sel.Name)}
 		}
 		return val{s: t.unsupported(e, "this selector", 6)}
@@ -102,7 +113,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.SliceExpr:
 		return val{s: t.unsupported(e, "slice expressions share memory", 5)}
 	case *ast.StarExpr:
-		return val{s: t.unsupported(e, "pointers", 5)}
+		return val{s: f.deref(f.value(e.X))}
 	case *ast.TypeAssertExpr:
 		return val{s: t.unsupported(e, "type assertions", 6)}
 	}
@@ -158,6 +169,20 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		return val{s: "(" + atom(f.boolOf(x)) + op + atom(f.boolOf(y)) + ")"}
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) {
+			// Only a comparison with nil: the model has no pointer identity.
+			other := e.X
+			if isNil(t.info, e.X) {
+				other = e.Y
+			} else if !isNil(t.info, e.Y) {
+				return val{s: t.unsupported(e, "comparison of two pointers (the model has no pointer identity)", 5)}
+			}
+			fn := ".isNone"
+			if e.Op == token.NEQ {
+				fn = ".isSome"
+			}
+			return val{s: atom(f.value(other)) + fn}
+		}
 		if !isInteger(xt) && !isBool(xt) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier), 3)}
@@ -173,6 +198,24 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
 	}
 	return val{s: f.binop(e.Op, e.X, e.Y, t.info.Types[e].Type, e)}
+}
+
+// deref reads the value that a pointer points to. It panics if the pointer
+// is nil. In a loop invariant, it is the value or the zero value.
+func (f *funcCtx) deref(p string) string {
+	if f.pure {
+		return "(" + atom(p) + ".getD default)"
+	}
+	return "(← Ptr.get " + atom(p) + ")"
+}
+
+func isNil(info *types.Info, e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, ok = info.Uses[id].(*types.Nil)
+	return ok
 }
 
 func (f *funcCtx) boolOf(v val) string {
@@ -260,6 +303,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
 				}
 				return val{s: t.unsupported(c, "len of this type", 12)}
+			case "new":
+				et := t.info.Types[c.Args[0]].Type
+				return val{s: "(some (" + t.zero(et, c) + " : " + t.leanType(et, c) + "))"}
 			case "make":
 				st, ok := t.info.Types[c.Args[0]].Type.Underlying().(*types.Slice)
 				if !ok {
@@ -290,7 +336,16 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	s := t.funcLeanName(fn)
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
-		s += " " + atom(f.value(sel.X))
+		recv := f.value(sel.X)
+		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)
+		_, havePtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer)
+		switch {
+		case wantPtr && !havePtr:
+			return t.unsupported(c, "a method with a pointer receiver on a value (it takes the address of the value)", 5)
+		case !wantPtr && havePtr:
+			recv = f.deref(recv)
+		}
+		s += " " + atom(recv)
 	}
 	if c.Ellipsis.IsValid() {
 		t.unsupported(c, "variadic calls", 3)

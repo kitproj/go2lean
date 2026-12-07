@@ -24,6 +24,8 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 - `old(x)` is the value of the parameter `x` at the call. In `//lean:ensures`, a slice parameter that the function writes is its final value; `old(a)` is its value at the call.
 - `len(a)` and `a[i]` on slices and arrays. `a[i]` out of range in a contract is the zero value, so guard it with a range condition.
 - `perm(a, b)`: `a` and `b` have the same elements, in any order.
+- On pointers: `p == nil`, `p != nil`, `p.f` and `*p`. A nil pointer reads as the zero value in a contract, so guard it with `p != nil`. `old(p).f` is the field at the call.
+- `length(p)`: the number of nodes in a chain from `p`, for a struct type with one field that points to the same type (a linked list). It is a good `//lean:decreases` measure for a loop that walks a list.
 - A contract cannot call a function.
 
 ## In a range loop
