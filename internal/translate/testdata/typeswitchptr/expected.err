@@ -1,0 +1,3 @@
+input.go:5:1: unsupported: type any (issue #3)
+input.go:6:11: unsupported: nil of this type (issue #6)
+input.go:7:2: unsupported: a type switch on this type (issue #6)

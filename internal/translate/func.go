@@ -975,7 +975,12 @@ func (f *funcCtx) checkAliasing() {
 		return false
 	}
 	isPtr := func(e ast.Expr) bool {
-		_, ok := t.info.Types[e].Type.Underlying().(*types.Pointer)
+		// go/types records no type for the v.(type) of a type switch.
+		tv, ok := t.info.Types[e]
+		if !ok || tv.Type == nil {
+			return false
+		}
+		_, ok = tv.Type.Underlying().(*types.Pointer)
 		return ok
 	}
 	// fresh: an expression that makes a pointer that nothing else has.
