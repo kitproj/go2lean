@@ -1,0 +1,2 @@
+input.go:6:2: unsupported: the name os (issue #3)
+input.go:6:12: unsupported: nil of this type (issue #6)

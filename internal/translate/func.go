@@ -695,7 +695,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		return x, nil, true
 	case *ast.SelectorExpr:
 		root, steps, ok := f.path(x.X, ind)
-		if _, isPtr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); isPtr {
+		if t.isPointer(x.X) {
 			steps = append(steps, step{kind: 'd'})
 		}
 		return root, append(steps, step{kind: 'f', name: leanName(x.Sel.Name)}), ok
