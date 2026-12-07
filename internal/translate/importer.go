@@ -17,19 +17,23 @@ import (
 //
 // It reads the compiler export data that `go list -export` gives, so the Go
 // build cache is reused and no dependency is type-checked from source. If dir
-// is empty, or go list fails, it falls back to the source importer.
-func newImporter(fset *token.FileSet, dir string) types.Importer {
-	if dir != "" {
-		if exports, err := listExports(dir); err == nil {
-			lookup := func(path string) (io.ReadCloser, error) {
-				f, ok := exports[path]
-				if !ok || f == "" {
-					return nil, fmt.Errorf("no export data for %q", path)
-				}
-				return os.Open(f)
-			}
-			return importer.ForCompiler(fset, "gc", lookup)
+// is empty and no exports are known, or go list fails, it falls back to the
+// source importer.
+func newImporter(fset *token.FileSet, opts *Options) types.Importer {
+	if opts.exports == nil && opts.Dir != "" {
+		if exports, err := listExports(opts.Dir); err == nil {
+			opts.exports = exports
 		}
+	}
+	if exports := opts.exports; exports != nil {
+		lookup := func(path string) (io.ReadCloser, error) {
+			f, ok := exports[path]
+			if !ok || f == "" {
+				return nil, fmt.Errorf("no export data for %q", path)
+			}
+			return os.Open(f)
+		}
+		return importer.ForCompiler(fset, "gc", lookup)
 	}
 	return importer.ForCompiler(fset, "source", nil)
 }

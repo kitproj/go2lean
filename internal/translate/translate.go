@@ -35,6 +35,11 @@ type Options struct {
 	// Dir is the directory of the package, used to find its dependencies.
 	// Dir sets it. If it is empty, dependencies are type-checked from source.
 	Dir string
+
+	// exports gives the export data files of the dependencies. A dependency
+	// of the package is translated with the exports of the package, which
+	// already include all of its own dependencies.
+	exports map[string]string
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -137,7 +142,7 @@ func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
 		Instances:  map[*ast.Ident]types.Instance{},
 		Implicits:  map[ast.Node]types.Object{},
 	}
-	conf := types.Config{Importer: newImporter(fset, opts.Dir)}
+	conf := types.Config{Importer: newImporter(fset, &opts)}
 	pkg, err := conf.Check(pkgName, fset, files, info)
 	if err != nil {
 		return nil, err
@@ -249,7 +254,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 	if !ok {
 		funcs = map[string][]int{}
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
-		if res, err := Dir(dir, Options{Root: t.opts.Root}); err == nil {
+		if res, err := Dir(dir, Options{Root: t.opts.Root, exports: t.opts.exports}); err == nil {
 			for _, f := range res.Funcs {
 				funcs[f.Obj.Name()] = f.InOut
 			}
