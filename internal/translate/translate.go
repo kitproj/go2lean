@@ -261,12 +261,22 @@ type stdModel struct {
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
-	"sort.Ints":         {lean: "Std.sortInts", inout: []int{0}, base: -1},
-	"strings.Split":     {lean: "Std.stringsSplit", contract: "Strings.splitSlice", base: -1},
-	"strings.HasPrefix": {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix", base: -1},
-	"strings.Index":     {lean: "Std.stringsIndex", contract: "Strings.indexGo", base: -1},
-	"strings.Cut":       {lean: "Std.stringsCut", base: -1},
-	"strconv.ParseUint": {lean: "Std.strconvParseUint", base: 1},
+	"sort.Ints":          {lean: "Std.sortInts", inout: []int{0}, base: -1},
+	"strings.Split":      {lean: "Std.stringsSplit", contract: "Strings.splitSlice", base: -1},
+	"strings.HasPrefix":  {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix", base: -1},
+	"strings.Index":      {lean: "Std.stringsIndex", contract: "Strings.indexGo", base: -1},
+	"strings.Cut":        {lean: "Std.stringsCut", base: -1},
+	"strings.Contains":   {lean: "Std.stringsContains", contract: "Strings.contains", base: -1},
+	"strings.HasSuffix":  {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix", base: -1},
+	"strings.TrimPrefix": {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix", base: -1},
+	"strings.TrimSuffix": {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix", base: -1},
+	"strings.TrimSpace":  {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace", base: -1},
+	"strings.ToLower":    {lean: "Std.stringsToLower", contract: "Strings.toLower", base: -1},
+	"strings.Join":       {lean: "Std.stringsJoin", base: -1},
+	"strconv.ParseUint":  {lean: "Std.strconvParseUint", base: 1},
+	"strconv.ParseInt":   {lean: "Std.strconvParseInt", base: 1},
+	"strconv.Atoi":       {lean: "Std.strconvAtoi", base: -1},
+	"strconv.Itoa":       {lean: "Std.strconvItoa", base: -1},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {

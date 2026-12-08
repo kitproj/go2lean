@@ -121,7 +121,10 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
 	lean.WriteString("\n")
 	for _, s := range res.Structs {
-		lean.WriteString(leanShowInstance(s))
+		// A struct with a pointer field has no inputs and no instance.
+		if supported(s.Type()) {
+			lean.WriteString(leanShowInstance(s))
+		}
 	}
 	// A do block with hundreds of lines nests too deep for the elaborator,
 	// so main calls parts of 50 calls.
@@ -378,10 +381,12 @@ func (g *gen) value(t types.Type) value {
 }
 
 // str makes a string input: often digits and letters, sometimes a rune of
-// two bytes, a byte that is not valid UTF-8, a separator, or a number at the
-// limit of a bit size.
+// two bytes, a byte that is not valid UTF-8, a separator, a sign, white
+// space (ASCII and Unicode), upper case letters, or a number at the limit of
+// a bit size.
 func (g *gen) str() value {
-	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff", ":", "-", "65535", "65536", "18446744073709551616"}
+	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff", ":", "-", "65535", "65536", "18446744073709551616",
+		"+", "\t", "\n", " ", "\u0085", " ", "　", "\xe2\x80", "A", "Z", "HTTPS", "#", "127", "128", "9223372036854775808"}
 	n := g.rng.Intn(6)
 	if g.edge == 0 {
 		n = 0

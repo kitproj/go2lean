@@ -17,3 +17,5 @@ import Examples.Proofs.Parse
 import Examples.Proofs.Utf8
 import Examples.Proofs.Port
 import Examples.Proofs.Text
+import Examples.Proofs.Httpget
+import Examples.Proofs.Probe

@@ -37,7 +37,7 @@ instance : Inhabited (Slice α) := ⟨⟨#[], by simp⟩⟩
 @[simp, go_simp] theorem default_data_size : (default : Slice α).data.size = 0 := rfl
 
 /-- Make a slice from a list. For tests and examples. -/
-def ofList (l : List α) (h : l.length < 2 ^ 63 := by decide) : Slice α :=
+def ofList (l : List α) (h : l.length < 2 ^ 63 := by first | decide | simp) : Slice α :=
   ⟨l.toArray, by simpa using h⟩
 
 /-- The number of elements, as a `Nat`. Specifications use this. -/

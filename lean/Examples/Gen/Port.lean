@@ -36,7 +36,7 @@ def Port.Unstring (p : (Option Port)) (s : GoString) : GoM ((Option Err) × (Opt
     p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with HostPort := (conv hostPort : UInt16) })
     return (err_1, p_1)
   else
-    return ((errorf (GoString.ofList [105, 110, 118, 97, 108, 105, 100, 32, 112, 111, 114, 116, 32, 115, 116, 114, 105, 110, 103, 32, 37, 113]) [goShow s]), p_1)
+    return ((errorf (GoString.ofList [105, 110, 118, 97, 108, 105, 100, 32, 112, 111, 114, 116, 32, 115, 116, 114, 105, 110, 103, 32, 37, 113]) [fmtArg "string" s]), p_1)
 
 /-- The contract of `Unstring`. -/
 abbrev Port.Unstring.spec : Prop :=
