@@ -21,8 +21,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Structs (values), struct literals, field assignment | |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
-| Strings (read only): literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes | See "Strings" below. |
-| `error` values: `nil`, `errors.New`, `err == nil`, `err != nil`, `err.Error()` | See "Errors" below. |
+| Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
+| `error` values: `nil`, `errors.New`, `fmt.Errorf`, `err == nil`, `err != nil`, `err.Error()` | See "Errors" below. |
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
@@ -30,6 +30,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
+| `strings.Split`, `strings.HasPrefix`, `strings.Index`, `strings.Cut`, `strconv.ParseUint` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
 | `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. |
 | Concurrent programs: a `//lean:system` function and the functions that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `sync.WaitGroup`, `sync.Mutex`, `defer` of these calls | A state machine. See "Concurrency" below. |
@@ -56,11 +57,13 @@ The model of a map is a list of its entries, with no key two times (`lean/Go2Lea
 
 ## Strings
 
-A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. `s[i:j]`, `string(p)` and `[]byte(s)` are supported (see the first table). Not yet: `+`, `string(r)` for a rune, conversions between strings and `[]rune`, and the `strings` and `strconv` packages.
+A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. `s[i:j]`, `string(p)` and `[]byte(s)` are supported (see the first table). Not yet: `string(r)` for a rune, conversions between strings and `[]rune`, and the functions of `strings` and `strconv` that are not in the next paragraph.
+
+`a + b` makes a new string; it panics if the length gets to 2^63, where Go runs out of memory. `strings.Split`, `strings.HasPrefix`, `strings.Index`, `strings.Cut` and `strconv.ParseUint` have Lean models (`lean/Go2Lean/Strings.lean`), as `sort.Ints` has. The base of `strconv.ParseUint` must be a constant from 2 to 36: the model has no base 0, which reads a prefix such as `0x` and `_` between digits. `strings.Split` panics when it gets 2^63 parts, as Go does, so a contract needs a limit on `len(s)`, such as `len(s) < 1000000000000`. A contract can call `strings.Split`, `strings.HasPrefix` and `strings.Index`, and use `decimal(s)` (see [contracts.md](contracts.md)). See `examples/port`, a copy of `Port.Unstring` from Kit, and `examples/text`.
 
 ## Errors
 
-An `error` value is nil or a value that `errors.New` made, with its text. Only a comparison with `nil` is permitted: in Go each `errors.New` makes a new pointer, so two errors are not equal. A contract uses `err == nil` and `err != nil`. Not yet: `fmt.Errorf`, `errors.Is`, `errors.As`, and types of the package that implement `error`.
+An `error` value is nil or a value that `errors.New`, `fmt.Errorf` or a `strconv` function made, with its text. The model does not know the text of `fmt.Errorf`: it is an unknown function of the format and the values of the arguments. A `strconv` error has the text of Go, but the part from `strconv.Quote(s)` is not known. Only a comparison with `nil` is permitted: in Go each `errors.New` makes a new pointer, so two errors are not equal. A contract uses `err == nil` and `err != nil`. Not yet: `errors.Is`, `errors.As`, `%w` as a wrapped error, and types of the package that implement `error`.
 
 ## Loops
 
@@ -97,7 +100,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 
 | Construct | Issue |
 |---|---|
-| String operations other than reading (`+`, conversions to and from `[]rune`, the `strings` package), `fmt.Errorf`, `errors.Is`, error types of the package | not in an issue yet |
+| Conversions to and from `[]rune`, the functions of `strings` and `strconv` with no model (such as `strings.TrimSpace`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa`), base 0 of `strconv.ParseUint`, `errors.Is`, error types of the package | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Closures and function values (use `//lean:trusted` for now) | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, most of the standard library | not in an issue yet |

@@ -34,7 +34,9 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 - On pointers: `p == nil`, `p != nil`, `p.f` and `*p`. A nil pointer reads as the zero value in a contract, so guard it with `p != nil`. `old(p).f` is the field at the call.
 - `length(p)`: the number of nodes in a chain from `p`, for a struct type with one field that points to the same type (a linked list). It is a good `//lean:decreases` measure for a loop that walks a list.
 - `T(x)` between integer types, where `T` holds each value of `x` (for example `rune(b)` for a byte `b`).
-- A contract cannot call a function.
+- `decimal(s)`: the value of the string `s` as a decimal numeral (one or more bytes from `0` to `9`), or -1 if `s` is not one. It is `Strconv.decimal` in Lean. For example, `strconv.ParseUint(s, 10, 16)` gives a nil error if and only if `0 <= decimal(s) && decimal(s) <= 65535`.
+- `strings.Split(s, sep)`, `strings.HasPrefix(s, prefix)` and `strings.Index(s, sub)` on strings: the Lean models of these functions (`lean/Go2Lean/Strings.lean`).
+- A contract cannot call another function.
 
 ## In a range loop
 
@@ -46,4 +48,4 @@ In each loop invariant, `entry(x)` is the value of the variable `x` when the loo
 
 ## Examples
 
-See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`), `utf8` (a copy of the standard library package `unicode/utf8`, with tables, bytes and slice expressions).
+See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`), `utf8` (a copy of the standard library package `unicode/utf8`, with tables, bytes and slice expressions), `port` (a copy of `Port.Unstring` from Kit, with `strings.Split`, `strconv.ParseUint` and `decimal`).

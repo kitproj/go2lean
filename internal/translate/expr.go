@@ -332,6 +332,14 @@ func (f *funcCtx) boolOf(v val) string {
 // binop translates an integer operation x op y of type ty.
 func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Node) string {
 	t := f.t
+	if isString(ty) && op == token.ADD {
+		if f.pure {
+			// The same bytes as concat, which does not panic here: the
+			// loop body evaluated the condition before.
+			return "(GoString.append " + atom(f.value(x)) + " " + atom(f.value(y)) + ")"
+		}
+		return "(← GoString.concat " + atom(f.value(x)) + " " + atom(f.value(y)) + ")"
+	}
 	if !isInteger(ty) {
 		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier), 3)
 	}
@@ -465,6 +473,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	if isErrorsNew(t.info, c) {
 		return val{s: "(errorsNew " + atom(f.value(c.Args[0])) + ")"}
 	}
+	if isPkgFunc(t.info, c, "fmt", "Errorf") {
+		return val{s: f.errorf(c)}
+	}
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && isError(t.info.Types[sel.X].Type) {
 		return val{s: "(← Err.error " + atom(f.value(sel.X)) + ")"}
 	}
@@ -491,6 +502,17 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		return t.unsupported(c, "calls of functions in other packages, of function values, or of methods of interfaces of other packages", 6)
 	}
 	s := t.funcLeanName(fn)
+	if m, ok := t.stdModel(fn); ok && m.base >= 0 {
+		// The model of strconv has no base 0 (a prefix such as 0x).
+		ok := false
+		if v := t.info.Types[c.Args[m.base]].Value; v != nil {
+			b, exact := constant.Int64Val(constant.ToInt(v))
+			ok = exact && b >= 2 && b <= 36
+		}
+		if !ok {
+			return t.unsupported(c.Args[m.base], "a base that is not a constant from 2 to 36", 3)
+		}
+	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.
 		return f.instanceCall(s+"_"+suffix, c, fn)
@@ -661,12 +683,36 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 
 // isErrorsNew tells if c is a call of errors.New.
 func isErrorsNew(info *types.Info, c *ast.CallExpr) bool {
+	return isPkgFunc(info, c, "errors", "New")
+}
+
+// isPkgFunc tells if c is a call of the function name of the package path.
+func isPkgFunc(info *types.Info, c *ast.CallExpr, path, name string) bool {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	fn, ok := info.Uses[sel.Sel].(*types.Func)
-	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == "New"
+	return ok && fn.Pkg() != nil && fn.Pkg().Path() == path && fn.Name() == name
+}
+
+// errorf translates fmt.Errorf(format, args...). The model does not know
+// the text: it is sprintfText of the format and of the values of the
+// arguments, as fmt.Sprint prints them (lean/Go2Lean/Strings.lean).
+func (f *funcCtx) errorf(c *ast.CallExpr) string {
+	t := f.t
+	if c.Ellipsis.IsValid() {
+		return t.unsupported(c, "fmt.Errorf with args...", 3)
+	}
+	var args []string
+	for _, a := range c.Args[1:] {
+		at := t.info.Types[a].Type
+		if !isInteger(at) && !isString(at) && !isBool(at) && !isError(at) {
+			return t.unsupported(a, "an argument of fmt.Errorf of type "+types.TypeString(at, t.qualifier), 3)
+		}
+		args = append(args, "goShow "+atom(f.valueAs(a, at)))
+	}
+	return "(errorf " + atom(f.value(c.Args[0])) + " [" + strings.Join(args, ", ") + "])"
 }
 
 // instanceCall translates a call of an instance of a generic function with
