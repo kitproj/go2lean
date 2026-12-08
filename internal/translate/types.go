@@ -73,11 +73,15 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		return "(" + strings.Join(parts, " × ") + ")"
 	case *types.Slice:
+		t.noFuncIn(ty.Elem(), at, "a slice")
 		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Array:
 		// An array is a value in Go, and so is a Slice in the model.
+		t.noFuncIn(ty.Elem(), at, "an array")
 		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Map:
+		t.noFuncIn(ty.Elem(), at, "a map")
+		t.noFuncIn(ty.Key(), at, "a map")
 		switch ty.Elem().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
 			// m[k] would be a second name for the same memory.
@@ -86,9 +90,10 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
+		t.noFuncIn(ty.Elem(), at, "a pointer")
 		return "(Option " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Signature:
-		return t.unsupportedIn(at, "function values", issueClosures)
+		return t.funcType(ty, at)
 	case *types.Interface:
 		return t.unsupported(at, "interfaces")
 	case *types.Chan:
@@ -128,6 +133,13 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		return "default"
 	case *types.Pointer:
 		return "none"
+	case *types.Signature:
+		// A nil function: a call of it panics.
+		n := u.Params().Len()
+		if n == 0 {
+			n = 1
+		}
+		return "(fun" + strings.Repeat(" _", n) + " => throw (.panic \"call of a nil function\"))"
 	case *types.Array:
 		return fmt.Sprintf("Slice.ofList (List.replicate %d %s)", u.Len(), atom(t.zero(u.Elem(), at)))
 	}
@@ -220,4 +232,29 @@ func isMap(ty types.Type) bool {
 	}
 	_, ok := ty.Underlying().(*types.Map)
 	return ok
+}
+
+// funcType gives the Lean type of a Go function type: a Lean function that
+// can panic. A function with no parameters takes a Unit.
+func (t *translator) funcType(sig *types.Signature, at ast.Node) string {
+	if sig.Variadic() {
+		return t.unsupported(at, "a variadic function type")
+	}
+	var parts []string
+	for i := 0; i < sig.Params().Len(); i++ {
+		parts = append(parts, t.leanType(sig.Params().At(i).Type(), at))
+	}
+	if len(parts) == 0 {
+		parts = []string{"Unit"}
+	}
+	return "(" + strings.Join(parts, " → ") + " → GoM " + atom(t.leanType(sig.Results(), at)) + ")"
+}
+
+// noFuncIn rejects a function value in a container (a slice, an array, a
+// map, a pointer or a struct): the model has function values only as
+// parameters, results and local variables.
+func (t *translator) noFuncIn(elem types.Type, at ast.Node, what string) {
+	if _, ok := elem.Underlying().(*types.Signature); ok {
+		t.unsupported(at, "a function value in "+what+" (function values are permitted only as parameters, results and local variables)")
+	}
 }

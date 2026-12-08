@@ -15,6 +15,16 @@ type funcCtx struct {
 	fd  *ast.FuncDecl
 	sig *types.Signature
 
+	// lit is the function literal that this context translates, or nil
+	// (see closure.go). Then fd is the function around it, and names,
+	// usedNames and mut are shared with it.
+	lit *ast.FuncLit
+	// elemSub is the substitution of sort.Slice in its less function.
+	elemSub *elemSub
+	// curInd is the indent of the statement that is translated now: a
+	// function literal in it has its body deeper.
+	curInd int
+
 	names     map[types.Object]string // Lean name of each parameter and local variable
 	usedNames map[string]bool
 	mut       map[types.Object]bool // variables that are assigned after their declaration
@@ -456,6 +466,7 @@ func (f *funcCtx) block(list []ast.Stmt, ind int) {
 
 func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	t := f.t
+	f.curInd = ind
 	switch s := s.(type) {
 	case *ast.EmptyStmt:
 	case *ast.BlockStmt:

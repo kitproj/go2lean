@@ -102,6 +102,9 @@ func (t *translator) appendOfParam(e ast.Expr, p *types.Var) bool {
 // appendParam gives the parameter of the function f if it is an append
 // function, or nil.
 func (f *funcCtx) appendParam() *types.Var {
+	if f.lit != nil {
+		return nil
+	}
 	fn := f.t.funcObj(f.fd)
 	i, ok := f.t.appendRet[fn]
 	if !ok {
@@ -128,7 +131,7 @@ func (f *funcCtx) checkAppendRet() {
 							// slices.Insert and slices.Delete move the elements
 							// in the memory of the caller's slice.
 							if _, isParam := f.paramNames[v]; isParam && v != own && t.isStdAppend(call) {
-								t.unsupported(call, "slices.Insert or slices.Delete on a slice parameter: the call writes the caller's slice")
+								t.unsupported(call, "slices.Insert, slices.Delete or slices.DeleteFunc on a slice parameter: the call writes the caller's slice")
 							}
 						}
 					}

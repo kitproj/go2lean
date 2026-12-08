@@ -58,6 +58,9 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	if v, ok := obj.(*types.Var); ok && v.Parent() == f.t.pkg.Scope() {
 		return "sorry" // pkgVars gave the error at the declaration
 	}
+	if fn, ok := obj.(*types.Func); ok {
+		return f.funcRef(id, fn)
+	}
 	return f.t.unsupported(id, "the name "+id.Name)
 }
 
@@ -125,8 +128,20 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}
 	case *ast.FuncLit:
-		return val{s: t.unsupportedIn(e, "function literals", issueClosures)}
+		return f.funcLit(e, nil)
 	case *ast.IndexExpr:
+		// a[i] in the less function of sort.Slice is an element.
+		if sub := f.elemSub; sub != nil {
+			if x, ok := ast.Unparen(e.X).(*ast.Ident); ok && t.info.Uses[x] == sub.slice {
+				if i, ok := ast.Unparen(e.Index).(*ast.Ident); ok {
+					for k := range sub.idx {
+						if t.info.Uses[i] == sub.idx[k] {
+							return val{s: sub.names[k]}
+						}
+					}
+				}
+			}
+		}
 		xt := t.typeOf(e.X).Underlying()
 		switch xt.(type) {
 		case *types.Slice, *types.Array:
@@ -543,6 +558,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 			return s
 		}
+		if sig := t.funcValueSig(c); sig != nil {
+			return f.funcValueCall(c, sig)
+		}
 		return t.unsupportedCall(c)
 	}
 	s := t.funcLeanName(fn)
@@ -605,6 +623,13 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 // model takes the arguments of the ... parameter as one slice.
 func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 	t := f.t
+	if m.lessSlice {
+		a, ok := ast.Unparen(c.Args[0]).(*ast.Ident)
+		if len(c.Args) != 2 || !ok {
+			return t.unsupported(c, "sort.Slice of a slice that is not a variable")
+		}
+		return s + " " + atom(f.value(a)) + " " + atom(f.lessLit(a, c.Args[1]))
+	}
 	sig, ok := t.info.Types[c.Fun].Type.(*types.Signature)
 	if !ok {
 		return t.unsupported(c, "this call")
