@@ -7,7 +7,7 @@ open Go2Lean Std.WP
 
 set_option linter.unusedVariables false
 
-namespace Examples.Utf8
+namespace Go2Lean.Utf8
 
 /-- `type acceptRange struct` -/
 structure acceptRange where
@@ -568,4 +568,4 @@ abbrev ValidRune.spec : Prop :=
   ∀ (r : Int32),
     ⦃ True ⦄ ValidRune r ⦃ fun result => (result = true) ↔ (((0 ≤ r.toInt) ∧ (r.toInt < 55296)) ∨ ((57343 < r.toInt) ∧ (r.toInt ≤ 1114111))) ⦄
 
-end Examples.Utf8
+end Go2Lean.Utf8

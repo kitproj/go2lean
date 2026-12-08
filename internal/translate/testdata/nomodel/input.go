@@ -10,7 +10,7 @@ func Cut(a, b []byte) bool { _, _, ok := bytes.Cut(a, b); return ok }
 
 func Title(s string) string { return strings.Title(s) }
 
-func Upper(r rune) bool { return unicode.IsUpper(r) }
+func Punct(r rune) bool { return unicode.IsPunct(r) }
 
 func Apply(f func(int) int, x int) int { return f(x) }
 

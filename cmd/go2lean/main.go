@@ -202,6 +202,12 @@ func gen(dir, leanDir, root string, stdout io.Writer) error {
 		}
 	}
 	// The library root imports the proofs, so that lake build checks them.
+	// The translations of standard library packages in Go2Lean (std/) are
+	// not in Go2Lean.lean: a program imports one only when it calls it.
+	if root == translate.LibRoot {
+		fmt.Fprintf(stdout, "%s → %s\n", dir, genPath)
+		return nil
+	}
 	rootPath := filepath.Join(leanDir, root+".lean")
 	imp := "import " + root + ".Proofs." + res.Module + "\n"
 	rootSrc, err := os.ReadFile(rootPath)

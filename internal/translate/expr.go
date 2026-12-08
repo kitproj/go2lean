@@ -407,7 +407,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 	case token.SHL, token.SHR:
 		c := t.info.Types[y].Value
 		if c == nil {
-			return t.unsupported(at, "shift by a value that is not a constant")
+			return f.varShift(op, xs, y, ty, at)
 		}
 		n, ok := constant.Int64Val(constant.ToInt(c))
 		if !ok || n < 0 || n >= int64(intBits(ty)) {
@@ -420,6 +420,27 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 		return "(" + xs + sym + strconv.FormatInt(n, 10) + ")"
 	}
 	return t.unsupported(at, "operator "+op.String())
+}
+
+// varShift translates x << y and x >> y for a count y that is not a
+// constant. Go gives 0 (or -1 for >> of a negative x) when y is not less
+// than the width; Lean takes y modulo the width, so the model tests y.
+func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type, at ast.Node) string {
+	t := f.t
+	yt := t.typeOf(y)
+	if !isInteger(yt) || isSigned(yt) {
+		// Go panics on a negative count.
+		return t.unsupported(at, "shift by a signed value that is not a constant")
+	}
+	w := intBits(ty)
+	lt := t.leanType(ty, at)
+	n := atom(f.value(y)) + ".toNat"
+	shifted := fmt.Sprintf("(%s %s %s.ofNat %s)", xs, map[token.Token]string{token.SHL: "<<<", token.SHR: ">>>"}[op], lt, n)
+	over := "0"
+	if op == token.SHR && isSigned(ty) {
+		over = fmt.Sprintf("(if %s < 0 then -1 else 0)", xs)
+	}
+	return fmt.Sprintf("(if %s < %d then %s else %s)", n, w, shifted, over)
 }
 
 func (f *funcCtx) call(c *ast.CallExpr) val {

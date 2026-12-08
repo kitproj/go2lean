@@ -39,8 +39,10 @@ instance : Inhabited GoString := ⟨⟨#[], by simp⟩⟩
 
 instance : Repr GoString := ⟨fun s _ => repr (String.fromUTF8! (ByteArray.mk s.data))⟩
 
-/-- A string from its bytes. The translator writes a literal with this. -/
-def ofList (l : List UInt8) (h : l.length < 2 ^ 63 := by decide) : GoString :=
+/-- A string from its bytes. The translator writes a literal with this. The
+kernel checks the length, because `decide` reaches the maximum recursion depth
+on a long literal (a table of 256 bytes in `math/bits`). -/
+def ofList (l : List UInt8) (h : l.length < 2 ^ 63 := by decide +kernel) : GoString :=
   ⟨l.toArray, by simpa using h⟩
 
 /-- The number of bytes, as a `Nat`. Specifications use this. -/
