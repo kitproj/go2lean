@@ -6,6 +6,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -19,14 +20,45 @@ import (
 // then the model is exact.
 //
 // An error type of the package is a struct type with an Error() string
-// method on a value receiver. errors.As finds a value of such a type in the
-// chain. The translator makes an ErrType instance for it.
+// method. errors.As finds a value of such a type in the chain, or a pointer
+// to one (*T, the usual form). A pointer is a value with one owner in the
+// model, so the translator permits a *T as an error only as &T{…}, and a
+// target *T of errors.As only if no code writes through it. The translator
+// makes an ErrType instance for the type.
 
 // stdSentinels are the sentinels of the standard library that the model
 // has, with their Lean names.
-var stdSentinels = map[string]string{
-	"strconv.ErrSyntax": "Strconv.errSyntax",
-	"strconv.ErrRange":  "Strconv.errRange",
+var stdSentinels = map[string]stdSentinel{
+	"strconv.ErrSyntax":   {"Strconv.errSyntax", "strconv.ErrSyntax"},
+	"strconv.ErrRange":    {"Strconv.errRange", "strconv.ErrRange"},
+	"io.EOF":              {"Io.eof", "io.EOF"},
+	"io.ErrUnexpectedEOF": {"Io.errUnexpectedEOF", "io.ErrUnexpectedEOF"},
+	"io.ErrShortWrite":    {"Io.errShortWrite", "io.ErrShortWrite"},
+	"io.ErrShortBuffer":   {"Io.errShortBuffer", "io.ErrShortBuffer"},
+	"io.ErrNoProgress":    {"Io.errNoProgress", "io.ErrNoProgress"},
+	"io.ErrClosedPipe":    {"Io.errClosedPipe", "io.ErrClosedPipe"},
+	"io/fs.ErrInvalid":    {"Fs.errInvalid", "io/fs.ErrInvalid"},
+	"io/fs.ErrPermission": {"Fs.errPermission", "io/fs.ErrPermission"},
+	"io/fs.ErrExist":      {"Fs.errExist", "io/fs.ErrExist"},
+	"io/fs.ErrNotExist":   {"Fs.errNotExist", "io/fs.ErrNotExist"},
+	"io/fs.ErrClosed":     {"Fs.errClosed", "io/fs.ErrClosed"},
+	"os.ErrInvalid":       {"Fs.errInvalid", "io/fs.ErrInvalid"},
+	"os.ErrPermission":    {"Fs.errPermission", "io/fs.ErrPermission"},
+	"os.ErrExist":         {"Fs.errExist", "io/fs.ErrExist"},
+	"os.ErrNotExist":      {"Fs.errNotExist", "io/fs.ErrNotExist"},
+	"os.ErrClosed":        {"Fs.errClosed", "io/fs.ErrClosed"},
+}
+
+// stdSentinel is a sentinel of the standard library: its Lean name and its
+// identity. os.ErrNotExist is fs.ErrNotExist (the same variable), so they
+// have one identity.
+type stdSentinel struct{ lean, id string }
+
+// stdErrTypes are the error types of the standard library that the model
+// has, by name: only as a pointer (*strconv.NumError), as an errors.As
+// target.
+var stdErrTypes = map[string]string{
+	"strconv.NumError": "Strconv.NumError",
 }
 
 // isSentinelInit tells if e is errors.New with a constant string: the value
@@ -76,8 +108,8 @@ func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, 
 		return t.pkgVarNames[obj], t.sentinelID(obj), true
 	}
 	key := obj.Pkg().Path() + "." + obj.Name()
-	if l, ok := stdSentinels[key]; ok {
-		return l, key, true
+	if ss, ok := stdSentinels[key]; ok {
+		return ss.lean, ss.id, true
 	}
 	return "", "", false
 }
@@ -160,10 +192,14 @@ func (f *funcCtx) hoistAs(e ast.Expr, ind int) {
 	if f.hoisted == nil {
 		f.hoisted = map[*ast.CallExpr]string{}
 	}
-	tn := t.errTypeOf(t.info.Types[target].Type)
+	ref, _ := t.errRefOf(t.info.Types[target].Type)
 	r := f.tmp("as")
 	errT := types.Universe.Lookup("error").Type()
-	f.line(ind, fmt.Sprintf("let %s ← Std.errorsAs %s %s %s", r, leanName(tn.Name()),
+	fn := "Std.errorsAs"
+	if ref.ptr {
+		fn = "Std.errorsAsPtr"
+	}
+	f.line(ind, fmt.Sprintf("let %s ← %s %s %s %s", r, fn, ref.lean,
 		atom(f.valueAs(c.Args[0], errT)), atom(f.value(target))))
 	f.assign(target, r+".2", ind)
 	f.hoisted[c] = r + ".1"
@@ -187,22 +223,195 @@ func (f *funcCtx) asTarget(c *ast.CallExpr) (*ast.Ident, bool) {
 		return nil, false
 	}
 	ty := t.info.Types[id].Type
-	tn := t.errTypeOf(ty)
-	if tn == nil {
+	ref, ok := t.errRefOf(ty)
+	if !ok {
 		t.unsupportedIn(c.Args[1], "errors.As with a target of type "+types.TypeString(ty, t.qualifier)+
-			" (only struct types of the package with an Error() string method on a value receiver)", issueErrors)
+			" (only struct types of the package with an Error() string method, and pointers to them, and *strconv.NumError)", issueErrors)
 		return nil, false
 	}
-	if !t.checkErrType(tn, c.Args[1]) {
+	if ref.tn != nil && !t.checkErrType(ref.tn, c.Args[1]) {
+		return nil, false
+	}
+	if ref.ptr && !f.checkTargetUses(id) {
 		return nil, false
 	}
 	return id, true
 }
 
-// errTypeOf gives the error type of the package that ty is: a struct type
-// of the package, not generic, with an Error() string method on a value
-// receiver. Else nil.
+// checkTargetUses checks the uses of a variable v of type *T that is the
+// target of errors.As. In Go, v then points to the value that the error
+// holds, and the model gives v a copy. So the translator permits only the
+// uses that cannot tell the difference: v == nil, v != nil, a read of a
+// field of v, a call of a method of v that does not write its receiver,
+// and an assignment to v.
+func (f *funcCtx) checkTargetUses(id *ast.Ident) bool {
+	t := f.t
+	obj := t.info.Uses[id]
+	var stack []ast.Node
+	ok := true
+	bad := func(n ast.Node) {
+		if ok {
+			t.unsupportedIn(n, "a use of "+id.Name+", the target of errors.As, that can write through it or copy it: "+
+				"the model gives it a copy of the value that the error holds (permitted: "+id.Name+" == nil, "+id.Name+" != nil, "+
+				"a read of a field, a call of a method that does not write its receiver, and an assignment to "+id.Name+")", issueErrors)
+		}
+		ok = false
+	}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		i, isID := n.(*ast.Ident)
+		if !isID || t.info.Uses[i] != obj || len(stack) < 2 {
+			return true
+		}
+		up := func(k int) ast.Node {
+			if len(stack)-1-k >= 0 {
+				return stack[len(stack)-1-k]
+			}
+			return nil
+		}
+		switch p := up(1).(type) {
+		case *ast.UnaryExpr:
+			// &v, as the target of errors.As.
+			if c, isCall := up(2).(*ast.CallExpr); !(p.Op == token.AND && isCall && isPkgFunc(t.info, c, "errors", "As")) {
+				bad(i)
+			}
+		case *ast.BinaryExpr:
+			other := p.X
+			if other == ast.Expr(i) {
+				other = p.Y
+			}
+			if !((p.Op == token.EQL || p.Op == token.NEQ) && isNil(t.info, other)) {
+				bad(i)
+			}
+		case *ast.AssignStmt:
+			for _, r := range p.Rhs {
+				if r == ast.Expr(i) {
+					bad(i)
+				}
+			}
+		case *ast.ParenExpr:
+			bad(i)
+		case *ast.SelectorExpr:
+			if p.X != ast.Expr(i) {
+				return true
+			}
+			sel, isSel := t.info.Selections[p]
+			if !isSel {
+				bad(i)
+				return true
+			}
+			if sel.Kind() == types.MethodVal {
+				fn, _ := sel.Obj().(*types.Func)
+				if fn == nil || slices.Contains(t.inoutOf(fn), 0) {
+					bad(i)
+				}
+				if _, isCall := up(2).(*ast.CallExpr); !isCall {
+					bad(i)
+				}
+				return true
+			}
+			// A field: it must not be written or have its address taken.
+			var cur ast.Expr = p
+			k := 2
+			for {
+				switch q := up(k).(type) {
+				case *ast.IndexExpr:
+					if q.X != cur {
+						k = -1
+					}
+					cur = q
+				case *ast.SelectorExpr:
+					cur = q
+				case *ast.ParenExpr:
+					cur = q
+				case *ast.StarExpr:
+					cur = q
+				case *ast.UnaryExpr:
+					if q.Op == token.AND {
+						bad(i)
+					}
+					k = -1
+				case *ast.AssignStmt:
+					for _, l := range q.Lhs {
+						if l == cur {
+							bad(i)
+						}
+					}
+					k = -1
+				case *ast.IncDecStmt:
+					bad(i)
+					k = -1
+				default:
+					k = -1
+				}
+				if k < 0 {
+					break
+				}
+				k++
+			}
+		default:
+			bad(i)
+		}
+		return true
+	})
+	return ok
+}
+
+// errRef is an error type that errors.As and a conversion to error can
+// use: a struct type of the package or a type of stdErrTypes, or a
+// pointer to one.
+type errRef struct {
+	tn   *types.TypeName // the type of the package, or nil
+	lean string          // its Lean name
+	ptr  bool            // a pointer to it
+}
+
+// errRefOf gives the error type that ty is, as a value or as a pointer:
+// the method set of ty must have Error() string (a type with a pointer
+// receiver is an error only as a pointer).
+func (t *translator) errRefOf(ty types.Type) (errRef, bool) {
+	ptr := false
+	if p, ok := ty.(*types.Pointer); ok {
+		ptr = true
+		ty = p.Elem()
+	}
+	named, ok := ty.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return errRef{}, false
+	}
+	if named.Obj().Pkg() != t.pkg {
+		if l, ok := stdErrTypes[named.Obj().Pkg().Path()+"."+named.Obj().Name()]; ok && ptr {
+			return errRef{lean: l, ptr: true}, true
+		}
+		return errRef{}, false
+	}
+	if named.TypeParams().Len() > 0 {
+		return errRef{}, false
+	}
+	if _, ok := named.Underlying().(*types.Struct); !ok {
+		return errRef{}, false
+	}
+	var recv types.Type = named
+	if ptr {
+		recv = types.NewPointer(named)
+	}
+	if !types.Implements(recv, types.Universe.Lookup("error").Type().Underlying().(*types.Interface)) {
+		return errRef{}, false
+	}
+	return errRef{tn: named.Obj(), lean: leanName(named.Obj().Name()), ptr: ptr}, true
+}
+
+// errTypeOf gives the error type of the package that ty is, or that ty is
+// a pointer to: a struct type of the package, not generic, with an
+// Error() string method on the type or on a pointer to it. Else nil.
 func (t *translator) errTypeOf(ty types.Type) *types.TypeName {
+	if p, ok := ty.(*types.Pointer); ok {
+		ty = p.Elem()
+	}
 	named, ok := ty.(*types.Named)
 	if !ok || named.Obj().Pkg() != t.pkg || named.TypeParams().Len() > 0 {
 		return nil
@@ -210,7 +419,8 @@ func (t *translator) errTypeOf(ty types.Type) *types.TypeName {
 	if _, ok := named.Underlying().(*types.Struct); !ok {
 		return nil
 	}
-	if !types.Implements(named, types.Universe.Lookup("error").Type().Underlying().(*types.Interface)) {
+	errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	if !types.Implements(named, errI) && !types.Implements(types.NewPointer(named), errI) {
 		return nil
 	}
 	return named.Obj()
@@ -243,14 +453,16 @@ func (t *translator) errTypeProblem(tn *types.TypeName) string {
 	}
 	if u := errMethod(tn, "Unwrap"); u != nil {
 		sig := u.Type().(*types.Signature)
-		if _, ptr := sig.Recv().Type().(*types.Pointer); ptr || sig.Params().Len() != 0 ||
-			sig.Results().Len() != 1 || !isError(sig.Results().At(0).Type()) {
-			return "an error type with an Unwrap method that is not Unwrap() error on a value receiver"
+		if sig.Params().Len() != 0 || sig.Results().Len() != 1 || !isError(sig.Results().At(0).Type()) {
+			return "an error type with an Unwrap method that is not Unwrap() error (the model has no Unwrap() []error)"
 		}
 	}
 	for _, m := range []string{"Error", "Unwrap"} {
 		if fd := t.methodDecl(tn, m); fd != nil && docHas(fd.Doc, "//lean:may_panic") {
 			return "an error type with a " + m + " method that can panic (//lean:may_panic)"
+		}
+		if fn := errMethod(tn, m); fn != nil && slices.Contains(t.inout[fn], 0) {
+			return "an error type with a " + m + " method that writes its receiver"
 		}
 	}
 	return ""
@@ -375,29 +587,54 @@ func (t *translator) errTypeInstance(tn *types.TypeName) string {
 	fmt.Fprintf(&b, "    | [%s], [%s] => some { %s }\n", strings.Join(fpats, ", "), strings.Join(epats, ", "), strings.Join(inits, ", "))
 	b.WriteString("    | _, _ => none\n")
 	b.WriteString("  ofFields_fields _ := rfl\n")
-	fmt.Fprintf(&b, "  error x := (%s.Error x).valueD default\n", name)
+	errCall := "(" + name + ".Error " + t.recvArg(tn, "Error") + ").valueD default"
+	fmt.Fprintf(&b, "  error x := %s\n", errCall)
 	unwrap := "none"
 	if errMethod(tn, "Unwrap") != nil {
-		unwrap = "(" + name + ".Unwrap x).valueD none"
+		unwrap = "(" + name + ".Unwrap " + t.recvArg(tn, "Unwrap") + ").valueD none"
 	}
 	fmt.Fprintf(&b, "  unwrap x := %s\n", unwrap)
 	// The proofs read the name, the text and the wrapped error.
 	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.errType_name : ErrType.name %s = %q := rfl\n", name, name, t.sentinelID(tn))
-	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.errType_error (x : %s) :\n    ErrType.error x = (%s.Error x).valueD default := rfl\n", name, name, name)
+	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.errType_error (x : %s) :\n    ErrType.error x = %s := rfl\n", name, name, errCall)
 	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.errType_unwrap (x : %s) :\n    ErrType.unwrap x = %s := rfl\n", name, name, unwrap)
 	return b.String()
 }
 
+// recvArg gives the receiver argument of the method m of tn for the value x:
+// x, or some x for a method on a pointer receiver.
+func (t *translator) recvArg(tn *types.TypeName, m string) string {
+	if fn := errMethod(tn, m); fn != nil {
+		if _, ptr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer); ptr {
+			return "(some x)"
+		}
+	}
+	return "x"
+}
+
 // toError translates a value of an error type of the package as an error.
+// A pointer *T must be &T{…}: a new pointer with one owner (a variable
+// could be a second name for the value, which the model cannot show, and a
+// nil *T in an error is not nil).
 func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 	t := f.t
-	tn := t.errTypeOf(from)
-	if tn == nil {
+	ref, ok := t.errRefOf(from)
+	if !ok || ref.tn == nil {
 		return t.unsupportedIn(e, "a value of type "+types.TypeString(from, t.qualifier)+
-			" as an error (only struct types of the package with an Error() string method on a value receiver)", issueErrors)
+			" as an error (only struct types of the package with an Error() string method, and &T{…} for them)", issueErrors)
 	}
-	if !t.checkErrType(tn, e) {
+	if !t.checkErrType(ref.tn, e) {
 		return "sorry"
+	}
+	if ref.ptr {
+		u, isU := ast.Unparen(e).(*ast.UnaryExpr)
+		if isU && u.Op == token.AND {
+			if lit, isLit := ast.Unparen(u.X).(*ast.CompositeLit); isLit {
+				return "(toErrPtr " + atom(f.compositeLit(lit)) + ")"
+			}
+		}
+		return t.unsupportedIn(e, "a pointer as an error that is not &T{…} (a variable is a second name for the value; "+
+			"a nil pointer in an error is not a nil error)", issueErrors)
 	}
 	return "(toErr " + atom(f.value(e)) + ")"
 }

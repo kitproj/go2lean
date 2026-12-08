@@ -251,10 +251,13 @@ inductive Err where
   | wrapList (msg : GoString) (errs : List Err)
   /-- `errors.Join(errs...)`: the errors that are not nil. -/
   | join (errs : List Err)
-  /-- A value of an error type of a package (`ErrType`): the name of the
-  type, its fields (the `error` fields apart), the text of its `Error()`
-  method, and the error that its `Unwrap()` method gives. -/
-  | val (ty : String) (fields : List ErrField) (errs : List (Option Err))
+  /-- A value of an error type of a package (`ErrType`), or a pointer to
+  one (`ptr`): the name of the type, its fields (the `error` fields apart),
+  the text of its `Error()` method, and the error that its `Unwrap()`
+  method gives. A pointer is a new value with one owner (the translator
+  permits only `&T{…}`), so the model keeps the value. `errors.As` with a
+  target of type `T` does not find a `*T`, nor the reverse. -/
+  | val (ty : String) (ptr : Bool) (fields : List ErrField) (errs : List (Option Err))
       (msg : GoString) (unwrap : Option Err)
   deriving Inhabited, Repr
 
@@ -268,7 +271,7 @@ def text : Err → GoString
   | .new _ m => m
   | .wrap m _ => m
   | .wrapList m _ => m
-  | .val _ _ _ m _ => m
+  | .val _ _ _ _ m _ => m
   | .join errs =>
     let l := List.intercalate [10] ((errs.map text).map (·.data.toList))
     if hl : l.length < 2 ^ 63 then ⟨l.toArray, by simpa using hl⟩ else default
@@ -281,8 +284,8 @@ def chain : Err → List Err
   | e@(.wrap _ (some x)) => e :: x.chain
   | e@(.wrapList _ l) => e :: (l.map chain).flatten
   | e@(.join l) => e :: (l.map chain).flatten
-  | e@(.val _ _ _ _ none) => [e]
-  | e@(.val _ _ _ _ (some x)) => e :: x.chain
+  | e@(.val _ _ _ _ _ none) => [e]
+  | e@(.val _ _ _ _ _ (some x)) => e :: x.chain
 
 /-- The name of the sentinel, for an error of `errors.New` in a
 package-level variable. -/

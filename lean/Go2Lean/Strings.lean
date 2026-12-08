@@ -981,22 +981,40 @@ def parseUintCore (l : List UInt8) (base bitSize : Int64) : Except UErr Nat :=
 /-- Go `strconv.ErrRange`, a sentinel. -/
 @[go_simp] def errRange : Option Err := errorsSentinel "strconv.ErrRange" (GoString.ofString "value out of range")
 
-/-- A `*strconv.NumError`: "strconv." + fn + ": parsing " + Quote(s) + ": " +
-the text of the error that it wraps. It wraps `ErrSyntax`, `ErrRange`, or a
-new error for a base or a bit size that is not valid. -/
+/-- Go `strconv.NumError`. An error of a `strconv` function is a
+`*strconv.NumError`, and `errors.As` can find it (its `ErrType` instance is
+in `lean/Go2Lean/Errors.lean`). The model has no pointers: the error keeps
+the value. -/
+structure NumError where
+  /-- The function: "ParseUint", "Atoi" and the like. -/
+  Func : GoString := default
+  /-- The input. -/
+  Num : GoString := default
+  /-- The reason: `ErrSyntax`, `ErrRange`, or another error. -/
+  Err : Option Go2Lean.Err := none
+  deriving Inhabited, Repr
+
+/-- Go `(*strconv.NumError).Error()`: "strconv." + Func + ": parsing " +
+Quote(Num) + ": " + the text of Err. -/
+def NumError.text (x : NumError) : GoString :=
+  (GoString.ofString "strconv.").append (x.Func.append ((GoString.ofString ": parsing ").append
+    ((quoteText x.Num).append ((GoString.ofString ": ").append (Go2Lean.Err.textOf x.Err)))))
+
+/-- A `*strconv.NumError` as an error: a pointer to a value of an error type
+(`Err.val`), that wraps its `Err` field. -/
+def NumError.toErr (x : NumError) : Option Go2Lean.Err :=
+  some (.val "strconv.NumError" true [.str x.Func, .str x.Num] [x.Err] x.text x.Err)
+
+/-- The `*strconv.NumError` of the function `fn` on `s`. It wraps
+`ErrSyntax`, `ErrRange`, or a new error for a base or a bit size that is not
+valid. -/
 def numError (fn : String) (s : GoString) (e : UErr) (base bitSize : Int64) : Option Err :=
   let inner := match e with
     | .syntax => errSyntax
     | .range => errRange
     | .base => errorsNew (GoString.ofString ("invalid base " ++ toString base.toInt))
     | .bitSize => errorsNew (GoString.ofString ("invalid bit size " ++ toString bitSize.toInt))
-  let msg := match e with
-    | .syntax => "invalid syntax"
-    | .range => "value out of range"
-    | .base => "invalid base " ++ toString base.toInt
-    | .bitSize => "invalid bit size " ++ toString bitSize.toInt
-  some (.wrap ((GoString.ofString ("strconv." ++ fn ++ ": parsing ")).append
-    ((quoteText s).append (GoString.ofString (": " ++ msg)))) inner)
+  NumError.toErr { Func := GoString.ofString fn, Num := s, Err := inner }
 
 /-- Go `strconv.ParseUint(s, base, bitSize)`. On a value that is too large,
 it gives the largest value of `bitSize` and an error, as Go does. -/
@@ -1033,7 +1051,7 @@ theorem parseUint_spec (s : GoString) (base bitSize : Int64)
   by_cases hl : s.data.toList = []
   · simp only [hl, if_true, isNumeral, List.isEmpty_nil, Bool.not_true, Bool.false_and,
       Bool.false_eq_true, false_and, iff_false, reduceCtorEq, not_false_eq_true,
-      UInt64.toNat_zero, false_implies, true_and, numError]
+      UInt64.toNat_zero, false_implies, true_and, numError, NumError.toErr]
     omega
   · rw [if_neg hl, if_neg (by omega), if_neg (by omega)]
     have hc := parseDigits_cases base.toInt.toNat (maxOf bitSize) s.data.toList 0 (by omega)
@@ -1060,7 +1078,7 @@ theorem parseUint_spec (s : GoString) (base bitSize : Int64)
           digitsValue base.toInt.toNat 0 s.data.toList < 2 ^ (bitsOf bitSize).toNat) := by
         intro ⟨h1, h2⟩
         exact hc ⟨hnum.1 h1, by simp only [maxOf]; omega⟩
-      cases e <;> simp only [numError, reduceCtorEq, false_iff, hne, not_false_eq_true,
+      cases e <;> simp only [numError, NumError.toErr, reduceCtorEq, false_iff, hne, not_false_eq_true,
         false_implies, true_and, UInt64.toNat_zero, hpos]
       rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
       exact hmax
@@ -1102,8 +1120,8 @@ theorem parseUint_bitSize_err (s : GoString) (base bitSize : Int64)
   simp only [parseUint]
   split <;> rename_i heq
   · exact absurd heq (hc _)
-  · simp [numError]
-  · simp [numError]
+  · simp [numError, NumError.toErr]
+  · simp [numError, NumError.toErr]
 
 
 /-- In the loop of `strconv.ParseUint`, a string of digits never gives a
@@ -1255,7 +1273,7 @@ theorem signedResult_spec (fn : String) (s : GoString) (base bitSize : Int64) (n
     · have : (Int64.ofNat (H - 1)).toInt = ((H - 1 : Nat) : Int) := by
         rw [Int64.toInt_ofNat']
         exact Int.bmod_eq_of_le (by simp only [Int64.size]; omega) (by simp only [Int64.size]; omega)
-      simp only [Bool.not_false, h1, decide_true, Bool.and_self, ite_true, numError, reduceCtorEq,
+      simp only [Bool.not_false, h1, decide_true, Bool.and_self, ite_true, numError, NumError.toErr, reduceCtorEq,
         false_iff, false_implies, true_and, this, Bool.false_eq_true, ite_false]
       omega
     · simp only [Bool.not_false, h1, decide_false, Bool.and_false, Bool.false_and, ite_false,
@@ -1264,7 +1282,7 @@ theorem signedResult_spec (fn : String) (s : GoString) (base bitSize : Int64) (n
       refine ⟨⟨fun _ => ⟨by omega, by omega⟩, fun _ => trivial⟩, rfl, by omega, by omega⟩
   · by_cases h1 : H < un
     · simp only [Bool.not_true, Bool.false_and, h1, decide_true, Bool.and_self, ite_true,
-        Bool.false_eq_true, ite_false, numError, reduceCtorEq, false_iff, false_implies, true_and]
+        Bool.false_eq_true, ite_false, numError, NumError.toErr, reduceCtorEq, false_iff, false_implies, true_and]
       rw [toInt_ofInt_of_range _ (by omega) (by omega)]
       omega
     · simp only [Bool.not_true, Bool.false_and, h1, decide_false, Bool.and_false, ite_false,
@@ -1318,7 +1336,7 @@ theorem parseIntWith_spec (fn : String) (s : GoString) (base bitSize : Int64) (H
   by_cases hl : s.data.toList = []
   · have := hl0 hl
     subst this
-    simp only [hl, ite_true, numError, reduceCtorEq, isNumeral, List.isEmpty_nil, Bool.not_true,
+    simp only [hl, ite_true, numError, NumError.toErr, reduceCtorEq, isNumeral, List.isEmpty_nil, Bool.not_true,
       Bool.false_and, Bool.false_eq_true, ite_false, false_iff, false_implies, implies_true, true_and,
       Int64.toInt_zero]
     refine ⟨fun ⟨v, hv, _⟩ => absurd hv (by simp), by omega, by omega⟩
@@ -1326,7 +1344,7 @@ theorem parseIntWith_spec (fn : String) (s : GoString) (base bitSize : Int64) (H
     simp only [parseUintCore, hbits, hbase, ite_false]
     by_cases hdn : d = []
     · subst hdn
-      simp only [ite_true, numError, reduceCtorEq, isNumeral, List.isEmpty_nil, Bool.not_true,
+      simp only [ite_true, numError, NumError.toErr, reduceCtorEq, isNumeral, List.isEmpty_nil, Bool.not_true,
         Bool.false_and, Bool.false_eq_true, ite_false, false_iff, false_implies, implies_true, true_and,
         Int64.toInt_zero]
       refine ⟨fun ⟨v, hv, _⟩ => absurd hv (by simp), by omega, by omega⟩
@@ -1367,7 +1385,7 @@ theorem parseIntWith_spec (fn : String) (s : GoString) (base bitSize : Int64) (H
             cases neg <;> simp only [Bool.false_eq_true, ite_false, ite_true] at this <;> omega
           exact ⟨⟨fun he => absurd he hne, fun h => absurd h hbad'⟩, fun v _ he => absurd he hne, r3, r4⟩
         | _ =>
-          simp only [numError, reduceCtorEq, false_iff, false_implies, implies_true, true_and,
+          simp only [numError, NumError.toErr, reduceCtorEq, false_iff, false_implies, implies_true, true_and,
             Int64.toInt_zero]
           exact ⟨hbad', by omega, by omega⟩
 
