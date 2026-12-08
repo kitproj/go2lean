@@ -906,10 +906,68 @@ inductive UErr where
   | bitSize
   deriving DecidableEq
 
+/-- Go's `lower(c)` in `strconv`: the byte with the bit 0x20 set. For a
+letter, its lower case. -/
+def lowerC (c : UInt8) : Nat := (c ||| 32).toNat
+
+/-- The base and the digits of `strconv.ParseUint` with base 0: "0b", "0o" or
+"0x" (or "0B", "0O", "0X") and at least one more byte gives 2, 8 or 16, and
+the bytes after the prefix; another string that starts with "0" gives 8 and
+the bytes after the "0"; else 10 and all the bytes. -/
+def prefix0 (l : List UInt8) : Nat × List UInt8 :=
+  match l with
+  | c0 :: c :: d :: rest =>
+    if c0 = 48 then
+      if lowerC c = 98 then (2, d :: rest)
+      else if lowerC c = 111 then (8, d :: rest)
+      else if lowerC c = 120 then (16, d :: rest)
+      else (8, c :: d :: rest)
+    else (10, l)
+  | [c0, c] => if c0 = 48 then (8, [c]) else (10, l)
+  | [c0] => if c0 = 48 then (8, []) else (10, l)
+  | [] => (10, [])
+
+/-- The loop of Go's `underscoreOK`: `saw` is '^' at the start, '0' after a
+digit or a base prefix, '_' after an underscore, and '!' after another byte. -/
+def underscoreLoop (hex : Bool) : List UInt8 → Char → Bool
+  | [], saw => saw ≠ '_'
+  | c :: rest, saw =>
+    if (48 ≤ c.toNat ∧ c.toNat ≤ 57) ∨ (hex = true ∧ 97 ≤ lowerC c ∧ lowerC c ≤ 102) then
+      underscoreLoop hex rest '0'
+    else if c = 95 then (if saw ≠ '0' then false else underscoreLoop hex rest '_')
+    else if saw = '_' then false
+    else underscoreLoop hex rest '!'
+
+/-- Go's `underscoreOK(s)` in `strconv`: each '_' is between two digits, or
+between a base prefix and a digit. -/
+def underscoreOK (l : List UInt8) : Bool :=
+  let l := match l with
+    | c :: rest => if c = 45 ∨ c = 43 then rest else l
+    | [] => []
+  match l with
+  | c0 :: c1 :: rest =>
+    if c0 = 48 ∧ (lowerC c1 = 98 ∨ lowerC c1 = 111 ∨ lowerC c1 = 120) then
+      underscoreLoop (decide (lowerC c1 = 120)) rest '0'
+    else underscoreLoop false l '^'
+  | _ => underscoreLoop false l '^'
+
+/-- `strconv.ParseUint` with base 0, after the checks of `s` and the base: the
+base comes from the prefix (`prefix0`), Go skips each '_' in the loop, and
+then checks the underscores of the whole string (`underscoreOK`) if there is
+one. A range error comes before this check, as in Go. -/
+def parseUintBase0 (l : List UInt8) (bitSize : Int64) : Except UErr Nat :=
+  if bitsOf bitSize < 0 ∨ 64 < bitsOf bitSize then .error .bitSize
+  else
+    match parseDigits (prefix0 l).1 (maxOf bitSize) ((prefix0 l).2.filter (· ≠ 95)) 0 with
+    | .ok n => if 95 ∈ (prefix0 l).2 ∧ underscoreOK l = false then .error .syntax else .ok n
+    | .error .syntax => .error .syntax
+    | .error .range => .error .range
+
 /-- `strconv.ParseUint` on the bytes `l`, before the error gets its text. -/
 def parseUintCore (l : List UInt8) (base bitSize : Int64) : Except UErr Nat :=
   if l = [] then .error .syntax
-  else if ¬ (2 ≤ base.toInt ∧ base.toInt ≤ 36) then .error .base
+  else if ¬ (2 ≤ base.toInt ∧ base.toInt ≤ 36) then
+    if base.toInt = 0 then parseUintBase0 l bitSize else .error .base
   else if bitsOf bitSize < 0 ∨ 64 < bitsOf bitSize then .error .bitSize
   else
     match parseDigits base.toInt.toNat (maxOf bitSize) l 0 with
@@ -940,10 +998,8 @@ def numError (fn : String) (s : GoString) (e : UErr) (base bitSize : Int64) : Op
   some (.wrap ((GoString.ofString ("strconv." ++ fn ++ ": parsing ")).append
     ((quoteText s).append (GoString.ofString (": " ++ msg)))) inner)
 
-/-- Go `strconv.ParseUint(s, base, bitSize)`, for a base from 2 to 36 (the
-translator rejects base 0, which reads a prefix such as `0x`). On a value
-that is too large, it gives the largest value of `bitSize` and an error, as
-Go does. -/
+/-- Go `strconv.ParseUint(s, base, bitSize)`. On a value that is too large,
+it gives the largest value of `bitSize` and an error, as Go does. -/
 def parseUint (s : GoString) (base bitSize : Int64) : UInt64 × Option Err :=
   match parseUintCore s.data.toList base bitSize with
   | .ok n => (UInt64.ofNat n, none)
@@ -1039,15 +1095,13 @@ an error. -/
 theorem parseUint_bitSize_err (s : GoString) (base bitSize : Int64)
     (h : bitSize.toInt < 0 ∨ 64 < bitSize.toInt) : (parseUint s base bitSize).2 ≠ none := by
   have hb : bitsOf bitSize < 0 ∨ 64 < bitsOf bitSize := by simp only [bitsOf]; split <;> omega
-  simp only [parseUint, parseUintCore]
+  have hc : ∀ n, parseUintCore s.data.toList base bitSize ≠ .ok n := by
+    intro n
+    by_cases h1 : s.data.toList = [] <;> by_cases h2 : (2 ≤ base.toInt ∧ base.toInt ≤ 36) <;>
+      by_cases h3 : base.toInt = 0 <;> simp [parseUintCore, parseUintBase0, h1, h2, h3, hb]
+  simp only [parseUint]
   split <;> rename_i heq
-  · exfalso
-    revert heq
-    split
-    · simp
-    · split
-      · simp
-      · simp
+  · exact absurd heq (hc _)
   · simp [numError]
   · simp [numError]
 
@@ -1169,7 +1223,7 @@ def parseIntWith (fn : String) (s : GoString) (base bitSize : Int64) : Int64 × 
     | .error .range => signedResult fn s base bitSize (signOf s.data.toList).1 (maxOf bitSize)
     | .error e => (0, numError fn s e base bitSize)
 
-/-- Go `strconv.ParseInt(s, base, bitSize)`, for a base from 2 to 36. -/
+/-- Go `strconv.ParseInt(s, base, bitSize)`. -/
 def parseInt (s : GoString) (base bitSize : Int64) : Int64 × Option Err :=
   parseIntWith "ParseInt" s base bitSize
 

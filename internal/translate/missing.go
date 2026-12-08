@@ -10,7 +10,6 @@ import (
 // The open GitHub issues that add a construct or a standard library model.
 const (
 	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
-	issueTranche3 = 41 // other strings and strconv functions
 	issueSortEtc  = 42 // sort, slices, maps and cmp without function values
 	issueBytes    = 43 // bytes
 	issueTranche6 = 44 // unicode/utf8, unicode, math/bits, path
@@ -23,19 +22,9 @@ const (
 )
 
 // modelIssues gives the open issue that adds the model of a standard library
-// function ("strings.Replace") or of all the functions of a package
+// function ("sort.Strings") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
 var modelIssues = map[string]int{
-	"strings.Replace": issueTranche3, "strings.ReplaceAll": issueTranche3,
-	"strings.SplitN": issueTranche3, "strings.EqualFold": issueTranche3,
-	"strings.Fields": issueTranche3, "strings.Repeat": issueTranche3,
-	"strings.LastIndex": issueTranche3, "strings.IndexByte": issueTranche3,
-	"strings.Count": issueTranche3, "strings.ToUpper": issueTranche3,
-	"strings.Trim": issueTranche3, "strings.TrimLeft": issueTranche3,
-	"strings.TrimRight": issueTranche3, "strconv.FormatInt": issueTranche3,
-	"strconv.FormatUint": issueTranche3, "strconv.ParseBool": issueTranche3,
-	"strconv.FormatBool": issueTranche3, "strconv.Quote": issueTranche3,
-
 	"sort.Strings": issueSortEtc, "slices.Contains": issueSortEtc,
 	"slices.Clone": issueSortEtc, "slices.Sort": issueSortEtc,
 	"slices.Equal": issueSortEtc, "slices.Index": issueSortEtc,

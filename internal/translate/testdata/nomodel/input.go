@@ -1,11 +1,12 @@
 package nomodel
 
 import (
+	"bytes"
 	"strings"
 	"unicode"
 )
 
-func Replace(s string) string { return strings.Replace(s, "a", "b", 1) }
+func Equal(a, b []byte) bool { return bytes.Equal(a, b) }
 
 func Title(s string) string { return strings.Title(s) }
 

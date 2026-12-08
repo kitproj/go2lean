@@ -31,6 +31,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
 | `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseUint`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
+| `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
 | `fmt.Sprintf`, `fmt.Sprint` | The model does not know the text. See "Errors" below. |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
 | `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. |
@@ -58,17 +59,21 @@ The model of a map is a list of its entries, with no key two times (`lean/Go2Lea
 
 ## Strings
 
-A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. `s[i:j]`, `string(p)` and `[]byte(s)` are supported (see the first table). Not yet: `string(r)` for a rune, conversions between strings and `[]rune`, and the functions of `strings` and `strconv` that are not in the next paragraph.
+A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. `s[i:j]`, `string(p)` and `[]byte(s)` are supported (see the first table). `[]rune(s)` gives the runes of `range s`; `string(runes)` and `string(r)` encode each rune in UTF-8, as Go does, with U+FFFD for a value that is not a valid rune. `string(x)` for an integer `x` that is not a rune is rejected: write `string(rune(x))`.
 
-`a + b` makes a new string; it panics if the length gets to 2^63, where Go runs out of memory. The functions of `strings` and `strconv` in the first table have Lean models (`lean/Go2Lean/Strings.lean`), as `sort.Ints` has. Each model computes what Go computes, with these limits:
+`a + b` makes a new string; it panics if the length gets to 2^63, where Go runs out of memory. The functions of `strings` and `strconv` in the first table have Lean models (`lean/Go2Lean/Strings.lean` and `lean/Go2Lean/StringsMore.lean`), as `sort.Ints` has. Each model computes what Go computes, with these limits:
 
-- The base of `strconv.ParseUint` and `strconv.ParseInt` must be a constant from 2 to 36: the model has no base 0, which reads a prefix such as `0x` and `_` between digits.
+- `strconv.ParseUint` and `strconv.ParseInt` take each base. Base 0 reads a prefix (`0x`, `0o`, `0b`, or `0` for octal) and permits `_` between digits, as Go does; another base that is not from 2 to 36 gives an error. `strconv.FormatInt` and `strconv.FormatUint` panic for a base that is not from 2 to 36, as Go does.
+- `strings.ToUpper` is exact for an ASCII string; for another string the model does not know the text (`toUpperText`). `strings.EqualFold` is exact for two ASCII strings; for other strings the model compares the runes one by one with `foldRune`, an `opaque` function: two runes are equal under case folding if and only if they have the same `foldRune`. So it is sound, but a proof cannot use the case folding of a rune that is not ASCII.
+- The model does not know the text of `strconv.Quote(s)` (`quoteText`).
+- `strings.Replace` and `strings.ReplaceAll` panic when the length of the result gets to 2^63, where Go runs out of memory. The spec needs one of: `(len(s) + 1) * (len(new) + 1) < 2^63`; `len(s)` and `len(new)` less than 2^31; or a `new` that is not longer than a non-empty `old`. `strings.Repeat` panics for a negative count and when the length of the result is more than the largest `int`, as Go does; the spec needs `len(s) * count < 2^63`, or `len(s)` and `count` less than 2^31. `strings.SplitN` panics when it gets 2^63 parts, as `strings.Split` does. `string(runes)` panics when the length gets to 2^63.
+- `strings.Fields` removes the white space runes of `unicode.IsSpace`, as `strings.TrimSpace` does. `strings.Trim`, `strings.TrimLeft` and `strings.TrimRight` read the cutset as runes, with U+FFFD for each byte that is not valid UTF-8, as Go does.
 - `strconv.ParseInt` copies the code of Go, also for a bit size of 1: `strconv.ParseInt("-5", 10, 1)` gives -1 and a nil error in Go 1.27, and in the model. Its spec (`Strconv.parseIntWith_spec`) is for a bit size from 2 to 64, or 0.
 - `strings.TrimSpace` removes the runes for which `unicode.IsSpace` is true: the six ASCII spaces, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
 - `strings.ToLower` is exact for an ASCII string. For a string with a byte of 0x80 or more, the model does not know the text (`toLowerText`, an `opaque` function): Go maps each rune with `unicode.ToLower`, and puts U+FFFD in place of each byte that is not valid UTF-8.
 - `strings.Split` panics when it gets 2^63 parts, as Go does, so a contract needs a limit on `len(s)`, such as `len(s) < 1000000000000`. `strings.Join` panics when the length of the result is more than the largest `int`, as Go does; its spec needs `(len(sep) + 1) * len(elems)` plus the lengths of the elements to be less than 2^63.
 
-A contract can call `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace` and `strings.ToLower`, and use `decimal(s)` (see [contracts.md](contracts.md)). See `examples/port`, `examples/probe` and `examples/httpget`, copies of code from Kit, and `examples/text`.
+A contract can call `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.ToLower`, `strings.ToUpper`, `strings.EqualFold`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strings.Fields`, `strings.ReplaceAll`, `strings.LastIndex`, `strings.Count` and `strconv.Quote`, and use `decimal(s)` (see [contracts.md](contracts.md)). See `examples/port`, `examples/probe` and `examples/httpget`, copies of code from Kit, and `examples/text` and `examples/textmore`.
 
 ## Errors
 
@@ -121,7 +126,6 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 
 | Construct | Issue |
 |---|---|
-| Conversions to and from `[]rune`, the functions of `strings` and `strconv` with no model (such as `strings.Replace`, `strings.Fields`, `strconv.FormatInt`), base 0 of `strconv.ParseUint` and `strconv.ParseInt` | #41 |
 | Error types with pointer receivers (`*T` as an `error`), error types of other packages (such as `*strconv.NumError` and `*os.PathError`) and sentinels of other packages (such as `io.EOF`), `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
 | `sort`, `slices`, `maps` and `cmp` functions with no function values | #42 |
 | `bytes` | #43 |
