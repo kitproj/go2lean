@@ -40,7 +40,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 A slice parameter that a function writes (`a[i] = v`, a swap, or a call that writes it) is returned by the Lean function, and the caller takes it back. This is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared:
 
 - a copy of a slice variable (`b := a`),
-- a slice expression (`a[i:j]`),
+- a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression,
 - `append` other than `a = append(a, …)` on a local slice,
 - a return of a slice parameter,
 - the same slice two times in one call,
@@ -56,7 +56,7 @@ The model of a map is a list of its entries, with no key two times (`lean/Go2Lea
 
 ## Strings
 
-A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. Not yet: `+`, conversions between strings and `[]byte` or `[]rune`, `s[i:j]`, and the `strings` and `strconv` packages.
+A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`). `len(s)` is the number of bytes, and `s[i]` is a byte (`uint8`). A literal is its UTF-8 bytes. `for i, r := range s` decodes the UTF-8 runes as Go does: a byte that does not start a valid encoding gives U+FFFD. `s[i:j]`, `string(p)` and `[]byte(s)` are supported (see the first table). Not yet: `+`, `string(r)` for a rune, conversions between strings and `[]rune`, and the `strings` and `strconv` packages.
 
 ## Errors
 
