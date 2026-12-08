@@ -548,6 +548,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
 	fn := t.calledFunc(c)
+	if fn != nil && t.isSortMethodFunc(fn) {
+		return t.unsupported(c, "a call of a method of a type that is only for sort.Sort: go2lean uses the methods Len, Less and Swap of "+recvName(fn)+" only in sort.Sort(T(x)) and sort.Stable(T(x))")
+	}
 	if fn == nil {
 		if it, m := t.ifaceCall(c); it != nil {
 			sel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
@@ -623,6 +626,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 // model takes the arguments of the ... parameter as one slice.
 func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 	t := f.t
+	if m.sortIface {
+		return f.sortIfaceCall(s, c)
+	}
 	if m.lessSlice {
 		a, ok := ast.Unparen(c.Args[0]).(*ast.Ident)
 		if len(c.Args) != 2 || !ok {

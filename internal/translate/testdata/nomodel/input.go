@@ -2,6 +2,7 @@ package nomodel
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -14,6 +15,6 @@ func Punct(r rune) bool { return unicode.IsPunct(r) }
 
 func Apply(f func(int) int, x int) int { return f(x) }
 
-func Map(s string) string { return strings.Map(unicode.ToUpper, s) }
+func Max(a []int) int { return slices.MaxFunc(a, func(x, y int) int { return x - y }) }
 
 func Write(b *strings.Builder) { b.WriteString("x") }

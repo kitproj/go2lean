@@ -46,6 +46,14 @@ func TestSorts(t *testing.T) {
 	if people[0].Age != 10 || people[3].Age != 30 {
 		t.Errorf("SortByAge = %v", people)
 	}
+	SortPeopleOldest(people)
+	if want := []Person{{"a", 30}, {"c", 30}, {"b", 20}, {"d", 10}}; !slices.Equal(people, want) {
+		t.Errorf("SortPeopleOldest = %v", people)
+	}
+	SortPeople(people)
+	if people[0].Age != 10 || people[1].Age != 20 || people[3].Age != 30 {
+		t.Errorf("SortPeople = %v", people)
+	}
 	a := []int{3, 1, 2, 3}
 	SortDesc(a)
 	if !slices.Equal(a, []int{3, 3, 2, 1}) {
