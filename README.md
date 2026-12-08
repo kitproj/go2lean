@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M7 and issue #12, release v0.2.0. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`; maps, strings (read only), `error` values, generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom and termination, proved for all interleavings, and `leads_to` for locks). `examples/utf8` is a copy of the standard library package `unicode/utf8`, with its code unchanged: go2lean proves that no function panics and that the results are in range. See [PLAN.md](PLAN.md) and the issues.
+Status: M7, issues #12 and #22, release v0.3.0. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`; maps, strings (read only), `error` values, generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom and termination, proved for all interleavings, and `leads_to` for locks). `examples/utf8` is a copy of the standard library package `unicode/utf8`, with its code unchanged: go2lean proves that no function panics and that the results are in range. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
