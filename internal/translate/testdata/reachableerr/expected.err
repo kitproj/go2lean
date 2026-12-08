@@ -1,0 +1,3 @@
+input.go:7:1: unsupported: channels (issue #7)
+input.go:11:1: unsupported: channels (issue #7)
+input.go:12:2: unsupported: go statements (issue #7)
