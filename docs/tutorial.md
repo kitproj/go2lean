@@ -199,6 +199,43 @@ the goroutines that cannot continue:
 
 CI needs Lean too: install `elan` as in the first step.
 
+Cache the Lean toolchain and `lean/.lake`. Without the cache, each run downloads Lean, and builds the `Go2Lean` library and all your proofs again. With the cache, Lean and the `Go2Lean` library come from the cache, and `lake build` builds again only the modules that are not up to date. This is a full GitHub Actions job:
+
+```yaml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan/toolchains
+            lean/.lake
+          key: lean-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('**/*.go', 'lean/**/*.lean') }}
+          restore-keys: lean-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+      - run: go tool go2lean check ./...
+```
+
+The first part of the key changes when the Lean version or the version of the library changes. Then the job starts with no cache. The second part changes when the Go code or a proof changes. Then the job restores the most recent cache with the same first part, and saves a new cache at the end.
+
+Do not skip the job when only Go files change. `check` translates the Go code again, so a change to a Go file can make a proof fail. You can skip the workflow for changes that cannot change a proof, for example documentation:
+
+```yaml
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+```
+
+But if the job is a required status check, do not do this. GitHub keeps the checks of a skipped workflow in "Pending", and the pull request cannot merge.
+
 If you want `go generate` to make the Lean files, add this line to a package. It is optional: `check` translates the package too.
 
 ```go
