@@ -901,7 +901,8 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// A generic structure: Lean derives Inhabited from the instances of
 		// its parameters.
 		b.WriteString("  deriving Inhabited\n")
-	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) {
+	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) {
+		// GoMap has no DecidableEq, and Go cannot compare such a struct either.
 		b.WriteString("  deriving Repr, Inhabited\n")
 	} else {
 		b.WriteString("  deriving Repr, DecidableEq, Inhabited\n")
@@ -934,6 +935,34 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any and comparable are supported)", 6)
 	}
 	return out
+}
+
+// containsMap tells if a type contains a map.
+func containsMap(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := ty.(type) {
+	case *types.Map:
+		return true
+	case *types.Pointer:
+		return containsMap(u.Elem(), seen)
+	case *types.Slice:
+		return containsMap(u.Elem(), seen)
+	case *types.Array:
+		return containsMap(u.Elem(), seen)
+	case *types.Named:
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		defer delete(seen, u)
+		return containsMap(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsMap(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // containsRecursive tells if a type contains a struct type that contains
