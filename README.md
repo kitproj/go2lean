@@ -4,7 +4,7 @@
 
 You write specifications as `//lean:` comments in the Go file. The file stays valid Go. Lean checks the proofs.
 
-Status: M7, issues #12 and #22, release v0.3.0. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`; maps, strings (read only), `error` values, generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom and termination, proved for all interleavings, and `leads_to` for locks). `examples/utf8` is a copy of the standard library package `unicode/utf8`, with its code unchanged: go2lean proves that no function panics and that the results are in range. See [PLAN.md](PLAN.md) and the issues.
+Status: M7, issues #12 and #22, release v0.4.0. The translator handles integers, booleans, structs, slices, arrays, `if`, `switch`, `for` and `range` loops, functions, methods, pointers with one owner (linked lists, trees), and `defer`; maps, strings (read only, with slice expressions and `[]byte` conversions), `error` values, generics, interfaces of the package, calls to other packages of the program, `sort.Ints`, trusted contracts, and concurrent programs with channels, `WaitGroup` and `Mutex` (deadlock freedom and termination, proved for all interleavings, and `leads_to` for locks). `examples/utf8` is a copy of the standard library package `unicode/utf8`, with its code unchanged: go2lean proves that no function panics and that the results are in range. See [PLAN.md](PLAN.md) and the issues.
 
 ## Example
 
@@ -25,10 +25,10 @@ func Isqrt(n int) int {
 ```
 
 ```sh
-go run ./cmd/go2lean check -root Examples examples/numbers
+go tool go2lean check ./...
 ```
 
-`go2lean` writes the Lean model to `lean/Examples/Gen/Numbers.lean`, and a proof stub for each function to `lean/Examples/Proofs/Numbers.lean`. Then it builds the Lean project. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
+For a package `numbers`, `go2lean` writes the Lean model to `lean/Verify/Gen/Numbers.lean`, and a proof stub for each function to `lean/Verify/Proofs/Numbers.lean`. (`Verify` is the Lean library that `go tool go2lean init` makes.) Then it builds the Lean project and runs the axiom check. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
 
 ## Install
 
@@ -67,27 +67,57 @@ When a proof fails, `check` names the Go function and its position, for example 
 |---|---|---|
 | `//lean:requires e` | doc comment of a function | The caller must make `e` true. |
 | `//lean:ensures e` | doc comment of a function | The function makes `e` true when it returns. `result` is the result (`result0`, `result1`, … for more than one; named results by their names). |
-| `//lean:invariant e` | directly before a `for` | `e` is true before each iteration and after the loop. |
-| `//lean:decreases e` | directly before a `for` | Required on each loop. `e` is an integer that is not negative and gets smaller in each iteration. |
-| `//lean:system`, `//lean:terminates` | doc comment of a function | A concurrent program: proofs of no deadlock, of termination, and that each `Lock` is granted. |
+| `//lean:invariant e` | directly before a `for` or `range` loop | `e` is true before each iteration and when the loop ends. More than one line means "all of them". |
+| `//lean:decreases e` | directly before a `for` loop | Required on each `for` loop; not necessary on a `range` loop. `e` is an integer that is not negative and gets smaller in each iteration. |
+| `//lean:trusted` | doc comment of a function | go2lean does not translate the body. The contract is an axiom: the proofs of callers use it, and the axiom check lists it. |
+| `//lean:may_panic` | doc comment of a function | The function can panic. The postcondition is true when it returns. |
+| `//lean:system` | doc comment of a function | A concurrent program: a proof that no schedule deadlocks or panics. |
+| `//lean:terminates` | with `//lean:system` | Also a proof that every execution ends, and that each goroutine that waits at a `Lock` gets it. |
 
-A contract is a Go expression, with these differences:
+A contract is a Go expression. These are the main differences ([docs/contracts.md](docs/contracts.md) has all of them):
 
 - Integer arithmetic has no overflow: it is on mathematical integers.
 - `==` between two conditions means "if and only if".
 - `forall i, j int :: e` and `exists i int :: e` quantify over integers. A quantifier extends to the end of its parentheses.
 - `a ==> b` means "a implies b". It has the lowest precedence.
 - `old(x)` is the value of the parameter `x` at the call. In `//lean:ensures`, a slice parameter that the function writes is its final value.
-- `len(a)`, `a[i]` and `perm(a, b)` (the same elements, in any order) are permitted on slices.
+- `len(a)`, `a[i]` and `perm(a, b)` (the same elements, in any order) are permitted on slices and arrays.
+- `has(m, k)` is true if `k` is a key of the map `m`.
+- `length(p)` is the number of nodes in a linked list from the pointer `p`.
+- In a loop invariant, `entry(x)` is the value of `x` when the loop starts. In a `range` loop, `iterations()` is the number of iterations that are done, and the index variable is also that number.
 - A contract cannot call a function.
 
-In a `range` loop, `//lean:decreases` is not necessary, and in `//lean:invariant` the index variable is the number of iterations that are done.
+A slice is a value in the model. A function that writes the elements of a slice parameter returns its final value, and the caller takes it back; this is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared: a copy of a slice variable, `append` other than `a = append(a, …)` on a local slice, a return of a slice parameter, and the same slice two times in one call. A slice expression `a[i:j]` is permitted only in a function that writes no slice and does not return the slice expression. `string(p)` and `[]byte(s)` are copies. See [docs/subset.md](docs/subset.md).
 
-A slice is a value in the model. A function that writes the elements of a slice parameter returns its final value, and the caller takes it back; this is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared: a copy of a slice variable, a slice expression `a[i:j]`, `append` other than `a = append(a, …)` on a local slice, a return of a slice parameter, and the same slice two times in one call.
-
-Each function also gets the obligation that it does not panic (division by zero, and later index out of range and nil).
+Each contract also says that the function does not panic, unless the function has `//lean:may_panic`. The proof covers each panic of the model: division by zero, an index or a slice bound out of range, a nil pointer dereference, a write to a nil map, a failed type assertion, a negative length in `make`, and a call of `panic`. Each loop must also terminate. Integer overflow wraps, as in Go. It is not a panic, but the proof fails if the wrapped value does not satisfy the contract.
 
 The proof file belongs to you. `go2lean gen` adds a stub for a new function, and does not change a proof that is there. If the default proof fails, the error shows the condition that it could not prove.
+
+## Using go2lean with an agent
+
+These rules are for a coding agent (or a person) that adds contracts and proofs.
+
+When a proof fails:
+
+1. Read the build output. `check` names the Go function and the line in the proof file. The Lean error above it shows the condition that `go_verify` could not prove: the hypotheses, and the goal under `⊢`.
+2. Decide what is wrong. If the condition is false, the contract or the code is wrong: correct the one that does not agree with the intent. If the condition is true but needs a fact about the earlier iterations, add a `//lean:invariant`. If the condition is true and follows from the hypotheses, write the proof by hand.
+3. To write a proof by hand, change `go_verify [F]` in the proof file to `vcgen [F]` and `all_goals go_auto`. Then add a `case vcN => …` for each condition that stays. The build output gives the name `vcN`. See steps 3 and 4 of [docs/tutorial.md](docs/tutorial.md).
+4. Never use `sorry` to make a failure go away. The axiom check rejects it.
+
+When go2lean cannot translate the code:
+
+1. Read the error. It gives the Go position and the reason. For a construct that is not supported yet, it also gives the issue, for example `input.go:7:1: unsupported: channels (issue #7)`.
+2. Look for the construct in [docs/subset.md](docs/subset.md). It shows what is supported, and the rules for shared memory.
+3. Do not change working production code only to make it translate.
+4. Put the code that go2lean cannot translate in a small function, and give it `//lean:trusted` and a contract. A trusted contract is an axiom: go2lean does not prove it. The axiom check lists each trusted contract, so a person can review it.
+
+The work is done when all of these are true:
+
+- `go tool go2lean check ./...` exits with status 0.
+- The axiom check prints `checked N theorems, 0 with sorry or other axioms` and `checked N contracts, 0 without a proof`. If it prints `the proofs trust these contracts (//lean:trusted)`, each item in the list is a contract that a person must accept.
+- The generated Lean is up to date. CI can run `go tool go2lean gen ./...` and then `git diff --exit-code`.
+
+`lake build` alone is not sufficient: it passes when a proof has `sorry`.
 
 ## Layout
 
@@ -114,6 +144,12 @@ make test
 This runs `gofmt`, `go vet`, `go test`, `lake build` and the axiom check. CI runs the same checks. A Go test checks that the models in `lean/Examples/Gen/` are up to date with the Go examples.
 
 `lake build` alone passes if a proof has `sorry`. The axiom check finds it.
+
+To check one example of this repository, give the Lean library of the examples:
+
+```sh
+go run ./cmd/go2lean check -root Examples examples/numbers
+```
 
 ## Licence
 
