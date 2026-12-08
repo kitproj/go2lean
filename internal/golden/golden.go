@@ -4,7 +4,8 @@
 //
 //   - expected.lean: the Lean output that the translator must make.
 //   - expected.err: the error that the translator must give. The translator
-//     must never drop Go code that it cannot translate.
+//     must not drop Go code that a contract reaches and that it cannot
+//     translate.
 //
 // Run the tests with -update to write the expected files from the actual
 // results. Then examine the diff before you commit it.
