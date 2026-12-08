@@ -340,6 +340,11 @@ func (g *gen) value(t types.Type) value {
 			show:    "map[" + strings.Join(ss, " ") + "]",
 		}
 	case *types.Slice, *types.Array:
+		// A []byte is often the bytes of a string input, so that the
+		// models of bytes get white space, separators and UTF-8.
+		if sl, ok := u.(*types.Slice); ok && isByte(sl.Elem()) && g.rng.Intn(3) != 0 {
+			return g.bytesOf(t, g.str())
+		}
 		var elem types.Type
 		n := g.rng.Intn(7)
 		if g.edge == 0 {
@@ -404,6 +409,30 @@ func (g *gen) str() value {
 		bs[i] = strconv.Itoa(int(s[i]))
 	}
 	return value{goLit: strconv.Quote(s), leanLit: "(GoString.ofList [" + strings.Join(bs, ", ") + "])", show: strconv.Quote(s)}
+}
+
+// isByte tells if t is byte (uint8).
+func isByte(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Uint8
+}
+
+// bytesOf makes a []byte input from the bytes of a string input.
+func (g *gen) bytesOf(t types.Type, sv value) value {
+	s, err := strconv.Unquote(sv.goLit)
+	if err != nil {
+		panic(err)
+	}
+	var ls, ss []string
+	for i := 0; i < len(s); i++ {
+		ls = append(ls, strconv.Itoa(int(s[i])))
+		ss = append(ss, strconv.Itoa(int(s[i])))
+	}
+	return value{
+		goLit:   types.TypeString(t, qualifier) + "(" + sv.goLit + ")",
+		leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + leanType(t) + ")",
+		show:    "[" + strings.Join(ss, " ") + "]",
+	}
 }
 
 func isError(t types.Type) bool {

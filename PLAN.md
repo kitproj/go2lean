@@ -370,6 +370,16 @@ If they are not, we change the encoding before we write the translator.
 - Decided: `slices.Sort` is a merge sort in the model. Go's sort is not stable, but the order is total, so the sorted permutation is unique and the two results are equal.
 - Not done: the functions that take a function value (`slices.SortFunc`, `slices.IndexFunc`, `sort.Slice`, and others) stay with #45. `maps.Keys`, `maps.Values` and `slices.Collect` give iterators, which the model does not have. Floating-point types are not in the model, so `slices.Sort` on `[]float64` is rejected.
 
+### 8.17 Library models, tranche 5 (issue #43): bytes
+
+- New in the model: Lean models with proved specs of `bytes.Equal`, `bytes.Compare`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Contains`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.Count`, `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split`, `bytes.Fields`, `bytes.Join`, `bytes.Repeat`, `bytes.ToLower`, `bytes.ToUpper` and `bytes.EqualFold` (`lean/Go2Lean/Bytes.lean`).
+- `examples/textbytes` calls each one, with a contract for each function: 22 of the 26 proofs are `go_verify`, and 4 are a few lines by hand (the lengths of `TrimPrefix` and `TrimSuffix`, `Trim` with an empty cutset, and `Join` of a slice literal). `run-diff` compares the models with Go (textbytes: 1040 calls, 0 differences; 7800 calls with `-cases 300 -seed 7`). Two of three `[]byte` inputs of `run-diff` are now the bytes of a string input, so that the models get white space, separators and UTF-8.
+- Decided: a `[]byte` is its bytes, as a string is, so each model is the model of the `strings` function with `Bytes.str` (`GoString.ofSlice`) on the arguments and `GoString.toSlice` on the result, and its spec comes from the spec of `strings`. One proof covers both, so the generic instances of #22 (`[T string | []byte]`) are not necessary for the models. `bytes.Equal` and `bytes.Compare` are new (`Bytes.cmpList`); `Compare(a, b) == -1` is proved to be `string(a) < string(b)`.
+- Decided: in Go the results of `TrimSpace`, `TrimPrefix`, `TrimSuffix`, `Trim`, `TrimLeft`, `TrimRight`, `Split` and `Fields` share memory with the argument; the model gives a copy. So these calls have the rules of a slice expression `a[i:j]`: they are rejected in a function that writes a slice, and their results (also through a local variable, an element, or a `range` value) cannot be returned or put in a struct or a slice. A read-only use, such as `len(bytes.TrimSpace(p))` or `string(bytes.TrimSpace(p))`, is permitted. The same rule now applies to a local variable that holds `a[i:j]`, which the translator permitted before.
+- Decided: a call of a `bytes` model can take the same slice two times (`bytes.Equal(a, a)`), because no `bytes` model writes an argument.
+- Decided: a contract can call these `bytes` functions with `[]byte` arguments, as the `strings` functions.
+- Not done: `bytes.Buffer` and `bytes.NewReader` (types with state, not in #43), `bytes.Cut`, `bytes.SplitN`, `bytes.Replace`, `bytes.ReplaceAll` and the other functions of `bytes`. Go gives a nil slice for some empty results (`TrimSpace` of white space); the model has no nil slice that is different from an empty slice.
+
 ## 9. Risks
 
 

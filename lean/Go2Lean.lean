@@ -7,6 +7,7 @@ import Go2Lean.Std
 import Go2Lean.Strings
 import Go2Lean.StringsMore
 import Go2Lean.Slices
+import Go2Lean.Bytes
 import Go2Lean.Errors
 import Go2Lean.Conc
 import Go2Lean.Slice

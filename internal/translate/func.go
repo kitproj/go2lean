@@ -1125,6 +1125,96 @@ func (f *funcCtx) checkAliasing() {
 		return true
 	})
 
+	// aliasCall: a call of a standard library function whose result
+	// shares memory with a slice argument in Go (bytes.TrimSpace). The
+	// model gives a copy, as for a slice expression.
+	aliasCall := func(e ast.Expr) (string, bool) {
+		c, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok {
+			return "", false
+		}
+		fn := t.callee(c)
+		if fn == nil {
+			return "", false
+		}
+		m, ok := t.stdModel(fn)
+		if !ok || !m.alias {
+			return "", false
+		}
+		return fn.Pkg().Path() + "." + fn.Name(), true
+	}
+	// views: the local slice variables that can share memory with a slice
+	// argument: they hold a slice expression on a slice, the result of an
+	// alias call, an element of such a value, or another view.
+	views := map[types.Object]bool{}
+	var isView func(e ast.Expr) bool
+	isView = func(e ast.Expr) bool {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.SliceExpr:
+			return !isString(t.info.Types[x.X].Type)
+		case *ast.CallExpr:
+			_, ok := aliasCall(x)
+			return ok
+		case *ast.IndexExpr:
+			return isView(x.X)
+		case *ast.Ident:
+			return views[t.info.Uses[x]]
+		}
+		return false
+	}
+	isSliceType := func(e ast.Expr) bool {
+		tv, ok := t.info.Types[e]
+		if !ok || tv.Type == nil {
+			return false
+		}
+		_, ok = tv.Type.Underlying().(*types.Slice)
+		return ok
+	}
+	for changed := true; changed; {
+		changed = false
+		mark := func(id ast.Expr) {
+			i, ok := id.(*ast.Ident)
+			if !ok {
+				return
+			}
+			o := t.info.Defs[i]
+			if o == nil {
+				o = t.info.Uses[i]
+			}
+			if o == nil || views[o] {
+				return
+			}
+			if _, ok := o.Type().Underlying().(*types.Slice); !ok {
+				return
+			}
+			views[o] = true
+			changed = true
+		}
+		ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if len(n.Lhs) == len(n.Rhs) {
+					for i, r := range n.Rhs {
+						if isView(r) {
+							mark(n.Lhs[i])
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for i, r := range n.Values {
+					if isView(r) && i < len(n.Names) {
+						mark(n.Names[i])
+					}
+				}
+			case *ast.RangeStmt:
+				if n.Value != nil && isView(n.X) {
+					mark(n.Value)
+				}
+			}
+			return true
+		})
+	}
+
 	// Local pointer variables that hold only new pointers.
 	freshLocals = map[types.Object]bool{}
 	assigned := map[types.Object][]ast.Expr{}
@@ -1176,7 +1266,7 @@ func (f *funcCtx) checkAliasing() {
 			if kv, ok := e.(*ast.KeyValueExpr); ok {
 				e = kv.Value
 			}
-			if isSliceVar(e) {
+			if isSliceVar(e) || (isView(e) && isSliceType(e)) {
 				t.unsupported(e, "a slice in a struct or a slice shares its memory")
 			}
 			if writes && isPtr(e) && !fresh(e) &&
@@ -1192,6 +1282,11 @@ func (f *funcCtx) checkAliasing() {
 			for i, r := range n.Rhs {
 				if isSliceVar(r) {
 					t.unsupported(r, "a copy of a slice or map shares its memory")
+				}
+				if len(n.Lhs) == len(n.Rhs) && isView(r) && isSliceType(r) {
+					if _, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident); !ok {
+						t.unsupported(r, "a slice that shares memory with an argument, stored in a struct, a slice or a map")
+					}
 				}
 				// A move such as l.head = l.head.Next: the old value of the
 				// target has no owner after the assignment.
@@ -1221,6 +1316,10 @@ func (f *funcCtx) checkAliasing() {
 			for _, r := range n.Results {
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
 					t.unsupported(r, "return of a slice expression shares memory with the caller")
+				} else if name, ok := aliasCall(r); ok {
+					t.unsupported(r, "return of the result of "+name+" shares memory with the caller (return a copy)")
+				} else if isView(r) && isSliceType(r) {
+					t.unsupported(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller")
 				}
 				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
@@ -1237,6 +1336,16 @@ func (f *funcCtx) checkAliasing() {
 				t.unsupported(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)")
 			}
 		case *ast.CallExpr:
+			if name, ok := aliasCall(n); ok && writesSlice {
+				t.unsupported(n, "a call of "+name+" in a function that writes a slice (its result shares memory with its argument)")
+			}
+			// A bytes model writes no argument, so it can take the same
+			// slice two times, as in bytes.Equal(a, a).
+			if fn := t.callee(n); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "bytes" {
+				if _, ok := t.stdModel(fn); ok {
+					return true
+				}
+			}
 			seen := map[types.Object]bool{}
 			for _, a := range n.Args {
 				if isSliceVar(a) || (isPtr(a) && !fresh(a)) {

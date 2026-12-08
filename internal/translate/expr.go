@@ -630,6 +630,12 @@ func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 	return "(.panic " + strconv.Quote(msg) + ")"
 }
 
+// isByteSlice tells if a type is []byte (or a named type of it).
+func isByteSlice(ty types.Type) bool {
+	sl, ok := ty.Underlying().(*types.Slice)
+	return ok && types.Identical(sl.Elem(), types.Typ[types.Byte])
+}
+
 // conversion translates T(x) for integer types. Go converts by truncation
 // or sign extension, that is, modulo 2^n.
 func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
@@ -642,10 +648,7 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 		return f.value(c.Args[0])
 	}
 	// string(p) and []byte(s): copies of the bytes.
-	isBytes := func(ty types.Type) bool {
-		sl, ok := ty.Underlying().(*types.Slice)
-		return ok && types.Identical(sl.Elem(), types.Typ[types.Byte])
-	}
+	isBytes := isByteSlice
 	if isString(to) && isBytes(from) {
 		return "(GoString.ofSlice " + atom(f.value(c.Args[0])) + ")"
 	}

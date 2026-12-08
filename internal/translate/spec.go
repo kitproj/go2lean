@@ -517,8 +517,8 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			if m, ok := c.f.t.stdModel(fn); ok && m.contract != "" {
 				s := m.contract
 				for _, a := range e.Args {
-					if !isString(c.info.Types[a].Type) {
-						return c.errorf("%s needs string arguments in a contract", fn.Name())
+					if !isString(c.info.Types[a].Type) && !isByteSlice(c.info.Types[a].Type) {
+						return c.errorf("%s needs string or []byte arguments in a contract", fn.Name())
 					}
 					s += " " + atom(c.expr(a).s)
 				}
