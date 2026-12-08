@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12, unicode/utf8 and string functions (sections 8.1 to 8.11). All the milestones are done. Alex can overrule each line that starts with "Decided:".
+Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12, unicode/utf8, string functions and tranche 1 of the library models (sections 8.1 to 8.12). All the milestones are done. Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -312,7 +312,26 @@ If they are not, we change the encoding before we write the translator.
 - Decided: the bug is refuted in the Lean kernel, not only shown by a Go test, because then the regression test checks the contract itself.
 - Not done: `strings.TrimSpace`, `strconv.ParseInt`, `strconv.Atoi` and `strconv.Itoa`. Note for `ParseInt`: in Go 1.27, `strconv.ParseInt("-5", 10, 1)` returns -1 and a nil error (the range check of a bit size of 1), so a model must copy the code, and its spec needs a bit size of 2 or more.
 
+### 8.12 Library models, tranche 1 (issue #39): probe.go and http_get_action.go from Kit
+
+- New in the model: Lean models with proved specs of `fmt.Sprintf`, `fmt.Sprint`, `strings.Contains`, `strings.HasSuffix`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseInt`, `strconv.Atoi` and `strconv.Itoa` (`lean/Go2Lean/Strings.lean`). `examples/text` calls each one and proves a contract for each; `run-diff` compares them with Go (text: 1080 calls, 0 differences; 10800 calls with `-cases 400`, 0 differences).
+- `examples/httpget` is a copy of `HTTPGetAction`, `GetProto`, `GetPort` and `GetURL` from Kit (`internal/types/http_get_action.go`), with no change to the code. Proved: `GetProto` gives "http" for no scheme, else the scheme in lower case; `GetPort` is never 0, gives the port if it is set, else 443 if the scheme in lower case is "https", else 80; `GetURL` does not panic. `URL` and `Unstring` are not there: they use `net/url`.
+- `examples/probe` is a copy of `parsePort`, `GetFailureThreshold` and `GetSuccessThreshold` from Kit (`internal/types/probe.go`), with the struct types that they need. Proved: `parsePort` gives the value of a decimal numeral from 0 to 65535, 65535 for a larger numeral, and 0 or 65535 for another string; the thresholds give 20 and 1 for 0, else the value. The other functions are not there: they use `encoding/json`, `net/url` and `time`.
+- `envfile.go` from Kit is not verified. `Environ` and `readEnvfile` use `os`, `bufio` and `path/filepath`, and `Envfile` is `type Envfile Strings` with `type Strings []string`: go2lean does not translate type declarations that are not structs, or their methods. We did not change Kit's code to make it fit.
+- A bug in Kit: `GetURL` puts the path directly after the port, so a path with no '/' at the start gives a URL that is not valid: `HTTPGetAction{Path: "healthz"}.GetURL()` is "http://localhost:80healthz", and Kit's probe calls `http.Get` on it. `URL` adds the '/'. `TestGetURLPathWithoutSlash` (`examples/httpget`) shows it. The model cannot find it, because it does not know the text of `fmt.Sprintf`.
+- A behaviour of Kit to note: `parsePort` ignores the error of `strconv.ParseUint`, and `url.Parse` accepts the port "99999" (it checks only that the port is digits). So a probe of "http://localhost:99999/healthz" probes port 65535 with no error. The contract of `parsePort` states this, and `TestPortOutOfRange` (`examples/probe`) shows it.
+- Decided: `fmt.Sprintf`, `fmt.Sprint` and `fmt.Errorf` each have their own `opaque` text function (`sprintfText`, `sprintText`, `errorfText`), because `fmt.Errorf` reads `%w` and `fmt.Sprintf` does not, so the same format and arguments can give different texts.
+- Decided: each argument of a `fmt` function is its Go type and its value (`fmtArg "int" n`), and the translator rejects named types and the verbs that print the dynamic type of an error, because an `opaque` function is sound only if the same Lean arguments give the same text in Go. Before this change, `fmt.Errorf("%v", 1)` and `fmt.Errorf("%v", "1")` had the same arguments in the model.
+- Decided: `strings.ToLower` is exact for ASCII strings and `opaque` (`toLowerText`) for other strings, because `unicode.ToLower` needs the Unicode case tables, and the ASCII case is what code such as `GetProto` needs.
+- Decided: `strings.TrimSpace` is exact for all of Unicode: the model removes the UTF-8 encodings of the 25 runes of `unicode.IsSpace`, at the start and then at the end. This is what Go does, also next to bytes that are not valid UTF-8, because the encoding of a space is valid UTF-8 and Go decodes it the same way there.
+- Decided: `strconv.ParseInt` and `strconv.Atoi` copy the steps of Go's code (sign, `ParseUint`, the range check with the value from a range error of `ParseUint`), because of the case of a bit size of 1: `ParseInt("-5", 10, 1)` gives -1 and a nil error. The spec (`Strconv.parseIntWith_spec`) is for a bit size from 2 to 64 (or 0); `examples/text` (`ParseInt1`) lets `run-diff` check the case of 1.
+- Decided: `Atoi` is `ParseInt(s, 10, 0)` with "Atoi" in the error, because Go's fast path gives the same results.
+- Decided: contracts can call `strings.Contains`, `strings.HasSuffix`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace` and `strings.ToLower`, because with `decimal` they state signed numbers (`strings.HasPrefix(s, "-")` and `decimal(strings.TrimPrefix(s, "-"))`) without a new builtin.
+- Fixed on the way: `Slice.ofList` proves its length bound with `simp` when `decide` cannot (a slice literal with variables, such as `[]string{a, b}`), and `run-diff` makes no `GoShow` instance for a struct with a pointer field (`Probe`).
+- Not done: `strconv.Quote`, base 0, `%w` as a wrapped error, and the other functions of #40 to #44.
+
 ## 9. Risks
+
 
 | Risk | Answer |
 |---|---|

@@ -9,7 +9,6 @@ import (
 
 // The open GitHub issues that add a construct or a standard library model.
 const (
-	issueTranche1 = 39 // fmt.Sprintf, strings.Contains, strconv.Atoi, …
 	issueErrors   = 40 // errors.Is, errors.As, errors.Join, %w
 	issueTranche3 = 41 // other strings and strconv functions
 	issueSortEtc  = 42 // sort, slices, maps and cmp without function values
@@ -27,13 +26,6 @@ const (
 // function ("strings.Replace") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
 var modelIssues = map[string]int{
-	"fmt.Sprintf": issueTranche1, "fmt.Sprint": issueTranche1,
-	"strings.Join": issueTranche1, "strings.TrimSpace": issueTranche1,
-	"strings.Contains": issueTranche1, "strings.ToLower": issueTranche1,
-	"strings.HasSuffix": issueTranche1, "strings.TrimPrefix": issueTranche1,
-	"strings.TrimSuffix": issueTranche1, "strconv.Itoa": issueTranche1,
-	"strconv.ParseInt": issueTranche1, "strconv.Atoi": issueTranche1,
-
 	"errors": issueErrors,
 
 	"strings.Replace": issueTranche3, "strings.ReplaceAll": issueTranche3,

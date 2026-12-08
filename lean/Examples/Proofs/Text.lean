@@ -96,4 +96,194 @@ theorem Cut.correct : Cut.spec := by
   exact ⟨h1, by rw [h2]⟩
 go_spec Cut.correct
 
+theorem Contains.correct : Contains.spec := by
+  intro s sub
+  vcgen [Contains]
+  case vc1 r h => rw [h.1]; exact Strings.contains_iff_indexGo s sub
+  case vc2 r h hr =>
+    rw [h.1] at hr
+    have := Strings.contains_size s sub hr
+    simp only [GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+go_spec Contains.correct
+
+theorem HasSuffix.correct : HasSuffix.spec := by
+  intro s suffix
+  vcgen [HasSuffix]
+  rename_i r h hr
+  rw [h.1] at hr
+  have := Strings.hasSuffix_size s suffix hr
+  simp only [GoString.size, Go2Lean.natCast_eq_cast] at *
+  omega
+go_spec HasSuffix.correct
+
+theorem TrimPrefix.correct : TrimPrefix.spec := by
+  intro s «prefix»
+  vcgen [TrimPrefix]
+  case vc1 r h hp =>
+    subst h
+    have := Strings.trimPrefix_size s «prefix» hp
+    simp only [GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+  case vc2 r h hp =>
+    subst h
+    exact (Strings.trimPrefix_spec s «prefix»).2 (by simpa using hp)
+go_spec TrimPrefix.correct
+
+theorem TrimSuffix.correct : TrimSuffix.spec := by
+  intro s suffix
+  vcgen [TrimSuffix]
+  case vc1 r h hp =>
+    subst h
+    have := Strings.trimSuffix_size s suffix hp
+    simp only [GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+  case vc2 r h hp =>
+    subst h
+    exact (Strings.trimSuffix_spec s suffix).2 (by simpa using hp)
+go_spec TrimSuffix.correct
+
+theorem TrimSpace.correct : TrimSpace.spec := by
+  intro s
+  vcgen [TrimSpace]
+  all_goals subst_vars
+  · have := Strings.trimSpace_size s
+    simp only [GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+  · simp [(Strings.trimSpace_space s).1]
+  · simp [(Strings.trimSpace_space s).2]
+go_spec TrimSpace.correct
+
+theorem Join2.correct : Join2.spec := by
+  intro a b sep
+  vcgen [Join2]
+  case vc1 h =>
+    simp [Slice.ofList, Strings.sizes, GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+  case vc2 h r hr =>
+    have := hr.2.2
+    simp [Slice.ofList, Strings.sizes, GoString.size, Go2Lean.natCast_eq_cast] at *
+    omega
+go_spec Join2.correct
+
+theorem ToLower.correct : ToLower.spec := by
+  intro s
+  vcgen [ToLower]
+  all_goals subst_vars
+  · exact Strings.toLower_empty
+  · decide
+go_spec ToLower.correct
+
+theorem ParseInt8.correct : ParseInt8.spec := by
+  intro s
+  vcgen [ParseInt8]
+  rename_i r e h
+  have hd := Strconv.parseIntWith_decimal "ParseInt" s 8 128 (by decide) (by decide)
+  simp only [Strconv.parseInt] at h
+  rw [← h] at hd
+  simp only at hd
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hd
+  apply Strconv.sign_split s
+  all_goals intro hm hp hd
+  all_goals simp only [Strconv.minus_eq, Strconv.plus_eq] at *
+  all_goals simp only [hm, hp] at h1 h2 h3 ⊢
+  all_goals simp only [true_and, Bool.false_eq_true, false_and, or_false, false_or, true_implies,
+    and_true, not_true_eq_false, not_false_eq_true, and_false, false_implies] at h1 h2 h3 ⊢
+  all_goals exact ⟨by rw [h1]; constructor <;> intro hh <;> omega,
+    fun he => by first | exact h2 he | exact h3 he, by omega, by omega⟩
+go_spec ParseInt8.correct
+
+theorem ParseInt1.correct : ParseInt1.spec := by
+  intro s
+  go_verify [ParseInt1]
+go_spec ParseInt1.correct
+
+theorem ParseHex.correct : ParseHex.spec := by
+  intro s
+  go_verify [ParseHex]
+go_spec ParseHex.correct
+
+theorem Atoi.correct : Atoi.spec := by
+  intro s
+  vcgen [Atoi]
+  rename_i r e h
+  have hd := Strconv.parseIntWith_decimal "Atoi" s 0 (2 ^ 63) (by decide) (by decide)
+  simp only [Strconv.atoi] at h
+  rw [← h] at hd
+  simp only at hd
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hd
+  simp only [Strconv.minus_eq, Strconv.plus_eq] at *
+  apply Strconv.sign_split s
+  all_goals intro hm hp hd
+  all_goals simp only [hm, hp, hd] at h1 h2 h3 ⊢
+  all_goals simp only [true_and, Bool.false_eq_true, false_and, or_false, false_or, true_implies,
+    and_true, not_true_eq_false, not_false_eq_true, and_false, false_implies, Nat.reducePow] at h1 h2 h3 ⊢
+  all_goals first
+    | omega
+    | exact ⟨fun hh => ⟨h1.2 (by omega), by have := h3 (h1.2 (by omega)); omega⟩, h3⟩
+    | exact ⟨fun hh => by omega, h2⟩
+    | exact ⟨fun hh => by omega, h3⟩
+go_spec Atoi.correct
+
+theorem Itoa.correct : Itoa.spec := by
+  intro n
+  vcgen [Itoa]
+  all_goals subst_vars
+  all_goals rename_i h
+  all_goals try simp only [Strconv.minus_eq]
+  · exact (Strconv.itoa_spec n).1 h
+  · exact ((Strconv.itoa_spec n).2 h).1
+  · exact ((Strconv.itoa_spec n).2 h).2
+go_spec Itoa.correct
+
+theorem RoundTrip.correct : RoundTrip.spec := by
+  intro n
+  vcgen [RoundTrip]
+  rename_i t ht r e h
+  subst ht
+  rw [Strconv.atoi_itoa] at h
+  simp only [Prod.mk.injEq] at h
+  obtain ⟨h1, h2⟩ := h
+  subst h1 h2
+  exact ⟨rfl, rfl⟩
+go_spec RoundTrip.correct
+
+theorem Sprintf.correct : Sprintf.spec := by
+  intro s n b
+  go_verify [Sprintf]
+go_spec Sprintf.correct
+
+theorem Sprint.correct : Sprint.spec := by
+  intro n s u
+  go_verify [Sprint]
+go_spec Sprint.correct
+
+theorem Wrap.correct : Wrap.spec := by
+  intro s
+  vcgen [Wrap]
+  all_goals rename_i r e h hs
+  all_goals
+    have hd := Strconv.parseIntWith_decimal "Atoi" s 0 (2 ^ 63) (by decide) (by decide)
+    simp only [Strconv.atoi] at h
+    rw [← h] at hd
+    simp only at hd hs
+    obtain ⟨h1, -, -, -, -⟩ := hd
+    simp only [Strconv.minus_eq, Strconv.plus_eq, Nat.reducePow] at *
+  · simp only [errorf_ne_none, false_iff]
+    have he : ¬ e = none := by simpa [Option.isSome_iff_ne_none] using hs
+    rw [h1] at he
+    intro hh
+    apply he
+    rcases hh with (hh | hh) | hh
+    · left; omega
+    · right; right; exact ⟨hh.1.1, hh.1.2, by omega⟩
+    · right; left; exact ⟨hh.1.1, hh.1.2, by omega⟩
+  · simp only [true_iff]
+    have he : e = none := by simpa [Option.isSome_iff_ne_none] using hs
+    rcases h1.1 he with hh | hh | hh
+    · left; left; omega
+    · right; exact ⟨⟨hh.1, hh.2.1⟩, by omega⟩
+    · left; right; exact ⟨⟨hh.1, hh.2.1⟩, by omega⟩
+go_spec Wrap.correct
+
 end Examples.Text

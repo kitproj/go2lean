@@ -473,8 +473,8 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	if isErrorsNew(t.info, c) {
 		return val{s: "(errorsNew " + atom(f.value(c.Args[0])) + ")"}
 	}
-	if isPkgFunc(t.info, c, "fmt", "Errorf") {
-		return val{s: f.errorf(c)}
+	if s, ok := f.fmtCall(c); ok {
+		return val{s: s}
 	}
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && isError(t.info.Types[sel.X].Type) {
 		return val{s: "(← Err.error " + atom(f.value(sel.X)) + ")"}
@@ -694,25 +694,6 @@ func isPkgFunc(info *types.Info, c *ast.CallExpr, path, name string) bool {
 	}
 	fn, ok := info.Uses[sel.Sel].(*types.Func)
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == path && fn.Name() == name
-}
-
-// errorf translates fmt.Errorf(format, args...). The model does not know
-// the text: it is sprintfText of the format and of the values of the
-// arguments, as fmt.Sprint prints them (lean/Go2Lean/Strings.lean).
-func (f *funcCtx) errorf(c *ast.CallExpr) string {
-	t := f.t
-	if c.Ellipsis.IsValid() {
-		return t.unsupported(c, "fmt.Errorf with args...")
-	}
-	var args []string
-	for _, a := range c.Args[1:] {
-		at := t.info.Types[a].Type
-		if !isInteger(at) && !isString(at) && !isBool(at) && !isError(at) {
-			return t.unsupported(a, "an argument of fmt.Errorf of type "+types.TypeString(at, t.qualifier))
-		}
-		args = append(args, "goShow "+atom(f.valueAs(a, at)))
-	}
-	return "(errorf " + atom(f.value(c.Args[0])) + " [" + strings.Join(args, ", ") + "])"
 }
 
 // instanceCall translates a call of an instance of a generic function with
