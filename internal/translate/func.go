@@ -421,7 +421,7 @@ func (f *funcCtx) findMutable() {
 				}
 				for _, i := range f.t.inoutOf(callee) {
 					if i < len(args) {
-						mark(args[i])
+						mark(f.t.inoutArg(args[i]))
 					}
 				}
 			}
@@ -966,7 +966,7 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 	var out []ast.Expr
 	for _, i := range t.inoutOf(callee) {
 		if i < len(args) {
-			out = append(out, args[i])
+			out = append(out, t.inoutArg(args[i]))
 		}
 	}
 	return out

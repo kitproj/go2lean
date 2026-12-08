@@ -32,6 +32,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
 | Function literals and function values: `func(x int) int { … }`, a variable or parameter of a function type, a call of it, a named function used as a value, a function that returns a function | A Lean function that can panic (`A → GoM B`). A function literal uses the variables around it by their value, so go2lean rejects the code where Go and the model can differ. See "Function values" below. |
 | `sort.Slice`, `sort.SliceStable`, `slices.SortFunc`, `slices.SortStableFunc`, `sort.Search`, `slices.IndexFunc`, `slices.ContainsFunc`, `slices.DeleteFunc` | Lean models with proved specs (`lean/Go2Lean/Funcs.lean`). See "Function values" below. |
+| `sort.Sort(T(x))` and `sort.Stable(T(x))` for a named slice type `T` of the package with `Len`, `Less` and `Swap` in the standard form | The model of `sort.Slice` with the `Less` method as the less function. The type and its three methods are not translated. See "Function values" below. |
+| `strings.IndexFunc`, `strings.LastIndexFunc`, `strings.TrimFunc`, `strings.TrimLeftFunc`, `strings.TrimRightFunc`, `strings.Map`, `strings.FieldsFunc` | Lean models with proved specs (`lean/Go2Lean/StringsFunc.lean`), over the runes of the string. See "Function values" below. |
 | `sort.Strings`, `slices.Sort`, `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare`, `cmp.Or` | Lean models with proved specs (`lean/Go2Lean/Slices.lean`). The element type of `slices.Sort` and the type of `cmp.Compare` must be an integer type or `string`. See "Shared memory" below. |
 | `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseUint`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
 | `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
@@ -80,6 +82,20 @@ A function value never writes its arguments in the model, so a named function th
 
 **sort.Slice.** `sort.Slice(a, less)` calls `less(i, j)` with two indexes, and `less` reads the slice that the sort changes. The model sorts with a function of two *elements*, so the translator permits only a `less` that reads the slice as `a[i]` and `a[j]` and uses `i` and `j` for nothing else (not `len(a)`, not another slice `b[i]`, not `a[i+1]`). Then `less(i, j)` is a function of the elements `a[i]` and `a[j]`, and `a[i]` becomes the first element in the Lean function. `less` must be a function literal in the call.
 
+**sort.Sort and sort.Stable.** `sort.Interface` is an interface of another package, and go2lean has no named types other than structs. So `sort.Sort` and `sort.Stable` take one form only: a named slice type `T` of the package, with the three methods with a value receiver in the standard form, and the call `sort.Sort(T(x))` with a slice variable `x`:
+
+```go
+type byAge []Person
+
+func (a byAge) Len() int           { return len(a) }
+func (a byAge) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
+func (a byAge) Less(i, j int) bool { return a[i].Age < a[j].Age }
+
+sort.Sort(byAge(people))
+```
+
+`Len` must be `return len(a)` and `Swap` must swap the two elements (the indexes can be in either order). Then the sort is a sort of the elements, and the call is the model of `sort.Slice` with the body of `Less` as the less function. `Less` has the same rule as the less function of `sort.Slice`: it reads the slice only as `a[i]` and `a[j]`, and uses `i` and `j` for nothing else. go2lean does not translate the type or its methods, so any other use of the type is an error: a variable of the type, a call of `Len`, `Less` or `Swap`, a method of another name, a pointer receiver. `sort.Reverse`, `sort.IntSlice` and `sort.StringSlice`, a struct that implements `sort.Interface`, and an argument that is not a variable are errors too. The call writes `x`, as `sort.Slice` does. See `examples/funcs`.
+
 **The models.**
 
 - A model panics if a call of the function value panics, and a spec needs `(f x).Returns` for each argument that Go can use. The sort models call `less` on each pair of elements; Go calls it on some pairs, so a spec that shows that no call panics is sufficient.
@@ -87,7 +103,9 @@ A function value never writes its arguments in the model, so a named function th
 - `sort.Search(n, f)` is the binary search of Go, with its probes, so the result is the same as Go's also for an `f` that is not false and then true. If `f` is false and then true on 0 to `n - 1`, the result is the first index where `f` is true, or `n`.
 - `slices.IndexFunc` and `slices.ContainsFunc` give the first index where `f` is true, or -1. `slices.DeleteFunc` calls the function on each element and gives the elements where it is false. Like `slices.Delete` it moves elements in the memory of its argument, so the caller must write `v = slices.DeleteFunc(v, f)` with a local variable `v`, not a slice parameter.
 
-A contract can call a function parameter. See [contracts.md](contracts.md). See `examples/funcs`.
+- The `strings` functions that take a function of a rune read the runes of the string as `for i, c := range s` does: a byte that is not valid UTF-8 is the rune U+FFFD, one byte wide. `strings.IndexFunc` gives the byte index of the first rune where the function is true, or -1, and stops there. `strings.LastIndexFunc` reads from the end with `utf8.DecodeLastRuneInString`; for a string that is not valid UTF-8 the runes can be different from those of `range` (`Strings.lastRunes`). `strings.TrimLeftFunc` removes the runes where the function is true from the start, `strings.TrimRightFunc` from the end, and `strings.TrimFunc` both. `strings.Map` calls the mapping on each rune and drops the runes with a negative value; a value that is not a rune gives U+FFFD. `strings.FieldsFunc` splits at the runes where the function is true and gives no empty field. The spec of each needs `∀ c, (f c).Returns` (in a contract: `forall c rune :: returns(f(c))`) for the function that it calls; the function of a literal that has no division, no index and no call that can panic returns for each rune, and `go_verify` proves it. `strings.Map` also needs `4 * len(s) < 2^63`, because the model panics for a longer result (Go runs out of memory first).
+
+A contract can call a function parameter. See [contracts.md](contracts.md). See `examples/funcs` and `examples/strfuncs`.
 
 **What a proof cannot use.** A contract cannot say what a function that is a result gives, so the proof of the code that calls `Adder(3)(x)` sees only that a value is given (a call of a function that a call gave has no spec). The same is true of the result of a function literal that is called where it is made: the postcondition of the enclosing function cannot use what the literal returns. Put the code in a function with a contract, and call it.
 

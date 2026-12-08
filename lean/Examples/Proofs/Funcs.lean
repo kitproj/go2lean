@@ -216,4 +216,14 @@ theorem DoubleThenInc.correct : DoubleThenInc.spec := by
     omega
 go_spec DoubleThenInc.correct
 
+theorem SortPeople.correct : SortPeople.spec := by
+  intro people
+  go_verify [SortPeople]
+go_spec SortPeople.correct
+
+theorem SortPeopleOldest.correct : SortPeopleOldest.spec := by
+  intro people
+  go_verify [SortPeopleOldest]
+go_spec SortPeopleOldest.correct
+
 end Examples.Funcs

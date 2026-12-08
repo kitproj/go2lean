@@ -253,6 +253,10 @@ type translator struct {
 
 	funcNames map[string]bool // package-level function names
 
+	// sortTypes are the named slice types with Len, Less and Swap in the
+	// standard form, for sort.Sort and sort.Stable (see sorttype.go).
+	sortTypes map[*types.TypeName]*sortType
+
 	// goVersion is the Go version of the module ("go1.24"), or "".
 	goVersion string
 
@@ -334,6 +338,9 @@ type stdModel struct {
 	// lessSlice: sort.Slice and sort.SliceStable. The call takes a slice
 	// and a less function that reads the slice (see lessLit).
 	lessSlice bool
+	// sortIface: sort.Sort and sort.Stable. The call takes T(x) for a slice
+	// variable x and a sort type T (see sorttype.go).
+	sortIface bool
 }
 
 // stdModels are the standard library functions that have a Lean model.
@@ -386,6 +393,8 @@ var stdModels = map[string]stdModel{
 	"cmp.Compare":           {lean: "Std.cmpCompare"},
 	"sort.Slice":            {lean: "Std.sortSlice", inout: []int{0}, lessSlice: true},
 	"sort.SliceStable":      {lean: "Std.sortSliceStable", inout: []int{0}, lessSlice: true},
+	"sort.Sort":             {lean: "Std.sortSlice", inout: []int{0}, sortIface: true},
+	"sort.Stable":           {lean: "Std.sortSliceStable", inout: []int{0}, sortIface: true},
 	"slices.SortFunc":       {lean: "Std.slicesSortFunc", inout: []int{0}},
 	"slices.SortStableFunc": {lean: "Std.slicesSortStableFunc", inout: []int{0}},
 	"sort.Search":           {lean: "Std.sortSearch"},
@@ -393,6 +402,13 @@ var stdModels = map[string]stdModel{
 	"slices.ContainsFunc":   {lean: "Std.slicesContainsFunc"},
 	"slices.DeleteFunc":     {lean: "Std.slicesDeleteFunc", appendArg: true},
 	"cmp.Or":                {lean: "Std.cmpOr", variadic: true},
+	"strings.IndexFunc":     {lean: "Std.stringsIndexFunc"},
+	"strings.LastIndexFunc": {lean: "Std.stringsLastIndexFunc"},
+	"strings.TrimLeftFunc":  {lean: "Std.stringsTrimLeftFunc"},
+	"strings.TrimRightFunc": {lean: "Std.stringsTrimRightFunc"},
+	"strings.TrimFunc":      {lean: "Std.stringsTrimFunc"},
+	"strings.Map":           {lean: "Std.stringsMap"},
+	"strings.FieldsFunc":    {lean: "Std.stringsFieldsFunc"},
 
 	"bytes.Equal":      {lean: "Std.bytesEqual", contract: "Bytes.equal"},
 	"bytes.Compare":    {lean: "Std.bytesCompare", contract: "Bytes.compare"},
@@ -624,7 +640,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 					}
 					for _, i := range t.inoutOf(callee) {
 						if i < len(args) {
-							if id, ok := ast.Unparen(args[i]).(*ast.Ident); ok {
+							if id, ok := ast.Unparen(t.inoutArg(args[i])).(*ast.Ident); ok {
 								written[t.info.Uses[id]] = true
 							}
 						}
@@ -807,6 +823,7 @@ func (t *translator) run() (*Result, error) {
 	var funcs []*ast.FuncDecl
 	var varDecls []*ast.GenDecl
 	t.funcNames = map[string]bool{}
+	t.findSortTypes()
 	for _, f := range t.files {
 		if t.fset.Position(f.Pos()).Filename == builtinsFile {
 			continue
@@ -814,6 +831,10 @@ func (t *translator) run() (*Result, error) {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
+				if t.isSortMethod(d) {
+					// Not translated: sort.Sort uses its body (sorttype.go).
+					continue
+				}
 				if d.Recv != nil {
 					if !t.valueReceiver(d) {
 						t.report(t.info.Defs[d.Name], d, "methods on types that are not structs")
@@ -842,6 +863,9 @@ func (t *translator) run() (*Result, error) {
 				case token.TYPE:
 					for _, s := range d.Specs {
 						ts := s.(*ast.TypeSpec)
+						if t.sortTypes[t.info.Defs[ts.Name].(*types.TypeName)] != nil {
+							continue
+						}
 						if _, ok := ts.Type.(*ast.InterfaceType); ok && !ts.Assign.IsValid() && ts.TypeParams == nil {
 							ifaces = append(ifaces, ts)
 							continue

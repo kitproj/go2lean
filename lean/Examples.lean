@@ -24,3 +24,4 @@ import Examples.Proofs.Collections
 import Examples.Proofs.Textbytes
 import Examples.Proofs.Stdcalls
 import Examples.Proofs.Funcs
+import Examples.Proofs.Strfuncs

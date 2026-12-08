@@ -21,10 +21,7 @@ const (
 // modelIssues gives the open issue that adds the model of a standard library
 // function ("sort.Strings") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
-var modelIssues = map[string]int{
-
-	"sort.Sort": issueClosures,
-}
+var modelIssues = map[string]int{}
 
 // unsupported records an error for a Go construct that the translator does
 // not support yet, with the steps for the user.

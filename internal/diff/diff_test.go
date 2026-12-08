@@ -17,7 +17,7 @@ func needLean(t *testing.T) string {
 // TestExamples runs the differential test on the examples. They must agree.
 func TestExamples(t *testing.T) {
 	lean := needLean(t)
-	for _, ex := range []string{"abs", "numbers", "features", "binsearch", "sort", "semantics", "shapes", "parse", "wordcount", "text", "textmore", "textbytes", "port", "httpget", "probe", "errs", "collections", "stdcalls", "../std/utf8", "../std/unicode", "../std/bits", "funcs"} {
+	for _, ex := range []string{"abs", "numbers", "features", "binsearch", "sort", "semantics", "shapes", "parse", "wordcount", "text", "textmore", "textbytes", "port", "httpget", "probe", "errs", "collections", "stdcalls", "../std/utf8", "../std/unicode", "../std/bits", "funcs", "strfuncs"} {
 		rep, err := Run(filepath.Join("..", "..", "examples", ex), Options{LeanDir: lean, Cases: 30, Seed: 1})
 		if err != nil {
 			t.Fatalf("%s: %v", ex, err)

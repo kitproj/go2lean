@@ -739,6 +739,19 @@ func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
 	return k.s
 }
 
+// hasIntType tells if the binders of a quantifier end in the name of an
+// integer type ("i, j int", "c rune"). The type is for the Go type checker: a
+// variable of the type rune can be the argument of a function of a rune. The
+// quantifier is over the mathematical integers.
+func hasIntType(binders string) bool {
+	for _, ty := range []string{"int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "rune", "byte"} {
+		if strings.HasSuffix(binders, " "+ty) {
+			return true
+		}
+	}
+	return false
+}
+
 // rewriteContract rewrites the contract syntax that is not Go into calls
 // that go/types can check:
 //
@@ -761,7 +774,7 @@ func rewriteContract(s string) (string, error) {
 			return "", fmt.Errorf("%s needs ::", q)
 		}
 		binders = strings.TrimSpace(binders)
-		if !strings.HasSuffix(binders, " int") && !strings.HasSuffix(binders, " int64") {
+		if !hasIntType(binders) {
 			binders += " int"
 		}
 		b, err := rewriteContract(body)

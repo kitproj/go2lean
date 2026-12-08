@@ -132,6 +132,12 @@ func (f *funcCtx) lessLit(a *ast.Ident, arg ast.Expr) string {
 	if v, ok := obj.(*types.Var); !ok || v.IsField() {
 		return t.unsupported(a, "sort.Slice of a slice that is not a variable")
 	}
+	return f.lessFunc(obj, a.Name, "the less function of sort.Slice", lit)
+}
+
+// lessFunc translates a less function lit of the slice obj (named name).
+func (f *funcCtx) lessFunc(obj types.Object, name, who string, lit *ast.FuncLit) string {
+	t := f.t
 	var params []types.Object
 	for _, fld := range lit.Type.Params.List {
 		for _, n := range fld.Names {
@@ -139,7 +145,7 @@ func (f *funcCtx) lessLit(a *ast.Ident, arg ast.Expr) string {
 		}
 	}
 	if len(params) != 2 || lit.Type.Params.NumFields() != 2 {
-		return t.unsupported(lit, "the less function of sort.Slice needs two parameters i and j")
+		return t.unsupported(lit, who+" needs two parameters i and j")
 	}
 	// a may appear only as a[i] or a[j], and i and j only so.
 	okID := map[*ast.Ident]bool{}
@@ -165,7 +171,7 @@ func (f *funcCtx) lessLit(a *ast.Ident, arg ast.Expr) string {
 		u := t.info.Uses[id]
 		if u != nil && (u == obj || u == params[0] || u == params[1]) {
 			bad = true
-			t.unsupported(id, "the less function of sort.Slice must read the slice only as "+a.Name+"[i] and "+a.Name+"[j], and use i and j for nothing else: the sort changes the slice while it calls less, and the model gives the function the two elements")
+			t.unsupported(id, who+" must read the slice only as "+name+"[i] and "+name+"[j], and use i and j for nothing else: the sort changes the slice while it calls less, and the model gives the function the two elements")
 		}
 		return true
 	})

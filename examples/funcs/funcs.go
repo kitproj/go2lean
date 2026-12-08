@@ -90,6 +90,41 @@ func SortStableByAge(people []Person) {
 	sort.SliceStable(people, func(i, j int) bool { return people[i].Age < people[j].Age })
 }
 
+// byAge is a sort.Interface in the standard form: go2lean does not translate
+// the type or its methods. sort.Sort(byAge(people)) is a sort of the people
+// with the function Less.
+type byAge []Person
+
+func (a byAge) Len() int           { return len(a) }
+func (a byAge) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
+func (a byAge) Less(i, j int) bool { return a[i].Age < a[j].Age }
+
+// byOldest sorts the oldest first.
+type byOldest []Person
+
+func (a byOldest) Len() int      { return len(a) }
+func (a byOldest) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
+func (a byOldest) Less(i, j int) bool {
+	return a[j].Age < a[i].Age
+}
+
+// SortPeople sorts the people by age with sort.Sort.
+//
+//lean:ensures len(people) == len(old(people)) && perm(people, old(people))
+//lean:ensures forall p, q int :: 0 <= p && p <= q && q < len(people) ==> people[p].Age <= people[q].Age
+func SortPeople(people []Person) {
+	sort.Sort(byAge(people))
+}
+
+// SortPeopleOldest puts the oldest first with sort.Stable, and keeps the
+// order of people of the same age.
+//
+//lean:ensures len(people) == len(old(people)) && perm(people, old(people))
+//lean:ensures forall p, q int :: 0 <= p && p <= q && q < len(people) ==> people[p].Age >= people[q].Age
+func SortPeopleOldest(people []Person) {
+	sort.Stable(byOldest(people))
+}
+
 // SortDesc sorts in decreasing order.
 //
 //lean:ensures len(a) == len(old(a)) && perm(a, old(a))
