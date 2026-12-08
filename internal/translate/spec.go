@@ -552,6 +552,20 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	if !ok {
 		return c.errorf("contracts cannot call functions")
 	}
+	// f(x) where f is a function parameter: the value that it returns.
+	if v, ok := c.info.Uses[id].(*types.Var); ok {
+		if sig, ok := v.Type().Underlying().(*types.Signature); ok {
+			call, ok := c.funcApp(e, v, sig)
+			if !ok {
+				return specVal{kind: kOther}
+			}
+			if sig.Results().Len() != 1 {
+				return c.errorf("a call of the function %s in a contract needs one result", id.Name)
+			}
+			rt := sig.Results().At(0).Type()
+			return c.typed("(GoM.valueD "+call+" "+atom(c.f.t.zero(rt, e))+")", rt)
+		}
+	}
 	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
 		x := c.expr(e.Args[0])
 		if x.kind != kSlice && x.kind != kMap {
@@ -596,6 +610,28 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			q = "∃"
 		}
 		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
+	case "lean_returns":
+		call, ok := ast.Unparen(e.Args[0]).(*ast.CallExpr)
+		var fid *ast.Ident
+		if ok {
+			fid, _ = ast.Unparen(call.Fun).(*ast.Ident)
+		}
+		var fv *types.Var
+		if fid != nil {
+			fv, _ = c.info.Uses[fid].(*types.Var)
+		}
+		if fv == nil {
+			return c.errorf("returns needs a call of a function parameter, such as returns(f(x))")
+		}
+		sig, ok := fv.Type().Underlying().(*types.Signature)
+		if !ok {
+			return c.errorf("returns needs a call of a function parameter, such as returns(f(x))")
+		}
+		app, ok := c.funcApp(call, fv, sig)
+		if !ok {
+			return specVal{kind: kOther}
+		}
+		return specVal{s: "(GoM.Returns " + app + ")", kind: kProp}
 	case "lean_length":
 		pt, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Pointer)
 		if !ok {
@@ -660,6 +696,37 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	return c.errorf("contracts cannot call functions")
 }
 
+// funcApp translates the call e of the function parameter v to a GoM term
+// (the call itself, not its value).
+func (c *specCtx) funcApp(e *ast.CallExpr, v *types.Var, sig *types.Signature) (string, bool) {
+	n, ok := c.name(v)
+	if !ok {
+		c.errorf("unknown name %s", v.Name())
+		return "", false
+	}
+	if sig.Params().Len() != len(e.Args) {
+		c.errorf("wrong number of arguments in the call of %s", v.Name())
+		return "", false
+	}
+	s := n
+	for i, a := range e.Args {
+		av := c.expr(a)
+		pt := sig.Params().At(i).Type()
+		switch av.kind {
+		case kInt:
+			s += " (" + c.f.t.leanType(pt, e) + ".ofInt " + atom(av.s) + ")"
+		case kProp:
+			s += " (decide " + atom(av.s) + ")"
+		default:
+			s += " " + atom(av.s)
+		}
+	}
+	if len(e.Args) == 0 {
+		s += " ()"
+	}
+	return "(" + s + ")", true
+}
+
 // mapKey gives a key of a map in a contract: an integer of the contract is
 // a mathematical integer, so it becomes a value of the key type again.
 func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
@@ -683,6 +750,7 @@ func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
 //	has(m, k)              →  lean_has(m, k)
 //	entry(x)               →  lean_entry(x)
 //	decimal(s)             →  lean_decimal(s)
+//	returns(f(x))          →  lean_returns(f(x))
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -768,7 +836,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry", "decimal"} {
+		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns"} {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
 				b.WriteString("lean_")
 			}

@@ -2,7 +2,7 @@
 
 go2lean translates the Go constructs in the first table. For any other construct it gives an error with the position, if the code is in scope. The error tells you to upgrade go2lean, and then to add a 👍 to the open issue that adds the construct or model, or to open an issue. It never drops code that a proof depends on.
 
-**Scope.** In a package with `//lean:` contracts, the functions with a `//lean:` directive are the roots, and go2lean translates everything that they use: functions, methods, types and variables, and the methods of an interface that a call can reach. An unsupported construct in that code is an error. Code that nothing verified uses is not an error: if it translates, it is translated as before; if it does not, go2lean leaves it out without a message, and so it leaves out the code that uses it. So you can add a contract to one function of a package that also has channels, closures or types that go2lean does not support yet. A package with no contracts at all is strict: each unsupported construct is an error.
+**Scope.** In a package with `//lean:` contracts, the functions with a `//lean:` directive are the roots, and go2lean translates everything that they use: functions, methods, types and variables, and the methods of an interface that a call can reach. An unsupported construct in that code is an error. Code that nothing verified uses is not an error: if it translates, it is translated as before; if it does not, go2lean leaves it out without a message, and so it leaves out the code that uses it. So you can add a contract to one function of a package that also has channels, function values in a struct or types that go2lean does not support yet. A package with no contracts at all is strict: each unsupported construct is an error.
 
 | Supported | Notes |
 |---|---|
@@ -30,6 +30,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
+| Function literals and function values: `func(x int) int { … }`, a variable or parameter of a function type, a call of it, a named function used as a value, a function that returns a function | A Lean function that can panic (`A → GoM B`). A function literal uses the variables around it by their value, so go2lean rejects the code where Go and the model can differ. See "Function values" below. |
+| `sort.Slice`, `sort.SliceStable`, `slices.SortFunc`, `slices.SortStableFunc`, `sort.Search`, `slices.IndexFunc`, `slices.ContainsFunc`, `slices.DeleteFunc` | Lean models with proved specs (`lean/Go2Lean/Funcs.lean`). See "Function values" below. |
 | `sort.Strings`, `slices.Sort`, `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare`, `cmp.Or` | Lean models with proved specs (`lean/Go2Lean/Slices.lean`). The element type of `slices.Sort` and the type of `cmp.Compare` must be an integer type or `string`. See "Shared memory" below. |
 | `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseUint`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
 | `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
@@ -62,6 +64,32 @@ The library functions follow these rules:
 In Go the results of `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split` and `bytes.Fields` share memory with the argument. The model gives a copy, as for a slice expression `a[i:j]`. So the same rules apply: these calls are rejected in a function that writes a slice, and a function cannot return such a result or a slice expression, or put it in a struct or a slice, also through a local variable, an element or a `range` value. A use that only reads, such as `len(bytes.TrimSpace(p))` or `string(bytes.TrimSpace(p))`, is permitted. Go gives a nil slice for some empty results; the model has no nil slice that is different from an empty slice.
 
 The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in one call are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
+
+## Function values
+
+A function type `func(A, B) C` is a Lean function `A → B → GoM C`: a call can panic. A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result and a local variable. It cannot be an element of a slice, a map, an array, a pointer or a struct, and the type cannot have `...`.
+
+**Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. go2lean rejects a function literal in these cases, with an error that names the variable:
+
+- the literal changes a variable of the code around it (`n++` of a counter, or `a[i] = v`): Go shares the variable, and the model does not. Return the new value from the function, or write the loop in the function;
+- the code changes a variable that the literal uses, after the literal is made: later in the text, or in the same loop. This includes a recursive function literal (`var f func(int) int; f = func … f(…)`), because `f` is assigned after the literal that uses it;
+- the literal writes one of its own parameters that is a slice, a map or a pointer, or returns a slice, a map or a pointer that it did not make: the memory would be shared with the code around it, as in "Shared memory" above;
+- the literal uses a loop variable in a module with Go before 1.22 (in Go 1.22 and later, each iteration has its own variable, so the literal can use it).
+
+A function value never writes its arguments in the model, so a named function that writes a slice parameter is rejected as a value.
+
+**sort.Slice.** `sort.Slice(a, less)` calls `less(i, j)` with two indexes, and `less` reads the slice that the sort changes. The model sorts with a function of two *elements*, so the translator permits only a `less` that reads the slice as `a[i]` and `a[j]` and uses `i` and `j` for nothing else (not `len(a)`, not another slice `b[i]`, not `a[i+1]`). Then `less(i, j)` is a function of the elements `a[i]` and `a[j]`, and `a[i]` becomes the first element in the Lean function. `less` must be a function literal in the call.
+
+**The models.**
+
+- A model panics if a call of the function value panics, and a spec needs `(f x).Returns` for each argument that Go can use. The sort models call `less` on each pair of elements; Go calls it on some pairs, so a spec that shows that no call panics is sufficient.
+- The sort functions give a permutation of the slice. If `less` is a strict weak order (`Std.IsSWO`: asymmetric, and "not less" is transitive), the result is sorted: no element is less than an element before it. `sort.SliceStable` and `slices.SortStableFunc` also keep the order of equal elements. `sort.Slice` and `slices.SortFunc` give a sorted permutation, but the order of equal elements is not known to the proofs. The model is a stable sort. Go's sort is insertion sort for at most 12 elements, which is stable, so `run-diff` agrees with the model on small inputs; for more elements with equal elements, Go can give another order.
+- `sort.Search(n, f)` is the binary search of Go, with its probes, so the result is the same as Go's also for an `f` that is not false and then true. If `f` is false and then true on 0 to `n - 1`, the result is the first index where `f` is true, or `n`.
+- `slices.IndexFunc` and `slices.ContainsFunc` give the first index where `f` is true, or -1. `slices.DeleteFunc` calls the function on each element and gives the elements where it is false. Like `slices.Delete` it moves elements in the memory of its argument, so the caller must write `v = slices.DeleteFunc(v, f)` with a local variable `v`, not a slice parameter.
+
+A contract can call a function parameter. See [contracts.md](contracts.md). See `examples/funcs`.
+
+**What a proof cannot use.** A contract cannot say what a function that is a result gives, so the proof of the code that calls `Adder(3)(x)` sees only that a value is given (a call of a function that a call gave has no spec). The same is true of the result of a function literal that is called where it is made: the postcondition of the enclosing function cannot use what the literal returns. Put the code in a function with a contract, and call it.
 
 ## Maps
 
@@ -150,7 +178,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 |---|---|
 | Error types with pointer receivers (`*T` as an `error`), error types of other packages (such as `*strconv.NumError` and `*os.PathError`) and sentinels of other packages (such as `io.EOF`), `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
 | `bytes.Buffer`, `bytes.NewReader` and the `bytes` functions that are not in the first table | not in an issue yet |
-| Closures and function values (use `//lean:trusted` for now), and the library functions that take them | #45 |
+| `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
 | Type declarations that are not structs, such as `type Strings []string`, and their methods | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |

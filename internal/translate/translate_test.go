@@ -139,3 +139,42 @@ func TestProofFile(t *testing.T) {
 		t.Error("ProofFile changed a file that has all the proofs")
 	}
 }
+
+// TestLoopVarOldGo checks that a function literal cannot use a loop variable
+// in a module with Go before 1.22, where all the iterations share the
+// variable, and that it can in Go 1.22 and later.
+func TestLoopVarOldGo(t *testing.T) {
+	src := `package p
+
+//lean:ensures result >= 0
+func F(a []int) int {
+	n := 0
+	//lean:invariant 0 <= i && i <= len(a)
+	//lean:decreases len(a) - i
+	for i := 0; i < len(a); i++ {
+		g := func() int { return i }
+		n = g()
+	}
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+`
+	for _, tc := range []struct {
+		goVersion string
+		wantErr   bool
+	}{{"1.21", true}, {"1.22", false}} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module p\n\ngo "+tc.goVersion+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Dir(dir, Options{Root: "Test"})
+		if (err != nil) != tc.wantErr || (err != nil && !strings.Contains(err.Error(), "loop variable i")) {
+			t.Errorf("go %s: error = %v, want error %v", tc.goVersion, err, tc.wantErr)
+		}
+	}
+}

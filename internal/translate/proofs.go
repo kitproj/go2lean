@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"go/types"
 	"strings"
 )
 
@@ -12,8 +13,44 @@ func ProofStub(fn Func) string {
 	if len(fn.Params) > 0 {
 		fmt.Fprintf(&b, "  intro %s\n", strings.Join(fn.Params, " "))
 	}
+	b.WriteString(funcParamHyps(fn))
 	fmt.Fprintf(&b, "  go_verify [%s]\n", fn.Name)
 	fmt.Fprintf(&b, "go_spec %s.correct\n", fn.Name)
+	return b.String()
+}
+
+// funcParamHyps gives, for each parameter of a function that is a function
+// value, the hypothesis that vcgen uses for a call of it: a call returns the
+// value that the contract reads as f(x) (GoM.triple_returns). The proof of
+// the contract of the function must show, for each call, that it returns:
+// that is what `//lean:requires returns(f(x))` says.
+func funcParamHyps(fn Func) string {
+	if fn.Obj == nil {
+		return ""
+	}
+	sig := fn.Obj.Type().(*types.Signature)
+	ps := allParams(sig)
+	if len(fn.Params) < len(ps) {
+		return ""
+	}
+	names := fn.Params[len(fn.Params)-len(ps):]
+	var b strings.Builder
+	for i, p := range ps {
+		fs, ok := p.Type().Underlying().(*types.Signature)
+		if !ok {
+			continue
+		}
+		n := fs.Params().Len()
+		if n == 0 {
+			n = 1
+		}
+		var args []string
+		for k := 0; k < n; k++ {
+			args = append(args, fmt.Sprintf("a%d", k))
+		}
+		fmt.Fprintf(&b, "  have h_%s := fun %s => GoM.triple_returns (%s %s)\n",
+			strings.Trim(names[i], "«»"), strings.Join(args, " "), names[i], strings.Join(args, " "))
+	}
 	return b.String()
 }
 

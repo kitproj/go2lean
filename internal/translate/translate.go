@@ -188,7 +188,37 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		info:  info,
 		opts:  opts,
 		used:  map[*ast.CommentGroup]bool{},
+
+		goVersion: moduleGoVersion(opts.Dir),
 	}, nil
+}
+
+// moduleGoVersion gives the Go version of the module of dir ("go1.21"), from
+// the go line of its go.mod file, or "" if there is none.
+func moduleGoVersion(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				f := strings.Fields(line)
+				if len(f) == 2 && f[0] == "go" {
+					return "go" + f[1]
+				}
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 type translator struct {
@@ -202,6 +232,9 @@ type translator struct {
 	used  map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
 	funcNames map[string]bool // package-level function names
+
+	// goVersion is the Go version of the module ("go1.24"), or "".
+	goVersion string
 
 	// typeSubst and monoSuffix are the instance of a generic function with
 	// union constraints that is translated now (see mono.go).
@@ -247,6 +280,7 @@ func lean_has[K comparable, V any](m map[K]V, k K) bool { return true }
 func lean_iterations() int { return 0 }
 func lean_entry[T any](x T) T { return x }
 func lean_decimal(s string) int { return 0 }
+func lean_returns(call any) bool { return true }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
@@ -276,57 +310,69 @@ type stdModel struct {
 	// The translation of a package in std/ (see lib.go).
 	lib       string // its Lean module
 	appendRet bool   // an append function on its first parameter (see appendret.go)
+
+	// lessSlice: sort.Slice and sort.SliceStable. The call takes a slice
+	// and a less function that reads the slice (see lessLit).
+	lessSlice bool
 }
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
-	"sort.Ints":          {lean: "Std.sortInts", inout: []int{0}},
-	"strings.Split":      {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
-	"strings.SplitN":     {lean: "Std.stringsSplitN"},
-	"strings.HasPrefix":  {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
-	"strings.Index":      {lean: "Std.stringsIndex", contract: "Strings.indexGo"},
-	"strings.IndexByte":  {lean: "Std.stringsIndexByte"},
-	"strings.LastIndex":  {lean: "Std.stringsLastIndex", contract: "Strings.lastIndexGo"},
-	"strings.Count":      {lean: "Std.stringsCount", contract: "Strings.countGo"},
-	"strings.Cut":        {lean: "Std.stringsCut"},
-	"strings.Contains":   {lean: "Std.stringsContains", contract: "Strings.contains"},
-	"strings.HasSuffix":  {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix"},
-	"strings.TrimPrefix": {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix"},
-	"strings.TrimSuffix": {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix"},
-	"strings.TrimSpace":  {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace"},
-	"strings.Trim":       {lean: "Std.stringsTrim", contract: "Strings.trim"},
-	"strings.TrimLeft":   {lean: "Std.stringsTrimLeft", contract: "Strings.trimLeft"},
-	"strings.TrimRight":  {lean: "Std.stringsTrimRight", contract: "Strings.trimRight"},
-	"strings.ToLower":    {lean: "Std.stringsToLower", contract: "Strings.toLower"},
-	"strings.ToUpper":    {lean: "Std.stringsToUpper", contract: "Strings.toUpper"},
-	"strings.EqualFold":  {lean: "Std.stringsEqualFold", contract: "Strings.equalFold"},
-	"strings.Fields":     {lean: "Std.stringsFields", contract: "Strings.fieldsSlice"},
-	"strings.Join":       {lean: "Std.stringsJoin"},
-	"strings.Replace":    {lean: "Std.stringsReplace"},
-	"strings.ReplaceAll": {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
-	"strings.Repeat":     {lean: "Std.stringsRepeat"},
-	"strconv.ParseUint":  {lean: "Std.strconvParseUint"},
-	"strconv.ParseInt":   {lean: "Std.strconvParseInt"},
-	"strconv.ParseBool":  {lean: "Std.strconvParseBool"},
-	"strconv.Atoi":       {lean: "Std.strconvAtoi"},
-	"strconv.Itoa":       {lean: "Std.strconvItoa"},
-	"strconv.FormatInt":  {lean: "Std.strconvFormatInt"},
-	"strconv.FormatUint": {lean: "Std.strconvFormatUint"},
-	"strconv.FormatBool": {lean: "Std.strconvFormatBool"},
-	"strconv.Quote":      {lean: "Std.strconvQuote", contract: "quoteText"},
-	"sort.Strings":       {lean: "Std.slicesSort", inout: []int{0}},
-	"slices.Sort":        {lean: "Std.slicesSort", inout: []int{0}},
-	"slices.Contains":    {lean: "Std.slicesContains"},
-	"slices.Index":       {lean: "Std.slicesIndex"},
-	"slices.Equal":       {lean: "Std.slicesEqual"},
-	"slices.Clone":       {lean: "Std.slicesClone"},
-	"slices.Reverse":     {lean: "Std.slicesReverse", inout: []int{0}},
-	"slices.Insert":      {lean: "Std.slicesInsert", variadic: true, appendArg: true},
-	"slices.Delete":      {lean: "Std.slicesDelete", appendArg: true},
-	"maps.Clone":         {lean: "Std.mapsClone"},
-	"maps.Copy":          {lean: "Std.mapsCopy", inout: []int{0}},
-	"cmp.Compare":        {lean: "Std.cmpCompare"},
-	"cmp.Or":             {lean: "Std.cmpOr", variadic: true},
+	"sort.Ints":             {lean: "Std.sortInts", inout: []int{0}},
+	"strings.Split":         {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
+	"strings.SplitN":        {lean: "Std.stringsSplitN"},
+	"strings.HasPrefix":     {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
+	"strings.Index":         {lean: "Std.stringsIndex", contract: "Strings.indexGo"},
+	"strings.IndexByte":     {lean: "Std.stringsIndexByte"},
+	"strings.LastIndex":     {lean: "Std.stringsLastIndex", contract: "Strings.lastIndexGo"},
+	"strings.Count":         {lean: "Std.stringsCount", contract: "Strings.countGo"},
+	"strings.Cut":           {lean: "Std.stringsCut"},
+	"strings.Contains":      {lean: "Std.stringsContains", contract: "Strings.contains"},
+	"strings.HasSuffix":     {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix"},
+	"strings.TrimPrefix":    {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix"},
+	"strings.TrimSuffix":    {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix"},
+	"strings.TrimSpace":     {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace"},
+	"strings.Trim":          {lean: "Std.stringsTrim", contract: "Strings.trim"},
+	"strings.TrimLeft":      {lean: "Std.stringsTrimLeft", contract: "Strings.trimLeft"},
+	"strings.TrimRight":     {lean: "Std.stringsTrimRight", contract: "Strings.trimRight"},
+	"strings.ToLower":       {lean: "Std.stringsToLower", contract: "Strings.toLower"},
+	"strings.ToUpper":       {lean: "Std.stringsToUpper", contract: "Strings.toUpper"},
+	"strings.EqualFold":     {lean: "Std.stringsEqualFold", contract: "Strings.equalFold"},
+	"strings.Fields":        {lean: "Std.stringsFields", contract: "Strings.fieldsSlice"},
+	"strings.Join":          {lean: "Std.stringsJoin"},
+	"strings.Replace":       {lean: "Std.stringsReplace"},
+	"strings.ReplaceAll":    {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
+	"strings.Repeat":        {lean: "Std.stringsRepeat"},
+	"strconv.ParseUint":     {lean: "Std.strconvParseUint"},
+	"strconv.ParseInt":      {lean: "Std.strconvParseInt"},
+	"strconv.ParseBool":     {lean: "Std.strconvParseBool"},
+	"strconv.Atoi":          {lean: "Std.strconvAtoi"},
+	"strconv.Itoa":          {lean: "Std.strconvItoa"},
+	"strconv.FormatInt":     {lean: "Std.strconvFormatInt"},
+	"strconv.FormatUint":    {lean: "Std.strconvFormatUint"},
+	"strconv.FormatBool":    {lean: "Std.strconvFormatBool"},
+	"strconv.Quote":         {lean: "Std.strconvQuote", contract: "quoteText"},
+	"sort.Strings":          {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Sort":           {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Contains":       {lean: "Std.slicesContains"},
+	"slices.Index":          {lean: "Std.slicesIndex"},
+	"slices.Equal":          {lean: "Std.slicesEqual"},
+	"slices.Clone":          {lean: "Std.slicesClone"},
+	"slices.Reverse":        {lean: "Std.slicesReverse", inout: []int{0}},
+	"slices.Insert":         {lean: "Std.slicesInsert", variadic: true, appendArg: true},
+	"slices.Delete":         {lean: "Std.slicesDelete", appendArg: true},
+	"maps.Clone":            {lean: "Std.mapsClone"},
+	"maps.Copy":             {lean: "Std.mapsCopy", inout: []int{0}},
+	"cmp.Compare":           {lean: "Std.cmpCompare"},
+	"sort.Slice":            {lean: "Std.sortSlice", inout: []int{0}, lessSlice: true},
+	"sort.SliceStable":      {lean: "Std.sortSliceStable", inout: []int{0}, lessSlice: true},
+	"slices.SortFunc":       {lean: "Std.slicesSortFunc", inout: []int{0}},
+	"slices.SortStableFunc": {lean: "Std.slicesSortStableFunc", inout: []int{0}},
+	"sort.Search":           {lean: "Std.sortSearch"},
+	"slices.IndexFunc":      {lean: "Std.slicesIndexFunc"},
+	"slices.ContainsFunc":   {lean: "Std.slicesContainsFunc"},
+	"slices.DeleteFunc":     {lean: "Std.slicesDeleteFunc", appendArg: true},
+	"cmp.Or":                {lean: "Std.cmpOr", variadic: true},
 
 	"bytes.Equal":      {lean: "Std.bytesEqual", contract: "Bytes.equal"},
 	"bytes.Compare":    {lean: "Std.bytesCompare", contract: "Bytes.compare"},
@@ -1076,6 +1122,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			t.unsupported(s, "embedded fields")
 			continue
 		}
+		t.noFuncIn(f.Type(), s, "a struct")
 		ty := t.leanType(f.Type(), s)
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanName(f.Name()), ty, t.zero(f.Type(), s))
 	}

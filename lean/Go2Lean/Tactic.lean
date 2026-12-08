@@ -5,6 +5,7 @@ import Go2Lean.Slice
 import Go2Lean.DivMod
 import Go2Lean.Ptr
 import Go2Lean.GoSpec
+import Go2Lean.Funcs
 
 /-- After `go_nowrap`, a Go `/` or `%` (truncating) on a value that is not
 negative is the Lean `/` or `%`, which `go_divmod` knows. -/
@@ -29,6 +30,7 @@ macro "go_auto" : tactic => `(tactic| (
     | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;>
         ((repeat' apply And.intro) <;> first | assumption | omega))
     | (go_norm <;> simp_all <;> done)
+    | (go_norm <;> go_subst_toInt <;> grind)
     | grind
     | skip))
 
@@ -43,6 +45,7 @@ proof also trusts the compiled SAT proof checker: it adds a native axiom, and
 counterexamples. -/
 macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   vcgen [$defs,*]
+  all_goals (try go_fn_inst)
   all_goals first
     | (go_norm <;> go_divmod <;> go_square <;> go_nowrap <;> go_divmod <;> go_square <;> omega)
     | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
@@ -53,6 +56,7 @@ macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
     | (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;>
         ((repeat' apply And.intro) <;> first | assumption | omega))
     | (go_norm <;> simp_all <;> done)
+    | (go_norm <;> go_subst_toInt <;> grind)
     | grind
     | bv_decide
     | (go_norm <;> fail "go_verify could not prove this condition. \

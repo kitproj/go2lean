@@ -49,7 +49,7 @@ func (t *translator) unsupportedCall(c *ast.CallExpr) string {
 	fn := t.callee(c)
 	switch {
 	case fn == nil:
-		return t.unsupportedIn(c, "calls of function values", issueClosures)
+		return t.unsupported(c, "this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)")
 	case fn.Pkg() != nil && fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()):
 		return t.noModel(c, fn)
 	default:
