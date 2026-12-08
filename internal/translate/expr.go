@@ -304,7 +304,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			return val{s: atom(f.value(other)) + fn}
 		}
 		_, isTP := xt.(*types.TypeParam)
-		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
+		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ || isOrdered(xt))) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier))}
 			}
@@ -529,6 +529,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		// An instance of a function with union constraints: no type arguments.
 		return f.instanceCall(s+"_"+suffix, c, fn)
 	}
+	if m, ok := t.stdModel(fn); ok {
+		return f.stdCall(s, m, c)
+	}
 	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
 	var targs []ast.Expr
 	switch ix := ast.Unparen(c.Fun).(type) {
@@ -571,6 +574,46 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			s += " " + atom(f.valueAs(a, params.At(i).Type()))
 		} else {
 			s += " " + atom(f.value(a))
+		}
+	}
+	return s
+}
+
+// stdCall translates a call of a standard library function with a Lean
+// model. Lean infers the type arguments from the arguments. A variadic
+// model takes the arguments of the ... parameter as one slice.
+func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
+	t := f.t
+	sig, ok := t.info.Types[c.Fun].Type.(*types.Signature)
+	if !ok {
+		return t.unsupported(c, "this call")
+	}
+	params := sig.Params()
+	if len(c.Args) == 1 {
+		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
+			return t.unsupported(c, "f(g()) with a multi-value g")
+		}
+	}
+	n := len(c.Args)
+	if m.variadic {
+		n = params.Len() - 1
+	} else if c.Ellipsis.IsValid() {
+		return t.unsupported(c, "variadic calls")
+	}
+	for i := 0; i < n && i < len(c.Args); i++ {
+		s += " " + atom(f.valueAs(c.Args[i], params.At(i).Type()))
+	}
+	if m.variadic {
+		st := params.At(params.Len() - 1).Type()
+		if c.Ellipsis.IsValid() {
+			s += " " + atom(f.value(c.Args[n]))
+		} else {
+			elem := st.(*types.Slice).Elem()
+			var elems []string
+			for _, a := range c.Args[n:] {
+				elems = append(elems, f.valueAs(a, elem))
+			}
+			s += fmt.Sprintf(" (Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(st, c))
 		}
 	}
 	return s

@@ -448,10 +448,16 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			}
 			return c.errorf("== needs two values of the same kind")
 		case token.LSS, token.LEQ, token.GTR, token.GEQ:
-			if x.kind != kInt || y.kind != kInt {
-				return c.errorf("%s needs integers", e.Op)
-			}
 			op := map[token.Token]string{token.LSS: " < ", token.LEQ: " ≤ ", token.GTR: " > ", token.GEQ: " ≥ "}[e.Op]
+			// Strings and cmp.Ordered type parameters: the order of Go
+			// (GoOrdered in Lean).
+			xt, yt := c.f.t.substType(c.info.Types[e.X].Type), c.f.t.substType(c.info.Types[e.Y].Type)
+			if (isString(xt) && isString(yt)) || (isOrdered(xt) && isOrdered(yt)) {
+				return specVal{s: "(" + atom(x.s) + op + atom(y.s) + ")", kind: kProp}
+			}
+			if x.kind != kInt || y.kind != kInt {
+				return c.errorf("%s needs integers or strings", e.Op)
+			}
 			return specVal{s: "(" + atom(x.s) + op + atom(y.s) + ")", kind: kProp}
 		case token.ADD, token.SUB, token.MUL:
 			if x.kind != kInt || y.kind != kInt {

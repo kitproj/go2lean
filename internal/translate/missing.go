@@ -10,7 +10,6 @@ import (
 // The open GitHub issues that add a construct or a standard library model.
 const (
 	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
-	issueSortEtc  = 42 // sort, slices, maps and cmp without function values
 	issueBytes    = 43 // bytes
 	issueTranche6 = 44 // unicode/utf8, unicode, math/bits, path
 	issueClosures = 45 // closures and function values
@@ -25,12 +24,6 @@ const (
 // function ("sort.Strings") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
 var modelIssues = map[string]int{
-	"sort.Strings": issueSortEtc, "slices.Contains": issueSortEtc,
-	"slices.Clone": issueSortEtc, "slices.Sort": issueSortEtc,
-	"slices.Equal": issueSortEtc, "slices.Index": issueSortEtc,
-	"slices.Reverse": issueSortEtc, "slices.Insert": issueSortEtc,
-	"slices.Delete": issueSortEtc, "maps.Clone": issueSortEtc,
-	"maps.Copy": issueSortEtc, "cmp.Compare": issueSortEtc, "cmp.Or": issueSortEtc,
 
 	"bytes.Equal": issueBytes, "bytes.TrimSpace": issueBytes,
 	"bytes.IndexByte": issueBytes, "bytes.HasPrefix": issueBytes,

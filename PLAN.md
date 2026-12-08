@@ -356,6 +356,20 @@ If they are not, we change the encoding before we write the translator.
 - Decided: `[]rune(s)` and `string(r)` are calls (`GoString.toRunesM`, `GoString.ofRuneM`) with specs, not pure functions, so that `go_verify` gets their lengths. `string(x)` for an integer that is not a rune is rejected, because it is almost always a bug (`go vet` warns).
 - Not done: `strings.Builder` (a type with state; not in #41), the Unicode case tables for `ToUpper` and `EqualFold` of runes that are not ASCII, and the text of `strconv.Quote`.
 
+### 8.15 Library models, tranche 4 (issue #42): sort, slices, maps and cmp
+
+- New in the model: Lean models with proved specs of `sort.Strings`, `slices.Sort` (on each integer type and `string`), `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare` and `cmp.Or` (`lean/Go2Lean/Slices.lean`). `GoOrdered` is Go's `cmp.Ordered` for the types of the model: `<` is a strict total order on the integer types and on strings.
+- The specs are strong enough for real contracts: `Sort` gives a sorted permutation; `Contains` is true if and only if an index has the value; `Index` gives the first index or -1; `Insert` and `Delete` give the length and each element; `maps.Copy` gives each entry; `Compare` gives -1, 0 or 1 with `<`; `Or` gives the first value that is not the zero value.
+- The translator: a generic function can have the constraint `cmp.Ordered` (`[GoOrdered T]` in Lean), with `<` in the code and in contracts. Contracts can compare strings with `<`, `<=`, `>` and `>=`. A variadic model (`slices.Insert`, `cmp.Or`) takes the arguments of `...` as one slice.
+- `examples/collections` calls each function, with a contract for each wrapper; 14 proofs are `go_verify`, the other 9 (`Max`, `Reverse`, `InsertAt`, `InsertAll`, `DeleteRange`, `Pad`, `Merge`, `NameOr`, `PortOr`) are a few lines by hand. `run-diff` compares the models with Go (collections: 840 calls, 0 differences).
+- Decided: `slices.Clone` and `maps.Clone` are the identity in the model, because a slice and a map are values there; the copy of Go has its own memory, so a write to it cannot be seen through the old name (`CloneSet`).
+- Decided: `sort.Strings`, `slices.Sort`, `slices.Reverse` and `maps.Copy` are in-out on their first argument, as `sort.Ints`.
+- Decided: `slices.Insert` and `slices.Delete` follow the rules of append functions (`v = slices.Insert(v, …)`, or `return slices.Insert(p, …)` in an append function for `p`), and are rejected on other slice parameters, because Go moves the elements in the memory of the caller.
+- Decided: a call of `slices.Insert`, `slices.Delete` or an append function counts as a write of a slice, so a function with one cannot have a slice expression. Without this, `b := a[0:1]; b = slices.Insert(b, 1, 9)` wrote `a[1]` in Go but not in the model; the same was true before for an append function of the package (`testdata/slicesshare`).
+- Decided: the model of `slices.Delete` does not write zero values after the new length (Go 1.22 and later do), because with the rules above no code that the translator permits can read them. `TestDeleteZeroes` (`examples/collections`) shows them in Go.
+- Decided: `slices.Sort` is a merge sort in the model. Go's sort is not stable, but the order is total, so the sorted permutation is unique and the two results are equal.
+- Not done: the functions that take a function value (`slices.SortFunc`, `slices.IndexFunc`, `sort.Slice`, and others) stay with #45. `maps.Keys`, `maps.Values` and `slices.Collect` give iterators, which the model does not have. Floating-point types are not in the model, so `slices.Sort` on `[]float64` is rejected.
+
 ## 9. Risks
 
 
