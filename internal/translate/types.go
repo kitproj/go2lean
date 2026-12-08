@@ -190,6 +190,7 @@ var leanKeywords = map[string]bool{
 	"local": true, "private": true, "protected": true, "partial": true,
 	"noncomputable": true, "macro": true, "syntax": true, "notation": true,
 	"invariant": true, "decreasing": true, "while": true, "repeat": true,
+	"prefix": true, "infix": true, "infixl": true, "infixr": true, "postfix": true,
 	"result": false,
 }
 

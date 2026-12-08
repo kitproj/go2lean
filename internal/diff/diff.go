@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,11 +158,29 @@ func Run(dir string, opts Options) (*Report, error) {
 		if !lok {
 			l = "<no result>"
 		}
-		if !gok || !lok || g != l {
+		if !gok || !lok || !same(g, l) {
 			rep.Mismatches = append(rep.Mismatches, Mismatch{Call: callString(c.fn, c.args), Go: g, Lean: l})
 		}
 	}
 	return rep, nil
+}
+
+// unknownText is how the Lean side prints text that the model does not
+// know (Go2Lean.unknownText: the text of fmt.Errorf, and strconv.Quote in a
+// strconv error). It matches any text on the Go side.
+const unknownText = `\x00?\x00`
+
+// same tells if the Go result g agrees with the Lean result l.
+func same(g, l string) bool {
+	if !strings.Contains(l, unknownText) {
+		return g == l
+	}
+	parts := strings.Split(l, unknownText)
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	re, err := regexp.Compile("^" + strings.Join(parts, ".*") + "$")
+	return err == nil && re.MatchString(g)
 }
 
 func allParams(sig *types.Signature) []*types.Var {
@@ -359,9 +378,10 @@ func (g *gen) value(t types.Type) value {
 }
 
 // str makes a string input: often digits and letters, sometimes a rune of
-// two bytes, and sometimes a byte that is not valid UTF-8.
+// two bytes, a byte that is not valid UTF-8, a separator, or a number at the
+// limit of a bit size.
 func (g *gen) str() value {
-	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff"}
+	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff", ":", "-", "65535", "65536", "18446744073709551616"}
 	n := g.rng.Intn(6)
 	if g.edge == 0 {
 		n = 0

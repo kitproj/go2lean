@@ -1,6 +1,6 @@
 # go2lean: project plan
 
-Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12 and unicode/utf8 (sections 8.1 to 8.10). All the milestones are done. Alex can overrule each line that starts with "Decided:".
+Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12, unicode/utf8 and string functions (sections 8.1 to 8.11). All the milestones are done. Alex can overrule each line that starts with "Decided:".
 
 ## 1. Goal
 
@@ -297,6 +297,20 @@ If they are not, we change the encoding before we write the translator.
 - #22 added the rest of the package: append functions (`AppendRune`), `uintptr`, generic functions with union constraints (translated once for each type), 3-index slices, and loop conditions with calls. Now the copy has every function of `unicode/utf8`, and all are proved; `Valid` and `ValidString` use the new `entry(x)` in an invariant (the value of `x` when the loop starts).
 - Decided: a function that returns `append(p, …)` is permitted when each caller assigns the result to the same variable, because then no second name can see the shared memory, and the model can stay a model of values.
 - Decided: a generic function with a union constraint is translated once for each type in the union, because the operations (index, `len`, slices) differ for each type, and Lean has no type class for "string or byte slice".
+
+### 8.11 String functions: Port.Unstring from Kit
+
+- The exit test passes. `examples/port` is a copy of `Port` and `Port.Unstring` from Kit (`internal/types/port.go`), with no change to the code. Its contract is proved: the error is nil if and only if the string has one or two parts and each part is a decimal numeral from 0 to 65535; then `ContainerPort` is the value of the first part, and `HostPort` is the value of the second part, or `ContainerPort` if there is one part; more than two parts give an error. The proof is about 40 lines by hand: the cases of the code, with the spec of `strconv.ParseUint` on each part.
+- The old code (before the fix in Kit) did not check the first error in case 2, so ":8080" gave container port 0 and "70000:80" gave 65535, with no error. The regression test `TestOldUnstringRefuted` (`internal/diff`) translates the old code (`internal/diff/testdata/portold`) and proves in the Lean kernel that its contract is false, with ":8080" as the counterexample. `TestOldUnstringBreaksContract` (`examples/port`) shows the same in Go.
+- New in the model: string `+` (`GoString.concat`), and Lean models with proved specs of `strings.Split`, `strings.HasPrefix`, `strings.Index`, `strings.Cut`, `strconv.ParseUint` and `fmt.Errorf` (`lean/Go2Lean/Strings.lean`). `examples/text` calls each one; `run-diff` compares them with Go (440 calls, 0 differences). Contracts can call `strings.Split`, `strings.HasPrefix` and `strings.Index`, and use the new builtin `decimal(s)`.
+- Decided: each library function is a Lean model with a proved spec, as `sort.Ints` is, and not a translation of its Go source, because the source of `strings` uses `internal/bytealg`, `unsafe` and assembly.
+- Decided: the spec of `strconv.ParseUint` states when the error is nil (the string is a numeral in the base with a value less than 2^bitSize) and that the result is then that value, because the contracts of callers need exactly this. The models stay executable, so that `run-diff` can compare them with Go.
+- Decided: the text of a `fmt.Errorf` error, and the `strconv.Quote(s)` part of a `strconv` error, come from `opaque` functions (`sprintfText`, `quoteText`), because then the model is sound (the same arguments give the same text, as in Go) and a proof cannot depend on text that the model does not compute. The compiled model prints a marker, and `run-diff` reads it as any text.
+- Decided: the base of `strconv.ParseUint` must be a constant from 2 to 36, because base 0 reads prefixes (`0x`) and `_`, which the model does not have.
+- Decided: `strings.Split` panics in the model when it gets 2^63 parts, because Go panics there too (`make` of a length that is not an `int`). So a contract needs a limit on `len(s)`.
+- Decided: `decimal(s)` is a contract builtin (the value of a decimal numeral, or -1), because a contract cannot use the two results of `strconv.ParseUint`.
+- Decided: the bug is refuted in the Lean kernel, not only shown by a Go test, because then the regression test checks the contract itself.
+- Not done: `strings.TrimSpace`, `strconv.ParseInt`, `strconv.Atoi` and `strconv.Itoa`. Note for `ParseInt`: in Go 1.27, `strconv.ParseInt("-5", 10, 1)` returns -1 and a nil error (the range check of a bit size of 1), so a model must copy the code, and its spec needs a bit size of 2 or more.
 
 ## 9. Risks
 

@@ -4,6 +4,7 @@ import Go2Lean.Ops
 import Go2Lean.GoSpec
 import Go2Lean.Show
 import Go2Lean.Std
+import Go2Lean.Strings
 import Go2Lean.Conc
 import Go2Lean.Slice
 import Go2Lean.Map

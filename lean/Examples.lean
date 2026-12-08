@@ -15,3 +15,5 @@ import Examples.Proofs.Mutex
 import Examples.Proofs.Wordcount
 import Examples.Proofs.Parse
 import Examples.Proofs.Utf8
+import Examples.Proofs.Port
+import Examples.Proofs.Text

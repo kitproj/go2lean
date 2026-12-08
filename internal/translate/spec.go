@@ -469,6 +469,22 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		}
 		return c.expr(e.Args[0])
 	}
+	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok {
+		// A call of a standard library function with a model for contracts,
+		// such as strings.Split(s, ":").
+		if fn, ok := c.info.Uses[sel.Sel].(*types.Func); ok {
+			if m, ok := c.f.t.stdModel(fn); ok && m.contract != "" {
+				s := m.contract
+				for _, a := range e.Args {
+					if !isString(c.info.Types[a].Type) {
+						return c.errorf("%s needs string arguments in a contract", fn.Name())
+					}
+					s += " " + atom(c.expr(a).s)
+				}
+				return c.typed("("+s+")", fn.Type().(*types.Signature).Results().At(0).Type())
+			}
+		}
+	}
 	id, ok := ast.Unparen(e.Fun).(*ast.Ident)
 	if !ok {
 		return c.errorf("contracts cannot call functions")
@@ -566,6 +582,11 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		}
 		m, k := c.expr(e.Args[0]), c.expr(e.Args[1])
 		return specVal{s: "(" + atom(m.s) + ".has " + atom(c.mapKey(k, mt)) + " = true)", kind: kProp}
+	case "lean_decimal":
+		if !isString(c.info.Types[e.Args[0]].Type) {
+			return c.errorf("decimal needs a string")
+		}
+		return specVal{s: "(Strconv.decimal " + atom(c.expr(e.Args[0]).s) + ")", kind: kInt}
 	case "lean_perm":
 		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
 		if a.kind != kSlice || b.kind != kSlice {
@@ -598,6 +619,7 @@ func (c *specCtx) mapKey(k specVal, mt *types.Map) string {
 //	perm(a, b)             →  lean_perm(a, b)
 //	has(m, k)              →  lean_has(m, k)
 //	entry(x)               →  lean_entry(x)
+//	decimal(s)             →  lean_decimal(s)
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -683,7 +705,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry"} {
+		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry", "decimal"} {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
 				b.WriteString("lean_")
 			}

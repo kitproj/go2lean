@@ -237,18 +237,32 @@ func lean_perm[T any](a, b []T) bool  { return true }
 func lean_has[K comparable, V any](m map[K]V, k K) bool { return true }
 func lean_iterations() int { return 0 }
 func lean_entry[T any](x T) T { return x }
+func lean_decimal(s string) int { return 0 }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
-// lean/Go2Lean/Std.lean).
+// lean/Go2Lean/Std.lean and lean/Go2Lean/Strings.lean).
 type stdModel struct {
 	lean  string // the Lean function
 	inout []int  // the slice arguments that it writes
+
+	// contract is the Lean function that a contract uses for a call, with
+	// string arguments and one result. Empty: contracts cannot call it.
+	contract string
+
+	// base is the index of an argument that must be a constant from 2 to
+	// 36 (the base of strconv), or -1.
+	base int
 }
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
-	"sort.Ints": {lean: "Std.sortInts", inout: []int{0}},
+	"sort.Ints":         {lean: "Std.sortInts", inout: []int{0}, base: -1},
+	"strings.Split":     {lean: "Std.stringsSplit", contract: "Strings.splitSlice", base: -1},
+	"strings.HasPrefix": {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix", base: -1},
+	"strings.Index":     {lean: "Std.stringsIndex", contract: "Strings.indexGo", base: -1},
+	"strings.Cut":       {lean: "Std.stringsCut", base: -1},
+	"strconv.ParseUint": {lean: "Std.strconvParseUint", base: 1},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
