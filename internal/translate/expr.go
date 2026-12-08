@@ -525,17 +525,6 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		return t.unsupportedCall(c)
 	}
 	s := t.funcLeanName(fn)
-	if m, ok := t.stdModel(fn); ok && m.base >= 0 {
-		// The model of strconv has no base 0 (a prefix such as 0x).
-		ok := false
-		if v := t.info.Types[c.Args[m.base]].Value; v != nil {
-			b, exact := constant.Int64Val(constant.ToInt(v))
-			ok = exact && b >= 2 && b <= 36
-		}
-		if !ok {
-			return t.unsupported(c.Args[m.base], "a base that is not a constant from 2 to 36")
-		}
-	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.
 		return f.instanceCall(s+"_"+suffix, c, fn)
@@ -619,6 +608,22 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	}
 	if isBytes(to) && isString(from) {
 		return "(GoString.toSlice " + atom(f.value(c.Args[0])) + ")"
+	}
+	// string(rs), []rune(s) and string(r): UTF-8 encode and decode.
+	isRune := func(ty types.Type) bool { return types.Identical(ty.Underlying(), types.Typ[types.Rune]) }
+	isRunes := func(ty types.Type) bool {
+		sl, ok := ty.Underlying().(*types.Slice)
+		return ok && isRune(sl.Elem())
+	}
+	switch {
+	case isString(to) && isRunes(from):
+		return "(← GoString.ofRunes " + atom(f.value(c.Args[0])) + ")"
+	case isRunes(to) && isString(from):
+		return "(← GoString.toRunesM " + atom(f.value(c.Args[0])) + ")"
+	case isString(to) && isRune(from):
+		return "(← GoString.ofRuneM " + atom(f.value(c.Args[0])) + ")"
+	case isString(to) && isInteger(from):
+		return t.unsupported(c, "string(x) for an integer x that is not a rune (use string(rune(x)))")
 	}
 	if !isInteger(from) || !isInteger(to) {
 		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))

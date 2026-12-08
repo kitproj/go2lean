@@ -249,7 +249,8 @@ func lean_decimal(s string) int { return 0 }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
-// lean/Go2Lean/Std.lean and lean/Go2Lean/Strings.lean).
+// lean/Go2Lean/Std.lean, lean/Go2Lean/Strings.lean and
+// lean/Go2Lean/StringsMore.lean).
 type stdModel struct {
 	lean  string // the Lean function
 	inout []int  // the slice arguments that it writes
@@ -257,30 +258,44 @@ type stdModel struct {
 	// contract is the Lean function that a contract uses for a call, with
 	// string arguments and one result. Empty: contracts cannot call it.
 	contract string
-
-	// base is the index of an argument that must be a constant from 2 to
-	// 36 (the base of strconv), or -1.
-	base int
 }
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
-	"sort.Ints":          {lean: "Std.sortInts", inout: []int{0}, base: -1},
-	"strings.Split":      {lean: "Std.stringsSplit", contract: "Strings.splitSlice", base: -1},
-	"strings.HasPrefix":  {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix", base: -1},
-	"strings.Index":      {lean: "Std.stringsIndex", contract: "Strings.indexGo", base: -1},
-	"strings.Cut":        {lean: "Std.stringsCut", base: -1},
-	"strings.Contains":   {lean: "Std.stringsContains", contract: "Strings.contains", base: -1},
-	"strings.HasSuffix":  {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix", base: -1},
-	"strings.TrimPrefix": {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix", base: -1},
-	"strings.TrimSuffix": {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix", base: -1},
-	"strings.TrimSpace":  {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace", base: -1},
-	"strings.ToLower":    {lean: "Std.stringsToLower", contract: "Strings.toLower", base: -1},
-	"strings.Join":       {lean: "Std.stringsJoin", base: -1},
-	"strconv.ParseUint":  {lean: "Std.strconvParseUint", base: 1},
-	"strconv.ParseInt":   {lean: "Std.strconvParseInt", base: 1},
-	"strconv.Atoi":       {lean: "Std.strconvAtoi", base: -1},
-	"strconv.Itoa":       {lean: "Std.strconvItoa", base: -1},
+	"sort.Ints":          {lean: "Std.sortInts", inout: []int{0}},
+	"strings.Split":      {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
+	"strings.SplitN":     {lean: "Std.stringsSplitN"},
+	"strings.HasPrefix":  {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
+	"strings.Index":      {lean: "Std.stringsIndex", contract: "Strings.indexGo"},
+	"strings.IndexByte":  {lean: "Std.stringsIndexByte"},
+	"strings.LastIndex":  {lean: "Std.stringsLastIndex", contract: "Strings.lastIndexGo"},
+	"strings.Count":      {lean: "Std.stringsCount", contract: "Strings.countGo"},
+	"strings.Cut":        {lean: "Std.stringsCut"},
+	"strings.Contains":   {lean: "Std.stringsContains", contract: "Strings.contains"},
+	"strings.HasSuffix":  {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix"},
+	"strings.TrimPrefix": {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix"},
+	"strings.TrimSuffix": {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix"},
+	"strings.TrimSpace":  {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace"},
+	"strings.Trim":       {lean: "Std.stringsTrim", contract: "Strings.trim"},
+	"strings.TrimLeft":   {lean: "Std.stringsTrimLeft", contract: "Strings.trimLeft"},
+	"strings.TrimRight":  {lean: "Std.stringsTrimRight", contract: "Strings.trimRight"},
+	"strings.ToLower":    {lean: "Std.stringsToLower", contract: "Strings.toLower"},
+	"strings.ToUpper":    {lean: "Std.stringsToUpper", contract: "Strings.toUpper"},
+	"strings.EqualFold":  {lean: "Std.stringsEqualFold", contract: "Strings.equalFold"},
+	"strings.Fields":     {lean: "Std.stringsFields", contract: "Strings.fieldsSlice"},
+	"strings.Join":       {lean: "Std.stringsJoin"},
+	"strings.Replace":    {lean: "Std.stringsReplace"},
+	"strings.ReplaceAll": {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
+	"strings.Repeat":     {lean: "Std.stringsRepeat"},
+	"strconv.ParseUint":  {lean: "Std.strconvParseUint"},
+	"strconv.ParseInt":   {lean: "Std.strconvParseInt"},
+	"strconv.ParseBool":  {lean: "Std.strconvParseBool"},
+	"strconv.Atoi":       {lean: "Std.strconvAtoi"},
+	"strconv.Itoa":       {lean: "Std.strconvItoa"},
+	"strconv.FormatInt":  {lean: "Std.strconvFormatInt"},
+	"strconv.FormatUint": {lean: "Std.strconvFormatUint"},
+	"strconv.FormatBool": {lean: "Std.strconvFormatBool"},
+	"strconv.Quote":      {lean: "Std.strconvQuote", contract: "quoteText"},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
