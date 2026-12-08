@@ -13,8 +13,14 @@ import (
 var update = flag.Bool("update", false, "write tables.go")
 
 // TestTables checks that tables.go has the tables of the standard library
-// package unicode. Run `go test -run TestTables -update` to write it again.
+// package unicode. Run `go test -run TestTables -update` to write it again,
+// with a Go whose unicode.Version is the version of the tables
+// (tablesVersion), or to move the tables to a new version. With a Go of
+// another Unicode version the test is skipped: its tables are different.
 func TestTables(t *testing.T) {
+	if !*update && std.Version != tablesVersion {
+		t.Skipf("the tables are of Unicode %s, this Go has Unicode %s", tablesVersion, std.Version)
+	}
 	src, err := format.Source([]byte(makeTables()))
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +54,7 @@ func makeTables() string {
 package unicode
 
 `)
+	fmt.Fprintf(&b, "// tablesVersion is the Unicode version of the tables (unicode.Version of\n// the Go that made them).\nconst tablesVersion = %q\n\n", std.Version)
 	for _, tab := range []struct {
 		name string
 		t    *std.RangeTable

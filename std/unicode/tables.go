@@ -9,6 +9,10 @@
 
 package unicode
 
+// tablesVersion is the Unicode version of the tables (unicode.Version of
+// the Go that made them).
+const tablesVersion = "17.0.0"
+
 var _L = RangeTable{
 	R16: []Range16{
 		{0x0041, 0x005a, 1},
