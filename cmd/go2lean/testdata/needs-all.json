@@ -1,0 +1,53 @@
+{
+  "models": [
+    {
+      "name": "os.Getenv",
+      "count": 3,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Getenv",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getenv",
+      "positions": [
+        "greet/greet.go:8:20",
+        "shapes/shapes.go:14:5",
+        "shapes/shapes.go:22:30"
+      ]
+    },
+    {
+      "name": "os.Getpid",
+      "count": 1,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Getpid",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getpid",
+      "positions": [
+        "shapes/shapes.go:29:16"
+      ]
+    },
+    {
+      "name": "os.Hostname",
+      "count": 1,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Hostname",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname",
+      "positions": [
+        "greet/greet.go:13:15"
+      ]
+    }
+  ],
+  "unsupported": [
+    {
+      "name": "channels",
+      "count": 3,
+      "positions": [
+        "shapes/shapes.go:27:2",
+        "shapes/shapes.go:28:2",
+        "shapes/shapes.go:29:9"
+      ]
+    },
+    {
+      "name": "make of this type",
+      "count": 1,
+      "positions": [
+        "shapes/shapes.go:27:8"
+      ]
+    }
+  ],
+  "other": [],
+  "packages": []
+}

@@ -155,6 +155,7 @@ If that is not sufficient, we add separation logic (`iris-lean`).
 go2lean init            make the Lake project and pin the Lean toolchain
 go2lean gen ./...       translate packages, write Gen/*.lean, make missing Proofs/*.lean
 go2lean check ./...     gen, then lake build; fail on errors, sorry, or axioms
+go2lean needs ./...     list the library calls with no model and the unsupported constructs
 go2lean run-diff ./...  differential test: Go result against Lean result
 go2lean explore ./...   bounded check of concurrent properties (stage E)
 ```
@@ -411,6 +412,17 @@ If they are not, we change the encoding before we write the translator.
 - Decided: `slices.DeleteFunc` follows the rules of `slices.Delete`: `v = slices.DeleteFunc(v, f)` with a local variable, because Go moves the elements in the memory of its argument (and writes zero values after the new length in Go 1.22 and later).
 - Decided: `slices.IndexFunc` and `slices.ContainsFunc` stop at the first true value, and their spec needs that the function returns for each element (a stronger precondition than Go needs: Go does not call the function after the first true value).
 - Not done (stays with #45): `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc` and `sort.Sort`. The first four need models of the runes of a string with a function (the existing `strings.Trim` and `strings.Fields` models use the set of runes, and `unicode.IsSpace` as a table). `sort.Sort` takes an interface of another package (`sort.Interface`), which the translator does not support. A function literal that changes a variable of the code around it is not supported: a model with a shared variable would be needed. A function that is a result has no contract, so a proof cannot use what `Adder(3)(x)` computes.
+
+### 8.20 go2lean needs (issue #46)
+
+- New: `go2lean needs ./...` lists each call of a library function that has no model, and each unsupported construct, in the code that the contracts reach (the code that `check` translates). It does not stop at the first error. It groups the calls by function, puts the function with the most calls first, and gives the open issue (`modelIssues`) or the links to search for an issue and open one. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON. Other errors (for example, in a contract) and the packages that go2lean could not read are in their own sections.
+- On a copy of `github.com/blang/semver/v4` with `-all`: 9 functions with no model at 47 places (`fmt.Printf` 24, `fmt.Println` 8, `strconv.AppendUint` 6, `strings.ContainsAny` 2, …), and 21 unsupported constructs at 66 places.
+- Decided: the translator records the kind (`NoModel` or `Unsupported`), the name and the issue in each `translate.Error`, where it makes the message, and `needs` reads them. So there is no second list of the functions that have a model.
+- Decided: `needs` is a translation of each package with all the errors kept (`translate.Needs`). `-all` sets `Options.All`, which makes the scope strict, as for a package with no contracts.
+- Decided: a call of a package of another module is not in the list, because the translator translates that package too (`isDep`); its own calls are in the list when `needs` looks at it.
+- Decided: `needs` exits with 0 when it lists missing models, because the list is its result; it exits with 1 only when a package cannot be read. The text shows 5 positions for each item, and the JSON shows all.
+- Decided: an unsupported construct is grouped by its message (such as `channels`), so a message with a type name (`type Range`) is its own group.
+- Not done: a construct inside a construct that is unsupported (for example, a call in the body of a function literal) is not in the list, because the translator does not translate that body.
 
 ## 9. Risks
 

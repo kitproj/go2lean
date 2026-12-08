@@ -48,11 +48,24 @@ Or get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://
 go2lean init                                 # make a Lake project in lean/ that uses the Go2Lean library
 go2lean gen ./mypkg                          # translate; make a proof stub for each new function
 go2lean check ./...                          # gen each package with contracts, then build and check the proofs
+go2lean needs ./...                          # list the library calls with no model and the unsupported constructs
 go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
 go2lean explore ./mypkg                      # search the concurrent programs for a deadlock or a panic
 ```
 
 When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.
+
+`needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the calls by function, puts the function with the most calls first, and gives the open issue for each function or the links to search for one and open one. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. For example:
+
+```
+Library functions with no model: 1, at 2 places
+
+    2  os.Getenv
+       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getenv or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getenv
+       at: shapes/shapes.go:14:5, shapes/shapes.go:22:30
+
+Unsupported constructs: 0, at 0 places
+```
 
 ## Documents
 
@@ -97,6 +110,8 @@ The proof file belongs to you. `go2lean gen` adds a stub for a new function, and
 
 These rules are for a coding agent (or a person) that adds contracts and proofs.
 
+Before you start, and after you add contracts, run `go tool go2lean needs ./...`. It lists all the library calls with no model and the unsupported constructs in the code that the contracts reach, at one time. Plan the trusted functions (see below) from this list before you write proofs.
+
 When a proof fails:
 
 1. Read the build output. `check` names the Go function and the line in the proof file. The Lean error above it shows the condition that `go_verify` could not prove: the hypotheses, and the goal under `⊢`.
@@ -130,7 +145,7 @@ The work is done when all of these are true:
 
 | Path | What it is |
 |---|---|
-| `cmd/go2lean` | The command: `init`, `gen`, `check`, `run-diff` and `explore` |
+| `cmd/go2lean` | The command: `init`, `gen`, `check`, `needs`, `run-diff` and `explore` |
 | `internal/translate` | The translator, and its golden tests in `testdata/` |
 | `internal/diff` | The differential test (`run-diff`) |
 | `internal/golden` | The golden test harness for the translator |

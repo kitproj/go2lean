@@ -73,6 +73,8 @@ mathx.go:7: Clamp: the proof of its contract failed
 
 Now `check` passes. The proof is about the Lean model of `Clamp`, for all the `int` values that satisfy `//lean:requires`.
 
+If `check` says that a library function has no model, or that a construct is unsupported, run `go2lean needs ./...`. It lists all of them at one time, in the code that the contracts reach, with the count and the positions of each one. `go2lean needs -all ./...` does the same for all the code of the packages.
+
 ## 4. A loop
 
 ```go

@@ -85,7 +85,7 @@ func (t *translator) newScope() *scope {
 			}
 		}
 	}
-	if len(roots) == 0 {
+	if len(roots) == 0 || t.opts.All {
 		s.strict = true
 		return s
 	}

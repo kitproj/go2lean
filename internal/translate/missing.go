@@ -39,7 +39,8 @@ func (t *translator) unsupportedIn(n ast.Node, what string, issue int) string {
 	if issue != 0 {
 		next = fmt.Sprintf("add a 👍 to its issue: %s/%d", issuesURL, issue)
 	}
-	return t.errorf(n.Pos(), "unsupported: %s\n    Upgrade go2lean: %s. If it is still unsupported, %s", what, upgradeCmd, next)
+	return t.record(&Error{Pos: t.fset.Position(n.Pos()), Kind: Unsupported, Name: what, Issue: issue,
+		Msg: fmt.Sprintf("unsupported: %s\n    Upgrade go2lean: %s. If it is still unsupported, %s", what, upgradeCmd, next)})
 }
 
 // unsupportedCall records the error for a call that the translator cannot
@@ -109,14 +110,31 @@ func (t *translator) noModel(c *ast.CallExpr, fn *types.Func) string {
 			issue = issueClosures
 		}
 	}
-	next := fmt.Sprintf("add a 👍 to its issue: %s/%d", issuesURL, issue)
+	next := fmt.Sprintf("add a 👍 to its issue: %s", IssueURL(issue))
 	if issue == 0 {
-		next = fmt.Sprintf("search for its issue: %s?q=%s, or open one: %s/new?title=%s",
-			issuesURL, url.QueryEscape(name), issuesURL, url.QueryEscape("Model for "+name))
+		next = fmt.Sprintf("search for its issue: %s, or open one: %s", SearchURL(name), NewIssueURL(name))
 	}
 	version := t.opts.Version
 	if version == "" {
 		version = "dev"
 	}
-	return t.errorf(c.Pos(), "%s has no model in go2lean %s\n    Upgrade go2lean: %s. If it is still missing, %s", name, version, upgradeCmd, next)
+	return t.record(&Error{Pos: t.fset.Position(c.Pos()), Kind: NoModel, Name: name, Issue: issue,
+		Msg: fmt.Sprintf("%s has no model in go2lean %s\n    Upgrade go2lean: %s. If it is still missing, %s", name, version, upgradeCmd, next)})
+}
+
+// IssueURL gives the address of a GitHub issue of go2lean.
+func IssueURL(issue int) string {
+	return fmt.Sprintf("%s/%d", issuesURL, issue)
+}
+
+// SearchURL gives the address that searches the issues for the model of a
+// library function.
+func SearchURL(name string) string {
+	return issuesURL + "?q=" + url.QueryEscape(name)
+}
+
+// NewIssueURL gives the address that opens an issue for the model of a
+// library function.
+func NewIssueURL(name string) string {
+	return issuesURL + "/new?title=" + url.QueryEscape("Model for "+name)
 }

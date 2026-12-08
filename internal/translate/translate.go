@@ -44,6 +44,10 @@ type Options struct {
 	// empty, the messages say "dev".
 	Version string
 
+	// All makes all the code of the package reachable, as if it had no
+	// contracts: each unsupported construct is an error. For go2lean needs -all.
+	All bool
+
 	// exports gives the export data files of the dependencies. A dependency
 	// of the package is translated with the exports of the package, which
 	// already include all of its own dependencies.
@@ -86,7 +90,23 @@ type Result struct {
 type Error struct {
 	Pos token.Position
 	Msg string
+
+	// Kind is NoModel for a call of a library function with no model, and
+	// Unsupported for a construct that the translator does not support.
+	// Else it is empty.
+	Kind string
+	// Name is the function ("strings.Fields") for NoModel, and the construct
+	// ("channels") for Unsupported.
+	Name string
+	// Issue is the open GitHub issue that adds it, or 0.
+	Issue int
 }
+
+// The kinds of Error.
+const (
+	NoModel     = "no-model"
+	Unsupported = "unsupported"
+)
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", filepath.Base(e.Pos.Filename), e.Pos.Line, e.Pos.Column, e.Msg)
@@ -769,7 +789,12 @@ func (t *translator) calledFunc(c *ast.CallExpr) *types.Func {
 // errorf records an error at the position of n and returns a placeholder,
 // so that the translation can continue and find more errors.
 func (t *translator) errorf(pos token.Pos, format string, args ...any) string {
-	t.errs = append(t.errs, &Error{Pos: t.fset.Position(pos), Msg: fmt.Sprintf(format, args...)})
+	return t.record(&Error{Pos: t.fset.Position(pos), Msg: fmt.Sprintf(format, args...)})
+}
+
+// record records an error and returns a placeholder, as errorf does.
+func (t *translator) record(e *Error) string {
+	t.errs = append(t.errs, e)
 	return "sorry"
 }
 

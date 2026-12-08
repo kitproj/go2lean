@@ -67,6 +67,12 @@ func findRoot(leanDir string) string {
 // `go list`, and only the packages that have a //lean: comment are kept,
 // because go2lean translates only the packages that you verify.
 func packageDirs(args []string) ([]string, error) {
+	return listPackageDirs(args, false)
+}
+
+// listPackageDirs is packageDirs. If all is true, it keeps the packages that
+// have no //lean: comment too.
+func listPackageDirs(args []string, all bool) ([]string, error) {
 	var out []string
 	for _, a := range args {
 		if !strings.Contains(a, "...") {
@@ -74,7 +80,8 @@ func packageDirs(args []string) ([]string, error) {
 			continue
 		}
 		var stderr bytes.Buffer
-		cmd := exec.Command("go", "list", "-f", "{{.Dir}}", a)
+		// A directory with only test files is not a package to translate.
+		cmd := exec.Command("go", "list", "-f", "{{if .GoFiles}}{{.Dir}}{{end}}", a)
 		cmd.Stderr = &stderr
 		b, err := cmd.Output()
 		if err != nil {
@@ -86,7 +93,7 @@ func packageDirs(args []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if !ok {
+			if !ok && !all {
 				continue
 			}
 			if rel, err := filepath.Rel(wd, dir); err == nil && !strings.HasPrefix(rel, "..") {
@@ -94,6 +101,9 @@ func packageDirs(args []string) ([]string, error) {
 			}
 			out = append(out, dir)
 		}
+	}
+	if len(out) == 0 && all {
+		return nil, errors.New("no packages")
 	}
 	if len(out) == 0 {
 		return nil, errors.New("no packages with //lean: comments")
