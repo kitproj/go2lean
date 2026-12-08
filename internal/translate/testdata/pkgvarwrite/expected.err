@@ -1,1 +1,2 @@
-input.go:3:5: unsupported: package-level variables that a function changes, or with no value or a call in the value (issue #5)
+input.go:3:5: unsupported: package-level variables that a function changes, or with no value or a call in the value
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

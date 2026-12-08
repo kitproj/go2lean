@@ -1,0 +1,16 @@
+input.go:8:40: strings.Replace has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/41
+input.go:10:38: strings.Title has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=strings.Title, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+strings.Title
+input.go:12:34: unicode.IsUpper has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/44
+input.go:14:1: unsupported: function values
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/45
+input.go:14:49: unsupported: calls of function values
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/45
+input.go:16:36: strings.Map has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/45
+input.go:18:1: unsupported: type strings.Builder
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:18:34: strings.Builder.WriteString has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=strings.Builder.WriteString, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+strings.Builder.WriteString

@@ -143,14 +143,14 @@ func (f *funcCtx) checkAppendRet() {
 		if t.isBuiltinAppend(call) {
 			if own != nil && len(call.Args) > 0 {
 				if id, isID := ast.Unparen(call.Args[0]).(*ast.Ident); isID && t.info.Uses[id] == own {
-					t.unsupported(call, "append to the slice parameter of an append function other than in a return", 5)
+					t.unsupported(call, "append to the slice parameter of an append function other than in a return")
 				}
 			}
 			return true
 		}
 		if callee := t.calledFunc(call); callee != nil {
 			if _, isAppend := t.appendRet[callee]; isAppend {
-				t.unsupported(call, "the result of "+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = "+callee.Name()+"(v, …))", 5)
+				t.unsupported(call, "the result of "+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = "+callee.Name()+"(v, …))")
 			}
 		}
 		return true

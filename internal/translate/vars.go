@@ -74,7 +74,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast
 				}
 			}
 			if !ok {
-				t.unsupported(vs, "package-level variables that a function changes, or with no value or a call in the value", 5)
+				t.unsupported(vs, "package-level variables that a function changes, or with no value or a call in the value")
 				continue
 			}
 			for _, n := range vs.Names {

@@ -106,7 +106,14 @@ When a proof fails:
 
 When go2lean cannot translate the code:
 
-1. Read the error. It gives the Go position and the reason. For a construct that is not supported yet, it also gives the issue, for example `input.go:7:1: unsupported: channels (issue #7)`.
+1. Read the error. It gives the Go position and the reason, and the steps that follow. For example:
+
+   ```
+   port.go:12:9: strings.Replace has no model in go2lean v0.4.0
+       Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/41
+   ```
+
+   Do the steps: a newer version can have the model. A 👍 on the issue, or a new issue, tells the project which models to add next.
 2. Look for the construct in [docs/subset.md](docs/subset.md). It shows what is supported, and the rules for shared memory.
 3. Do not change working production code only to make it translate.
 4. Put the code that go2lean cannot translate in a small function, and give it `//lean:trusted` and a contract. A trusted contract is an axiom: go2lean does not prove it. The axiom check lists each trusted contract, so a person can review it.

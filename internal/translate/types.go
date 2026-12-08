@@ -35,7 +35,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		case types.String:
 			return "GoString"
 		}
-		return t.unsupported(at, "type "+ty.String(), 3)
+		return t.unsupported(at, "type "+ty.String())
 	case *types.TypeParam:
 		return leanName(ty.Obj().Name())
 	case *types.Named:
@@ -59,7 +59,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		if isError(ty) {
 			return "(Option Err)"
 		}
-		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 6)
+		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
 	case *types.Tuple:
 		if ty.Len() == 0 {
 			return "Unit"
@@ -81,20 +81,20 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		switch ty.Elem().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
 			// m[k] would be a second name for the same memory.
-			return t.unsupported(at, "a map of slices, maps or pointers (shared memory)", 5)
+			return t.unsupported(at, "a map of slices, maps or pointers (shared memory)")
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		return "(Option " + t.leanType(ty.Elem(), at) + ")"
 	case *types.Signature:
-		return t.unsupported(at, "function values", 5)
+		return t.unsupportedIn(at, "function values", issueClosures)
 	case *types.Interface:
-		return t.unsupported(at, "interfaces", 6)
+		return t.unsupported(at, "interfaces")
 	case *types.Chan:
-		return t.unsupported(at, "channels", 7)
+		return t.unsupported(at, "channels")
 	}
-	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier), 3)
+	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
 }
 
 // zero gives the Go zero value of a type, as a Lean term.
@@ -131,7 +131,7 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	case *types.Array:
 		return fmt.Sprintf("Slice.ofList (List.replicate %d %s)", u.Len(), atom(t.zero(u.Elem(), at)))
 	}
-	return t.unsupported(at, "zero value of "+types.TypeString(ty, t.qualifier), 3)
+	return t.unsupported(at, "zero value of "+types.TypeString(ty, t.qualifier))
 }
 
 func (t *translator) qualifier(p *types.Package) string {

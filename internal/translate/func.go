@@ -88,7 +88,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.usedNames[leanName(n)] = true
 	}
 	if sig.Variadic() {
-		t.unsupported(fd, "variadic functions", 3)
+		t.unsupported(fd, "variadic functions")
 	}
 	name := t.funcLeanName(obj)
 	if t.monoSuffix != "" {
@@ -248,17 +248,17 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	t := f.t
 	if ind != 1 {
-		t.unsupported(s, "defer in a nested block or a loop", 5)
+		t.unsupported(s, "defer in a nested block or a loop")
 		return
 	}
 	call := s.Call
 	if len(t.inoutArgs(call)) > 0 {
-		t.unsupported(s, "defer of a call that writes a slice or pointer argument", 5)
+		t.unsupported(s, "defer of a call that writes a slice or pointer argument")
 		return
 	}
 	fn := t.calledFunc(call)
 	if fn == nil {
-		t.unsupported(s, "defer of this call", 6)
+		t.unsupported(s, "defer of this call")
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -463,7 +463,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.ExprStmt:
 		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
 		if !ok {
-			t.unsupported(s, "expression statement", 3)
+			t.unsupported(s, "expression statement")
 			return
 		}
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
@@ -492,28 +492,28 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.BranchStmt:
 		switch {
 		case s.Label != nil:
-			t.unsupported(s, "labels", 3)
+			t.unsupported(s, "labels")
 		case s.Tok == token.BREAK && f.switches > 0:
-			t.unsupported(s, "break in a switch", 3)
+			t.unsupported(s, "break in a switch")
 		case (s.Tok == token.BREAK || s.Tok == token.CONTINUE) && f.loops > 0:
 			f.line(ind, s.Tok.String())
 		default:
-			t.unsupported(s, s.Tok.String(), 3)
+			t.unsupported(s, s.Tok.String())
 		}
 	case *ast.RangeStmt:
 		f.rangeStmt(s, ind)
 	case *ast.GoStmt:
-		t.unsupported(s, "go statements", 7)
+		t.unsupported(s, "go statements")
 	case *ast.SendStmt, *ast.SelectStmt:
-		t.unsupported(s, "channels", 7)
+		t.unsupported(s, "channels")
 	case *ast.DeferStmt:
 		f.deferStmt(s, ind)
 	case *ast.LabeledStmt:
-		t.unsupported(s, "labels", 3)
+		t.unsupported(s, "labels")
 	case *ast.TypeSwitchStmt:
 		f.typeSwitch(s, ind)
 	default:
-		t.unsupported(s, fmt.Sprintf("statement %T", s), 3)
+		t.unsupported(s, fmt.Sprintf("statement %T", s))
 	}
 }
 
@@ -524,7 +524,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 		return // folded where used
 	case token.VAR:
 	default:
-		f.t.unsupported(s, "local type declarations", 3)
+		f.t.unsupported(s, "local type declarations")
 		return
 	}
 	for _, sp := range g.Specs {
@@ -540,7 +540,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 			v := f.t.zero(obj.Type(), id)
 			if i < len(vs.Values) {
 				if len(vs.Values) != len(vs.Names) {
-					f.t.unsupported(vs, "var with a multi-value call", 3)
+					f.t.unsupported(vs, "var with a multi-value call")
 					return
 				}
 				v = f.valueAs(vs.Values[i], obj.Type())
@@ -626,7 +626,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok {
 			named, ok := t.info.Types[ta.Type].Type.(*types.Named)
 			if t.ifaceOf(t.info.Types[ta.X].Type) == nil || !ok {
-				t.unsupported(s, "this type assertion", 6)
+				t.unsupported(s, "this type assertion")
 				return
 			}
 			r := f.tmp("r")
@@ -650,7 +650,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		// a, b := f(x)
 		call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
 		if !ok {
-			t.unsupported(s, "this multi-value assignment", 3)
+			t.unsupported(s, "this multi-value assignment")
 			return
 		}
 		r := f.tmp("r")
@@ -818,7 +818,7 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 	}
 	root, steps, ok := f.path(l, ind)
 	if !ok {
-		f.t.unsupported(l, "assignment to this expression", 5)
+		f.t.unsupported(l, "assignment to this expression")
 		return
 	}
 	base := f.ident(root)
@@ -890,7 +890,7 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		return false
 	}
 	if len(call.Args) == 0 || call.Ellipsis.IsValid() {
-		f.t.unsupported(s, "this use of append", 5)
+		f.t.unsupported(s, "this use of append")
 		return true
 	}
 	l, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
@@ -898,7 +898,7 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable.
 		if types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
-			f.t.unsupported(s, "append to a different slice: the two slices can share memory", 5)
+			f.t.unsupported(s, "append to a different slice: the two slices can share memory")
 			return true
 		}
 		cur := f.value(s.Lhs[0])
@@ -912,11 +912,11 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 	}
 	src, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
 	if !ok || f.t.info.Uses[src] != f.t.info.Uses[l] {
-		f.t.unsupported(s, "append to a different slice: the two slices can share memory", 5)
+		f.t.unsupported(s, "append to a different slice: the two slices can share memory")
 		return true
 	}
 	if _, isParam := f.paramNames[f.t.info.Uses[l]]; isParam {
-		f.t.unsupported(s, "append to a slice parameter: the result can share memory with the caller's slice", 5)
+		f.t.unsupported(s, "append to a slice parameter: the result can share memory with the caller's slice")
 		return true
 	}
 	a := f.ident(l)
@@ -962,7 +962,7 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	for k, a := range args {
 		id, ok := ast.Unparen(a).(*ast.Ident)
 		if !ok {
-			t.unsupported(a, "a slice argument that the function writes must be a variable", 3)
+			t.unsupported(a, "a slice argument that the function writes must be a variable")
 			continue
 		}
 		f.line(ind, fmt.Sprintf("%s := %s%s", f.ident(id), r, proj(nres+k, total)))
@@ -1155,11 +1155,11 @@ func (f *funcCtx) checkAliasing() {
 				e = kv.Value
 			}
 			if isSliceVar(e) {
-				t.unsupported(e, "a slice in a struct or a slice shares its memory", 5)
+				t.unsupported(e, "a slice in a struct or a slice shares its memory")
 			}
 			if writes && isPtr(e) && !fresh(e) &&
 				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
-				t.unsupported(e, "a copy of a pointer in a function that writes through a pointer", 5)
+				t.unsupported(e, "a copy of a pointer in a function that writes through a pointer")
 			}
 		}
 	}
@@ -1169,14 +1169,14 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.AssignStmt:
 			for i, r := range n.Rhs {
 				if isSliceVar(r) {
-					t.unsupported(r, "a copy of a slice or map shares its memory", 5)
+					t.unsupported(r, "a copy of a slice or map shares its memory")
 				}
 				// A move such as l.head = l.head.Next: the old value of the
 				// target has no owner after the assignment.
 				move := len(n.Lhs) == len(n.Rhs) &&
 					strings.HasPrefix(types.ExprString(r), types.ExprString(n.Lhs[i])+".")
 				if writes && isPtr(r) && !fresh(r) && !move {
-					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer", 5)
+					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer")
 				}
 				var moved ast.Expr
 				if len(n.Lhs) == len(n.Rhs) {
@@ -1188,31 +1188,31 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.ValueSpec:
 			for _, r := range n.Values {
 				if isSliceVar(r) {
-					t.unsupported(r, "a copy of a slice or map shares its memory", 5)
+					t.unsupported(r, "a copy of a slice or map shares its memory")
 				}
 				if writes && isPtr(r) && !fresh(r) {
-					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer", 5)
+					t.unsupported(r, "a copy of a pointer in a function that writes through a pointer")
 				}
 				checkLit(r, nil)
 			}
 		case *ast.ReturnStmt:
 			for _, r := range n.Results {
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					t.unsupported(r, "return of a slice expression shares memory with the caller", 5)
+					t.unsupported(r, "return of a slice expression shares memory with the caller")
 				}
 				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
-						t.unsupported(r, "return of a slice or map parameter shares memory with the caller", 5)
+						t.unsupported(r, "return of a slice or map parameter shares memory with the caller")
 					}
 				}
 				if isPtr(r) && !fresh(r) {
-					t.unsupported(r, "return of a pointer that is not new shares memory with the caller", 5)
+					t.unsupported(r, "return of a pointer that is not new shares memory with the caller")
 				}
 				checkLit(r, nil)
 			}
 		case *ast.SliceExpr:
 			if !isString(t.info.Types[n.X].Type) && writesSlice {
-				t.unsupported(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)", 5)
+				t.unsupported(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)")
 			}
 		case *ast.CallExpr:
 			seen := map[types.Object]bool{}
@@ -1224,7 +1224,7 @@ func (f *funcCtx) checkAliasing() {
 					}
 					o := t.info.Uses[id]
 					if seen[o] {
-						t.unsupported(a, "the same slice or pointer two times in one call", 5)
+						t.unsupported(a, "the same slice or pointer two times in one call")
 					}
 					seen[o] = true
 				}
@@ -1248,7 +1248,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 			callee := f.t.calledFunc(call)
 			nres := callee.Type().(*types.Signature).Results().Len()
 			if nres != f.sig.Results().Len() {
-				f.t.unsupported(s, "this return", 3)
+				f.t.unsupported(s, "this return")
 				return
 			}
 			total := nres + len(f.t.inoutArgs(call))
@@ -1275,7 +1275,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 	if len(f.deferred) > 0 {
 		// Go evaluates the results, then runs the deferred calls.
 		if len(s.Results) == 1 && f.sig.Results().Len() > 1 {
-			f.t.unsupported(s, "return f() in a function with defer", 5)
+			f.t.unsupported(s, "return f() in a function with defer")
 			return
 		}
 		var vals []string
@@ -1303,7 +1303,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		case len(s.Results) == 0:
 			vals = append(vals, f.resultNames[:len(f.results)]...)
 		case len(s.Results) == 1 && f.sig.Results().Len() > 1:
-			f.t.unsupported(s, "return f() in a function that writes a slice parameter", 3)
+			f.t.unsupported(s, "return f() in a function that writes a slice parameter")
 			return
 		default:
 			for i, r := range s.Results {
@@ -1321,7 +1321,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 	case override == nil && len(s.Results) == 1 && f.sig.Results().Len() > 1:
 		call, ok := ast.Unparen(s.Results[0]).(*ast.CallExpr)
 		if !ok {
-			f.t.unsupported(s, "this return", 3)
+			f.t.unsupported(s, "this return")
 			return
 		}
 		f.line(ind, "return (← "+f.callTerm(call)+")")
@@ -1370,7 +1370,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 				return false
 			case *ast.BranchStmt:
 				if n.Tok == token.CONTINUE {
-					f.t.unsupported(n, "continue in a for loop with a post statement", 3)
+					f.t.unsupported(n, "continue in a for loop with a post statement")
 				}
 			}
 			return true
@@ -1458,7 +1458,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		cc := c.(*ast.CaseClause)
 		for _, st := range cc.Body {
 			if b, ok := st.(*ast.BranchStmt); ok && b.Tok == token.FALLTHROUGH {
-				f.t.unsupported(b, "fallthrough", 3)
+				f.t.unsupported(b, "fallthrough")
 			}
 		}
 		if cc.List == nil {
@@ -1472,7 +1472,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		var conds []string
 		for _, e := range cc.List {
 			if hasCall(f.t.info, e) {
-				f.t.unsupported(e, "a function call in a switch case", 3)
+				f.t.unsupported(e, "a function call in a switch case")
 			}
 			if tag != "" {
 				conds = append(conds, fmt.Sprintf("%s = %s", tag, atom(f.value(e))))
@@ -1676,7 +1676,7 @@ func balanced(s string) bool {
 func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	t := f.t
 	if s.Tok == token.ASSIGN {
-		t.unsupported(s, "range with = (use :=)", 3)
+		t.unsupported(s, "range with = (use :=)")
 		return
 	}
 	xt := t.info.Types[s.X].Type
@@ -1686,7 +1686,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	switch u := xt.Underlying().(type) {
 	case *types.Slice, *types.Array:
 		if hasCall(t.info, s.X) {
-			t.unsupported(s.X, "range over an expression with a call", 3)
+			t.unsupported(s.X, "range over an expression with a call")
 			return
 		}
 		// Go evaluates the range expression one time. The model reads the
@@ -1699,7 +1699,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 				lr, _, _ := f.pathRoot(l)
 				if root != nil && lr != nil && t.info.Uses[lr] == t.info.Uses[root] {
 					if _, isID := ast.Unparen(l).(*ast.Ident); isID || !isVar {
-						t.unsupported(l, "a change of the slice of a range loop in its body", 3)
+						t.unsupported(l, "a change of the slice of a range loop in its body")
 					}
 				}
 			}
@@ -1739,7 +1739,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 			break
 		}
 		if !isSigned(xt) {
-			t.unsupported(s.X, "range over this type", 3)
+			t.unsupported(s.X, "range over this type")
 			return
 		}
 		n = f.tmp("n")
@@ -1755,7 +1755,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		n = f.tmp("n")
 		f.line(ind, fmt.Sprintf("let %s := %s.len", n, src))
 	default:
-		t.unsupported(s.X, "range over "+types.TypeString(xt, t.qualifier), 12)
+		t.unsupported(s.X, "range over "+types.TypeString(xt, t.qualifier))
 		return
 	}
 
@@ -1840,14 +1840,14 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	t := f.t
 	id, ok := ast.Unparen(s.X).(*ast.Ident)
 	if !ok {
-		t.unsupported(s.X, "range over an expression that is not a variable", 12)
+		t.unsupported(s.X, "range over an expression that is not a variable")
 		return ""
 	}
 	obj := t.info.Uses[id]
 	ast.Inspect(s.Body, func(nd ast.Node) bool {
 		check := func(l ast.Expr) {
 			if lr, _, _ := f.pathRoot(l); lr != nil && t.info.Uses[lr] == obj {
-				t.unsupported(l, "a change of the map or string of a range loop in its body", 12)
+				t.unsupported(l, "a change of the map or string of a range loop in its body")
 			}
 		}
 		switch x := nd.(type) {
@@ -2009,7 +2009,7 @@ func (f *funcCtx) typeSwitch(s *ast.TypeSwitchStmt, ind int) {
 	}
 	it := t.ifaceOf(t.info.Types[x].Type)
 	if it == nil {
-		t.unsupported(s, "a type switch on this type", 6)
+		t.unsupported(s, "a type switch on this type")
 		return
 	}
 	f.line(ind, "match "+atom(f.value(x))+" with")
@@ -2027,14 +2027,14 @@ func (f *funcCtx) typeSwitch(s *ast.TypeSwitchStmt, ind int) {
 			hasDefault = true
 			f.line(ind, "| _ =>")
 		case len(cc.List) != 1:
-			t.unsupported(cc, "a type switch case with more than one type", 6)
+			t.unsupported(cc, "a type switch case with more than one type")
 			continue
 		case isNil(t.info, cc.List[0]):
 			f.line(ind, "| .nil =>")
 		default:
 			named, ok := t.info.Types[cc.List[0]].Type.(*types.Named)
 			if !ok {
-				t.unsupported(cc, "this type switch case", 6)
+				t.unsupported(cc, "this type switch case")
 				continue
 			}
 			f.line(ind, fmt.Sprintf("| .%s %s =>", leanName(named.Obj().Name()), bind))

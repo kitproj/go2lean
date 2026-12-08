@@ -54,7 +54,7 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	if v, ok := obj.(*types.Var); ok && v.Parent() == f.t.pkg.Scope() {
 		return "sorry" // pkgVars gave the error at the declaration
 	}
-	return f.t.unsupported(id, "the name "+id.Name, 3)
+	return f.t.unsupported(id, "the name "+id.Name)
 }
 
 func (f *funcCtx) expr(e ast.Expr) val {
@@ -75,7 +75,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if isMap(tv.Type) {
 				return val{s: "(default : " + t.leanType(tv.Type, e) + ")"}
 			}
-			return val{s: t.unsupported(e, "nil of this type", 6)}
+			return val{s: t.unsupported(e, "nil of this type")}
 		}
 		return val{s: f.ident(e)}
 	case *ast.BinaryExpr:
@@ -99,9 +99,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok {
 				return val{s: "(some " + f.compositeLit(lit) + ")"}
 			}
-			return val{s: t.unsupported(e, "the address of a variable (two names for one value)", 5)}
+			return val{s: t.unsupported(e, "the address of a variable (two names for one value)")}
 		case token.ARROW:
-			return val{s: t.unsupported(e, "channels", 7)}
+			return val{s: t.unsupported(e, "channels")}
 		}
 	case *ast.CallExpr:
 		return f.call(e)
@@ -114,11 +114,11 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			}
 			return val{s: atom(x) + "." + leanName(e.Sel.Name)}
 		}
-		return val{s: t.unsupported(e, "this selector", 6)}
+		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}
 	case *ast.FuncLit:
-		return val{s: t.unsupported(e, "function literals", 5)}
+		return val{s: t.unsupportedIn(e, "function literals", issueClosures)}
 	case *ast.IndexExpr:
 		xt := t.typeOf(e.X).Underlying()
 		switch xt.(type) {
@@ -128,7 +128,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			return val{s: fmt.Sprintf("(%s.find %s)", atom(f.value(e.X)), atom(f.value(e.Index)))}
 		default:
 			if !isString(xt) {
-				return val{s: t.unsupported(e, "index of "+types.TypeString(xt, t.qualifier), 6)}
+				return val{s: t.unsupported(e, "index of "+types.TypeString(xt, t.qualifier))}
 			}
 		}
 		a := atom(f.value(e.X))
@@ -146,7 +146,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		// A copy (lean/Go2Lean/Sub.lean). checkAliasing permits a slice
 		// expression on a slice only where no write can be seen through it.
 		if f.pure {
-			return val{s: t.unsupported(e, "a slice expression in a loop condition", 5)}
+			return val{s: t.unsupported(e, "a slice expression in a loop condition")}
 		}
 		x := atom(f.value(e.X))
 		lo, hi := "0", x+".len"
@@ -167,12 +167,12 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		it := t.ifaceOf(t.info.Types[e.X].Type)
 		named, ok := t.info.Types[e.Type].Type.(*types.Named)
 		if it == nil || !ok {
-			return val{s: t.unsupported(e, "this type assertion", 6)}
+			return val{s: t.unsupported(e, "this type assertion")}
 		}
 		return val{s: fmt.Sprintf("(← match %s with | .%s v => pure v | _ => throw (.panic \"interface conversion\"))",
 			atom(f.value(e.X)), leanName(named.Obj().Name()))}
 	}
-	return val{s: t.unsupported(e, fmt.Sprintf("expression %T", e), 3)}
+	return val{s: t.unsupported(e, fmt.Sprintf("expression %T", e))}
 }
 
 // stringLit gives a Go string constant as a Lean GoString: its bytes.
@@ -210,7 +210,7 @@ func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 	case constant.String:
 		return stringLit(constant.StringVal(tv.Value))
 	}
-	return f.t.unsupported(at, "this constant", 3)
+	return f.t.unsupported(at, "this constant")
 }
 
 func (f *funcCtx) binary(e *ast.BinaryExpr) val {
@@ -252,7 +252,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			if isNil(t.info, e.X) {
 				other = e.Y
 			} else if !isNil(t.info, e.Y) {
-				return val{s: t.unsupported(e, "comparison of two interface values", 6)}
+				return val{s: t.unsupported(e, "comparison of two interface values")}
 			}
 			if e.Op == token.EQL {
 				return val{s: atom(f.value(other)) + ".isNil"}
@@ -270,7 +270,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			return val{s: "(" + atom(f.value(other)) + ".live = true)", prop: true}
 		}
 		if isError(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
-			return val{s: t.unsupported(e, "comparison of two error values (each errors.New makes a new error)", 12)}
+			return val{s: t.unsupportedIn(e, "comparison of two error values (each errors.New makes a new error)", issueErrors)}
 		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -278,7 +278,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			if isNil(t.info, e.X) {
 				other = e.Y
 			} else if !isNil(t.info, e.Y) {
-				return val{s: t.unsupported(e, "comparison of two pointers (the model has no pointer identity)", 5)}
+				return val{s: t.unsupported(e, "comparison of two pointers (the model has no pointer identity)")}
 			}
 			fn := ".isNone"
 			if e.Op == token.NEQ {
@@ -289,7 +289,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		_, isTP := xt.(*types.TypeParam)
 		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
-				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier), 3)}
+				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier))}
 			}
 		}
 		op := map[token.Token]string{
@@ -341,7 +341,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 		return "(← GoString.concat " + atom(f.value(x)) + " " + atom(f.value(y)) + ")"
 	}
 	if !isInteger(ty) {
-		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier), 3)
+		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier))
 	}
 	xs := atom(f.value(x))
 	var ys string
@@ -387,11 +387,11 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 	case token.SHL, token.SHR:
 		c := t.info.Types[y].Value
 		if c == nil {
-			return t.unsupported(at, "shift by a value that is not a constant", 3)
+			return t.unsupported(at, "shift by a value that is not a constant")
 		}
 		n, ok := constant.Int64Val(constant.ToInt(c))
 		if !ok || n < 0 || n >= int64(intBits(ty)) {
-			return t.unsupported(at, "shift count that is not less than the width of the type", 3)
+			return t.unsupported(at, "shift count that is not less than the width of the type")
 		}
 		sym := " <<< "
 		if op == token.SHR {
@@ -399,7 +399,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 		}
 		return "(" + xs + sym + strconv.FormatInt(n, 10) + ")"
 	}
-	return t.unsupported(at, "operator "+op.String(), 3)
+	return t.unsupported(at, "operator "+op.String())
 }
 
 func (f *funcCtx) call(c *ast.CallExpr) val {
@@ -412,7 +412,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 			switch b.Name() {
 			case "min", "max":
 				if len(c.Args) == 0 || !isInteger(t.info.Types[c].Type) {
-					return val{s: t.unsupported(c, b.Name()+" on this type", 3)}
+					return val{s: t.unsupported(c, b.Name()+" on this type")}
 				}
 				s := f.value(c.Args[0])
 				for _, a := range c.Args[1:] {
@@ -430,7 +430,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				if isString(at) {
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
 				}
-				return val{s: t.unsupported(c, "len of this type", 6)}
+				return val{s: t.unsupported(c, "len of this type")}
 			case "new":
 				et := t.info.Types[c.Args[0]].Type
 				return val{s: "(some (" + t.zero(et, c) + " : " + t.leanType(et, c) + "))"}
@@ -439,16 +439,16 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				if isMap(mt) {
 					// A size hint has no effect on the map.
 					if len(c.Args) == 2 && t.info.Types[c.Args[1]].Value == nil {
-						return val{s: t.unsupported(c, "make of a map with a size hint that is not a constant", 12)}
+						return val{s: t.unsupported(c, "make of a map with a size hint that is not a constant")}
 					}
 					return val{s: "(GoMap.make : " + t.leanType(mt, c) + ")"}
 				}
 				st, ok := mt.Underlying().(*types.Slice)
 				if !ok {
-					return val{s: t.unsupported(c, "make of this type", 7)}
+					return val{s: t.unsupported(c, "make of this type")}
 				}
 				if len(c.Args) != 2 {
-					return val{s: t.unsupported(c, "make with a capacity", 3)}
+					return val{s: t.unsupported(c, "make with a capacity")}
 				}
 				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.value(c.Args[1])), t.leanType(st.Elem(), c))}
 			case "append":
@@ -463,11 +463,11 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 						return val{s: cur}
 					}
 				}
-				return val{s: t.unsupported(c, "append other than a = append(a, …)", 5)}
+				return val{s: t.unsupported(c, "append other than a = append(a, …)")}
 			case "delete":
-				return val{s: t.unsupported(c, "delete other than as a statement on a map variable", 12)}
+				return val{s: t.unsupported(c, "delete other than as a statement on a map variable")}
 			}
-			return val{s: t.unsupported(c, "builtin "+b.Name(), 3)}
+			return val{s: t.unsupported(c, "builtin "+b.Name())}
 		}
 	}
 	if isErrorsNew(t.info, c) {
@@ -480,7 +480,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 		return val{s: "(← Err.error " + atom(f.value(sel.X)) + ")"}
 	}
 	if len(t.inoutArgs(c)) > 0 {
-		return val{s: t.unsupported(c, "a call of a function that writes a slice argument, in an expression", 3)}
+		return val{s: t.unsupported(c, "a call of a function that writes a slice argument, in an expression")}
 	}
 	return val{s: "(← " + f.callTerm(c) + ")"}
 }
@@ -499,7 +499,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 			return s
 		}
-		return t.unsupported(c, "calls of functions in other packages, of function values, or of methods of interfaces of other packages", 6)
+		return t.unsupportedCall(c)
 	}
 	s := t.funcLeanName(fn)
 	if m, ok := t.stdModel(fn); ok && m.base >= 0 {
@@ -510,7 +510,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			ok = exact && b >= 2 && b <= 36
 		}
 		if !ok {
-			return t.unsupported(c.Args[m.base], "a base that is not a constant from 2 to 36", 3)
+			return t.unsupported(c.Args[m.base], "a base that is not a constant from 2 to 36")
 		}
 	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
@@ -539,18 +539,18 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		_, havePtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer)
 		switch {
 		case wantPtr && !havePtr:
-			return t.unsupported(c, "a method with a pointer receiver on a value (it takes the address of the value)", 5)
+			return t.unsupported(c, "a method with a pointer receiver on a value (it takes the address of the value)")
 		case !wantPtr && havePtr:
 			recv = f.deref(recv)
 		}
 		s += " " + atom(recv)
 	}
 	if c.Ellipsis.IsValid() {
-		t.unsupported(c, "variadic calls", 3)
+		t.unsupported(c, "variadic calls")
 	}
 	if len(c.Args) == 1 {
 		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
-			return t.unsupported(c, "f(g()) with a multi-value g", 3)
+			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
 	params := fn.Type().(*types.Signature).Params()
@@ -580,7 +580,7 @@ func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	t := f.t
 	if len(c.Args) != 1 {
-		return t.unsupported(c, "this conversion", 3)
+		return t.unsupported(c, "this conversion")
 	}
 	from := t.info.Types[c.Args[0]].Type
 	if types.Identical(from.Underlying(), to.Underlying()) {
@@ -598,7 +598,7 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 		return "(GoString.toSlice " + atom(f.value(c.Args[0])) + ")"
 	}
 	if !isInteger(from) || !isInteger(to) {
-		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier), 3)
+		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
 	}
 	lt := t.leanType(to, c)
 	if lt == t.leanType(from, c) {
@@ -629,7 +629,7 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			if kv, ok := el.(*ast.KeyValueExpr); ok {
 				k, ok := constant.Int64Val(t.info.Types[kv.Key].Value)
 				if !ok || k < int64(pos) {
-					return t.unsupported(el, "keys in a slice literal that are not in increasing order", 3)
+					return t.unsupported(el, "keys in a slice literal that are not in increasing order")
 				}
 				for int64(pos) < k {
 					elems = append(elems, t.zero(elemType, e))
@@ -664,7 +664,7 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 	}
 	st, ok := ty.Underlying().(*types.Struct)
 	if !ok {
-		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier), 6)
+		return t.unsupported(e, "composite literals of "+types.TypeString(ty, t.qualifier))
 	}
 	lt := t.leanType(ty, e)
 	if len(e.Elts) == 0 {
@@ -702,13 +702,13 @@ func isPkgFunc(info *types.Info, c *ast.CallExpr, path, name string) bool {
 func (f *funcCtx) errorf(c *ast.CallExpr) string {
 	t := f.t
 	if c.Ellipsis.IsValid() {
-		return t.unsupported(c, "fmt.Errorf with args...", 3)
+		return t.unsupported(c, "fmt.Errorf with args...")
 	}
 	var args []string
 	for _, a := range c.Args[1:] {
 		at := t.info.Types[a].Type
 		if !isInteger(at) && !isString(at) && !isBool(at) && !isError(at) {
-			return t.unsupported(a, "an argument of fmt.Errorf of type "+types.TypeString(at, t.qualifier), 3)
+			return t.unsupported(a, "an argument of fmt.Errorf of type "+types.TypeString(at, t.qualifier))
 		}
 		args = append(args, "goShow "+atom(f.valueAs(a, at)))
 	}

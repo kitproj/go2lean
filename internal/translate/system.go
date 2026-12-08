@@ -111,7 +111,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	}
 	add(entry)
 	if sig := t.info.Defs[entry.Name].Type().(*types.Signature); sig.Params().Len() > 0 || sig.Results().Len() > 0 {
-		t.unsupported(entry, "a //lean:system function with parameters or results", 7)
+		t.unsupported(entry, "a //lean:system function with parameters or results")
 	}
 
 	var parts []string
@@ -139,7 +139,7 @@ func (sf *sysFunc) lean() string {
 }
 
 func (sf *sysFunc) errorf(n ast.Node, what string) {
-	sf.t.unsupported(n, what+" in a concurrent program", 7)
+	sf.t.unsupported(n, what+" in a concurrent program")
 }
 
 func (sf *sysFunc) local(obj types.Object) int {
