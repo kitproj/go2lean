@@ -30,7 +30,7 @@ A contract is a Go expression, type-checked by `go/types` in the scope of the fu
 - `perm(a, b)`: `a` and `b` have the same elements, in any order.
 - On strings: `len(s)` (bytes), `s[i]` (a byte, from 0 to 255), `==`, and string literals.
 - On maps: `m[k]` (the value of `k`, or the zero value), `has(m, k)` (`k` is a key of `m`), `len(m)`, `m == nil` and `m != nil`.
-- On `error` values: `err == nil` and `err != nil`.
+- On `error` values: `err == nil`, `err != nil`, `err == ErrX` and `err != ErrX` for a sentinel `ErrX` (a package-level `var ErrX = errors.New("…")`, or `strconv.ErrSyntax` and `strconv.ErrRange`), and `errors.Is(err, ErrX)` (`errorsIs` in Lean: `err` is `ErrX` or wraps it). The target of `errors.Is` must be a sentinel or nil. For example, `//lean:ensures (key == "") == errors.Is(err, ErrEmpty)` (see `examples/errs`).
 - On pointers: `p == nil`, `p != nil`, `p.f` and `*p`. A nil pointer reads as the zero value in a contract, so guard it with `p != nil`. `old(p).f` is the field at the call.
 - `length(p)`: the number of nodes in a chain from `p`, for a struct type with one field that points to the same type (a linked list). It is a good `//lean:decreases` measure for a loop that walks a list.
 - `T(x)` between integer types, where `T` holds each value of `x` (for example `rune(b)` for a byte `b`).
@@ -48,5 +48,5 @@ In each loop invariant, `entry(x)` is the value of the variable `x` when the loo
 
 ## Examples
 
-See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`), `utf8` (a copy of the standard library package `unicode/utf8`, with tables, bytes and slice expressions), `port` (a copy of `Port.Unstring` from Kit, with `strings.Split`, `strconv.ParseUint` and `decimal`), `probe` and `httpget` (copies of code from Kit, with `strconv.ParseUint`, `strings.ToLower` and `fmt.Sprintf`), `text` (each string function that has a model).
+See `examples/`: `numbers` (loops and division), `binsearch` and `sort` (quantifiers, `old` and `perm`), `features` (structs, `switch`, multiple results), `wordcount` (maps, `has`, `iterations()`), `parse` (strings, `error` values, `//lean:may_panic`), `utf8` (a copy of the standard library package `unicode/utf8`, with tables, bytes and slice expressions), `port` (a copy of `Port.Unstring` from Kit, with `strings.Split`, `strconv.ParseUint` and `decimal`), `probe` and `httpget` (copies of code from Kit, with `strconv.ParseUint`, `strings.ToLower` and `fmt.Sprintf`), `text` (each string function that has a model), `errs` (sentinels, `%w`, `errors.Is`, `errors.As`, `errors.Join`, `errors.Unwrap` and an error type of the package).
 

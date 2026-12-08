@@ -10,15 +10,15 @@ set_option linter.unusedVariables false
 namespace Examples.Parse
 
 /-- `func Digit(s string) (d int, err error)` (parse.go:11) -/
-def Digit (s : GoString) : GoM (Int64 × (Option Err)) := do
+def Digit (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   let mut d : Int64 := 0
-  let mut err : (Option Err) := none
+  let mut err : (Option Go2Lean.Err) := none
   if s.len ≠ 1 then
     return (0, (errorsNew (GoString.ofList [110, 111, 116, 32, 111, 110, 101, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114])))
   let c : UInt8 := (← s.get 0)
   if (c < 48) ∨ (c > 57) then
     return (0, (errorsNew (GoString.ofList [110, 111, 116, 32, 97, 32, 100, 105, 103, 105, 116])))
-  return ((conv (c - 48) : Int64), (none : Option Err))
+  return ((conv (c - 48) : Int64), (none : Option Go2Lean.Err))
 
 /-- The contract of `Digit`. -/
 abbrev Digit.spec : Prop :=
@@ -26,9 +26,9 @@ abbrev Digit.spec : Prop :=
     ⦃ True ⦄ Digit s ⦃ fun (d, err) => ((err = none) ↔ ((((s.size : Int) = 1) ∧ (48 ≤ ((s.at! (Int.toNat 0)).toNat : Int))) ∧ (((s.at! (Int.toNat 0)).toNat : Int) ≤ 57))) ∧ ((err = none) → ((0 ≤ d.toInt) ∧ (d.toInt ≤ 9))) ⦄
 
 /-- `func DigitSum(s string) (sum int, err error)` (parse.go:28) -/
-def DigitSum (s : GoString) : GoM (Int64 × (Option Err)) := do
+def DigitSum (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   let mut sum : Int64 := 0
-  let mut err : (Option Err) := none
+  let mut err : (Option Go2Lean.Err) := none
   let mut ok : Bool := true
   let mut i : Int64 := 0
   while (decide (i < s.len)) && ok
@@ -46,7 +46,7 @@ def DigitSum (s : GoString) : GoM (Int64 × (Option Err)) := do
     i := i + 1
   if !ok then
     return (0, (errorsNew (GoString.ofList [110, 111, 116, 32, 97, 32, 100, 105, 103, 105, 116])))
-  return (sum, (none : Option Err))
+  return (sum, (none : Option Go2Lean.Err))
 
 /-- The contract of `DigitSum`. -/
 abbrev DigitSum.spec : Prop :=
@@ -54,21 +54,21 @@ abbrev DigitSum.spec : Prop :=
     ⦃ (s.size : Int) ≤ 1000000000000 ⦄ DigitSum s ⦃ fun (sum, err) => (err = none) → ((0 ≤ sum.toInt) ∧ (sum.toInt ≤ (9 * (s.size : Int)))) ⦄
 
 /-- `func Describe(err error) string` (parse.go:50) -/
-def Describe (err : (Option Err)) : GoM GoString := do
+def Describe (err : (Option Go2Lean.Err)) : GoM GoString := do
   if err.isNone then
     return GoString.ofList [111, 107]
   return (← Err.error err)
 
 /-- The contract of `Describe`. -/
 abbrev Describe.spec : Prop :=
-  ∀ (err : (Option Err)),
+  ∀ (err : (Option Go2Lean.Err)),
     ⦃ True ⦄ Describe err ⦃ fun result => (err = none) → (result = (GoString.ofList [111, 107])) ⦄
 
 /-- `func MustDigit(s string) int` (parse.go:61) -/
 def MustDigit (s : GoString) : GoM Int64 := do
   let r ← Digit s
   let d : Int64 := r.1
-  let err : (Option Err) := r.2
+  let err : (Option Go2Lean.Err) := r.2
   if err.isSome then
     throw (.panic "not a digit")
   return d

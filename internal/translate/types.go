@@ -57,7 +57,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
 		}
 		if isError(ty) {
-			return "(Option Err)"
+			return "(Option Go2Lean.Err)"
 		}
 		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
 	case *types.Tuple:

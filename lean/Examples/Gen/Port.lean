@@ -16,12 +16,12 @@ structure Port where
   deriving Repr, DecidableEq, Inhabited
 
 /-- `func (p *Port) Unstring(s string) error` (port.go:33) -/
-def Port.Unstring (p : (Option Port)) (s : GoString) : GoM ((Option Err) × (Option Port)) := do
+def Port.Unstring (p : (Option Port)) (s : GoString) : GoM ((Option Go2Lean.Err) × (Option Port)) := do
   let mut p_1 := p
   let parts : (Slice GoString) := (← Std.stringsSplit s (GoString.ofList [58]))
   let r ← Std.strconvParseUint (← parts.get 0) 10 16
   let containerPort : UInt64 := r.1
-  let err : (Option Err) := r.2
+  let err : (Option Go2Lean.Err) := r.2
   p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with ContainerPort := (conv containerPort : UInt16) })
   if parts.len = 1 then
     let v := (← Ptr.get p_1).ContainerPort
@@ -32,7 +32,7 @@ def Port.Unstring (p : (Option Port)) (s : GoString) : GoM ((Option Err) × (Opt
       return (err, p_1)
     let r_1 ← Std.strconvParseUint (← parts.get 1) 10 16
     let hostPort : UInt64 := r_1.1
-    let err_1 : (Option Err) := r_1.2
+    let err_1 : (Option Go2Lean.Err) := r_1.2
     p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with HostPort := (conv hostPort : UInt16) })
     return (err_1, p_1)
   else
@@ -44,11 +44,11 @@ abbrev Port.Unstring.spec : Prop :=
     ⦃ (p ≠ none) ∧ ((s.size : Int) < 1000000000000) ⦄ Port.Unstring p s ⦃ fun (result, p') => (p' ≠ none) ∧ ((result = none) ↔ ((((((Strings.splitSlice s (GoString.ofList [58])).size : Int) ≤ 2) ∧ (0 ≤ (Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 0))))) ∧ ((Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 0))) ≤ 65535)) ∧ ((((Strings.splitSlice s (GoString.ofList [58])).size : Int) = 2) → ((0 ≤ (Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 1)))) ∧ ((Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 1))) ≤ 65535))))) ∧ ((result = none) → (((p'.getD default).ContainerPort.toNat : Int) = (Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 0))))) ∧ (((result = none) ∧ (((Strings.splitSlice s (GoString.ofList [58])).size : Int) = 1)) → (((p'.getD default).HostPort.toNat : Int) = ((p'.getD default).ContainerPort.toNat : Int))) ∧ (((result = none) ∧ (((Strings.splitSlice s (GoString.ofList [58])).size : Int) = 2)) → (((p'.getD default).HostPort.toNat : Int) = (Strconv.decimal ((Strings.splitSlice s (GoString.ofList [58])).at! (Int.toNat 1))))) ∧ ((((Strings.splitSlice s (GoString.ofList [58])).size : Int) > 2) → (result ≠ none)) ⦄
 
 /-- `func Parse(s string) (Port, error)` (port.go:58) -/
-def Parse (s : GoString) : GoM (Port × (Option Err)) := do
+def Parse (s : GoString) : GoM (Port × (Option Go2Lean.Err)) := do
   let mut p : (Option Port) := some ({} : Port)
   let r ← Port.Unstring p s
   p := r.2
-  let err : (Option Err) := r.1
+  let err : (Option Go2Lean.Err) := r.1
   return ((← Ptr.get p), err)
 
 /-- The contract of `Parse`. -/

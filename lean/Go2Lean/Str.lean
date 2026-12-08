@@ -6,9 +6,11 @@ of bytes, and `s[i]` is a byte. A string literal is its UTF-8 bytes. `range`
 over a string decodes UTF-8 runes, as Go does: a byte that does not start a
 valid encoding gives the rune U+FFFD and a width of one byte.
 
-An `error` value is `none` (nil) or `some e`, where `e.msg` is the text that
-`err.Error()` gives. Only `errors.New` makes one. Two errors that are not nil
-are not compared: in Go, each `errors.New` makes a new pointer.
+An `error` value is `none` (nil) or `some e` (`Err`). `Err` keeps the text
+that `err.Error()` gives, the identity of a sentinel (`errors.New` in a
+package-level variable), and the errors that an error wraps.
+`lean/Go2Lean/Errors.lean` has the models of `errors.Is`, `errors.As`,
+`errors.Unwrap` and `errors.Join`.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
@@ -216,28 +218,117 @@ attribute [go_simp] UInt32.lt_iff_toNat_lt UInt32.le_iff_toNat_le
   show (if a ≤ b then b else a).toInt = _
   split <;> rename_i h <;> rw [Int64.le_iff_toInt_le] at h <;> omega
 
-/-- A Go `error` value that is not nil. -/
-structure Err where
-  msg : GoString
-  deriving DecidableEq, Inhabited, Repr
+/-- A field of a value of an error type of a package, other than a field of
+type `error`: an integer, a `bool` or a string. -/
+inductive ErrField where
+  | int8 (x : Int8)
+  | int16 (x : Int16)
+  | int32 (x : Int32)
+  | int64 (x : Int64)
+  | uint8 (x : UInt8)
+  | uint16 (x : UInt16)
+  | uint32 (x : UInt32)
+  | uint64 (x : UInt64)
+  | bool (x : Bool)
+  | str (x : GoString)
+  deriving Inhabited, Repr
 
-/-- Go `errors.New(msg)`. -/
-def errorsNew (msg : GoString) : Option Err := some ⟨msg⟩
+/-- A Go `error` value that is not nil. The model keeps what `errors.Is`,
+`errors.As` and `errors.Unwrap` read: the identity of a sentinel, and the
+errors that each error wraps. -/
+inductive Err where
+  /-- `errors.New(msg)`. `id` is the full name of the package-level variable
+  that holds it (a sentinel), or `none` for a call in a function: each call makes a
+  new error, which no `errors.Is` target can be. -/
+  | new (id : Option String) (msg : GoString)
+  /-- `fmt.Errorf` with one `%w` verb (`*fmt.wrapError`), or a
+  `*strconv.NumError`: the text and the error that `Unwrap()` gives. -/
+  | wrap (msg : GoString) (err : Option Err)
+  /-- `fmt.Errorf` with two or more `%w` verbs (`*fmt.wrapErrors`): the text
+  and the errors of the `%w` verbs that are not nil. -/
+  | wrapList (msg : GoString) (errs : List Err)
+  /-- `errors.Join(errs...)`: the errors that are not nil. -/
+  | join (errs : List Err)
+  /-- A value of an error type of a package (`ErrType`): the name of the
+  type, its fields (the `error` fields apart), the text of its `Error()`
+  method, and the error that its `Unwrap()` method gives. -/
+  | val (ty : String) (fields : List ErrField) (errs : List (Option Err))
+      (msg : GoString) (unwrap : Option Err)
+  deriving Inhabited, Repr
+
+namespace Err
+
+/-- Go `e.Error()` on an error that is not nil. The text of `errors.Join` is
+the texts of its errors, with a new line between them. (Its length is less
+than 2^63 in a real program, which runs out of memory before; the model
+gives "" there.) -/
+def text : Err → GoString
+  | .new _ m => m
+  | .wrap m _ => m
+  | .wrapList m _ => m
+  | .val _ _ _ m _ => m
+  | .join errs =>
+    let l := List.intercalate [10] ((errs.map text).map (·.data.toList))
+    if hl : l.length < 2 ^ 63 then ⟨l.toArray, by simpa using hl⟩ else default
+
+/-- The errors that `errors.Is` and `errors.As` visit, in the order of Go:
+the error, then the tree of the errors that it wraps, depth first. -/
+def chain : Err → List Err
+  | e@(.new _ _) => [e]
+  | e@(.wrap _ none) => [e]
+  | e@(.wrap _ (some x)) => e :: x.chain
+  | e@(.wrapList _ l) => e :: (l.map chain).flatten
+  | e@(.join l) => e :: (l.map chain).flatten
+  | e@(.val _ _ _ _ none) => [e]
+  | e@(.val _ _ _ _ (some x)) => e :: x.chain
+
+/-- The name of the sentinel, for an error of `errors.New` in a
+package-level variable. -/
+def sentinel : Err → Option String
+  | .new id _ => id
+  | _ => none
+
+end Err
+
+/-- Go `errors.New(msg)` in a function: a new error. -/
+def errorsNew (msg : GoString) : Option Err := some (.new none msg)
 
 @[simp, go_simp] theorem errorsNew_ne_none (msg : GoString) : (errorsNew msg = none) ↔ False := by
   simp [errorsNew]
 
 @[simp, go_simp] theorem errorsNew_isSome (msg : GoString) : (errorsNew msg).isSome = true := rfl
 
+/-- `var ErrX = errors.New(msg)` at the package level: a sentinel. `id` is
+the full Lean name of the variable (or "strconv.ErrSyntax" and the like for
+the standard library), so that no other error has it. -/
+def errorsSentinel (id : String) (msg : GoString) : Option Err := some (.new (some id) msg)
+
+@[simp, go_simp] theorem errorsSentinel_ne_none (id : String) (msg : GoString) :
+    (errorsSentinel id msg = none) ↔ False := by
+  simp [errorsSentinel]
+
+@[simp, go_simp] theorem errorsSentinel_isSome (id : String) (msg : GoString) :
+    (errorsSentinel id msg).isSome = true := rfl
+
 /-- Go `err.Error()`. It panics if `err` is nil. -/
 def Err.error (e : Option Err) : GoM GoString :=
   match e with
-  | some e => pure e.msg
+  | some e => pure e.text
   | none => throw (.panic "invalid memory address or nil pointer dereference")
 
+/-- The text of an error, or "" for nil: for contracts and specs. -/
+def Err.textOf (e : Option Err) : GoString := (e.map Err.text).getD default
+
 @[spec] theorem Err.error_spec (e : Option Err) :
-    ⦃ e.isSome = true ⦄ Err.error e ⦃ fun r => some (Err.mk r) = e ⦄ := by
-  cases e <;> vcgen [Err.error] <;> simp_all
+    ⦃ e.isSome = true ⦄ Err.error e ⦃ fun r => r = Err.textOf e ⦄ := by
+  cases e <;> vcgen [Err.error] <;> simp_all [Err.textOf]
+
+@[simp, go_simp] theorem Err.textOf_errorsNew (msg : GoString) : Err.textOf (errorsNew msg) = msg := by
+  simp [Err.textOf, errorsNew, Err.text]
+
+@[simp, go_simp] theorem Err.textOf_errorsSentinel (id : String) (msg : GoString) :
+    Err.textOf (errorsSentinel id msg) = msg := by
+  simp [Err.textOf, errorsSentinel, Err.text]
 
 theorem GoString.size_runeSlice_le (s : GoString) : s.runeSlice.data.size ≤ s.data.size := by
   simp only [GoString.runeSlice, List.size_toArray]

@@ -321,6 +321,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if n, ok := c.name(obj); ok {
 			return c.typed(n, obj.Type())
 		}
+		if l, _, ok := c.f.t.sentinelIn(c.info, e); ok {
+			return specVal{s: l, kind: kOther}
+		}
 		if c.old {
 			return c.errorf("old can name only parameters")
 		}
@@ -348,6 +351,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 	case *ast.SelectorExpr:
 		sel, ok := c.info.Selections[e]
 		if !ok || sel.Kind() != types.FieldVal {
+			if l, _, ok := c.f.t.sentinelIn(c.info, e); ok {
+				return specVal{s: l, kind: kOther}
+			}
 			return c.errorf("unsupported selector")
 		}
 		x := c.expr(e.X)
@@ -398,6 +404,21 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 							return specVal{s: "(" + atom(v.s) + op + leanName(it.Name()) + ".nil)", kind: kProp}
 						}
 					}
+				}
+			}
+			// err == ErrX: err is the sentinel ErrX.
+			if isError(c.info.Types[e.X].Type) && isError(c.info.Types[e.Y].Type) {
+				for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+					if _, id, ok := c.f.t.sentinelIn(c.info, pair[1]); ok {
+						s := "(Err.isSentinel " + atom(c.expr(pair[0]).s) + " " + strconv.Quote(id) + " = true)"
+						if e.Op == token.NEQ {
+							s = "(¬ " + s + ")"
+						}
+						return specVal{s: s, kind: kProp}
+					}
+				}
+				if !isNil(c.info, e.X) && !isNil(c.info, e.Y) {
+					return c.errorf("== on two errors needs nil or a package-level variable with an errors.New value")
 				}
 			}
 			// m == nil on a map: the map is nil.
@@ -468,6 +489,20 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			return c.errorf("a conversion that can change the value (use a wider type)")
 		}
 		return c.expr(e.Args[0])
+	}
+	if isPkgFunc(c.info, e, "errors", "Is") {
+		var target string
+		switch {
+		case isNil(c.info, e.Args[1]):
+			target = "none"
+		default:
+			l, _, ok := c.f.t.sentinelIn(c.info, e.Args[1])
+			if !ok {
+				return c.errorf("the target of errors.Is must be nil or a package-level variable with an errors.New value")
+			}
+			target = l
+		}
+		return specVal{s: "(errorsIs " + atom(c.expr(e.Args[0]).s) + " " + target + " = true)", kind: kProp}
 	}
 	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok {
 		// A call of a standard library function with a model for contracts,

@@ -15,7 +15,11 @@ import (
 // type and its value (fmtArg), and the translator rejects an argument whose
 // text Go can make from more than its type and value: a named type (it can
 // have a String method), and the dynamic type of an error (%T, %d, %#v,
-// and an extra argument print it).
+// and an extra argument print it). A value of an error type of the package
+// is an error argument: fmt prints the text of its Error method.
+//
+// The arguments of the %w verbs of fmt.Errorf are the errors that the error
+// wraps (errorfW, errorfWs in lean/Go2Lean/Strings.lean).
 
 // fmtCall translates fmt.Errorf, fmt.Sprintf or fmt.Sprint, or gives ok
 // false if c is not a call of one of them.
@@ -49,7 +53,22 @@ func (f *funcCtx) fmtCall(c *ast.CallExpr) (string, bool) {
 		}
 		format := atom(f.value(c.Args[0]))
 		if name == "Errorf" {
-			return "(errorf " + format + " " + args + ")", true
+			// The arguments of the %w verbs are the errors that the error
+			// wraps. fmt.Errorf with one %w has an Unwrap() error method,
+			// and with more an Unwrap() []error method.
+			var ws []string
+			for i, v := range verbs {
+				if v.verb == 'w' {
+					ws = append(ws, f.valueAs(c.Args[1+i], types.Universe.Lookup("error").Type()))
+				}
+			}
+			switch len(ws) {
+			case 0:
+				return "(errorf " + format + " " + args + ")", true
+			case 1:
+				return "(errorfW " + format + " " + args + " " + atom(ws[0]) + ")", true
+			}
+			return "(errorfWs " + format + " " + args + " [" + strings.Join(ws, ", ") + "])", true
 		}
 		return "(← Std.fmtSprintf " + format + " " + args + ")", true
 	}
@@ -64,6 +83,11 @@ func (f *funcCtx) fmtArgs(c *ast.CallExpr, name string, args []ast.Expr, verbs [
 	var out []string
 	for i, a := range args {
 		at := types.Default(t.info.Types[a].Type)
+		if !isError(at) && t.errTypeOf(at) != nil {
+			// A value of an error type of the package: fmt prints the text
+			// of its Error method, as for an error.
+			at = types.Universe.Lookup("error").Type()
+		}
 		if isError(at) {
 			if name != "Sprint" {
 				// An error argument needs a verb that prints its text.
@@ -73,6 +97,9 @@ func (f *funcCtx) fmtArgs(c *ast.CallExpr, name string, args []ast.Expr, verbs [
 			}
 			out = append(out, "fmtErrArg "+atom(f.valueAs(a, at)))
 			continue
+		}
+		if verbs != nil && i < len(verbs) && verbs[i].verb == 'w' {
+			return t.unsupported(a, "a %w verb with an argument that is not an error"), false
 		}
 		b, ok := types.Unalias(at).(*types.Basic)
 		if !ok || (!isInteger(b) && !isString(b) && !isBool(b)) {

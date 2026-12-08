@@ -10,7 +10,8 @@ import (
 
 // pkgVars checks the package-level variables. A variable that no function
 // changes, with an initial value that has no call, is a constant in the
-// model: a Lean definition. Lookup tables are the usual case. Other
+// model: a Lean definition. Lookup tables are the usual case. A variable
+// with the value errors.New("…") is a sentinel error (see errors.go). Other
 // package-level variables are shared state, which the model does not have.
 func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast.ValueSpec {
 	written := map[types.Object]bool{}
@@ -63,13 +64,14 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast
 	}
 	var out []*ast.ValueSpec
 	t.pkgVarNames = map[types.Object]string{}
+	t.sentinels = map[types.Object]bool{}
 	for _, d := range decls {
 		for _, s := range d.Specs {
 			vs := s.(*ast.ValueSpec)
 			ok := len(vs.Values) == len(vs.Names)
 			for i, n := range vs.Names {
 				obj := t.info.Defs[n]
-				if !ok || written[obj] || hasCall(t.info, vs.Values[i]) {
+				if !ok || written[obj] || (hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i])) {
 					ok = false
 				}
 			}
@@ -77,8 +79,11 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast
 				t.unsupported(vs, "package-level variables that a function changes, or with no value or a call in the value")
 				continue
 			}
-			for _, n := range vs.Names {
+			for i, n := range vs.Names {
 				t.pkgVarNames[t.info.Defs[n]] = leanName(n.Name)
+				if isSentinelInit(t.info, vs.Values[i]) {
+					t.sentinels[t.info.Defs[n]] = true
+				}
 			}
 			out = append(out, vs)
 		}
@@ -92,6 +97,13 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 	var b strings.Builder
 	for i, n := range vs.Names {
 		obj := t.info.Defs[n]
+		if t.sentinels[obj] {
+			// A sentinel: its identity is its import path and name.
+			msg := ast.Unparen(vs.Values[i]).(*ast.CallExpr).Args[0]
+			fmt.Fprintf(&b, "/-- `var %s = errors.New(…)` (no function changes it): a sentinel error. -/\n", n.Name)
+			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(f.value(msg)))
+			continue
+		}
 		if a, ok := obj.Type().Underlying().(*types.Array); ok && a.Len() > 32 {
 			// The proof of the length of a long literal is deep.
 			b.WriteString("set_option maxRecDepth 20000 in\n")

@@ -28,9 +28,9 @@ abbrev Split.spec : Prop :=
     ⦃ (s.size : Int) < 1000000000000 ⦄ Split s sep ⦃ fun result => ((sep.size : Int) > 0) → ((result.size : Int) ≥ 1) ⦄
 
 /-- `func Port(s string) (n uint16, err error)` (text.go:32) -/
-def Port (s : GoString) : GoM (UInt16 × (Option Err)) := do
+def Port (s : GoString) : GoM (UInt16 × (Option Go2Lean.Err)) := do
   let mut n : UInt16 := 0
-  let mut err : (Option Err) := none
+  let mut err : (Option Go2Lean.Err) := none
   let r ← Std.strconvParseUint s 10 16
   let v : UInt64 := r.1
   err := r.2
@@ -42,7 +42,7 @@ abbrev Port.spec : Prop :=
     ⦃ True ⦄ Port s ⦃ fun (n, err) => ((err = none) ↔ ((0 ≤ (Strconv.decimal s)) ∧ ((Strconv.decimal s) ≤ 65535))) ∧ ((err = none) → ((n.toNat : Int) = (Strconv.decimal s))) ⦄
 
 /-- `func Hex64(s string) (uint64, error)` (text.go:40) -/
-def Hex64 (s : GoString) : GoM (UInt64 × (Option Err)) := do
+def Hex64 (s : GoString) : GoM (UInt64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseUint s 16 64)
 
 /-- The contract of `Hex64`. -/
@@ -51,7 +51,7 @@ abbrev Hex64.spec : Prop :=
     ⦃ True ⦄ Hex64 s ⦃ fun (result0, result1) => (result1 ≠ none) ∨ (result1 = none) ⦄
 
 /-- `func Bin(s string) (uint64, error)` (text.go:47) -/
-def Bin (s : GoString) : GoM (UInt64 × (Option Err)) := do
+def Bin (s : GoString) : GoM (UInt64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseUint s 2 0)
 
 /-- The contract of `Bin`. -/
@@ -60,7 +60,7 @@ abbrev Bin.spec : Prop :=
     ⦃ True ⦄ Bin s ⦃ fun (result0, result1) => (result1 ≠ none) ∨ (result1 = none) ⦄
 
 /-- `func Base36(s string) (uint64, error)` (text.go:54) -/
-def Base36 (s : GoString) : GoM (UInt64 × (Option Err)) := do
+def Base36 (s : GoString) : GoM (UInt64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseUint s 36 8)
 
 /-- The contract of `Base36`. -/
@@ -69,7 +69,7 @@ abbrev Base36.spec : Prop :=
     ⦃ True ⦄ Base36 s ⦃ fun (result0, result1) => (result1 ≠ none) ∨ (result1 = none) ⦄
 
 /-- `func BadBitSize(s string) (uint64, error)` (text.go:62) -/
-def BadBitSize (s : GoString) : GoM (UInt64 × (Option Err)) := do
+def BadBitSize (s : GoString) : GoM (UInt64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseUint s 10 65)
 
 /-- The contract of `BadBitSize`. -/
@@ -78,7 +78,7 @@ abbrev BadBitSize.spec : Prop :=
     ⦃ True ⦄ BadBitSize s ⦃ fun (result0, result1) => result1 ≠ none ⦄
 
 /-- `func Errorf(s string, n int) error` (text.go:69) -/
-def Errorf (s : GoString) (n : Int64) : GoM (Option Err) := do
+def Errorf (s : GoString) (n : Int64) : GoM (Option Go2Lean.Err) := do
   return errorf (GoString.ofList [98, 97, 100, 32, 37, 113, 32, 97, 116, 32, 37, 100]) [fmtArg "string" s, fmtArg "int" n]
 
 /-- The contract of `Errorf`. -/
@@ -180,7 +180,7 @@ abbrev ToLower.spec : Prop :=
     ⦃ True ⦄ ToLower s ⦃ fun result => ((s = (default : GoString)) → (result = (default : GoString))) ∧ ((s = (GoString.ofList [72, 84, 84, 80, 83])) → (result = (GoString.ofList [104, 116, 116, 112, 115]))) ∧ (result = (Strings.toLower s)) ⦄
 
 /-- `func ParseInt8(s string) (int64, error)` (text.go:159) -/
-def ParseInt8 (s : GoString) : GoM (Int64 × (Option Err)) := do
+def ParseInt8 (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseInt s 10 8)
 
 /-- The contract of `ParseInt8`. -/
@@ -189,7 +189,7 @@ abbrev ParseInt8.spec : Prop :=
     ⦃ True ⦄ ParseInt8 s ⦃ fun (result0, result1) => ((result1 = none) ↔ ((((0 ≤ (Strconv.decimal s)) ∧ ((Strconv.decimal s) ≤ 127)) ∨ ((((Strings.hasPrefix s (GoString.ofList [43])) = true) ∧ (0 ≤ (Strconv.decimal (Strings.trimPrefix s (GoString.ofList [43]))))) ∧ ((Strconv.decimal (Strings.trimPrefix s (GoString.ofList [43]))) ≤ 127))) ∨ ((((Strings.hasPrefix s (GoString.ofList [45])) = true) ∧ (0 ≤ (Strconv.decimal (Strings.trimPrefix s (GoString.ofList [45]))))) ∧ ((Strconv.decimal (Strings.trimPrefix s (GoString.ofList [45]))) ≤ 128)))) ∧ (((result1 = none) ∧ ((Strings.hasPrefix s (GoString.ofList [45])) = true)) → (result0.toInt = (-(Strconv.decimal (Strings.trimPrefix s (GoString.ofList [45])))))) ∧ (((result1 = none) ∧ (¬ ((Strings.hasPrefix s (GoString.ofList [45])) = true))) → (result0.toInt = (Strconv.decimal (Strings.trimPrefix s (GoString.ofList [43]))))) ∧ (((-128) ≤ result0.toInt) ∧ (result0.toInt ≤ 127)) ⦄
 
 /-- `func ParseInt1(s string) (int64, error)` (text.go:168) -/
-def ParseInt1 (s : GoString) : GoM (Int64 × (Option Err)) := do
+def ParseInt1 (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseInt s 10 1)
 
 /-- The contract of `ParseInt1`. -/
@@ -198,7 +198,7 @@ abbrev ParseInt1.spec : Prop :=
     ⦃ True ⦄ ParseInt1 s ⦃ fun (result0, result1) => (result1 ≠ none) ∨ (result1 = none) ⦄
 
 /-- `func ParseHex(s string) (int64, error)` (text.go:175) -/
-def ParseHex (s : GoString) : GoM (Int64 × (Option Err)) := do
+def ParseHex (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvParseInt s 16 0)
 
 /-- The contract of `ParseHex`. -/
@@ -207,7 +207,7 @@ abbrev ParseHex.spec : Prop :=
     ⦃ True ⦄ ParseHex s ⦃ fun (result0, result1) => (result1 ≠ none) ∨ (result1 = none) ⦄
 
 /-- `func Atoi(s string) (int, error)` (text.go:184) -/
-def Atoi (s : GoString) : GoM (Int64 × (Option Err)) := do
+def Atoi (s : GoString) : GoM (Int64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvAtoi s)
 
 /-- The contract of `Atoi`. -/
@@ -225,7 +225,7 @@ abbrev Itoa.spec : Prop :=
     ⦃ True ⦄ Itoa n ⦃ fun result => ((n.toInt ≥ 0) → ((Strconv.decimal result) = n.toInt)) ∧ ((n.toInt < 0) → (((Strings.hasPrefix result (GoString.ofList [45])) = true) ∧ ((Strconv.decimal (Strings.trimPrefix result (GoString.ofList [45]))) = (-n.toInt)))) ⦄
 
 /-- `func RoundTrip(n int) (int, error)` (text.go:199) -/
-def RoundTrip (n : Int64) : GoM (Int64 × (Option Err)) := do
+def RoundTrip (n : Int64) : GoM (Int64 × (Option Go2Lean.Err)) := do
   return (← Std.strconvAtoi (← Std.strconvItoa n))
 
 /-- The contract of `RoundTrip`. -/
@@ -252,12 +252,12 @@ abbrev Sprint.spec : Prop :=
     ⦃ True ⦄ Sprint n s u ⦃ fun result => (result.size : Int) ≥ 0 ⦄
 
 /-- `func Wrap(s string) error` (text.go:220) -/
-def Wrap (s : GoString) : GoM (Option Err) := do
+def Wrap (s : GoString) : GoM (Option Go2Lean.Err) := do
   let r ← Std.strconvAtoi s
-  let err : (Option Err) := r.2
+  let err : (Option Go2Lean.Err) := r.2
   if err.isSome then
-    return errorf (GoString.ofList [98, 97, 100, 32, 110, 117, 109, 98, 101, 114, 32, 37, 113, 58, 32, 37, 119]) [fmtArg "string" s, fmtErrArg err]
-  return (none : Option Err)
+    return errorfW (GoString.ofList [98, 97, 100, 32, 110, 117, 109, 98, 101, 114, 32, 37, 113, 58, 32, 37, 119]) [fmtArg "string" s, fmtErrArg err] err
+  return (none : Option Go2Lean.Err)
 
 /-- The contract of `Wrap`. -/
 abbrev Wrap.spec : Prop :=

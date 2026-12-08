@@ -37,7 +37,7 @@ def escByte (c : UInt8) : String :=
     "\\x" ++ String.singleton (h.getD (c.toNat / 16) '0') ++ String.singleton (h.getD (c.toNat % 16) '0')
 
 instance : GoShow GoString := ⟨fun s => String.join (s.data.toList.map escByte)⟩
-instance : GoShow (Option Err) := ⟨fun e => match e with | some e => goShow e.msg | none => "<nil>"⟩
+instance : GoShow (Option Err) := ⟨fun e => match e with | some e => goShow e.text | none => "<nil>"⟩
 
 instance : Ord GoString := ⟨fun a b => compare a.data.toList b.data.toList⟩
 

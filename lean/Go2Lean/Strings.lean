@@ -87,41 +87,69 @@ def unknownText : GoString := GoString.ofList [0, 63, 0]
 /-- The text of `strconv.Quote(s)`. The model does not know it. -/
 opaque quoteText : GoString → GoString := fun _ => unknownText
 
-/-- An argument of a `fmt` function: its Go type `ty` (a basic type, such as
-"int" or "string") and its value. A type has no ':', so the text tells the
-type and the value. -/
-def fmtArg {α : Type} [GoShow α] (ty : String) (x : α) : String := ty ++ ":" ++ goShow x
+/-- An argument of a `fmt` function. `val ty s`: a value of the basic Go type
+`ty` (such as "int" or "string") with the text `s` (`fmtArg`). `err e`: an
+`error` (`fmtErrArg`). The model of an error determines the text that Go
+prints for it, with the verbs that the translator permits. -/
+inductive FmtArg where
+  | val (ty : String) (s : String)
+  | err (e : Option Err)
+  deriving Inhabited
 
-/-- An `error` argument of a `fmt` function: nil, or an error and its text.
-The translator permits only verbs that print the text of an error (or
-"<nil>"), not its dynamic type. -/
-def fmtErrArg : Option Err → String
-  | none => "error"
-  | some e => "error:" ++ goShow e.msg
+/-- An argument of a basic type: its Go type and its value. -/
+def fmtArg {α : Type} [GoShow α] (ty : String) (x : α) : FmtArg := .val ty (goShow x)
 
-/-- The text of `fmt.Sprintf(format, args...)`, where `args` are the
-arguments (`fmtArg`). The model does not know it. -/
-opaque sprintfText : GoString → List String → GoString := fun _ _ => unknownText
+/-- An `error` argument of a `fmt` function. The translator permits only
+verbs that print the text of an error (or "<nil>"), not its dynamic type. -/
+def fmtErrArg (e : Option Err) : FmtArg := .err e
+
+/-- The text of `fmt.Sprintf(format, args...)`. The model does not know it. -/
+opaque sprintfText : GoString → List FmtArg → GoString := fun _ _ => unknownText
 
 /-- The text of `fmt.Sprint(args...)`. The model does not know it. -/
-opaque sprintText : List String → GoString := fun _ => unknownText
+opaque sprintText : List FmtArg → GoString := fun _ => unknownText
 
 /-- The text of `fmt.Errorf(format, args...)`. It is not `sprintfText`:
 `fmt.Errorf` reads `%w`, and `fmt.Sprintf` does not. The model does not know
 it. -/
-opaque errorfText : GoString → List String → GoString := fun _ _ => unknownText
+opaque errorfText : GoString → List FmtArg → GoString := fun _ _ => unknownText
 
-/-- Go `fmt.Errorf(format, args...)`: an error that is not nil. -/
-def errorf (format : GoString) (args : List String) : Option Err :=
-  some ⟨errorfText format args⟩
+/-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
+`errors.New`, so it wraps no error. -/
+def errorf (format : GoString) (args : List FmtArg) : Option Err :=
+  some (.new none (errorfText format args))
 
+/-- Go `fmt.Errorf(format, args...)` with one `%w` verb: `w` is its argument
+(nil if it is nil or not an `error`). `errors.Unwrap` gives `w`. -/
+def errorfW (format : GoString) (args : List FmtArg) (w : Option Err) : Option Err :=
+  some (.wrap (errorfText format args) w)
 
-@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List String) :
+/-- Go `fmt.Errorf(format, args...)` with two or more `%w` verbs: `ws` are
+their arguments of type `error`, in order. Go keeps the errors that are not
+nil. `errors.Unwrap` gives nil. -/
+def errorfWs (format : GoString) (args : List FmtArg) (ws : List (Option Err)) : Option Err :=
+  some (.wrapList (errorfText format args) (ws.filterMap id))
+
+@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List FmtArg) :
     (errorf format args = none) ↔ False := by
   simp [errorf]
 
-@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List String) :
+@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List FmtArg) :
     (errorf format args).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfW_ne_none (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w = none) ↔ False := by
+  simp [errorfW]
+
+@[simp, go_simp] theorem errorfW_isSome (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfWs_ne_none (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws = none) ↔ False := by
+  simp [errorfWs]
+
+@[simp, go_simp] theorem errorfWs_isSome (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws).isSome = true := rfl
 
 /-! ## strings -/
 
@@ -889,15 +917,28 @@ def parseUintCore (l : List UInt8) (base bitSize : Int64) : Except UErr Nat :=
     | .error .syntax => .error .syntax
     | .error .range => .error .range
 
-/-- A `*strconv.NumError`: "strconv." + fn + ": parsing " + Quote(s) + ": " + msg. -/
+/-- Go `strconv.ErrSyntax`, a sentinel. -/
+@[go_simp] def errSyntax : Option Err := errorsSentinel "strconv.ErrSyntax" (GoString.ofString "invalid syntax")
+
+/-- Go `strconv.ErrRange`, a sentinel. -/
+@[go_simp] def errRange : Option Err := errorsSentinel "strconv.ErrRange" (GoString.ofString "value out of range")
+
+/-- A `*strconv.NumError`: "strconv." + fn + ": parsing " + Quote(s) + ": " +
+the text of the error that it wraps. It wraps `ErrSyntax`, `ErrRange`, or a
+new error for a base or a bit size that is not valid. -/
 def numError (fn : String) (s : GoString) (e : UErr) (base bitSize : Int64) : Option Err :=
+  let inner := match e with
+    | .syntax => errSyntax
+    | .range => errRange
+    | .base => errorsNew (GoString.ofString ("invalid base " ++ toString base.toInt))
+    | .bitSize => errorsNew (GoString.ofString ("invalid bit size " ++ toString bitSize.toInt))
   let msg := match e with
     | .syntax => "invalid syntax"
     | .range => "value out of range"
     | .base => "invalid base " ++ toString base.toInt
     | .bitSize => "invalid bit size " ++ toString bitSize.toInt
-  some ⟨(GoString.ofString ("strconv." ++ fn ++ ": parsing ")).append
-    ((quoteText s).append (GoString.ofString (": " ++ msg)))⟩
+  some (.wrap ((GoString.ofString ("strconv." ++ fn ++ ": parsing ")).append
+    ((quoteText s).append (GoString.ofString (": " ++ msg)))) inner)
 
 /-- Go `strconv.ParseUint(s, base, bitSize)`, for a base from 2 to 36 (the
 translator rejects base 0, which reads a prefix such as `0x`). On a value
@@ -1645,16 +1686,16 @@ def strconvParseUint (s : GoString) (base bitSize : GoInt) : GoM (UInt64 × Opti
   vcgen [strconvParseUint]
 
 /-- Go `fmt.Sprintf(format, args...)`. The model does not know the text. -/
-def fmtSprintf (format : GoString) (args : List String) : GoM GoString := pure (sprintfText format args)
+def fmtSprintf (format : GoString) (args : List FmtArg) : GoM GoString := pure (sprintfText format args)
 
-@[spec] theorem fmtSprintf_spec (format : GoString) (args : List String) :
+@[spec] theorem fmtSprintf_spec (format : GoString) (args : List FmtArg) :
     ⦃ True ⦄ fmtSprintf format args ⦃ fun r => r = sprintfText format args ⦄ := by
   vcgen [fmtSprintf]
 
 /-- Go `fmt.Sprint(args...)`. The model does not know the text. -/
-def fmtSprint (args : List String) : GoM GoString := pure (sprintText args)
+def fmtSprint (args : List FmtArg) : GoM GoString := pure (sprintText args)
 
-@[spec] theorem fmtSprint_spec (args : List String) :
+@[spec] theorem fmtSprint_spec (args : List FmtArg) :
     ⦃ True ⦄ fmtSprint args ⦃ fun r => r = sprintText args ⦄ := by
   vcgen [fmtSprint]
 

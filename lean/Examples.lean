@@ -19,3 +19,4 @@ import Examples.Proofs.Port
 import Examples.Proofs.Text
 import Examples.Proofs.Httpget
 import Examples.Proofs.Probe
+import Examples.Proofs.Errs

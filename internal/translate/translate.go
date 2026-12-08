@@ -212,6 +212,10 @@ type translator struct {
 	// constants in the model, with their Lean names.
 	pkgVarNames map[types.Object]string
 
+	// sentinels are the package-level variables with an errors.New value
+	// (see errors.go).
+	sentinels map[types.Object]bool
+
 	// impls gives, for each interface of the package, the struct types of
 	// the package that implement it. See interfaceDecl.
 	impls      map[*types.TypeName][]*types.TypeName
@@ -755,6 +759,13 @@ func (t *translator) run() (*Result, error) {
 	}
 
 	t.dispatched = map[string]bool{}
+	// The ErrType instance of an error type comes after its methods.
+	pendingErr := t.errMethods()
+	for tn := range pendingErr {
+		if t.scope.dropped[tn] {
+			delete(pendingErr, tn)
+		}
+	}
 	for _, fd := range funcs {
 		fobj := t.funcObj(fd)
 		if t.scope.dropped[fobj] {
@@ -795,6 +806,20 @@ func (t *translator) run() (*Result, error) {
 		}
 		b.WriteString(text.String())
 		res.Funcs = append(res.Funcs, made...)
+		for _, tn := range sortedTypeNames(pendingErr) {
+			ms := pendingErr[tn]
+			for i, m := range ms {
+				if m == fobj {
+					ms = append(ms[:i:i], ms[i+1:]...)
+					break
+				}
+			}
+			pendingErr[tn] = ms
+			if len(ms) == 0 {
+				b.WriteString(t.errTypeInstance(tn))
+				delete(pendingErr, tn)
+			}
+		}
 	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
@@ -885,6 +910,22 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 		state[fd] = done
 		out = append(out, fd)
 	}
+	// The Error and Unwrap methods of the error types come first, because
+	// the ErrType instance of a type comes after them, and a function that
+	// uses a value of the type as an error needs the instance.
+	for _, fd := range funcs {
+		if fd.Recv != nil && (fd.Name.Name == "Error" || fd.Name.Name == "Unwrap") {
+			if sig := t.funcObj(fd).Type().(*types.Signature); sig.Recv() != nil {
+				rt := sig.Recv().Type()
+				if p, ok := rt.(*types.Pointer); ok {
+					rt = p.Elem()
+				}
+				if t.errTypeOf(rt) != nil {
+					visit(fd)
+				}
+			}
+		}
+	}
 	for _, fd := range funcs {
 		visit(fd)
 	}
@@ -960,8 +1001,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// A generic structure: Lean derives Inhabited from the instances of
 		// its parameters.
 		b.WriteString("  deriving Inhabited\n")
-	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) {
-		// GoMap has no DecidableEq, and Go cannot compare such a struct either.
+	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
+		containsError(obj.Type(), map[types.Type]bool{}) {
+		// GoMap has no DecidableEq, and Go cannot compare such a struct
+		// either. Err has none: two errors of errors.New with the same text
+		// are not equal in Go.
 		b.WriteString("  deriving Repr, Inhabited\n")
 	} else {
 		b.WriteString("  deriving Repr, DecidableEq, Inhabited\n")

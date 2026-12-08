@@ -22,7 +22,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
-| `error` values: `nil`, `errors.New`, `fmt.Errorf`, `err == nil`, `err != nil`, `err.Error()` | See "Errors" below. |
+| `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
@@ -72,9 +72,19 @@ A contract can call `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `
 
 ## Errors
 
-An `error` value is nil or a value that `errors.New`, `fmt.Errorf` or a `strconv` function made, with its text. The model does not know the text of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint`: each is an unknown function of the format and the arguments (three different functions, because `fmt.Errorf` reads `%w` and `fmt.Sprintf` does not). A `strconv` error has the text of Go, but the part from `strconv.Quote(s)` is not known. Only a comparison with `nil` is permitted: in Go each `errors.New` makes a new pointer, so two errors are not equal. A contract uses `err == nil` and `err != nil`. Not yet: `errors.Is`, `errors.As`, `%w` as a wrapped error, and types of the package that implement `error`.
+An `error` value is nil or a value that `errors.New`, `fmt.Errorf`, `errors.Join`, a `strconv` function or an error type of the package made (`Err` in `lean/Go2Lean/Str.lean`). The model keeps the errors that each error wraps, and the identity of each sentinel. The model does not know the text of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint`: each is an unknown function of the format and the arguments (three different functions, because `fmt.Errorf` reads `%w` and `fmt.Sprintf` does not). A `strconv` error has the text of Go, but the part from `strconv.Quote(s)` is not known.
 
-The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, which can have a `String` method) or be an `error`. The model gives each argument as its Go type and its value, so the same arguments give the same text, as in Go. An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag. Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have. No `args...`.
+- **Sentinels.** A package-level `var ErrX = errors.New("…")` that no function changes is a sentinel. Its identity is its full Lean name, such as `Examples.Errs.ErrNotFound`, so no other error is equal to it. `strconv.ErrSyntax` and `strconv.ErrRange` are sentinels too: a `strconv` error wraps one of them, as in Go. Each other call of `errors.New` makes a new error, which is equal to no other error.
+- **Comparisons.** `err == nil`, `err != nil`, and `err == ErrX` or `err != ErrX` for a sentinel `ErrX` (`Err.isSentinel`: `err` is the sentinel, not an error that wraps it). Go compares other errors by pointer, which the model does not have, so the translator rejects them, and `==` on structs with an `error` field.
+- **`fmt.Errorf` with `%w`.** With one `%w`, the error wraps the argument (`errorfW`), and `errors.Unwrap` gives it. With two or more, it wraps the arguments that are not nil (`errorfWs`), and `errors.Unwrap` gives nil, as in Go. The argument of a `%w` must be an error.
+- **`errors.Is(err, target)`.** The target must be nil, a sentinel of the package, or `strconv.ErrSyntax` or `strconv.ErrRange`. The model looks for the sentinel in `err` and in the errors that it wraps, depth first, as Go does (`Err.hasId`). With these targets the model is exact.
+- **`errors.As(err, &v)`.** `v` must be a local variable of an error type of the package. The model finds the first value of that type in `err` and the errors that it wraps, and writes it to `v`. The call must be the condition of an `if` (or `!` of it), the value of an assignment, a statement, or the value of a `return`, because it writes `v`.
+- **`errors.Unwrap(err)`** and **`errors.Join(errs...)`**. `errors.Join` gives nil if each error is nil.
+- **Error types of the package.** A struct type of the package with an `Error() string` method on a value receiver. Its fields must be integers, `bool`, `string` or `error`. An `Unwrap() error` method on a value receiver is permitted; `Is`, `As` and `Unwrap() []error` methods are not. The `Error` and `Unwrap` methods must not have `//lean:may_panic`: the model reads them as values, so their proofs that they do not panic are necessary. A value of the type can be an `error` (a return, an assignment, an argument), and `fmt` prints the text of its `Error` method.
+
+A contract can use `err == nil`, `err != nil`, `err == ErrX`, and `errors.Is(err, ErrX)` (see [contracts.md](contracts.md)). See `examples/errs`.
+
+The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, which can have a `String` method) or be an `error` (or a value of an error type of the package). The model gives each argument as its Go type and its value, so the same arguments give the same text, as in Go. An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag. Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have. No `args...`.
 
 ## Loops
 
@@ -112,13 +122,12 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | Construct | Issue |
 |---|---|
 | Conversions to and from `[]rune`, the functions of `strings` and `strconv` with no model (such as `strings.Replace`, `strings.Fields`, `strconv.FormatInt`), base 0 of `strconv.ParseUint` and `strconv.ParseInt` | #41 |
-| `errors.Is`, `errors.As`, `errors.Join`, `%w` as a wrapped error | #40 |
+| Error types with pointer receivers (`*T` as an `error`), error types of other packages (such as `*strconv.NumError` and `*os.PathError`) and sentinels of other packages (such as `io.EOF`), `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
 | `sort`, `slices`, `maps` and `cmp` functions with no function values | #42 |
 | `bytes` | #43 |
 | `unicode/utf8`, `unicode`, `math/bits` and `path` | #44 |
 | Closures and function values (use `//lean:trusted` for now), and the library functions that take them | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| Error types of the package | not in an issue yet |
 | Type declarations that are not structs, such as `type Strings []string`, and their methods | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, the other packages of the standard library | not in an issue yet |

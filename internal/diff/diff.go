@@ -311,7 +311,7 @@ func (g *gen) value(t types.Type) value {
 		return g.int(u)
 	case *types.Interface: // error
 		if g.rng.Intn(2) == 0 {
-			return value{goLit: "error(nil)", leanLit: "(none : Option Err)", show: "nil"}
+			return value{goLit: "error(nil)", leanLit: "(none : Option Go2Lean.Err)", show: "nil"}
 		}
 		m := g.str()
 		return value{goLit: "fmt.Errorf(\"%s\", " + m.goLit + ")", leanLit: "(errorsNew " + m.leanLit + ")", show: "error(" + m.show + ")"}
@@ -429,7 +429,7 @@ func leanType(t types.Type) string {
 		return "(GoMap " + leanType(u.Key()) + " " + leanType(u.Elem()) + ")"
 	}
 	if isError(t) {
-		return "(Option Err)"
+		return "(Option Go2Lean.Err)"
 	}
 	return types.TypeString(t, qualifier)
 }
@@ -559,6 +559,10 @@ func leanShowInstance(s *types.TypeName) string {
 	body := `"{}"`
 	if len(parts) > 0 {
 		body = `"{" ++ " ".intercalate [` + strings.Join(parts, ", ") + `] ++ "}"`
+	}
+	if types.Implements(s.Type(), types.Universe.Lookup("error").Type().Underlying().(*types.Interface)) {
+		// fmt prints a value of an error type with its Error method.
+		body = "goShow (Err.textOf (toErr x))"
 	}
 	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", s.Name(), body)
 }
