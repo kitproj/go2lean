@@ -24,6 +24,7 @@ Usage:
   go2lean init [flags]           make a Lake project that uses the Go2Lean library
   go2lean gen [flags] dir...     translate the Go package in each dir
   go2lean check [flags] dir...   gen, then build the Lean project and check the proofs
+  go2lean needs [flags] dir...   list the library calls with no model and the unsupported constructs
   go2lean run-diff [flags] dir... run the Go code and the Lean model on the same inputs
   go2lean explore [flags] dir...  search the concurrent programs (//lean:system) for a deadlock
   go2lean version                print the version
@@ -32,6 +33,11 @@ For a package "abs", gen writes:
   <lean>/<root>/Gen/Abs.lean      the model and the contracts (overwritten each time)
   <lean>/<root>/Proofs/Abs.lean   the proofs (made one time; new functions get a stub)
   <lean>/<root>.lean              imports the proofs
+
+needs looks at the code that check translates (the code that the contracts
+reach), and does not stop at the first error. Its flags:
+  -all    look at all the code of the packages, with or without contracts
+  -json   print JSON
 
 Flags:
 `
@@ -125,6 +131,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		return code
+	case "needs":
+		fs := flags(stderr)
+		all := fs.Bool("all", false, "look at all the code of the packages, with or without contracts")
+		asJSON := fs.Bool("json", false, "print JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			fmt.Fprintln(stderr, "go2lean needs: no package directories")
+			return 2
+		}
+		dirs, err := listPackageDirs(fs.Args(), *all)
+		if err != nil {
+			fmt.Fprintf(stderr, "go2lean needs: %v\n", err)
+			return 1
+		}
+		if !needs(dirs, translate.Options{Version: buildVersion(), All: *all}, *asJSON, stdout) {
+			return 1
+		}
+		return 0
 	case "gen", "check":
 		fs := flags(stderr)
 		leanDir := fs.String("lean", "", leanHelp)

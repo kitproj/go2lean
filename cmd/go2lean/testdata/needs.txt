@@ -1,0 +1,7 @@
+Library functions with no model: 1, at 2 places
+
+    2  os.Getenv
+       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getenv or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getenv
+       at: shapes/shapes.go:14:5, shapes/shapes.go:22:30
+
+Unsupported constructs: 0, at 0 places

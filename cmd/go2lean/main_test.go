@@ -17,6 +17,7 @@ func TestRun(t *testing.T) {
 		{[]string{"version"}, 0},
 		{[]string{"help"}, 0},
 		{[]string{"gen"}, 2},
+		{[]string{"needs"}, 2},
 		{[]string{"check", "-lean", "x", "does-not-exist"}, 1},
 		{[]string{"nope"}, 2},
 	} {
