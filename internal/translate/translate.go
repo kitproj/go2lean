@@ -249,14 +249,15 @@ func lean_decimal(s string) int { return 0 }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
-// lean/Go2Lean/Std.lean, lean/Go2Lean/Strings.lean and
-// lean/Go2Lean/StringsMore.lean).
+// lean/Go2Lean/Std.lean, lean/Go2Lean/Strings.lean,
+// lean/Go2Lean/StringsMore.lean and lean/Go2Lean/Bytes.lean).
 type stdModel struct {
 	lean  string // the Lean function
 	inout []int  // the slice arguments that it writes
 
 	// contract is the Lean function that a contract uses for a call, with
-	// string arguments and one result. Empty: contracts cannot call it.
+	// string or []byte arguments and one result. Empty: contracts cannot
+	// call it.
 	contract string
 
 	// variadic: the Lean function takes the arguments of the ... parameter
@@ -266,6 +267,11 @@ type stdModel struct {
 	// appendArg: the result can share memory with argument 0, as the result
 	// of append. The caller must write v = F(v, …) (see appendret.go).
 	appendArg bool
+
+	// alias: in Go the result shares memory with a slice argument (a
+	// subslice, such as the result of bytes.TrimSpace). The model gives a
+	// copy, so the rules of a slice expression apply (see checkAliasing).
+	alias bool
 }
 
 // stdModels are the standard library functions that have a Lean model.
@@ -317,6 +323,29 @@ var stdModels = map[string]stdModel{
 	"maps.Copy":          {lean: "Std.mapsCopy", inout: []int{0}},
 	"cmp.Compare":        {lean: "Std.cmpCompare"},
 	"cmp.Or":             {lean: "Std.cmpOr", variadic: true},
+
+	"bytes.Equal":      {lean: "Std.bytesEqual", contract: "Bytes.equal"},
+	"bytes.Compare":    {lean: "Std.bytesCompare", contract: "Bytes.compare"},
+	"bytes.HasPrefix":  {lean: "Std.bytesHasPrefix", contract: "Bytes.hasPrefix"},
+	"bytes.HasSuffix":  {lean: "Std.bytesHasSuffix", contract: "Bytes.hasSuffix"},
+	"bytes.Contains":   {lean: "Std.bytesContains", contract: "Bytes.contains"},
+	"bytes.Index":      {lean: "Std.bytesIndex", contract: "Bytes.index"},
+	"bytes.LastIndex":  {lean: "Std.bytesLastIndex", contract: "Bytes.lastIndex"},
+	"bytes.IndexByte":  {lean: "Std.bytesIndexByte"},
+	"bytes.Count":      {lean: "Std.bytesCount", contract: "Bytes.count"},
+	"bytes.EqualFold":  {lean: "Std.bytesEqualFold", contract: "Bytes.equalFold"},
+	"bytes.TrimSpace":  {lean: "Std.bytesTrimSpace", contract: "Bytes.trimSpace", alias: true},
+	"bytes.TrimPrefix": {lean: "Std.bytesTrimPrefix", contract: "Bytes.trimPrefix", alias: true},
+	"bytes.TrimSuffix": {lean: "Std.bytesTrimSuffix", contract: "Bytes.trimSuffix", alias: true},
+	"bytes.Trim":       {lean: "Std.bytesTrim", contract: "Bytes.trim", alias: true},
+	"bytes.TrimLeft":   {lean: "Std.bytesTrimLeft", contract: "Bytes.trimLeft", alias: true},
+	"bytes.TrimRight":  {lean: "Std.bytesTrimRight", contract: "Bytes.trimRight", alias: true},
+	"bytes.Split":      {lean: "Std.bytesSplit", contract: "Bytes.splitSlice", alias: true},
+	"bytes.Fields":     {lean: "Std.bytesFields", contract: "Bytes.fieldsSlice", alias: true},
+	"bytes.Join":       {lean: "Std.bytesJoin"},
+	"bytes.Repeat":     {lean: "Std.bytesRepeat"},
+	"bytes.ToLower":    {lean: "Std.bytesToLower", contract: "Bytes.toLower"},
+	"bytes.ToUpper":    {lean: "Std.bytesToUpper", contract: "Bytes.toUpper"},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {

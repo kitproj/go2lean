@@ -22,3 +22,4 @@ import Examples.Proofs.Probe
 import Examples.Proofs.Errs
 import Examples.Proofs.Textmore
 import Examples.Proofs.Collections
+import Examples.Proofs.Textbytes

@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-func Equal(a, b []byte) bool { return bytes.Equal(a, b) }
+func Cut(a, b []byte) bool { _, _, ok := bytes.Cut(a, b); return ok }
 
 func Title(s string) string { return strings.Title(s) }
 
