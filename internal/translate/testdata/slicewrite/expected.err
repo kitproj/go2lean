@@ -1,1 +1,2 @@
-input.go:4:7: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory) (issue #5)
+input.go:4:7: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

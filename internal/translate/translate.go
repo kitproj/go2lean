@@ -40,6 +40,10 @@ type Options struct {
 	// Dir sets it. If it is empty, dependencies are type-checked from source.
 	Dir string
 
+	// Version is the version of go2lean, for the error messages. If it is
+	// empty, the messages say "dev".
+	Version string
+
 	// exports gives the export data files of the dependencies. A dependency
 	// of the package is translated with the exports of the package, which
 	// already include all of its own dependencies.
@@ -628,12 +632,6 @@ func (t *translator) errorf(pos token.Pos, format string, args ...any) string {
 	return "sorry"
 }
 
-// unsupported records an error for a Go construct that the translator does
-// not support yet. issue is the GitHub issue that adds it.
-func (t *translator) unsupported(n ast.Node, what string, issue int) string {
-	return t.errorf(n.Pos(), "unsupported: %s (issue #%d)", what, issue)
-}
-
 func (t *translator) run() (*Result, error) {
 	mod := pascal(t.pkg.Name())
 	ns := t.opts.Root + "." + mod
@@ -652,17 +650,17 @@ func (t *translator) run() (*Result, error) {
 			case *ast.FuncDecl:
 				if d.Recv != nil {
 					if !t.valueReceiver(d) {
-						t.report(t.info.Defs[d.Name], d, "methods on types that are not structs", 6)
+						t.report(t.info.Defs[d.Name], d, "methods on types that are not structs")
 						continue
 					}
 				}
 				if d.Body == nil {
-					t.report(t.info.Defs[d.Name], d, "functions without a body", 6)
+					t.report(t.info.Defs[d.Name], d, "functions without a body")
 					continue
 				}
 
 				if d.Name.Name == "init" || d.Name.Name == "_" {
-					t.report(t.info.Defs[d.Name], d, "init functions", 6)
+					t.report(t.info.Defs[d.Name], d, "init functions")
 					continue
 				}
 				funcs = append(funcs, d)
@@ -683,7 +681,7 @@ func (t *translator) run() (*Result, error) {
 							continue
 						}
 						if _, ok := ts.Type.(*ast.StructType); !ok || ts.Assign.IsValid() {
-							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs", 3)
+							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs")
 							continue
 						}
 						structs = append(structs, ts)
@@ -854,7 +852,7 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 		case done:
 			return
 		case active:
-			t.unsupported(fd, "recursive functions", 3)
+			t.unsupported(fd, "recursive functions")
 			return
 		}
 		state[fd] = active
@@ -934,7 +932,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
 		if f.Embedded() {
-			t.unsupported(s, "embedded fields", 6)
+			t.unsupported(s, "embedded fields")
 			continue
 		}
 		ty := t.leanType(f.Type(), s)
@@ -983,7 +981,7 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 		types.Identical(tp.Constraint(), types.Universe.Lookup("comparable").Type()):
 		out = append(out, "[DecidableEq "+n+"]")
 	default:
-		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any and comparable are supported)", 6)
+		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any and comparable are supported)")
 	}
 	return out
 }

@@ -1,6 +1,6 @@
 # The Go subset
 
-go2lean translates the Go constructs in the first table. For any other construct it gives an error with the position and the issue that adds it, if the code is in scope. It never drops code that a proof depends on.
+go2lean translates the Go constructs in the first table. For any other construct it gives an error with the position, if the code is in scope. The error tells you to upgrade go2lean, and then to add a 👍 to the open issue that adds the construct or model, or to open an issue. It never drops code that a proof depends on.
 
 **Scope.** In a package with `//lean:` contracts, the functions with a `//lean:` directive are the roots, and go2lean translates everything that they use: functions, methods, types and variables, and the methods of an interface that a call can reach. An unsupported construct in that code is an error. Code that nothing verified uses is not an error: if it translates, it is translated as before; if it does not, go2lean leaves it out without a message, and so it leaves out the code that uses it. So you can add a contract to one function of a package that also has channels, closures or types that go2lean does not support yet. A package with no contracts at all is strict: each unsupported construct is an error.
 

@@ -1,3 +1,6 @@
-input.go:5:1: unsupported: type any (issue #3)
-input.go:6:11: unsupported: nil of this type (issue #6)
-input.go:7:2: unsupported: a type switch on this type (issue #6)
+input.go:5:1: unsupported: type any
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:6:11: unsupported: nil of this type
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:7:2: unsupported: a type switch on this type
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

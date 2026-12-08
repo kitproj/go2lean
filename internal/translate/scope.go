@@ -186,12 +186,12 @@ func (t *translator) objOf(n ast.Node) types.Object {
 // report is t.unsupported for a declaration of the package, except that a
 // construct that nothing reachable uses is left out without an error: the
 // declaration is dropped.
-func (t *translator) report(obj types.Object, n ast.Node, what string, issue int) {
+func (t *translator) report(obj types.Object, n ast.Node, what string) {
 	if t.scope.skippable(obj) {
 		t.scope.dropped[obj] = true
 		return
 	}
-	t.unsupported(n, what, issue)
+	t.unsupported(n, what)
 }
 
 // dropFailedUnreachable removes the errors that are in a declaration that

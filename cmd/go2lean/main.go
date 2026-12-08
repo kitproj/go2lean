@@ -183,7 +183,7 @@ func flags(out io.Writer) *flag.FlagSet {
 }
 
 func gen(dir, leanDir, root string, stdout io.Writer) error {
-	res, err := translate.Dir(dir, translate.Options{Root: root})
+	res, err := translate.Dir(dir, translate.Options{Root: root, Version: buildVersion()})
 	if err != nil {
 		return err
 	}
