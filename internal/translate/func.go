@@ -1102,6 +1102,13 @@ func (f *funcCtx) checkAliasing() {
 					if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && id.Name == "append" {
 						writesSlice = true
 					}
+					// slices.Insert, slices.Delete and append functions
+					// write the memory of their slice argument, as append.
+					if callee := t.calledFunc(c); callee != nil {
+						if _, ok := t.appendRet[callee]; ok || t.isStdAppend(c) {
+							writesSlice = true
+						}
+					}
 				}
 			}
 		case *ast.IncDecStmt:

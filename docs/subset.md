@@ -26,10 +26,11 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
-| Generic functions, types and methods with the constraints `any` and `comparable` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`). A contract can use `==` only where Go can. |
+| Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string` (the model has no floating-point types). |
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
+| `sort.Strings`, `slices.Sort`, `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare`, `cmp.Or` | Lean models with proved specs (`lean/Go2Lean/Slices.lean`). The element type of `slices.Sort` and the type of `cmp.Compare` must be an integer type or `string`. See "Shared memory" below. |
 | `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseUint`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
 | `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
 | `fmt.Sprintf`, `fmt.Sprint` | The model does not know the text. See "Errors" below. |
@@ -48,6 +49,12 @@ A slice parameter that a function writes (`a[i] = v`, a swap, or a call that wri
 - a return of a slice parameter,
 - the same slice two times in one call,
 - a slice in a struct literal.
+
+The library functions follow these rules:
+
+- `slices.Clone` and `maps.Clone` make a copy, as in Go, so the result can have a new name (`b := slices.Clone(a)`).
+- `sort.Ints`, `sort.Strings`, `slices.Sort`, `slices.Reverse` and `maps.Copy` write their first argument, as a function of the package that writes a slice parameter: the argument is in-out.
+- `slices.Insert` and `slices.Delete` are append functions: the result can share memory with the slice argument. The translator permits them only as `v = slices.Insert(v, …)` on a local slice `v`, and as `return slices.Insert(p, …)` in an append function for its parameter `p`. On another slice parameter they are rejected, because Go moves the elements in the caller's memory. A function that calls them is a function that writes a slice, so it cannot have a slice expression. Go 1.22 and later write zero values after the new length in `slices.Delete`. With these rules no code can read them, so the model does not have them.
 
 The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in one call are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
 
@@ -127,14 +134,13 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | Construct | Issue |
 |---|---|
 | Error types with pointer receivers (`*T` as an `error`), error types of other packages (such as `*strconv.NumError` and `*os.PathError`) and sentinels of other packages (such as `io.EOF`), `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
-| `sort`, `slices`, `maps` and `cmp` functions with no function values | #42 |
 | `bytes` | #43 |
 | `unicode/utf8`, `unicode`, `math/bits` and `path` | #44 |
 | Closures and function values (use `//lean:trusted` for now), and the library functions that take them | #45 |
 | A list of the library calls of a package that have no model | #46 |
 | Type declarations that are not structs, such as `type Strings []string`, and their methods | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
-| Interfaces of other packages, embedded structs, constraints other than `any` and `comparable`, the other packages of the standard library | not in an issue yet |
+| Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

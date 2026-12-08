@@ -258,6 +258,14 @@ type stdModel struct {
 	// contract is the Lean function that a contract uses for a call, with
 	// string arguments and one result. Empty: contracts cannot call it.
 	contract string
+
+	// variadic: the Lean function takes the arguments of the ... parameter
+	// as one slice.
+	variadic bool
+
+	// appendArg: the result can share memory with argument 0, as the result
+	// of append. The caller must write v = F(v, …) (see appendret.go).
+	appendArg bool
 }
 
 // stdModels are the standard library functions that have a Lean model.
@@ -296,6 +304,19 @@ var stdModels = map[string]stdModel{
 	"strconv.FormatUint": {lean: "Std.strconvFormatUint"},
 	"strconv.FormatBool": {lean: "Std.strconvFormatBool"},
 	"strconv.Quote":      {lean: "Std.strconvQuote", contract: "quoteText"},
+	"sort.Strings":       {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Sort":        {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Contains":    {lean: "Std.slicesContains"},
+	"slices.Index":       {lean: "Std.slicesIndex"},
+	"slices.Equal":       {lean: "Std.slicesEqual"},
+	"slices.Clone":       {lean: "Std.slicesClone"},
+	"slices.Reverse":     {lean: "Std.slicesReverse", inout: []int{0}},
+	"slices.Insert":      {lean: "Std.slicesInsert", variadic: true, appendArg: true},
+	"slices.Delete":      {lean: "Std.slicesDelete", appendArg: true},
+	"maps.Clone":         {lean: "Std.mapsClone"},
+	"maps.Copy":          {lean: "Std.mapsCopy", inout: []int{0}},
+	"cmp.Compare":        {lean: "Std.cmpCompare"},
+	"cmp.Or":             {lean: "Std.cmpOr", variadic: true},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
@@ -1038,8 +1059,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 }
 
 // constraintInstances gives the Lean instance binders for a type parameter:
-// [Inhabited T] for the zero value, and [DecidableEq T] for comparable.
-// Other constraints are not supported yet.
+// [Inhabited T] for the zero value, [DecidableEq T] for comparable, and
+// also [GoOrdered T] for cmp.Ordered. Other constraints are not supported
+// yet.
 func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
 	n := leanName(tp.Obj().Name())
 	out := []string{"[Inhabited " + n + "]"}
@@ -1049,10 +1071,23 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 	case ok && iface.NumMethods() == 0 && iface.IsComparable() &&
 		types.Identical(tp.Constraint(), types.Universe.Lookup("comparable").Type()):
 		out = append(out, "[DecidableEq "+n+"]")
+	case isOrdered(tp):
+		out = append(out, "[DecidableEq "+n+"]", "[GoOrdered "+n+"]")
 	default:
-		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any and comparable are supported)")
+		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any, comparable and cmp.Ordered are supported)")
 	}
 	return out
+}
+
+// isOrdered tells if a type is a type parameter with the constraint
+// cmp.Ordered. Its values have <, as the integer types and string have.
+func isOrdered(ty types.Type) bool {
+	tp, ok := ty.(*types.TypeParam)
+	if !ok {
+		return false
+	}
+	named, ok := tp.Constraint().(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "cmp" && named.Obj().Name() == "Ordered"
 }
 
 // containsMap tells if a type contains a map.

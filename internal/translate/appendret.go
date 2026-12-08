@@ -84,6 +84,10 @@ func (t *translator) appendOfParam(e ast.Expr, p *types.Var) bool {
 		}
 	}
 	if callee := t.calledFunc(call); callee != nil {
+		if m, ok := t.stdModel(callee); ok && m.appendArg {
+			// slices.Insert(p, …) and slices.Delete(p, …).
+			return isP(call.Args[0])
+		}
 		if i, ok := t.appendRet[callee]; ok {
 			args := call.Args
 			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
@@ -121,6 +125,11 @@ func (f *funcCtx) checkAppendRet() {
 					if l, isID := ast.Unparen(n.Lhs[0]).(*ast.Ident); isID {
 						if v, isVar := t.info.Uses[l].(*types.Var); isVar && t.appendOfParam(call, v) && !t.isBuiltinAppend(call) {
 							ok[call] = true
+							// slices.Insert and slices.Delete move the elements
+							// in the memory of the caller's slice.
+							if _, isParam := f.paramNames[v]; isParam && v != own && t.isStdAppend(call) {
+								t.unsupported(call, "slices.Insert or slices.Delete on a slice parameter: the call writes the caller's slice")
+							}
 						}
 					}
 				}
@@ -149,6 +158,10 @@ func (f *funcCtx) checkAppendRet() {
 			return true
 		}
 		if callee := t.calledFunc(call); callee != nil {
+			if m, isStd := t.stdModel(callee); isStd && m.appendArg {
+				t.unsupported(call, "the result of slices."+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = slices."+callee.Name()+"(v, …))")
+				return true
+			}
 			if _, isAppend := t.appendRet[callee]; isAppend {
 				t.unsupported(call, "the result of "+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = "+callee.Name()+"(v, …))")
 			}
@@ -164,4 +177,14 @@ func (t *translator) isBuiltinAppend(call *ast.CallExpr) bool {
 	}
 	b, ok := t.info.Uses[id].(*types.Builtin)
 	return ok && b.Name() == "append"
+}
+
+// isStdAppend tells if call is slices.Insert or slices.Delete.
+func (t *translator) isStdAppend(call *ast.CallExpr) bool {
+	callee := t.calledFunc(call)
+	if callee == nil {
+		return false
+	}
+	m, ok := t.stdModel(callee)
+	return ok && m.appendArg
 }
