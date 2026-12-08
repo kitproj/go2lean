@@ -146,6 +146,15 @@ func (t *translator) newScope() *scope {
 				mark(u.Origin())
 			case *types.TypeName:
 				mark(u)
+				// A value of an error type as an error uses its Error and
+				// Unwrap methods (the ErrType instance).
+				if t.errTypeOf(u.Type()) != nil {
+					for _, m := range []string{"Error", "Unwrap"} {
+						if fn := errMethod(u, m); fn != nil {
+							mark(fn)
+						}
+					}
+				}
 			}
 			return true
 		})

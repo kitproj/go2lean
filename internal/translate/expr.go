@@ -32,12 +32,16 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 	if isNil(f.t.info, e) && f.t.ifaceOf(to) == nil {
 		switch {
 		case isError(to):
-			return "(none : Option Err)"
+			return "(none : Option Go2Lean.Err)"
 		case isMap(to):
 			return "(default : " + f.t.leanType(to, e) + ")"
 		}
 	}
-	return f.t.convert(f.value(e), f.t.info.Types[e].Type, to)
+	from := f.t.info.Types[e].Type
+	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
+		return f.toError(e, from)
+	}
+	return f.t.convert(f.value(e), from, to)
 }
 
 func (f *funcCtx) ident(id *ast.Ident) string {
@@ -113,6 +117,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				x = f.deref(x)
 			}
 			return val{s: atom(x) + "." + leanName(e.Sel.Name)}
+		}
+		if l, _, ok := t.sentinel(e); ok {
+			return val{s: l}
 		}
 		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
@@ -269,8 +276,18 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: "(" + atom(f.value(other)) + ".live = true)", prop: true}
 		}
-		if isError(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
-			return val{s: t.unsupportedIn(e, "comparison of two error values (each errors.New makes a new error)", issueErrors)}
+		if isError(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) && (e.Op == token.EQL || e.Op == token.NEQ) {
+			// err == ErrX: err is the sentinel ErrX.
+			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				if _, id, ok := t.sentinel(pair[1]); ok {
+					s := "(Err.isSentinel " + atom(f.value(pair[0])) + " " + strconv.Quote(id) + ")"
+					if e.Op == token.NEQ {
+						s = "(!" + s + ")"
+					}
+					return val{s: s}
+				}
+			}
+			return val{s: t.unsupportedIn(e, "comparison of two error values, other than with nil or a package-level variable with an errors.New value (each errors.New makes a new error)", issueErrors)}
 		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -290,6 +307,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ)) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier))}
+			}
+			if containsError(xt, map[types.Type]bool{}) {
+				return val{s: t.unsupportedIn(e, "comparison of structs with an error field (each errors.New makes a new error)", issueErrors)}
 			}
 		}
 		op := map[token.Token]string{
@@ -472,6 +492,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	}
 	if isErrorsNew(t.info, c) {
 		return val{s: "(errorsNew " + atom(f.value(c.Args[0])) + ")"}
+	}
+	if s, ok := f.errorsCall(c); ok {
+		return val{s: s}
 	}
 	if s, ok := f.fmtCall(c); ok {
 		return val{s: s}
@@ -671,11 +694,24 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 		return "({} : " + lt + ")"
 	}
 	var fields []string
+	// fieldValue translates the value of a field: a value of an error type
+	// of the package in an error field is an error.
+	fieldValue := func(v ast.Expr, ft types.Type) string {
+		if ft != nil && isError(ft) {
+			return f.valueAs(v, ft)
+		}
+		return f.value(v)
+	}
 	for i, el := range e.Elts {
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
-			fields = append(fields, leanName(kv.Key.(*ast.Ident).Name)+" := "+f.value(kv.Value))
+			id := kv.Key.(*ast.Ident)
+			var ft types.Type
+			if v, ok := t.info.Uses[id].(*types.Var); ok {
+				ft = v.Type()
+			}
+			fields = append(fields, leanName(id.Name)+" := "+fieldValue(kv.Value, ft))
 		} else {
-			fields = append(fields, leanName(st.Field(i).Name())+" := "+f.value(el))
+			fields = append(fields, leanName(st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
 		}
 	}
 	return "({ " + strings.Join(fields, ", ") + " } : " + lt + ")"

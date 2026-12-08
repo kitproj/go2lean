@@ -19,6 +19,10 @@ type funcCtx struct {
 	usedNames map[string]bool
 	mut       map[types.Object]bool // variables that are assigned after their declaration
 
+	// hoisted gives the result of each call of errors.As that the statement
+	// translated before it (hoistAs).
+	hoisted map[*ast.CallExpr]string
+
 	results     []types.Object // named results, or nil
 	resultNames []string       // Lean names of the results in contracts and bare returns
 
@@ -394,6 +398,12 @@ func (f *funcCtx) findMutable() {
 			if id, ok := ast.Unparen(s.Fun).(*ast.Ident); ok && id.Name == "delete" && len(s.Args) > 0 {
 				mark(s.Args[0])
 			}
+			// errors.As(err, &v) writes v.
+			if isPkgFunc(f.t.info, s, "errors", "As") && len(s.Args) == 2 {
+				if u, ok := ast.Unparen(s.Args[1]).(*ast.UnaryExpr); ok && u.Op == token.AND {
+					mark(u.X)
+				}
+			}
 			if callee := f.t.calledFunc(s); callee != nil {
 				args := s.Args
 				if sel, ok := ast.Unparen(s.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
@@ -478,6 +488,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		}
 		if n := len(f.t.inoutArgs(call)); n > 0 {
 			f.callWithWriteBack(call, nil, ind)
+			return
+		}
+		if t.errorsAsIn(call) != nil {
+			f.hoistAs(call, ind)
 			return
 		}
 		f.line(ind, "let _ ← "+f.callTerm(call))
@@ -580,6 +594,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		return
 	}
 	if len(s.Rhs) == 1 {
+		f.hoistAs(s.Rhs[0], ind)
 		if call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr); ok && len(t.inoutArgs(call)) > 0 {
 			f.callWithWriteBack(call, s, ind)
 			return
@@ -1240,6 +1255,9 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		f.inLoopReturn = true
 		defer func() { f.inLoopReturn = false }()
 	}
+	if len(s.Results) == 1 {
+		f.hoistAs(s.Results[0], ind)
+	}
 	// return g(p, …) where g writes p: the call and its write-back first,
 	// then the return of its results.
 	var override []string
@@ -1341,6 +1359,7 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	if s.Init != nil {
 		f.stmt(s.Init, ind)
 	}
+	f.hoistAs(s.Cond, ind)
 	f.line(ind, "if "+f.cond(s.Cond)+" then")
 	f.block(s.Body.List, ind+1)
 	switch e := s.Else.(type) {

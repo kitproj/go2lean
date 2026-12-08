@@ -269,7 +269,7 @@ theorem Wrap.correct : Wrap.spec := by
     simp only at hd hs
     obtain ⟨h1, -, -, -, -⟩ := hd
     simp only [Strconv.minus_eq, Strconv.plus_eq, Nat.reducePow] at *
-  · simp only [errorf_ne_none, false_iff]
+  · simp only [errorfW_ne_none, false_iff]
     have he : ¬ e = none := by simpa [Option.isSome_iff_ne_none] using hs
     rw [h1] at he
     intro hh

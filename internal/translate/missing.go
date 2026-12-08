@@ -9,7 +9,7 @@ import (
 
 // The open GitHub issues that add a construct or a standard library model.
 const (
-	issueErrors   = 40 // errors.Is, errors.As, errors.Join, %w
+	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
 	issueTranche3 = 41 // other strings and strconv functions
 	issueSortEtc  = 42 // sort, slices, maps and cmp without function values
 	issueBytes    = 43 // bytes
@@ -26,8 +26,6 @@ const (
 // function ("strings.Replace") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
 var modelIssues = map[string]int{
-	"errors": issueErrors,
-
 	"strings.Replace": issueTranche3, "strings.ReplaceAll": issueTranche3,
 	"strings.SplitN": issueTranche3, "strings.EqualFold": issueTranche3,
 	"strings.Fields": issueTranche3, "strings.Repeat": issueTranche3,
