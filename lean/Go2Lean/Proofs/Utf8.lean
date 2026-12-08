@@ -4,11 +4,11 @@ Proofs of the contracts in Utf8.
 go2lean made this file. `go2lean gen` adds a proof for each new
 function; it does not change the proofs that are here.
 -/
-import Examples.Gen.Utf8
+import Go2Lean.Gen.Utf8
 
 open Go2Lean Std.WP
 
-namespace Examples.Utf8
+namespace Go2Lean.Utf8
 
 set_option maxRecDepth 100000 in
 /-- An entry of the table `first` that is not ASCII or invalid (below 0xF0)
@@ -149,4 +149,4 @@ theorem ValidString.correct : ValidString.spec := by
   go_verify [ValidString]
 go_spec ValidString.correct
 
-end Examples.Utf8
+end Go2Lean.Utf8

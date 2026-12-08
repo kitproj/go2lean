@@ -14,7 +14,6 @@ import Examples.Proofs.Pool
 import Examples.Proofs.Mutex
 import Examples.Proofs.Wordcount
 import Examples.Proofs.Parse
-import Examples.Proofs.Utf8
 import Examples.Proofs.Port
 import Examples.Proofs.Text
 import Examples.Proofs.Httpget
@@ -23,3 +22,4 @@ import Examples.Proofs.Errs
 import Examples.Proofs.Textmore
 import Examples.Proofs.Collections
 import Examples.Proofs.Textbytes
+import Examples.Proofs.Stdcalls

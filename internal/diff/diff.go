@@ -390,7 +390,8 @@ func (g *gen) value(t types.Type) value {
 // space (ASCII and Unicode), upper case letters, a number at the limit of a
 // bit size, a base prefix of strconv, '_', a bool of strconv.ParseBool, "aa"
 // (for matches that overlap), or a rune that case folding takes to an ASCII
-// letter (U+212A, the Kelvin sign, and U+017F, the long s).
+// letter (U+212A, the Kelvin sign, and U+017F, the long s), or the parts of
+// a path ('/', ".", "..").
 func (g *gen) str() value {
 	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff", ":", "-", "65535", "65536", "18446744073709551616",
 		"+", "\t", "\n", " ", "\u0085", " ", "　", "\xe2\x80", "A", "Z", "HTTPS", "#", "127", "128", "9223372036854775808",

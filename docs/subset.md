@@ -7,7 +7,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Supported | Notes |
 |---|---|
 | `bool`, `int`, `int8` … `int64`, `uint`, `uint8` … `uint64` | `int` and `uint` are 64 bits. Overflow wraps, as in Go. |
-| `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. Shift counts must be constants less than the width. |
+| `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. A shift count is a constant less than the width, or a value of an unsigned type: a count of the width or more gives 0 (or -1 for `>>` of a negative value), as in Go. |
 | Conversions between integer types | Modulo 2^n, as in Go. |
 | Constants, `min`, `max`, `panic` | |
 | Package-level variables that no function changes, with a value that has no call (lookup tables) | A Lean definition. An array also gets a lemma for its size. A variable that a function changes is shared state, which the model does not have. |
@@ -35,6 +35,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
 | `bytes.Equal`, `bytes.Compare`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Contains`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.Count`, `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split`, `bytes.Fields`, `bytes.Join`, `bytes.Repeat`, `bytes.ToLower`, `bytes.ToUpper`, `bytes.EqualFold` | Lean models with proved specs (`lean/Go2Lean/Bytes.lean`): the models of `strings` on the bytes. See "Shared memory" below. |
 | `fmt.Sprintf`, `fmt.Sprint` | The model does not know the text. See "Errors" below. |
+| `unicode/utf8` (all functions); `unicode.IsLetter`, `IsDigit`, `IsNumber`, `IsSpace`, `IsUpper`, `IsLower`, `IsPrint`, `ToUpper`, `ToLower` and `To`; `math/bits` (all functions except `Div` and `Rem`) | Translations of copies of their Go source (`std/`), with proved contracts. No model is trusted. See "Standard library packages from their source" below. |
+| `path.Join`, `path.Base`, `path.Clean`, `path.Dir`, `path.IsAbs`, `path.Split`, `path.Ext` | Lean models with proved specs (`lean/Go2Lean/Path.lean`). |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. |
 | `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. |
 | Concurrent programs: a `//lean:system` function and the functions that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `sync.WaitGroup`, `sync.Mutex`, `defer` of these calls | A state machine. See "Concurrency" below. |
@@ -120,6 +122,16 @@ The translator rejects the code where two pointers to the same value can both be
 
 A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
 
+## Standard library packages from their source
+
+`std/` has copies of the Go source of `unicode/utf8`, `unicode` and `math/bits` from Go 1.27.4, with `//lean:` contracts. go2lean translates each one with the root `Go2Lean`, to `lean/Go2Lean/Gen/`, and the proofs are in `lean/Go2Lean/Proofs/`. A call of one of these packages from your code is a call of the translation, and its proof uses the proved contract, as for a package of your program. A Go test in each copy checks that it gives the same results as the standard library; the differential test runs each translation in Lean.
+
+- `unicode/utf8`: the code is not changed. The contracts: no function panics, the size of a decoded rune is from 0 to 4 and not more than the input, and `RuneLen` and `ValidRune` are exact.
+- `unicode`: the functions in the first table, and the tables that they use. The changes, so that go2lean can translate it: a table is a `RangeTable` value and not a pointer, `lookupCaseRange` gives an index, `IsPrint` calls `is` for each table, and `CaseRange.Delta` is an array type with no name. The Go test checks each rune from -1 to `MaxRune + 1`. The contracts: no function panics, and the predicates and `ToUpper` and `ToLower` are exact for ASCII (`IsSpace` and `IsDigit` for Latin-1). The kernel checks the facts about the tables that the proofs need: no stride is 0, and each entry of `CaseRanges` has 3 deltas.
+- `math/bits`: the code is not changed; the tables are arrays, and `Div`, `Div32`, `Div64`, `Rem`, `Rem32` and `Rem64` are not in the copy. The contracts: no function panics, and the results are in range (for example `Len64` from 0 to 64, `TrailingZeros64(0)` is 64, a carry or a borrow is 0 or 1). `Add32` requires a carry of 0 or 1, as its documentation says.
+
+The other functions of these packages have no model yet.
+
 ## Concurrency
 
 A function with `//lean:system` in its doc comment starts a concurrent program. It and the functions that it starts with `go` become a state machine (`lean/Go2Lean/Conc.lean`): one step is one channel, `WaitGroup` or mutex operation of one goroutine, so the steps of the goroutines interleave in each possible order. A send on an unbuffered channel and its receive are one step. As in Go, the program ends when the `//lean:system` function returns.
@@ -138,12 +150,12 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 |---|---|
 | Error types with pointer receivers (`*T` as an `error`), error types of other packages (such as `*strconv.NumError` and `*os.PathError`) and sentinels of other packages (such as `io.EOF`), `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
 | `bytes.Buffer`, `bytes.NewReader` and the `bytes` functions that are not in the first table | not in an issue yet |
-| `unicode/utf8`, `unicode`, `math/bits` and `path` | #44 |
 | Closures and function values (use `//lean:trusted` for now), and the library functions that take them | #45 |
 | A list of the library calls of a package that have no model | #46 |
 | Type declarations that are not structs, such as `type Strings []string`, and their methods | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
+| The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |

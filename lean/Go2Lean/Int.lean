@@ -51,7 +51,7 @@ end Go2Lean
 
 open Lean Elab Tactic Meta in
 /-- `go_bounds` adds `-2^63 ≤ x.toInt` and `x.toInt < 2^63` for each `x : Int64`
-in the context, and `a.data.size < 2^63` for each slice `a`. `omega` needs these facts to show that there is no overflow. -/
+in the context, `x.toNat < 2^n` for each unsigned `x`, and `a.data.size < 2^63` for each slice `a`. `omega` needs these facts to show that there is no overflow. -/
 elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
   let mut g := g
   for d in ← getLCtx do
@@ -62,10 +62,12 @@ elab "go_bounds" : tactic => liftMetaTactic fun g => g.withContext do
         let pf ← mkAppM lem #[d.toExpr]
         let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
         g := g'
-    if ty.isConstOf ``UInt8 then
-      let pf ← mkAppM ``UInt8.toNat_lt #[d.toExpr]
-      let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
-      g := g'
+    for (t, lem) in [(``UInt8, ``UInt8.toNat_lt), (``UInt16, ``UInt16.toNat_lt),
+        (``UInt32, ``UInt32.toNat_lt), (``UInt64, ``UInt64.toNat_lt)] do
+      if ty.isConstOf t then
+        let pf ← mkAppM lem #[d.toExpr]
+        let (_, g') ← (← g.assert `hbound (← inferType pf) pf).intro1P
+        g := g'
     -- A Go slice is shorter than 2^63 (Go2Lean.Slice.size_lt).
     if ty.isAppOfArity `Go2Lean.Slice 1 then
       let pf ← mkAppM `Go2Lean.Slice.size_lt #[d.toExpr]
@@ -157,7 +159,7 @@ macro "go_norm" : tactic => `(tactic| (
     Int64.toInt_mod, decide_eq_true_eq, decide_eq_false_iff_not, Bool.and_eq_true, Bool.or_eq_true,
     Int64.toInt_ofNat, Int64.toInt_ofNat', Int64.toInt_zero, Int64.toInt_minValue,
     Int64.size, Int.natCast_zero, Int.cast_ofNat_Int, Int.ofNat_eq_natCast,
-    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow, Nat.reduceMod, UInt8.reduceToNat, UInt32.reduceToNat,
+    Go2Lean.natCast_eq_cast, Go2Lean.toNatClampNeg_eq, Int.reducePow, Nat.reduceMod, UInt8.reduceToNat, UInt16.reduceToNat, UInt32.reduceToNat, UInt64.reduceToNat,
     Int.natCast_add, Int.natCast_one, Classical.not_not,
     ne_eq, Bool.false_eq_true, false_implies, true_implies, Int.not_lt, Int.not_le,
     and_true, true_and, not_true_eq_false, not_false_eq_true, true_or, or_true,

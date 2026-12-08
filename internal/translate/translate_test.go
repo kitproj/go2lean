@@ -1,8 +1,12 @@
 package translate
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -55,6 +59,61 @@ func TestExamplesUpToDate(t *testing.T) {
 	}
 	if n == 0 {
 		t.Error("no example was translated")
+	}
+}
+
+// TestStdUpToDate checks that the translations in lean/Go2Lean/Gen are the
+// output of the translator for the copies of standard library packages in
+// std/. Run `go run ./cmd/go2lean gen -root Go2Lean std/<dir>` to update one.
+func TestStdUpToDate(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for _, p := range libPackages {
+		dir := filepath.Join(root, "std", strings.ToLower(p.module))
+		res, err := Dir(dir, Options{Root: LibRoot})
+		if err != nil {
+			t.Errorf("%s: %v", dir, err)
+			continue
+		}
+		want, err := os.ReadFile(filepath.Join(root, "lean", "Go2Lean", "Gen", res.Module+".lean"))
+		if err != nil {
+			t.Errorf("%s: %v", dir, err)
+			continue
+		}
+		if string(want) != res.Gen {
+			t.Errorf("lean/Go2Lean/Gen/%s.lean is not up to date; run go2lean gen -root Go2Lean %s", res.Module, dir)
+		}
+	}
+}
+
+// TestLibFuncs checks that libPackages has the exported functions of each
+// copy in std/.
+func TestLibFuncs(t *testing.T) {
+	for path, p := range libPackages {
+		dir := filepath.Join("..", "..", "std", strings.ToLower(p.module))
+		pkgs, err := parser.ParseDir(token.NewFileSet(), dir, func(fi os.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want []string
+		for _, pkg := range pkgs {
+			for _, f := range pkg.Files {
+				for _, d := range f.Decls {
+					if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.IsExported() {
+						got = append(got, fd.Name.Name)
+					}
+				}
+			}
+		}
+		for name := range p.funcs {
+			want = append(want, name)
+		}
+		sort.Strings(got)
+		sort.Strings(want)
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: the copy has %v, libPackages has %v", path, got, want)
+		}
 	}
 }
 

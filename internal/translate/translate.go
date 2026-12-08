@@ -222,6 +222,7 @@ type translator struct {
 	dispatched map[string]bool
 
 	deps map[string]bool // Lean modules of other packages that are used
+	libs map[string]bool // Lean modules of the packages in std/ that are used
 
 	// inout gives, for each function, the indexes of its slice parameters
 	// that it writes. The Lean function returns their final values after
@@ -272,6 +273,9 @@ type stdModel struct {
 	// subslice, such as the result of bytes.TrimSpace). The model gives a
 	// copy, so the rules of a slice expression apply (see checkAliasing).
 	alias bool
+	// The translation of a package in std/ (see lib.go).
+	lib       string // its Lean module
+	appendRet bool   // an append function on its first parameter (see appendret.go)
 }
 
 // stdModels are the standard library functions that have a Lean model.
@@ -346,14 +350,23 @@ var stdModels = map[string]stdModel{
 	"bytes.Repeat":     {lean: "Std.bytesRepeat"},
 	"bytes.ToLower":    {lean: "Std.bytesToLower", contract: "Bytes.toLower"},
 	"bytes.ToUpper":    {lean: "Std.bytesToUpper", contract: "Bytes.toUpper"},
+	"path.Clean":       {lean: "Std.pathClean", contract: "Path.clean"},
+	"path.Join":        {lean: "Std.pathJoin", variadic: true},
+	"path.Split":       {lean: "Std.pathSplit"},
+	"path.Base":        {lean: "Std.pathBase", contract: "Path.base"},
+	"path.Dir":         {lean: "Std.pathDir", contract: "Path.dir"},
+	"path.Ext":         {lean: "Std.pathExt", contract: "Path.ext"},
+	"path.IsAbs":       {lean: "Std.pathIsAbs", contract: "Path.isAbs"},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
 	if fn.Pkg() == nil || fn.Pkg() == t.pkg {
 		return stdModel{}, false
 	}
-	m, ok := stdModels[fn.Pkg().Path()+"."+fn.Name()]
-	return m, ok
+	if m, ok := stdModels[fn.Pkg().Path()+"."+fn.Name()]; ok {
+		return m, true
+	}
+	return libModel(fn)
 }
 
 // inoutOf gives the slice and pointer parameters that a function writes.
@@ -461,6 +474,9 @@ func (t *translator) funcObj(fd *ast.FuncDecl) *types.Func {
 func (t *translator) funcLeanName(fn *types.Func) string {
 	sig := fn.Type().(*types.Signature)
 	if m, ok := t.stdModel(fn); ok {
+		if m.lib != "" {
+			t.useLib(m.lib)
+		}
 		return m.lean
 	}
 	if t.isDep(fn.Pkg()) {
@@ -925,6 +941,15 @@ func (t *translator) run() (*Result, error) {
 	imports := ""
 	for _, d := range deps {
 		imports += "import " + t.opts.Root + ".Gen." + d + "\n"
+	}
+	var libs []string
+	for l := range t.libs {
+		libs = append(libs, l)
+	}
+	sort.Strings(libs)
+	for _, l := range libs {
+		// The proofs register the contracts for the proofs of the callers.
+		imports += "import " + LibRoot + ".Proofs." + l + "\n"
 	}
 	res.Deps = deps
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)

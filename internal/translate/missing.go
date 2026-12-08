@@ -10,7 +10,6 @@ import (
 // The open GitHub issues that add a construct or a standard library model.
 const (
 	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
-	issueTranche6 = 44 // unicode/utf8, unicode, math/bits, path
 	issueClosures = 45 // closures and function values
 )
 
@@ -23,9 +22,6 @@ const (
 // function ("sort.Strings") or of all the functions of a package
 // ("unicode"). A function that takes a function value is in issueClosures.
 var modelIssues = map[string]int{
-
-	"unicode/utf8": issueTranche6, "unicode": issueTranche6,
-	"math/bits": issueTranche6, "path": issueTranche6,
 
 	"sort.Sort": issueClosures,
 }

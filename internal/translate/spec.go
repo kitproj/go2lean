@@ -281,9 +281,31 @@ func (c *specCtx) typed(s string, ty types.Type) specVal {
 	return specVal{s: s, kind: kOther}
 }
 
+// readsArrayLen tells if e has len(a) for an array a. Go makes it a
+// constant, but in the model an array is a Slice, and a contract such as
+// len(cr.Delta) == 3 must state its size, not be true.
+func (c *specCtx) readsArrayLen(e ast.Expr) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return !found
+		}
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+			if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
+				if _, ok := c.info.Types[call.Args[0]].Type.Underlying().(*types.Array); ok {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 func (c *specCtx) expr(e ast.Expr) specVal {
 	tv := c.info.Types[e]
-	if tv.Value != nil {
+	if tv.Value != nil && !c.readsArrayLen(e) {
 		switch tv.Value.Kind() {
 		case constant.Bool:
 			if constant.BoolVal(tv.Value) {
