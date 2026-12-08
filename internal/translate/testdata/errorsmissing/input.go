@@ -34,7 +34,7 @@ func AsInAnd(err error, b bool) bool {
 	return b && errors.As(err, &k)
 }
 
-func Ptr() error { return &PtrErr{Code: 1} }
+func Ptr(p *PtrErr) error { return p }
 
 func Is() error { return IsErr{Code: 1} }
 

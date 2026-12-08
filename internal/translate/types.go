@@ -59,6 +59,11 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		if isError(ty) {
 			return "(Option Go2Lean.Err)"
 		}
+		if ty.Obj().Pkg() != nil {
+			if l, ok := stdErrTypes[ty.Obj().Pkg().Path()+"."+ty.Obj().Name()]; ok {
+				return l
+			}
+		}
 		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
 	case *types.Tuple:
 		if ty.Len() == 0 {

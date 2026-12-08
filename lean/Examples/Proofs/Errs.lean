@@ -148,4 +148,188 @@ theorem NestedCode.correct : NestedCode.spec := by
   all_goals simp_all [KeyError.Unwrap]
 go_spec NestedCode.correct
 
+theorem PtrError.Error.correct : PtrError.Error.spec := by
+  intro e
+  go_verify [PtrError.Error]
+go_spec PtrError.Error.correct
+
+theorem PtrError.Unwrap.correct : PtrError.Unwrap.spec := by
+  intro e
+  go_verify [PtrError.Unwrap]
+go_spec PtrError.Unwrap.correct
+
+theorem NewPtrError.correct : NewPtrError.spec := by
+  intro code msg
+  go_verify [NewPtrError]
+go_spec NewPtrError.correct
+
+theorem PtrCode.correct : PtrCode.spec := by
+  intro err
+  vcgen [PtrCode]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec PtrCode.correct
+
+theorem PtrWrapped.correct : PtrWrapped.spec := by
+  intro code
+  vcgen [PtrWrapped]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec PtrWrapped.correct
+
+theorem PtrNested.correct : PtrNested.spec := by
+  intro code
+  vcgen [PtrNested]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec PtrNested.correct
+
+theorem PtrOuter.correct : PtrOuter.spec := by
+  intro code
+  vcgen [PtrOuter]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec PtrOuter.correct
+
+theorem PtrWrapsSentinel.correct : PtrWrapsSentinel.spec := by
+  intro msg
+  vcgen [PtrWrapsSentinel]
+  all_goals go_norm
+  all_goals simp_all [PtrError.Unwrap, Ptr.get]
+go_spec PtrWrapsSentinel.correct
+
+theorem PtrIsNotValue.correct : PtrIsNotValue.spec := by
+  intro code
+  vcgen [PtrIsNotValue]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap]
+go_spec PtrIsNotValue.correct
+
+theorem ValueIsNotPtr.correct : ValueIsNotPtr.spec := by
+  intro code
+  vcgen [ValueIsNotPtr]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap]
+go_spec ValueIsNotPtr.correct
+
+theorem PtrKeyCode.correct : PtrKeyCode.spec := by
+  intro code
+  go_verify [PtrKeyCode]
+go_spec PtrKeyCode.correct
+
+theorem PtrText.correct : PtrText.spec := by
+  intro msg
+  vcgen [PtrText]
+  all_goals go_norm
+  all_goals simp_all [PtrError.Error, Ptr.get]
+go_spec PtrText.correct
+
+theorem PtrErrorf.correct : PtrErrorf.spec := by
+  intro msg
+  go_verify [PtrErrorf]
+go_spec PtrErrorf.correct
+
+theorem PtrJoined.correct : PtrJoined.spec := by
+  intro code
+  vcgen [PtrJoined]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec PtrJoined.correct
+
+theorem IsEOF.correct : IsEOF.spec := by
+  intro err
+  go_verify [IsEOF]
+go_spec IsEOF.correct
+
+theorem IsEOFExact.correct : IsEOFExact.spec := by
+  intro err
+  go_verify [IsEOFExact]
+go_spec IsEOFExact.correct
+
+theorem EOFWrapped.correct : EOFWrapped.spec := by
+  intro s
+  go_verify [EOFWrapped]
+go_spec EOFWrapped.correct
+
+theorem ReadErr.correct : ReadErr.spec := by
+  intro n
+  go_verify [ReadErr]
+go_spec ReadErr.correct
+
+theorem IsMissing.correct : IsMissing.spec := by
+  intro err
+  go_verify [IsMissing]
+go_spec IsMissing.correct
+
+theorem MissingWrapped.correct : MissingWrapped.spec := by
+  intro name
+  go_verify [MissingWrapped]
+go_spec MissingWrapped.correct
+
+theorem NumErrFunc.correct : NumErrFunc.spec := by
+  intro s
+  vcgen [NumErrFunc]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec NumErrFunc.correct
+
+theorem NumErrNum.correct : NumErrNum.spec := by
+  intro s
+  vcgen [NumErrNum]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec NumErrNum.correct
+
+theorem NumErrIsSyntax.correct : NumErrIsSyntax.spec := by
+  intro s
+  vcgen [NumErrIsSyntax]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec NumErrIsSyntax.correct
+
+theorem NumErrNone.correct : NumErrNone.spec := by
+  go_verify [NumErrNone]
+go_spec NumErrNone.correct
+
+theorem NumErrWrapped.correct : NumErrWrapped.spec := by
+  intro s
+  vcgen [NumErrWrapped]
+  all_goals go_norm
+  all_goals simp_all [KeyError.Unwrap, PtrError.Unwrap]
+  all_goals grind
+go_spec NumErrWrapped.correct
+
+theorem Build.correct : Build.spec := by
+  intro n s
+  go_verify [Build]
+go_spec Build.correct
+
+theorem SentinelBits.correct : SentinelBits.spec := by
+  intro err
+  go_verify [SentinelBits]
+go_spec SentinelBits.correct
+
+theorem TypeBits.correct : TypeBits.spec := by
+  intro err
+  go_verify [TypeBits]
+go_spec TypeBits.correct
+
+theorem ValueBits.correct : ValueBits.spec := by
+  intro err
+  go_verify [ValueBits]
+go_spec ValueBits.correct
+
+theorem Classify.correct : Classify.spec := by
+  intro n s
+  go_verify [Classify]
+go_spec Classify.correct
+
 end Examples.Errs

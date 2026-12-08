@@ -72,7 +72,22 @@ def GoM.valueD {α : Type} (x : GoM α) (d : α) : α :=
 
 /-- A value of an error type, as an `error`. -/
 def toErr {α : Type} [ErrType α] (x : α) : Option Err :=
-  some (.val (ErrType.name α) (ErrType.fields x) (ErrType.errs x) (ErrType.error x) (ErrType.unwrap x))
+  some (.val (ErrType.name α) false (ErrType.fields x) (ErrType.errs x) (ErrType.error x) (ErrType.unwrap x))
+
+/-- A pointer `&T{…}` to a value of an error type, as an `error`. A pointer
+is a new value with one owner in the model, so `Err.val` keeps the value, and
+a flag that tells it from a value of the type. -/
+def toErrPtr {α : Type} [ErrType α] (x : α) : Option Err :=
+  some (.val (ErrType.name α) true (ErrType.fields x) (ErrType.errs x) (ErrType.error x) (ErrType.unwrap x))
+
+@[simp, go_simp] theorem toErrPtr_ne_none {α : Type} [ErrType α] (x : α) : (toErrPtr x = none) ↔ False := by
+  simp [toErrPtr]
+
+@[simp, go_simp] theorem toErrPtr_isSome {α : Type} [ErrType α] (x : α) : (toErrPtr x).isSome = true := rfl
+
+@[simp, go_simp] theorem Err.textOf_toErrPtr {α : Type} [ErrType α] (x : α) :
+    Err.textOf (toErrPtr x) = ErrType.error x := by
+  simp [Err.textOf, toErrPtr, Err.text]
 
 @[simp, go_simp] theorem toErr_ne_none {α : Type} [ErrType α] (x : α) : (toErr x = none) ↔ False := by
   simp [toErr]
@@ -144,6 +159,10 @@ theorem any_filterMap_some {β : Type} (l : List (Option β)) (f : β → Bool) 
     Err.hasId (toErr x) sid = Err.hasId (ErrType.unwrap x) sid := by
   cases h : ErrType.unwrap x <;> simp [Err.hasId, toErr, Err.chain, Err.sentinel, h]
 
+@[simp, go_simp] theorem Err.hasId_toErrPtr {α : Type} [ErrType α] (x : α) (sid : String) :
+    Err.hasId (toErrPtr x) sid = Err.hasId (ErrType.unwrap x) sid := by
+  cases h : ErrType.unwrap x <;> simp [Err.hasId, toErrPtr, Err.chain, Err.sentinel, h]
+
 /-! ## A comparison with a sentinel -/
 
 /-- Go `err == ErrX`, where `ErrX` is the sentinel `sid`: the error is that
@@ -173,6 +192,9 @@ def Err.isSentinel (e : Option Err) (sid : String) : Bool :=
 @[simp, go_simp] theorem Err.isSentinel_toErr {α : Type} [ErrType α] (x : α) (sid : String) :
     Err.isSentinel (toErr x) sid = false := rfl
 
+@[simp, go_simp] theorem Err.isSentinel_toErrPtr {α : Type} [ErrType α] (x : α) (sid : String) :
+    Err.isSentinel (toErrPtr x) sid = false := rfl
+
 /-- An error that is the sentinel is also one for `errors.Is`. -/
 theorem Err.hasId_of_isSentinel (e : Option Err) (sid : String) (h : Err.isSentinel e sid = true) :
     Err.hasId e sid = true := by
@@ -184,57 +206,82 @@ theorem Err.hasId_of_isSentinel (e : Option Err) (sid : String) (h : Err.isSenti
 
 /-! ## errors.As -/
 
-/-- The value of type `α` that an error is, if it is one. -/
-def Err.asType (α : Type) [ErrType α] : Err → Option α
-  | .val ty fs es _ _ => if ty = ErrType.name α then ErrType.ofFields fs es else none
+/-- The value of type `α` (`ptr` false), or the pointer `*α` (`ptr` true),
+that an error is, if it is one. -/
+def Err.asType (α : Type) [ErrType α] (p : Bool) : Err → Option α
+  | .val ty q fs es _ _ => if ty = ErrType.name α ∧ q = p then ErrType.ofFields fs es else none
   | _ => none
 
 /-- Go `errors.As(err, &target)` for a target of an error type `α` of a
-package: the first error of type `α` in the walk, or `none` (Go then does not
-change the target). -/
-def errorsAs (α : Type) [ErrType α] (e : Option Err) : Option α :=
+package (`ptr` false), or of the type `*α` (`ptr` true): the first error of
+that type in the walk, or `none` (Go then does not change the target). -/
+def errorsAsF (α : Type) [ErrType α] (p : Bool) (e : Option Err) : Option α :=
   match e with
   | none => none
-  | some e => e.chain.findSome? (Err.asType α)
+  | some e => e.chain.findSome? (Err.asType α p)
 
-@[simp, go_simp] theorem errorsAs_none (α : Type) [ErrType α] : errorsAs α none = none := rfl
+/-- `errors.As` with a target of type `α`. -/
+abbrev errorsAs (α : Type) [ErrType α] (e : Option Err) : Option α := errorsAsF α false e
 
-@[simp, go_simp] theorem errorsAs_toErr {α : Type} [ErrType α] (x : α) : errorsAs α (toErr x) = some x := by
+/-- `errors.As` with a target of type `*α`. -/
+abbrev errorsAsPtr (α : Type) [ErrType α] (e : Option Err) : Option α := errorsAsF α true e
+
+@[simp, go_simp] theorem errorsAsF_none (α : Type) [ErrType α] (p : Bool) : errorsAsF α p none = none := rfl
+
+@[simp, go_simp] theorem errorsAsF_toErr {α : Type} [ErrType α] (x : α) :
+    errorsAsF α false (toErr x) = some x := by
   cases h : ErrType.unwrap x <;>
-    simp [errorsAs, toErr, Err.chain, Err.asType, h, ErrType.ofFields_fields]
+    simp [errorsAsF, toErr, Err.chain, Err.asType, h, ErrType.ofFields_fields]
 
-/-- A value of another error type: `errors.As` looks at the error that it
-wraps. -/
-theorem errorsAs_toErr_other {α β : Type} [ErrType α] [ErrType β] (x : β)
-    (h : ErrType.name β ≠ ErrType.name α) : errorsAs α (toErr x) = errorsAs α (ErrType.unwrap x) := by
-  cases hu : ErrType.unwrap x <;>
-    simp [errorsAs, toErr, Err.chain, Err.asType, hu, h]
+@[simp, go_simp] theorem errorsAsF_toErrPtr {α : Type} [ErrType α] (x : α) :
+    errorsAsF α true (toErrPtr x) = some x := by
+  cases h : ErrType.unwrap x <;>
+    simp [errorsAsF, toErrPtr, Err.chain, Err.asType, h, ErrType.ofFields_fields]
 
-/-- A value of an error type, for a target of any error type: the value if
-the types are the same, else what its `Unwrap` method gives. -/
+/-- A value of an error type, for a target of any error type `α`: the value
+if the types are the same, else what its `Unwrap` method gives. -/
 @[simp, go_simp] theorem errorsAs_toErr' {α β : Type} [ErrType α] [ErrType β] (x : β) :
-    errorsAs α (toErr x) =
+    errorsAsF α false (toErr x) =
       (if ErrType.name β = ErrType.name α then (ErrType.ofFields (ErrType.fields x) (ErrType.errs x) : Option α)
-        else none).or (errorsAs α (ErrType.unwrap x)) := by
+        else none).or (errorsAsF α false (ErrType.unwrap x)) := by
   cases hu : ErrType.unwrap x <;> by_cases hn : ErrType.name β = ErrType.name α <;>
-    simp [errorsAs, toErr, Err.chain, Err.asType, hu, hn, List.findSome?_cons] <;>
-    cases ErrType.ofFields (α := α) (ErrType.fields x) (ErrType.errs x) <;> rfl
+    simp [errorsAsF, toErr, Err.chain, Err.asType, hu, hn, List.findSome?_cons] <;>
+    cases ErrType.ofFields (α := α) (ErrType.fields x) (ErrType.errs x) <;> simp [Option.or]
 
-@[simp, go_simp] theorem errorsAs_errorsNew (α : Type) [ErrType α] (msg : GoString) :
-    errorsAs α (errorsNew msg) = none := by
-  simp [errorsAs, errorsNew, Err.chain, Err.asType]
+/-- A pointer `*β` is not a value of a type `α`, nor the reverse. -/
+@[simp, go_simp] theorem errorsAsPtr_toErr {α β : Type} [ErrType α] [ErrType β] (x : β) :
+    errorsAsF α true (toErr x) = errorsAsF α true (ErrType.unwrap x) := by
+  cases hu : ErrType.unwrap x <;>
+    simp [errorsAsF, toErr, Err.chain, Err.asType, hu, List.findSome?_cons]
 
-@[simp, go_simp] theorem errorsAs_sentinel (α : Type) [ErrType α] (id : String) (msg : GoString) :
-    errorsAs α (errorsSentinel id msg) = none := by
-  simp [errorsAs, errorsSentinel, Err.chain, Err.asType]
+@[simp, go_simp] theorem errorsAs_toErrPtr {α β : Type} [ErrType α] [ErrType β] (x : β) :
+    errorsAsF α false (toErrPtr x) = errorsAsF α false (ErrType.unwrap x) := by
+  cases hu : ErrType.unwrap x <;>
+    simp [errorsAsF, toErrPtr, Err.chain, Err.asType, hu, List.findSome?_cons]
 
-@[simp, go_simp] theorem errorsAs_errorf (α : Type) [ErrType α] (format : GoString) (args : List FmtArg) :
-    errorsAs α (errorf format args) = none := by
-  simp [errorsAs, errorf, Err.chain, Err.asType]
+@[simp, go_simp] theorem errorsAsPtr_toErrPtr' {α β : Type} [ErrType α] [ErrType β] (x : β) :
+    errorsAsF α true (toErrPtr x) =
+      (if ErrType.name β = ErrType.name α then (ErrType.ofFields (ErrType.fields x) (ErrType.errs x) : Option α)
+        else none).or (errorsAsF α true (ErrType.unwrap x)) := by
+  cases hu : ErrType.unwrap x <;> by_cases hn : ErrType.name β = ErrType.name α <;>
+    simp [errorsAsF, toErrPtr, Err.chain, Err.asType, hu, hn, List.findSome?_cons] <;>
+    cases ErrType.ofFields (α := α) (ErrType.fields x) (ErrType.errs x) <;> simp [Option.or]
 
-@[simp, go_simp] theorem errorsAs_errorfW (α : Type) [ErrType α] (format : GoString) (args : List FmtArg)
-    (w : Option Err) : errorsAs α (errorfW format args w) = errorsAs α w := by
-  cases w <;> simp [errorsAs, errorfW, Err.chain, Err.asType, List.findSome?_cons]
+@[simp, go_simp] theorem errorsAsF_errorsNew (α : Type) [ErrType α] (p : Bool) (msg : GoString) :
+    errorsAsF α p (errorsNew msg) = none := by
+  simp [errorsAsF, errorsNew, Err.chain, Err.asType]
+
+@[simp, go_simp] theorem errorsAsF_sentinel (α : Type) [ErrType α] (p : Bool) (id : String) (msg : GoString) :
+    errorsAsF α p (errorsSentinel id msg) = none := by
+  simp [errorsAsF, errorsSentinel, Err.chain, Err.asType]
+
+@[simp, go_simp] theorem errorsAsF_errorf (α : Type) [ErrType α] (p : Bool) (format : GoString) (args : List FmtArg) :
+    errorsAsF α p (errorf format args) = none := by
+  simp [errorsAsF, errorf, Err.chain, Err.asType]
+
+@[simp, go_simp] theorem errorsAsF_errorfW (α : Type) [ErrType α] (p : Bool) (format : GoString) (args : List FmtArg)
+    (w : Option Err) : errorsAsF α p (errorfW format args w) = errorsAsF α p w := by
+  cases w <;> simp [errorsAsF, errorfW, Err.chain, Err.asType, List.findSome?_cons]
 
 theorem findSome?_flatten_chain {β : Type} (l : List Err) (f : Err → Option β) :
     (l.map Err.chain).flatten.findSome? f = l.findSome? (fun x => x.chain.findSome? f) := by
@@ -254,15 +301,15 @@ theorem findSome?_filterMap_some {β γ : Type} (l : List (Option β)) (f : β �
     | some x =>
       simp only [List.filterMap_cons, id, List.findSome?_cons, Option.bind_some, ih]
 
-theorem errorsAs_some (α : Type) [ErrType α] (x : Err) :
-    errorsAs α (some x) = x.chain.findSome? (Err.asType α) := rfl
+theorem errorsAsF_some (α : Type) [ErrType α] (p : Bool) (x : Err) :
+    errorsAsF α p (some x) = x.chain.findSome? (Err.asType α p) := rfl
 
 /-- Two or more `%w`: `errors.As` looks at the errors in order. -/
-@[simp, go_simp] theorem errorsAs_errorfWs (α : Type) [ErrType α] (format : GoString) (args : List FmtArg)
-    (ws : List (Option Err)) : errorsAs α (errorfWs format args ws) = ws.findSome? (errorsAs α) := by
-  have h : (fun o : Option Err => o.bind (fun x => x.chain.findSome? (Err.asType α))) = errorsAs α := by
+@[simp, go_simp] theorem errorsAsF_errorfWs (α : Type) [ErrType α] (p : Bool) (format : GoString) (args : List FmtArg)
+    (ws : List (Option Err)) : errorsAsF α p (errorfWs format args ws) = ws.findSome? (errorsAsF α p) := by
+  have h : (fun o : Option Err => o.bind (fun x => x.chain.findSome? (Err.asType α p))) = errorsAsF α p := by
     funext o; cases o <;> rfl
-  simp only [errorfWs, errorsAs_some, Err.chain, List.findSome?_cons, Err.asType,
+  simp only [errorfWs, errorsAsF_some, Err.chain, List.findSome?_cons, Err.asType,
     findSome?_flatten_chain, findSome?_filterMap_some, h]
 
 /-! ## errors.Unwrap -/
@@ -272,7 +319,7 @@ nil. `fmt.Errorf` with two or more `%w` and `errors.Join` have an
 `Unwrap() []error` method, so `errors.Unwrap` gives nil for them. -/
 def errorsUnwrap : Option Err → Option Err
   | some (.wrap _ w) => w
-  | some (.val _ _ _ _ u) => u
+  | some (.val _ _ _ _ _ u) => u
   | _ => none
 
 @[simp, go_simp] theorem errorsUnwrap_none : errorsUnwrap none = none := rfl
@@ -287,6 +334,8 @@ def errorsUnwrap : Option Err → Option Err
     errorsUnwrap (errorfWs format args ws) = none := rfl
 @[simp, go_simp] theorem errorsUnwrap_toErr {α : Type} [ErrType α] (x : α) :
     errorsUnwrap (toErr x) = ErrType.unwrap x := rfl
+@[simp, go_simp] theorem errorsUnwrap_toErrPtr {α : Type} [ErrType α] (x : α) :
+    errorsUnwrap (toErrPtr x) = ErrType.unwrap x := rfl
 
 /-! ## errors.Join -/
 
@@ -342,11 +391,11 @@ def errorsJoin (errs : List (Option Err)) : Option Err :=
   split <;> rfl
 
 /-- `errors.Join`: `errors.As` looks at the errors in order. -/
-@[simp, go_simp] theorem errorsAs_errorsJoin (α : Type) [ErrType α] (errs : List (Option Err)) :
-    errorsAs α (errorsJoin errs) = errs.findSome? (errorsAs α) := by
-  have h : (fun o : Option Err => o.bind (fun x => x.chain.findSome? (Err.asType α))) = errorsAs α := by
+@[simp, go_simp] theorem errorsAsF_errorsJoin (α : Type) [ErrType α] (p : Bool) (errs : List (Option Err)) :
+    errorsAsF α p (errorsJoin errs) = errs.findSome? (errorsAsF α p) := by
+  have h : (fun o : Option Err => o.bind (fun x => x.chain.findSome? (Err.asType α p))) = errorsAsF α p := by
     funext o; cases o <;> rfl
-  have hf := findSome?_filterMap_some errs (fun x => x.chain.findSome? (Err.asType α))
+  have hf := findSome?_filterMap_some errs (fun x => x.chain.findSome? (Err.asType α p))
   rw [h] at hf
   rw [← hf]
   unfold errorsJoin
@@ -354,7 +403,69 @@ def errorsJoin (errs : List (Option Err)) : Option Err :=
   · rename_i hl
     rw [hl]
     rfl
-  · simp only [errorsAs_some, Err.chain, List.findSome?_cons, Err.asType, findSome?_flatten_chain]
+  · simp only [errorsAsF_some, Err.chain, List.findSome?_cons, Err.asType, findSome?_flatten_chain]
+
+/-! ## Error types and sentinels of the standard library -/
+
+/-- `*strconv.NumError`, the error of the `strconv` functions that parse.
+`errors.As(err, &ne)` with `var ne *strconv.NumError` finds it. -/
+instance : ErrType Strconv.NumError where
+  name := "strconv.NumError"
+  fields x := [.str x.Func, .str x.Num]
+  errs x := [x.Err]
+  ofFields fs es := match fs, es with
+    | [.str f, .str n], [e] => some { Func := f, Num := n, Err := e }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := x.text
+  unwrap x := x.Err
+
+@[simp, go_simp] theorem Strconv.NumError.toErr_eq (x : Strconv.NumError) :
+    x.toErr = toErrPtr x := rfl
+
+namespace Io
+
+/-- Go `io.EOF`, a sentinel. -/
+@[go_simp] def eof : Option Err := errorsSentinel "io.EOF" (GoString.ofString "EOF")
+/-- Go `io.ErrUnexpectedEOF`, a sentinel. -/
+@[go_simp] def errUnexpectedEOF : Option Err :=
+  errorsSentinel "io.ErrUnexpectedEOF" (GoString.ofString "unexpected EOF")
+/-- Go `io.ErrShortWrite`, a sentinel. -/
+@[go_simp] def errShortWrite : Option Err :=
+  errorsSentinel "io.ErrShortWrite" (GoString.ofString "short write")
+/-- Go `io.ErrShortBuffer`, a sentinel. -/
+@[go_simp] def errShortBuffer : Option Err :=
+  errorsSentinel "io.ErrShortBuffer" (GoString.ofString "short buffer")
+/-- Go `io.ErrNoProgress`, a sentinel. -/
+@[go_simp] def errNoProgress : Option Err :=
+  errorsSentinel "io.ErrNoProgress" (GoString.ofString "multiple Read calls return no data or error")
+/-- Go `io.ErrClosedPipe`, a sentinel. -/
+@[go_simp] def errClosedPipe : Option Err :=
+  errorsSentinel "io.ErrClosedPipe" (GoString.ofString "io: read/write on closed pipe")
+
+end Io
+
+-- The sentinels of `io/fs`. `os.ErrNotExist` and the like are the same
+-- variables, so they have the same identity.
+namespace Fs
+
+/-- Go `fs.ErrInvalid`, a sentinel. -/
+@[go_simp] def errInvalid : Option Err :=
+  errorsSentinel "io/fs.ErrInvalid" (GoString.ofString "invalid argument")
+/-- Go `fs.ErrPermission`, a sentinel. -/
+@[go_simp] def errPermission : Option Err :=
+  errorsSentinel "io/fs.ErrPermission" (GoString.ofString "permission denied")
+/-- Go `fs.ErrExist`, a sentinel. -/
+@[go_simp] def errExist : Option Err :=
+  errorsSentinel "io/fs.ErrExist" (GoString.ofString "file already exists")
+/-- Go `fs.ErrNotExist`, a sentinel. -/
+@[go_simp] def errNotExist : Option Err :=
+  errorsSentinel "io/fs.ErrNotExist" (GoString.ofString "file does not exist")
+/-- Go `fs.ErrClosed`, a sentinel. -/
+@[go_simp] def errClosed : Option Err :=
+  errorsSentinel "io/fs.ErrClosed" (GoString.ofString "file already closed")
+
+end Fs
 
 /-! ## The models that the translator calls, with their specs -/
 
@@ -379,7 +490,7 @@ def errorsAs (α : Type) [ErrType α] (e : Option Err) (target : α) : GoM (Bool
     ⦃ fun r => (r.1 = true ↔ (Go2Lean.errorsAs α e).isSome) ∧
         r.2 = (Go2Lean.errorsAs α e).getD target ⦄ := by
   vcgen [errorsAs]
-  all_goals cases Go2Lean.errorsAs α e <;> simp
+  all_goals (cases h : Go2Lean.errorsAsF α false e <;> simp_all)
 
 /-- Go `errors.Unwrap(err)`. -/
 def errorsUnwrap (e : Option Err) : GoM (Option Err) := pure (Go2Lean.errorsUnwrap e)
@@ -394,6 +505,20 @@ def errorsJoin (errs : List (Option Err)) : GoM (Option Err) := pure (Go2Lean.er
 @[spec] theorem errorsJoin_spec (errs : List (Option Err)) :
     ⦃ True ⦄ errorsJoin errs ⦃ fun r => r = Go2Lean.errorsJoin errs ⦄ := by
   vcgen [errorsJoin]
+
+/-- Go `errors.As(err, &target)` with a target of type `*α`: the result, and
+the new value of the target, which does not change if the result is false. -/
+def errorsAsPtr (α : Type) [ErrType α] (e : Option Err) (target : Option α) : GoM (Bool × Option α) :=
+  pure (match Go2Lean.errorsAsPtr α e with
+    | some x => (true, some x)
+    | none => (false, target))
+
+@[spec] theorem errorsAsPtr_spec (α : Type) [ErrType α] (e : Option Err) (target : Option α) :
+    ⦃ True ⦄ errorsAsPtr α e target
+    ⦃ fun r => (r.1 = true → ∃ x, Go2Lean.errorsAsPtr α e = some x ∧ r.2 = some x) ∧
+        (r.1 = false → Go2Lean.errorsAsPtr α e = none ∧ r.2 = target) ⦄ := by
+  vcgen [errorsAsPtr]
+  all_goals (cases h : Go2Lean.errorsAsF α true e <;> simp_all)
 
 end Std
 

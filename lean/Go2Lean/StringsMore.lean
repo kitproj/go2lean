@@ -975,7 +975,7 @@ theorem parseUint_base0 (s : GoString) (bitSize : Int64) (hs : 0 ≤ bitSize.toI
   have hz : (0 : Int64).toInt = 0 := by decide
   simp only [parseUint, parseUintCore]
   by_cases hl : s.data.toList = []
-  · simp [hl, numError]
+  · simp [hl, numError, NumError.toErr]
   · rw [if_neg hl, if_pos zero_base_cond, if_pos hz]
     have hc := parseUintBase0_cases s.data.toList bitSize (by omega)
     split at hc
@@ -995,7 +995,7 @@ theorem parseUint_base0 (s : GoString) (bitSize : Int64) (hs : 0 ≤ bitSize.toI
           (95 ∈ (prefix0 s.data.toList).2 → underscoreOK s.data.toList = true)) := by
         intro ⟨_, h1, h2, h3⟩
         exact hc ⟨h1, by simp only [maxOf]; omega, h3⟩
-      cases e <;> simp only [numError, reduceCtorEq, false_iff, hne, not_false_eq_true,
+      cases e <;> simp only [numError, NumError.toErr, reduceCtorEq, false_iff, hne, not_false_eq_true,
         false_implies, and_true]
 
 theorem prefix0_ten (l : List UInt8) (h : l.head? ≠ some 48) : prefix0 l = (10, l) := by
@@ -1031,7 +1031,7 @@ theorem parseUintCore_base0_eq (l : List UInt8) (bitSize : Int64) (h0 : l.head? 
 
 theorem numError_base (fn : String) (s : GoString) (e : UErr) (b1 b2 bitSize : Int64) (h : e ≠ .base) :
     numError fn s e b1 bitSize = numError fn s e b2 bitSize := by
-  cases e <;> simp_all [numError]
+  cases e <;> simp_all [numError, NumError.toErr]
 
 theorem parseUintCore_ne_base (l : List UInt8) (bitSize : Int64) : parseUintCore l 10 bitSize ≠ .error .base := by
   have hc10 : ¬ ¬ (2 ≤ (10 : Int64).toInt ∧ (10 : Int64).toInt ≤ 36) := by decide
@@ -1258,7 +1258,7 @@ theorem parseBool_spec (s : GoString) :
   · simp_all
   · split
     · simp_all
-    · simp_all [numError]
+    · simp_all [numError, NumError.toErr]
 
 /-- Go `strconv.FormatBool(b)`: "true" or "false". -/
 def formatBool (b : Bool) : GoString :=
@@ -1551,14 +1551,14 @@ theorem parseInt_base_err (s : GoString) (base bitSize : Int64)
     (h : base.toInt ≠ 0 ∧ ¬ (2 ≤ base.toInt ∧ base.toInt ≤ 36)) : (parseInt s base bitSize).2 ≠ none := by
   simp only [parseInt, parseIntWith]
   split
-  · simp [numError]
+  · simp [numError, NumError.toErr]
   · have hc : parseUintCore (signOf s.data.toList).2 base bitSize = .error .base ∨
         parseUintCore (signOf s.data.toList).2 base bitSize = .error .syntax := by
       unfold parseUintCore
       split
       · exact Or.inr rfl
       · rw [if_pos h.2, if_neg h.1]; exact Or.inl rfl
-    rcases hc with hc | hc <;> rw [hc] <;> simp [numError]
+    rcases hc with hc | hc <;> rw [hc] <;> simp [numError, NumError.toErr]
 
 end Strconv
 
