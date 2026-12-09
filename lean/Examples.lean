@@ -35,3 +35,7 @@ import Examples.Proofs.Syncs
 import Examples.Proofs.Urls
 import Examples.Proofs.Regexps
 import Examples.Proofs.Osfiles
+import Examples.Proofs.Mathfuncs
+import Examples.Proofs.Readers
+import Examples.Proofs.Timefuncs
+import Examples.Proofs.Timeparse

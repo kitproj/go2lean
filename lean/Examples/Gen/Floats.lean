@@ -205,4 +205,71 @@ abbrev Total.spec : Prop :=
   ∀ (xs : (Slice Float)) (n : Int64),
     ⦃ n.toInt ≥ 0 ⦄ Total xs n ⦃ fun _ => True ⦄
 
+/-- `func Trunc(x float64) float64` (floats.go:185) -/
+def Trunc (x : Float) : GoM Float := do
+  return (← Std.mathTrunc x)
+
+/-- The contract of `Trunc`. -/
+abbrev Trunc.spec : Prop :=
+  ∀ (x : Float),
+    ⦃ True ⦄ Trunc x ⦃ fun _ => True ⦄
+
+/-- `func RoundHalf(x float64) float64` (floats.go:192) -/
+def RoundHalf (x : Float) : GoM Float := do
+  return (← Std.mathRound x)
+
+/-- The contract of `RoundHalf`. -/
+abbrev RoundHalf.spec : Prop :=
+  ∀ (x : Float),
+    ⦃ True ⦄ RoundHalf x ⦃ fun _ => True ⦄
+
+/-- `func Remainder(x float64, y float64) float64` (floats.go:199) -/
+def Remainder (x : Float) (y : Float) : GoM Float := do
+  return (← Std.mathMod x y)
+
+/-- The contract of `Remainder`. -/
+abbrev Remainder.spec : Prop :=
+  ∀ (x : Float) (y : Float),
+    ⦃ True ⦄ Remainder x y ⦃ fun _ => True ⦄
+
+/-- `func Larger(x float64, y float64) float64` (floats.go:206) -/
+def Larger (x : Float) (y : Float) : GoM Float := do
+  return (← Std.mathMax x y)
+
+/-- The contract of `Larger`. -/
+abbrev Larger.spec : Prop :=
+  ∀ (x : Float) (y : Float),
+    ⦃ True ⦄ Larger x y ⦃ fun _ => True ⦄
+
+/-- `func Smaller(x float64, y float64) float64` (floats.go:213) -/
+def Smaller (x : Float) (y : Float) : GoM Float := do
+  return (← Std.mathMin x y)
+
+/-- The contract of `Smaller`. -/
+abbrev Smaller.spec : Prop :=
+  ∀ (x : Float) (y : Float),
+    ⦃ True ⦄ Smaller x y ⦃ fun _ => True ⦄
+
+/-- `func ClampInt(n int64) int64` (floats.go:220) -/
+def ClampInt (n : Int64) : GoM Int64 := do
+  if n > 2147483647 then
+    return 2147483647
+  if n < (-2147483648) then
+    return -2147483648
+  return n
+
+/-- The contract of `ClampInt`. -/
+abbrev ClampInt.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ ClampInt n ⦃ fun result => (result.toInt ≥ (-2147483648)) ∧ (result.toInt ≤ 2147483647) ⦄
+
+/-- `func Big(n int64) bool` (floats.go:233) -/
+def Big (n : Int64) : GoM Bool := do
+  return decide (n = 9223372036854775807)
+
+/-- The contract of `Big`. -/
+abbrev Big.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Big n ⦃ fun result => (result = true) ↔ (n.toInt = 9223372036854775807) ⦄
+
 end Examples.Floats

@@ -46,7 +46,7 @@ func Embedded(l *Locked) {
 
 func Try(m *sync.Mutex) bool { return m.TryLock() }
 
-func Elapsed(t time.Time) string { return t.Format("15:04") }
+func Elapsed(t time.Time) string { return t.String() }
 
 func Later() {
 	n := fmt.Sprintln("x")

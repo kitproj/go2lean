@@ -1,0 +1,41 @@
+// Package mathfuncs has the functions of package math whose values the model does
+// not know (go2lean issue #60): Pow, Exp, Log, Log2 and Log10. Go computes them in
+// its own code, and the result can differ from the C library in the last bit, so a
+// proof knows no value and the differential test does not run this package.
+package mathfuncs
+
+import "math"
+
+// Compound gives principal * (1 + rate)^years.
+//
+//lean:ensures true
+func Compound(principal, rate float64, years int) float64 {
+	return principal * math.Pow(1+rate, float64(years))
+}
+
+// Decibels gives the level of a power ratio in decibels, or 0 if the ratio is not positive.
+//
+//lean:ensures true
+func Decibels(ratio float64) float64 {
+	if !(ratio > 0) {
+		return 0
+	}
+	return 10 * math.Log10(ratio)
+}
+
+// Bits gives the number of bits that n needs, or 0 if n is not positive.
+//
+//lean:ensures true
+func Bits(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(math.Floor(math.Log2(float64(n)))) + 1
+}
+
+// Growth gives e^x - 1 for a value x of a number of years, and its natural logarithm.
+//
+//lean:ensures true
+func Growth(x float64) (float64, float64) {
+	return math.Exp(x) - 1, math.Log(1 + x)
+}
