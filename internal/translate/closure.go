@@ -335,7 +335,10 @@ func (f *funcCtx) checkClosure(lit *ast.FuncLit, sub *elemSub) {
 	})
 	// A variable that changes after the literal is made: Go gives the new
 	// value to the literal, and the model does not.
-	writes := t.writesIn(f.fd.Body)
+	var writes []writeSite
+	if f.fd != nil { // nil: a literal in the initial value of a package variable
+		writes = t.writesIn(f.fd.Body)
+	}
 	for v, at := range captured {
 		for _, w := range writes {
 			if w.obj != v || (w.stmt != nil && within(lit, w.stmt.Pos())) {
@@ -482,6 +485,9 @@ func (f *funcCtx) funcRef(id *ast.Ident, fn *types.Func) string {
 	}
 	if _, ok := t.appendRet[fn]; ok {
 		return t.unsupported(id, "the function "+fn.Name()+" as a value: its result can share memory with its slice argument")
+	}
+	if unnamedRecv(fn) {
+		return t.unsupported(id, "methods of types that have no name as values")
 	}
 	name := t.funcLeanName(fn)
 	if sig.Params().Len() == 0 {

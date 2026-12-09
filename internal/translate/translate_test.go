@@ -1,11 +1,13 @@
 package translate
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -176,5 +178,54 @@ func F(a []int) int {
 		if (err != nil) != tc.wantErr || (err != nil && !strings.Contains(err.Error(), "loop variable i")) {
 			t.Errorf("go %s: error = %v, want error %v", tc.goVersion, err, tc.wantErr)
 		}
+	}
+}
+
+// TestBuildConstraints checks that Dir and Needs read only the files that
+// go build uses: not the test files, and not the files that a build
+// constraint, a GOOS file name or import "C" excludes.
+func TestBuildConstraints(t *testing.T) {
+	dir := filepath.Join("testdata", "buildtags")
+	files, err := GoFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, filepath.Base(f))
+	}
+	if want := []string{"a.go", "which_used.go"}; !slices.Equal(got, want) {
+		t.Errorf("GoFiles = %q, want %q", got, want)
+	}
+	if _, err := Dir(dir, Options{Root: "Test"}); err != nil {
+		t.Errorf("Dir: %v", err)
+	}
+	if _, err := Needs(dir, Options{Root: "Test"}); err != nil {
+		t.Errorf("Needs: %v", err)
+	}
+	if _, err := GoFiles("testdata"); !errors.Is(err, ErrNoGoFiles) {
+		t.Errorf("GoFiles(testdata) = %v, want ErrNoGoFiles", err)
+	}
+}
+
+// TestInternalError checks that a panic in the translation of one declaration
+// is an error with the position of the declaration, and that the translation
+// goes on with the next one.
+func TestInternalError(t *testing.T) {
+	src := "package p\n\nfunc F() int { return 1 }\n"
+	tr, err := check(map[string][]byte{"p.go": []byte(src)}, Options{Root: "Test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.scope = tr.newScope()
+	fd := tr.funcDecls()[0]
+	tr.attempt(tr.info.Defs[fd.Name], fd, func() { panic("boom") })
+	if len(tr.errs) != 1 || tr.errs[0].Kind != Internal || tr.errs[0].Pos.Line != 3 ||
+		!strings.Contains(tr.errs[0].Msg, "internal error: boom") {
+		t.Errorf("errors = %v", tr.errs)
+	}
+	err = tr.internalError("boom")
+	if !strings.Contains(err.Error(), "p.go:3:1") {
+		t.Errorf("internalError = %v", err)
 	}
 }

@@ -275,6 +275,10 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of this call")
 		return
 	}
+	if unnamedRecv(fn) {
+		t.unsupported(s, "defer of a method of a type that has no name")
+		return
+	}
 	term := t.funcLeanName(fn)
 	args := call.Args
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {

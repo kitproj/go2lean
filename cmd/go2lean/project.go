@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+
+	"github.com/kitproj/go2lean/internal/translate"
 )
 
 // findLeanDir gives the Lean project directory when -lean is not set: the
@@ -114,16 +116,15 @@ func listPackageDirs(args []string, all bool) ([]string, error) {
 // hasDirectives tells if a Go file of the package (not a test) has a
 // //lean: comment.
 func hasDirectives(dir string) (bool, error) {
-	entries, err := os.ReadDir(dir)
+	names, err := translate.GoFiles(dir)
+	if errors.Is(err, translate.ErrNoGoFiles) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	for _, e := range entries {
-		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, n))
+	for _, n := range names {
+		b, err := os.ReadFile(n)
 		if err != nil {
 			return false, err
 		}

@@ -1,7 +1,6 @@
 package translate
 
 import (
-	"fmt"
 	"sort"
 )
 
@@ -25,7 +24,7 @@ func Needs(dir string, opts Options) (errs []*Error, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			errs, err = nil, fmt.Errorf("go2lean failed on this package: %v", r)
+			errs, err = nil, t.internalError(r)
 		}
 	}()
 	t.run()
