@@ -44,6 +44,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		return leanName(ty.Obj().Name())
 	case *types.Named:
 		if l, ok := sysType(ty); ok {
+			if isSyncMap(ty) {
+				t.usesAny = true
+			}
 			return l
 		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
@@ -167,6 +170,12 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	}
 	if isError(ty) {
 		return "none"
+	}
+	if z, ok := syncZero(ty); ok {
+		if isSyncMap(ty) {
+			t.usesAny = true
+		}
+		return z
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:

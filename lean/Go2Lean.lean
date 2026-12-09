@@ -13,6 +13,9 @@ import Go2Lean.StringsFunc
 import Go2Lean.Errors
 import Go2Lean.Sys
 import Go2Lean.State
+import Go2Lean.Sync
+import Go2Lean.Url
+import Go2Lean.Regexp
 import Go2Lean.Float
 import Go2Lean.Time
 import Go2Lean.Path

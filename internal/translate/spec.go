@@ -573,6 +573,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			}
 		}
 	}
+	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && sel.Sel.Name == "Load" {
+		// c.Load() of an atomic.Int64 and the like: the value.
+		if s := c.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal && len(s.Index()) == 1 {
+			if typ, ptr, ok := stateNamed(c.info.Types[sel.X].Type); ok && typ == "Atomic" && !ptr {
+				return c.typed(atom(c.expr(sel.X).s), c.info.Types[e].Type)
+			}
+		}
+	}
 	id, ok := ast.Unparen(e.Fun).(*ast.Ident)
 	if !ok {
 		return c.errorf("contracts cannot call functions")

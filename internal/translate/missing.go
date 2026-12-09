@@ -49,6 +49,10 @@ func (t *translator) unsupportedCall(c *ast.CallExpr) string {
 	switch {
 	case fn == nil:
 		return t.unsupported(c, "this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)")
+	case fn.Pkg() != nil && fn.Pkg().Path() == "sync/atomic":
+		return t.unsupported(c, "this call of sync/atomic (the models have Load, Store, Add, Swap and CompareAndSwap of atomic.Int32, Int64, Uint32, Uint64 and Bool as a variable or a field, and of the functions of sync/atomic with &x as the first argument: not a pointer, atomic.Value or atomic.Pointer)")
+	case fn.Pkg() != nil && fn.Pkg().Path() == "sync" && t.isSyncMapCall(c):
+		return t.unsupported(c, "this call of sync.Map (the models have Load, Store, LoadOrStore, LoadAndDelete and Delete of a sync.Map variable or field: not through a pointer, and not Range, Swap, CompareAndSwap or Clear)")
 	case fn.Pkg() != nil && fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()):
 		return t.noModel(c, fn)
 	default:
@@ -135,4 +139,18 @@ func SearchURL(name string) string {
 // library function.
 func NewIssueURL(name string) string {
 	return issuesURL + "/new?title=" + url.QueryEscape("Model for "+name)
+}
+
+// isSyncMapCall tells if a call is a method of sync.Map or of a pointer to it.
+func (t *translator) isSyncMapCall(c *ast.CallExpr) bool {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	tv, ok := t.info.Types[sel.X]
+	if !ok {
+		return false
+	}
+	path, name, _ := sysNamed(tv.Type)
+	return path == "sync" && name == "Map"
 }

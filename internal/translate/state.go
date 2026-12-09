@@ -19,8 +19,9 @@ import (
 // stateOp is a call of a method of strings.Builder or bytes.Buffer, or of
 // fmt.Fprint* with one of them as the writer.
 type stateOp struct {
-	typ    string   // "Builder" or "Buffer"
+	typ    string   // "Builder", "Buffer", "Atomic" or "SyncMap"
 	method string   // the method, or "Fprint", "Fprintln" or "Fprintf"
+	fn     bool     // a function of sync/atomic, such as atomic.AddInt64(&x, d): args[0] is not in args
 	recv   ast.Expr // the receiver: a value, or a pointer if ptr
 	ptr    bool     // recv has a pointer type
 	write  bool     // the call writes the buffer
@@ -36,24 +37,81 @@ func stateNamed(ty types.Type) (typ string, ptr bool, ok bool) {
 		return "Builder", ptr, true
 	case "bytes.Buffer":
 		return "Buffer", ptr, true
+	case "sync/atomic.Int64", "sync/atomic.Int32", "sync/atomic.Uint64", "sync/atomic.Uint32", "sync/atomic.Bool":
+		return "Atomic", ptr, true
+	case "sync.Map":
+		return "SyncMap", ptr, true
 	}
 	return "", false, false
+}
+
+// isSyncMap tells if a type is sync.Map.
+func isSyncMap(ty types.Type) bool {
+	path, name, ptr := sysNamed(ty)
+	return path == "sync" && name == "Map" && !ptr
+}
+
+// syncZero gives the zero value of sync.Map and of the types of sync/atomic.
+func syncZero(ty types.Type) (string, bool) {
+	if isSyncMap(ty) || isRegexpType(ty) {
+		return "default", true
+	}
+	if path, name, ptr := sysNamed(ty); path == "sync/atomic" && !ptr {
+		if name == "Bool" {
+			return "false", true
+		}
+		if _, ok := sysType(ty); ok {
+			return "0", true
+		}
+	}
+	return "", false
+}
+
+// atomicFuncs are the functions of sync/atomic that the models have: the
+// operation, then the type that is in the name.
+var atomicFuncs = map[string]bool{"Add": true, "Load": true, "Store": true, "Swap": true, "CompareAndSwap": true}
+
+// atomicFuncOp splits the name of a function of sync/atomic, such as
+// "AddInt64", into the operation and the type.
+func atomicFuncOp(name string) (op string, ok bool) {
+	for _, ty := range []string{"Int32", "Int64", "Uint32", "Uint64"} {
+		if o, found := strings.CutSuffix(name, ty); found && atomicFuncs[o] {
+			return o, true
+		}
+	}
+	return "", false
 }
 
 // stateWriteMethods and stateReadMethods are the methods that the models have.
 var stateWriteMethods = map[string]map[string]bool{
 	"Builder": {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true},
 	"Buffer":  {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true},
+	"Atomic":  {"Store": true, "Add": true, "Swap": true, "CompareAndSwap": true},
+	"SyncMap": {"Store": true, "LoadOrStore": true, "LoadAndDelete": true, "Delete": true},
 }
 
 var stateReadMethods = map[string]map[string]bool{
 	"Builder": {"String": true, "Len": true},
 	"Buffer":  {"String": true, "Len": true, "Bytes": true},
+	"Atomic":  {"Load": true},
+	"SyncMap": {"Load": true},
 }
 
 // stateOpOf gives the operation of a call of a method of strings.Builder or
 // bytes.Buffer that the models have, or of fmt.Fprint* on one of them.
 func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
+	if fn := t.callee(c); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync/atomic" && fn.Type().(*types.Signature).Recv() == nil {
+		// atomic.AddInt64(&x, d): the operand of & is the value that changes.
+		op, ok := atomicFuncOp(fn.Name())
+		if !ok || len(c.Args) == 0 {
+			return nil
+		}
+		u, isAddr := ast.Unparen(c.Args[0]).(*ast.UnaryExpr)
+		if !isAddr || u.Op != token.AND {
+			return nil
+		}
+		return &stateOp{typ: "Atomic", method: op, recv: u.X, write: stateWriteMethods["Atomic"][op], fn: true, args: c.Args[1:]}
+	}
 	if isPkgFunc(t.info, c, "fmt", "Fprint") || isPkgFunc(t.info, c, "fmt", "Fprintln") || isPkgFunc(t.info, c, "fmt", "Fprintf") {
 		if len(c.Args) == 0 {
 			return nil
@@ -83,6 +141,9 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 		return nil
 	}
 	name := sel.Sel.Name
+	if ptr && (typ == "Atomic" || typ == "SyncMap") {
+		return nil // a pointer to an atomic or a sync.Map: not modelled
+	}
 	switch {
 	case stateWriteMethods[typ][name]:
 		return &stateOp{typ: typ, method: name, recv: sel.X, ptr: ptr, write: true, args: c.Args}
@@ -102,7 +163,7 @@ func (t *translator) stateWrite(c *ast.CallExpr) *stateOp {
 
 // stateFunc gives the Lean model of an operation.
 func (op *stateOp) stateFunc() string {
-	s := "Std." + strings.ToLower(op.typ) + op.method
+	s := "Std." + strings.ToLower(op.typ[:1]) + op.typ[1:] + op.method
 	if op.write && op.ptr {
 		s += "P"
 	}
@@ -136,9 +197,17 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 	}
 	sig, _ := t.info.Types[c.Fun].Type.(*types.Signature)
 	if sig != nil {
-		for i, a := range c.Args {
-			if i < sig.Params().Len() {
-				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		off := 0
+		if op.fn {
+			off = 1 // the first parameter is the pointer
+		}
+		for i, a := range op.args {
+			if i+off < sig.Params().Len() {
+				if op.typ == "SyncMap" && i == 0 {
+					s += " " + atom(f.syncKey(a))
+					continue
+				}
+				s += " " + atom(f.valueAs(a, sig.Params().At(i+off).Type()))
 			}
 		}
 	}
@@ -150,10 +219,13 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 // pointer.
 func (f *funcCtx) stateRead(c *ast.CallExpr) (string, bool) {
 	op := f.t.stateOpOf(c)
-	if op == nil || op.write {
+	if op == nil || op.write || op.typ == "SyncMap" {
 		return "", false
 	}
 	recv := f.value(op.recv)
+	if op.typ == "Atomic" {
+		return "(Std.atomicLoad " + atom(recv) + ")", true
+	}
 	if op.typ == "Buffer" && op.method == "String" && op.ptr {
 		// A nil *bytes.Buffer prints as "<nil>".
 		return "(Std.bufferStringP " + atom(recv) + ")", true
@@ -207,7 +279,38 @@ func (t *translator) stateCopies(body ast.Node) {
 		case *ast.ValueSpec, *ast.Field:
 			return true // the declaration
 		}
-		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer"}[typ]+" value (use a pointer, or call its methods)")
+		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer", "Atomic": "sync/atomic", "SyncMap": "sync.Map"}[typ]+" value (use a pointer, or call its methods)")
 		return true
 	})
+}
+
+// syncMapLoad translates m.Load(k): a call with results and no new map.
+func (f *funcCtx) syncMapLoad(c *ast.CallExpr) (string, bool) {
+	op := f.t.stateOpOf(c)
+	if op == nil || op.typ != "SyncMap" || op.write {
+		return "", false
+	}
+	return "Std.syncMapLoad " + atom(f.value(op.recv)) + " " + atom(f.syncKey(c.Args[0])), true
+}
+
+// syncKey translates the key of a sync.Map method. The key is an `any` in
+// Go; the model holds the dynamic type and the value of the basic types that
+// Go compares. So the key must have a basic type that is not a float.
+func (f *funcCtx) syncKey(e ast.Expr) string {
+	t := f.t
+	ty := types.Default(t.info.Types[e].Type)
+	if b, ok := types.Unalias(ty).(*types.Basic); ok {
+		name := b.Name()
+		switch {
+		case b.Kind() == types.Bool:
+			return "(Go2Lean.SyncKey.bool " + atom(f.valueAs(e, ty)) + ")"
+		case b.Kind() == types.String:
+			return "(Go2Lean.SyncKey.string " + atom(f.valueAs(e, ty)) + ")"
+		case b.Info()&types.IsInteger != 0 && b.Kind() != types.Uintptr && b.Kind() != types.UntypedRune:
+			return "(Go2Lean.SyncKey." + name + " " + atom(f.valueAs(e, ty)) + ")"
+		case b.Kind() == types.UntypedRune:
+			return "(Go2Lean.SyncKey.int32 " + atom(f.valueAs(e, types.Typ[types.Int32])) + ")"
+		}
+	}
+	return t.unsupported(e, "a sync.Map key of type "+types.TypeString(ty, t.qualifier)+" (the key must have a basic type that is not a float or a named type, so that the model knows its dynamic type)")
 }
