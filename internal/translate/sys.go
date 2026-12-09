@@ -1,0 +1,284 @@
+package translate
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+)
+
+// The output, process and synchronisation functions (lean/Go2Lean/Sys.lean).
+//
+// Output is an effect that a proof does not depend on: the model of a
+// function that writes does nothing. So the call is a statement, and the
+// translator rejects a use of its results (the count and the error). os.Exit
+// and log.Fatal end the program (GoError.exit), which //lean:may_panic
+// permits. os.Getenv, the flag values and time.Now are inputs that the model
+// does not know. sync.Mutex and sync.RWMutex have no state: in code that is
+// not a //lean:system function there is one goroutine.
+
+// sysKind is the kind of a model of Sys.lean.
+type sysKind int
+
+const (
+	sysValue sysKind = iota // the call has results that the model gives
+	sysStmt                 // the call is a statement: the model gives no result
+)
+
+// sysNamed gives the package path and the name of a named type, or of the
+// type that a pointer points to.
+func sysNamed(ty types.Type) (path, name string, ptr bool) {
+	ty = types.Unalias(ty)
+	if p, ok := ty.(*types.Pointer); ok {
+		ty = types.Unalias(p.Elem())
+		ptr = true
+	}
+	n, ok := ty.(*types.Named)
+	if !ok || n.Obj().Pkg() == nil {
+		return "", "", false
+	}
+	return n.Obj().Pkg().Path(), n.Obj().Name(), ptr
+}
+
+// sysType gives the Lean type of a type of sync, io, os or time that the
+// models have, or ok false.
+func sysType(ty types.Type) (string, bool) {
+	path, name, ptr := sysNamed(ty)
+	switch path + "." + name {
+	case "sync.Mutex":
+		if !ptr {
+			return "Go2Lean.Mutex", true
+		}
+	case "sync.RWMutex":
+		if !ptr {
+			return "Go2Lean.RWMutex", true
+		}
+	case "time.Time":
+		if !ptr {
+			return "Go2Lean.Time", true
+		}
+	case "io.Writer":
+		if !ptr {
+			return "Go2Lean.Writer", true
+		}
+	case "io.Reader":
+		if !ptr {
+			return "Go2Lean.Reader", true
+		}
+	case "os.File":
+		if ptr {
+			return "Go2Lean.File", true
+		}
+	}
+	return "", false
+}
+
+// isSysPtr tells if a type is *os.File, which the model has as a value that
+// is never nil.
+func isSysPtr(ty types.Type) bool {
+	if _, ok := ty.Underlying().(*types.Pointer); !ok {
+		return false
+	}
+	_, ok := sysType(ty)
+	return ok
+}
+
+// sysVar translates os.Stdin, os.Stdout and os.Stderr.
+func (t *translator) sysVar(e *ast.SelectorExpr) (string, bool) {
+	if _, isSel := t.info.Selections[e]; isSel {
+		return "", false
+	}
+	obj, ok := t.info.Uses[e.Sel].(*types.Var)
+	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "os" {
+		return "", false
+	}
+	switch obj.Name() {
+	case "Stdin", "Stdout", "Stderr":
+		return "Go2Lean.File." + strings.ToLower(obj.Name()), true
+	}
+	return "", false
+}
+
+// asSink translates a value as an io.Writer ("Writer") or an io.Reader
+// ("Reader"): an io.Writer, or the *os.File of os.Stdout and os.Stderr.
+func (f *funcCtx) asSink(e ast.Expr, kind string) string {
+	t := f.t
+	if isNil(t.info, e) {
+		return t.unsupported(e, "nil as an io."+kind+" (the model has no nil io."+kind+")")
+	}
+	ty := t.info.Types[e].Type
+	path, name, ptr := sysNamed(ty)
+	switch {
+	case path == "io" && name == kind && !ptr:
+		return f.value(e)
+	case path == "os" && name == "File" && ptr:
+		return "(Go2Lean.File." + strings.ToLower(kind) + " " + atom(f.value(e)) + ")"
+	}
+	return t.unsupported(e, "a value of the type "+types.TypeString(ty, t.qualifier)+" as an io."+kind+" (only os.Stdout, os.Stderr, os.Stdin and an io."+kind+" parameter)")
+}
+
+// sinkType gives "Writer" or "Reader" if a type is io.Writer or io.Reader.
+func sinkType(ty types.Type) string {
+	path, name, ptr := sysNamed(ty)
+	if path == "io" && !ptr && (name == "Writer" || name == "Reader") {
+		return name
+	}
+	return ""
+}
+
+// sysOutArgs translates the arguments of a function that writes. The text is
+// not in the model, so an argument of any type that the translator knows is
+// permitted; it is still evaluated, because it can panic.
+func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
+	t := f.t
+	var out []string
+	for _, a := range args {
+		if isNil(t.info, a) {
+			out = append(out, "fmtOpaque ()")
+			continue
+		}
+		at := types.Default(t.info.Types[a].Type)
+		if !isError(at) && t.errTypeOf(at) != nil {
+			at = types.Universe.Lookup("error").Type()
+		}
+		if isError(at) {
+			out = append(out, "fmtErrArg "+atom(f.valueAs(a, at)))
+			continue
+		}
+		if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isString(b) || isBool(b)) {
+			out = append(out, "fmtArg \""+types.Typ[b.Kind()].Name()+"\" "+atom(f.valueAs(a, at)))
+			continue
+		}
+		out = append(out, "fmtOpaque "+atom(f.value(a)))
+	}
+	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// sysCall translates a call of a model of Sys.lean to a GoM term, or gives
+// ok false if c is not a call of one.
+func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
+	t := f.t
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil {
+		return "", 0, false
+	}
+	sig := fn.Type().(*types.Signature)
+	path := fn.Pkg().Path()
+	name := fn.Name()
+	if sig.Recv() == nil {
+		switch path + "." + name {
+		case "fmt.Print", "fmt.Println", "fmt.Printf", "fmt.Fprint", "fmt.Fprintln", "fmt.Fprintf",
+			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf":
+			return f.outputCall(c, path, name), sysStmt, true
+		case "os.Exit":
+			return "Std.osExit " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysStmt, true
+		case "os.Getenv":
+			return "Std.osGetenv " + atom(f.value(c.Args[0])), sysValue, true
+		case "io.Copy":
+			return "Std.ioCopy " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.asSink(c.Args[1], "Reader")), sysStmt, true
+		case "flag.Parse":
+			return "Std.flagParse", sysStmt, true
+		case "flag.String", "flag.Int", "flag.Bool":
+			s := "Std.flag" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "time.Now":
+			return "Std.timeNow", sysValue, true
+		}
+		return "", 0, false
+	}
+	sel, isSel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !isSel {
+		return "", 0, false
+	}
+	rpath, rname, _ := sysNamed(sig.Recv().Type())
+	switch rpath + "." + rname + "." + name {
+	case "io.Writer.Write", "os.File.Write":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted Write method"), sysStmt, true
+		}
+		return "Std.writerWrite " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "sync.Mutex.Lock", "sync.Mutex.Unlock", "sync.RWMutex.Lock", "sync.RWMutex.Unlock", "sync.RWMutex.RLock", "sync.RWMutex.RUnlock":
+		recv, ok := f.mutexRecv(sel)
+		if !ok {
+			return t.unsupported(c, "a promoted "+name+" method (an embedded mutex)"), sysStmt, true
+		}
+		return mutexFunc(rname, name) + " " + atom(recv), sysStmt, true
+	}
+	return "", 0, false
+}
+
+// mutexFunc gives the Lean model of a method of a mutex.
+func mutexFunc(typ, method string) string {
+	if typ == "Mutex" {
+		return "Std.mutex" + method
+	}
+	return "Std.rw" + method
+}
+
+// mutexRecv translates the receiver of a method of a mutex: the mutex, or a
+// pointer to it. A promoted method (an embedded mutex) is not permitted.
+func (f *funcCtx) mutexRecv(sel *ast.SelectorExpr) (string, bool) {
+	if s := f.t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+		return "", false
+	}
+	x := f.value(sel.X)
+	if _, isPtr := f.t.info.Types[sel.X].Type.Underlying().(*types.Pointer); isPtr {
+		x = f.deref(x)
+	}
+	return x, true
+}
+
+// callName gives the name of the function that c calls, such as "fmt.Fprintf".
+func (t *translator) callName(c *ast.CallExpr) string {
+	if fn := t.callee(c); fn != nil && fn.Pkg() != nil {
+		return fn.Pkg().Name() + "." + fn.Name()
+	}
+	return "this call"
+}
+
+// outputCall translates a call of fmt.Print, fmt.Fprint and the log
+// functions: the writer, the format and the arguments.
+func (f *funcCtx) outputCall(c *ast.CallExpr, path, name string) string {
+	args := c.Args
+	s := "Std." + path + name
+	if strings.HasPrefix(name, "F") && path == "fmt" {
+		s += " " + atom(f.asSink(args[0], "Writer"))
+		args = args[1:]
+	}
+	if strings.HasSuffix(name, "f") {
+		s += " " + atom(f.valueAs(args[0], types.Typ[types.String]))
+		args = args[1:]
+	}
+	if c.Ellipsis.IsValid() {
+		// fmt.Fprint(w, a...): the slice is one opaque argument; the text
+		// is not in the model.
+		last := args[len(args)-1]
+		list := f.sysOutArgs(args[:len(args)-1])
+		return s + " (" + list + " ++ [fmtOpaque " + atom(f.value(last)) + "])"
+	}
+	return s + " " + f.sysOutArgs(args)
+}
+
+// blankCall gives the call of `_, _ = f(…)` where f is a function that
+// writes: the results are dropped.
+func (f *funcCtx) blankCall(s *ast.AssignStmt) (*ast.CallExpr, bool) {
+	if s.Tok != token.ASSIGN || len(s.Rhs) != 1 {
+		return nil, false
+	}
+	for _, l := range s.Lhs {
+		if id, ok := l.(*ast.Ident); !ok || id.Name != "_" {
+			return nil, false
+		}
+	}
+	call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	if _, kind, ok := f.sysCall(call); !ok || kind != sysStmt {
+		return nil, false
+	}
+	return call, true
+}

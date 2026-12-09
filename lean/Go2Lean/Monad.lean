@@ -2,7 +2,8 @@
 The Go2Lean monad.
 
 A Go function `func F(...) T` becomes a Lean function `F : ... → GoM T`.
-`GoM` is `Except GoError`: a function returns a value, or it stops with a panic.
+`GoM` is `Except GoError`: a function returns a value, or it stops with a panic
+or with an exit (`os.Exit`, `log.Fatal`).
 
 Proofs use the `Std.WP` program logic and the `vcgen` tactic. A Hoare triple
 `⦃ P ⦄ F x ⦃ fun r => Q r ⦄` has the error postcondition `⊥`, thus it also
@@ -22,6 +23,10 @@ namespace Go2Lean
 inductive GoError where
   /-- A Go run-time panic, for example "index out of range". -/
   | panic (msg : String)
+  /-- The program ends with `os.Exit(code)`, or with `log.Fatal` (code 1).
+  It runs no deferred call and nothing catches it: a contract permits it
+  with `//lean:may_panic`, as it permits a panic. -/
+  | exit (code : Int)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The monad of a translated Go function. -/

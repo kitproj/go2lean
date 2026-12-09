@@ -26,3 +26,4 @@ import Examples.Proofs.Stdcalls
 import Examples.Proofs.Funcs
 import Examples.Proofs.Strfuncs
 import Examples.Proofs.Lang
+import Examples.Proofs.Iosync

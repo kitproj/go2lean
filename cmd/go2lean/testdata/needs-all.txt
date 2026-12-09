@@ -1,8 +1,8 @@
 Library functions with no model: 3, at 5 places
 
-    3  os.Getenv
-       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getenv or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getenv
-       at: greet/greet.go:8:20, shapes/shapes.go:14:5, shapes/shapes.go:22:30
+    3  os.Getuid
+       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getuid or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getuid
+       at: greet/greet.go:11:33, shapes/shapes.go:14:5, shapes/shapes.go:22:43
 
     1  os.Getpid
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getpid or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getpid
@@ -10,7 +10,7 @@ Library functions with no model: 3, at 5 places
 
     1  os.Hostname
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Hostname or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname
-       at: greet/greet.go:13:15
+       at: greet/greet.go:16:15
 
 Unsupported constructs: 2, at 4 places
 
