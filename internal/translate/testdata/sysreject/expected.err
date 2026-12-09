@@ -1,0 +1,32 @@
+input.go:15:6: unsupported: embedded fields
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:21:12: unsupported: the results of fmt.Fprintf (the model writes and gives no count or error): use it as a statement
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:30:15: unsupported: a value of the type *Sink as an io.Writer (only os.Stdout, os.Stderr, os.Stdin and an io.Writer parameter)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:33:37: unsupported: comparison of io.Writer
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:35:30: unsupported: comparison of an *os.File (the model has no nil *os.File)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:38:6: unsupported: zero value of io.Writer
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:43:2: unsupported: a promoted Lock method (an embedded mutex)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:44:2: unsupported: a promoted Unlock method (an embedded mutex)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:48:6: unsupported: type sync.Once
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:49:2: sync.Once.Do has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/45
+input.go:53:2: unsupported: defer of this call
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:56:39: sync.Mutex.TryLock has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=sync.Mutex.TryLock, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+sync.Mutex.TryLock
+input.go:58:1: unsupported: type time.Duration
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:58:50: time.Since has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Since, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Since
+input.go:60:26: os.Open has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=os.Open, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Open
+input.go:63:7: fmt.Sprintln has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=fmt.Sprintln, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+fmt.Sprintln

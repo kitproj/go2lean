@@ -46,6 +46,9 @@ type funcCtx struct {
 	// trusted is set by //lean:trusted: the body is not translated, and the
 	// contract is an axiom.
 	trusted bool
+	// stmtCall is the call of an expression statement: a model that gives no
+	// result (see sys.go) is permitted only there.
+	stmtCall *ast.CallExpr
 	// mayPanic: //lean:may_panic, the contract permits a panic.
 	mayPanic bool
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -266,6 +269,16 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	call := s.Call
+	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
+		// A deferred call of a mutex: the receiver is evaluated here.
+		if term, _, ok := f.sysCall(call); ok {
+			parts := strings.SplitN(term, " ", 2)
+			tn := f.tmp("d")
+			f.line(ind, fmt.Sprintf("let %s := %s", tn, parts[1]))
+			f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
+		}
+		return
+	}
 	if len(t.inoutArgs(call)) > 0 {
 		t.unsupported(s, "defer of a call that writes a slice or pointer argument")
 		return
@@ -509,6 +522,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			f.hoistAs(call, ind)
 			return
 		}
+		f.stmtCall = call
 		f.line(ind, "let _ ← "+f.callTerm(call))
 	case *ast.ReturnStmt:
 		f.returnStmt(s, ind)
@@ -606,6 +620,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
+		return
+	}
+	if call, ok := f.blankCall(s); ok {
+		// _, _ = fmt.Fprintf(w, …): the results are dropped.
+		f.stmtCall = call
+		f.line(ind, "let _ ← "+f.callTerm(call))
 		return
 	}
 	if len(s.Rhs) == 1 {

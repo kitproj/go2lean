@@ -32,6 +32,9 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 	if isAny(to) {
 		return f.toAny(e)
 	}
+	if k := sinkType(to); k != "" {
+		return f.asSink(e, k)
+	}
 	if isNil(f.t.info, e) {
 		return f.nilOf(to, e)
 	}
@@ -145,6 +148,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				x = f.deref(x)
 			}
 			return val{s: atom(x) + "." + leanName(e.Sel.Name)}
+		}
+		if l, ok := t.sysVar(e); ok {
+			return val{s: l}
 		}
 		if l, _, ok := t.sentinel(e); ok {
 			return val{s: l}
@@ -344,6 +350,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			case *types.Signature:
 				return val{s: t.unsupportedIn(e, "comparison of a function value with nil (the model has no nil function value that a program can tell from another)", issueLanguage)}
 			}
+		}
+		if isSysPtr(xt) || isSysPtr(t.info.Types[e.Y].Type) {
+			return val{s: t.unsupported(e, "comparison of an *os.File (the model has no nil *os.File)")}
 		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -578,6 +587,12 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	if s, ok := f.fmtCall(c); ok {
 		return val{s: s}
 	}
+	if s, kind, ok := f.sysCall(c); ok {
+		if kind == sysStmt {
+			return val{s: t.unsupported(c, "the results of "+f.t.callName(c)+" (the model writes and gives no count or error): use it as a statement")}
+		}
+		return val{s: "(← " + s + ")"}
+	}
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && isError(t.info.Types[sel.X].Type) {
 		return val{s: "(← Err.error " + atom(f.value(sel.X)) + ")"}
 	}
@@ -590,6 +605,12 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
+	if s, kind, ok := f.sysCall(c); ok {
+		if kind == sysStmt && f.stmtCall != c {
+			return t.unsupported(c, "the results of "+t.callName(c)+" (the model writes and gives no count or error): use it as a statement")
+		}
+		return s
+	}
 	fn := t.calledFunc(c)
 	if fn == nil {
 		if it, m := t.ifaceCall(c); it != nil {

@@ -39,6 +39,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.TypeParam:
 		return leanName(ty.Obj().Name())
 	case *types.Named:
+		if l, ok := sysType(ty); ok {
+			return l
+		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
 			if ty.TypeArgs().Len() == 0 {
 				return t.typeRef(ty.Obj().Name())
@@ -109,6 +112,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
+		if l, ok := sysType(ty); ok {
+			return l // *os.File
+		}
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		t.noFuncIn(ty.Elem(), at, "a pointer")
 		return "(Option " + t.leanType(ty.Elem(), at) + ")"
@@ -173,6 +179,9 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	case *types.Slice:
 		return "default"
 	case *types.Pointer:
+		if isSysPtr(ty) {
+			return t.unsupported(at, "the zero value of "+types.TypeString(ty, t.qualifier)+" (nil)")
+		}
 		return "none"
 	case *types.Signature:
 		// A nil function: a call of it panics.

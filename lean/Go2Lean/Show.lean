@@ -47,9 +47,10 @@ instance {K V : Type} [GoShow K] [GoShow V] [Ord K] : GoShow (GoMap K V) :=
     let es := m.entries.toArray.qsort (fun a b => compare a.1 b.1 == .lt)
     "map[" ++ " ".intercalate (es.toList.map fun (k, v) => goShow k ++ ":" ++ goShow v) ++ "]"⟩
 
-/-- The result of a call: the value, or `panic`. -/
+/-- The result of a call: the value, `panic` or `exit`. -/
 def showResult {α : Type} (fmt : α → String) : GoM α → String
   | .ok v => fmt v
   | .error (.panic _) => "panic"
+  | .error (.exit _) => "exit"
 
 end Go2Lean

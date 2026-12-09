@@ -68,10 +68,10 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast
 	for _, d := range decls {
 		for _, s := range d.Specs {
 			vs := s.(*ast.ValueSpec)
-			ok := len(vs.Values) == len(vs.Names)
+			ok := len(vs.Values) == len(vs.Names) || (len(vs.Values) == 0 && allMutexes(t, vs))
 			for i, n := range vs.Names {
 				obj := t.info.Defs[n]
-				if !ok || written[obj] || (hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i])) {
+				if !ok || written[obj] || (len(vs.Values) > 0 && hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i])) {
 					ok = false
 				}
 			}
@@ -81,7 +81,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) []*ast
 			}
 			for i, n := range vs.Names {
 				t.pkgVarNames[t.info.Defs[n]] = leanName(n.Name)
-				if isSentinelInit(t.info, vs.Values[i]) {
+				if len(vs.Values) > 0 && isSentinelInit(t.info, vs.Values[i]) {
 					t.sentinels[t.info.Defs[n]] = true
 				}
 			}
@@ -97,6 +97,11 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 	var b strings.Builder
 	for i, n := range vs.Names {
 		obj := t.info.Defs[n]
+		if len(vs.Values) == 0 {
+			// var mu sync.Mutex: the zero value, with no state (see sys.go).
+			fmt.Fprintf(&b, "/-- `var %s` (no function changes it) -/\ndef %s : %s := {}\n", n.Name, leanName(n.Name), t.leanType(obj.Type(), n))
+			continue
+		}
 		if t.sentinels[obj] {
 			// A sentinel: its identity is its import path and name.
 			msg := ast.Unparen(vs.Values[i]).(*ast.CallExpr).Args[0]
@@ -119,4 +124,16 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 		}
 	}
 	return b.String()
+}
+
+// allMutexes tells if each variable of a declaration with no value is a
+// sync.Mutex or a sync.RWMutex: the zero value is the model of it.
+func allMutexes(t *translator, vs *ast.ValueSpec) bool {
+	for _, n := range vs.Names {
+		l, ok := sysType(t.info.Defs[n].Type())
+		if !ok || (l != "Go2Lean.Mutex" && l != "Go2Lean.RWMutex") {
+			return false
+		}
+	}
+	return true
 }
