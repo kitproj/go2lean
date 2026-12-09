@@ -34,3 +34,4 @@ import Examples.Proofs.Clock
 import Examples.Proofs.Syncs
 import Examples.Proofs.Urls
 import Examples.Proofs.Regexps
+import Examples.Proofs.Osfiles

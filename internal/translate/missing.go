@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/types"
 	"net/url"
+	"strings"
 )
 
 // The open GitHub issues that add a construct or a standard library model.
@@ -51,6 +52,10 @@ func (t *translator) unsupportedCall(c *ast.CallExpr) string {
 		return t.unsupported(c, "this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)")
 	case fn.Pkg() != nil && fn.Pkg().Path() == "sync/atomic":
 		return t.unsupported(c, "this call of sync/atomic (the models have Load, Store, Add, Swap and CompareAndSwap of atomic.Int32, Int64, Uint32, Uint64 and Bool as a variable or a field, and of the functions of sync/atomic with &x as the first argument: not a pointer, atomic.Value or atomic.Pointer)")
+	case fn.Pkg() != nil && fn.Pkg().Path() == "flag" && strings.HasSuffix(fn.Name(), "Var") && fn.Type().(*types.Signature).Recv() == nil:
+		return t.unsupported(c, "this call of flag."+fn.Name()+" (the first argument must be &x, where x is a variable or a field: a pointer variable would need a pointer to a variable)")
+	case fn.Pkg() != nil && fn.Pkg().Path() == "sync" && fn.Name() == "Do":
+		return t.unsupported(c, "sync.Once.Do through a pointer (the model has Do on a sync.Once variable or field)")
 	case fn.Pkg() != nil && fn.Pkg().Path() == "sync" && t.isSyncMapCall(c):
 		return t.unsupported(c, "this call of sync.Map (the models have Load, Store, LoadOrStore, LoadAndDelete and Delete of a sync.Map variable or field: not through a pointer, and not Range, Swap, CompareAndSwap or Clear)")
 	case fn.Pkg() != nil && fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()):

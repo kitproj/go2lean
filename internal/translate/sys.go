@@ -117,6 +117,18 @@ func sysType(ty types.Type) (string, bool) {
 		if ptr {
 			return "Go2Lean.File", true
 		}
+	case "log.Logger":
+		if ptr {
+			return "Go2Lean.Logger", true
+		}
+	case "sync.Once":
+		if !ptr {
+			return "Go2Lean.Once", true
+		}
+	case "io/fs.FileInfo":
+		if !ptr {
+			return "Go2Lean.FileInfo", true
+		}
 	}
 	return "", false
 }
@@ -143,6 +155,8 @@ func (t *translator) sysVar(e *ast.SelectorExpr) (string, bool) {
 	switch obj.Name() {
 	case "Stdin", "Stdout", "Stderr":
 		return "Go2Lean.File." + strings.ToLower(obj.Name()), true
+	case "Args":
+		return "Go2Lean.osArgs", true
 	}
 	return "", false
 }
@@ -222,17 +236,60 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 	if sig.Recv() == nil {
 		switch path + "." + name {
 		case "fmt.Print", "fmt.Println", "fmt.Printf", "fmt.Fprint", "fmt.Fprintln", "fmt.Fprintf",
-			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf":
+			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",
+			"log.Panic", "log.Panicln", "log.Panicf":
 			return f.outputCall(c, path, name), sysStmt, true
+		case "log.SetFlags", "log.SetPrefix":
+			return "Std.log" + name + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+		case "log.SetOutput":
+			return "Std.logSetOutput " + atom(f.asSink(c.Args[0], "Writer")), sysStmt, true
+		case "log.New":
+			return "Std.logNew " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], sig.Params().At(1).Type())) +
+				" " + atom(f.valueAs(c.Args[2], sig.Params().At(2).Type())), sysValue, true
+		case "log.Default":
+			return "Std.logDefault", sysValue, true
+		case "io.WriteString":
+			return "Std.writerWriteString " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysStmt, true
+		case "io.ReadAll":
+			return "Std.ioReadAll " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
+		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Remove":
+			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.OpenFile":
+			f.constArgs(c, 1, 2)
+			return "Std.osOpenFile " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.Mkdir", "os.MkdirAll":
+			f.constArgs(c, 1)
+			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.WriteFile":
+			f.constArgs(c, 2)
+			return "Std.osWriteFile " + atom(f.valueAs(c.Args[0], types.Typ[types.String])) + " " + atom(f.valueAs(c.Args[1], sig.Params().At(1).Type())), sysValue, true
+		case "os.Getwd", "os.Environ", "flag.Args", "flag.NArg":
+			if name == "Environ" {
+				f.envRead(c)
+			}
+			return "Std." + strings.ToLower(path) + name, sysValue, true
+		case "flag.Arg":
+			return "Std.flagArg " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysValue, true
+		case "os.LookupEnv":
+			f.envRead(c)
+			return "Std.osLookupEnv " + atom(f.value(c.Args[0])), sysValue, true
+		case "os.Setenv", "os.Unsetenv":
+			f.envSet = true
+			s := "Std.os" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
 		case "os.Exit":
 			return "Std.osExit " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysStmt, true
 		case "os.Getenv":
+			f.envRead(c)
 			return "Std.osGetenv " + atom(f.value(c.Args[0])), sysValue, true
 		case "io.Copy":
 			return "Std.ioCopy " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.asSink(c.Args[1], "Reader")), sysStmt, true
 		case "flag.Parse":
 			return "Std.flagParse", sysStmt, true
-		case "flag.String", "flag.Int", "flag.Bool":
+		case "flag.String", "flag.Int", "flag.Bool", "flag.Duration":
 			s := "Std.flag" + name
 			for i, a := range c.Args {
 				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
@@ -278,6 +335,28 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			return t.unsupported(c, "a promoted Write method"), sysStmt, true
 		}
 		return "Std.writerWrite " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "os.File.Close", "os.File.Sync":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		return "Std.file" + name + " " + atom(f.asFile(sel.X)), sysValue, true
+	case "os.File.WriteString", "io.StringWriter.WriteString":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted WriteString method"), sysStmt, true
+		}
+		return "Std.writerWriteString " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysStmt, true
+	case "io/fs.FileInfo.Name", "io/fs.FileInfo.Size", "io/fs.FileInfo.IsDir":
+		return "Std.fileInfo" + name + " " + atom(f.value(sel.X)), sysValue, true
+	case "log.Logger.Print", "log.Logger.Println", "log.Logger.Printf", "log.Logger.Fatal", "log.Logger.Fatalln",
+		"log.Logger.Fatalf", "log.Logger.Panic", "log.Logger.Panicln", "log.Logger.Panicf":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysStmt, true
+		}
+		return f.loggerCall(c, sel, name), sysStmt, true
+	case "log.Logger.SetFlags", "log.Logger.SetPrefix":
+		return "Std.logger" + name + " " + atom(f.value(sel.X)) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "log.Logger.SetOutput":
+		return "Std.loggerSetOutput " + atom(f.value(sel.X)) + " " + atom(f.asSink(c.Args[0], "Writer")), sysStmt, true
 	case "time.Duration.Nanoseconds", "time.Duration.Microseconds", "time.Duration.Milliseconds",
 		"time.Duration.Seconds", "time.Duration.Minutes", "time.Duration.Hours", "time.Duration.Abs",
 		"time.Duration.Truncate", "time.Duration.String",
@@ -359,6 +438,36 @@ func (f *funcCtx) mutexRecv(sel *ast.SelectorExpr) (string, bool) {
 	return x, true
 }
 
+// asFile translates the receiver of a method of *os.File.
+func (f *funcCtx) asFile(e ast.Expr) string {
+	return f.value(e)
+}
+
+// constArgs records an error for an argument from index i that is not a
+// constant: the flags and the permissions of a file are not in the model, so
+// only a constant is permitted (it cannot panic).
+func (f *funcCtx) constArgs(c *ast.CallExpr, from ...int) {
+	for _, i := range from {
+		if i < len(c.Args) && f.t.info.Types[c.Args[i]].Value == nil {
+			f.t.unsupported(c.Args[i], "an argument of "+f.t.callName(c)+" that is not a constant (the model does not have the flags and the permissions of a file)")
+		}
+	}
+}
+
+// envRead records an error for a read of the environment after a call of
+// os.Setenv or os.Unsetenv in the same function: the model has no state for
+// the environment, so it would give the old value.
+func (f *funcCtx) envRead(c *ast.CallExpr) {
+	if f.envSet {
+		f.t.unsupported(c, f.t.callName(c)+" after os.Setenv or os.Unsetenv in the same function (the model has no state for the environment, so it would give the old value)")
+	}
+}
+
+// loggerCall translates a method of *log.Logger that writes.
+func (f *funcCtx) loggerCall(c *ast.CallExpr, sel *ast.SelectorExpr, name string) string {
+	return f.outputTerm(c, "Std.logger"+name+" "+atom(f.value(sel.X)), name, c.Args)
+}
+
 // callName gives the name of the function that c calls, such as "fmt.Fprintf".
 func (t *translator) callName(c *ast.CallExpr) string {
 	if fn := t.callee(c); fn != nil && fn.Pkg() != nil {
@@ -376,6 +485,11 @@ func (f *funcCtx) outputCall(c *ast.CallExpr, path, name string) string {
 		s += " " + atom(f.asSink(args[0], "Writer"))
 		args = args[1:]
 	}
+	return f.outputTerm(c, s, name, args)
+}
+
+// outputTerm adds the format and the arguments of a call that writes to s.
+func (f *funcCtx) outputTerm(c *ast.CallExpr, s, name string, args []ast.Expr) string {
 	if strings.HasSuffix(name, "f") {
 		s += " " + atom(f.valueAs(args[0], types.Typ[types.String]))
 		args = args[1:]

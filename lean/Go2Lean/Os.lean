@@ -1,0 +1,538 @@
+/-
+Models of the files, the environment, the flags, the logger and `sync.Once`
+(issue #59, the part that stayed after `Sys.lean`).
+
+Files, the environment and the flags are inputs and outputs that the model does
+not know. A value that the program reads (the bytes of a file, the value of an
+environment variable, `os.Args`) is an `opaque` value; an error of a call that
+touches the system is an `opaque` error. The spec of such a function says
+nothing of the value, only that the call does not panic, so a proof cannot use
+that two calls give the same value (a second `os.Open` of a file can fail
+when the first did not). What the program writes is not in the model, as for
+`fmt.Fprintf`.
+
+| Go | Model |
+|---|---|
+| `os.Open(name)`, `os.Create(name)`, `os.OpenFile(name, flag, perm)` | `Std.osOpen`, `osCreate`, `osOpenFile` |
+| `f.Close()`, `f.Sync()` | `Std.fileClose`, `fileSync` |
+| `f.Write(p)` (Sys.lean), `f.WriteString(s)`, `io.WriteString(w, s)` | `Std.writerWrite`, `writerWriteString` |
+| `r.Read(p)` (an `*os.File` or an `io.Reader`; in-out for `p`) | `Std.readerRead` |
+| `io.ReadAll(r)`, `os.ReadFile(name)` | `Std.ioReadAll`, `osReadFile` |
+| `os.WriteFile(name, data, perm)` | `Std.osWriteFile` |
+| `os.Stat(name)`, `fi.Name()`, `fi.Size()`, `fi.IsDir()` | `Std.osStat`, `fileInfoName`, `fileInfoSize`, `fileInfoIsDir` |
+| `os.Remove(name)`, `os.Mkdir(name, perm)`, `os.MkdirAll(name, perm)` | `Std.osRemove`, `osMkdir`, `osMkdirAll` |
+| `os.Getwd()`, `os.Environ()` | `Std.osGetwd`, `osEnviron` |
+| `os.LookupEnv(key)`, `os.Setenv(key, value)`, `os.Unsetenv(key)` | `Std.osLookupEnv`, `osSetenv`, `osUnsetenv` |
+| `os.Args` | `Go2Lean.osArgs` |
+| `flag.Args()`, `flag.Arg(i)`, `flag.NArg()` | `Std.flagArgs`, `flagArg`, `flagNArg` |
+| `flag.Duration(name, value, usage)` | `Std.flagDuration` |
+| `flag.StringVar(&x, …)`, `IntVar`, `BoolVar`, `DurationVar` | `Std.flagStringVar`, … (in-out for `x`) |
+| `log.New(w, pfx, flags)`, `log.Default()` | `Std.logNew`, `logDefault` |
+| `log.SetFlags(n)`, `log.SetPrefix(s)`, `log.SetOutput(w)` and the methods of `*log.Logger` | `Std.logSetFlags`, …, `loggerSetFlags`, … |
+| `l.Print`, `Printf`, `Println`, `Fatal`, `Fatalf`, `Fatalln`, `Panic`, `Panicf`, `Panicln` | `Std.loggerPrint`, … |
+| `log.Panic`, `log.Panicf`, `log.Panicln` | `Std.logPanic`, `logPanicf`, `logPanicln` |
+| `once.Do(f)` | `Std.onceDo` (in-out for `once`) |
+
+The environment has no state in the model: `os.Setenv` changes nothing that
+`os.Getenv` gives. So the translator rejects a function that calls `os.Getenv`,
+`os.LookupEnv` or `os.Environ` after `os.Setenv` or `os.Unsetenv` (see
+`docs/trust.md` for a call in another function).
+
+A `sync.Once` is a flag. `once.Do(f)` runs `f` the first time, and sets the flag
+after it. Go sets the flag when `f` panics too; the model loses the new flag
+when `f` panics, which a proof sees only if the program recovers the panic
+and calls `Do` again.
+-/
+import Go2Lean.Sys
+import Go2Lean.Time
+import Go2Lean.Funcs
+
+open Std.WP
+
+set_option linter.unusedVariables false
+
+namespace Go2Lean
+
+/-- A `*log.Logger` that is not nil. It does not know its pfx, its flags or its output:
+a method that writes does nothing, as `fmt.Fprintf` does. -/
+structure Logger where
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An `os.FileInfo` that `os.Stat` gave. The model does not know its fields (see `statInfo`). -/
+structure FileInfo where
+  name : GoString := default
+  size : Int64 := 0
+  isDir : Bool := false
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A `sync.Once`: whether `Do` has run its function. -/
+structure Once where
+  done : Bool := false
+  deriving DecidableEq, Repr, Inhabited
+
+instance : GoShow Once := ⟨fun _ => "{}"⟩
+
+/-- The error of the call `op` with the argument `arg` (a path, or the name of a file).
+The model does not know it. The witness is an error, which is the value that Go gives for
+a file that does not exist: a program that opens a name that no file has gives the same
+result in Go and in the model, which the differential test uses. -/
+opaque ioError : GoString → GoString → Option Err :=
+  fun _ _ => errorsNew (GoString.ofString "input/output error")
+
+/-- The bytes of the file `name`. -/
+opaque fileBytes : GoString → Slice UInt8 := fun _ => default
+
+/-- The bytes that `io.ReadAll` reads from a reader. -/
+opaque readerBytes : Reader → Slice UInt8 := fun _ => default
+
+/-- The number of bytes that one `Read` gives, before it is cut to the size of the buffer. -/
+opaque readerCount : Reader → Nat := fun _ => 0
+
+/-- The byte `i` of the data of one `Read`. -/
+opaque readerByte : Reader → Nat → UInt8 := fun _ _ => 0
+
+/-- The file information that `os.Stat(name)` gives. -/
+opaque statInfo : GoString → FileInfo := fun _ => default
+
+/-- The directory that `os.Getwd()` gives. -/
+opaque getwdText : GoString := default
+
+/-- Whether the environment variable `key` is set. -/
+opaque envSet : GoString → Bool := fun _ => false
+
+/-- The variables of the environment, as `os.Environ()` gives them. -/
+opaque environList : Slice GoString := default
+
+/-- `os.Args`. -/
+opaque osArgs : Slice GoString := default
+
+/-- `flag.Args()`: the arguments that are not flags, after `flag.Parse()`. -/
+opaque flagArgList : Slice GoString := default
+
+/-- The name that a file has in an error. -/
+def File.name : File → GoString
+  | .stdin => GoString.ofString "/dev/stdin"
+  | .stdout => GoString.ofString "/dev/stdout"
+  | .stderr => GoString.ofString "/dev/stderr"
+  | .opened n => n
+
+namespace Std
+
+/-! ## Files -/
+
+/-- Go `os.Open(name)`. The file is not nil in the model; in Go it is nil if the error is not. -/
+def osOpen (name : GoString) : GoM (File × Option Err) :=
+  pure (.opened name, ioError (GoString.ofString "open") name)
+
+@[spec] theorem osOpen_spec (name : GoString) : ⦃ True ⦄ osOpen name ⦃ fun _ => True ⦄ := by
+  vcgen [osOpen]
+
+/-- Go `os.Create(name)`. -/
+def osCreate (name : GoString) : GoM (File × Option Err) :=
+  pure (.opened name, ioError (GoString.ofString "create") name)
+
+@[spec] theorem osCreate_spec (name : GoString) : ⦃ True ⦄ osCreate name ⦃ fun _ => True ⦄ := by
+  vcgen [osCreate]
+
+/-- Go `os.OpenFile(name, flag, perm)`. The flag and the permissions do not change the model. -/
+def osOpenFile (name : GoString) : GoM (File × Option Err) :=
+  pure (.opened name, ioError (GoString.ofString "openfile") name)
+
+@[spec] theorem osOpenFile_spec (name : GoString) : ⦃ True ⦄ osOpenFile name ⦃ fun _ => True ⦄ := by
+  vcgen [osOpenFile]
+
+/-- Go `f.Close()`. -/
+def fileClose (f : File) : GoM (Option Err) := pure (ioError (GoString.ofString "close") f.name)
+
+@[spec] theorem fileClose_spec (f : File) : ⦃ True ⦄ fileClose f ⦃ fun _ => True ⦄ := by
+  vcgen [fileClose]
+
+/-- Go `f.Sync()`. -/
+def fileSync (f : File) : GoM (Option Err) := pure (ioError (GoString.ofString "sync") f.name)
+
+@[spec] theorem fileSync_spec (f : File) : ⦃ True ⦄ fileSync f ⦃ fun _ => True ⦄ := by
+  vcgen [fileSync]
+
+/-- Go `f.WriteString(s)` and `io.WriteString(w, s)`. The count and the error are not available. -/
+def writerWriteString (_w : Writer) (_s : GoString) : GoM Unit := pure ()
+
+@[spec] theorem writerWriteString_spec (w : Writer) (s : GoString) :
+    ⦃ True ⦄ writerWriteString w s ⦃ fun _ => True ⦄ := by
+  vcgen [writerWriteString]
+
+/-- Go `r.Read(p)`: the count, the error, and the new `p`. The model does not know the
+count (at most `len(p)`), the error or the bytes; the bytes after the count do not change. -/
+def readerRead (r : Reader) (p : Slice UInt8) : GoM (Int64 × Option Err × Slice UInt8) :=
+  let n := min (readerCount r) p.data.size
+  pure (Int64.ofNat n, ioError (GoString.ofString "read") default,
+    ⟨p.data.mapIdx (fun i b => if i < n then readerByte r i else b),
+      by rw [Array.size_mapIdx]; exact p.size_lt⟩)
+
+theorem toInt_ofNat_small (n : Nat) (h : n < 2 ^ 63) : (Int64.ofNat n).toInt = n := by
+  simp only [Int64.toInt_ofNat', Int64.size]
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+@[spec] theorem readerRead_spec (r : Reader) (p : Slice UInt8) :
+    ⦃ True ⦄ readerRead r p
+    ⦃ fun (n, _, p') => 0 ≤ n.toInt ∧ n.toInt ≤ p.data.size ∧ p'.data.size = p.data.size ∧
+        ∀ i, i < p.data.size → n.toInt ≤ i → p'.data[i]? = p.data[i]? ⦄ := by
+  vcgen [readerRead]
+  have hs := p.size_lt
+  have hn : (Int64.ofNat (min (readerCount r) p.data.size)).toInt = (min (readerCount r) p.data.size : Nat) :=
+    toInt_ofNat_small _ (by omega)
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [hn]; omega
+  · rw [hn]; exact_mod_cast Nat.min_le_right _ _
+  · simp
+  · intro i h hi
+    rw [hn] at hi
+    have hle := Nat.min_le_left (readerCount r) p.data.size
+    simp [h]
+    intro hlt
+    have hi' : min (readerCount r) p.data.size ≤ i := by exact_mod_cast hi
+    exact absurd hlt (Nat.not_lt.mpr hi')
+
+/-- Go `io.ReadAll(r)`. -/
+def ioReadAll (r : Reader) : GoM (Slice UInt8 × Option Err) :=
+  pure (readerBytes r, ioError (GoString.ofString "readall") default)
+
+@[spec] theorem ioReadAll_spec (r : Reader) : ⦃ True ⦄ ioReadAll r ⦃ fun _ => True ⦄ := by
+  vcgen [ioReadAll]
+
+/-- Go `os.ReadFile(name)`. -/
+def osReadFile (name : GoString) : GoM (Slice UInt8 × Option Err) :=
+  pure (fileBytes name, ioError (GoString.ofString "readfile") name)
+
+@[spec] theorem osReadFile_spec (name : GoString) : ⦃ True ⦄ osReadFile name ⦃ fun _ => True ⦄ := by
+  vcgen [osReadFile]
+
+/-- Go `os.WriteFile(name, data, perm)`: the data is output. -/
+def osWriteFile (name : GoString) (_data : Slice UInt8) : GoM (Option Err) :=
+  pure (ioError (GoString.ofString "writefile") name)
+
+@[spec] theorem osWriteFile_spec (name : GoString) (data : Slice UInt8) :
+    ⦃ True ⦄ osWriteFile name data ⦃ fun _ => True ⦄ := by
+  vcgen [osWriteFile]
+
+/-- Go `os.Stat(name)`. -/
+def osStat (name : GoString) : GoM (FileInfo × Option Err) :=
+  pure (statInfo name, ioError (GoString.ofString "stat") name)
+
+@[spec] theorem osStat_spec (name : GoString) : ⦃ True ⦄ osStat name ⦃ fun _ => True ⦄ := by
+  vcgen [osStat]
+
+/-- Go `fi.Name()`. -/
+def fileInfoName (fi : FileInfo) : GoM GoString := pure fi.name
+
+@[spec] theorem fileInfoName_spec (fi : FileInfo) : ⦃ True ⦄ fileInfoName fi ⦃ fun r => r = fi.name ⦄ := by
+  vcgen [fileInfoName]
+
+/-- Go `fi.Size()`. -/
+def fileInfoSize (fi : FileInfo) : GoM Int64 := pure fi.size
+
+@[spec] theorem fileInfoSize_spec (fi : FileInfo) : ⦃ True ⦄ fileInfoSize fi ⦃ fun r => r = fi.size ⦄ := by
+  vcgen [fileInfoSize]
+
+/-- Go `fi.IsDir()`. -/
+def fileInfoIsDir (fi : FileInfo) : GoM Bool := pure fi.isDir
+
+@[spec] theorem fileInfoIsDir_spec (fi : FileInfo) : ⦃ True ⦄ fileInfoIsDir fi ⦃ fun r => r = fi.isDir ⦄ := by
+  vcgen [fileInfoIsDir]
+
+/-- Go `os.Remove(name)`. -/
+def osRemove (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "remove") name)
+
+@[spec] theorem osRemove_spec (name : GoString) : ⦃ True ⦄ osRemove name ⦃ fun _ => True ⦄ := by
+  vcgen [osRemove]
+
+/-- Go `os.Mkdir(name, perm)`. -/
+def osMkdir (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "mkdir") name)
+
+@[spec] theorem osMkdir_spec (name : GoString) : ⦃ True ⦄ osMkdir name ⦃ fun _ => True ⦄ := by
+  vcgen [osMkdir]
+
+/-- Go `os.MkdirAll(name, perm)`. -/
+def osMkdirAll (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "mkdirall") name)
+
+@[spec] theorem osMkdirAll_spec (name : GoString) : ⦃ True ⦄ osMkdirAll name ⦃ fun _ => True ⦄ := by
+  vcgen [osMkdirAll]
+
+/-- Go `os.Getwd()`. -/
+def osGetwd : GoM (GoString × Option Err) := pure (getwdText, ioError (GoString.ofString "getwd") default)
+
+@[spec] theorem osGetwd_spec : ⦃ True ⦄ osGetwd ⦃ fun _ => True ⦄ := by
+  vcgen [osGetwd]
+
+/-! ## The environment -/
+
+/-- Go `os.LookupEnv(key)`. The model does not know the value (see `osGetenv`). -/
+def osLookupEnv (key : GoString) : GoM (GoString × Bool) := pure (envText key, envSet key)
+
+@[spec] theorem osLookupEnv_spec (key : GoString) :
+    ⦃ True ⦄ osLookupEnv key ⦃ fun (v, ok) => v = envText key ∧ ok = envSet key ⦄ := by
+  vcgen [osLookupEnv]
+
+/-- Go `os.Setenv(key, value)`. The environment has no state: see the file comment. -/
+def osSetenv (key : GoString) (_value : GoString) : GoM (Option Err) :=
+  pure (ioError (GoString.ofString "setenv") key)
+
+@[spec] theorem osSetenv_spec (key value : GoString) : ⦃ True ⦄ osSetenv key value ⦃ fun _ => True ⦄ := by
+  vcgen [osSetenv]
+
+/-- Go `os.Unsetenv(key)`. -/
+def osUnsetenv (key : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "unsetenv") key)
+
+@[spec] theorem osUnsetenv_spec (key : GoString) : ⦃ True ⦄ osUnsetenv key ⦃ fun _ => True ⦄ := by
+  vcgen [osUnsetenv]
+
+/-- Go `os.Environ()`. -/
+def osEnviron : GoM (Slice GoString) := pure environList
+
+@[spec] theorem osEnviron_spec : ⦃ True ⦄ osEnviron ⦃ fun _ => True ⦄ := by
+  vcgen [osEnviron]
+
+/-! ## Flags -/
+
+/-- Go `flag.Args()`. -/
+def flagArgs : GoM (Slice GoString) := pure flagArgList
+
+@[spec] theorem flagArgs_spec : ⦃ True ⦄ flagArgs ⦃ fun r => r = flagArgList ⦄ := by
+  vcgen [flagArgs]
+
+/-- Go `flag.NArg()`. -/
+def flagNArg : GoM Int64 := pure (Int64.ofNat flagArgList.data.size)
+
+@[spec] theorem flagNArg_spec :
+    ⦃ True ⦄ flagNArg ⦃ fun r => r.toInt = (flagArgList.data.size : Int) ⦄ := by
+  vcgen [flagNArg]
+  have hs := flagArgList.size_lt
+  exact toInt_ofNat_small _ (by omega)
+
+/-- Go `flag.Arg(i)`: the empty string if `i` is out of range. -/
+def flagArg (i : Int64) : GoM GoString :=
+  if h : 0 ≤ i.toInt ∧ i.toInt < flagArgList.data.size then
+    pure (flagArgList.data[i.toInt.toNat]'(by omega))
+  else pure default
+
+@[spec] theorem flagArg_spec (i : Int64) :
+    ⦃ True ⦄ flagArg i
+    ⦃ fun r => ∀ h : 0 ≤ i.toInt ∧ i.toInt < flagArgList.data.size,
+        r = flagArgList.data[i.toInt.toNat]'(by omega) ⦄ := by
+  vcgen [flagArg]
+  all_goals simp_all
+
+/-- Go `flag.Duration(name, value, usage)`. -/
+def flagDuration (name : GoString) (_value : Duration) (_usage : GoString) : GoM (Option Duration) :=
+  pure (some (flagNumber name))
+
+@[spec] theorem flagDuration_spec (name : GoString) (value : Duration) (usage : GoString) :
+    ⦃ True ⦄ flagDuration name value usage ⦃ fun r => r = some (flagNumber name) ⦄ := by
+  vcgen [flagDuration]
+
+/-- Go `flag.StringVar(&x, name, value, usage)`: the new value of `x`. -/
+def flagStringVar (_x : GoString) (name : GoString) (_value _usage : GoString) : GoM GoString :=
+  pure (flagText name)
+
+@[spec] theorem flagStringVar_spec (x name value usage : GoString) :
+    ⦃ True ⦄ flagStringVar x name value usage ⦃ fun r => r = flagText name ⦄ := by
+  vcgen [flagStringVar]
+
+/-- Go `flag.IntVar(&x, name, value, usage)`. -/
+def flagIntVar (_x : Int64) (name : GoString) (_value : Int64) (_usage : GoString) : GoM Int64 :=
+  pure (flagNumber name)
+
+@[spec] theorem flagIntVar_spec (x : Int64) (name : GoString) (value : Int64) (usage : GoString) :
+    ⦃ True ⦄ flagIntVar x name value usage ⦃ fun r => r = flagNumber name ⦄ := by
+  vcgen [flagIntVar]
+
+/-- Go `flag.BoolVar(&x, name, value, usage)`. -/
+def flagBoolVar (_x : Bool) (name : GoString) (_value : Bool) (_usage : GoString) : GoM Bool :=
+  pure (flagSwitch name)
+
+@[spec] theorem flagBoolVar_spec (x : Bool) (name : GoString) (value : Bool) (usage : GoString) :
+    ⦃ True ⦄ flagBoolVar x name value usage ⦃ fun r => r = flagSwitch name ⦄ := by
+  vcgen [flagBoolVar]
+
+/-- Go `flag.DurationVar(&x, name, value, usage)`. -/
+def flagDurationVar (_x : Duration) (name : GoString) (_value : Duration) (_usage : GoString) : GoM Duration :=
+  pure (flagNumber name)
+
+@[spec] theorem flagDurationVar_spec (x : Duration) (name : GoString) (value : Duration) (usage : GoString) :
+    ⦃ True ⦄ flagDurationVar x name value usage ⦃ fun r => r = flagNumber name ⦄ := by
+  vcgen [flagDurationVar]
+
+/-! ## log -/
+
+/-- Go `log.New(w, pfx, flags)`. -/
+def logNew (_w : Writer) (_prefix : GoString) (_flags : Int64) : GoM Logger := pure {}
+
+@[spec] theorem logNew_spec (w : Writer) (pfx : GoString) (flags : Int64) :
+    ⦃ True ⦄ logNew w pfx flags ⦃ fun _ => True ⦄ := by
+  vcgen [logNew]
+
+/-- Go `log.Default()`. -/
+def logDefault : GoM Logger := pure {}
+
+@[spec] theorem logDefault_spec : ⦃ True ⦄ logDefault ⦃ fun _ => True ⦄ := by
+  vcgen [logDefault]
+
+/-- Go `log.SetFlags(flags)`. -/
+def logSetFlags (_flags : Int64) : GoM Unit := pure ()
+
+@[spec] theorem logSetFlags_spec (flags : Int64) : ⦃ True ⦄ logSetFlags flags ⦃ fun _ => True ⦄ := by
+  vcgen [logSetFlags]
+
+/-- Go `log.SetPrefix(pfx)`. -/
+def logSetPrefix (_prefix : GoString) : GoM Unit := pure ()
+
+@[spec] theorem logSetPrefix_spec (pfx : GoString) : ⦃ True ⦄ logSetPrefix pfx ⦃ fun _ => True ⦄ := by
+  vcgen [logSetPrefix]
+
+/-- Go `log.SetOutput(w)`. -/
+def logSetOutput (_w : Writer) : GoM Unit := pure ()
+
+@[spec] theorem logSetOutput_spec (w : Writer) : ⦃ True ⦄ logSetOutput w ⦃ fun _ => True ⦄ := by
+  vcgen [logSetOutput]
+
+/-- Go `l.SetFlags(flags)`. -/
+def loggerSetFlags (_l : Logger) (_flags : Int64) : GoM Unit := pure ()
+
+@[spec] theorem loggerSetFlags_spec (l : Logger) (flags : Int64) :
+    ⦃ True ⦄ loggerSetFlags l flags ⦃ fun _ => True ⦄ := by
+  vcgen [loggerSetFlags]
+
+/-- Go `l.SetPrefix(pfx)`. -/
+def loggerSetPrefix (_l : Logger) (_prefix : GoString) : GoM Unit := pure ()
+
+@[spec] theorem loggerSetPrefix_spec (l : Logger) (pfx : GoString) :
+    ⦃ True ⦄ loggerSetPrefix l pfx ⦃ fun _ => True ⦄ := by
+  vcgen [loggerSetPrefix]
+
+/-- Go `l.SetOutput(w)`. -/
+def loggerSetOutput (_l : Logger) (_w : Writer) : GoM Unit := pure ()
+
+@[spec] theorem loggerSetOutput_spec (l : Logger) (w : Writer) :
+    ⦃ True ⦄ loggerSetOutput l w ⦃ fun _ => True ⦄ := by
+  vcgen [loggerSetOutput]
+
+/-- Go `l.Print(args...)`. -/
+def loggerPrint (_l : Logger) (_args : List FmtArg) : GoM Unit := pure ()
+
+@[spec] theorem loggerPrint_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPrint l args ⦃ fun _ => True ⦄ := by
+  vcgen [loggerPrint]
+
+/-- Go `l.Println(args...)`. -/
+def loggerPrintln (_l : Logger) (_args : List FmtArg) : GoM Unit := pure ()
+
+@[spec] theorem loggerPrintln_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPrintln l args ⦃ fun _ => True ⦄ := by
+  vcgen [loggerPrintln]
+
+/-- Go `l.Printf(format, args...)`. -/
+def loggerPrintf (_l : Logger) (_format : GoString) (_args : List FmtArg) : GoM Unit := pure ()
+
+@[spec] theorem loggerPrintf_spec (l : Logger) (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPrintf l format args ⦃ fun _ => True ⦄ := by
+  vcgen [loggerPrintf]
+
+/-- Go `l.Fatal(args...)`: writes, then `os.Exit(1)`. -/
+def loggerFatal (_l : Logger) (_args : List FmtArg) : GoM Unit := osExit 1
+
+@[spec] theorem loggerFatal_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerFatal l args ⦃ fun _ => False; fun e => e = .exit 1 ⦄ := by
+  vcgen [loggerFatal, osExit]
+  all_goals first | rfl | decide
+
+/-- Go `l.Fatalln(args...)`. -/
+def loggerFatalln (_l : Logger) (_args : List FmtArg) : GoM Unit := osExit 1
+
+@[spec] theorem loggerFatalln_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerFatalln l args ⦃ fun _ => False; fun e => e = .exit 1 ⦄ := by
+  vcgen [loggerFatalln, osExit]
+  all_goals first | rfl | decide
+
+/-- Go `l.Fatalf(format, args...)`. -/
+def loggerFatalf (_l : Logger) (_format : GoString) (_args : List FmtArg) : GoM Unit := osExit 1
+
+@[spec] theorem loggerFatalf_spec (l : Logger) (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ loggerFatalf l format args ⦃ fun _ => False; fun e => e = .exit 1 ⦄ := by
+  vcgen [loggerFatalf, osExit]
+  all_goals first | rfl | decide
+
+/-- The message of the panic of `log.Panic`: the model does not know the text. -/
+def logPanicMessage : String := "log.Panic"
+
+/-- Go `log.Panic(args...)`: writes, then `panic(s)`. -/
+def logPanic (_args : List FmtArg) : GoM Unit := throw (.panic logPanicMessage)
+
+@[spec] theorem logPanic_spec (args : List FmtArg) :
+    ⦃ True ⦄ logPanic args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [logPanic]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-- Go `log.Panicln(args...)`. -/
+def logPanicln (_args : List FmtArg) : GoM Unit := throw (.panic logPanicMessage)
+
+@[spec] theorem logPanicln_spec (args : List FmtArg) :
+    ⦃ True ⦄ logPanicln args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [logPanicln]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-- Go `log.Panicf(format, args...)`. -/
+def logPanicf (_format : GoString) (_args : List FmtArg) : GoM Unit := throw (.panic logPanicMessage)
+
+@[spec] theorem logPanicf_spec (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ logPanicf format args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [logPanicf]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-- Go `l.Panic(args...)`. -/
+def loggerPanic (_l : Logger) (_args : List FmtArg) : GoM Unit := throw (.panic logPanicMessage)
+
+@[spec] theorem loggerPanic_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPanic l args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [loggerPanic]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-- Go `l.Panicln(args...)`. -/
+def loggerPanicln (_l : Logger) (_args : List FmtArg) : GoM Unit := throw (.panic logPanicMessage)
+
+@[spec] theorem loggerPanicln_spec (l : Logger) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPanicln l args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [loggerPanicln]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-- Go `l.Panicf(format, args...)`. -/
+def loggerPanicf (_l : Logger) (_format : GoString) (_args : List FmtArg) : GoM Unit :=
+  throw (.panic logPanicMessage)
+
+@[spec] theorem loggerPanicf_spec (l : Logger) (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ loggerPanicf l format args ⦃ fun _ => False; fun e => ∃ m, e = .panic m ⦄ := by
+  vcgen [loggerPanicf]
+  all_goals first | exact ⟨_, rfl⟩ | simp
+
+/-! ## sync.Once -/
+
+/-- Go `once.Do(f)`: runs `f` if `Do` has not run a function, and gives the new `Once`. -/
+def onceDo (o : Once) (f : Unit → GoM Unit) : GoM Once :=
+  if o.done then pure o else do
+    f ()
+    pure { done := true }
+
+@[spec] theorem onceDo_spec (o : Once) (f : Unit → GoM Unit) :
+    ⦃ o.done = true ∨ (f ()).Returns ⦄ onceDo o f ⦃ fun r => r.done = true ⦄ := by
+  apply triple_of
+  intro h
+  unfold onceDo
+  by_cases hd : o.done = true
+  · exact ⟨o, by simp [hd], hd⟩
+  · obtain ⟨v, hv⟩ : (f ()).Returns := by
+      rcases h with h | h
+      · exact absurd h hd
+      · exact h
+    exact ⟨{ done := true }, by simp [hd, hv], rfl⟩
+
+end Std
+
+end Go2Lean

@@ -49,6 +49,8 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
+	// envSet tells that the function has called os.Setenv or os.Unsetenv.
+	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
 	mayPanic bool
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -279,6 +281,18 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 			f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
 		}
 		return
+	}
+	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg && len(t.inoutArgs(call)) == 0 {
+		// A deferred call of a model of Sys.lean or Os.lean (defer f.Close()):
+		// the arguments are evaluated here.
+		if term, _, ok := f.sysCall(call); ok {
+			// A GoM term is a description of the call, so the let evaluates
+			// the arguments here and the call runs at the return.
+			tn := f.tmp("d")
+			f.line(ind, fmt.Sprintf("let %s := %s", tn, term))
+			f.deferred = append(f.deferred, "let _ ← "+tn)
+			return
+		}
 	}
 	if len(t.inoutArgs(call)) > 0 {
 		t.unsupported(s, "defer of a call that writes a slice or pointer argument")

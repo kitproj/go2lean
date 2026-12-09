@@ -44,20 +44,9 @@ func Embedded(l *Locked) {
 	l.Unlock()
 }
 
-func Once(f func()) {
-	var once sync.Once
-	once.Do(f)
-}
-
-func Deferred() {
-	defer fmt.Println("done")
-}
-
 func Try(m *sync.Mutex) bool { return m.TryLock() }
 
 func Elapsed(t time.Time) string { return t.Format("15:04") }
-
-func Open(name string) { os.Open(name) }
 
 func Later() {
 	n := fmt.Sprintln("x")
