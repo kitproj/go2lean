@@ -638,6 +638,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	if s, ok := f.stateRead(c); ok {
 		return val{s: s}
 	}
+	if s, ok := f.syncMapLoad(c); ok {
+		return val{s: "(← " + s + ")"}
+	}
 	if t.stateWrite(c) != nil {
 		return val{s: t.unsupported(c, "a call that writes a buffer or a builder, in an expression (use it as a statement, or assign its results)")}
 	}
@@ -660,6 +663,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
 	if s, ok := f.stateCall(c); ok {
+		return s
+	}
+	if s, ok := f.syncMapLoad(c); ok {
 		return s
 	}
 	if s, kind, ok := f.sysCall(c); ok {

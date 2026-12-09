@@ -31,3 +31,6 @@ import Examples.Proofs.State
 import Examples.Proofs.Floatstr
 import Examples.Proofs.Floats
 import Examples.Proofs.Clock
+import Examples.Proofs.Syncs
+import Examples.Proofs.Urls
+import Examples.Proofs.Regexps

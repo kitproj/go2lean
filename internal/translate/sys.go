@@ -53,6 +53,42 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.RWMutex", true
 		}
+	case "sync/atomic.Int64":
+		if !ptr {
+			return "Int64", true
+		}
+	case "sync/atomic.Int32":
+		if !ptr {
+			return "Int32", true
+		}
+	case "sync/atomic.Uint64":
+		if !ptr {
+			return "UInt64", true
+		}
+	case "sync/atomic.Uint32":
+		if !ptr {
+			return "UInt32", true
+		}
+	case "sync/atomic.Bool":
+		if !ptr {
+			return "Bool", true
+		}
+	case "sync.Map":
+		if !ptr {
+			return "(Go2Lean.SyncMap GoAny)", true
+		}
+	case "regexp.Regexp":
+		if !ptr {
+			return "Go2Lean.Regexp", true
+		}
+	case "net/url.URL":
+		if !ptr {
+			return "Go2Lean.URL", true
+		}
+	case "net/url.Userinfo":
+		if !ptr {
+			return "Go2Lean.Userinfo", true
+		}
 	case "time.Time":
 		if !ptr {
 			return "Go2Lean.Time", true
@@ -204,6 +240,24 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			return s, sysValue, true
 		case "time.Now":
 			return "Std.timeNow", sysValue, true
+		case "net/url.Parse", "net/url.QueryEscape", "net/url.PathEscape", "net/url.QueryUnescape",
+			"net/url.PathUnescape", "net/url.User", "net/url.UserPassword":
+			s := "Std.url" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "regexp.Compile", "regexp.MustCompile", "regexp.MatchString", "regexp.QuoteMeta":
+			f.t.checkRegexpPattern(c.Args[0])
+			fn := name
+			if name == "MatchString" {
+				fn = "MatchStringPat"
+			}
+			s := "Std.regexp" + fn
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
 		case "time.Since", "time.Until":
 			return "Std.time" + name + " " + atom(f.value(c.Args[0])), sysValue, true
 		case "time.Sleep":
@@ -237,6 +291,33 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
 		}
 		return term, sysValue, true
+	case "net/url.URL.String", "net/url.URL.Hostname", "net/url.URL.Port", "net/url.URL.EscapedPath", "net/url.URL.IsAbs":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		return "Std.url" + name + " " + atom(f.valueRecv(sel)), sysValue, true
+	case "regexp.Regexp.MatchString", "regexp.Regexp.FindString", "regexp.Regexp.FindStringIndex",
+		"regexp.Regexp.FindStringSubmatch", "regexp.Regexp.FindStringSubmatchIndex", "regexp.Regexp.FindAllString",
+		"regexp.Regexp.ReplaceAllString", "regexp.Regexp.ReplaceAllLiteralString", "regexp.Regexp.NumSubexp", "regexp.Regexp.String":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		// The receiver is a pointer: the models panic if it is nil.
+		term := "Std.regexp" + name + " " + atom(f.value(sel.X))
+		for i, a := range c.Args {
+			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		}
+		return term, sysValue, true
+	case "net/url.Userinfo.Username", "net/url.Userinfo.Password", "net/url.Userinfo.String":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		fn := name
+		if name == "String" {
+			fn = "UserinfoString"
+		}
+		// The receiver is a pointer: Username and Password accept nil.
+		return "Std.url" + fn + " " + atom(f.value(sel.X)), sysValue, true
 	case "sync.Mutex.Lock", "sync.Mutex.Unlock", "sync.RWMutex.Lock", "sync.RWMutex.Unlock", "sync.RWMutex.RLock", "sync.RWMutex.RUnlock":
 		recv, ok := f.mutexRecv(sel)
 		if !ok {
