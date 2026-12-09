@@ -27,3 +27,7 @@ import Examples.Proofs.Funcs
 import Examples.Proofs.Strfuncs
 import Examples.Proofs.Lang
 import Examples.Proofs.Iosync
+import Examples.Proofs.State
+import Examples.Proofs.Floatstr
+import Examples.Proofs.Floats
+import Examples.Proofs.Clock

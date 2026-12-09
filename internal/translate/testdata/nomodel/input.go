@@ -17,4 +17,4 @@ func Apply(f func(int) int, x int) int { return f(x) }
 
 func Max(a []int) int { return slices.MaxFunc(a, func(x, y int) int { return x - y }) }
 
-func Write(b *strings.Builder) { b.WriteString("x") }
+func Write(b *strings.Builder) int { return b.Cap() }

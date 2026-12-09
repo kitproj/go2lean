@@ -6,6 +6,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -258,6 +259,9 @@ func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 	case constant.Bool:
 		return strconv.FormatBool(constant.BoolVal(tv.Value))
 	case constant.Int:
+		if tv.Type != nil && isFloat(tv.Type) {
+			return f.floatConstant(tv, at)
+		}
 		s := tv.Value.ExactString()
 		if strings.HasPrefix(s, "-") {
 			return "(" + s + ")"
@@ -265,8 +269,21 @@ func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 		return s
 	case constant.String:
 		return stringLit(constant.StringVal(tv.Value))
+	case constant.Float:
+		return f.floatConstant(tv, at)
 	}
 	return f.t.unsupported(at, "this constant")
+}
+
+// floatConstant gives a Go constant of a float type as the Lean float with
+// the same bits (the constant, rounded to the type, as Go does).
+func (f *funcCtx) floatConstant(tv types.TypeAndValue, at ast.Expr) string {
+	if tv.Type != nil && types.Identical(tv.Type.Underlying(), types.Typ[types.Float32]) {
+		v, _ := constant.Float32Val(tv.Value)
+		return fmt.Sprintf("(Float32.ofBits 0x%08x)", math.Float32bits(v))
+	}
+	v, _ := constant.Float64Val(tv.Value)
+	return fmt.Sprintf("(Float.ofBits 0x%016x)", math.Float64bits(v))
 }
 
 func (f *funcCtx) binary(e *ast.BinaryExpr) val {
@@ -368,6 +385,25 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: atom(f.value(other)) + fn}
 		}
+		if containsTime(xt, map[types.Type]bool{}) {
+			return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+" with a time.Time in it (Go compares the location and the monotonic clock too: use Equal)")}
+		}
+		if containsFloat(xt, map[types.Type]bool{}) && !isFloat(xt) {
+			return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+" (it has a float, and the model has no equality of floats that Go would use for a struct)")}
+		}
+		if isFloat(xt) {
+			// IEEE 754: NaN is not equal to itself. Lean's == on a float is the
+			// same (Float.beq); < and ≤ are decidable but opaque.
+			x, y := atom(f.value(e.X)), atom(f.value(e.Y))
+			switch e.Op {
+			case token.EQL:
+				return val{s: "(" + x + " == " + y + ")"}
+			case token.NEQ:
+				return val{s: "(!(" + x + " == " + y + "))"}
+			}
+			op := map[token.Token]string{token.LSS: " < ", token.LEQ: " ≤ ", token.GTR: " > ", token.GEQ: " ≥ "}[e.Op]
+			return val{s: "(" + x + op + y + ")", prop: true}
+		}
 		_, isTP := xt.(*types.TypeParam)
 		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ || isOrdered(xt))) {
 			if _, ok := xt.Underlying().(*types.Struct); !ok || (e.Op != token.EQL && e.Op != token.NEQ) {
@@ -424,6 +460,14 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 			return "(GoString.append " + atom(f.value(x)) + " " + atom(f.value(y)) + ")"
 		}
 		return "(← GoString.concat " + atom(f.value(x)) + " " + atom(f.value(y)) + ")"
+	}
+	if isFloat(ty) {
+		switch op {
+		case token.ADD, token.SUB, token.MUL, token.QUO:
+			// A float operation never panics: x / 0 is an infinity or NaN.
+			return "(" + atom(f.value(x)) + " " + op.String() + " " + atom(f.value(y)) + ")"
+		}
+		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier))
 	}
 	if !isInteger(ty) {
 		return t.unsupported(at, "operator "+op.String()+" on "+types.TypeString(ty, t.qualifier))
@@ -499,6 +543,10 @@ func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type,
 	}
 	w := intBits(ty)
 	lt := t.leanType(ty, at)
+	if _, isTP := t.substType(ty).(*types.TypeParam); !isTP {
+		// A named type is an abbreviation of its underlying type, which has the ofNat.
+		lt = t.leanType(t.substType(ty).Underlying(), at)
+	}
 	n := atom(f.value(y)) + ".toNat"
 	shifted := fmt.Sprintf("(%s %s %s.ofNat %s)", xs, map[token.Token]string{token.SHL: "<<<", token.SHR: ">>>"}[op], lt, n)
 	over := "0"
@@ -587,6 +635,12 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	if s, ok := f.fmtCall(c); ok {
 		return val{s: s}
 	}
+	if s, ok := f.stateRead(c); ok {
+		return val{s: s}
+	}
+	if t.stateWrite(c) != nil {
+		return val{s: t.unsupported(c, "a call that writes a buffer or a builder, in an expression (use it as a statement, or assign its results)")}
+	}
 	if s, kind, ok := f.sysCall(c); ok {
 		if kind == sysStmt {
 			return val{s: t.unsupported(c, "the results of "+f.t.callName(c)+" (the model writes and gives no count or error): use it as a statement")}
@@ -605,6 +659,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
+	if s, ok := f.stateCall(c); ok {
+		return s
+	}
 	if s, kind, ok := f.sysCall(c); ok {
 		if kind == sysStmt && f.stmtCall != c {
 			return t.unsupported(c, "the results of "+t.callName(c)+" (the model writes and gives no count or error): use it as a statement")
@@ -629,6 +686,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	if unnamedRecv(fn) {
 		return t.unsupported(c, "calls of methods of types that have no name")
+	}
+	if t.floatTypeArg(c) {
+		return t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
 	}
 	s := t.funcLeanName(fn)
 	if suffix := t.callInstance(c, fn); suffix != "" {
@@ -790,6 +850,9 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	case isString(to) && isInteger(from):
 		return t.unsupported(c, "string(x) for an integer x that is not a rune (use string(rune(x)))")
 	}
+	if isFloat(from) || isFloat(to) {
+		return f.floatConversion(c, from, to)
+	}
 	if !isInteger(from) || !isInteger(to) {
 		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
 	}
@@ -915,4 +978,101 @@ func (f *funcCtx) instanceCall(name string, c *ast.CallExpr, fn *types.Func) str
 		}
 	}
 	return s
+}
+
+// floatConversion translates a conversion to or from a float type
+// (lean/Go2Lean/Float.lean).
+func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
+	t := f.t
+	x := atom(f.value(c.Args[0]))
+	f32 := func(ty types.Type) bool { return types.Identical(ty.Underlying(), types.Typ[types.Float32]) }
+	switch {
+	case isFloat(from) && isFloat(to):
+		switch {
+		case f32(from) && !f32(to):
+			return "(Float32.toFloat " + x + ")"
+		case !f32(from) && f32(to):
+			return "(Float.toFloat32 " + x + ")"
+		}
+		return x
+	case isInteger(from) && isFloat(to):
+		suffix := ""
+		if f32(to) {
+			suffix = "32"
+		}
+		if isSigned(from) {
+			if intBits(from) != 64 {
+				x = "(conv " + x + " : Int64)"
+			}
+			return "(Int64.toFloat" + suffix + " " + x + ")"
+		}
+		if intBits(from) != 64 {
+			x = "(conv " + x + " : UInt64)"
+		}
+		return "(UInt64.toFloat" + suffix + " " + x + ")"
+	case isFloat(from) && isInteger(to):
+		if f32(from) {
+			x = "(Float32.toFloat " + x + ")"
+		}
+		lt := t.leanType(to.Underlying(), c)
+		switch lt {
+		case "Int64":
+			return "(floatToInt " + x + ")"
+		case "UInt64":
+			return t.unsupported(c, "conversion of a float to "+types.TypeString(to, t.qualifier)+" (Go gives a value that depends on the machine for a float that is negative or at least 2^63)")
+		}
+		return "(conv (floatToInt " + x + ") : " + lt + ")"
+	}
+	return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
+}
+
+// floatTypeArg tells if a call of a generic function has a type argument
+// that has a float: the models of ==, < and the sorts do not take floats.
+func (t *translator) floatTypeArg(c *ast.CallExpr) bool {
+	fun := ast.Unparen(c.Fun)
+	switch ix := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ix.X
+	case *ast.IndexListExpr:
+		fun = ix.X
+	}
+	id := identOf(fun)
+	if id == nil {
+		return false
+	}
+	inst, ok := t.info.Instances[id]
+	if !ok {
+		return false
+	}
+	for i := 0; i < inst.TypeArgs.Len(); i++ {
+		if containsFloat(inst.TypeArgs.At(i), map[types.Type]bool{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsTime tells if a type is time.Time or has one in it.
+func containsTime(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := ty.(type) {
+	case *types.Array:
+		return containsTime(u.Elem(), seen)
+	case *types.Named:
+		if p, n, ptr := sysNamed(u); p == "time" && n == "Time" && !ptr {
+			return true
+		}
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		defer delete(seen, u)
+		return containsTime(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsTime(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
 }

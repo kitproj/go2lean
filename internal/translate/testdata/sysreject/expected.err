@@ -22,10 +22,8 @@ input.go:53:2: unsupported: defer of this call
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:56:39: sync.Mutex.TryLock has no model in go2lean dev
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=sync.Mutex.TryLock, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+sync.Mutex.TryLock
-input.go:58:1: unsupported: type time.Duration
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:58:50: time.Since has no model in go2lean dev
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Since, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Since
+input.go:58:43: time.Time.Format has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Time.Format, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Time.Format
 input.go:60:26: os.Open has no model in go2lean dev
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=os.Open, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Open
 input.go:63:7: fmt.Sprintln has no model in go2lean dev

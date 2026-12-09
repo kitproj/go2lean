@@ -34,6 +34,10 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return "UInt32"
 		case types.String:
 			return "GoString"
+		case types.Float64, types.UntypedFloat:
+			return "Float"
+		case types.Float32:
+			return "Float32"
 		}
 		return t.unsupported(at, "type "+ty.String())
 	case *types.TypeParam:
@@ -105,6 +109,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Map:
 		t.noFuncIn(ty.Elem(), at, "a map")
 		t.noFuncIn(ty.Key(), at, "a map")
+		if isFloat(ty.Key()) {
+			return t.unsupported(at, "a map with float keys (NaN is not equal to itself, so the model of a map cannot look a key up)")
+		}
 		switch ty.Elem().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
 			// m[k] would be a second name for the same memory.
@@ -172,6 +179,12 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		if u.Info()&types.IsString != 0 {
 			return "default"
 		}
+		if u.Info()&types.IsFloat != 0 {
+			if u.Kind() == types.Float32 {
+				return "(0.0 : Float32)"
+			}
+			return "(0.0 : Float)"
+		}
 	case *types.Map:
 		return "default"
 	case *types.Struct:
@@ -211,6 +224,12 @@ func isSigned(ty types.Type) bool {
 func isInteger(ty types.Type) bool {
 	b, ok := ty.Underlying().(*types.Basic)
 	return ok && b.Info()&types.IsInteger != 0
+}
+
+// isFloat tells if a type is float32 or float64 (or a named type of them).
+func isFloat(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
 }
 
 func isBool(ty types.Type) bool {

@@ -1,0 +1,10 @@
+input.go:6:41: unsupported: comparison of time.Time with a time.Time in it (Go compares the location and the monotonic clock too: use Equal)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:9:52: time.Duration.Round has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Duration.Round, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Duration.Round
+input.go:12:42: time.Time.Format has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Time.Format, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Time.Format
+input.go:16:2: unsupported: expression statement
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:21:32: time.Date has no model in go2lean dev
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=time.Date, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Date
