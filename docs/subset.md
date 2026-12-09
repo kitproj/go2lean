@@ -10,7 +10,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. A shift count is a constant less than the width, or a value of an unsigned type: a count of the width or more gives 0 (or -1 for `>>` of a negative value), as in Go. |
 | Conversions between integer types | Modulo 2^n, as in Go. |
 | Constants, `min`, `max`, `panic` | |
-| Package-level variables that no function changes, with a value that has no call (lookup tables) | A Lean definition. An array also gets a lemma for its size. A variable that a function changes is shared state, which the model does not have. |
+| Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A variable that a function changes is shared state, which the model does not have. An `init` function is supported only if its body is assignments `v = e` to package variables, where `e` has no call and reads no variable that an `init` gives, and the variable has no initial value (see "Init functions" below). |
 | Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | 3-index slices `a[lo:hi:max]` | The model has no capacity, so it panics if `max > len(a)` (Go panics only if `max > cap(a)`). The value is `a[lo:hi]`. |
@@ -282,6 +282,10 @@ A `time.Time` is an instant in nanoseconds since the Unix epoch (`Time.ns`); the
 
 - **Range.** The model holds the instants less than 2^62 seconds from the epoch (Go holds 2^63). `time.Unix(sec, nsec)` panics outside it, so a proof about it needs the bound, and `Add`, `AddDate`, `Round` and `time.Date` stay at the limit (Go wraps around there). Nothing a program does with real dates reaches the limit.
 - **The clock.** `time.Now()` gives a value that the model does not know: the spec of `Std.timeNow` says nothing of it, so a proof cannot tell two calls apart or relate them (for example, it cannot show that `time.Since(start)` is not negative). `time.Since`, `time.Until` and `time.Sleep` are the same. A function that measures time is verified for what it does with the values.
+
+## Init functions
+
+An `init` function is supported when its body is a list of assignments `v = e` to package-level variables of the package, with `e` a value that has no call. Each such variable has no initial value in its declaration and is given the value `e` (a Lean definition, as a lookup table is). Several `init` functions are allowed, but each variable is given by one assignment, and no `init` reads a variable that another `init` gives, or a variable whose initial value reads one (Go gives it the value before `init` runs). A function that changes such a variable is an error, as for any package-level variable that changes. Other `init` functions (with a call, a loop, a condition, a map write `m[k] = v`, or a `:=`) are an error (see #69).
 
 ## Pointers
 
