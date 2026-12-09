@@ -145,6 +145,24 @@ def make [Inhabited α] (n : GoInt) : GoM (Slice α) :=
     | (dsimp only; rw [Array.size_replicate]; exact Int.toNat_of_nonneg ‹_›)
     | (rename_i k; dsimp only; exact getElem!_replicate' (α := α) _ _)
 
+/-- Go `make([]T, n, c)`. The model has no capacity, so it checks the
+arguments, as Go does, and then ignores `c`: it panics if `n` is negative or
+`c` is less than `n`. -/
+def makeCap [Inhabited α] (n c : GoInt) : GoM (Slice α) :=
+  if 0 ≤ n.toInt then
+    if n.toInt ≤ c.toInt then make n
+    else throw (.panic "makeslice: cap out of range")
+  else throw (.panic "makeslice: len out of range")
+
+@[spec] theorem makeCap_spec [Inhabited α] (n c : GoInt) :
+    ⦃ 0 ≤ n.toInt ∧ n.toInt ≤ c.toInt ⦄ (makeCap n c : GoM (Slice α))
+    ⦃ fun r => (r.size : Int) = n.toInt ∧ ∀ k : Nat, r.at! k = default ⦄ := by
+  vcgen [makeCap]
+  all_goals first
+    | contradiction
+    | omega
+    | assumption
+
 /-- Go `a = append(a, v)`, where the result goes back to the same variable.
 A real program runs out of memory before the length reaches 2^63 - 1;
 the model panics there. -/

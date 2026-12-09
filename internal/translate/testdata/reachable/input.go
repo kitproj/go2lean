@@ -15,7 +15,7 @@ func double(n int) int { return n * 2 }
 // None of the code below is used by a contract. It is left out if it does not
 // translate, and without an error.
 
-type Names []string
+type Names chan string
 
 func (n Names) Len() int { return len(n) }
 

@@ -29,15 +29,16 @@ func (f *funcCtx) value(e ast.Expr) string {
 // valueAs translates an expression to a value of type to: a struct value or
 // nil becomes a case of an interface.
 func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
-	if isNil(f.t.info, e) && f.t.ifaceOf(to) == nil {
-		switch {
-		case isError(to):
-			return "(none : Option Go2Lean.Err)"
-		case isMap(to):
-			return "(default : " + f.t.leanType(to, e) + ")"
-		}
+	if isAny(to) {
+		return f.toAny(e)
+	}
+	if isNil(f.t.info, e) {
+		return f.nilOf(to, e)
 	}
 	from := f.t.info.Types[e].Type
+	if it := f.t.ifaceOf(to); it != nil && plainNamed(from) {
+		return f.t.unsupported(e, "a value of the type "+types.TypeString(from, f.t.qualifier)+" as the interface "+it.Name()+" (the interface has a case for each struct type, and no case for a named type that is not a struct)")
+	}
 	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
 		return f.toError(e, from)
 	}
@@ -64,6 +65,36 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	return f.t.unsupported(id, "the name "+id.Name)
 }
 
+// nilOf translates nil of type ty. A nil slice is an empty slice in the model,
+// and a nil function is a function that panics when it is called. The
+// comparisons with nil are in binary.
+func (f *funcCtx) nilOf(ty types.Type, e ast.Expr) string {
+	t := f.t
+	if ty == nil {
+		return t.unsupported(e, "nil of this type")
+	}
+	switch u := types.Unalias(ty).Underlying().(type) {
+	case *types.Pointer:
+		return "(none : " + t.leanType(ty, e) + ")"
+	case *types.Map, *types.Slice:
+		return "(default : " + t.leanType(ty, e) + ")"
+	case *types.Signature:
+		return t.zero(u, e)
+	case *types.Interface:
+		if isError(ty) {
+			return "(none : Option Go2Lean.Err)"
+		}
+		if isAny(ty) {
+			t.usesAny = true
+			return "GoAny.nil"
+		}
+		if it := t.ifaceOf(ty); it != nil {
+			return leanName(it.Name()) + ".nil"
+		}
+	}
+	return t.unsupported(e, "nil of the type "+types.TypeString(ty, t.qualifier))
+}
+
 func (f *funcCtx) expr(e ast.Expr) val {
 	t := f.t
 	tv := t.info.Types[e]
@@ -76,13 +107,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		return val{s: atom(v.s), prop: v.prop}
 	case *ast.Ident:
 		if _, ok := t.info.Uses[e].(*types.Nil); ok {
-			if _, isPtr := tv.Type.Underlying().(*types.Pointer); isPtr || isError(tv.Type) {
-				return val{s: "(none : " + t.leanType(tv.Type, e) + ")"}
-			}
-			if isMap(tv.Type) {
-				return val{s: "(default : " + t.leanType(tv.Type, e) + ")"}
-			}
-			return val{s: t.unsupported(e, "nil of this type")}
+			return val{s: f.nilOf(tv.Type, e)}
 		}
 		return val{s: f.ident(e)}
 	case *ast.BinaryExpr:
@@ -186,6 +211,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.StarExpr:
 		return val{s: f.deref(f.value(e.X))}
 	case *ast.TypeAssertExpr:
+		if t.dynSubject(t.info.Types[e.X].Type) {
+			return val{s: f.assertExpr(e)}
+		}
 		it := t.ifaceOf(t.info.Types[e.X].Type)
 		named, ok := t.info.Types[e.Type].Type.(*types.Named)
 		if it == nil || !ok {
@@ -269,7 +297,8 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		return val{s: "(" + atom(f.boolOf(x)) + op + atom(f.boolOf(y)) + ")"}
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-		if it := t.ifaceOf(xt); it != nil || (isNil(t.info, e.X) && t.ifaceOf(t.info.Types[e.Y].Type) != nil) {
+		nilable := func(ty types.Type) bool { return t.ifaceOf(ty) != nil || isAny(ty) }
+		if nilable(xt) || (isNil(t.info, e.X) && nilable(t.info.Types[e.Y].Type)) {
 			other := e.X
 			if isNil(t.info, e.X) {
 				other = e.Y
@@ -303,6 +332,18 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 				}
 			}
 			return val{s: t.unsupportedIn(e, "comparison of two error values, other than with nil or a package-level variable with an errors.New value (each errors.New makes a new error)", issueErrors)}
+		}
+		if isNil(t.info, e.X) || isNil(t.info, e.Y) {
+			other := t.info.Types[e.X].Type
+			if isNil(t.info, e.X) {
+				other = t.info.Types[e.Y].Type
+			}
+			switch other.Underlying().(type) {
+			case *types.Slice:
+				return val{s: t.unsupportedIn(e, "comparison of a slice with nil (the model has no nil slice that is different from an empty slice)", issueLanguage)}
+			case *types.Signature:
+				return val{s: t.unsupportedIn(e, "comparison of a function value with nil (the model has no nil function value that a program can tell from another)", issueLanguage)}
+			}
 		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -503,10 +544,12 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				if !ok {
 					return val{s: t.unsupported(c, "make of this type")}
 				}
-				if len(c.Args) != 2 {
-					return val{s: t.unsupported(c, "make with a capacity")}
+				if len(c.Args) == 3 {
+					// The model has no capacity: Slice.makeCap checks it and
+					// ignores it.
+					return val{s: fmt.Sprintf("(← (Slice.makeCap %s %s : GoM (Slice %s)))", atom(f.intIndex(c.Args[1])), atom(f.intIndex(c.Args[2])), t.leanType(st.Elem(), c))}
 				}
-				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.value(c.Args[1])), t.leanType(st.Elem(), c))}
+				return val{s: fmt.Sprintf("(← (Slice.make %s : GoM (Slice %s)))", atom(f.intIndex(c.Args[1])), t.leanType(st.Elem(), c))}
 			case "append":
 				// append(p, …) on the parameter of an append function, in a
 				// return (checkAppendRet): a new slice in the model.
@@ -548,9 +591,6 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	t := f.t
 	fn := t.calledFunc(c)
-	if fn != nil && t.isSortMethodFunc(fn) {
-		return t.unsupported(c, "a call of a method of a type that is only for sort.Sort: go2lean uses the methods Len, Less and Swap of "+recvName(fn)+" only in sort.Sort(T(x)) and sort.Stable(T(x))")
-	}
 	if fn == nil {
 		if it, m := t.ifaceCall(c); it != nil {
 			sel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
@@ -699,6 +739,9 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 		return t.unsupported(c, "this conversion")
 	}
 	from := t.info.Types[c.Args[0]].Type
+	if isAny(to) {
+		return f.toAny(c.Args[0])
+	}
 	if types.Identical(from.Underlying(), to.Underlying()) {
 		return f.value(c.Args[0])
 	}
@@ -729,8 +772,8 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	if !isInteger(from) || !isInteger(to) {
 		return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
 	}
-	lt := t.leanType(to, c)
-	if lt == t.leanType(from, c) {
+	lt := t.leanType(to.Underlying(), c)
+	if lt == t.leanType(from.Underlying(), c) {
 		return f.value(c.Args[0])
 	}
 	return fmt.Sprintf("(conv %s : %s)", atom(f.value(c.Args[0])), lt)
@@ -803,7 +846,7 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 	// fieldValue translates the value of a field: a value of an error type
 	// of the package in an error field is an error.
 	fieldValue := func(v ast.Expr, ft types.Type) string {
-		if ft != nil && isError(ft) {
+		if ft != nil {
 			return f.valueAs(v, ft)
 		}
 		return f.value(v)

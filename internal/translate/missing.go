@@ -11,6 +11,7 @@ import (
 const (
 	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
 	issueClosures = 45 // closures and function values
+	issueLanguage = 61 // the language constructs that stay: package-level variables that change, == nil on a slice or a function
 )
 
 const (

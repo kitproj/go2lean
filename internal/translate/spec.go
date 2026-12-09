@@ -417,13 +417,19 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
 				if id, ok := ast.Unparen(pair[1]).(*ast.Ident); ok {
 					if _, isNil := c.info.Uses[id].(*types.Nil); isNil {
+						nilName := ""
 						if it := c.f.t.ifaceOf(c.info.Types[pair[0]].Type); it != nil {
+							nilName = leanName(it.Name()) + ".nil"
+						} else if isAny(c.info.Types[pair[0]].Type) {
+							nilName = "GoAny.nil"
+						}
+						if nilName != "" {
 							v := c.expr(pair[0])
 							op := " = "
 							if e.Op == token.NEQ {
 								op = " ≠ "
 							}
-							return specVal{s: "(" + atom(v.s) + op + leanName(it.Name()) + ".nil)", kind: kProp}
+							return specVal{s: "(" + atom(v.s) + op + nilName + ")", kind: kProp}
 						}
 					}
 				}

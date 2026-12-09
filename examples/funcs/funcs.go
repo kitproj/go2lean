@@ -90,20 +90,28 @@ func SortStableByAge(people []Person) {
 	sort.SliceStable(people, func(i, j int) bool { return people[i].Age < people[j].Age })
 }
 
-// byAge is a sort.Interface in the standard form: go2lean does not translate
-// the type or its methods. sort.Sort(byAge(people)) is a sort of the people
-// with the function Less.
+// byAge is a sort.Interface in the standard form. go2lean translates the type
+// and its methods, as it does for each named type. sort.Sort(byAge(people)) is
+// a sort of the people with the function Less.
 type byAge []Person
 
-func (a byAge) Len() int           { return len(a) }
-func (a byAge) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
+func (a byAge) Len() int { return len(a) }
+
+//lean:requires 0 <= i && i < len(a) && 0 <= j && j < len(a)
+func (a byAge) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
+
+//lean:requires 0 <= i && i < len(a) && 0 <= j && j < len(a)
 func (a byAge) Less(i, j int) bool { return a[i].Age < a[j].Age }
 
 // byOldest sorts the oldest first.
 type byOldest []Person
 
-func (a byOldest) Len() int      { return len(a) }
+func (a byOldest) Len() int { return len(a) }
+
+//lean:requires 0 <= i && i < len(a) && 0 <= j && j < len(a)
 func (a byOldest) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
+
+//lean:requires 0 <= i && i < len(a) && 0 <= j && j < len(a)
 func (a byOldest) Less(i, j int) bool {
 	return a[j].Age < a[i].Age
 }

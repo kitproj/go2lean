@@ -17,7 +17,7 @@ structure Meta where
 
 /-- `type Pod struct` -/
 structure Pod where
-  Meta : Meta := {}
+  Meta : Test.Structmap.Meta := {}
   N : Int64 := 0
   deriving Repr, Inhabited
 

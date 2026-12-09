@@ -68,6 +68,14 @@ func Run(dir string, opts Options) (*Report, error) {
 		args []value
 	}
 	var calls []call
+	var anyCases []translate.AnyCase
+	for _, c := range res.Any {
+		// Only the types that the test can make: a struct with a pointer
+		// field has no inputs.
+		if supported(c.Type) {
+			anyCases = append(anyCases, c)
+		}
+	}
 	for _, fn := range res.Funcs {
 		params := allParams(fn.Obj.Type().(*types.Signature))
 		ok := true
@@ -87,7 +95,7 @@ func Run(dir string, opts Options) (*Report, error) {
 			continue
 		}
 		for k := 0; k < opts.Cases; k++ {
-			g := &gen{rng: rng, small: fn.HasLoop, edge: k}
+			g := &gen{rng: rng, small: fn.HasLoop, edge: k, anyCases: anyCases}
 			var args []value
 			for _, p := range params {
 				args = append(args, g.value(p.Type()))
@@ -125,6 +133,9 @@ func Run(dir string, opts Options) (*Report, error) {
 		if supported(s.Type()) {
 			lean.WriteString(leanShowInstance(s))
 		}
+	}
+	if len(res.Any) > 0 {
+		lean.WriteString(leanShowAny(res.Any))
 	}
 	// A do block with hundreds of lines nests too deep for the elaborator,
 	// so main calls parts of 50 calls.
@@ -206,7 +217,7 @@ func supported(t types.Type) bool {
 		kb, ok := u.Key().Underlying().(*types.Basic)
 		return ok && kb.Info()&(types.IsInteger|types.IsString) != 0 && supported(u.Elem())
 	case *types.Interface:
-		return isError(t)
+		return isError(t) || isAny(t)
 	case *types.Slice:
 		return supported(u.Elem())
 	case *types.Array:
@@ -236,6 +247,9 @@ type gen struct {
 	// value is sometimes an earlier one, because equal values are the
 	// boundary of each comparison.
 	earlier map[string][]value
+
+	// anyCases are the dynamic types of an any input.
+	anyCases []translate.AnyCase
 }
 
 func (g *gen) int(t *types.Basic) value {
@@ -299,6 +313,17 @@ func (g *gen) int(t *types.Basic) value {
 }
 
 func (g *gen) value(t types.Type) value {
+	v := g.value1(t)
+	if n, ok := types.Unalias(t).(*types.Named); ok {
+		if _, isBasic := n.Underlying().(*types.Basic); isBasic {
+			// A value of a named basic type: Kind(uint8(3)).
+			v.goLit = types.TypeString(t, qualifier) + "(" + v.goLit + ")"
+		}
+	}
+	return v
+}
+
+func (g *gen) value1(t types.Type) value {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {
@@ -309,7 +334,11 @@ func (g *gen) value(t types.Type) value {
 			return g.str()
 		}
 		return g.int(u)
-	case *types.Interface: // error
+	case *types.Interface:
+		if isAny(t) {
+			return g.anyValue()
+		}
+		// error
 		if g.rng.Intn(2) == 0 {
 			return value{goLit: "error(nil)", leanLit: "(none : Option Go2Lean.Err)", show: "nil"}
 		}
@@ -385,6 +414,22 @@ func (g *gen) value(t types.Type) value {
 	panic("unsupported type " + t.String())
 }
 
+// anyValue makes an input of type any: nil, an error, or a value of one of
+// the dynamic types that the model has (the cases of GoAny).
+func (g *gen) anyValue() value {
+	n := g.rng.Intn(len(g.anyCases) + 2)
+	switch {
+	case n == len(g.anyCases):
+		return value{goLit: "any(nil)", leanLit: "GoAny.nil", show: "nil"}
+	case n > len(g.anyCases):
+		v := g.value(types.Universe.Lookup("error").Type())
+		return value{goLit: "any(" + v.goLit + ")", leanLit: "(GoAny.ofError " + v.leanLit + ")", show: v.show}
+	}
+	c := g.anyCases[n]
+	v := g.value(c.Type)
+	return value{goLit: "any(" + v.goLit + ")", leanLit: "(GoAny." + c.Ctor + " " + v.leanLit + ")", show: v.show}
+}
+
 // str makes a string input: often digits and letters, sometimes a rune of
 // two bytes, a byte that is not valid UTF-8, a separator, a sign, white
 // space (ASCII and Unicode), upper case letters, a number at the limit of a
@@ -434,6 +479,11 @@ func (g *gen) bytesOf(t types.Type, sv value) value {
 		leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + leanType(t) + ")",
 		show:    "[" + strings.Join(ss, " ") + "]",
 	}
+}
+
+func isAny(t types.Type) bool {
+	it, ok := types.Unalias(t).(*types.Interface)
+	return ok && it.Empty()
 }
 
 func isError(t types.Type) bool {
@@ -581,6 +631,21 @@ func callString(fn translate.Func, args []value) string {
 		ss = append(ss, a.show)
 	}
 	return fn.Name + "(" + strings.Join(ss, ", ") + ")"
+}
+
+// leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
+func leanShowAny(cases []translate.AnyCase) string {
+	var b strings.Builder
+	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n")
+	for _, c := range cases {
+		if supported(c.Type) {
+			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
+		} else {
+			fmt.Fprintf(&b, "  | .%s _ => \"?\"\n", c.Ctor)
+		}
+	}
+	b.WriteString("⟩\n")
+	return b.String()
 }
 
 func leanShowInstance(s *types.TypeName) string {

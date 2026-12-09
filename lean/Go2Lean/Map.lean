@@ -289,6 +289,9 @@ def orderSlice (m : GoMap K V) : Slice (K × V) :=
 /-- A map literal `map[K]V{k1: v1, …}`. -/
 def ofList (l : List (K × V)) : GoMap K V := l.foldl (fun m (k, v) => m.put k v) make
 
+/-- The literal with no entries is the empty map (not nil). -/
+@[simp, go_simp] theorem ofList_nil : (ofList [] : GoMap K V) = make := rfl
+
 end GoMap
 
 end Go2Lean
