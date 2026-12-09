@@ -8,8 +8,6 @@ input.go:28:9: unsupported: return of the result of bytes.Buffer.Bytes shares me
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:34:7: unsupported: a call of bytes.Buffer.Bytes in a function that writes a slice (its result shares memory with its argument)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:41:2: bytes.Buffer.Truncate has no model in go2lean dev
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=bytes.Buffer.Truncate, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+bytes.Buffer.Truncate
 input.go:47:10: unsupported: a strings.Builder or a bytes.Buffer as an io.Writer (only as the first argument of fmt.Fprint, Fprintln and Fprintf: the effect of another call on the buffer would be lost)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:47:14: unsupported: nil as an io.Reader (the model has no nil io.Reader)

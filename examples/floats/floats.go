@@ -178,3 +178,58 @@ func Total(xs []float64, n int) float64 {
 	}
 	return sum
 }
+
+// Trunc gives x without its fraction.
+//
+//lean:ensures true
+func Trunc(x float64) float64 {
+	return math.Trunc(x)
+}
+
+// RoundHalf gives x rounded to the nearest integer, halves away from zero.
+//
+//lean:ensures true
+func RoundHalf(x float64) float64 {
+	return math.Round(x)
+}
+
+// Remainder gives the remainder of x / y, with the sign of x.
+//
+//lean:ensures true
+func Remainder(x, y float64) float64 {
+	return math.Mod(x, y)
+}
+
+// Larger gives the larger of x and y.
+//
+//lean:ensures true
+func Larger(x, y float64) float64 {
+	return math.Max(x, y)
+}
+
+// Smaller gives the smaller of x and y.
+//
+//lean:ensures true
+func Smaller(x, y float64) float64 {
+	return math.Min(x, y)
+}
+
+// ClampInt gives n in the range of int32.
+//
+//lean:ensures result >= -2147483648 && result <= 2147483647
+func ClampInt(n int64) int64 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return n
+}
+
+// Big tells if n is the largest int64.
+//
+//lean:ensures result == (n == 9223372036854775807)
+func Big(n int64) bool {
+	return n == math.MaxInt64
+}

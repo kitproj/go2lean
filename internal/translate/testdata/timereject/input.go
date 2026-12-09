@@ -6,10 +6,19 @@ import "time"
 func Same(a, b time.Time) bool { return a == b }
 
 //lean:ensures true
-func Round(d time.Duration) time.Duration { return d.Round(time.Second) }
+func Zone(t time.Time) string {
+	name, _ := t.Zone()
+	return name
+}
 
 //lean:ensures true
-func Format(t time.Time) string { return t.Format(time.RFC3339) }
+func Where(name string) bool {
+	loc, err := time.LoadLocation(name)
+	return err == nil && loc != nil
+}
+
+//lean:ensures true
+func Text(t time.Time) string { return t.String() }
 
 //lean:ensures true
 func Tick() int {
@@ -18,4 +27,4 @@ func Tick() int {
 }
 
 //lean:ensures true
-func Date() time.Time { return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC) }
+func Fixed() *time.Location { return time.FixedZone("x", 3600) }

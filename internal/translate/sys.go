@@ -97,6 +97,18 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.Duration", true
 		}
+	case "time.Month":
+		if !ptr {
+			return "Go2Lean.Month", true
+		}
+	case "time.Weekday":
+		if !ptr {
+			return "Go2Lean.Weekday", true
+		}
+	case "time.Location":
+		if ptr {
+			return "Go2Lean.Location", true
+		}
 	case "strings.Builder":
 		if !ptr {
 			return "Go2Lean.Builder", true
@@ -104,6 +116,10 @@ func sysType(ty types.Type) (string, bool) {
 	case "bytes.Buffer":
 		if !ptr {
 			return "Go2Lean.Buffer", true
+		}
+	case "strings.Reader", "bytes.Reader":
+		if !ptr {
+			return "Go2Lean.StrReader", true
 		}
 	case "io.Writer":
 		if !ptr {
@@ -149,6 +165,15 @@ func (t *translator) sysVar(e *ast.SelectorExpr) (string, bool) {
 		return "", false
 	}
 	obj, ok := t.info.Uses[e.Sel].(*types.Var)
+	if ok && obj.Pkg() != nil && obj.Pkg().Path() == "time" {
+		switch obj.Name() {
+		case "UTC":
+			return "Go2Lean.Location.utc", true
+		case "Local":
+			return "Go2Lean.Location.localZone", true
+		}
+		return "", false
+	}
 	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "os" {
 		return "", false
 	}
@@ -176,7 +201,15 @@ func (f *funcCtx) asSink(e ast.Expr, kind string) string {
 	case path == "os" && name == "File" && ptr:
 		return "(Go2Lean.File." + strings.ToLower(kind) + " " + atom(f.value(e)) + ")"
 	}
-	if _, _, ok := stateNamed(ty); ok {
+	if kind == "Reader" && t.freshReader(e) {
+		// A new reader that nothing else has: no other code can see what is read, and the
+		// model does not know the bytes.
+		return "(Go2Lean.readerOf " + atom(f.value(e)) + ")"
+	}
+	if typ, _, ok := stateNamed(ty); ok {
+		if kind == "Reader" && (typ == "Buffer" || typ == "StrReader") {
+			return t.unsupported(e, "a bytes.Buffer, strings.Reader or bytes.Reader that has a name, as an io.Reader (a read changes it, and the model cannot give the change back through an interface: use a new reader, such as strings.NewReader(s), or the argument of io.ReadAll or io.Copy, or read it with its own methods)")
+		}
 		return t.unsupported(e, "a strings.Builder or a bytes.Buffer as an io."+kind+" (only as the first argument of fmt.Fprint, Fprintln and Fprintf: the effect of another call on the buffer would be lost)")
 	}
 	return t.unsupported(e, "a value of the type "+types.TypeString(ty, t.qualifier)+" as an io."+kind+" (only os.Stdout, os.Stderr, os.Stdin and an io."+kind+" parameter)")
@@ -251,6 +284,11 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 		case "io.WriteString":
 			return "Std.writerWriteString " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysStmt, true
 		case "io.ReadAll":
+			if t.freshReader(c.Args[0]) {
+				if _, typ, _, ok := t.concreteReader(c.Args[0]); ok {
+					return "Std." + strings.ToLower(typ[:1]) + typ[1:] + "ReadAllFresh " + atom(f.value(c.Args[0])), sysValue, true
+				}
+			}
 			return "Std.ioReadAll " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
 		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Remove":
 			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
@@ -297,6 +335,18 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			return s, sysValue, true
 		case "time.Now":
 			return "Std.timeNow", sysValue, true
+		case "time.Date":
+			s := "Std.timeDateNew"
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "time.Parse", "time.ParseDuration":
+			s := "Std.time" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
 		case "net/url.Parse", "net/url.QueryEscape", "net/url.PathEscape", "net/url.QueryUnescape",
 			"net/url.PathUnescape", "net/url.User", "net/url.UserPassword":
 			s := "Std.url" + name
@@ -359,7 +409,12 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 		return "Std.loggerSetOutput " + atom(f.value(sel.X)) + " " + atom(f.asSink(c.Args[0], "Writer")), sysStmt, true
 	case "time.Duration.Nanoseconds", "time.Duration.Microseconds", "time.Duration.Milliseconds",
 		"time.Duration.Seconds", "time.Duration.Minutes", "time.Duration.Hours", "time.Duration.Abs",
-		"time.Duration.Truncate", "time.Duration.String",
+		"time.Duration.Truncate", "time.Duration.String", "time.Duration.Round",
+		"time.Month.String", "time.Weekday.String",
+		"time.Time.Year", "time.Time.Month", "time.Time.Day", "time.Time.Hour", "time.Time.Minute", "time.Time.Second",
+		"time.Time.Nanosecond", "time.Time.Weekday", "time.Time.YearDay", "time.Time.Date", "time.Time.Clock",
+		"time.Time.AddDate", "time.Time.Truncate", "time.Time.Round", "time.Time.UTC", "time.Time.Local", "time.Time.In",
+		"time.Time.Compare", "time.Time.Format",
 		"time.Time.Sub", "time.Time.Add", "time.Time.Before", "time.Time.After", "time.Time.Equal",
 		"time.Time.IsZero", "time.Time.Unix", "time.Time.UnixMilli", "time.Time.UnixNano":
 		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {

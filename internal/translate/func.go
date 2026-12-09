@@ -1017,6 +1017,9 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 // findInOut), with the receiver as argument 0.
 func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 	if op := t.stateWrite(call); op != nil {
+		if op.also != nil {
+			return []ast.Expr{op.recv, op.also}
+		}
 		return []ast.Expr{op.recv}
 	}
 	callee := t.calledFunc(call)
@@ -1200,8 +1203,8 @@ func (f *funcCtx) checkAliasing() {
 					writesSlice = true
 				}
 			}
-			if op := t.stateWrite(n); op != nil && op.typ == "Buffer" {
-				writesSlice = true // a write can change the bytes that b.Bytes() shows
+			if op := t.stateWrite(n); op != nil && op.typ == "Buffer" && !bufferReads[op.method] {
+				writesSlice = true // a write can change the bytes that b.Bytes() shows (a read does not)
 			}
 		}
 		return true
@@ -1217,8 +1220,8 @@ func (f *funcCtx) checkAliasing() {
 		}
 		if op := t.stateOpOf(c); op != nil {
 			// b.Bytes() shares memory with the buffer.
-			if op.typ == "Buffer" && op.method == "Bytes" {
-				return "bytes.Buffer.Bytes", true
+			if op.typ == "Buffer" && (op.method == "Bytes" || op.method == "Next") {
+				return "bytes.Buffer." + op.method, true
 			}
 			return "", false
 		}
@@ -2297,7 +2300,7 @@ func (f *funcCtx) localBytes(e ast.Expr) bool {
 		return false
 	}
 	op := f.t.stateOpOf(c)
-	if op == nil || op.typ != "Buffer" || op.method != "Bytes" {
+	if op == nil || op.typ != "Buffer" || (op.method != "Bytes" && op.method != "Next") {
 		return false
 	}
 	id, ok := ast.Unparen(op.recv).(*ast.Ident)

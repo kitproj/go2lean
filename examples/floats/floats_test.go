@@ -84,3 +84,21 @@ func TestFormatLimits(t *testing.T) {
 		t.Errorf("Total = %v", got)
 	}
 }
+
+func TestMathFunctions(t *testing.T) {
+	if Trunc(-2.7) != -2 || RoundHalf(-2.5) != -3 || Remainder(-7.5, 2) != -1.5 || Larger(1, 2) != 2 || Smaller(1, 2) != 1 {
+		t.Error("a math function gives a wrong value")
+	}
+	if !math.Signbit(Smaller(0, math.Copysign(0, -1))) {
+		t.Error("Smaller(+0, -0) must be -0")
+	}
+	if !math.IsNaN(Larger(math.NaN(), 1)) || Larger(math.NaN(), math.Inf(1)) != math.Inf(1) {
+		t.Error("Larger and NaN")
+	}
+	if ClampInt(1<<40) != math.MaxInt32 || ClampInt(-1<<40) != math.MinInt32 || ClampInt(5) != 5 {
+		t.Error("ClampInt")
+	}
+	if !Big(math.MaxInt64) || Big(0) {
+		t.Error("Big")
+	}
+}

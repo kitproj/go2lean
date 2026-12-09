@@ -493,6 +493,9 @@ var stdModels = map[string]stdModel{
 	"bytes.ToLower":         {lean: "Std.bytesToLower", contract: "Bytes.toLower"},
 	"bytes.ToUpper":         {lean: "Std.bytesToUpper", contract: "Bytes.toUpper"},
 	"bytes.NewBufferString": {lean: "Std.bytesNewBufferString"},
+	"bytes.NewBuffer":       {lean: "Std.bytesNewBuffer"},
+	"bytes.NewReader":       {lean: "Std.bytesNewReader"},
+	"strings.NewReader":     {lean: "Std.stringsNewReader"},
 	"math.Abs":              {lean: "Std.mathAbs"},
 	"math.Floor":            {lean: "Std.mathFloor"},
 	"math.Ceil":             {lean: "Std.mathCeil"},
@@ -501,6 +504,16 @@ var stdModels = map[string]stdModel{
 	"math.IsInf":            {lean: "Std.mathIsInf"},
 	"math.Inf":              {lean: "Std.mathInf"},
 	"math.NaN":              {lean: "Std.mathNaN"},
+	"math.Trunc":            {lean: "Std.mathTrunc"},
+	"math.Round":            {lean: "Std.mathRound"},
+	"math.Mod":              {lean: "Std.mathMod"},
+	"math.Max":              {lean: "Std.mathMax"},
+	"math.Min":              {lean: "Std.mathMin"},
+	"math.Pow":              {lean: "Std.mathPow"},
+	"math.Exp":              {lean: "Std.mathExp"},
+	"math.Log":              {lean: "Std.mathLog"},
+	"math.Log2":             {lean: "Std.mathLog2"},
+	"math.Log10":            {lean: "Std.mathLog10"},
 	"strconv.FormatFloat":   {lean: "Std.strconvFormatFloat"},
 	"strconv.ParseFloat":    {lean: "Std.strconvParseFloat"},
 	"path.Clean":            {lean: "Std.pathClean", contract: "Path.clean"},
@@ -757,6 +770,11 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 							written[t.info.Uses[id]] = true
 						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && op.ptr {
 							written[t.info.Uses[id]] = true
+						}
+						if op.also != nil {
+							if id, ok := ast.Unparen(op.also).(*ast.Ident); ok {
+								written[t.info.Uses[id]] = true // b.Read(p) writes p
+							}
 						}
 						return true
 					}

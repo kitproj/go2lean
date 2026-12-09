@@ -26,6 +26,8 @@ are `opaque` functions of their arguments, as `sprintfText` is.
 | `float64(f32)`, `float32(f64)` | `Float32.toFloat`, `Float.toFloat32` |
 | `math.IsNaN(f)`, `math.IsInf(f, sign)`, `math.Inf(sign)`, `math.NaN()` | `Std.mathIsNaN`, `Std.mathIsInf`, `Std.mathInf`, `Std.mathNaN` |
 | `math.Abs(f)`, `math.Floor(f)`, `math.Ceil(f)`, `math.Sqrt(f)` | `Std.mathAbs`, `Std.mathFloor`, `Std.mathCeil`, `Std.mathSqrt` |
+| `math.Trunc(f)`, `math.Round(f)`, `math.Mod(x, y)`, `math.Max(x, y)`, `math.Min(x, y)` | `Std.mathTrunc`, `Std.mathRound`, `Std.mathMod`, `Std.mathMax`, `Std.mathMin` (exact: the same value as Go) |
+| `math.Pow(x, y)`, `math.Exp(x)`, `math.Log(x)`, `math.Log2(x)`, `math.Log10(x)` | `Std.mathPow`, `Std.mathExp`, `Std.mathLog`, `Std.mathLog2`, `Std.mathLog10` (`opaque` values: see below) |
 | `strconv.FormatFloat(f, fmt, prec, bitSize)` | `Std.strconvFormatFloat` |
 | `strconv.ParseFloat(s, bitSize)` | `Std.strconvParseFloat` |
 -/
@@ -63,7 +65,124 @@ opaque parseFloatValue : GoString → Int64 → Float := fun _ _ => 0.0
 /-- The error that `strconv.ParseFloat(s, bitSize)` gives. -/
 opaque parseFloatError : GoString → Int64 → Option Err := fun _ _ => none
 
+/-- The value of `math.Pow(x, y)`. Go computes `Pow`, `Exp` and `Log` in its own code
+(`Exp` in assembly on `amd64`), and its result can differ from the C library in
+the last bit, so the model does not claim a value: the value is `opaque` (the
+compiled model uses the C library, which is not always the Go result in the last bit).
+So `examples/mathfuncs` has these functions in a file that `run-diff` does not run. -/
+opaque powValue : Float → Float → Float := fun x y => x.pow y
+
+/-- The value of `math.Exp(x)`: `opaque`, see `powValue`. -/
+opaque expValue : Float → Float := fun x => x.exp
+
+/-- The value of `math.Log(x)`: `opaque`, see `powValue`. -/
+opaque logValue : Float → Float := fun x => x.log
+
+/-- The value of `math.Log2(x)`: `opaque`, see `powValue`. -/
+opaque log2Value : Float → Float := fun x => x.log2
+
+/-- The value of `math.Log10(x)`: `opaque`, see `powValue`. -/
+opaque log10Value : Float → Float := fun x => x.log10
+
+/-- Whether the sign bit of `x` is set (`math.Signbit`). -/
+def floatSignbit (x : Float) : Bool := (x.toBits >>> 63) != 0
+
+/-- `math.Trunc(x)`: `x` without its fraction (toward zero). -/
+def floatTrunc (x : Float) : Float :=
+  if x.isNaN || x.isInf then x else if x < 0.0 then x.ceil else x.floor
+
+/-- `math.Mod(x, y)`: the remainder of `x / y` with the sign of `x`, computed exactly with
+integers on the mantissas (the result of `fmod` is exact, and Go gives the same). -/
+def floatMod (x y : Float) : Float :=
+  if x.isNaN || y.isNaN || x.isInf || y == 0.0 then 0.0 / 0.0
+  else if y.isInf || x == 0.0 then x
+  else
+    let (mx, ex) := x.abs.frExp
+    let (my, ey) := y.abs.frExp
+    let nx := (mx * 9007199254740992.0).toUInt64.toNat
+    let ny := (my * 9007199254740992.0).toUInt64.toNat
+    let ex := ex - 53
+    let ey := ey - 53
+    let m := min ex ey
+    let r : Nat := (nx * 2 ^ (ex - m).toNat) % (ny * 2 ^ (ey - m).toNat)
+    let rf := Float.scaleB (Float.ofNat r) m
+    if x < 0.0 then -rf else rf
+
+/-- `math.Max(x, y)`: `+Inf` if one is `+Inf`, else NaN if one is NaN, and `+0` for `+0` and `-0`. -/
+def floatMax (x y : Float) : Float :=
+  if x == 1.0 / 0.0 || y == 1.0 / 0.0 then 1.0 / 0.0
+  else if x.isNaN || y.isNaN then 0.0 / 0.0
+  else if x == 0.0 && x == y then (if floatSignbit x then y else x)
+  else if x > y then x else y
+
+/-- `math.Min(x, y)`: `-Inf` if one is `-Inf`, else NaN if one is NaN, and `-0` for `+0` and `-0`. -/
+def floatMin (x y : Float) : Float :=
+  if x == -1.0 / 0.0 || y == -1.0 / 0.0 then -1.0 / 0.0
+  else if x.isNaN || y.isNaN then 0.0 / 0.0
+  else if x == 0.0 && x == y then (if floatSignbit x then x else y)
+  else if x < y then x else y
+
 namespace Std
+
+/-- Go `math.Trunc(x)`. -/
+def mathTrunc (x : Float) : GoM Float := pure (floatTrunc x)
+
+@[spec] theorem mathTrunc_spec (x : Float) : ⦃ True ⦄ mathTrunc x ⦃ fun r => r = floatTrunc x ⦄ := by
+  vcgen [mathTrunc]
+
+/-- Go `math.Round(x)`: half away from zero. -/
+def mathRound (x : Float) : GoM Float := pure (x.round)
+
+@[spec] theorem mathRound_spec (x : Float) : ⦃ True ⦄ mathRound x ⦃ fun r => r = x.round ⦄ := by
+  vcgen [mathRound]
+
+/-- Go `math.Mod(x, y)`. -/
+def mathMod (x y : Float) : GoM Float := pure (floatMod x y)
+
+@[spec] theorem mathMod_spec (x y : Float) : ⦃ True ⦄ mathMod x y ⦃ fun r => r = floatMod x y ⦄ := by
+  vcgen [mathMod]
+
+/-- Go `math.Max(x, y)`. -/
+def mathMax (x y : Float) : GoM Float := pure (floatMax x y)
+
+@[spec] theorem mathMax_spec (x y : Float) : ⦃ True ⦄ mathMax x y ⦃ fun r => r = floatMax x y ⦄ := by
+  vcgen [mathMax]
+
+/-- Go `math.Min(x, y)`. -/
+def mathMin (x y : Float) : GoM Float := pure (floatMin x y)
+
+@[spec] theorem mathMin_spec (x y : Float) : ⦃ True ⦄ mathMin x y ⦃ fun r => r = floatMin x y ⦄ := by
+  vcgen [mathMin]
+
+/-- Go `math.Pow(x, y)`. -/
+def mathPow (x y : Float) : GoM Float := pure (powValue x y)
+
+@[spec] theorem mathPow_spec (x y : Float) : ⦃ True ⦄ mathPow x y ⦃ fun r => r = powValue x y ⦄ := by
+  vcgen [mathPow]
+
+/-- Go `math.Exp(x)`. -/
+def mathExp (x : Float) : GoM Float := pure (expValue x)
+
+@[spec] theorem mathExp_spec (x : Float) : ⦃ True ⦄ mathExp x ⦃ fun r => r = expValue x ⦄ := by
+  vcgen [mathExp]
+
+/-- Go `math.Log(x)`. -/
+def mathLog (x : Float) : GoM Float := pure (logValue x)
+
+@[spec] theorem mathLog_spec (x : Float) : ⦃ True ⦄ mathLog x ⦃ fun r => r = logValue x ⦄ := by
+  vcgen [mathLog]
+
+/-- Go `math.Log2(x)`. -/
+def mathLog2 (x : Float) : GoM Float := pure (log2Value x)
+
+@[spec] theorem mathLog2_spec (x : Float) : ⦃ True ⦄ mathLog2 x ⦃ fun r => r = log2Value x ⦄ := by
+  vcgen [mathLog2]
+
+/-- Go `math.Log10(x)`. -/
+def mathLog10 (x : Float) : GoM Float := pure (log10Value x)
+
+@[spec] theorem mathLog10_spec (x : Float) : ⦃ True ⦄ mathLog10 x ⦃ fun r => r = log10Value x ⦄ := by
+  vcgen [mathLog10]
 
 /-- Go `math.Abs(x)`. -/
 def mathAbs (x : Float) : GoM Float := pure x.abs

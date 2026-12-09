@@ -118,8 +118,9 @@ func Run(dir string, opts Options) (*Report, error) {
 
 	// Go.
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
 	goTest.WriteString(goHelpers)
+	goTest.WriteString(goShowHelper)
 	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n")
 	for i, c := range calls {
 		fmt.Fprintf(&goTest, "\tgo2leanRun(%d, func() string {\n%s\t})\n", i, goCall(c.fn, c.args))
@@ -137,6 +138,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	end := "end " + res.Namespace
 	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
 	lean.WriteString("\n")
+	lean.WriteString(leanStateShow)
 	for _, s := range res.Structs {
 		// A struct with a pointer field has no inputs and no instance.
 		if supported(s.Type()) {
@@ -229,6 +231,9 @@ func isFloatType(t types.Type) bool {
 // supportedIn is supported, and floats too if floats is true: an input can
 // have floats anywhere, but a result prints them in decimal.
 func supportedIn(t types.Type, floats bool) bool {
+	if stateKind(t) != "" {
+		return true
+	}
 	supported := func(t types.Type) bool { return supportedIn(t, floats) }
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
@@ -394,6 +399,9 @@ func (g *gen) value(t types.Type) value {
 }
 
 func (g *gen) value1(t types.Type) value {
+	if k := stateKind(t); k != "" {
+		return g.stateValue(k)
+	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {
@@ -510,7 +518,8 @@ func (g *gen) anyValue() value {
 // (for matches that overlap), or a rune that case folding takes to an ASCII
 // letter (U+212A, the Kelvin sign, and U+017F, the long s), the parts of
 // a path ('/', ".", ".."), the parts of a URL ("http://", "%41", "[::1]"), and
-// the parts of a regular expression ("[a-c]", "(b|c)", "a*").
+// the parts of a regular expression ("[a-c]", "(b|c)", "a*"), and the parts
+// of a time layout ("2006", "Jan", "15", "Z07:00", ".999").
 func (g *gen) str() value {
 	parts := []string{"0", "1", "7", "9", "a", "e", "o", "x", " ", "é", "\xff", ":", "-", "65535", "65536", "18446744073709551616",
 		"+", "\t", "\n", " ", "\u0085", " ", "　", "\xe2\x80", "A", "Z", "HTTPS", "#", "127", "128", "9223372036854775808",
@@ -576,6 +585,9 @@ func qualifier(p *types.Package) string {
 }
 
 func leanType(t types.Type) string {
+	if k := stateKind(t); k != "" {
+		return leanStateType(k)
+	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {
@@ -678,11 +690,21 @@ func goCall(fn translate.Func, args []value) string {
 		fmt.Fprintf(&b, "\t\t%s\n", callee)
 	}
 	shown := append([]string{}, results...)
+	shownTypes := make([]types.Type, len(shown))
+	for i := range shown {
+		shownTypes[i] = sig.Results().At(i).Type()
+	}
+	params := allParams(sig)
 	for _, i := range fn.InOut {
 		shown = append(shown, fmt.Sprintf("a%d", i))
+		shownTypes = append(shownTypes, params[i].Type())
 	}
 	for i, s := range shown {
 		shown[i] = "fmt.Sprint(" + s + ")"
+		if showsState(shownTypes[i]) {
+			shown[i] = "go2leanShow(" + s + ")"
+			continue
+		}
 		if i < sig.Results().Len() {
 			// A float result is its bits: the Lean side prints the same.
 			if b, ok := sig.Results().At(i).Type().Underlying().(*types.Basic); ok && b.Info()&types.IsFloat != 0 {

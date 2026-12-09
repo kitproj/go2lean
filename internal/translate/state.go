@@ -19,11 +19,12 @@ import (
 // stateOp is a call of a method of strings.Builder or bytes.Buffer, or of
 // fmt.Fprint* with one of them as the writer.
 type stateOp struct {
-	typ    string   // "Builder", "Buffer", "Atomic", "SyncMap", "Once", "Flag" or "Reader"
+	typ    string   // "Builder", "Buffer", "StrReader", "Atomic", "SyncMap", "Once", "Flag" or "Reader"
 	method string   // the method, or "Fprint", "Fprintln" or "Fprintf"
 	fn     bool     // a function of sync/atomic, such as atomic.AddInt64(&x, d): args[0] is not in args
 	lead   ast.Expr // an argument of the model that comes before recv and that the call does not write: the reader of r.Read(p)
 	recv   ast.Expr // the receiver: a value, or a pointer if ptr
+	also   ast.Expr // a second value that the call writes: the p of b.Read(p)
 	ptr    bool     // recv has a pointer type
 	write  bool     // the call writes the buffer
 	args   []ast.Expr
@@ -38,6 +39,8 @@ func stateNamed(ty types.Type) (typ string, ptr bool, ok bool) {
 		return "Builder", ptr, true
 	case "bytes.Buffer":
 		return "Buffer", ptr, true
+	case "strings.Reader", "bytes.Reader":
+		return "StrReader", ptr, true
 	case "sync/atomic.Int64", "sync/atomic.Int32", "sync/atomic.Uint64", "sync/atomic.Uint32", "sync/atomic.Bool":
 		return "Atomic", ptr, true
 	case "sync.Map":
@@ -88,17 +91,25 @@ func atomicFuncOp(name string) (op string, ok bool) {
 // stateWriteMethods and stateReadMethods are the methods that the models have.
 var stateWriteMethods = map[string]map[string]bool{
 	"Builder": {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true},
-	"Buffer":  {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true},
-	"Atomic":  {"Store": true, "Add": true, "Swap": true, "CompareAndSwap": true},
-	"SyncMap": {"Store": true, "LoadOrStore": true, "LoadAndDelete": true, "Delete": true},
-	"Once":    {"Do": true},
+	"Buffer": {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true,
+		"Read": true, "ReadByte": true, "ReadRune": true, "ReadBytes": true, "ReadString": true, "Next": true, "Truncate": true, "WriteTo": true},
+	"StrReader": {"Read": true, "ReadByte": true, "ReadRune": true},
+	"Atomic":    {"Store": true, "Add": true, "Swap": true, "CompareAndSwap": true},
+	"SyncMap":   {"Store": true, "LoadOrStore": true, "LoadAndDelete": true, "Delete": true},
+	"Once":      {"Do": true},
 }
 
+// bufferReads are the methods of bytes.Buffer that take bytes from the front: they change
+// no byte of the memory, so the bytes that b.Bytes() or b.Next(n) show stay.
+var bufferReads = map[string]bool{"Read": true, "ReadByte": true, "ReadRune": true, "ReadBytes": true, "ReadString": true,
+	"Next": true, "WriteTo": true, "ReadAll": true}
+
 var stateReadMethods = map[string]map[string]bool{
-	"Builder": {"String": true, "Len": true},
-	"Buffer":  {"String": true, "Len": true, "Bytes": true},
-	"Atomic":  {"Load": true},
-	"SyncMap": {"Load": true},
+	"Builder":   {"String": true, "Len": true},
+	"Buffer":    {"String": true, "Len": true, "Bytes": true},
+	"StrReader": {"Len": true, "Size": true},
+	"Atomic":    {"Load": true},
+	"SyncMap":   {"Load": true},
 }
 
 // stateOpOf gives the operation of a call of a method of strings.Builder or
@@ -139,6 +150,20 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 			}
 		}
 	}
+	if isPkgFunc(t.info, c, "io", "ReadAll") && len(c.Args) == 1 {
+		// io.ReadAll(&b) or io.ReadAll(p) reads the buffer or the reader that it is given.
+		if recv, typ, ptr, ok := t.concreteReader(c.Args[0]); ok && !t.freshReader(c.Args[0]) {
+			return &stateOp{typ: typ, method: "ReadAll", recv: recv, ptr: ptr, write: true}
+		}
+		return nil
+	}
+	if isPkgFunc(t.info, c, "io", "Copy") && len(c.Args) == 2 {
+		// io.Copy(w, &b) is b.WriteTo(w).
+		if recv, typ, ptr, ok := t.concreteReader(c.Args[1]); ok && typ == "Buffer" && !t.freshReader(c.Args[1]) {
+			return &stateOp{typ: typ, method: "WriteTo", recv: recv, ptr: ptr, write: true, args: c.Args[:1]}
+		}
+		return nil
+	}
 	if isPkgFunc(t.info, c, "fmt", "Fprint") || isPkgFunc(t.info, c, "fmt", "Fprintln") || isPkgFunc(t.info, c, "fmt", "Fprintf") {
 		if len(c.Args) == 0 {
 			return nil
@@ -173,11 +198,56 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 	}
 	switch {
 	case stateWriteMethods[typ][name]:
-		return &stateOp{typ: typ, method: name, recv: sel.X, ptr: ptr, write: true, args: c.Args}
+		op := &stateOp{typ: typ, method: name, recv: sel.X, ptr: ptr, write: true, args: c.Args}
+		if name == "Read" && len(c.Args) == 1 && (typ == "Buffer" || typ == "StrReader") {
+			op.also = c.Args[0] // b.Read(p) writes p too
+		}
+		return op
 	case stateReadMethods[typ][name]:
 		return &stateOp{typ: typ, method: name, recv: sel.X, ptr: ptr, args: c.Args}
 	}
 	return nil
+}
+
+// concreteReader tells if e is a *bytes.Buffer, a *strings.Reader or a *bytes.Reader, or the
+// address of a variable of those types: the receiver of a call that reads it.
+func (t *translator) concreteReader(e ast.Expr) (recv ast.Expr, typ string, ptr bool, ok bool) {
+	e = ast.Unparen(e)
+	ty := t.info.Types[e].Type
+	if ty == nil {
+		return nil, "", false, false
+	}
+	typ, isPtr, ok := stateNamed(ty)
+	if !ok || !isPtr || (typ != "Buffer" && typ != "StrReader") {
+		return nil, "", false, false
+	}
+	if u, isAddr := e.(*ast.UnaryExpr); isAddr && u.Op == token.AND {
+		return u.X, typ, false, true
+	}
+	return e, typ, true, true
+}
+
+// freshReader tells if e makes a new reader that nothing else has:
+// strings.NewReader(s), bytes.NewReader(b), bytes.NewBuffer(b) and bytes.NewBufferString(s).
+func (t *translator) freshReader(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	return isPkgFunc(t.info, c, "strings", "NewReader") || isPkgFunc(t.info, c, "bytes", "NewReader") ||
+		isPkgFunc(t.info, c, "bytes", "NewBuffer") || isPkgFunc(t.info, c, "bytes", "NewBufferString")
+}
+
+// freshSlice tells if e makes a new slice that no other name has: nil, a
+// conversion, a literal, make or a call.
+func (t *translator) freshSlice(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CompositeLit, *ast.CallExpr:
+		return true
+	case *ast.Ident:
+		return isNil(t.info, x)
+	}
+	return false
 }
 
 // stateWrite gives the operation if the call writes a buffer or a builder.
@@ -233,6 +303,10 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 			off = 1 // the first parameter is the pointer
 		}
 		for i, a := range op.args {
+			if op.method == "WriteTo" {
+				s += " " + atom(f.asSink(a, "Writer"))
+				continue
+			}
 			if i+off < sig.Params().Len() {
 				if op.typ == "SyncMap" && i == 0 {
 					s += " " + atom(f.syncKey(a))
@@ -264,7 +338,7 @@ func (f *funcCtx) stateRead(c *ast.CallExpr) (string, bool) {
 	if op.ptr {
 		recv = f.deref(recv)
 	}
-	return "(Std." + strings.ToLower(op.typ) + op.method + " " + atom(recv) + ")", true
+	return "(Std." + strings.ToLower(op.typ[:1]) + op.typ[1:] + op.method + " " + atom(recv) + ")", true
 }
 
 // stateCopies records an error for a copy of a strings.Builder or a
@@ -310,7 +384,7 @@ func (t *translator) stateCopies(body ast.Node) {
 		case *ast.ValueSpec, *ast.Field:
 			return true // the declaration
 		}
-		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer", "Atomic": "sync/atomic", "SyncMap": "sync.Map", "Once": "sync.Once"}[typ]+" value (use a pointer, or call its methods)")
+		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer", "StrReader": "strings.Reader", "Atomic": "sync/atomic", "SyncMap": "sync.Map", "Once": "sync.Once"}[typ]+" value (use a pointer, or call its methods)")
 		return true
 	})
 }

@@ -85,4 +85,39 @@ theorem Total.correct : Total.spec := by
   go_verify [Total]
 go_spec Total.correct
 
+theorem Trunc.correct : Trunc.spec := by
+  intro x
+  go_verify [Trunc]
+go_spec Trunc.correct
+
+theorem RoundHalf.correct : RoundHalf.spec := by
+  intro x
+  go_verify [RoundHalf]
+go_spec RoundHalf.correct
+
+theorem Remainder.correct : Remainder.spec := by
+  intro x y
+  go_verify [Remainder]
+go_spec Remainder.correct
+
+theorem Larger.correct : Larger.spec := by
+  intro x y
+  go_verify [Larger]
+go_spec Larger.correct
+
+theorem Smaller.correct : Smaller.spec := by
+  intro x y
+  go_verify [Smaller]
+go_spec Smaller.correct
+
+theorem ClampInt.correct : ClampInt.spec := by
+  intro n
+  go_verify [ClampInt]
+go_spec ClampInt.correct
+
+theorem Big.correct : Big.spec := by
+  intro n
+  go_verify [Big]
+go_spec Big.correct
+
 end Examples.Floats
