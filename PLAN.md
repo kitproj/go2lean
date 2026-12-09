@@ -464,3 +464,12 @@ If they are not, we change the encoding before we write the translator.
 2. Order of work. This plan does sequential code first (M1 to M5) and concurrency after that (M6, M7). If the TLA+ part is the primary interest, M6 can come directly after M2.
 3. Target code. A real Go package that you want to verify would set the feature order better than textbook examples.
 4. Decided by Alex on 2026-12-07: the repository is public, with the MIT licence. Alex changes the visibility in the GitHub settings.
+
+### 8.22 Build constraints and crashes in go2lean needs (issue #58)
+
+- Fixed: `needs`, `gen` and `check` read all `.go` files of a package, so a file for another platform or build tag gave "redeclared" and "expected package" errors, and `needs -all` gave no result for 6 of 40 modules. They now read only the files that `go build` uses (`translate.GoFiles`, with `go/build`): not the test files, and not the files that a `//go:build` line or a `_GOOS`/`_GOARCH` file name excludes.
+- Decided: use `go/build` with the current GOOS, GOARCH and the default tags, and not `go/packages`. The translator already reads the files itself, and `go/build` is in the standard library.
+- Decided: cgo is off (`CgoEnabled = false`), so a file that has `import "C"` is not read, and a file with `//go:build !cgo` is. go/types cannot check `import "C"` from source.
+- Decided: a package with no file that `go build` uses gives the error `no Go files`. `needs` skips such a package, when it looks for the packages to read.
+- Fixed: a call of a method of a type with no name (for example an interface literal), and a function literal in the value of a package variable, were crashes. They are now unsupported constructs.
+- Decided: a panic in the translation of one declaration is an error of kind `internal`, with the position of the declaration, and the translation goes on. A panic outside a declaration is an error for the package, with the position of the last declaration. So one bad package does not stop `needs` for the others.

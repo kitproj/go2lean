@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -276,7 +277,17 @@ func (t *translator) attempt(obj types.Object, node ast.Node, step func()) bool 
 		return false
 	}
 	before := len(t.errs)
-	step()
+	t.cur = node
+	func() {
+		defer func() {
+			// A bug of go2lean in one declaration must not stop the others.
+			if r := recover(); r != nil {
+				t.errs = append(t.errs, &Error{Pos: t.fset.Position(node.Pos()), Kind: Internal,
+					Msg: fmt.Sprintf("internal error: %v (a bug of go2lean: please open an issue)", r)})
+			}
+		}()
+		step()
+	}()
 	if len(t.errs) > before && t.scope.skippable(obj) {
 		t.errs = t.errs[:before]
 		t.scope.dropped[obj] = true

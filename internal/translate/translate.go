@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -106,6 +107,8 @@ type Error struct {
 const (
 	NoModel     = "no-model"
 	Unsupported = "unsupported"
+	// Internal is a failure of go2lean itself, not a missing feature.
+	Internal = "internal"
 )
 
 func (e *Error) Error() string {
@@ -122,37 +125,74 @@ func Dir(dir string, opts Options) (*Result, error) {
 	return Sources(srcs, opts)
 }
 
-// readDir reads the Go files of the package in dir, except test files.
+// ErrNoGoFiles is the error when a directory has no Go files to build.
+var ErrNoGoFiles = errors.New("no Go files")
+
+// GoFiles gives the paths of the Go files of the package in dir that
+// `go build` uses: not the test files, and not the files that a build
+// constraint (a //go:build line or a _GOOS or _GOARCH file name) excludes
+// for the current GOOS, GOARCH and build tags. Files that import "C" are
+// excluded, as when cgo is off.
+func GoFiles(dir string) ([]string, error) {
+	ctx := build.Default
+	ctx.CgoEnabled = false
+	p, err := ctx.ImportDir(dir, 0)
+	if err != nil {
+		var noGo *build.NoGoError
+		if errors.As(err, &noGo) {
+			return nil, fmt.Errorf("%s: %w", dir, ErrNoGoFiles)
+		}
+		return nil, err
+	}
+	names := make([]string, 0, len(p.GoFiles))
+	for _, n := range p.GoFiles {
+		names = append(names, filepath.Join(dir, n))
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s: %w", dir, ErrNoGoFiles)
+	}
+	return names, nil
+}
+
+// readDir reads the Go files of the package in dir that GoFiles gives.
 func readDir(dir string) (map[string][]byte, error) {
-	entries, err := os.ReadDir(dir)
+	names, err := GoFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	srcs := map[string][]byte{}
-	for _, e := range entries {
-		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, n))
+	for _, n := range names {
+		b, err := os.ReadFile(n)
 		if err != nil {
 			return nil, err
 		}
-		srcs[filepath.Join(dir, n)] = b
-	}
-	if len(srcs) == 0 {
-		return nil, fmt.Errorf("%s: no Go files", dir)
+		srcs[n] = b
 	}
 	return srcs, nil
 }
 
 // Sources translates one package, given as a map from file name to source.
-func Sources(srcs map[string][]byte, opts Options) (*Result, error) {
+func Sources(srcs map[string][]byte, opts Options) (res *Result, err error) {
 	t, err := check(srcs, opts)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			res, err = nil, t.internalError(r)
+		}
+	}()
 	return t.run()
+}
+
+// internalError makes the error for a panic of the translator: the position
+// of the declaration that it translated, and the reason.
+func (t *translator) internalError(r any) error {
+	where := ""
+	if t.cur != nil {
+		where = " at " + t.fset.Position(t.cur.Pos()).String()
+	}
+	return fmt.Errorf("internal error%s: %v (a bug of go2lean: please open an issue)", where, r)
 }
 
 // check parses and type-checks one package and makes a translator for it.
@@ -248,6 +288,7 @@ type translator struct {
 	info  *types.Info
 	opts  Options
 	errs  []*Error
+	cur   ast.Node                   // the declaration that is translated now, for internal errors
 	scope *scope                     // which declarations must be translated
 	used  map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
@@ -550,6 +591,22 @@ func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
 // funcObj gives the types.Func of a function declaration.
 func (t *translator) funcObj(fd *ast.FuncDecl) *types.Func {
 	return t.info.Defs[fd.Name].(*types.Func)
+}
+
+// unnamedRecv tells if fn is a method of a type that has no name, such as
+// the method Error of the interface of the universe type error, or a method
+// that an interface literal embeds. The translator has no Lean name for it.
+func unnamedRecv(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return false
+	}
+	rt := sig.Recv().Type()
+	if p, ok := rt.(*types.Pointer); ok {
+		rt = p.Elem()
+	}
+	_, named := rt.(*types.Named)
+	return !named
 }
 
 // funcLeanName gives the Lean name of a function or method: F or T.M.

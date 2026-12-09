@@ -566,6 +566,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		}
 		return t.unsupportedCall(c)
 	}
+	if unnamedRecv(fn) {
+		return t.unsupported(c, "calls of methods of types that have no name")
+	}
 	s := t.funcLeanName(fn)
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.
