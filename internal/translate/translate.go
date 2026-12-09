@@ -324,6 +324,10 @@ type translator struct {
 	// (see errors.go).
 	sentinels map[types.Object]bool
 
+	// initValues gives the value that the init functions give a
+	// package-level variable (see initAssignments).
+	initValues map[types.Object]ast.Expr
+
 	// impls gives, for each interface of the package, the struct types of
 	// the package that implement it. See interfaceDecl.
 	impls      map[*types.TypeName][]*types.TypeName
@@ -970,6 +974,7 @@ func (t *translator) run() (*Result, error) {
 	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
 	var varDecls []*ast.GenDecl
+	var inits []*ast.FuncDecl
 	t.funcNames = map[string]bool{}
 	t.findSortTypes()
 	for _, f := range t.files {
@@ -990,8 +995,12 @@ func (t *translator) run() (*Result, error) {
 					continue
 				}
 
-				if d.Name.Name == "init" || d.Name.Name == "_" {
-					t.report(t.info.Defs[d.Name], d, "init functions")
+				if d.Name.Name == "init" {
+					inits = append(inits, d)
+					continue
+				}
+				if d.Name.Name == "_" {
+					t.report(t.info.Defs[d.Name], d, "functions named _")
 					continue
 				}
 				funcs = append(funcs, d)
@@ -1038,7 +1047,7 @@ func (t *translator) run() (*Result, error) {
 	funcs = t.order(seq)
 	t.findInOut(funcs)
 	t.findAppendRet(funcs)
-	vars := t.pkgVars(varDecls, allFuncs)
+	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 
 	var b strings.Builder
