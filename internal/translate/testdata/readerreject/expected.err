@@ -7,12 +7,15 @@ input.go:19:15: unsupported: a bytes.Buffer, strings.Reader or bytes.Reader that
 input.go:23:15: unsupported: a bytes.Buffer, strings.Reader or bytes.Reader that has a name, as an io.Reader (a read changes it, and the model cannot give the change back through an interface: use a new reader, such as strings.NewReader(s), or the argument of io.ReadAll or io.Copy, or read it with its own methods)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:32:2: strings.Reader.Seek has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=strings.Reader.Seek, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+strings.Reader.Seek
 input.go:36:9: bytes.Buffer.UnreadByte has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=bytes.Buffer.UnreadByte, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+bytes.Buffer.UnreadByte
 input.go:39:1: unsupported: type bufio.Scanner
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:40:9: bufio.NewScanner has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=bufio.NewScanner, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.NewScanner
 input.go:45:21: unsupported: f(g()) with a multi-value g
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

@@ -19,8 +19,11 @@ input.go:41:17: unsupported: a slice expression in a function that writes a slic
 input.go:41:17: unsupported: assignment to this expression
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:45:41: os.Rename has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=os.Rename, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Rename
 input.go:49:10: os.IsNotExist has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=os.IsNotExist, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.IsNotExist
 input.go:54:2: os.File.Fd has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=os.File.Fd, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.File.Fd

@@ -1349,7 +1349,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
 		if f.Embedded() {
-			t.unsupported(s, "embedded fields")
+			t.unsupportedFix(s, "embedded fields",
+				fmt.Sprintf("embedded field %s of type %s in struct %s", f.Name(), types.TypeString(f.Type(), t.qualifier), s.Name.Name),
+				"give the field a name, for example `mu sync.Mutex`, and go through it where the code uses the promoted methods or fields (`c.mu.Lock()`)")
 			continue
 		}
 		t.noFuncIn(f.Type(), s, "a struct")
