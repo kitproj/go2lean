@@ -275,10 +275,11 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
 		// A deferred call of a mutex: the receiver is evaluated here.
 		if term, _, ok := f.sysCall(call); ok {
-			parts := strings.SplitN(term, " ", 2)
-			tn := f.tmp("d")
-			f.line(ind, fmt.Sprintf("let %s := %s", tn, parts[1]))
-			f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
+			if parts := strings.SplitN(term, " ", 2); len(parts) == 2 {
+				tn := f.tmp("d")
+				f.line(ind, fmt.Sprintf("let %s := %s", tn, parts[1]))
+				f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
+			}
 		}
 		return
 	}
