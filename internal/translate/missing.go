@@ -42,6 +42,15 @@ func (t *translator) unsupportedIn(n ast.Node, what string, issue int) string {
 		Msg: fmt.Sprintf("unsupported: %s\n    Upgrade go2lean: %s. If it is still unsupported, %s", what, upgradeCmd, next)})
 }
 
+// unsupportedFix records an unsupported construct that the user can change
+// now. The message gives the fix, not the upgrade, because a newer go2lean
+// does not add the construct. what groups the error in go2lean needs, and
+// detail names the code in the message.
+func (t *translator) unsupportedFix(n ast.Node, what, detail, fix string) string {
+	return t.record(&Error{Pos: t.fset.Position(n.Pos()), Kind: Unsupported, Name: what,
+		Msg: fmt.Sprintf("unsupported: %s\n    %s", detail, fix)})
+}
+
 // unsupportedCall records the error for a call that the translator cannot
 // translate: a call of a standard library function with no model, of a
 // function value, or of a method of an interface of another package.
@@ -126,7 +135,7 @@ func (t *translator) noModel(c *ast.CallExpr, fn *types.Func) string {
 		version = "dev"
 	}
 	return t.record(&Error{Pos: t.fset.Position(c.Pos()), Kind: NoModel, Name: name, Issue: issue,
-		Msg: fmt.Sprintf("%s has no model in go2lean %s\n    Upgrade go2lean: %s. If it is still missing, %s", name, version, upgradeCmd, next)})
+		Msg: fmt.Sprintf("%s has no model in go2lean %s\n    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.\n    Upgrade go2lean: %s. If it is still missing, %s", name, version, upgradeCmd, next)})
 }
 
 // IssueURL gives the address of a GitHub issue of go2lean.
