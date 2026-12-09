@@ -12,6 +12,7 @@ import Go2Lean.Funcs
 import Go2Lean.StringsFunc
 import Go2Lean.Errors
 import Go2Lean.Sys
+import Go2Lean.Os
 import Go2Lean.State
 import Go2Lean.Sync
 import Go2Lean.Url

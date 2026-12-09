@@ -19,9 +19,10 @@ import (
 // stateOp is a call of a method of strings.Builder or bytes.Buffer, or of
 // fmt.Fprint* with one of them as the writer.
 type stateOp struct {
-	typ    string   // "Builder", "Buffer", "Atomic" or "SyncMap"
+	typ    string   // "Builder", "Buffer", "Atomic", "SyncMap", "Once", "Flag" or "Reader"
 	method string   // the method, or "Fprint", "Fprintln" or "Fprintf"
 	fn     bool     // a function of sync/atomic, such as atomic.AddInt64(&x, d): args[0] is not in args
+	lead   ast.Expr // an argument of the model that comes before recv and that the call does not write: the reader of r.Read(p)
 	recv   ast.Expr // the receiver: a value, or a pointer if ptr
 	ptr    bool     // recv has a pointer type
 	write  bool     // the call writes the buffer
@@ -41,6 +42,8 @@ func stateNamed(ty types.Type) (typ string, ptr bool, ok bool) {
 		return "Atomic", ptr, true
 	case "sync.Map":
 		return "SyncMap", ptr, true
+	case "sync.Once":
+		return "Once", ptr, true
 	}
 	return "", false, false
 }
@@ -88,6 +91,7 @@ var stateWriteMethods = map[string]map[string]bool{
 	"Buffer":  {"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true, "Reset": true, "Grow": true},
 	"Atomic":  {"Store": true, "Add": true, "Swap": true, "CompareAndSwap": true},
 	"SyncMap": {"Store": true, "LoadOrStore": true, "LoadAndDelete": true, "Delete": true},
+	"Once":    {"Do": true},
 }
 
 var stateReadMethods = map[string]map[string]bool{
@@ -111,6 +115,29 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 			return nil
 		}
 		return &stateOp{typ: "Atomic", method: op, recv: u.X, write: stateWriteMethods["Atomic"][op], fn: true, args: c.Args[1:]}
+	}
+	if fn := t.callee(c); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "flag" && fn.Type().(*types.Signature).Recv() == nil {
+		// flag.StringVar(&x, name, value, usage): the operand of & is the value that changes.
+		switch fn.Name() {
+		case "StringVar", "IntVar", "BoolVar", "DurationVar":
+			if len(c.Args) != 4 {
+				return nil
+			}
+			u, isAddr := ast.Unparen(c.Args[0]).(*ast.UnaryExpr)
+			if !isAddr || u.Op != token.AND {
+				return nil
+			}
+			return &stateOp{typ: "Flag", method: fn.Name(), recv: u.X, write: true, fn: true, args: c.Args[1:]}
+		}
+		return nil
+	}
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && len(c.Args) == 1 {
+		// r.Read(p): the model gives the count, the error and the new p.
+		if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal && len(s.Index()) == 1 && sel.Sel.Name == "Read" {
+			if path, name, ptr := sysNamed(t.info.Types[sel.X].Type); (path == "io" && name == "Reader" && !ptr) || (path == "os" && name == "File" && ptr) {
+				return &stateOp{typ: "Reader", method: "Read", lead: sel.X, recv: c.Args[0], write: true, fn: true}
+			}
+		}
 	}
 	if isPkgFunc(t.info, c, "fmt", "Fprint") || isPkgFunc(t.info, c, "fmt", "Fprintln") || isPkgFunc(t.info, c, "fmt", "Fprintf") {
 		if len(c.Args) == 0 {
@@ -141,7 +168,7 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 		return nil
 	}
 	name := sel.Sel.Name
-	if ptr && (typ == "Atomic" || typ == "SyncMap") {
+	if ptr && (typ == "Atomic" || typ == "SyncMap" || typ == "Once") {
 		return nil // a pointer to an atomic or a sync.Map: not modelled
 	}
 	switch {
@@ -178,7 +205,11 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 	if op == nil {
 		return "", false
 	}
-	s := op.stateFunc() + " " + atom(f.value(op.recv))
+	s := op.stateFunc()
+	if op.lead != nil {
+		s += " " + atom(f.asSink(op.lead, "Reader"))
+	}
+	s += " " + atom(f.value(op.recv))
 	switch op.method {
 	case "Fprint", "Fprintln", "Fprintf":
 		args := op.args
@@ -279,7 +310,7 @@ func (t *translator) stateCopies(body ast.Node) {
 		case *ast.ValueSpec, *ast.Field:
 			return true // the declaration
 		}
-		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer", "Atomic": "sync/atomic", "SyncMap": "sync.Map"}[typ]+" value (use a pointer, or call its methods)")
+		t.unsupported(e, "a copy of a "+map[string]string{"Builder": "strings.Builder", "Buffer": "bytes.Buffer", "Atomic": "sync/atomic", "SyncMap": "sync.Map", "Once": "sync.Once"}[typ]+" value (use a pointer, or call its methods)")
 		return true
 	})
 }

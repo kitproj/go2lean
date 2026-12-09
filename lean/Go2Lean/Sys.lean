@@ -35,8 +35,8 @@ them with `//lean:may_panic`, as it permits a panic. No deferred call runs.
 `os.Getenv`, `flag` values and `time.Now` are inputs that the model does not
 know. Each is an opaque value (`opaque` with no definition that a proof can
 open). The model gives the same value for the same key (or flag name), which is
-true if the program does not change its environment: there is no model of
-`os.Setenv`. `time.Now()` is a `Time` that the model does not know: the spec of
+true if the program does not change its environment (`Os.lean` has `os.Setenv`,
+and the translator rejects a read after it in the same function). `time.Now()` is a `Time` that the model does not know: the spec of
 `Std.timeNow` says nothing of it, so no proof can tell two of them apart or use
 their order (`Time.lean` has the methods of `Time`).
 
@@ -64,11 +64,13 @@ structure Writer where
 structure Reader where
   deriving DecidableEq, Repr, Inhabited
 
-/-- An `*os.File` that is not nil: `os.Stdin`, `os.Stdout` or `os.Stderr`. -/
+/-- An `*os.File` that is not nil: `os.Stdin`, `os.Stdout` or `os.Stderr`, or a file that
+`os.Open`, `os.Create` or `os.OpenFile` gave (`Os.lean`). -/
 inductive File where
   | stdin
   | stdout
   | stderr
+  | opened (name : GoString)
   deriving DecidableEq, Repr, Inhabited
 
 /-- An `*os.File` as an `io.Writer`. -/
