@@ -85,6 +85,16 @@ type Result struct {
 	// Terminating are the systems with //lean:terminates: every execution
 	// ends with each goroutine at its end.
 	Terminating []string
+	// Any are the dynamic types of GoAny (see dyn.go), if the model uses it:
+	// the cases that have a value, with the Go type of each. The differential
+	// test makes inputs of type any from them.
+	Any []AnyCase
+}
+
+// An AnyCase is a case of GoAny: its Lean name and its Go type.
+type AnyCase struct {
+	Ctor string
+	Type types.Type
 }
 
 // Error is a translation error at a source position.
@@ -318,6 +328,15 @@ type translator struct {
 	// the package that implement it. See interfaceDecl.
 	impls      map[*types.TypeName][]*types.TypeName
 	dispatched map[string]bool
+
+	// usesAny is set when the translation needs the type GoAny (see dyn.go);
+	// noAny makes `any` an error: in a struct or a named type, where GoAny
+	// (which has a case for each struct) cannot be used.
+	usesAny, noAny bool
+
+	// fieldNames are the names of the fields of the struct that is translated
+	// now (see typeRef).
+	fieldNames map[string]bool
 
 	deps map[string]bool // Lean modules of other packages that are used
 	libs map[string]bool // Lean modules of the packages in std/ that are used
@@ -584,8 +603,29 @@ func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
 	if !ok || named.Obj().Pkg() != t.pkg {
 		return false
 	}
-	_, ok = named.Underlying().(*types.Struct)
-	return ok
+	if _, ok = named.Underlying().(*types.Struct); ok {
+		return true
+	}
+	return plainNamed(named)
+}
+
+// plainNamed tells if a type is a named type that is not a struct and not
+// an interface, and that go2lean translates: a type with no type parameters
+// whose underlying type is a basic type, a slice, an array or a map (`type ID
+// string`, `type Kind int`, `type IDs []string`, `type M map[string]int`). In
+// Lean it is an abbreviation of the type that it names.
+func plainNamed(ty types.Type) bool {
+	named, ok := ty.(*types.Named)
+	if !ok || named.TypeParams().Len() > 0 || named.TypeArgs().Len() > 0 {
+		return false
+	}
+	switch u := named.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&types.IsUntyped == 0
+	case *types.Slice, *types.Array, *types.Map:
+		return true
+	}
+	return false
 }
 
 // funcObj gives the types.Func of a function declaration.
@@ -609,6 +649,18 @@ func unnamedRecv(fn *types.Func) bool {
 	return !named
 }
 
+// methodName gives the Lean name of a method. The type `ID` of `type ID
+// string` is an abbreviation, so Lean reads `x.get` for `x : IDs` as the
+// method `IDs.get` before `Slice.get`; the translation uses these names of
+// the library for the values of the type. So the name of a method of such a
+// type that starts with a lower case letter has a prime.
+func (t *translator) methodName(named *types.Named, name string) string {
+	if plainNamed(named) && name != "" && name[0] >= 'a' && name[0] <= 'z' {
+		return leanName(name + "'")
+	}
+	return leanName(name)
+}
+
 // funcLeanName gives the Lean name of a function or method: F or T.M.
 func (t *translator) funcLeanName(fn *types.Func) string {
 	sig := fn.Type().(*types.Signature)
@@ -626,7 +678,7 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 			if p, ok := rt.(*types.Pointer); ok {
 				rt = p.Elem()
 			}
-			return prefix + leanName(rt.(*types.Named).Obj().Name()) + "." + leanName(fn.Name())
+			return prefix + leanName(rt.(*types.Named).Obj().Name()) + "." + t.methodName(rt.(*types.Named), fn.Name())
 		}
 		return prefix + leanName(fn.Name())
 	}
@@ -636,7 +688,7 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 			rt = p.Elem()
 		}
 		named := rt.(*types.Named)
-		return leanName(named.Obj().Name()) + "." + leanName(fn.Name())
+		return leanName(named.Obj().Name()) + "." + t.methodName(named, fn.Name())
 	}
 	return leanName(fn.Name())
 }
@@ -888,10 +940,6 @@ func (t *translator) run() (*Result, error) {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
-				if t.isSortMethod(d) {
-					// Not translated: sort.Sort uses its body (sorttype.go).
-					continue
-				}
 				if d.Recv != nil {
 					if !t.valueReceiver(d) {
 						t.report(t.info.Defs[d.Name], d, "methods on types that are not structs")
@@ -920,15 +968,16 @@ func (t *translator) run() (*Result, error) {
 				case token.TYPE:
 					for _, s := range d.Specs {
 						ts := s.(*ast.TypeSpec)
-						if t.sortTypes[t.info.Defs[ts.Name].(*types.TypeName)] != nil {
-							continue
-						}
 						if _, ok := ts.Type.(*ast.InterfaceType); ok && !ts.Assign.IsValid() && ts.TypeParams == nil {
 							ifaces = append(ifaces, ts)
 							continue
 						}
+						if !ts.Assign.IsValid() && plainNamed(t.info.Defs[ts.Name].Type()) {
+							structs = append(structs, ts)
+							continue
+						}
 						if _, ok := ts.Type.(*ast.StructType); !ok || ts.Assign.IsValid() {
-							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs")
+							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs and the named types of basic types, slices, arrays and maps")
 							continue
 						}
 						structs = append(structs, ts)
@@ -960,9 +1009,19 @@ func (t *translator) run() (*Result, error) {
 	fmt.Fprintf(&b, "namespace %s\n", ns)
 
 	res := &Result{Module: mod, Namespace: ns, Package: t.pkg}
+	var namedOK []*types.TypeName
 	for _, s := range t.orderStructs(structs) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
 		var text string
+		if _, isStruct := obj.Type().Underlying().(*types.Struct); !isStruct {
+			if t.scope.dropped[obj] || !t.attempt(obj, s, func() { text = t.namedDecl(s) }) {
+				continue
+			}
+			b.WriteString("\n")
+			b.WriteString(text)
+			namedOK = append(namedOK, obj)
+			continue
+		}
 		if t.scope.dropped[obj] || !t.attempt(obj, s, func() { text = t.structDecl(s) }) {
 			continue
 		}
@@ -971,6 +1030,7 @@ func (t *translator) run() (*Result, error) {
 		res.Structs = append(res.Structs, obj)
 	}
 
+	b.WriteString("@@ANY@@")
 	for _, is := range ifaces {
 		obj := t.info.Defs[is.Name]
 		var text string
@@ -1105,6 +1165,10 @@ func (t *translator) run() (*Result, error) {
 	}
 	res.Deps = deps
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
+	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
+	if t.usesAny {
+		res.Any = t.anyCases(res.Structs, namedOK)
+	}
 	return res, nil
 }
 
@@ -1205,9 +1269,30 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 	return out
 }
 
+// namedDecl translates `type ID string`, `type IDs []string` and the other
+// named types that are not structs: a Lean abbreviation, so that the type has
+// the operations and instances of its underlying type, and a method is a
+// function `ID.M`.
+func (t *translator) namedDecl(s *ast.TypeSpec) string {
+	t.noAny = true
+	defer func() { t.noAny = false }()
+	obj := t.info.Defs[s.Name].(*types.TypeName)
+	u := obj.Type().Underlying()
+	if _, ok := u.(*types.Map); ok {
+		t.noFuncIn(u.(*types.Map).Elem(), s, "a map")
+	}
+	return fmt.Sprintf("/-- `type %s %s` -/\nabbrev %s := %s\n", s.Name.Name, types.TypeString(u, t.qualifier), leanName(s.Name.Name), t.leanType(u, s))
+}
+
 func (t *translator) structDecl(s *ast.TypeSpec) string {
+	t.noAny = true
 	obj := t.info.Defs[s.Name].(*types.TypeName)
 	st := obj.Type().Underlying().(*types.Struct)
+	t.fieldNames = map[string]bool{}
+	for i := 0; i < st.NumFields(); i++ {
+		t.fieldNames[st.Field(i).Name()] = true
+	}
+	defer func() { t.noAny, t.fieldNames = false, nil }()
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-- `type %s struct` -/\n", s.Name.Name)
 	tparams := ""

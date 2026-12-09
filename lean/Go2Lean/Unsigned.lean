@@ -38,6 +38,14 @@ attribute [go_simp] UInt16.lt_iff_toNat_lt UInt16.le_iff_toNat_le
   have h2 : x.toInt % 18446744073709551616 < 18446744073709551616 := Int.emod_lt_of_pos _ (by decide)
   omega
 
+/-- `uint8(x)` for an `int` value `x`: the value modulo 2^8. -/
+@[go_simp] theorem conv_int64_uint8 (x : Int64) : (conv x : UInt8).toNat = (x.toInt % 256).toNat := by
+  show (UInt8.ofInt x.toInt).toNat = _
+  simp only [UInt8.ofInt, UInt8.toNat_ofNat']
+  have h1 : 0 ≤ x.toInt % 256 := Int.emod_nonneg _ (by decide)
+  have h2 : x.toInt % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+  omega
+
 /-- A sum that wraps, modulo 2^64: the sum. With `conv_int64_uint64`,
 `uint(lo+hi)` of Go's binary search is the sum of `lo` and `hi`. -/
 @[go_simp] theorem bmod_emod_two_pow_64 (x : Int) :

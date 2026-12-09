@@ -15,6 +15,72 @@ structure Person where
   Age : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type byAge []Person` -/
+abbrev byAge := (Slice Person)
+
+/-- `type byName []Person` -/
+abbrev byName := (Slice Person)
+
+/-- `func (a byAge) Len() int` (input.go:13) -/
+def byAge.Len (a : byAge) : GoM Int64 := do
+  return a.len
+
+/-- The contract of `Len`. -/
+abbrev byAge.Len.spec : Prop :=
+  ∀ (a : byAge),
+    ⦃ True ⦄ byAge.Len a ⦃ fun _ => True ⦄
+
+/-- `func (a byAge) Swap(i int, j int)` (input.go:14) -/
+def byAge.Swap (a : byAge) (i : Int64) (j : Int64) : GoM byAge := do
+  let mut a_1 := a
+  a_1 ← a_1.swap i j
+  return a_1
+
+/-- The contract of `Swap`. -/
+abbrev byAge.Swap.spec : Prop :=
+  ∀ (a : byAge) (i : Int64) (j : Int64),
+    ⦃ True ⦄ byAge.Swap a i j ⦃ fun _ => True ⦄
+
+/-- `func (a byAge) Less(i int, j int) bool` (input.go:15) -/
+def byAge.Less (a : byAge) (i : Int64) (j : Int64) : GoM Bool := do
+  return decide (((← a.get i).Age) < ((← a.get j).Age))
+
+/-- The contract of `Less`. -/
+abbrev byAge.Less.spec : Prop :=
+  ∀ (a : byAge) (i : Int64) (j : Int64),
+    ⦃ True ⦄ byAge.Less a i j ⦃ fun _ => True ⦄
+
+/-- `func (b byName) Len() int` (input.go:21) -/
+def byName.Len (b : byName) : GoM Int64 := do
+  return b.len
+
+/-- The contract of `Len`. -/
+abbrev byName.Len.spec : Prop :=
+  ∀ (b : byName),
+    ⦃ True ⦄ byName.Len b ⦃ fun _ => True ⦄
+
+/-- `func (b byName) Swap(x int, y int)` (input.go:22) -/
+def byName.Swap (b : byName) (x : Int64) (y : Int64) : GoM byName := do
+  let mut b_1 := b
+  b_1 ← b_1.swap y x
+  return b_1
+
+/-- The contract of `Swap`. -/
+abbrev byName.Swap.spec : Prop :=
+  ∀ (b : byName) (x : Int64) (y : Int64),
+    ⦃ True ⦄ byName.Swap b x y ⦃ fun _ => True ⦄
+
+/-- `func (b byName) Less(x int, y int) bool` (input.go:23) -/
+def byName.Less (b : byName) (x : Int64) (y : Int64) : GoM Bool := do
+  if ((← b.get x).Name) = ((← b.get y).Name) then
+    return decide (((← b.get x).Age) < ((← b.get y).Age))
+  return decide (((← b.get x).Name) < ((← b.get y).Name))
+
+/-- The contract of `Less`. -/
+abbrev byName.Less.spec : Prop :=
+  ∀ (b : byName) (x : Int64) (y : Int64),
+    ⦃ True ⦄ byName.Less b x y ⦃ fun _ => True ⦄
+
 /-- `func ByAge(p []Person)` (input.go:31) -/
 def ByAge (p : (Slice Person)) : GoM (Slice Person) := do
   let mut p_1 := p

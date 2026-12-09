@@ -212,6 +212,19 @@ def Err.asType (α : Type) [ErrType α] (p : Bool) : Err → Option α
   | .val ty q fs es _ _ => if ty = ErrType.name α ∧ q = p then ErrType.ofFields fs es else none
   | _ => none
 
+/-- A type assertion `err.(T)` on a value of type `T` that was made an `error`
+(`toErr`) finds the value. -/
+@[simp, go_simp] theorem Err.asType_toErr {α : Type} [ErrType α] (x : α) :
+    Err.asType α false (.val (ErrType.name α) false (ErrType.fields x) (ErrType.errs x)
+      (ErrType.error x) (ErrType.unwrap x)) = some x := by
+  simp [Err.asType, ErrType.ofFields_fields]
+
+/-- The same for a pointer `*T` that was made an `error` (`toErrPtr`). -/
+@[simp, go_simp] theorem Err.asType_toErrPtr {α : Type} [ErrType α] (x : α) :
+    Err.asType α true (.val (ErrType.name α) true (ErrType.fields x) (ErrType.errs x)
+      (ErrType.error x) (ErrType.unwrap x)) = some x := by
+  simp [Err.asType, ErrType.ofFields_fields]
+
 /-- Go `errors.As(err, &target)` for a target of an error type `α` of a
 package (`ptr` false), or of the type `*α` (`ptr` true): the first error of
 that type in the walk, or `none` (Go then does not change the target). -/

@@ -9,7 +9,7 @@ import (
 
 // leanType gives the Lean type of a Go type. Go int and uint are 64 bits wide.
 func (t *translator) leanType(ty types.Type, at ast.Node) string {
-	ty = t.substType(ty)
+	ty = types.Unalias(t.substType(ty))
 	switch ty := ty.(type) {
 	case *types.Basic:
 		switch ty.Kind() {
@@ -40,6 +40,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		return leanName(ty.Obj().Name())
 	case *types.Named:
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
+			if ty.TypeArgs().Len() == 0 {
+				return t.typeRef(ty.Obj().Name())
+			}
 			if ty.TypeArgs().Len() > 0 {
 				args := []string{leanName(ty.Obj().Name())}
 				for i := 0; i < ty.TypeArgs().Len(); i++ {
@@ -50,7 +53,19 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return leanName(ty.Obj().Name())
 		}
 		if it := t.ifaceOf(ty); it != nil {
-			return leanName(it.Name())
+			if t.noAny {
+				return t.unsupported(at, "the interface "+it.Name()+" in a struct or in a named type (the sum type of an interface has a case for each struct)")
+			}
+			return t.typeRef(it.Name())
+		}
+		if plainNamed(ty) {
+			if ty.Obj().Pkg() == t.pkg {
+				return t.typeRef(ty.Obj().Name())
+			}
+			if t.isDep(ty.Obj().Pkg()) {
+				t.useDep(ty.Obj().Pkg())
+				return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
+			}
 		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && t.isDep(ty.Obj().Pkg()) && ty.TypeArgs().Len() == 0 {
 			t.useDep(ty.Obj().Pkg())
@@ -100,11 +115,28 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Signature:
 		return t.funcType(ty, at)
 	case *types.Interface:
+		if ty.Empty() {
+			if t.noAny {
+				return t.unsupported(at, "the type any in a struct or in a named type (GoAny has a case for each struct)")
+			}
+			t.usesAny = true
+			return "GoAny"
+		}
 		return t.unsupported(at, "interfaces")
 	case *types.Chan:
 		return t.unsupported(at, "channels")
 	}
 	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
+}
+
+// typeRef gives the Lean name of a type of the package. In a structure, a
+// field has the name of a type that a later field can use (`ID ID; Parent ID`),
+// and Lean reads the name as the field; so then the name has its namespace.
+func (t *translator) typeRef(name string) string {
+	if t.fieldNames[name] {
+		return t.opts.Root + "." + pascal(t.pkg.Name()) + "." + leanName(name)
+	}
+	return leanName(name)
 }
 
 // zero gives the Go zero value of a type, as a Lean term.
@@ -115,6 +147,10 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	}
 	if it := t.ifaceOf(ty); it != nil {
 		return leanName(it.Name()) + ".nil"
+	}
+	if isAny(ty) {
+		t.usesAny = true
+		return "GoAny.nil"
 	}
 	if isError(ty) {
 		return "none"

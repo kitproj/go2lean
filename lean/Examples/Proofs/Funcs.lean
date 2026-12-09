@@ -226,4 +226,34 @@ theorem SortPeopleOldest.correct : SortPeopleOldest.spec := by
   go_verify [SortPeopleOldest]
 go_spec SortPeopleOldest.correct
 
+theorem byAge.Len.correct : byAge.Len.spec := by
+  intro a
+  go_verify [byAge.Len]
+go_spec byAge.Len.correct
+
+theorem byAge.Swap.correct : byAge.Swap.spec := by
+  intro a i j
+  go_verify [byAge.Swap]
+go_spec byAge.Swap.correct
+
+theorem byAge.Less.correct : byAge.Less.spec := by
+  intro a i j
+  go_verify [byAge.Less]
+go_spec byAge.Less.correct
+
+theorem byOldest.Len.correct : byOldest.Len.spec := by
+  intro a
+  go_verify [byOldest.Len]
+go_spec byOldest.Len.correct
+
+theorem byOldest.Swap.correct : byOldest.Swap.spec := by
+  intro a i j
+  go_verify [byOldest.Swap]
+go_spec byOldest.Swap.correct
+
+theorem byOldest.Less.correct : byOldest.Less.spec := by
+  intro a i j
+  go_verify [byOldest.Less]
+go_spec byOldest.Less.correct
+
 end Examples.Funcs

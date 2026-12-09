@@ -653,6 +653,25 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 
 	// v, ok := x.(T)
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
+		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok && t.dynSubject(t.info.Types[ta.X].Type) {
+			m, ok := f.assertOk(ta)
+			if !ok {
+				return
+			}
+			r := f.tmp("r")
+			f.line(ind, fmt.Sprintf("let %s := %s", r, m))
+			for i, l := range s.Lhs {
+				v := r + proj(i, 2)
+				switch {
+				case isBlank(l):
+				case isNew(l) != nil:
+					f.let(isNew(l), l, v, ind)
+				default:
+					f.assign(l, v, ind)
+				}
+			}
+			return
+		}
 		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok {
 			named, ok := t.info.Types[ta.Type].Type.(*types.Named)
 			if t.ifaceOf(t.info.Types[ta.X].Type) == nil || !ok {
@@ -1678,19 +1697,26 @@ func terminates(list []ast.Stmt) bool {
 		}
 		return terminates([]ast.Stmt{s.Else})
 	case *ast.SwitchStmt:
-		hasDefault := false
-		for _, c := range s.Body.List {
-			cc := c.(*ast.CaseClause)
-			if cc.List == nil {
-				hasDefault = true
-			}
-			if !terminates(cc.Body) {
-				return false
-			}
-		}
-		return hasDefault
+		return switchTerminates(s.Body)
+	case *ast.TypeSwitchStmt:
+		return switchTerminates(s.Body)
 	}
 	return false
+}
+
+// switchTerminates tells if a switch has a default and each case ends so.
+func switchTerminates(body *ast.BlockStmt) bool {
+	hasDefault := false
+	for _, c := range body.List {
+		cc := c.(*ast.CaseClause)
+		if cc.List == nil {
+			hasDefault = true
+		}
+		if !terminates(cc.Body) {
+			return false
+		}
+	}
+	return hasDefault
 }
 
 // hasCall tells if an expression has a function call. A conversion and the
@@ -2156,6 +2182,10 @@ func (f *funcCtx) typeSwitch(s *ast.TypeSwitchStmt, ind int) {
 		x = a.Rhs[0].(*ast.TypeAssertExpr).X
 	case *ast.ExprStmt:
 		x = a.X.(*ast.TypeAssertExpr).X
+	}
+	if t.dynSubject(t.info.Types[x].Type) {
+		f.dynTypeSwitch(s, x, t.info.Types[x].Type, ind)
+		return
 	}
 	it := t.ifaceOf(t.info.Types[x].Type)
 	if it == nil {

@@ -19,7 +19,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `uintptr` | 64 bits, as on the platforms of the releases. |
 | Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
 | Structs (values), struct literals, field assignment | |
-| Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. |
+| Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, `make([]T, n, c)`, literals, `a = append(a, …)` | A slice is a value in the model; see "Shared memory" below. The model has no capacity: `make([]T, n, c)` panics if `n` is negative or `c` is less than `n`, as Go does, and then ignores `c`. |
+| Named types that are not structs: `type ID string`, `type Kind uint8`, `type IDs []string`, `type M map[string]int`, `type Grid [3]int`, their methods (value and pointer receivers), conversions, and constants (`iota`) | See "Named types" below. |
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
@@ -28,11 +29,13 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
 | Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string` (the model has no floating-point types). |
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
+| `nil` for a pointer, a map, a slice, an error, a function value, an interface of the package and `any`; `== nil` and `!= nil` on a pointer, a map, an error, an interface of the package and `any` | See "Nil" below. |
+| Values of type `any` (basic types, structs and named types of the package, errors), `x.(T)`, `v, ok := x.(T)` and `switch v := x.(type)` on `any` and on `error` | See "Any and type assertions" below. |
 | Calls and struct types of other packages of the program (import paths with a domain) | Translate each package with the same `-root`. The proofs use the contracts of the other package. |
 | `sort.Ints` | A Lean model with a proved spec (`lean/Go2Lean/Std.lean`). |
 | Function literals and function values: `func(x int) int { … }`, a variable or parameter of a function type, a call of it, a named function used as a value, a function that returns a function | A Lean function that can panic (`A → GoM B`). A function literal uses the variables around it by their value, so go2lean rejects the code where Go and the model can differ. See "Function values" below. |
 | `sort.Slice`, `sort.SliceStable`, `slices.SortFunc`, `slices.SortStableFunc`, `sort.Search`, `slices.IndexFunc`, `slices.ContainsFunc`, `slices.DeleteFunc` | Lean models with proved specs (`lean/Go2Lean/Funcs.lean`). See "Function values" below. |
-| `sort.Sort(T(x))` and `sort.Stable(T(x))` for a named slice type `T` of the package with `Len`, `Less` and `Swap` in the standard form | The model of `sort.Slice` with the `Less` method as the less function. The type and its three methods are not translated. See "Function values" below. |
+| `sort.Sort(T(x))` and `sort.Stable(T(x))` for a named slice type `T` of the package with `Len`, `Less` and `Swap` in the standard form | The model of `sort.Slice` with the `Less` method as the less function. The type and its three methods are also translated, as for any named type. See "Function values" below. |
 | `strings.IndexFunc`, `strings.LastIndexFunc`, `strings.TrimFunc`, `strings.TrimLeftFunc`, `strings.TrimRightFunc`, `strings.Map`, `strings.FieldsFunc` | Lean models with proved specs (`lean/Go2Lean/StringsFunc.lean`), over the runes of the string. See "Function values" below. |
 | `sort.Strings`, `slices.Sort`, `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare`, `cmp.Or` | Lean models with proved specs (`lean/Go2Lean/Slices.lean`). The element type of `slices.Sort` and the type of `cmp.Compare` must be an integer type or `string`. See "Shared memory" below. |
 | `strings.Split`, `strings.HasPrefix`, `strings.HasSuffix`, `strings.Index`, `strings.Contains`, `strings.Cut`, `strings.TrimPrefix`, `strings.TrimSuffix`, `strings.TrimSpace`, `strings.Join`, `strings.ToLower`, `strconv.ParseUint`, `strconv.ParseInt`, `strconv.Atoi`, `strconv.Itoa` | Lean models with proved specs (`lean/Go2Lean/Strings.lean`). See "Strings" below. |
@@ -82,7 +85,7 @@ A function value never writes its arguments in the model, so a named function th
 
 **sort.Slice.** `sort.Slice(a, less)` calls `less(i, j)` with two indexes, and `less` reads the slice that the sort changes. The model sorts with a function of two *elements*, so the translator permits only a `less` that reads the slice as `a[i]` and `a[j]` and uses `i` and `j` for nothing else (not `len(a)`, not another slice `b[i]`, not `a[i+1]`). Then `less(i, j)` is a function of the elements `a[i]` and `a[j]`, and `a[i]` becomes the first element in the Lean function. `less` must be a function literal in the call.
 
-**sort.Sort and sort.Stable.** `sort.Interface` is an interface of another package, and go2lean has no named types other than structs. So `sort.Sort` and `sort.Stable` take one form only: a named slice type `T` of the package, with the three methods with a value receiver in the standard form, and the call `sort.Sort(T(x))` with a slice variable `x`:
+**sort.Sort and sort.Stable.** `sort.Interface` is an interface of another package. So `sort.Sort` and `sort.Stable` take one form only: a named slice type `T` of the package, with the three methods with a value receiver in the standard form, and the call `sort.Sort(T(x))` with a slice variable `x`:
 
 ```go
 type byAge []Person
@@ -94,7 +97,7 @@ func (a byAge) Less(i, j int) bool { return a[i].Age < a[j].Age }
 sort.Sort(byAge(people))
 ```
 
-`Len` must be `return len(a)` and `Swap` must swap the two elements (the indexes can be in either order). Then the sort is a sort of the elements, and the call is the model of `sort.Slice` with the body of `Less` as the less function. `Less` has the same rule as the less function of `sort.Slice`: it reads the slice only as `a[i]` and `a[j]`, and uses `i` and `j` for nothing else. go2lean does not translate the type or its methods, so any other use of the type is an error: a variable of the type, a call of `Len`, `Less` or `Swap`, a method of another name, a pointer receiver. `sort.Reverse`, `sort.IntSlice` and `sort.StringSlice`, a struct that implements `sort.Interface`, and an argument that is not a variable are errors too. The call writes `x`, as `sort.Slice` does. See `examples/funcs`.
+`Len` must be `return len(a)` and `Swap` must swap the two elements (the indexes can be in either order). Then the sort is a sort of the elements, and the call is the model of `sort.Slice` with the body of `Less` as the less function. `Less` has the same rule as the less function of `sort.Slice`: it reads the slice only as `a[i]` and `a[j]`, and uses `i` and `j` for nothing else. The type and its methods are translated as for any named type (see "Named types"), so the code can also use the type and call its methods. `sort.Reverse`, `sort.IntSlice` and `sort.StringSlice`, a struct that implements `sort.Interface`, a pointer receiver, and an argument that is not a variable are errors. The call writes `x`, as `sort.Slice` does. See `examples/funcs`.
 
 **The models.**
 
@@ -108,6 +111,39 @@ sort.Sort(byAge(people))
 A contract can call a function parameter. See [contracts.md](contracts.md). See `examples/funcs` and `examples/strfuncs`.
 
 **What a proof cannot use.** A contract cannot say what a function that is a result gives, so the proof of the code that calls `Adder(3)(x)` sees only that a value is given (a call of a function that a call gave has no spec). The same is true of the result of a function literal that is called where it is made: the postcondition of the enclosing function cannot use what the literal returns. Put the code in a function with a contract, and call it.
+
+## Named types
+
+A type declaration `type T U` is translated when `U` is a basic type, a slice, an array or a map: `type ID string`, `type Kind uint8`, `type IDs []string`, `type M map[string]int`, `type Grid [3]int`. In Lean the type is an abbreviation (`abbrev ID := GoString`), so a value of the type has the operations, the comparisons and the zero value of its underlying type. The type has no instance of its own: the model does not keep `ID` and `string` apart, and the translator checks the types of Go.
+
+- **Methods** have the name `T.M` and the receiver as the first parameter. A method with a value receiver of a slice or map type that writes the slice or the map returns it, as a function does, and the caller takes it back (`func (c Counts) Inc(k string) { c[k]++ }`). A method with a pointer receiver works as for a struct: `p := new(Total); p.Add(3)`. A method on a variable (`var t Total; t.Add(3)`) takes the address of the variable and is an error, as for a struct. The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
+- **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
+- **Constants** of the type, such as `const (Red Color = iota; Green; Blue)`, are folded where they are used, as other constants are, and `switch c { case Red: … }` and `c == Blue` are comparisons of integers.
+- **Contracts** use the type as its underlying type: `len(s)`, `s[i]`, `m[k]`, `int(c)`, and the constants.
+- In `any`, a named type is a case of its own, so `any(Red)` is not `any(uint8(0))` (see "Any and type assertions").
+- A struct field can have the type, and `any` and the interfaces of the package cannot be in a struct or in a named type (see below).
+
+A named type of a function, a pointer or a channel, and a generic named type (`type List[T any] []T`) are errors. A value of a named type that is not a struct is not an `error`, even if it has an `Error` method (`type MyErr string`): the error types are the structs. For the same reason a value of such a type cannot be a value of an interface of the package: the sum type of an interface has a case for each struct.
+
+## Nil
+
+`nil` is the zero value of a pointer (`none`), a map (the nil map, with `m == nil`), an error (`none`), an interface of the package (`I.nil`) and `any` (`GoAny.nil`). `x == nil` and `x != nil` work for each of these. A nil slice is an empty slice in the model, and a nil function value is a function that panics when it is called, as in Go. The model does not have a nil slice that is different from an empty slice, and it has no nil function value that a program can tell from another, so `s == nil` for a slice and `f == nil` for a function value are errors (#61). A nil `*T` in an `error` is still an error (see "Errors"), and a nil channel is an error too.
+
+## Any and type assertions
+
+`any` (and `interface{}`) is a closed sum type, `GoAny`, that go2lean makes for the package: a case for each basic type (`int` and `int64` are two cases), for each struct type of the package that is not an error type, for each named type of the package that is not a struct, and for an error (`err`); and nil. A value of an error type of the package is an `err`, as it is in an `error`. So a value goes into an `any` from a basic type, a struct, a named type and an `error`, as an argument, a result, an assignment, a slice element (`[]any{1, "a", nil}`) or `any(x)`. A nil `error` makes a nil `any`, as in Go.
+
+| Construct | Notes |
+|---|---|
+| `x.(T)` on an `any` | `T` is a basic type, a struct of the package, a named type of the package, `error`, or an error type of the package (`CodeErr` or `*CodeErr`). It panics if the dynamic type is not `T`. |
+| `v, ok := x.(T)` on an `any` | The zero value of `T` and false if the dynamic type is not `T`. |
+| `switch v := x.(type)` on an `any` | The cases are `nil`, the types above, and `default`. A case with more than one type gives `v` the type of `x`. The cases run in order. |
+| `err.(T)`, `v, ok := err.(T)` and `switch e := err.(type)` on an `error` | `T` is an error type of the package (`CodeErr` or `*CodeErr`), and `nil` is a case. A type assertion does not unwrap: it tests the error itself, so `errors.As` is the call that walks the chain. |
+| `x == nil`, `x != nil` | |
+
+An assertion to a type that `GoAny` has no case for (a pointer to a struct that is not an error, a slice, a map, a function, an interface such as `fmt.Stringer`) is an error, and so is a value of such a type in an `any`. `==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type: the sum type has a case for each struct, so it cannot be a part of a struct. The panic message of a failed assertion is "interface conversion", not the text of Go.
+
+A contract can use `x == nil` and `x != nil` on an `any`.
 
 ## Maps
 
@@ -200,10 +236,11 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | `bytes.Buffer`, `bytes.NewReader` and the `bytes` functions that are not in the first table | not in an issue yet |
 | `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| Type declarations that are not structs, such as `type Strings []string`, and their methods | not in an issue yet |
 | Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |
+| Package-level variables that a function changes, `s == nil` for a slice, `f == nil` for a function value | #61 |
+| Generic named types and named types of functions, pointers and channels, named types that are error types, `any` or an interface of the package in a struct field, assertions to pointers, slices, maps and interfaces | not in an issue yet |

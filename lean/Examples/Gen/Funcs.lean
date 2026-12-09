@@ -15,6 +15,12 @@ structure Person where
   Age : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type byAge []Person` -/
+abbrev byAge := (Slice Person)
+
+/-- `type byOldest []Person` -/
+abbrev byOldest := (Slice Person)
+
 /-- `func Twice(f func(int) int, x int) int` (funcs.go:21) -/
 def Twice (f : (Int64 → GoM Int64)) (x : Int64) : GoM Int64 := do
   return (← f (← f x))
@@ -113,7 +119,65 @@ abbrev SortStableByAge.spec : Prop :=
   ∀ (people : (Slice Person)),
     ⦃ True ⦄ SortStableByAge people ⦃ fun people' => (((people'.size : Int) = (people.size : Int)) ∧ (people'.data.toList.Perm people.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (people'.size : Int))) → (((people'.at! p.toNat).Age.toInt) ≤ ((people'.at! q.toNat).Age.toInt))) ⦄
 
-/-- `func SortPeople(people []Person)` (funcs.go:115) -/
+/-- `func (a byAge) Len() int` (funcs.go:98) -/
+def byAge.Len (a : byAge) : GoM Int64 := do
+  return a.len
+
+/-- The contract of `Len`. -/
+abbrev byAge.Len.spec : Prop :=
+  ∀ (a : byAge),
+    ⦃ True ⦄ byAge.Len a ⦃ fun _ => True ⦄
+
+/-- `func (a byAge) Swap(i int, j int)` (funcs.go:101) -/
+def byAge.Swap (a : byAge) (i : Int64) (j : Int64) : GoM byAge := do
+  let mut a_1 := a
+  a_1 ← a_1.swap i j
+  return a_1
+
+/-- The contract of `Swap`. -/
+abbrev byAge.Swap.spec : Prop :=
+  ∀ (a : byAge) (i : Int64) (j : Int64),
+    ⦃ (((0 ≤ i.toInt) ∧ (i.toInt < (a.size : Int))) ∧ (0 ≤ j.toInt)) ∧ (j.toInt < (a.size : Int)) ⦄ byAge.Swap a i j ⦃ fun _ => True ⦄
+
+/-- `func (a byAge) Less(i int, j int) bool` (funcs.go:104) -/
+def byAge.Less (a : byAge) (i : Int64) (j : Int64) : GoM Bool := do
+  return decide (((← a.get i).Age) < ((← a.get j).Age))
+
+/-- The contract of `Less`. -/
+abbrev byAge.Less.spec : Prop :=
+  ∀ (a : byAge) (i : Int64) (j : Int64),
+    ⦃ (((0 ≤ i.toInt) ∧ (i.toInt < (a.size : Int))) ∧ (0 ≤ j.toInt)) ∧ (j.toInt < (a.size : Int)) ⦄ byAge.Less a i j ⦃ fun _ => True ⦄
+
+/-- `func (a byOldest) Len() int` (funcs.go:109) -/
+def byOldest.Len (a : byOldest) : GoM Int64 := do
+  return a.len
+
+/-- The contract of `Len`. -/
+abbrev byOldest.Len.spec : Prop :=
+  ∀ (a : byOldest),
+    ⦃ True ⦄ byOldest.Len a ⦃ fun _ => True ⦄
+
+/-- `func (a byOldest) Swap(i int, j int)` (funcs.go:112) -/
+def byOldest.Swap (a : byOldest) (i : Int64) (j : Int64) : GoM byOldest := do
+  let mut a_1 := a
+  a_1 ← a_1.swap i j
+  return a_1
+
+/-- The contract of `Swap`. -/
+abbrev byOldest.Swap.spec : Prop :=
+  ∀ (a : byOldest) (i : Int64) (j : Int64),
+    ⦃ (((0 ≤ i.toInt) ∧ (i.toInt < (a.size : Int))) ∧ (0 ≤ j.toInt)) ∧ (j.toInt < (a.size : Int)) ⦄ byOldest.Swap a i j ⦃ fun _ => True ⦄
+
+/-- `func (a byOldest) Less(i int, j int) bool` (funcs.go:115) -/
+def byOldest.Less (a : byOldest) (i : Int64) (j : Int64) : GoM Bool := do
+  return decide (((← a.get j).Age) < ((← a.get i).Age))
+
+/-- The contract of `Less`. -/
+abbrev byOldest.Less.spec : Prop :=
+  ∀ (a : byOldest) (i : Int64) (j : Int64),
+    ⦃ (((0 ≤ i.toInt) ∧ (i.toInt < (a.size : Int))) ∧ (0 ≤ j.toInt)) ∧ (j.toInt < (a.size : Int)) ⦄ byOldest.Less a i j ⦃ fun _ => True ⦄
+
+/-- `func SortPeople(people []Person)` (funcs.go:123) -/
 def SortPeople (people : (Slice Person)) : GoM (Slice Person) := do
   let mut people_1 := people
   let r ← Std.sortSlice people_1 (fun (x : Person) (y : Person) => do
@@ -126,7 +190,7 @@ abbrev SortPeople.spec : Prop :=
   ∀ (people : (Slice Person)),
     ⦃ True ⦄ SortPeople people ⦃ fun people' => (((people'.size : Int) = (people.size : Int)) ∧ (people'.data.toList.Perm people.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (people'.size : Int))) → (((people'.at! p.toNat).Age.toInt) ≤ ((people'.at! q.toNat).Age.toInt))) ⦄
 
-/-- `func SortPeopleOldest(people []Person)` (funcs.go:124) -/
+/-- `func SortPeopleOldest(people []Person)` (funcs.go:132) -/
 def SortPeopleOldest (people : (Slice Person)) : GoM (Slice Person) := do
   let mut people_1 := people
   let r ← Std.sortSliceStable people_1 (fun (x : Person) (y : Person) => do
@@ -139,7 +203,7 @@ abbrev SortPeopleOldest.spec : Prop :=
   ∀ (people : (Slice Person)),
     ⦃ True ⦄ SortPeopleOldest people ⦃ fun people' => (((people'.size : Int) = (people.size : Int)) ∧ (people'.data.toList.Perm people.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (people'.size : Int))) → (((people'.at! p.toNat).Age.toInt) ≥ ((people'.at! q.toNat).Age.toInt))) ⦄
 
-/-- `func SortDesc(a []int)` (funcs.go:132) -/
+/-- `func SortDesc(a []int)` (funcs.go:140) -/
 def SortDesc (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut a_1 := a
   let r ← Std.slicesSortFunc a_1 (fun (x : Int64) (y : Int64) => do
@@ -152,7 +216,7 @@ abbrev SortDesc.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ SortDesc a ⦃ fun a' => (((a'.size : Int) = (a.size : Int)) ∧ (a'.data.toList.Perm a.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (a'.size : Int))) → (((a'.at! p.toNat).toInt) ≥ ((a'.at! q.toNat).toInt))) ⦄
 
-/-- `func SortStableDesc(a []int)` (funcs.go:141) -/
+/-- `func SortStableDesc(a []int)` (funcs.go:149) -/
 def SortStableDesc (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut a_1 := a
   let r ← Std.slicesSortStableFunc a_1 (fun (x : Int64) (y : Int64) => do
@@ -165,7 +229,7 @@ abbrev SortStableDesc.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ SortStableDesc a ⦃ fun a' => (((a'.size : Int) = (a.size : Int)) ∧ (a'.data.toList.Perm a.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (a'.size : Int))) → (((a'.at! p.toNat).toInt) ≥ ((a'.at! q.toNat).toInt))) ⦄
 
-/-- `func FirstAtLeast(a []int, x int) int` (funcs.go:152) -/
+/-- `func FirstAtLeast(a []int, x int) int` (funcs.go:160) -/
 def FirstAtLeast (a : (Slice Int64)) (x : Int64) : GoM Int64 := do
   return (← Std.sortSearch a.len (fun (i : Int64) => do
       return decide ((← a.get i) ≥ x)))
@@ -175,7 +239,7 @@ abbrev FirstAtLeast.spec : Prop :=
   ∀ (a : (Slice Int64)) (x : Int64),
     ⦃ ∀ (i : Int) (j : Int), (((0 ≤ i) ∧ (i ≤ j)) ∧ (j < (a.size : Int))) → (((a.at! i.toNat).toInt) ≤ ((a.at! j.toNat).toInt)) ⦄ FirstAtLeast a x ⦃ fun result => ((0 ≤ result.toInt) ∧ (result.toInt ≤ (a.size : Int))) ∧ (∀ (k : Int), ((0 ≤ k) ∧ (k < result.toInt)) → (((a.at! k.toNat).toInt) < x.toInt)) ∧ ((result.toInt < (a.size : Int)) → (((a.at! result.toInt.toNat).toInt) ≥ x.toInt)) ⦄
 
-/-- `func HasNegative(a []int) bool` (funcs.go:159) -/
+/-- `func HasNegative(a []int) bool` (funcs.go:167) -/
 def HasNegative (a : (Slice Int64)) : GoM Bool := do
   return (← Std.slicesContainsFunc a (fun (x : Int64) => do
       return decide (x < 0)))
@@ -185,7 +249,7 @@ abbrev HasNegative.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ HasNegative a ⦃ fun result => (result = true) ↔ (∃ (i : Int), ((0 ≤ i) ∧ (i < (a.size : Int))) ∧ (((a.at! i.toNat).toInt) < 0)) ⦄
 
-/-- `func FirstNegative(a []int) int` (funcs.go:169) -/
+/-- `func FirstNegative(a []int) int` (funcs.go:177) -/
 def FirstNegative (a : (Slice Int64)) : GoM Int64 := do
   return (← Std.slicesIndexFunc a (fun (x : Int64) => do
       return decide (x < 0)))
@@ -195,7 +259,7 @@ abbrev FirstNegative.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ FirstNegative a ⦃ fun result => (((-1) ≤ result.toInt) ∧ (result.toInt < (a.size : Int))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < result.toInt)) → (((a.at! i.toNat).toInt) ≥ 0)) ∧ ((result.toInt ≥ 0) → (((a.at! result.toInt.toNat).toInt) < 0)) ∧ ((result.toInt = (-1)) → (∀ (i : Int), ((0 ≤ i) ∧ (i < (a.size : Int))) → (((a.at! i.toNat).toInt) ≥ 0))) ⦄
 
-/-- `func KeepNonNegative(a []int) []int` (funcs.go:177) -/
+/-- `func KeepNonNegative(a []int) []int` (funcs.go:185) -/
 def KeepNonNegative (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut v : (Slice Int64) := (← Std.slicesClone a)
   v := (← Std.slicesDeleteFunc v (fun (x : Int64) => do
@@ -207,7 +271,7 @@ abbrev KeepNonNegative.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ KeepNonNegative a ⦃ fun result => ((result.size : Int) ≤ (a.size : Int)) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (result.size : Int))) → (((result.at! i.toNat).toInt) ≥ 0)) ⦄
 
-/-- `func FirstNegativeIndex(a []int) int` (funcs.go:187) -/
+/-- `func FirstNegativeIndex(a []int) int` (funcs.go:195) -/
 def FirstNegativeIndex (a : (Slice Int64)) : GoM Int64 := do
   return (← (fun (_ : Unit) => do
       let mut ret : Option Int64 := none
@@ -232,7 +296,7 @@ abbrev FirstNegativeIndex.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ FirstNegativeIndex a ⦃ fun _ => True ⦄
 
-/-- `func LastIndex(a []int) int` (funcs.go:206) -/
+/-- `func LastIndex(a []int) int` (funcs.go:214) -/
 def LastIndex (a : (Slice Int64)) : GoM Int64 := do
   let mut last : Int64 := 0
   let mut i : Int64 := 0
@@ -255,7 +319,7 @@ abbrev LastIndex.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ LastIndex a ⦃ fun result => (((a.size : Int) = 0) → (result.toInt = 0)) ∧ (((a.size : Int) > 0) → (result.toInt = ((a.size : Int) - 1))) ⦄
 
-/-- `func Compose(f func(int) int, g func(int) int, x int) int` (funcs.go:223) -/
+/-- `func Compose(f func(int) int, g func(int) int, x int) int` (funcs.go:231) -/
 def Compose (f : (Int64 → GoM Int64)) (g : (Int64 → GoM Int64)) (x : Int64) : GoM Int64 := do
   return (← g (← f x))
 
@@ -264,7 +328,7 @@ abbrev Compose.spec : Prop :=
   ∀ (f : (Int64 → GoM Int64)) (g : (Int64 → GoM Int64)) (x : Int64),
     ⦃ ∀ (y : Int), (GoM.Returns (f (Int64.ofInt y))) ∧ (GoM.Returns (g (Int64.ofInt y))) ⦄ Compose f g x ⦃ fun result => result.toInt = ((GoM.valueD (g (Int64.ofInt ((GoM.valueD (f (Int64.ofInt x.toInt)) 0).toInt))) 0).toInt) ⦄
 
-/-- `func Double(x int) int` (funcs.go:230) -/
+/-- `func Double(x int) int` (funcs.go:238) -/
 def Double (x : Int64) : GoM Int64 := do
   return x + x
 
@@ -273,7 +337,7 @@ abbrev Double.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ Double x ⦃ fun result => (((-4611686018427387904) ≤ x.toInt) ∧ (x.toInt ≤ 4611686018427387903)) → (result.toInt = (2 * x.toInt)) ⦄
 
-/-- `func DoubleTwice(x int) int` (funcs.go:238) -/
+/-- `func DoubleTwice(x int) int` (funcs.go:246) -/
 def DoubleTwice (x : Int64) : GoM Int64 := do
   return (← Twice Double x)
 
@@ -282,7 +346,7 @@ abbrev DoubleTwice.spec : Prop :=
   ∀ (x : Int64),
     ⦃ (x.toInt ≤ 1000) ∧ (x.toInt ≥ (-1000)) ⦄ DoubleTwice x ⦃ fun result => result.toInt = (4 * x.toInt) ⦄
 
-/-- `func DoubleThenInc(x int) int` (funcs.go:246) -/
+/-- `func DoubleThenInc(x int) int` (funcs.go:254) -/
 def DoubleThenInc (x : Int64) : GoM Int64 := do
   return (← Compose Double (fun (y : Int64) => do
       return y + 1) x)
