@@ -470,35 +470,46 @@ var stdModels = map[string]stdModel{
 	"strings.Map":           {lean: "Std.stringsMap"},
 	"strings.FieldsFunc":    {lean: "Std.stringsFieldsFunc"},
 
-	"bytes.Equal":      {lean: "Std.bytesEqual", contract: "Bytes.equal"},
-	"bytes.Compare":    {lean: "Std.bytesCompare", contract: "Bytes.compare"},
-	"bytes.HasPrefix":  {lean: "Std.bytesHasPrefix", contract: "Bytes.hasPrefix"},
-	"bytes.HasSuffix":  {lean: "Std.bytesHasSuffix", contract: "Bytes.hasSuffix"},
-	"bytes.Contains":   {lean: "Std.bytesContains", contract: "Bytes.contains"},
-	"bytes.Index":      {lean: "Std.bytesIndex", contract: "Bytes.index"},
-	"bytes.LastIndex":  {lean: "Std.bytesLastIndex", contract: "Bytes.lastIndex"},
-	"bytes.IndexByte":  {lean: "Std.bytesIndexByte"},
-	"bytes.Count":      {lean: "Std.bytesCount", contract: "Bytes.count"},
-	"bytes.EqualFold":  {lean: "Std.bytesEqualFold", contract: "Bytes.equalFold"},
-	"bytes.TrimSpace":  {lean: "Std.bytesTrimSpace", contract: "Bytes.trimSpace", alias: true},
-	"bytes.TrimPrefix": {lean: "Std.bytesTrimPrefix", contract: "Bytes.trimPrefix", alias: true},
-	"bytes.TrimSuffix": {lean: "Std.bytesTrimSuffix", contract: "Bytes.trimSuffix", alias: true},
-	"bytes.Trim":       {lean: "Std.bytesTrim", contract: "Bytes.trim", alias: true},
-	"bytes.TrimLeft":   {lean: "Std.bytesTrimLeft", contract: "Bytes.trimLeft", alias: true},
-	"bytes.TrimRight":  {lean: "Std.bytesTrimRight", contract: "Bytes.trimRight", alias: true},
-	"bytes.Split":      {lean: "Std.bytesSplit", contract: "Bytes.splitSlice", alias: true},
-	"bytes.Fields":     {lean: "Std.bytesFields", contract: "Bytes.fieldsSlice", alias: true},
-	"bytes.Join":       {lean: "Std.bytesJoin"},
-	"bytes.Repeat":     {lean: "Std.bytesRepeat"},
-	"bytes.ToLower":    {lean: "Std.bytesToLower", contract: "Bytes.toLower"},
-	"bytes.ToUpper":    {lean: "Std.bytesToUpper", contract: "Bytes.toUpper"},
-	"path.Clean":       {lean: "Std.pathClean", contract: "Path.clean"},
-	"path.Join":        {lean: "Std.pathJoin", variadic: true},
-	"path.Split":       {lean: "Std.pathSplit"},
-	"path.Base":        {lean: "Std.pathBase", contract: "Path.base"},
-	"path.Dir":         {lean: "Std.pathDir", contract: "Path.dir"},
-	"path.Ext":         {lean: "Std.pathExt", contract: "Path.ext"},
-	"path.IsAbs":       {lean: "Std.pathIsAbs", contract: "Path.isAbs"},
+	"bytes.Equal":           {lean: "Std.bytesEqual", contract: "Bytes.equal"},
+	"bytes.Compare":         {lean: "Std.bytesCompare", contract: "Bytes.compare"},
+	"bytes.HasPrefix":       {lean: "Std.bytesHasPrefix", contract: "Bytes.hasPrefix"},
+	"bytes.HasSuffix":       {lean: "Std.bytesHasSuffix", contract: "Bytes.hasSuffix"},
+	"bytes.Contains":        {lean: "Std.bytesContains", contract: "Bytes.contains"},
+	"bytes.Index":           {lean: "Std.bytesIndex", contract: "Bytes.index"},
+	"bytes.LastIndex":       {lean: "Std.bytesLastIndex", contract: "Bytes.lastIndex"},
+	"bytes.IndexByte":       {lean: "Std.bytesIndexByte"},
+	"bytes.Count":           {lean: "Std.bytesCount", contract: "Bytes.count"},
+	"bytes.EqualFold":       {lean: "Std.bytesEqualFold", contract: "Bytes.equalFold"},
+	"bytes.TrimSpace":       {lean: "Std.bytesTrimSpace", contract: "Bytes.trimSpace", alias: true},
+	"bytes.TrimPrefix":      {lean: "Std.bytesTrimPrefix", contract: "Bytes.trimPrefix", alias: true},
+	"bytes.TrimSuffix":      {lean: "Std.bytesTrimSuffix", contract: "Bytes.trimSuffix", alias: true},
+	"bytes.Trim":            {lean: "Std.bytesTrim", contract: "Bytes.trim", alias: true},
+	"bytes.TrimLeft":        {lean: "Std.bytesTrimLeft", contract: "Bytes.trimLeft", alias: true},
+	"bytes.TrimRight":       {lean: "Std.bytesTrimRight", contract: "Bytes.trimRight", alias: true},
+	"bytes.Split":           {lean: "Std.bytesSplit", contract: "Bytes.splitSlice", alias: true},
+	"bytes.Fields":          {lean: "Std.bytesFields", contract: "Bytes.fieldsSlice", alias: true},
+	"bytes.Join":            {lean: "Std.bytesJoin"},
+	"bytes.Repeat":          {lean: "Std.bytesRepeat"},
+	"bytes.ToLower":         {lean: "Std.bytesToLower", contract: "Bytes.toLower"},
+	"bytes.ToUpper":         {lean: "Std.bytesToUpper", contract: "Bytes.toUpper"},
+	"bytes.NewBufferString": {lean: "Std.bytesNewBufferString"},
+	"math.Abs":              {lean: "Std.mathAbs"},
+	"math.Floor":            {lean: "Std.mathFloor"},
+	"math.Ceil":             {lean: "Std.mathCeil"},
+	"math.Sqrt":             {lean: "Std.mathSqrt"},
+	"math.IsNaN":            {lean: "Std.mathIsNaN"},
+	"math.IsInf":            {lean: "Std.mathIsInf"},
+	"math.Inf":              {lean: "Std.mathInf"},
+	"math.NaN":              {lean: "Std.mathNaN"},
+	"strconv.FormatFloat":   {lean: "Std.strconvFormatFloat"},
+	"strconv.ParseFloat":    {lean: "Std.strconvParseFloat"},
+	"path.Clean":            {lean: "Std.pathClean", contract: "Path.clean"},
+	"path.Join":             {lean: "Std.pathJoin", variadic: true},
+	"path.Split":            {lean: "Std.pathSplit"},
+	"path.Base":             {lean: "Std.pathBase", contract: "Path.base"},
+	"path.Dir":              {lean: "Std.pathDir", contract: "Path.dir"},
+	"path.Ext":              {lean: "Std.pathExt", contract: "Path.ext"},
+	"path.IsAbs":            {lean: "Std.pathIsAbs", contract: "Path.isAbs"},
 }
 
 func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
@@ -738,6 +749,16 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 								written[t.info.Uses[root]] = true
 							}
 						}
+					}
+					if op := t.stateWrite(n); op != nil {
+						// b.WriteString(s) writes the buffer: through a pointer, or in a
+						// field behind a pointer.
+						if id := t.sharedRoot(op.recv); id != nil {
+							written[t.info.Uses[id]] = true
+						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && op.ptr {
+							written[t.info.Uses[id]] = true
+						}
+						return true
 					}
 					callee := t.calledFunc(n)
 					if callee == nil {
@@ -1330,7 +1351,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// its parameters.
 		b.WriteString("  deriving Inhabited\n")
 	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
-		containsError(obj.Type(), map[types.Type]bool{}) {
+		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
 		// are not equal in Go.
@@ -1403,6 +1424,38 @@ func containsMap(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsMap(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containsFloat tells if a type contains a float: Lean has no DecidableEq
+// for a Float, and Go compares floats by value (NaN != NaN), so the model
+// cannot compare such a struct either.
+func containsFloat(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := ty.(type) {
+	case *types.Basic:
+		return u.Info()&types.IsFloat != 0
+	case *types.Pointer:
+		return containsFloat(u.Elem(), seen)
+	case *types.Slice:
+		return containsFloat(u.Elem(), seen)
+	case *types.Array:
+		return containsFloat(u.Elem(), seen)
+	case *types.Map:
+		return containsFloat(u.Elem(), seen)
+	case *types.Named:
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		defer delete(seen, u)
+		return containsFloat(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsFloat(u.Field(i).Type(), seen) {
 				return true
 			}
 		}

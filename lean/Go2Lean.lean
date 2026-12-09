@@ -12,6 +12,9 @@ import Go2Lean.Funcs
 import Go2Lean.StringsFunc
 import Go2Lean.Errors
 import Go2Lean.Sys
+import Go2Lean.State
+import Go2Lean.Float
+import Go2Lean.Time
 import Go2Lean.Path
 import Go2Lean.Conc
 import Go2Lean.Slice

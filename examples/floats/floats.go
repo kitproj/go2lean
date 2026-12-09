@@ -1,0 +1,180 @@
+// Package floats has float64 and float32, for go2lean issue #60. A float is
+// opaque in the proofs: a proof shows that a function does not panic and
+// that its results that are not floats have the stated values, and it
+// knows no value or order of a float. The differential test compares the
+// float results with Go bit for bit.
+package floats
+
+import (
+	"math"
+	"strconv"
+)
+
+// Celsius is a temperature.
+type Celsius float64
+
+// Fahrenheit gives the temperature in degrees Fahrenheit.
+//
+//lean:ensures true
+func (c Celsius) Fahrenheit() float64 {
+	return float64(c)*9/5 + 32
+}
+
+// Point is a point of the plane.
+type Point struct {
+	X, Y float64
+}
+
+// Dist gives the distance between two points.
+//
+//lean:ensures true
+func Dist(a, b Point) float64 {
+	dx := a.X - b.X
+	dy := a.Y - b.Y
+	return math.Sqrt(dx*dx + dy*dy)
+}
+
+// Mean gives the mean of xs, or 0 if xs is empty.
+//
+//lean:ensures true
+func Mean(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	sum := 0.0
+	//lean:invariant true
+	for _, x := range xs {
+		sum += x
+	}
+	return sum / float64(len(xs))
+}
+
+// Percent gives part as a percentage of total, or 0 if total is 0.
+//
+//lean:ensures true
+func Percent(part, total int) float64 {
+	if total == 0 {
+		return 0
+	}
+	return float64(part) * 100 / float64(total)
+}
+
+// Classify says what kind of number x is: 0 for NaN, 1 and -1 for the
+// infinities, -2 for a negative number, 2 for zero, 3 for a positive number.
+//
+//lean:ensures -2 <= result && result <= 3
+func Classify(x float64) int {
+	if math.IsNaN(x) {
+		return 0
+	}
+	if math.IsInf(x, 1) {
+		return 1
+	}
+	if math.IsInf(x, -1) {
+		return -1
+	}
+	if x < 0 {
+		return -2
+	}
+	if x == 0 {
+		return 2
+	}
+	return 3
+}
+
+// Round gives x rounded to the nearest integer, and 0 for NaN and the
+// infinities. For a value out of the range of int, Go gives a value that
+// depends on the machine.
+//
+//lean:ensures true
+func Round(x float64) int {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return 0
+	}
+	return int(math.Floor(x + 0.5))
+}
+
+// Clamp gives x, or the nearest of lo and hi.
+//
+//lean:ensures true
+func Clamp(x, lo, hi float64) float64 {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+
+// NaNToZero gives 0 for NaN, and x otherwise.
+//
+//lean:ensures true
+func NaNToZero(x float64) float64 {
+	if x != x {
+		return 0
+	}
+	return x
+}
+
+// Halve gives half of x in single precision.
+//
+//lean:ensures true
+func Halve(x float32) float32 {
+	return x / 2
+}
+
+// Widen gives x as a float64, and Narrow the reverse.
+//
+//lean:ensures true
+func Widen(x float32) float64 {
+	return float64(x)
+}
+
+// Narrow gives x as a float32.
+//
+//lean:ensures true
+func Narrow(x float64) float32 {
+	return float32(x)
+}
+
+// Scale gives x times the integer n, as a float.
+//
+//lean:ensures true
+func Scale(x float64, n uint8) float64 {
+	return x * float64(n)
+}
+
+// Format gives x with two decimals. The model does not know the text.
+//
+//lean:ensures true
+func Format(x float64) string {
+	return strconv.FormatFloat(x, 'f', 2, 64)
+}
+
+// Limits gives the largest float64 and the infinities.
+//
+//lean:ensures true
+func Limits(sign int) float64 {
+	if sign == 0 {
+		return math.MaxFloat64
+	}
+	return math.Inf(sign)
+}
+
+// Total adds the numbers below n, and the first element of xs.
+//
+//lean:requires n >= 0
+//lean:ensures true
+func Total(xs []float64, n int) float64 {
+	sum := 0.0
+	//lean:invariant 0 <= i && i <= n
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		sum += float64(i)
+	}
+	if len(xs) > 0 {
+		sum += xs[0]
+	}
+	return sum
+}

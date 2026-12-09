@@ -168,6 +168,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.mut[p] = true
 	}
 	f.checkAliasing()
+	f.t.stateCopies(f.fd.Body)
 	f.checkAppendRet()
 
 	// Contracts. They must be read before the body, because the results
@@ -430,6 +431,9 @@ func (f *funcCtx) findMutable() {
 				if u, ok := ast.Unparen(s.Args[1]).(*ast.UnaryExpr); ok && u.Op == token.AND {
 					mark(u.X)
 				}
+			}
+			if op := f.t.stateWrite(s); op != nil {
+				mark(op.recv)
 			}
 			if callee := f.t.calledFunc(s); callee != nil {
 				args := s.Args
@@ -998,6 +1002,9 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 // inoutArgs gives the arguments of a call that the callee writes (see
 // findInOut), with the receiver as argument 0.
 func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
+	if op := t.stateWrite(call); op != nil {
+		return []ast.Expr{op.recv}
+	}
 	callee := t.calledFunc(call)
 	if callee == nil {
 		return nil
@@ -1021,8 +1028,7 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 // results, or nil.
 func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind int) {
 	t := f.t
-	callee := t.calledFunc(call)
-	nres := callee.Type().(*types.Signature).Results().Len()
+	nres := t.resultCount(call)
 	args := t.inoutArgs(call)
 	total := nres + len(args)
 	r := f.tmp("r")
@@ -1030,6 +1036,11 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
 	for k, a := range args {
 		id, ok := ast.Unparen(a).(*ast.Ident)
+		if !ok && t.stateWrite(call) != nil {
+			// A field of a struct: b.buf.WriteString(s).
+			f.assign(a, r+proj(nres+k, total), ind)
+			continue
+		}
 		if !ok {
 			t.unsupported(a, "a slice argument that the function writes must be a variable")
 			continue
@@ -1175,6 +1186,9 @@ func (f *funcCtx) checkAliasing() {
 					writesSlice = true
 				}
 			}
+			if op := t.stateWrite(n); op != nil && op.typ == "Buffer" {
+				writesSlice = true // a write can change the bytes that b.Bytes() shows
+			}
 		}
 		return true
 	})
@@ -1187,6 +1201,13 @@ func (f *funcCtx) checkAliasing() {
 		if !ok {
 			return "", false
 		}
+		if op := t.stateOpOf(c); op != nil {
+			// b.Bytes() shares memory with the buffer.
+			if op.typ == "Buffer" && op.method == "Bytes" {
+				return "bytes.Buffer.Bytes", true
+			}
+			return "", false
+		}
 		fn := t.callee(c)
 		if fn == nil {
 			return "", false
@@ -1197,6 +1218,9 @@ func (f *funcCtx) checkAliasing() {
 		}
 		return fn.Pkg().Path() + "." + fn.Name(), true
 	}
+	// returned: the calls of b.Bytes() that a return gives, where b is a
+	// local buffer that nothing else can write after the return.
+	returned := map[*ast.CallExpr]bool{}
 	// views: the local slice variables that can share memory with a slice
 	// argument: they hold a slice expression on a slice, the result of an
 	// alias call, an element of such a value, or another view.
@@ -1370,7 +1394,9 @@ func (f *funcCtx) checkAliasing() {
 			for _, r := range n.Results {
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
 					t.unsupported(r, "return of a slice expression shares memory with the caller")
-				} else if name, ok := aliasCall(r); ok {
+				} else if name, ok := aliasCall(r); ok && f.localBytes(r) {
+					returned[ast.Unparen(r).(*ast.CallExpr)] = true
+				} else if ok {
 					t.unsupported(r, "return of the result of "+name+" shares memory with the caller (return a copy)")
 				} else if isView(r) && isSliceType(r) {
 					t.unsupported(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller")
@@ -1390,7 +1416,7 @@ func (f *funcCtx) checkAliasing() {
 				t.unsupported(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)")
 			}
 		case *ast.CallExpr:
-			if name, ok := aliasCall(n); ok && writesSlice {
+			if name, ok := aliasCall(n); ok && writesSlice && !returned[n] {
 				t.unsupported(n, "a call of "+name+" in a function that writes a slice (its result shares memory with its argument)")
 			}
 			// A bytes model writes no argument, so it can take the same
@@ -1433,8 +1459,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 	var override []string
 	if len(s.Results) == 1 {
 		if call, ok := ast.Unparen(s.Results[0]).(*ast.CallExpr); ok && len(f.t.inoutArgs(call)) > 0 {
-			callee := f.t.calledFunc(call)
-			nres := callee.Type().(*types.Signature).Results().Len()
+			nres := f.t.resultCount(call)
 			if nres != f.sig.Results().Len() {
 				f.t.unsupported(s, "this return")
 				return
@@ -2246,4 +2271,77 @@ func (f *funcCtx) typeSwitch(s *ast.TypeSwitchStmt, ind int) {
 		f.line(ind, "| _ =>")
 		f.line(ind+1, "pure ()")
 	}
+}
+
+// localBytes tells if e is b.Bytes() where b is a local variable of the
+// function that has the type bytes.Buffer (not a parameter, not a pointer):
+// after a return no code can write b, so the slice is the only name for
+// the bytes.
+func (f *funcCtx) localBytes(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	op := f.t.stateOpOf(c)
+	if op == nil || op.typ != "Buffer" || op.method != "Bytes" {
+		return false
+	}
+	id, ok := ast.Unparen(op.recv).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj, ok := f.t.info.Uses[id].(*types.Var)
+	if !ok || obj.IsField() || obj.Parent() == f.t.pkg.Scope() {
+		return false
+	}
+	if _, isParam := f.paramNames[obj]; isParam {
+		return false
+	}
+	if !op.ptr {
+		return true
+	}
+	// A pointer: only if it is new (b := &bytes.Buffer{}, new(bytes.Buffer))
+	// and nothing assigns it again.
+	fresh, others := 0, 0
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for i, l := range as.Lhs {
+				if lid, ok := l.(*ast.Ident); ok && (f.t.info.Defs[lid] == obj || f.t.info.Uses[lid] == obj) {
+					if as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) && isNewPtr(f.t.info, as.Rhs[i]) {
+						fresh++
+					} else {
+						others++
+					}
+				}
+			}
+		}
+		return true
+	})
+	return fresh == 1 && others == 0
+}
+
+// isNewPtr tells if e makes a new pointer: &T{…} or new(T).
+func isNewPtr(info *types.Info, e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.UnaryExpr:
+		_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
+		return x.Op == token.AND && ok
+	case *ast.CallExpr:
+		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+			b, ok := info.Uses[id].(*types.Builtin)
+			return ok && b.Name() == "new"
+		}
+	}
+	return false
+}
+
+// resultCount gives the number of results of the function that a call calls.
+func (t *translator) resultCount(call *ast.CallExpr) int {
+	if callee := t.calledFunc(call); callee != nil {
+		return callee.Type().(*types.Signature).Results().Len()
+	}
+	if sig, ok := t.info.Types[call.Fun].Type.(*types.Signature); ok {
+		return sig.Results().Len() // a method of a buffer or a builder
+	}
+	return 0
 }

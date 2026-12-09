@@ -62,7 +62,7 @@ func SortTwice(a []int) bool {
 	return slices.Equal(a, a)
 }
 
-// Float has no model of its order.
+// Float has no model of its order: NaN is not less than itself or equal.
 func Float(a []float64) {
 	slices.Sort(a)
 }

@@ -261,6 +261,10 @@ func (c *specCtx) errorf(format string, args ...any) specVal {
 // typed gives a variable or field of Go type ty as a contract value.
 func (c *specCtx) typed(s string, ty types.Type) specVal {
 	ty = c.f.t.substType(ty)
+	if isFloat(ty) {
+		// Lean's = on Float is not IEEE equality, and a float is opaque.
+		return c.errorf("a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)")
+	}
 	switch {
 	case isBool(ty):
 		return specVal{s: "(" + s + " = true)", kind: kProp}
@@ -551,6 +555,21 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 					s += " " + atom(c.expr(a).s)
 				}
 				return c.typed("("+s+")", fn.Type().(*types.Signature).Results().At(0).Type())
+			}
+		}
+	}
+	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && (sel.Sel.Name == "Len" || sel.Sel.Name == "String") {
+		// b.Len() and b.String() of a strings.Builder or a bytes.Buffer.
+		if s := c.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal && len(s.Index()) == 1 {
+			if typ, ptr, ok := stateNamed(c.info.Types[sel.X].Type); ok {
+				base := atom(c.expr(sel.X).s)
+				if ptr {
+					base = "(" + base + ".getD default)"
+				}
+				if sel.Sel.Name == "Len" {
+					return specVal{s: "(" + base + ".data.size : Int)", kind: kInt}
+				}
+				return c.typed("(Std."+strings.ToLower(typ)+"String "+base+")", types.Typ[types.String])
 			}
 		}
 	}

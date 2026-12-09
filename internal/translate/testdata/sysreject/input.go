@@ -55,7 +55,7 @@ func Deferred() {
 
 func Try(m *sync.Mutex) bool { return m.TryLock() }
 
-func Elapsed(t time.Time) time.Duration { return time.Since(t) }
+func Elapsed(t time.Time) string { return t.Format("15:04") }
 
 func Open(name string) { os.Open(name) }
 

@@ -36,8 +36,9 @@ them with `//lean:may_panic`, as it permits a panic. No deferred call runs.
 know. Each is an opaque value (`opaque` with no definition that a proof can
 open). The model gives the same value for the same key (or flag name), which is
 true if the program does not change its environment: there is no model of
-`os.Setenv`. `time.Now()` is a value of the opaque type `Time` that has no
-operation, so no proof can tell two of them apart or use their order.
+`os.Setenv`. `time.Now()` is a `Time` that the model does not know: the spec of
+`Std.timeNow` says nothing of it, so no proof can tell two of them apart or use
+their order (`Time.lean` has the methods of `Time`).
 
 A `Mutex` has no state. In code that is not a `//lean:system` function, there is
 one goroutine, and a call of `Lock` or `Unlock` does nothing. A proof then does
@@ -76,8 +77,15 @@ def File.writer (_ : File) : Writer := {}
 /-- An `*os.File` as an `io.Reader`. -/
 def File.reader (_ : File) : Reader := {}
 
-/-- A `time.Time` from `time.Now()`. It has no operation. -/
+/-- The zero `time.Time` (January 1, year 1, 00:00:00 UTC), in nanoseconds since the Unix epoch. -/
+def zeroTimeNs : Int := -62135596800 * 1000000000
+
+/-- A `time.Time`: an instant, in nanoseconds since the Unix epoch (`Time.lean`
+has the operations). The value of `time.Now()` is not known: the spec of
+`Std.timeNow` says nothing of it, so a proof cannot tell two calls apart, nor
+relate them. -/
 structure Time where
+  ns : Int := zeroTimeNs
   deriving DecidableEq, Repr, Inhabited
 
 /-- A `sync.Mutex`. It has no state (see above). -/

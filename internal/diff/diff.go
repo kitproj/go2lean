@@ -62,6 +62,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	}
 	rng := rand.New(rand.NewSource(opts.Seed))
 	rep := &Report{}
+	testPkg = res.Package
 
 	type call struct {
 		fn   translate.Func
@@ -80,13 +81,21 @@ func Run(dir string, opts Options) (*Report, error) {
 		params := allParams(fn.Obj.Type().(*types.Signature))
 		ok := true
 		for _, p := range params {
-			if !supported(p.Type()) {
+			if !supportedIn(p.Type(), true) {
 				ok = false
 			}
 		}
 		sig := fn.Obj.Type().(*types.Signature)
 		for i := 0; i < sig.Results().Len(); i++ {
-			if !supported(sig.Results().At(i).Type()) {
+			// A float result is printed by its bits: only as a result of its
+			// own, not inside a slice or a struct, which fmt prints in decimal.
+			rt := sig.Results().At(i).Type()
+			if !supported(rt) && !isFloatType(rt) {
+				ok = false
+			}
+		}
+		for _, i := range fn.InOut {
+			if i < len(params) && !supported(params[i].Type()) {
 				ok = false
 			}
 		}
@@ -109,7 +118,7 @@ func Run(dir string, opts Options) (*Report, error) {
 
 	// Go.
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"fmt\"\n\t\"testing\"\n)\n\n", res.Package.Name())
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
 	goTest.WriteString(goHelpers)
 	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n")
 	for i, c := range calls {
@@ -209,9 +218,23 @@ func allParams(sig *types.Signature) []*types.Var {
 }
 
 // supported tells if the test can make inputs of a type and print it.
-func supported(t types.Type) bool {
+func supported(t types.Type) bool { return supportedIn(t, false) }
+
+// isFloatType tells if t is float32 or float64, or a named type of them.
+func isFloatType(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
+}
+
+// supportedIn is supported, and floats too if floats is true: an input can
+// have floats anywhere, but a result prints them in decimal.
+func supportedIn(t types.Type, floats bool) bool {
+	supported := func(t types.Type) bool { return supportedIn(t, floats) }
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
+		if floats && u.Info()&types.IsFloat != 0 {
+			return true
+		}
 		return u.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0
 	case *types.Map:
 		kb, ok := u.Key().Underlying().(*types.Basic)
@@ -312,6 +335,53 @@ func (g *gen) int(t *types.Basic) value {
 	return v
 }
 
+// floatEdges are the float64 values that the first cases use: zeros,
+// small and large values, the limits and the special values.
+var floatEdges = []uint64{
+	0x0000000000000000, 0x8000000000000000, // 0, -0
+	0x3ff0000000000000, 0xbff0000000000000, // 1, -1
+	0x3fe0000000000000, 0x3ff8000000000000, // 0.5, 1.5
+	0x4004000000000000, 0xc004000000000000, // 2.5, -2.5
+	0x4340000000000000, 0x43e0000000000000, // 2^53, 2^63
+	0xc3e0000000000000, 0x7fefffffffffffff, // -2^63, MaxFloat64
+	0x0000000000000001, 0x0010000000000000, // the smallest values
+	0x7ff0000000000000, 0xfff0000000000000, // +Inf, -Inf
+	0x7ff8000000000001, // NaN
+}
+
+// float makes a float input: a float64 from the edge values and from random
+// bits, or a float32 from the float32 values of the same.
+func (g *gen) float(t *types.Basic) value {
+	var bits uint64
+	switch {
+	case g.edge < len(floatEdges) && g.rng.Intn(2) == 0:
+		bits = floatEdges[g.edge]
+	case g.rng.Intn(3) == 0:
+		bits = floatEdges[g.rng.Intn(len(floatEdges))]
+	case g.rng.Intn(2) == 0:
+		// A value of moderate size, with some digits.
+		bits = math.Float64bits(float64(g.rng.Intn(2001)-1000) / float64(1+g.rng.Intn(16)))
+	default:
+		bits = g.rng.Uint64()
+	}
+	if t.Kind() == types.Float32 {
+		b32 := math.Float32bits(float32(math.Float64frombits(bits)))
+		if g.rng.Intn(4) == 0 {
+			b32 = g.rng.Uint32()
+		}
+		show := "NaN"
+		if f := math.Float32frombits(b32); f == f {
+			show = strconv.FormatUint(uint64(b32), 10)
+		}
+		return value{goLit: fmt.Sprintf("math.Float32frombits(0x%08x)", b32), leanLit: fmt.Sprintf("(Float32.ofBits 0x%08x)", b32), show: show}
+	}
+	show := "NaN"
+	if f := math.Float64frombits(bits); f == f {
+		show = strconv.FormatUint(bits, 10)
+	}
+	return value{goLit: fmt.Sprintf("math.Float64frombits(0x%016x)", bits), leanLit: fmt.Sprintf("(Float.ofBits 0x%016x)", bits), show: show}
+}
+
 func (g *gen) value(t types.Type) value {
 	v := g.value1(t)
 	if n, ok := types.Unalias(t).(*types.Named); ok {
@@ -332,6 +402,9 @@ func (g *gen) value1(t types.Type) value {
 		}
 		if u.Info()&types.IsString != 0 {
 			return g.str()
+		}
+		if u.Info()&types.IsFloat != 0 {
+			return g.float(u)
 		}
 		return g.int(u)
 	case *types.Interface:
@@ -490,7 +563,16 @@ func isError(t types.Type) bool {
 	return types.Identical(t, types.Universe.Lookup("error").Type())
 }
 
-func qualifier(*types.Package) string { return "" }
+// testPkg is the package under test: its names are not qualified, and those
+// of other packages are (time.Duration).
+var testPkg *types.Package
+
+func qualifier(p *types.Package) string {
+	if p == testPkg {
+		return ""
+	}
+	return p.Name()
+}
 
 func leanType(t types.Type) string {
 	switch u := t.Underlying().(type) {
@@ -500,6 +582,12 @@ func leanType(t types.Type) string {
 		}
 		if u.Info()&types.IsString != 0 {
 			return "GoString"
+		}
+		if u.Info()&types.IsFloat != 0 {
+			if u.Kind() == types.Float32 {
+				return "Float32"
+			}
+			return "Float"
 		}
 		return map[types.BasicKind]string{types.Int: "Int64", types.Int8: "Int8", types.Int16: "Int16", types.Int32: "Int32",
 			types.Int64: "Int64", types.Uint: "UInt64", types.Uint8: "UInt8", types.Uint16: "UInt16",
@@ -534,6 +622,22 @@ const goHelpers = `func go2leanRun(i int, f func() string) {
 
 // go2leanEsc writes each byte that is not printable ASCII as \xHH, as the
 // Lean side does: Lean strings cannot hold bytes that are not UTF-8.
+var _ = time.Second
+
+func go2leanF64(x float64) string {
+	if x != x {
+		return "NaN"
+	}
+	return fmt.Sprint(math.Float64bits(x))
+}
+
+func go2leanF32(x float32) string {
+	if x != x {
+		return "NaN"
+	}
+	return fmt.Sprint(math.Float32bits(x))
+}
+
 func go2leanEsc(s string) string {
 	var b []byte
 	for i := 0; i < len(s); i++ {
@@ -578,6 +682,20 @@ func goCall(fn translate.Func, args []value) string {
 	}
 	for i, s := range shown {
 		shown[i] = "fmt.Sprint(" + s + ")"
+		if i < sig.Results().Len() {
+			// A float result is its bits: the Lean side prints the same.
+			if b, ok := sig.Results().At(i).Type().Underlying().(*types.Basic); ok && b.Info()&types.IsFloat != 0 {
+				if b.Kind() == types.Float32 {
+					shown[i] = "go2leanF32(float32(" + s + "))"
+				} else {
+					shown[i] = "go2leanF64(float64(" + s + "))"
+				}
+			} else if _, named := types.Unalias(sig.Results().At(i).Type()).(*types.Named); named && ok {
+				// A named type such as time.Duration has a String method that the
+				// model does not run: show the value of its underlying type.
+				shown[i] = "fmt.Sprint(" + b.Name() + "(" + s + "))"
+			}
+		}
 	}
 	switch len(shown) {
 	case 0:

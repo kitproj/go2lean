@@ -57,6 +57,18 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.Time", true
 		}
+	case "time.Duration":
+		if !ptr {
+			return "Go2Lean.Duration", true
+		}
+	case "strings.Builder":
+		if !ptr {
+			return "Go2Lean.Builder", true
+		}
+	case "bytes.Buffer":
+		if !ptr {
+			return "Go2Lean.Buffer", true
+		}
 	case "io.Writer":
 		if !ptr {
 			return "Go2Lean.Writer", true
@@ -114,6 +126,9 @@ func (f *funcCtx) asSink(e ast.Expr, kind string) string {
 	case path == "os" && name == "File" && ptr:
 		return "(Go2Lean.File." + strings.ToLower(kind) + " " + atom(f.value(e)) + ")"
 	}
+	if _, _, ok := stateNamed(ty); ok {
+		return t.unsupported(e, "a strings.Builder or a bytes.Buffer as an io."+kind+" (only as the first argument of fmt.Fprint, Fprintln and Fprintf: the effect of another call on the buffer would be lost)")
+	}
 	return t.unsupported(e, "a value of the type "+types.TypeString(ty, t.qualifier)+" as an io."+kind+" (only os.Stdout, os.Stderr, os.Stdin and an io."+kind+" parameter)")
 }
 
@@ -145,7 +160,7 @@ func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
 			out = append(out, "fmtErrArg "+atom(f.valueAs(a, at)))
 			continue
 		}
-		if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isString(b) || isBool(b)) {
+		if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isString(b) || isBool(b) || isFloat(b)) {
 			out = append(out, "fmtArg \""+types.Typ[b.Kind()].Name()+"\" "+atom(f.valueAs(a, at)))
 			continue
 		}
@@ -158,6 +173,9 @@ func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
 // ok false if c is not a call of one.
 func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
 	t := f.t
+	if t.stateOpOf(c) != nil {
+		return "", 0, false // a buffer or a builder: state.go
+	}
 	fn := t.callee(c)
 	if fn == nil || fn.Pkg() == nil {
 		return "", 0, false
@@ -186,6 +204,12 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			return s, sysValue, true
 		case "time.Now":
 			return "Std.timeNow", sysValue, true
+		case "time.Since", "time.Until":
+			return "Std.time" + name + " " + atom(f.value(c.Args[0])), sysValue, true
+		case "time.Sleep":
+			return "Std.timeSleep " + atom(f.value(c.Args[0])), sysStmt, true
+		case "time.Unix":
+			return "Std.timeFromUnix " + atom(f.value(c.Args[0])) + " " + atom(f.value(c.Args[1])), sysValue, true
 		}
 		return "", 0, false
 	}
@@ -200,6 +224,19 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			return t.unsupported(c, "a promoted Write method"), sysStmt, true
 		}
 		return "Std.writerWrite " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "time.Duration.Nanoseconds", "time.Duration.Microseconds", "time.Duration.Milliseconds",
+		"time.Duration.Seconds", "time.Duration.Minutes", "time.Duration.Hours", "time.Duration.Abs",
+		"time.Duration.Truncate", "time.Duration.String",
+		"time.Time.Sub", "time.Time.Add", "time.Time.Before", "time.Time.After", "time.Time.Equal",
+		"time.Time.IsZero", "time.Time.Unix", "time.Time.UnixMilli", "time.Time.UnixNano":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		term := "Std." + strings.ToLower(rname) + name + " " + atom(f.valueRecv(sel))
+		for i, a := range c.Args {
+			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		}
+		return term, sysValue, true
 	case "sync.Mutex.Lock", "sync.Mutex.Unlock", "sync.RWMutex.Lock", "sync.RWMutex.Unlock", "sync.RWMutex.RLock", "sync.RWMutex.RUnlock":
 		recv, ok := f.mutexRecv(sel)
 		if !ok {
@@ -208,6 +245,16 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 		return mutexFunc(rname, name) + " " + atom(recv), sysStmt, true
 	}
 	return "", 0, false
+}
+
+// valueRecv translates the receiver of a method with a value receiver: the
+// value, or the value that a pointer points to.
+func (f *funcCtx) valueRecv(sel *ast.SelectorExpr) string {
+	x := f.value(sel.X)
+	if _, isPtr := f.t.info.Types[sel.X].Type.Underlying().(*types.Pointer); isPtr {
+		x = f.deref(x)
+	}
+	return x
 }
 
 // mutexFunc gives the Lean model of a method of a mutex.

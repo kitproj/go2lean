@@ -102,7 +102,7 @@ func (f *funcCtx) fmtArgs(c *ast.CallExpr, name string, args []ast.Expr, verbs [
 			return t.unsupported(a, "a %w verb with an argument that is not an error"), false
 		}
 		b, ok := types.Unalias(at).(*types.Basic)
-		if !ok || (!isInteger(b) && !isString(b) && !isBool(b)) {
+		if !ok || (!isInteger(b) && !isString(b) && !isBool(b) && !isFloat(b)) {
 			return t.unsupported(a, "an argument of fmt."+name+" of type "+types.TypeString(at, t.qualifier)), false
 		}
 		ty := types.Typ[b.Kind()].Name()
