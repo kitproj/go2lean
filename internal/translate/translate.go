@@ -96,6 +96,12 @@ type Func struct {
 	InOut   []int       // the slice parameters that it writes (see findInOut)
 	HasLoop bool        // the body has a loop
 	Trusted bool        // //lean:trusted: no Lean body, and the contract is an axiom
+
+	// The contract (F.spec), as Lean terms of the parameters: Pre is the
+	// precondition, Post the postcondition as a function of the result
+	// (fun result => …), and MayPanic is //lean:may_panic.
+	Pre, Post string
+	MayPanic  bool
 }
 
 // Result is the translation of one Go package.
@@ -1426,7 +1432,8 @@ func (t *translator) run() (*Result, error) {
 					return !hasLoop
 				})
 				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
-					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted})
+					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted,
+					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic})
 			}
 		}) {
 			t.dispatched = dispatched

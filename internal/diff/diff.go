@@ -324,6 +324,17 @@ func (g *gen) int(t *types.Basic) value {
 	if prev := g.earlier[name]; len(prev) > 0 && g.rng.Intn(4) == 0 {
 		return prev[g.rng.Intn(len(prev))]
 	}
+	v := intValue(t, s)
+	if g.earlier == nil {
+		g.earlier = map[string][]value{}
+	}
+	g.earlier[name] = append(g.earlier[name], v)
+	return v
+}
+
+// intValue is the integer s (in decimal) of the basic type t.
+func intValue(t *types.Basic, s string) value {
+	name := t.Name()
 	lt := map[string]string{"int": "Int64", "int8": "Int8", "int16": "Int16", "int32": "Int32", "int64": "Int64",
 		"uint": "UInt64", "uint8": "UInt8", "uint16": "UInt16", "uint32": "UInt32", "uint64": "UInt64",
 		"byte": "UInt8", "rune": "Int32", "uintptr": "UInt64"}[name]
@@ -333,12 +344,7 @@ func (g *gen) int(t *types.Basic) value {
 		// can reach its recursion limit; ofInt has no such problem.
 		leanLit = "(" + lt + ".ofInt (" + s + "))"
 	}
-	v := value{goLit: name + "(" + s + ")", leanLit: leanLit, show: s}
-	if g.earlier == nil {
-		g.earlier = map[string][]value{}
-	}
-	g.earlier[name] = append(g.earlier[name], v)
-	return v
+	return value{goLit: name + "(" + s + ")", leanLit: leanLit, show: s}
 }
 
 // floatEdges are the float64 values that the first cases use: zeros,
@@ -375,12 +381,22 @@ func (g *gen) float(t *types.Basic) value {
 		if g.rng.Intn(4) == 0 {
 			b32 = g.rng.Uint32()
 		}
-		show := "NaN"
-		if f := math.Float32frombits(b32); f == f {
-			show = strconv.FormatUint(uint64(b32), 10)
-		}
-		return value{goLit: fmt.Sprintf("math.Float32frombits(0x%08x)", b32), leanLit: fmt.Sprintf("(Float32.ofBits 0x%08x)", b32), show: show}
+		return float32Value(b32)
 	}
+	return float64Value(bits)
+}
+
+// float32Value is the float32 with the bits b32.
+func float32Value(b32 uint32) value {
+	show := "NaN"
+	if f := math.Float32frombits(b32); f == f {
+		show = strconv.FormatUint(uint64(b32), 10)
+	}
+	return value{goLit: fmt.Sprintf("math.Float32frombits(0x%08x)", b32), leanLit: fmt.Sprintf("(Float32.ofBits 0x%08x)", b32), show: show}
+}
+
+// float64Value is the float64 with the bits.
+func float64Value(bits uint64) value {
 	show := "NaN"
 	if f := math.Float64frombits(bits); f == f {
 		show = strconv.FormatUint(bits, 10)
@@ -389,14 +405,72 @@ func (g *gen) float(t *types.Basic) value {
 }
 
 func (g *gen) value(t types.Type) value {
-	v := g.value1(t)
+	return named(t, g.value1(t))
+}
+
+// named gives v the type t, if t is a named basic type: Kind(uint8(3)).
+func named(t types.Type, v value) value {
 	if n, ok := types.Unalias(t).(*types.Named); ok {
 		if _, isBasic := n.Underlying().(*types.Basic); isBasic {
-			// A value of a named basic type: Kind(uint8(3)).
 			v.goLit = types.TypeString(t, qualifier) + "(" + v.goLit + ")"
 		}
 	}
 	return v
+}
+
+// boolValue is the bool b.
+func boolValue(b bool) value {
+	s := strconv.FormatBool(b)
+	return value{goLit: s, leanLit: s, show: s}
+}
+
+// nilError is the error nil.
+var nilError = value{goLit: "error(nil)", leanLit: "(none : Option Go2Lean.Err)", show: "nil"}
+
+// mapValue is the map of type t with the keys ks and the values vs.
+func mapValue(t types.Type, ks, vs []value) value {
+	var gs, ls, ss []string
+	for i, k := range ks {
+		gs = append(gs, k.goLit+": "+vs[i].goLit)
+		ls = append(ls, "("+k.leanLit+", "+vs[i].leanLit+")")
+		ss = append(ss, k.show+":"+vs[i].show)
+	}
+	return value{
+		goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
+		leanLit: "(GoMap.ofList [" + strings.Join(ls, ", ") + "] : " + leanType(t) + ")",
+		show:    "map[" + strings.Join(ss, " ") + "]",
+	}
+}
+
+// sliceValue is the slice or array of type t with the elements es.
+func sliceValue(t types.Type, es []value) value {
+	var gs, ls, ss []string
+	for _, v := range es {
+		gs, ls, ss = append(gs, v.goLit), append(ls, v.leanLit), append(ss, v.show)
+	}
+	return value{
+		goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
+		leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + leanType(t) + ")",
+		show:    "[" + strings.Join(ss, " ") + "]",
+	}
+}
+
+// structValue is the struct of type t with the values fs of its fields.
+func structValue(t types.Type, fs []value) value {
+	st := t.Underlying().(*types.Struct)
+	var gs, ls, ss []string
+	for i, v := range fs {
+		f := st.Field(i)
+		gs = append(gs, f.Name()+": "+v.goLit)
+		ls = append(ls, f.Name()+" := "+v.leanLit)
+		ss = append(ss, v.show)
+	}
+	name := types.TypeString(t, qualifier)
+	return value{
+		goLit:   name + "{" + strings.Join(gs, ", ") + "}",
+		leanLit: "({ " + strings.Join(ls, ", ") + " } : " + name + ")",
+		show:    "{" + strings.Join(ss, " ") + "}",
+	}
 }
 
 func (g *gen) value1(t types.Type) value {
@@ -406,8 +480,7 @@ func (g *gen) value1(t types.Type) value {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		if u.Info()&types.IsBoolean != 0 {
-			b := strconv.FormatBool(g.rng.Intn(2) == 0)
-			return value{goLit: b, leanLit: b, show: b}
+			return boolValue(g.rng.Intn(2) == 0)
 		}
 		if u.Info()&types.IsString != 0 {
 			return g.str()
@@ -422,7 +495,7 @@ func (g *gen) value1(t types.Type) value {
 		}
 		// error
 		if g.rng.Intn(2) == 0 {
-			return value{goLit: "error(nil)", leanLit: "(none : Option Go2Lean.Err)", show: "nil"}
+			return nilError
 		}
 		m := g.str()
 		return value{goLit: "fmt.Errorf(\"%s\", " + m.goLit + ")", leanLit: "(errorsNew " + m.leanLit + ")", show: "error(" + m.show + ")"}
@@ -432,24 +505,16 @@ func (g *gen) value1(t types.Type) value {
 			n = 0
 		}
 		seen := map[string]bool{}
-		var gs, ls, ss []string
+		var ks, vs []value
 		for i := 0; i < n; i++ {
 			k := g.value(u.Key())
 			if seen[k.show] {
 				continue
 			}
 			seen[k.show] = true
-			v := g.value(u.Elem())
-			gs = append(gs, k.goLit+": "+v.goLit)
-			ls = append(ls, "("+k.leanLit+", "+v.leanLit+")")
-			ss = append(ss, k.show+":"+v.show)
+			ks, vs = append(ks, k), append(vs, g.value(u.Elem()))
 		}
-		lt := leanType(t)
-		return value{
-			goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
-			leanLit: "(GoMap.ofList [" + strings.Join(ls, ", ") + "] : " + lt + ")",
-			show:    "map[" + strings.Join(ss, " ") + "]",
-		}
+		return mapValue(t, ks, vs)
 	case *types.Slice, *types.Array:
 		// A []byte is often the bytes of a string input, so that the
 		// models of bytes get white space, separators and UTF-8.
@@ -466,32 +531,17 @@ func (g *gen) value1(t types.Type) value {
 		} else {
 			elem = u.(*types.Slice).Elem()
 		}
-		var gs, ls, ss []string
+		var es []value
 		for i := 0; i < n; i++ {
-			v := g.value(elem)
-			gs, ls, ss = append(gs, v.goLit), append(ls, v.leanLit), append(ss, v.show)
+			es = append(es, g.value(elem))
 		}
-		lt := leanType(t)
-		return value{
-			goLit:   types.TypeString(t, qualifier) + "{" + strings.Join(gs, ", ") + "}",
-			leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + lt + ")",
-			show:    "[" + strings.Join(ss, " ") + "]",
-		}
+		return sliceValue(t, es)
 	case *types.Struct:
-		var gs, ls, ss []string
+		var fs []value
 		for i := 0; i < u.NumFields(); i++ {
-			f := u.Field(i)
-			v := g.value(f.Type())
-			gs = append(gs, f.Name()+": "+v.goLit)
-			ls = append(ls, f.Name()+" := "+v.leanLit)
-			ss = append(ss, v.show)
+			fs = append(fs, g.value(u.Field(i).Type()))
 		}
-		name := types.TypeString(t, qualifier)
-		return value{
-			goLit:   name + "{" + strings.Join(gs, ", ") + "}",
-			leanLit: "({ " + strings.Join(ls, ", ") + " } : " + name + ")",
-			show:    "{" + strings.Join(ss, " ") + "}",
-		}
+		return structValue(t, fs)
 	}
 	panic("unsupported type " + t.String())
 }
@@ -533,7 +583,11 @@ func (g *gen) str() value {
 	for i := 0; i < n; i++ {
 		b.WriteString(parts[g.rng.Intn(len(parts))])
 	}
-	s := b.String()
+	return stringValue(b.String())
+}
+
+// stringValue is the string s.
+func stringValue(s string) value {
 	bs := make([]string, len(s))
 	for i := 0; i < len(s); i++ {
 		bs[i] = strconv.Itoa(int(s[i]))
@@ -553,13 +607,18 @@ func (g *gen) bytesOf(t types.Type, sv value) value {
 	if err != nil {
 		panic(err)
 	}
+	return bytesValue(t, s)
+}
+
+// bytesValue is the []byte of type t with the bytes of s.
+func bytesValue(t types.Type, s string) value {
 	var ls, ss []string
 	for i := 0; i < len(s); i++ {
 		ls = append(ls, strconv.Itoa(int(s[i])))
 		ss = append(ss, strconv.Itoa(int(s[i])))
 	}
 	return value{
-		goLit:   types.TypeString(t, qualifier) + "(" + sv.goLit + ")",
+		goLit:   types.TypeString(t, qualifier) + "(" + strconv.Quote(s) + ")",
 		leanLit: "(Slice.ofList [" + strings.Join(ls, ", ") + "] : " + leanType(t) + ")",
 		show:    "[" + strings.Join(ss, " ") + "]",
 	}

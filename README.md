@@ -53,9 +53,12 @@ go2lean check ./...                          # gen each package with contracts, 
 go2lean needs ./...                          # list the library code with no model and the unsupported constructs
 go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
 go2lean explore ./mypkg                      # search the concurrent programs for a deadlock or a panic
+go2lean refute ./mypkg.F 0 '"a"' '[]int{1}'  # prove that the contract of F is false for these inputs
 ```
 
 When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.
+
+`refute` takes a function and Go literals for its parameters (the receiver first). It runs the call in Go and in the Lean model, prints both results (a value, or a panic), and proves the Lean theorem `F.refuted : ¬ F.spec` with `decide` (or `native_decide`, which it names). If the contract holds for the input, or the input does not meet the requires lines, it says so: the input is not a counterexample. `-keep` writes the theorem to `<dir>/<pkg>_refute.lean`. See "When a contract is false" in [the tutorial](docs/tutorial.md).
 
 `needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the uses by function (or type, or variable), puts the one with the most uses first, and gives the open issue for each one or the links to search for one and open one. The uses of packages of other modules, which go2lean does not translate (issue #78), have a heading of their own. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. If `go list` fails on a package (a missing import, or code that does not compile), `needs` gives the error of `go list` for that package and goes on with the others. For example:
 
@@ -147,9 +150,9 @@ The work is done when all of these are true:
 
 | Path | What it is |
 |---|---|
-| `cmd/go2lean` | The command: `init`, `gen`, `check`, `needs`, `run-diff` and `explore` |
+| `cmd/go2lean` | The command: `init`, `gen`, `check`, `needs`, `run-diff`, `explore` and `refute` |
 | `internal/translate` | The translator, and its golden tests in `testdata/` |
-| `internal/diff` | The differential test (`run-diff`) |
+| `internal/diff` | The differential test (`run-diff`), and `refute` |
 | `internal/golden` | The golden test harness for the translator |
 | `examples/` | Go examples with `//lean:` contracts |
 | `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, pointers, the `go_verify` tactic, and the concurrency model (`Conc.lean`) |

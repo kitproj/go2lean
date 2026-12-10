@@ -25,6 +25,7 @@ Usage:
   go2lean needs [flags] dir...   list the library code with no model and the unsupported constructs
   go2lean run-diff [flags] dir... run the Go code and the Lean model on the same inputs
   go2lean explore [flags] dir...  search the concurrent programs (//lean:system) for a deadlock
+  go2lean refute [flags] dir.F args...  prove that the contract of F is false for the inputs
   go2lean version                print the version
 
 init makes the Lake project of the Go module, next to go.mod: lakefile.toml
@@ -41,6 +42,13 @@ Its flags:
   -all    look at all the code of the packages, with or without contracts
   -json   print JSON
 
+refute takes a function F (or a method T.M) of the package in dir, as
+./mypkg.F, and Go literals for its parameters (the receiver first; the
+arguments of a ... parameter one by one). It runs gen, runs the call in Go
+and in the Lean model, and proves with Lean the theorem F.refuted : ¬ F.spec.
+It exits with 0 if Lean proved the theorem. Its flags:
+  -keep   write the theorem to dir/<pkg>_refute.lean
+
 Flags:
 `
 
@@ -56,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
-	case "run-diff", "explore", "needs", "gen", "check":
+	case "run-diff", "explore", "needs", "gen", "check", "refute":
 		// Before the go command runs: it would switch to the newer Go of
 		// the module, and go2lean could not read its export data (#112).
 		if err := checkGoVersion(args[1:]); err != nil {
@@ -117,6 +125,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if len(rep.Mismatches) > 0 {
 				code = 1
 			}
+		}
+		return code
+	case "refute":
+		fs := flags(stderr)
+		keep := fs.Bool("keep", false, "refute: write the theorem to <dir>/<pkg>_refute.lean")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			fmt.Fprintln(stderr, "go2lean refute: no function: write dir.F and the arguments, such as ./mypkg.F 1 '\"a\"'")
+			return 2
+		}
+		code, err := refute(fs.Arg(0), fs.Args()[1:], *keep, stdout)
+		if err != nil {
+			fmt.Fprintf(stderr, "go2lean refute: %v\n", err)
 		}
 		return code
 	case "explore":
