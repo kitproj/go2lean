@@ -502,6 +502,9 @@ func (f *funcCtx) findMutable() {
 			}
 			if op := f.t.stateWrite(s); op != nil {
 				mark(op.recv)
+				if op.also != nil {
+					mark(op.also) // b.Read(p[i:]) writes p
+				}
 			}
 			if callee := f.t.calledFunc(s); callee != nil {
 				args := s.Args

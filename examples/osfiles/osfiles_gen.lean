@@ -115,20 +115,20 @@ abbrev ReadLen.spec : Prop :=
     ⦃ fun _ => True ⦄ ReadLen r ⦃ fun result _ => result.toInt ≥ (-1) ⦄
 
 /-- `func Fill(f *os.File, buf []byte) int` (osfiles.go:105) -/
-def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoIO Int64 := do
+def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) := do
   let mut buf_1 := buf
   let r ← Std.readerRead (Go2Lean.File.reader f) buf_1
   buf_1 := r.2.2
   let n : Int64 := r.1
   let err : (Option Go2Lean.Err) := r.2.1
   if err.isSome then
-    return 0
-  return n
+    return (0, buf_1)
+  return (n, buf_1)
 
 /-- The contract of `Fill`. -/
 abbrev Fill.spec : Prop :=
   ∀ (f : Go2Lean.File) (buf : (Slice UInt8)),
-    ⦃ fun _ => True ⦄ Fill f buf ⦃ fun result _ => ((0 ≤ result.toInt) ∧ (result.toInt ≤ (buf.size : Int))) ∧ ((buf.size : Int) = (buf.size : Int)) ⦄
+    ⦃ fun _ => True ⦄ Fill f buf ⦃ fun (result, buf') _ => ((0 ≤ result.toInt) ∧ (result.toInt ≤ (buf'.size : Int))) ∧ ((buf'.size : Int) = (buf.size : Int)) ⦄
 
 /-- `func Retry(name string) int` (osfiles.go:118) -/
 def Retry (name : GoString) : GoIO Int64 := do
@@ -156,7 +156,7 @@ abbrev Retry.spec : Prop :=
     ⦃ fun _ => True ⦄ Retry name ⦃ fun result _ => (0 ≤ result.toInt) ∧ (result.toInt ≤ 3) ⦄
 
 /-- `func ReadN(r io.Reader, buf []byte, n int) int` (osfiles.go:134) -/
-def ReadN (r : Go2Lean.Reader) (buf : (Slice UInt8)) (n : Int64) : GoIO Int64 := do
+def ReadN (r : Go2Lean.Reader) (buf : (Slice UInt8)) (n : Int64) : GoIO (Int64 × (Slice UInt8)) := do
   let mut buf_1 := buf
   let mut total : Int64 := 0
   let mut i : Int64 := 0
@@ -174,12 +174,12 @@ def ReadN (r : Go2Lean.Reader) (buf : (Slice UInt8)) (n : Int64) : GoIO Int64 :=
       break
     total := total + k
     i := i + 1
-  return total
+  return (total, buf_1)
 
 /-- The contract of `ReadN`. -/
 abbrev ReadN.spec : Prop :=
   ∀ (r : Go2Lean.Reader) (buf : (Slice UInt8)) (n : Int64),
-    ⦃ fun _ => ((0 ≤ n.toInt) ∧ (n.toInt ≤ 1000)) ∧ ((buf.size : Int) ≤ 1000) ⦄ ReadN r buf n ⦃ fun result _ => (0 ≤ result.toInt) ∧ (result.toInt ≤ 1000000) ⦄
+    ⦃ fun _ => ((0 ≤ n.toInt) ∧ (n.toInt ≤ 1000)) ∧ ((buf.size : Int) ≤ 1000) ⦄ ReadN r buf n ⦃ fun (result, buf') _ => (0 ≤ result.toInt) ∧ (result.toInt ≤ 1000000) ⦄
 
 /-- `func Copy(w io.Writer, dst string, src string) error` (osfiles.go:152) -/
 def Copy (w : Go2Lean.Writer) (dst : GoString) (src : GoString) : GoIO (Option Go2Lean.Err) := do

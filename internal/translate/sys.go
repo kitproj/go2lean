@@ -248,7 +248,7 @@ func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
 			continue
 		}
 		if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isString(b) || isBool(b) || isFloat(b)) {
-			out = append(out, "fmtArg \""+types.Typ[b.Kind()].Name()+"\" "+atom(f.valueAs(a, at)))
+			out = append(out, "fmtArg \""+types.Typ[b.Kind()].Name()+"\" "+f.fmtValue(a, at))
 			continue
 		}
 		out = append(out, "fmtOpaque "+atom(f.value(a)))
