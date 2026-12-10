@@ -12,7 +12,7 @@ import (
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
-// The differential test of aliasing (issues #104 and #87). It makes small
+// The differential test of aliasing (issues #104, #87 and #88). It makes small
 // Go functions that copy a slice, a map, a pointer or a struct with a slice
 // in it from a source into a destination, and then use each of the two
 // names: not at all, a read, a write, or (for a slice) an append. Its
@@ -607,7 +607,7 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 	t.Helper()
 	files := map[string]string{
 		"go.mod":   "module aliasgen\n\ngo 1.24\n",
-		"types.go": aliasTypes,
+		"types.go": aliasTypes + sumTypes,
 	}
 	for _, c := range cases {
 		files["case_"+c.name+".go"] = c.src
@@ -619,10 +619,12 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 	}
 }
 
-// TestAliasing is the differential test of aliasing (issue #104).
+// TestAliasing is the differential test of aliasing (issue #104). The
+// cases of summary_test.go call helpers (issue #88).
 func TestAliasing(t *testing.T) {
 	lean := needLean(t)
 	cases := append(aliasCases(), placeCases()...)
+	cases = append(cases, sumCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -687,6 +689,23 @@ func TestAliasing(t *testing.T) {
 		t.Logf("alias %s: %d of %d cases accepted", s.name, n, all)
 		if n == 0 {
 			t.Errorf("no alias case of %s is accepted", s.name)
+		}
+	}
+	// Each form of argument of a helper has cases that go2lean accepts
+	// (issue #88).
+	for _, a := range sumArgs {
+		n, all := 0, 0
+		for _, c := range cases {
+			if parts := strings.Split(c.name, "_"); parts[0] == "sm" && parts[2] == a.name {
+				all++
+				if !rejected[c.name] {
+					n++
+				}
+			}
+		}
+		t.Logf("summary %s: %d of %d cases accepted", a.name, n, all)
+		if n == 0 {
+			t.Errorf("no summary case of %s is accepted", a.name)
 		}
 	}
 	if len(run) == 0 {

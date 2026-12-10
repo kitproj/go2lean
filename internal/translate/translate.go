@@ -69,6 +69,11 @@ type Options struct {
 	// the parameters whose memory each result can share (see
 	// findResShares). It is filled with depFuncs.
 	depRes map[string]map[string][]map[int]bool
+
+	// depSum gives, by import path and then by funcKey of the function,
+	// the summary of the function (see findSummaries). It is filled with
+	// depFuncs.
+	depSum map[string]map[string]*funcSummary
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -272,6 +277,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depRes == nil {
 		opts.depRes = map[string]map[string][]map[int]bool{}
 	}
+	if opts.depSum == nil {
+		opts.depSum = map[string]map[string]*funcSummary{}
+	}
 	t := &translator{
 		fset:  fset,
 		files: files,
@@ -399,6 +407,10 @@ type translator struct {
 	// results, the parameters whose memory the result can share. See
 	// findResShares.
 	resShares map[*types.Func][]map[int]bool
+
+	// sums gives the summary of each function of the package: the
+	// parameters that it can keep after the call. See findSummaries.
+	sums map[*types.Func]*funcSummary
 
 	// appendRet gives, for each append function, the index of its slice
 	// parameter (see appendret.go).
@@ -642,9 +654,11 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		t.opts.depDeep[path] = deep
 		res := map[string][]map[int]bool{}
 		t.opts.depRes[path] = res
+		sums := map[string]*funcSummary{}
+		t.opts.depSum[path] = sums
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
 		if srcs, err := readDir(dir); err == nil {
-			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes}
+			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -657,6 +671,10 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findResShares()
 				for fn, rs := range dt.resShares {
 					res[funcKey(fn)] = rs
+				}
+				dt.findSummaries()
+				for fn, sum := range dt.sums {
+					sums[funcKey(fn)] = sum
 				}
 			}
 		}
@@ -818,10 +836,19 @@ func (t *translator) qualified(name string) string {
 }
 
 // hasMember tells if a type of the package has a member in Lean with the
-// name: a field or a method of a struct, or a case or a method of the sum
-// type of an interface.
+// name: a field or a method of a struct, a case or a method of the sum
+// type of an interface, or a name that Lean makes for the type (mk).
 func (t *translator) hasMember(named *types.Named, name string) bool {
 	named = named.Origin()
+	switch named.Underlying().(type) {
+	case *types.Struct, *types.Interface:
+		// Lean makes these for a structure and an inductive type: a
+		// function mk of the package, called in a method, is T.mk.
+		switch name {
+		case "mk", "rec", "recOn", "casesOn", "noConfusion", "noConfusionType", "ctorIdx", "sizeOf":
+			return true
+		}
+	}
 	for i := 0; i < named.NumMethods(); i++ {
 		if named.Method(i).Name() == name {
 			return true

@@ -123,3 +123,13 @@ func Total(s Shape) int {
 func Use() int {
 	return Total(Sq{side: 2})
 }
+
+// mk has the name of the constructor that Lean makes for a structure: in a
+// method of Sq it is Sq.mk, so the call has the full name.
+func mk(n int) int {
+	return n + 1
+}
+
+func (s Sq) Next() int {
+	return mk(s.side)
+}

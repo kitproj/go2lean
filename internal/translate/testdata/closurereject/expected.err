@@ -22,8 +22,6 @@ input.go:77:16: unsupported: sort.Slice with a less function that is not a funct
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:82:6: unsupported: slices.Insert, slices.Delete or slices.DeleteFunc on a slice parameter: the call writes the caller's slice
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:83:9: unsupported: return of a slice or map parameter shares memory with the caller
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:87:6: unsupported: a function value in a struct (function values are permitted only as parameters, results and local variables)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:89:1: unsupported: a function value in a slice (function values are permitted only as parameters, results and local variables)

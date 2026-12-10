@@ -244,6 +244,15 @@ func (f *funcCtx) checkBorrows(call *ast.CallExpr, args []ast.Expr) {
 			t.unsupportedShared(a, msg, rule)
 			continue
 		}
+		if b.addr {
+			// &x, or x.M() with a pointer receiver (issue #88): the callee
+			// must not keep the pointer or give it back in a result, since
+			// the model writes the value back to x after the call.
+			if why := f.addrKept(call, a); why != "" {
+				t.unsupportedShared(a, why, RuleHeap)
+				continue
+			}
+		}
 		for j, o := range args {
 			if j == k {
 				continue
@@ -337,6 +346,38 @@ func (f *funcCtx) overlap(a, b ast.Expr) bool {
 		if sa[i] != sb[i] {
 			return false
 		}
+	}
+	return true
+}
+
+// mayHold tells whether a value of type ty can hold memory that another
+// value has: mayShare, or a function value, which holds the variables that
+// it uses (issue #88).
+func mayHold(ty types.Type) bool {
+	return mayHoldN(ty, 8)
+}
+
+func mayHoldN(ty types.Type, depth int) bool {
+	if ty == nil {
+		return false
+	}
+	if depth == 0 {
+		return true
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Signature:
+		return true
+	case *types.Basic, *types.Chan:
+		return false
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if mayHoldN(u.Field(i).Type(), depth-1) {
+				return true
+			}
+		}
+		return false
+	case *types.Array:
+		return mayHoldN(u.Elem(), depth-1)
 	}
 	return true
 }

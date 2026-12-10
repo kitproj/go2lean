@@ -144,6 +144,15 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if f.isInoutArg(e) {
 				return val{s: "sorry"} // checkBorrows gives the error
 			}
+			// &x lent to a call that only reads it (issue #88): the
+			// callee gets the value.
+			if ok, _ := f.lentArg(e); ok {
+				return val{s: "(some " + atom(f.value(e.X)) + ")"}
+			}
+			// return &x: a move of x (issue #88).
+			if f.returnedAddr(e) {
+				return val{s: "(some " + atom(f.value(e.X)) + ")"}
+			}
 			return val{s: t.unsupportedShared(e, "the address of a variable (two names for one value)", f.ruleOfAddr(e))}
 		case token.ARROW:
 			return val{s: t.unsupported(e, "channels")}
@@ -765,8 +774,13 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		case wantPtr && !havePtr && f.isInoutArg(sel.X):
 			return "sorry" // checkBorrows gives the error
 		case wantPtr && !havePtr:
-			// M only reads its receiver, but it can keep the pointer.
-			return t.unsupportedShared(c, "a method with a pointer receiver on a value (it takes the address of the value)", RuleSummary)
+			// M only reads its receiver (issue #88): if it does not keep
+			// it, the method gets the value.
+			ok, rule := f.lentArg(sel.X)
+			if !ok {
+				return t.unsupportedShared(c, "a method with a pointer receiver on a value (it takes the address of the value)", rule)
+			}
+			recv = "(some " + atom(recv) + ")"
 		case !wantPtr && havePtr:
 			recv = f.deref(recv)
 		}

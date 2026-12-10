@@ -45,6 +45,7 @@ type copySrc struct {
 	zero  bool
 	rng   bool
 	tuple bool
+	res   int // the value of the tuple
 }
 
 // copyOut is a copy of a local at the statement at, with the rule that
@@ -138,7 +139,7 @@ func (f *funcCtx) localCopies(body *ast.BlockStmt, params map[*types.Var]bool) *
 				case len(n.Values) == len(n.Names):
 					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Values[i], at: n})
 				default:
-					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Values[0], at: n, tuple: true})
+					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Values[0], at: n, tuple: true, res: i})
 				}
 			}
 		case *ast.AssignStmt:
@@ -154,7 +155,7 @@ func (f *funcCtx) localCopies(body *ast.BlockStmt, params map[*types.Var]bool) *
 				if len(n.Lhs) == len(n.Rhs) {
 					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Rhs[i], at: n})
 				} else if len(n.Rhs) == 1 {
-					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Rhs[0], at: n, tuple: true})
+					lc.srcs[v] = append(lc.srcs[v], copySrc{e: n.Rhs[0], at: n, tuple: true, res: i})
 				}
 			}
 		case *ast.TypeSwitchStmt:
@@ -214,8 +215,13 @@ func (lc *localCopies) ruleOfSrc(s copySrc) string {
 		if s.e == nil {
 			return RuleHeap
 		}
-		if _, ok := ast.Unparen(s.e).(*ast.CallExpr); ok {
-			return RuleSummary // t, err := f(): the result of a call
+		if c, ok := ast.Unparen(s.e).(*ast.CallExpr); ok {
+			// t, err := f(): the result of a call is new unless it can
+			// share the memory of an argument (issue #88).
+			if lc.f.t.resultSharesN(c, s.res) {
+				return RuleSummary
+			}
+			return ""
 		}
 		// t, ok := m[k], t, ok := x.(T), t, ok := <-ch.
 		return lc.ruleOfPlace(s.e, s.at)
@@ -243,8 +249,11 @@ func (lc *localCopies) ruleOfValue(e ast.Expr, at ast.Node) string {
 			return lc.ruleOfValue(x.Args[0], at) // a conversion
 		}
 		// The result can share memory with the arguments: a fact about
-		// the function.
-		return RuleSummary
+		// the function (issue #88).
+		if t.resultShares(x) {
+			return RuleSummary
+		}
+		return ""
 	case *ast.Ident:
 		if isNil(t.info, x) {
 			return ""
@@ -471,13 +480,22 @@ func (lc *localCopies) findCopies() {
 				rule = RuleHeap // a conversion: a copy
 				break
 			}
-			rule = RuleSummary // the callee can keep the copy
+			if t.callKeeps(p, e) {
+				rule = RuleSummary // the callee can keep the copy
+			}
 		case *ast.SelectorExpr:
 			// A method with a value receiver gets a copy.
 			if s, ok := t.info.Selections[p]; ok && s.Kind() == types.MethodVal {
 				if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil {
 					if _, ptr := sig.Recv().Type().Underlying().(*types.Pointer); !ptr && !types.IsInterface(sig.Recv().Type()) {
-						rule = RuleSummary
+						// Unless the method does not keep it (issue #88).
+						var call *ast.CallExpr
+						if i > 0 {
+							call, _ = stack[i-1].(*ast.CallExpr)
+						}
+						if call == nil || ast.Unparen(call.Fun) != p || t.callKeeps(call, e) {
+							rule = RuleSummary
+						}
 					}
 				}
 			}
@@ -763,8 +781,12 @@ func (t *translator) freshLocals(body *ast.BlockStmt) map[*types.Var]bool {
 	bad := map[*types.Var]bool{}
 	isNew := func(e ast.Expr) bool {
 		switch x := ast.Unparen(e).(type) {
-		case *ast.CompositeLit, *ast.CallExpr:
+		case *ast.CompositeLit:
 			return true
+		case *ast.CallExpr:
+			// A result that is a place of an argument is not new
+			// (issue #88).
+			return !t.resultShares(x)
 		case *ast.UnaryExpr:
 			_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
 			return ok && x.Op == token.AND

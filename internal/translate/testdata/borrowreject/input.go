@@ -23,14 +23,6 @@ func set(p *int) {
 	*p = 1
 }
 
-func get(p *int) int {
-	return *p
-}
-
-func (b *Box) Len() int {
-	return len(b.items)
-}
-
 var global Box
 
 func idx() int { return 0 }
@@ -79,16 +71,4 @@ func setInt(p *int, a []int) {
 // ValueParam: the caller sees the writes to the slice of b.
 func ValueParam(b Box) {
 	fill(b.items)
-}
-
-// ReadOnly: a call that reads through the pointer can keep it.
-func ReadOnly() int {
-	x := 1
-	return get(&x)
-}
-
-// ReadOnlyRecv: the same for a method with a pointer receiver.
-func ReadOnlyRecv() int {
-	var b Box
-	return b.Len()
 }
