@@ -32,6 +32,33 @@
   ],
   "unsupported": [
     {
+      "name": "a copy of a pointer in a function that writes through a pointer",
+      "count": 3,
+      "rules": {
+        "level-2": 2,
+        "list-walk": 1
+      },
+      "positions": [
+        "shared/shared.go:59:11",
+        "shared/shared.go:108:7",
+        "shared/shared.go:110:7"
+      ]
+    },
+    {
+      "name": "a copy of a slice or map shares its memory",
+      "count": 3,
+      "rules": {
+        "copy-not-written": 1,
+        "move": 1,
+        "unclassified": 1
+      },
+      "positions": [
+        "shared/shared.go:40:7",
+        "shared/shared.go:48:7",
+        "shared/shared.go:79:7"
+      ]
+    },
+    {
       "name": "channels",
       "count": 3,
       "positions": [
@@ -41,13 +68,248 @@
       ]
     },
     {
+      "name": "a slice argument that the function writes must be a variable",
+      "count": 2,
+      "rules": {
+        "borrow": 2
+      },
+      "positions": [
+        "shared/shared.go:34:12",
+        "shared/shared.go:91:6"
+      ]
+    },
+    {
+      "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
+      "count": 2,
+      "rules": {
+        "alias": 1,
+        "borrow": 1
+      },
+      "positions": [
+        "shared/shared.go:34:12",
+        "shared/shared.go:97:7"
+      ]
+    },
+    {
+      "name": "the address of a variable (two names for one value)",
+      "count": 2,
+      "rules": {
+        "alias": 1,
+        "borrow": 1
+      },
+      "positions": [
+        "shared/shared.go:27:7",
+        "shared/shared.go:91:6"
+      ]
+    },
+    {
+      "name": "a slice in a struct or a slice shares its memory",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:103:21"
+      ]
+    },
+    {
+      "name": "comparison of two pointers (the model has no pointer identity)",
+      "count": 1,
+      "rules": {
+        "level-2": 1
+      },
+      "positions": [
+        "shared/shared.go:66:9"
+      ]
+    },
+    {
       "name": "make of this type",
       "count": 1,
       "positions": [
         "shapes/shapes.go:27:8"
       ]
+    },
+    {
+      "name": "return of a pointer that is not new shares memory with the caller",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:54:9"
+      ]
+    },
+    {
+      "name": "this use of append",
+      "count": 1,
+      "rules": {
+        "not-shared": 1
+      },
+      "positions": [
+        "shared/shared.go:72:2"
+      ]
     }
   ],
-  "other": [],
+  "sharedMemory": [
+    {
+      "rule": "alias",
+      "text": "a new name for a known place (design 3.2)",
+      "count": 2,
+      "reasons": [
+        {
+          "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
+          "count": 1
+        },
+        {
+          "name": "the address of a variable (two names for one value)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:27:7",
+        "shared/shared.go:97:7"
+      ]
+    },
+    {
+      "rule": "borrow",
+      "text": "a place as the argument of a call (design 3.3)",
+      "count": 4,
+      "reasons": [
+        {
+          "name": "a slice argument that the function writes must be a variable",
+          "count": 2
+        },
+        {
+          "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
+          "count": 1
+        },
+        {
+          "name": "the address of a variable (two names for one value)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:34:12",
+        "shared/shared.go:34:12",
+        "shared/shared.go:91:6",
+        "shared/shared.go:91:6"
+      ]
+    },
+    {
+      "rule": "move",
+      "text": "the first name is not used after the copy (design 3.4)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a slice or map shares its memory",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:40:7"
+      ]
+    },
+    {
+      "rule": "copy-not-written",
+      "text": "neither name is written (design 3.4)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a slice or map shares its memory",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:48:7"
+      ]
+    },
+    {
+      "rule": "summary",
+      "text": "a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)",
+      "count": 2,
+      "reasons": [
+        {
+          "name": "a slice in a struct or a slice shares its memory",
+          "count": 1
+        },
+        {
+          "name": "return of a pointer that is not new shares memory with the caller",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:54:9",
+        "shared/shared.go:103:21"
+      ]
+    },
+    {
+      "rule": "list-walk",
+      "text": "a pointer that walks a list in a function that writes (design 3.6)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a pointer in a function that writes through a pointer",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:59:11"
+      ]
+    },
+    {
+      "rule": "level-2",
+      "text": "two names that live on or that the program chooses at run time: a heap (design 4)",
+      "count": 3,
+      "reasons": [
+        {
+          "name": "a copy of a pointer in a function that writes through a pointer",
+          "count": 2
+        },
+        {
+          "name": "comparison of two pointers (the model has no pointer identity)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:66:9",
+        "shared/shared.go:108:7",
+        "shared/shared.go:110:7"
+      ]
+    },
+    {
+      "rule": "not-shared",
+      "text": "no shared memory: a translation that is missing",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "this use of append",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:72:2"
+      ]
+    },
+    {
+      "rule": "unclassified",
+      "text": "the check cannot tell, or no rule of the design accepts it",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a slice or map shares its memory",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:79:7"
+      ]
+    }
+  ],
+  "other": [
+    {
+      "position": "shared/shared.go:59:2",
+      "message": "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates"
+    }
+  ],
   "packages": []
 }

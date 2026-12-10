@@ -35,7 +35,9 @@ For a package "abs", gen writes:
   <lean>/<root>.lean              imports the proofs
 
 needs looks at the code that check translates (the code that the contracts
-reach), and does not stop at the first error. Its flags:
+reach), and does not stop at the first error. It counts the uses that share
+memory by the rule of docs/design/shared-memory.md that would accept them.
+Its flags:
   -all    look at all the code of the packages, with or without contracts
   -json   print JSON
 

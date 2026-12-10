@@ -1,0 +1,113 @@
+// Package shared has one use for each rule of the design for shared memory
+// (docs/design/shared-memory.md). go2lean needs -all counts them by rule.
+package shared
+
+import "sort"
+
+type Node struct {
+	Val  int
+	Next *Node
+}
+
+type List struct {
+	head *Node
+}
+
+type Config struct {
+	N int
+}
+
+type Box struct {
+	items []int
+}
+
+// Alias: p is the place x (design 3.2).
+func Alias() int {
+	x := Config{N: 1}
+	p := &x
+	p.N = 2
+	return x.N
+}
+
+// Borrow: a part of a slice as an argument that the call writes (3.3).
+func Borrow(a []int, k int) {
+	sort.Ints(a[:k])
+}
+
+// Move: a is not used after the copy (3.4).
+func Move() []int {
+	a := []int{1, 2}
+	b := a
+	b[0] = 3
+	return b
+}
+
+// NotWritten: neither a nor b is written (3.4).
+func NotWritten() int {
+	a := []int{1, 2}
+	b := a
+	return len(a) + len(b)
+}
+
+// Front: the result is a place of the parameter (3.5).
+func (l *List) Front() *Node {
+	return l.head
+}
+
+// Walk: p walks the list and writes (3.6).
+func (l *List) Walk() {
+	for p := l.head; p != nil; p = p.Next {
+		p.Val++
+	}
+}
+
+// Same: p and q are two names for one node, compared at run time (4).
+func Same(p, q *Node) bool {
+	return p == q
+}
+
+// NotShared: a = append(a, b...) shares no memory.
+func NotShared(b []int) []int {
+	a := []int{}
+	a = append(a, b...)
+	return a
+}
+
+// Unclassified: two slices of one array, both written.
+func Unclassified() {
+	a := []int{1, 2}
+	b := a
+	b[0] = 3
+	a[1] = 4
+}
+
+func set(c *Config) {
+	c.N = 1
+}
+
+// BorrowAddr: &x as an argument that the call writes (3.3).
+func BorrowAddr() int {
+	var c Config
+	set(&c)
+	return c.N
+}
+
+// AliasPart: b is the place a[1:] (3.2).
+func AliasPart(a []int) {
+	b := a[1:]
+	b[0] = 1
+}
+
+// Keep: the function keeps its parameter (3.5).
+func Keep(items []int) *Box {
+	return &Box{items: items}
+}
+
+// Choose: the place of p is not the same on all paths (4).
+func Choose(c bool, x, y *Node) {
+	p := x
+	if c {
+		p = y
+	}
+	p.Val = 1
+}

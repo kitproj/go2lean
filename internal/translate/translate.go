@@ -111,6 +111,10 @@ type Error struct {
 	Name string
 	// Issue is the open GitHub issue that adds it, or 0.
 	Issue int
+	// Rule is, for an Unsupported construct that shares memory, the rule
+	// of docs/design/shared-memory.md that would accept the use (RuleAlias
+	// and the others, see shared.go). Else it is empty.
+	Rule string
 }
 
 // The kinds of Error.
@@ -303,6 +307,10 @@ type translator struct {
 	used  map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
 	funcNames map[string]bool // package-level function names
+
+	// shared are the facts about each function body that the rules of
+	// shared memory use (see shared.go).
+	shared map[*ast.FuncDecl]*sharedFacts
 
 	// sortTypes are the named slice types with Len, Less and Swap in the
 	// standard form, for sort.Sort and sort.Stable (see sorttype.go).

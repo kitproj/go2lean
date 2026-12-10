@@ -85,6 +85,8 @@ In Go the results of `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, 
 
 The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in one call are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
 
+`docs/design/shared-memory.md` is the design that will accept most of these uses. `go2lean needs` gives, for each use, the rule of the design that would accept it (see section 3 of `docs/tutorial.md`).
+
 ## Function values
 
 A function type `func(A, B) C` is a Lean function `A → B → GoM C`: a call can panic. A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result and a local variable. It cannot be an element of a slice, a map, an array, a pointer or a struct.
