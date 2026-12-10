@@ -23,7 +23,7 @@ Models of the output, process and synchronisation functions: `fmt.Print*`,
 | `m.Lock()`, `m.Unlock()`, `m.RLock()`, `m.RUnlock()` on a `sync.RWMutex` | `Std.rwLock`, `Std.rwUnlock`, `Std.rwRLock`, `Std.rwRUnlock` |
 
 Output is an effect that a proof does not depend on: a model of a function that
-writes does nothing, as the model of `fmt.Sprintf` does not know the text. So a
+writes does nothing. So a
 proof is about what the function returns and not about what it writes. For the
 same reason the results of a function that writes (the count and the error of
 `fmt.Fprintf`) are not available: the translator permits the call as a

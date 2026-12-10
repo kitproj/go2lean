@@ -426,19 +426,15 @@ Each model takes an `Option` and panics if it is nil, as Ptr.modify does. -/
 /-! ## Output to a builder or a buffer
 
 The text of the call is `sprintfText` of the format and the arguments, as for
-`fmt.Sprintf`, so a proof knows only that the bytes of `fmt.Sprintf` are
-written. The results are the count and a nil error, as Go gives for these
+`fmt.Sprintf`, so a proof knows that the bytes of `fmt.Sprintf` are
+written, and which bytes where the model knows the text. The results are the count and a nil error, as Go gives for these
 writers. -/
-
-/-- The text of `fmt.Fprintln(w, args...)`: an `opaque` function of the
-arguments, as `sprintText` is. -/
-opaque sprintlnText : List FmtArg → GoString := fun _ => default
 
 /-- The bytes of `s` written to a builder: the same as `builderWriteString`, but
 it does not panic when the length gets to 2^63. The text of a print function
-is not known (`opaque`), so a proof cannot show that it is short; no machine
-has the 2^63 bytes that a longer text needs, so in that case the model keeps
-the builder as it is. -/
+can be one that the model does not know (`opaque`), so a proof cannot always
+show that it is short; no machine has the 2^63 bytes that a longer text
+needs, so in that case the model keeps the builder as it is. -/
 def builderPrintText (b : Builder) (s : GoString) : GoM (Int64 × Option Err × Builder) :=
   if h : b.data.size + s.size < 2 ^ 63 then
     pure (s.len, none, { data := ⟨b.data.data ++ s.data, by simpa using h⟩ })

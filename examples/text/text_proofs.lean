@@ -286,4 +286,19 @@ theorem Wrap.correct : Wrap.spec := by
     · left; right; exact ⟨⟨hh.1, hh.2.1⟩, by omega⟩
 go_spec Wrap.correct
 
+theorem Format.correct : Format.spec := by
+  intro a b c d e f g h t s
+  go_verify [Format]
+go_spec Format.correct
+
+theorem FormatOther.correct : FormatOther.spec := by
+  intro n s
+  go_verify [FormatOther]
+go_spec FormatOther.correct
+
+theorem SprintAll.correct : SprintAll.spec := by
+  intro a e t s
+  go_verify [SprintAll]
+go_spec SprintAll.correct
+
 end examples.text

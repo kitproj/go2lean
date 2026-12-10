@@ -200,18 +200,49 @@ func RoundTrip(n int) (int, error) {
 	return strconv.Atoi(strconv.Itoa(n))
 }
 
-// Sprintf is fmt.Sprintf. The model does not know the text.
+// Sprintf is fmt.Sprintf. The model knows the text (issue #125): s, "=",
+// the digits of n, " (", "true" or "false" and ")". The bound counts 21
+// bytes for n, 5 for b and the 10 bytes of the format.
 //
-//lean:ensures len(result) >= 0
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(result) <= len(s) + 36
 func Sprintf(s string, n int, b bool) string {
 	return fmt.Sprintf("%s=%d (%v)", s, n, b)
 }
 
-// Sprint is fmt.Sprint. The model does not know the text.
+// Sprint is fmt.Sprint. The model knows the text: Go puts a space between
+// two arguments when neither is a string, so here there is no space.
 //
-//lean:ensures len(result) >= 0
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(result) <= len(s) + 45
 func Sprint(n int, s string, u uint8) string {
 	return fmt.Sprint(n, s, u)
+}
+
+// Format prints integers of each width, a bool and a string with %d, %v,
+// %s, %t and %%. The differential test checks each byte of the text.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(result) <= 2*len(s) + 230
+func Format(a int8, b int16, c int32, d int64, e uint8, f uint16, g uint32, h uint64, t bool, s string) string {
+	return fmt.Sprintf("%d %v|%d,%v;%d %d%v %v %t%%%s %v", a, b, c, d, e, f, g, h, t, s, s)
+}
+
+// FormatOther has verbs that the model does not know (%q, %x and a width):
+// the text is opaque, and Go gives the same text for the same arguments.
+//
+//lean:ensures len(result) >= 0
+func FormatOther(n int, s string) string {
+	return fmt.Sprintf("%q %x %5d", s, n, n)
+}
+
+// SprintAll is fmt.Sprint of each kind: Go puts a space between two
+// arguments when neither is a string.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(result) <= 3*len(s) + 120
+func SprintAll(a int8, e uint64, t bool, s string) string {
+	return fmt.Sprint(a, e, t, s, a, s, s, t)
 }
 
 // Wrap gives an error that wraps the error of strconv.Atoi.

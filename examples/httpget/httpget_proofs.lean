@@ -49,9 +49,18 @@ theorem HTTPGetAction.GetPort.correct : HTTPGetAction.GetPort.spec := by
        simp_all)
 go_spec HTTPGetAction.GetPort.correct
 
+/-- The text has the bytes of the scheme ("http", or the scheme in lower
+case), of the port and of the path (issue #125). -/
 theorem HTTPGetAction.GetURL.correct : HTTPGetAction.GetURL.spec := by
   intro a
-  go_verify [HTTPGetAction.GetURL]
+  vcgen [HTTPGetAction.GetURL]
+  all_goals go_norm
+  all_goals by_cases h : a.Scheme.data.size = 0
+  all_goals simp only [h, true_implies, not_true_eq_false, false_implies, not_false_eq_true,
+    and_true, true_and] at *
+  all_goals (try obtain ⟨hp, -⟩ := ‹_ ∧ _›)
+  all_goals (try subst_vars)
+  all_goals (simp only [GoString.ofList, List.size_toArray, List.length_cons, List.length_nil] at *; omega)
 go_spec HTTPGetAction.GetURL.correct
 
 end examples.httpget
