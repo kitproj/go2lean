@@ -121,6 +121,10 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.StrReader", true
 		}
+	case "strings.Replacer":
+		if !ptr {
+			return "Go2Lean.Replacer", true
+		}
 	case "io.Writer":
 		if !ptr {
 			return "Go2Lean.Writer", true
@@ -442,6 +446,12 @@ func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) 
 			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
 		}
 		return term, sysValue, true
+	case "strings.Replacer.Replace":
+		if _, isPtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer); !isPtr {
+			return t.unsupported(c, "Replace on a strings.Replacer that is not a pointer (strings.NewReplacer gives a *strings.Replacer)"), sysValue, true
+		}
+		// The receiver is a pointer: the model panics if it is nil.
+		return "Std.replacerReplace " + atom(f.value(sel.X)) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysValue, true
 	case "net/url.Userinfo.Username", "net/url.Userinfo.Password", "net/url.Userinfo.String":
 		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
 			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true

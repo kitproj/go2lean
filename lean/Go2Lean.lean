@@ -6,6 +6,7 @@ import Go2Lean.Show
 import Go2Lean.Std
 import Go2Lean.Strings
 import Go2Lean.StringsMore
+import Go2Lean.Replacer
 import Go2Lean.Slices
 import Go2Lean.Bytes
 import Go2Lean.Funcs
