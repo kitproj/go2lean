@@ -134,12 +134,14 @@ type Error struct {
 	Pos token.Position
 	Msg string
 
-	// Kind is NoModel for a call of a library function with no model, and
+	// Kind is NoModel for a library function, type or variable with no
+	// model, OtherModule for a use of a package of another module, and
 	// Unsupported for a construct that the translator does not support.
 	// Else it is empty.
 	Kind string
-	// Name is the function ("strings.Fields") for NoModel, and the construct
-	// ("channels") for Unsupported.
+	// Name is the function, type or variable ("strings.Fields") for
+	// NoModel and OtherModule, and the construct ("channels") for
+	// Unsupported.
 	Name string
 	// Issue is the open GitHub issue that adds it, or 0.
 	Issue int
@@ -153,6 +155,9 @@ type Error struct {
 const (
 	NoModel     = "no-model"
 	Unsupported = "unsupported"
+	// OtherModule is a use of a package of another module, which go2lean
+	// does not translate (issue #78).
+	OtherModule = "other-module"
 	// Internal is a failure of go2lean itself, not a missing feature.
 	Internal = "internal"
 )
@@ -658,10 +663,13 @@ func packedParam(call *ast.CallExpr, callee *types.Func) int {
 }
 
 // isDep tells if a package is another package of the program, which
-// go2lean translates too: its import path has a domain (a dot in its first
-// element), as module paths do and standard library paths do not.
+// go2lean translates too: a package of the module (go list gives its
+// module), or, with no module, a package whose import path has a domain (a
+// dot in its first element), as module paths do and standard library paths
+// do not. A package of another module is not: go2lean does not translate
+// it (otherModule).
 func (t *translator) isDep(p *types.Package) bool {
-	if p == nil || p == t.pkg {
+	if p == nil || p == t.pkg || t.otherModule(p) {
 		return false
 	}
 	if t.opts.modules[p.Path()] != "" {
@@ -829,8 +837,15 @@ func unnamedRecv(fn *types.Func) bool {
 // Iter`) has a prime too. In the body of `def List.Iter`, Lean reads `Iter`
 // as the function itself, and in the other methods of `List` as `List.Iter`,
 // not as the type.
+//
+// A method with a name that Lean or go2lean makes in the namespace of the
+// type (madeName: `isNil` of an interface, `chainLength`, `mk`) has a prime
+// too: else Lean has two definitions of one name (issue #107).
 func (t *translator) methodName(named *types.Named, name string) string {
 	if plainNamed(named) && name != "" && name[0] >= 'a' && name[0] <= 'z' {
+		return leanName(name + "'")
+	}
+	if madeName(named.Origin(), name) {
 		return leanName(name + "'")
 	}
 	if p := named.Obj().Pkg(); p != nil {
@@ -887,17 +902,12 @@ func (t *translator) qualified(name string) string {
 
 // hasMember tells if a type of the package has a member in Lean with the
 // name: a field or a method of a struct, a case or a method of the sum
-// type of an interface, or a name that Lean makes for the type (mk).
+// type of an interface, or a name that Lean or go2lean makes for the type
+// (madeName).
 func (t *translator) hasMember(named *types.Named, name string) bool {
 	named = named.Origin()
-	switch named.Underlying().(type) {
-	case *types.Struct, *types.Interface:
-		// Lean makes these for a structure and an inductive type: a
-		// function mk of the package, called in a method, is T.mk.
-		switch name {
-		case "mk", "rec", "recOn", "casesOn", "noConfusion", "noConfusionType", "ctorIdx", "sizeOf":
-			return true
-		}
+	if madeName(named, name) {
+		return true
 	}
 	for i := 0; i < named.NumMethods(); i++ {
 		if named.Method(i).Name() == name {
@@ -921,6 +931,68 @@ func (t *translator) hasMember(named *types.Named, name string) bool {
 			if im.Name() == name {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// leanMadeNames are the names that Lean makes in the namespace of a
+// structure (a struct) or of an inductive type (the sum type of an
+// interface), as Lean 4.36 makes them. The names with a number
+// (`rec_1`, `below_1`, `brecOn_1`, `_sizeOf_1`) are in madeName.
+var leanMadeNames = map[string]bool{
+	"mk": true, "rec": true, "recOn": true, "casesOn": true, "noConfusion": true, "noConfusionType": true,
+	"ctorIdx": true, "ctorElim": true, "ctorElimType": true, "below": true, "brecOn": true, "sizeOf": true,
+}
+
+// madeName tells if Lean or go2lean makes a definition with the name in the
+// namespace of the type (issue #107), besides its fields and methods:
+//
+//   - for a struct and for an interface, the names that Lean makes for a
+//     structure and an inductive type (leanMadeNames);
+//   - for an interface, the case nil and the function isNil of its sum type
+//     (interfaceDecl);
+//   - for a struct with one field that points to itself, chainLength,
+//     chainLength_none and chainLength_some (structDecl);
+//   - for a struct that is an error, errType_name, errType_error and
+//     errType_unwrap (errTypeInstance).
+//
+// It does not depend on the package that translates the type, so a call
+// of a method of another package of the program has the same name.
+func madeName(named *types.Named, name string) bool {
+	switch u := named.Underlying().(type) {
+	case *types.Interface:
+		return leanMadeNames[name] || leanNumbered(name) || name == "nil" || name == "isNil"
+	case *types.Struct:
+		if leanMadeNames[name] || leanNumbered(name) {
+			return true
+		}
+		switch name {
+		case "chainLength", "chainLength_none", "chainLength_some":
+			self := 0
+			for i := 0; i < u.NumFields(); i++ {
+				if p, ok := u.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), named) {
+					self++
+				}
+			}
+			return self == 1
+		case "errType_name", "errType_error", "errType_unwrap":
+			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
+		}
+	}
+	return false
+}
+
+// leanNumbered tells if Lean can make the name for a nested or a recursive
+// type: rec_1, below_1, brecOn_1, and _sizeOf_1 and the others.
+func leanNumbered(name string) bool {
+	if strings.HasPrefix(name, "_sizeOf_") {
+		return true
+	}
+	for _, p := range []string{"rec_", "below_", "brecOn_"} {
+		if n, ok := strings.CutPrefix(name, p); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+			return true
 		}
 	}
 	return false
@@ -1576,7 +1648,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		if f.Embedded() {
 			t.unsupportedFix(s, "embedded fields",
 				fmt.Sprintf("embedded field %s of type %s in struct %s", f.Name(), types.TypeString(f.Type(), t.qualifier), s.Name.Name),
-				"give the field a name, for example `mu sync.Mutex`, and go through it where the code uses the promoted methods or fields (`c.mu.Lock()`)")
+				embeddedFix(f, s.Name.Name, t.qualifier))
 			continue
 		}
 		ty := t.leanType(f.Type(), s)

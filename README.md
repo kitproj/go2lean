@@ -50,17 +50,17 @@ go2lean reads the export data that the go command writes, and a go2lean built wi
 go2lean init                                 # make a Lake project next to go.mod that uses the Go2Lean library
 go2lean gen ./mypkg                          # translate; make a proof stub for each new function
 go2lean check ./...                          # gen each package with contracts, then build and check the proofs
-go2lean needs ./...                          # list the library calls with no model and the unsupported constructs
+go2lean needs ./...                          # list the library code with no model and the unsupported constructs
 go2lean run-diff ./mypkg                     # run the Go code and the Lean model on the same inputs
 go2lean explore ./mypkg                      # search the concurrent programs for a deadlock or a panic
 ```
 
 When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.
 
-`needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the calls by function, puts the function with the most calls first, and gives the open issue for each function or the links to search for one and open one. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. If `go list` fails on a package (a missing import, or code that does not compile), `needs` gives the error of `go list` for that package and goes on with the others. For example:
+`needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the uses by function (or type, or variable), puts the one with the most uses first, and gives the open issue for each one or the links to search for one and open one. The uses of packages of other modules, which go2lean does not translate (issue #78), have a heading of their own. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. If `go list` fails on a package (a missing import, or code that does not compile), `needs` gives the error of `go list` for that package and goes on with the others. For example:
 
 ```
-Library functions with no model: 1, at 2 places
+Library code with no model: 1, at 2 places
 
     2  os.Getenv
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getenv or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getenv

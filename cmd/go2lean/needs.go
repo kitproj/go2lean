@@ -17,8 +17,12 @@ const maxPositions = 5
 
 // needsReport is the output of go2lean needs.
 type needsReport struct {
-	// Models are the library functions with no model, the most calls first.
+	// Models are the library functions, types and variables with no model,
+	// the most uses first.
 	Models []need `json:"models"`
+	// OtherModules are the functions, types and variables of packages of
+	// other modules, which go2lean does not translate (issue #78).
+	OtherModules []need `json:"otherModules"`
 	// Unsupported are the constructs that go2lean does not support yet.
 	Unsupported []need `json:"unsupported"`
 	// SharedMemory are the unsupported constructs that share memory, by
@@ -74,8 +78,9 @@ type packageError struct {
 // constructs in the packages in dirs. It does not stop at the first error.
 // It returns false if a package could not be read.
 func needs(dirs []string, opts translate.Options, asJSON bool, stdout io.Writer) bool {
-	rep := needsReport{Models: []need{}, Unsupported: []need{}, SharedMemory: []sharedRule{}, Other: []otherError{}, Packages: []packageError{}}
+	rep := needsReport{Models: []need{}, OtherModules: []need{}, Unsupported: []need{}, SharedMemory: []sharedRule{}, Other: []otherError{}, Packages: []packageError{}}
 	models := map[string]*need{}
+	others := map[string]*need{}
 	unsupported := map[string]*need{}
 	add := func(m map[string]*need, e *translate.Error, pos string) {
 		n := m[e.Name]
@@ -109,6 +114,8 @@ func needs(dirs []string, opts translate.Options, asJSON bool, stdout io.Writer)
 			switch e.Kind {
 			case translate.NoModel:
 				add(models, e, pos)
+			case translate.OtherModule:
+				add(others, e, pos)
 			case translate.Unsupported:
 				add(unsupported, e, pos)
 				if e.Rule != "" {
@@ -129,6 +136,7 @@ func needs(dirs []string, opts translate.Options, asJSON bool, stdout io.Writer)
 		}
 	}
 	rep.Models = sortNeeds(models, true)
+	rep.OtherModules = sortNeeds(others, false)
 	rep.Unsupported = sortNeeds(unsupported, false)
 	for _, r := range translate.Rules {
 		if sr := rules[r.Key]; sr != nil {
@@ -223,7 +231,11 @@ func printNeeds(w io.Writer, rep needsReport) {
 			fmt.Fprintf(w, "       at: %s\n", positions(n.Positions))
 		}
 	}
-	section("Library functions with no model", rep.Models)
+	section("Library code with no model", rep.Models)
+	if len(rep.OtherModules) > 0 {
+		fmt.Fprintln(w)
+		section("Code from other modules, which go2lean does not translate", rep.OtherModules)
+	}
 	fmt.Fprintln(w)
 	section("Unsupported constructs", rep.Unsupported)
 	if len(rep.SharedMemory) > 0 {

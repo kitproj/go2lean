@@ -1,4 +1,4 @@
-Library functions with no model: 3, at 5 places
+Library code with no model: 3, at 5 places
 
     3  os.Getuid
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getuid or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getuid
@@ -11,6 +11,16 @@ Library functions with no model: 3, at 5 places
     1  os.Hostname
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Hostname or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname
        at: greet/greet.go:16:15
+
+Code from other modules, which go2lean does not translate: 2, at 3 places
+
+    2  github.com/acme/lib.Parse
+       issue: https://github.com/kitproj/go2lean/issues/78
+       at: acme/acme.go:8:35, acme/acme.go:8:50
+
+    1  github.com/acme/lib.Point
+       issue: https://github.com/kitproj/go2lean/issues/78
+       at: acme/acme.go:11:1
 
 Unsupported constructs: 13, at 19 places
 

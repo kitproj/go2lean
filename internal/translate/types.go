@@ -89,7 +89,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 				return l
 			}
 		}
-		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
+		return t.unsupportedNamed(at, ty)
 	case *types.Tuple:
 		if ty.Len() == 0 {
 			return "Unit"
