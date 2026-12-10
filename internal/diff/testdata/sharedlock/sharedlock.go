@@ -186,6 +186,16 @@ func LocalLock(v int64) bool {
 	return b == v
 }
 
+// FreshLock locks the mutex of a new *S in a local variable: the lock gives
+// the variable a new value, so it is mutable in Lean (before the fix of
+// issue #152 the Lean did not build).
+func FreshLock(v int64) int64 {
+	p := &S{x: v}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.x
+}
+
 // Run calls each function on a new *S, with one goroutine, for the
 // differential test. A call of a method that locks writes s, so it is a
 // statement.
@@ -221,5 +231,5 @@ func Run(v int64) int64 {
 	}
 	s.Loop(3)
 	g := s.Get()
-	return n + g
+	return n + g + FreshLock(v)
 }

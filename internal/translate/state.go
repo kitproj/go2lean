@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -308,9 +309,23 @@ func (t *translator) sharedPlace(e ast.Expr) bool {
 
 // syncRecv translates the receiver of an operation on an atomic or a
 // sync.Map: a place that another goroutine can reach gets a new value of
-// the world first.
+// the world first. For an atomic that is a field of a struct that the
+// function can write, the statement made the struct new before (hoistAcquire,
+// issue #152), so the operation is the one of one goroutine on that value.
 func (f *funcCtx) syncRecv(c *ast.CallExpr, op *stateOp, recv string) string {
-	if !f.t.sharedSync(op) {
+	t := f.t
+	place, unknown := t.atomicHavoc(c)
+	switch {
+	case place != nil:
+		f.needIO(c)
+		if !f.havocked[c] {
+			t.unsupported(c, "the operation "+op.method+" of an atomic that another goroutine can reach, here (in a loop condition, a case, a defer or an argument of an operation that is not run each time): it makes the struct that holds the atomic unknown, and the model does that before the statement (put the operation in a statement of its own: v := x.Load())")
+		}
+		return recv
+	case unknown:
+		f.lockGuard(c)
+	}
+	if !t.sharedSync(op) {
 		return recv
 	}
 	f.needIO(c)
@@ -318,6 +333,21 @@ func (f *funcCtx) syncRecv(c *ast.CallExpr, op *stateOp, recv string) string {
 		return "(← Std.syncMapShared " + atom(recv) + ")"
 	}
 	return "(← Std.syncShared " + atom(recv) + ")"
+}
+
+// acquire tells if the operation is an acquire in the Go memory model: it
+// reads the atomic or the sync.Map, so it can see a write of another
+// goroutine and the writes that came before it there. A Store or a Delete
+// only writes (a release): as an Unlock, it makes no write of another
+// goroutine visible.
+func (op *stateOp) acquire() bool {
+	switch op.typ {
+	case "Atomic":
+		return op.method != "Store"
+	case "SyncMap":
+		return op.method == "Load" || op.method == "LoadOrStore" || op.method == "LoadAndDelete"
+	}
+	return false
 }
 
 // lockHavoc gives the struct whose memory a call c of Lock or RLock makes
@@ -350,7 +380,45 @@ func (t *translator) lockHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
 	if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
 		return nil, false // a promoted method: mutexRecv rejects it
 	}
-	switch m := ast.Unparen(sel.X).(type) {
+	return t.guardedStruct(sel.X)
+}
+
+// atomicHavoc gives the struct whose memory an acquire c on an atomic or a
+// sync.Map makes unknown (issue #152), as lockHavoc does for a Lock: another
+// goroutine can write the struct and then the atomic (s.data = v, then
+// s.ready.Store(true)), and a Load that sees the atomic must see the struct
+// too. So s.ready.Load() with s a pointer makes *s new (hoistAcquire), and
+// the Load reads the atomic of the new value. A Store is a release and makes
+// nothing new. unknown is true for an atomic or a sync.Map that is shared
+// but not a field of a struct that the function can write (a package-level
+// variable, an element of a slice): its value is new at each operation
+// (syncRecv), and lockGuard checks what it can publish.
+func (t *translator) atomicHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
+	op := t.stateOpOf(c)
+	if op == nil || !op.acquire() {
+		return nil, false
+	}
+	return t.guardedStruct(op.recv)
+}
+
+// acquireHavoc is lockHavoc or atomicHavoc: the struct that a Lock or an
+// atomic acquire makes unknown.
+func (t *translator) acquireHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
+	if place, unknown := t.lockHavoc(c); place != nil || unknown {
+		return place, unknown
+	}
+	return t.atomicHavoc(c)
+}
+
+// guardedStruct gives the struct that holds the mutex, the atomic or the
+// sync.Map m, if m is memory that another goroutine can reach and is a field
+// of a struct that the function can write: the place of the struct, which an
+// acquire on m makes unknown. It gives nil and false for memory that no other
+// goroutine can reach (a local variable, a field or an array element of one
+// or of a value parameter), and nil and true for shared memory that is not
+// such a field.
+func (t *translator) guardedStruct(g ast.Expr) (place ast.Expr, unknown bool) {
+	switch m := ast.Unparen(g).(type) {
 	case *ast.Ident:
 		v, ok := t.info.Uses[m].(*types.Var)
 		if !ok {
@@ -359,16 +427,16 @@ func (t *translator) lockHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
 		if v.Parent() == t.pkg.Scope() || t.isPointer(m) {
 			return nil, true
 		}
-		return nil, false // a local mutex
+		return nil, false // a local mutex or atomic
 	case *ast.SelectorExpr:
 		if s := t.info.Selections[m]; s == nil || s.Kind() != types.FieldVal {
 			return nil, true // a variable of another package
 		}
-		if !t.sharedPlace(m) {
-			return nil, false
-		}
 		if t.isPointer(m) {
 			return nil, true // a *sync.Mutex field: it can guard any memory
+		}
+		if !t.sharedPlace(m) {
+			return nil, false
 		}
 		root, _ := t.placeRoot(m.X)
 		if root == nil {
@@ -378,21 +446,27 @@ func (t *translator) lockHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
 			return nil, true
 		}
 		return m.X, false
+	case *ast.IndexExpr:
+		if !t.sharedPlace(m) {
+			return nil, false // an element of a local array
+		}
 	}
 	return nil, true
 }
 
-// lockGuard checks a Lock or an RLock of a shared mutex that is not a field
-// of a struct that the function can write (lockHavoc gives unknown). The
-// model cannot tell what such a mutex guards. A package-level variable does
-// not change in the subset, so the mutex guards nothing that the model has,
-// unless the function reaches other memory: so the lock is an error in a
-// function with a parameter that can reach shared memory (a pointer, a
-// slice, a map or an interface; a mutex, a pointer to a mutex, an io.Writer,
-// an io.Reader and a time.Time hold nothing that the model reads).
+// lockGuard checks a Lock or an RLock of a shared mutex, or an acquire on a
+// shared atomic or sync.Map, that is not a field of a struct that the
+// function can write (acquireHavoc gives unknown). The model cannot tell what
+// such a mutex guards, or what such an atomic publishes. A package-level
+// variable does not change in the subset, so it guards nothing that the
+// model has, unless the function reaches other memory: so the call is an
+// error in a function with a parameter that can reach shared memory (a
+// pointer, a slice, a map or an interface; a mutex, an atomic, a sync.Map,
+// a pointer to one, an io.Writer, an io.Reader and a time.Time hold nothing
+// that the model reads as plain memory).
 func (f *funcCtx) lockGuard(c *ast.CallExpr) {
 	t := f.t
-	if _, unknown := t.lockHavoc(c); !unknown {
+	if _, unknown := t.acquireHavoc(c); !unknown {
 		return
 	}
 	params := allParams(f.sig)
@@ -401,6 +475,11 @@ func (f *funcCtx) lockGuard(c *ast.CallExpr) {
 	}
 	for _, p := range params {
 		if reachesData(p.Type()) {
+			if op := t.stateOpOf(c); op != nil {
+				t.unsupported(c, "the operation "+op.method+" of an atomic or a sync.Map that is not a field of a struct behind a pointer (a package-level variable, or an element of a slice), in a function with the parameter "+p.Name()+
+					", which can reach shared memory: go2lean takes an atomic to publish the struct that holds it, and does not know what this one publishes (another goroutine can write that memory and then the atomic; put the atomic in the struct that it publishes: see docs/trust.md)")
+				return
+			}
 			t.unsupported(c, "a Lock of a mutex that is not a field of a struct behind a pointer (a package-level mutex, or a *sync.Mutex), in a function with the parameter "+p.Name()+
 				", which can reach shared memory: go2lean takes a mutex to guard the struct that holds it, and does not know what this one guards (another goroutine can change that memory between an Unlock and a Lock; put the mutex in the struct that it guards: see docs/trust.md)")
 			return
@@ -409,14 +488,52 @@ func (f *funcCtx) lockGuard(c *ast.CallExpr) {
 }
 
 // reachesData tells if a value of type ty can reach memory that another
-// goroutine can change (mayShare), other than a mutex or a type whose model
-// holds no memory of the program.
+// goroutine can change, other than a mutex, an atomic, a sync.Map or a type
+// whose model holds no memory of the program. An atomic and a sync.Map that
+// another goroutine can reach have a new value at each operation (syncRecv),
+// so they need no guard.
 func reachesData(ty types.Type) bool {
-	switch path, name, _ := sysNamed(ty); path + "." + name {
+	return dataIn(ty, false, 8)
+}
+
+// dataIn tells if a value of type ty holds plain memory that another
+// goroutine can change: shared tells if the value itself is such memory (it
+// is behind a pointer or in the array of a slice).
+func dataIn(ty types.Type, shared bool, depth int) bool {
+	if depth == 0 {
+		return true
+	}
+	switch path, name, ptr := sysNamed(ty); path + "." + name {
 	case "sync.Mutex", "sync.RWMutex", "io.Writer", "io.Reader", "time.Time":
 		return false
+	case "sync.Map":
+		if !ptr {
+			return false
+		}
 	}
-	return mayShare(ty)
+	if typ, ptr, ok := stateNamed(ty); ok && typ == "Atomic" && !ptr {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return shared
+	case *types.Signature, *types.Chan:
+		return false
+	case *types.Pointer:
+		return dataIn(u.Elem(), true, depth-1)
+	case *types.Slice:
+		return dataIn(u.Elem(), true, depth-1)
+	case *types.Array:
+		return dataIn(u.Elem(), shared, depth-1)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if dataIn(u.Field(i).Type(), shared, depth-1) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 // stateWrite gives the operation if the call writes a buffer or a builder.
@@ -590,4 +707,168 @@ func (f *funcCtx) syncKey(e ast.Expr) string {
 		}
 	}
 	return t.unsupported(e, "a sync.Map key of type "+types.TypeString(ty, t.qualifier)+" (the key must have a basic type that is not a float or a named type, so that the model knows its dynamic type)")
+}
+
+// hoistAcquire makes new, before a statement, the struct of each acquire on
+// an atomic in the expressions of the statement (atomicHavoc, issue #152):
+// s.ready.Load() with s a pointer gives s a value of a new tick of the world
+// (Std.acquireSharedPtr, an input), and the operation in the statement then
+// reads and writes that value as one goroutine does (syncRecv). lhs are the
+// targets of an assignment: the statement writes them after the operation.
+//
+// In Go the operation is done where it is in the statement, so a read of the
+// struct in the same statement could be before it, and see the old memory. So
+// the statement must not read the root of the struct elsewhere (a comparison
+// of the root with nil, and len and cap of it, do not read the struct). An
+// operation in the right side of && or || on a struct that is not a variable
+// (s.in, xs[i]) is an error too: the model would read the struct (and panic
+// on a nil pointer) where Go does not.
+func (f *funcCtx) hoistAcquire(ind int, lhs []ast.Expr, exprs ...ast.Expr) {
+	t := f.t
+	type site struct {
+		c     *ast.CallExpr
+		place ast.Expr
+		cond  bool // in the right side of && or ||
+	}
+	var sites []site
+	for _, e := range exprs {
+		var stack []ast.Node
+		ast.Inspect(e, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			if _, ok := n.(*ast.FuncLit); ok {
+				return false // its body is translated with its own statements
+			}
+			if c, ok := n.(*ast.CallExpr); ok {
+				if place, _ := t.atomicHavoc(c); place != nil {
+					cond := false
+					for i, p := range stack {
+						if b, ok := p.(*ast.BinaryExpr); ok && (b.Op == token.LAND || b.Op == token.LOR) {
+							next := ast.Node(c)
+							if i+1 < len(stack) {
+								next = stack[i+1]
+							}
+							if next == b.Y {
+								cond = true
+							}
+						}
+					}
+					sites = append(sites, site{c, place, cond})
+				}
+			}
+			stack = append(stack, n)
+			return true
+		})
+	}
+	if len(sites) == 0 {
+		return
+	}
+	if f.havocked == nil {
+		f.havocked = map[*ast.CallExpr]bool{}
+	}
+	// The reads of an assignment target: its indexes.
+	var reads []ast.Expr
+	for _, l := range lhs {
+		for e := l; e != nil; {
+			switch x := ast.Unparen(e).(type) {
+			case *ast.SelectorExpr:
+				e = x.X
+			case *ast.StarExpr:
+				e = x.X
+			case *ast.IndexExpr:
+				reads = append(reads, x.Index)
+				e = x.X
+			case *ast.Ident:
+				e = nil
+			default:
+				reads = append(reads, x)
+				e = nil
+			}
+		}
+	}
+	reads = append(reads, exprs...)
+	for _, s := range sites {
+		f.havocked[s.c] = true
+	}
+	for _, s := range sites {
+		root, _ := t.placeRoot(s.place)
+		if root == nil {
+			t.unsupported(s.c, "this atomic operation")
+			return
+		}
+		if _, isVar := ast.Unparen(s.place).(*ast.Ident); s.cond && !isVar {
+			t.unsupported(s.c, "an atomic operation on a struct that another goroutine can reach, in the right side of && or ||: it makes the struct that holds the atomic unknown, and the model does that before the statement (put the operation in an if of its own)")
+			return
+		}
+		if use := f.otherUse(t.info.Uses[root], root, reads); use != nil {
+			t.unsupported(use, "a use of "+root.Name+" in a statement with an atomic operation that makes it unknown ("+t.stateOpOf(s.c).method+"): in Go the read can be before the operation, and the model does the operation first (put the operation in a statement of its own: v := x.Load())")
+			return
+		}
+		f.havocStmt(s.place, ind)
+	}
+}
+
+// otherUse gives a use of obj in exprs, other than the identifier root, that
+// reads the memory of obj: a comparison of obj with nil and len and cap of
+// obj do not.
+func (f *funcCtx) otherUse(obj types.Object, root *ast.Ident, exprs []ast.Expr) ast.Node {
+	t := f.t
+	var found ast.Node
+	for _, e := range exprs {
+		var stack []ast.Node
+		ast.Inspect(e, func(n ast.Node) bool {
+			if found != nil {
+				return false
+			}
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			if id, ok := n.(*ast.Ident); ok && id != root && t.info.Uses[id] == obj {
+				var parent ast.Node
+				for i := len(stack) - 1; i >= 0; i-- {
+					if _, paren := stack[i].(*ast.ParenExpr); !paren {
+						parent = stack[i]
+						break
+					}
+				}
+				switch p := parent.(type) {
+				case *ast.BinaryExpr:
+					if (p.Op == token.EQL || p.Op == token.NEQ) && (isNil(t.info, p.X) || isNil(t.info, p.Y)) {
+						return false
+					}
+				case *ast.CallExpr:
+					if fid, ok := ast.Unparen(p.Fun).(*ast.Ident); ok {
+						if b, ok := t.info.Uses[fid].(*types.Builtin); ok && (b.Name() == "len" || b.Name() == "cap") {
+							return false
+						}
+					}
+				}
+				found = id
+				return false
+			}
+			stack = append(stack, n)
+			return true
+		})
+	}
+	return found
+}
+
+// havocStmt gives the struct at place a value of a new tick of the world: the
+// acquire of an atomic that it holds (hoistAcquire). For a pointer, the value
+// that it points to is new, and the pointer stays nil or not nil.
+func (f *funcCtx) havocStmt(place ast.Expr, ind int) {
+	fn := "Std.acquireShared"
+	if f.t.isPointer(place) {
+		fn = "Std.acquireSharedPtr"
+	}
+	if id, ok := ast.Unparen(place).(*ast.Ident); ok {
+		f.line(ind, fmt.Sprintf("%s ← %s %s", f.ident(id), fn, f.ident(id)))
+		return
+	}
+	h := f.tmp("h")
+	f.line(ind, fmt.Sprintf("let %s ← %s %s", h, fn, atom(f.value(place))))
+	f.assign(place, h, ind)
 }

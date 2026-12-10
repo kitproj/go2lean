@@ -292,6 +292,9 @@ func (t *translator) writesIn(root ast.Node) []writeSite {
 			for _, a := range t.inoutArgs(s) {
 				add(t.rootObj(a))
 			}
+			if place, _ := t.atomicHavoc(s); place != nil {
+				add(t.rootObj(place)) // s.ready.Load() makes *s new (issue #152)
+			}
 		}
 		return true
 	})

@@ -53,7 +53,8 @@ def Stats.Hit (s : (Option Stats)) : GoIO (Int64 × (Option Stats)) := do
   let mut s_1 := s
   let r ← Std.atomicStore ((← Ptr.get s_1).on) true
   s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with on := r })
-  let r_1 ← Std.atomicAdd (← Std.syncShared ((← Ptr.get s_1).hits)) 1
+  s_1 ← Std.acquireSharedPtr s_1
+  let r_1 ← Std.atomicAdd ((← Ptr.get s_1).hits) 1
   s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with hits := r_1.2 })
   return (r_1.1, s_1)
 
