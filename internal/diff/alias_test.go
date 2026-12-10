@@ -607,7 +607,7 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 	t.Helper()
 	files := map[string]string{
 		"go.mod":   "module aliasgen\n\ngo 1.24\n",
-		"types.go": aliasTypes + sumTypes + spreadTypes + ffTypes + awTypes,
+		"types.go": aliasTypes + sumTypes + spreadTypes + ffTypes + awTypes + rcTypes,
 	}
 	for _, c := range cases {
 		files["case_"+c.name+".go"] = c.src

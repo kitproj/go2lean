@@ -28,7 +28,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Maps: `make`, literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
-| `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
+| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings (also the result of a call), `break`, `continue`, `return` | No labels, `goto` or `fallthrough`, and no `range` over a function (`iter.Seq`). See "Switch" and "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
@@ -325,9 +325,17 @@ A contract can use `err == nil`, `err != nil`, `err == ErrX`, and `errors.Is(err
 
 The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, which can have a `String` method) or be an `error` (or a value of an error type of the package). The model gives each argument as its Go type and its value, so the same arguments give the same text, as in Go. An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag. Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have. No `args...`.
 
+## Switch
+
+The cases of a `switch` run from the top, and the first case that matches stops the switch, as in Go. A case can call functions (issue #68): `case f(x):`, `case x > g(y):`, and `case f(a), g(b):` in a `switch` with a tag. A case that Go does not reach does not run, so its calls and its indexes cannot panic in the model either. In a case with a list, Go checks the expressions from the left and stops at the first that matches; so does the model. The tag is evaluated one time, before the cases. A call in a case is an expression, so it has the rules of a call in an `if`: a call that writes a slice or pointer argument is an error there.
+
 ## Loops
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done.
+
+**Range over a call** (issue #68). `for i, v := range f(x)` calls `f` one time, before the loop, as Go does, and the loop reads the slice, the array, the map or the string that it gives (or a part of it, `f(x)[1:]`). In Go the loop reads the elements from the memory of the result at each pass, and in the model from the value of the result. These differ only if the result shares memory with an argument (`t.Items()`, where `Items` returns `t.items`) and the body writes it. So these are errors when the result can share memory with an argument (the check of "Copies that share memory" finds this): a write in the body to the memory of the argument (`t.items[1] = 9`, `fill(t.items)`, `delete(t.m, k)`), and, if the value can share memory (a pointer, or a slice, a map or a struct with one), a write through the value (`v.x = 1`, `v.Set(1)`) or a use of it, or of a part of it, that can share memory, other than `==`, `!=`, `len` and `cap` (`q := v`, `t.last = v`, `return v`). A read through the value (`v.x`, `v.items[0]`) is not an error. The result of a function of the standard library (`strings.Fields(s)`) is new memory, so its loop has no such rule.
+
+**Range over a function** (`iter.Seq`, `iter.Seq2`, and `func(yield func(…) bool)` of Go 1.23) is an error. Go calls the function with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`. A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body. A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
 
 A `return` in the body of a loop becomes `ret := some v` and `break` in the model, and the function returns `v` after the loop. The translator adds to each loop invariant that a value in `ret` satisfies the contract (`//lean:ensures`), so the proof of the return is at the `return`. This needs a function with no `defer` that writes no slice parameter; in other functions the invariant cannot name the value, so set a variable, `break`, and return after the loop (see `DigitSum` in `examples/parse`).
 
@@ -463,5 +471,6 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) | #68 (PLAN.md 8.54) |
 | Package-level variables that a function changes, `s == nil` for a slice, `f == nil` for a function value | #61 |
 | Generic named types and named types of functions, pointers and channels, named types that are error types, `any` or an interface of the package in a struct field, assertions to pointers, slices, maps and interfaces | not in an issue yet |
