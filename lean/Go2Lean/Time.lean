@@ -53,7 +53,7 @@ def timeLimit : Int := 4611686018427387904 * 1000000000
 abbrev Duration := Int64
 
 /-- The text of `d.String()`, such as "1m30s". -/
-opaque durationText : Int64 → GoString := fun _ => unknownText
+opaque durationText : Int64 → GoString := fun _ => placeholder "durationText" fun _ => unknownText
 
 /-- `x` as a `Duration`, at the limits if it is out of range. -/
 def clampDuration (n : Int) : Int64 :=
@@ -276,16 +276,16 @@ def Time.format (t : Time) (layout : GoString) : GoString :=
     (t.ns % 1000000000) t.weekday t.yearDay (layout.data.size + 1) layout.data.toList)
 
 /-- The value of `time.Parse(layout, value)`: `opaque`. The model does not parse. -/
-opaque parseTimeValue : GoString → GoString → Time := fun _ _ => {}
+opaque parseTimeValue : GoString → GoString → Time := fun _ _ => placeholder "parseTimeValue" fun _ => {}
 
 /-- The error of `time.Parse(layout, value)`: `opaque`. -/
-opaque parseTimeError : GoString → GoString → Option Err := fun _ _ => none
+opaque parseTimeError : GoString → GoString → Option Err := fun _ _ => placeholder "parseTimeError" fun _ => none
 
 /-- The value of `time.ParseDuration(s)`: `opaque`. -/
-opaque parseDurationValue : GoString → Int64 := fun _ => 0
+opaque parseDurationValue : GoString → Int64 := fun _ => placeholder "parseDurationValue" fun _ => 0
 
 /-- The error of `time.ParseDuration(s)`: `opaque`. -/
-opaque parseDurationError : GoString → Option Err := fun _ => none
+opaque parseDurationError : GoString → Option Err := fun _ => placeholder "parseDurationError" fun _ => none
 
 /-- An instant, kept within the range of the model (see `timeAdd`). -/
 def clampTime (n : Int) : Time := { ns := max (-timeLimit) (min n timeLimit) }
@@ -476,10 +476,10 @@ def timeFromUnix (sec nsec : Int64) : GoM Time :=
     | (simp_all; done)
 
 /-- The value of `time.Since(t)` at a tick. The model does not know it. -/
-opaque sinceValue : Nat → Time → Int64 := fun _ _ => 0
+opaque sinceValue : Nat → Time → Int64 := fun _ _ => placeholder "sinceValue" fun _ => 0
 
 /-- The value of `time.Until(t)` at a tick. The model does not know it. -/
-opaque untilValue : Nat → Time → Int64 := fun _ _ => 0
+opaque untilValue : Nat → Time → Int64 := fun _ _ => placeholder "untilValue" fun _ => 0
 
 /-- Go `time.Since(t)`. The clock is not known: the value is `opaque`, so a proof cannot
 show that it is 0, and each call has a new tick. -/

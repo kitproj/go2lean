@@ -86,8 +86,8 @@ instance {V : Type} : Inhabited (SyncMap V) := ⟨⟨GoMap.make, rfl⟩⟩
 
 instance {V : Type} : GoShow (SyncMap V) := ⟨fun _ => "{}"⟩
 
-/-- The compiled code of `shared`: the value that the goroutine knows. -/
-def sharedImpl {α : Type} [Inhabited α] (_k : Nat) (x : α) : α := x
+/-- The compiled code of `shared`: the value that the goroutine knows (a `placeholder`). -/
+def sharedImpl {α : Type} [Inhabited α] (_k : Nat) (x : α) : α := placeholder "shared" fun _ => x
 
 /-- The value of an atomic or a `sync.Map` that another goroutine can reach, at the
 tick `k` of the world: a value that the proofs do not know. -/

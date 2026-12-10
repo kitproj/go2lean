@@ -4,11 +4,9 @@ input.go:9:34: unsupported: comparison of P (it has a float, and the model has n
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:12:44: unsupported: comparison of [2]float64 (it has a float, and the model has no equality of floats that Go would use for a struct)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:15:40: unsupported: conversion of a float to uint64 (Go gives a value that depends on the machine for a float that is negative or at least 2^63)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:17:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
-input.go:17:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
-input.go:20:17: //lean:requires: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
-input.go:20:17: //lean:requires: unsupported constant
-input.go:20:17: //lean:requires: < needs integers or strings
-input.go:20:17: //lean:requires needs a condition
+input.go:14:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:14:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:17:17: //lean:requires: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:17:17: //lean:requires: unsupported constant
+input.go:17:17: //lean:requires: < needs integers or strings
+input.go:17:17: //lean:requires needs a condition

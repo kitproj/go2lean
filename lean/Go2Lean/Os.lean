@@ -83,43 +83,43 @@ The model does not know it. The witness is an error, which is the value that Go 
 a file that does not exist: a program that opens a name that no file has gives the same
 result in Go and in the model, which the differential test uses. -/
 opaque ioError : Nat → GoString → GoString → Option Err :=
-  fun _ _ _ => errorsNew (GoString.ofString "input/output error")
+  fun _ _ _ => placeholder "ioError" fun _ => errorsNew (GoString.ofString "input/output error")
 
 /-- The error of `os.Setenv` or `os.Unsetenv` for a key. Go gives it for a key that is
 not valid (empty, or with `=`), so it is the same for each call with the key. -/
 opaque envError : GoString → GoString → Option Err :=
-  fun _ _ => errorsNew (GoString.ofString "input/output error")
+  fun _ _ => placeholder "envError" fun _ => errorsNew (GoString.ofString "input/output error")
 
 /-- The bytes of the file `name` at a tick. -/
-opaque fileBytes : Nat → GoString → Slice UInt8 := fun _ _ => default
+opaque fileBytes : Nat → GoString → Slice UInt8 := fun _ _ => placeholder "fileBytes" fun _ => default
 
 /-- The bytes that `io.ReadAll` reads from a reader at a tick. -/
-opaque readerBytes : Nat → Reader → Slice UInt8 := fun _ _ => default
+opaque readerBytes : Nat → Reader → Slice UInt8 := fun _ _ => placeholder "readerBytes" fun _ => default
 
 /-- The number of bytes that one `Read` at a tick gives, before it is cut to the size of
 the buffer. -/
-opaque readerCount : Nat → Reader → Nat := fun _ _ => 0
+opaque readerCount : Nat → Reader → Nat := fun _ _ => placeholder "readerCount" fun _ => 0
 
 /-- The byte `i` of the data of one `Read` at a tick. -/
-opaque readerByte : Nat → Reader → Nat → UInt8 := fun _ _ _ => 0
+opaque readerByte : Nat → Reader → Nat → UInt8 := fun _ _ _ => placeholder "readerByte" fun _ => 0
 
 /-- The file information that `os.Stat(name)` gives at a tick. -/
-opaque statInfo : Nat → GoString → FileInfo := fun _ _ => default
+opaque statInfo : Nat → GoString → FileInfo := fun _ _ => placeholder "statInfo" fun _ => default
 
 /-- The directory that `os.Getwd()` gives at a tick. -/
-opaque getwdText : Nat → GoString := fun _ => default
+opaque getwdText : Nat → GoString := fun _ => placeholder "getwdText" fun _ => default
 
 /-- Whether the environment variable `key` is set. -/
-opaque envSet : GoString → Bool := fun _ => false
+opaque envSet : GoString → Bool := fun _ => placeholder "envSet" fun _ => false
 
 /-- The variables of the environment, as `os.Environ()` gives them. -/
-opaque environList : Slice GoString := default
+opaque environList : Slice GoString := placeholder "environList" fun _ => default
 
 /-- `os.Args`. -/
-opaque osArgs : Slice GoString := default
+opaque osArgs : Slice GoString := placeholder "osArgs" fun _ => default
 
 /-- `flag.Args()`: the arguments that are not flags, after `flag.Parse()`. -/
-opaque flagArgList : Slice GoString := default
+opaque flagArgList : Slice GoString := placeholder "flagArgList" fun _ => default
 
 /-- The name that a file has in an error. -/
 def File.name : File → GoString

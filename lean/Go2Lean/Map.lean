@@ -266,8 +266,9 @@ theorem size_erase (m : GoMap K V) (k : K) :
 
 /-- The entries in the order of a `range` loop: a permutation of the entries
 that the proofs do not know. The compiled code uses `entries` (see
-`orderImpl`), so the differential test can run it. -/
-def orderImpl (m : GoMap K V) : List (K × V) := m.entries
+`orderImpl`), so the differential test can run it; it is a `placeholder`, so
+`go2lean refute` does not decide with it. -/
+def orderImpl (m : GoMap K V) : List (K × V) := placeholder "GoMap.order" fun _ => m.entries
 
 @[implemented_by orderImpl]
 noncomputable def order (m : GoMap K V) : List (K × V) :=

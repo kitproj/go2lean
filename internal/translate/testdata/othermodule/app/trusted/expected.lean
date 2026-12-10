@@ -8,7 +8,8 @@ set_option linter.unusedVariables false
 namespace trusted
 
 /-- `func Digit(s string) int` (trusted.go:14), trusted: go2lean did not translate its body. -/
-opaque Digit (s : GoString) : GoM Int64
+opaque Digit (s : GoString) : GoM Int64 :=
+  placeholder "Digit" fun _ => default
 
 /-- The contract of `Digit`. -/
 abbrev Digit.spec : Prop :=

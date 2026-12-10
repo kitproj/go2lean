@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/kitproj/go2lean/internal/translate"
@@ -41,6 +43,73 @@ type Refutation struct {
 	Proved     bool
 	Tactic     string
 	ProofError string
+	// Axioms are the axioms that the proof of the theorem uses, as
+	// #print axioms gives them, if Proved. A proof by decide uses none or
+	// the axioms of Lean's logic (propext, Classical.choice, Quot.sound); a
+	// proof by native_decide also uses axioms that trust the compiled code
+	// (in Lean 4.36, one of its own for each use,
+	// F.refuted._native.native_decide.ax_…; earlier, Lean.ofReduceBool). A
+	// proof that uses any other axiom (a trusted contract, sorry) is not a
+	// refutation.
+	Axioms []string
+
+	// Placeholders are the models whose Lean value is not Go's that the
+	// compiled model reached for the input (issue #144): an opaque value
+	// that the proofs do not know (time.ParseDuration, a float conversion
+	// out of range, a trusted function) or a stand-in (the order of a map).
+	// Their compiled code is Go2Lean.placeholder, which prints them. The
+	// compiled result is then not Go's, so it decides nothing: Holds is
+	// false, and only the kernel (decide) can prove the theorem. Undecided
+	// tells that it could not.
+	Placeholders []string
+	Undecided    bool
+}
+
+// placeholderLine starts the line that Go2Lean.placeholder prints.
+const placeholderLine = "GO2LEAN-PLACEHOLDER "
+
+// placeholdersIn gives the placeholders that the output of Lean names,
+// sorted, with no duplicates.
+func placeholdersIn(out string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, l := range strings.Split(out, "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(l), placeholderLine); ok && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// leanAxioms are the axioms that a refutation can use: those of Lean's
+// logic, and those of native_decide, which trust the compiled code.
+var leanAxioms = map[string]bool{
+	"propext": true, "Classical.choice": true, "Quot.sound": true,
+	"Lean.ofReduceBool": true, "Lean.trustCompiler": true,
+}
+
+// axiomsRe reads the output of #print axioms.
+var axiomsRe = regexp.MustCompile(`(?s)depends on axioms: \[(.*?)\]`)
+
+// axiomsIn gives the axioms that #print axioms lists in out, and whether
+// it printed them.
+func axiomsIn(out string) ([]string, bool) {
+	if strings.Contains(out, "does not depend on any axioms") {
+		return []string{}, true
+	}
+	m := axiomsRe.FindStringSubmatch(out)
+	if m == nil {
+		return nil, false
+	}
+	var axs []string
+	for _, a := range strings.Split(m[1], ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			axs = append(axs, a)
+		}
+	}
+	return axs, true
 }
 
 // Refute runs the function name of the package in dir on the inputs args
@@ -90,15 +159,17 @@ func Refute(dir, name string, args []string, leanDir string) (*Refutation, error
 			lines[k] = v
 		}
 	}
+	r.Placeholders = placeholdersIn(out)
 	r.Requires = lines["PRE"] == "true"
-	if !r.Requires {
+	if !r.Requires && r.Placeholders == nil {
 		return r, nil
 	}
 	r.Lean = lines["RESULT"]
 	switch {
+	case !r.Requires:
 	case lines["POST"] != "":
 		r.Holds = lines["POST"] == "true"
-	case lines["PANIC"] != "" || lines["EXIT"] != "":
+	case has(lines, "PANIC") || has(lines, "EXIT"):
 		r.LeanPanic = true
 		r.Holds = fn.MayPanic
 		if m, ok := lines["PANIC"]; ok {
@@ -127,22 +198,62 @@ func Refute(dir, name string, args []string, leanDir string) (*Refutation, error
 		r.Go = goOut[0]
 	}
 
-	if r.Holds {
+	tactics := []string{"decide", "native_decide"}
+	if r.Placeholders != nil {
+		// The compiled result is that of a stand-in, not Go's (issue #144):
+		// it decides nothing, and native_decide, which runs the same code,
+		// would prove a theorem about the stand-in. The kernel cannot open
+		// an opaque definition, so a proof by decide does not depend on
+		// one.
+		r.Holds = false
+		tactics = tactics[:1]
+	} else if r.Holds {
 		return r, nil
 	}
 	// The theorem: decide evaluates the model in the kernel. If it cannot
-	// (most loops), native_decide runs the
-	// compiled model, as run-diff does.
-	for _, tactic := range []string{"decide", "native_decide"} {
+	// (most loops), native_decide runs the compiled model, as run-diff does.
+	for _, tactic := range tactics {
 		r.Theorem = theoremFile(res, *fn, vals, r, tactic)
 		out, err := runLeanFile(leanDir, r.Theorem, false)
-		if err == nil {
-			r.Proved, r.Tactic, r.ProofError = true, tactic, ""
-			return r, nil
+		if err != nil {
+			r.ProofError = out
+			continue
 		}
-		r.ProofError = out
+		if ps := placeholdersIn(out); ps != nil {
+			// native_decide ran a placeholder: not a proof about Go.
+			r.Placeholders = ps
+			r.ProofError = "the compiled model reaches " + strings.Join(ps, ", ") + ", whose value is not Go's\n"
+			continue
+		}
+		axs, ok := axiomsIn(out)
+		if !ok {
+			r.ProofError = "#print axioms printed no axioms:\n" + out
+			continue
+		}
+		var other []string
+		for _, a := range axs {
+			// native_decide of Lean 4.36 states the result of the compiled
+			// code as an axiom of its own for each use.
+			if !leanAxioms[a] && !strings.HasPrefix(a, fn.Name+".refuted._native.native_decide.") &&
+				!strings.HasPrefix(a, res.Namespace+"."+fn.Name+".refuted._native.native_decide.") {
+				other = append(other, a)
+			}
+		}
+		if other != nil {
+			r.ProofError = "the proof uses the axioms " + strings.Join(other, ", ") + ", which are not Lean's\n"
+			continue
+		}
+		r.Proved, r.Tactic, r.ProofError, r.Axioms = true, tactic, "", axs
+		r.Theorem = theoremFile(res, *fn, vals, r, tactic)
+		return r, nil
 	}
+	r.Undecided = r.Placeholders != nil
 	return r, nil
+}
+
+func has(m map[string]string, k string) bool {
+	_, ok := m[k]
+	return ok
 }
 
 // refuteArgs reads the arguments of the function. The arguments of a ...
@@ -223,8 +334,9 @@ func printable(fn translate.Func) bool {
 }
 
 // leanEvalFile is the Lean program that prints, for the inputs: PRE and
-// whether the requires lines hold; RESULT and the result; and POST and
-// whether the ensures lines hold, or PANIC and the message of a panic.
+// whether the requires lines hold; if they do, RESULT and the result, and
+// POST and whether the ensures lines hold, or PANIC and the message of a
+// panic. Go2Lean.placeholder prints the placeholders that it reaches.
 func leanEvalFile(res *translate.Result, fn translate.Func, vals []value) string {
 	var b strings.Builder
 	b.WriteString(leanHeader(res))
@@ -248,7 +360,11 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value) string
 		call += " " + p
 	}
 	call = runIO(fn, call)
-	fmt.Fprintf(&b, "  IO.println (\"PRE \" ++ toString (decide (%s)))\n", fn.Pre)
+	// The model runs only if the requires lines hold: what it reaches
+	// (a placeholder) is then the input's.
+	fmt.Fprintf(&b, "  let go2leanPre := decide (%s)\n", fn.Pre)
+	b.WriteString("  IO.println (\"PRE \" ++ toString go2leanPre)\n")
+	b.WriteString("  if !go2leanPre then return\n")
 	if printable(fn) {
 		fmt.Fprintf(&b, "  IO.println (\"RESULT \" ++ %s)\n", leanCall(fn, vars))
 	} else {
@@ -269,7 +385,10 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 	fmt.Fprintf(&b, "/-\ngo2lean refute: the contract of %s is false for %s.\n", fn.Name, r.Call)
 	fmt.Fprintf(&b, "Lean: %s\nGo:   %s\n", r.Lean, r.Go)
 	if tactic == "native_decide" {
-		b.WriteString("The proof uses native_decide: it trusts the Lean compiler (the axiom Lean.ofReduceBool).\n")
+		b.WriteString("The proof uses native_decide: it trusts the Lean compiler (its axioms state what the compiled code computes).\n")
+	}
+	if r.Axioms != nil {
+		fmt.Fprintf(&b, "Axioms: %s.\n", axiomList(r.Axioms))
 	}
 	b.WriteString("Check it with lake env lean <this file>, in the directory of go.mod.\n-/\n")
 	b.WriteString(leanHeader(res))
@@ -290,8 +409,17 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 	}
 	fmt.Fprintf(&b, "\ntheorem %s.refuted : ¬ %s.spec := fun h =>\n  %s (h %s) (by %s)%s (by %s)\n",
 		fn.Name, fn.Name, lemma, strings.Join(lits, " "), tactic, world, tactic)
+	fmt.Fprintf(&b, "\n#print axioms %s.refuted\n", fn.Name)
 	fmt.Fprintf(&b, "\nend %s\n", res.Namespace)
 	return b.String()
+}
+
+// axiomList is the text of a list of axioms.
+func axiomList(axs []string) string {
+	if len(axs) == 0 {
+		return "none"
+	}
+	return strings.Join(axs, ", ")
 }
 
 // runLeanFile runs Lean on src in the Lake project leanDir: with --run if
@@ -327,13 +455,17 @@ func runLeanFile(leanDir, src string, run bool) (string, error) {
 // Print writes the result.
 func (r *Refutation) Print(w io.Writer) {
 	fmt.Fprintf(w, "%s\n", r.Call)
-	if !r.Requires {
+	if !r.Requires && r.Placeholders == nil {
 		fmt.Fprintf(w, "  The input does not meet the requires lines of %s: it is not a counterexample.\n", r.Func)
 		return
 	}
-	fmt.Fprintf(w, "  Lean: %s\n", r.Lean)
+	if r.Placeholders != nil {
+		fmt.Fprintf(w, "  Lean: %s (model only: the compiled model reaches %s)\n", r.Lean, strings.Join(r.Placeholders, ", "))
+	} else {
+		fmt.Fprintf(w, "  Lean: %s\n", r.Lean)
+	}
 	fmt.Fprintf(w, "  Go:   %s\n", r.Go)
-	if r.Lean != r.Go && !same(r.Go, r.Lean) && !(r.LeanPanic && r.GoPanic) {
+	if r.Placeholders == nil && r.Lean != r.Go && !same(r.Go, r.Lean) && !(r.LeanPanic && r.GoPanic) {
 		fmt.Fprintf(w, "  The model and Go give different results: run go2lean run-diff on the package.\n")
 	}
 	switch {
@@ -347,6 +479,9 @@ func (r *Refutation) Print(w io.Writer) {
 			how = "native_decide (it trusts the Lean compiler)"
 		}
 		fmt.Fprintf(w, "  The contract of %s is false for this input: Lean proved %s.refuted : ¬ %s.spec, by %s.\n", r.Func, r.Func, r.Func, how)
+		fmt.Fprintf(w, "  Axioms of the proof: %s.\n", axiomList(r.Axioms))
+	case r.Undecided:
+		fmt.Fprintf(w, "  Cannot decide: the model reaches %s, whose value the model does not know (an opaque value, a trusted function, or a stand-in such as the order of a map). The compiled model gives a stand-in there and not what Go gives, so go2lean refute does not decide the contract with it, and the kernel (decide) could not prove the theorem without it.\n", strings.Join(r.Placeholders, ", "))
 	default:
 		fmt.Fprintf(w, "  The model shows that the contract of %s is false for this input, but Lean did not prove it:\n%s", r.Func, indent(r.ProofError))
 	}

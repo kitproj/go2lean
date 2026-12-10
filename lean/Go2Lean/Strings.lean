@@ -87,7 +87,7 @@ end GoString
 def unknownText : GoString := GoString.ofList [0, 63, 0]
 
 /-- The text of `strconv.Quote(s)`. The model does not know it. -/
-opaque quoteText : GoString → GoString := fun _ => unknownText
+opaque quoteText : GoString → GoString := fun _ => placeholder "quoteText" fun _ => unknownText
 
 /-- An argument of a `fmt` function, with its basic Go type `ty` (such as
 "int" or "string"). `int ty v`: a value of a signed integer type, as an
@@ -143,7 +143,7 @@ def fmtErrArg (e : Option Err) : FmtArg := .err e
 /-- The text of `fmt.Errorf(format, args...)`. It is not `sprintfText`:
 `fmt.Errorf` reads `%w`, and `fmt.Sprintf` does not. The model does not know
 it. -/
-opaque errorfText : GoString → List FmtArg → GoString := fun _ _ => unknownText
+opaque errorfText : GoString → List FmtArg → GoString := fun _ _ => placeholder "errorfText" fun _ => unknownText
 
 /-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
 `errors.New`, so it wraps no error. -/
@@ -754,7 +754,7 @@ def lowerByte (c : UInt8) : UInt8 := if 65 ≤ c.toNat ∧ c.toNat ≤ 90 then c
 
 /-- The text of `strings.ToLower(s)` for a string `s` that is not ASCII.
 The model does not know it. -/
-opaque toLowerText : GoString → GoString := fun _ => unknownText
+opaque toLowerText : GoString → GoString := fun _ => placeholder "toLowerText" fun _ => unknownText
 
 /-- Go `strings.ToLower(s)`. It is exact for ASCII strings. For a string
 with a byte of 0x80 or more, Go maps each rune with `unicode.ToLower` and
@@ -2122,13 +2122,13 @@ attribute [go_simp] fits
 end Fmt
 
 /-- The text of `fmt.Sprintf(format, args...)` when the model does not know it. -/
-opaque sprintfOther : GoString → List FmtArg → GoString := fun _ _ => unknownText
+opaque sprintfOther : GoString → List FmtArg → GoString := fun _ _ => placeholder "sprintfOther" fun _ => unknownText
 
 /-- The text of `fmt.Sprint(args...)` when the model does not know it. -/
-opaque sprintOther : List FmtArg → GoString := fun _ => unknownText
+opaque sprintOther : List FmtArg → GoString := fun _ => placeholder "sprintOther" fun _ => unknownText
 
 /-- The text of `fmt.Sprintln(args...)` when the model does not know it. -/
-opaque sprintlnOther : List FmtArg → GoString := fun _ => unknownText
+opaque sprintlnOther : List FmtArg → GoString := fun _ => placeholder "sprintlnOther" fun _ => unknownText
 
 /-- The text of `fmt.Sprintf(format, args...)`. -/
 def sprintfText (format : GoString) (args : List FmtArg) : GoString :=

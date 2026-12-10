@@ -684,7 +684,7 @@ def upperByte (c : UInt8) : UInt8 := if 97 ≤ c.toNat ∧ c.toNat ≤ 122 then 
 
 /-- The text of `strings.ToUpper(s)` for a string `s` that is not ASCII.
 The model does not know it. -/
-opaque toUpperText : GoString → GoString := fun _ => unknownText
+opaque toUpperText : GoString → GoString := fun _ => placeholder "toUpperText" fun _ => unknownText
 
 /-- Go `strings.ToUpper(s)`. It is exact for ASCII strings; for another
 string the model does not know the text (`toUpperText`). -/
@@ -722,7 +722,7 @@ def foldRuneGuess (r : Int32) : Int32 :=
 /-- A rune that stands for the case folding orbit of `r` (`unicode.SimpleFold`
 goes round it): two runes are equal under simple case folding if and only if
 they have the same `foldRune`. The model does not know it. -/
-opaque foldRune : Int32 → Int32 := foldRuneGuess
+opaque foldRune : Int32 → Int32 := fun r => placeholder "foldRune" fun _ => foldRuneGuess r
 
 /-- Go `strings.EqualFold(s, t)`. Go compares the runes one by one (a byte
 that is not valid UTF-8 is U+FFFD), with simple case folding. The model is
