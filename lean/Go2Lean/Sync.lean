@@ -45,6 +45,14 @@ through a pointer does not give the stored value in a proof. An atomic in a
 local variable (or a field of one, or of a value parameter) is not shared:
 no other goroutine can reach it, so the sequential model is exact.
 
+**Mutexes.** A `Lock` or an `RLock` of a mutex in a struct that another goroutine
+can reach (`s.mu.Lock()` with `s` a pointer) is an acquire: another goroutine can
+have changed the struct in its own critical section, between an `Unlock` and this
+`Lock`. So the lock gives the struct a value of a new tick (`Std.lockShared`,
+`Std.lockSharedPtr`, issue #147), and the function runs in `GoIO`. The code after
+the lock reads and writes that value: two reads in one critical section are equal,
+and a read after a write in it gives the value written. `Unlock` does nothing.
+
 The compiled code of `shared` is the identity (`sharedImpl`): with one
 goroutine, Go gives the value that the goroutine knows, so the differential
 test can run the model.
@@ -115,6 +123,30 @@ def syncMapShared {V : Type} (m : SyncMap V) : GoIO (SyncMap V) := do
     ⦃ fun _ => True ⦄ syncMapShared m ⦃ fun r _ => r.data.size < 2 ^ 62 ⦄ := by
   vcgen [syncMapShared, World.fresh]
   split <;> simp_all
+
+/-- A `Lock` or an `RLock` of a mutex that another goroutine can reach (issue #147):
+the struct `x` that holds the mutex, after the lock, is a value of a new tick of the
+world. Another goroutine can take the lock between an `Unlock` and this `Lock` and
+change the struct, so the model does not know it. The mutex `_m` is evaluated, so a
+nil pointer panics as in Go. The code in one critical section then reads and writes
+this value as one goroutine does. -/
+def lockShared {μ α : Type} [Inhabited α] (_m : μ) (x : α) : GoIO α := do
+  return shared (← World.fresh) x
+
+@[spec] theorem lockShared_spec {μ α : Type} [Inhabited α] (m : μ) (x : α) :
+    ⦃ fun _ => True ⦄ lockShared m x ⦃ fun _ _ => True ⦄ := by
+  vcgen [lockShared, World.fresh]
+
+/-- `lockShared` for a pointer to the struct that holds the mutex: the value that the
+pointer points to is new, and the pointer stays nil or not nil. -/
+def lockSharedPtr {μ α : Type} [Inhabited α] (_m : μ) (p : Option α) : GoIO (Option α) := do
+  let k ← World.fresh
+  return p.map (shared k)
+
+@[spec] theorem lockSharedPtr_spec {μ α : Type} [Inhabited α] (m : μ) (p : Option α) :
+    ⦃ fun _ => True ⦄ lockSharedPtr m p ⦃ fun r _ => (r ≠ none ↔ p ≠ none) ⦄ := by
+  vcgen [lockSharedPtr, World.fresh]
+  cases p <;> simp
 
 /-! ## sync/atomic -/
 

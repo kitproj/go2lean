@@ -320,6 +320,105 @@ func (f *funcCtx) syncRecv(c *ast.CallExpr, op *stateOp, recv string) string {
 	return "(← Std.syncShared " + atom(recv) + ")"
 }
 
+// lockHavoc gives the struct whose memory a call c of Lock or RLock makes
+// unknown (issue #147). A Lock is an acquire: another goroutine can take the
+// mutex between an Unlock and this Lock and change the memory that it guards.
+// go2lean takes the memory that a mutex guards to be the struct that holds
+// it, with what its fields reach (docs/trust.md): for s.mu.Lock() with s a
+// pointer, *s. The call is then an in-out call of s (inoutArgs), its model
+// gives s a value of a new tick of the world (Std.lockSharedPtr, an input),
+// and the code after it reads and writes that value as one goroutine does.
+// A mutex that no other goroutine can reach (a local variable, or a field of
+// one or of a value parameter) gives nil.
+//
+// unknown is true when the mutex is shared but is not a field of a struct
+// that the function can write: a package-level mutex, a field of a
+// package-level variable, or a mutex behind a *sync.Mutex. Then go2lean does
+// not know what the mutex guards (see lockGuard).
+func (t *translator) lockHavoc(c *ast.CallExpr) (place ast.Expr, unknown bool) {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "Lock" && sel.Sel.Name != "RLock") {
+		return nil, false
+	}
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "sync" {
+		return nil, false
+	}
+	if path, name, _ := sysNamed(fn.Type().(*types.Signature).Recv().Type()); path != "sync" || (name != "Mutex" && name != "RWMutex") {
+		return nil, false
+	}
+	if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+		return nil, false // a promoted method: mutexRecv rejects it
+	}
+	switch m := ast.Unparen(sel.X).(type) {
+	case *ast.Ident:
+		v, ok := t.info.Uses[m].(*types.Var)
+		if !ok {
+			return nil, true
+		}
+		if v.Parent() == t.pkg.Scope() || t.isPointer(m) {
+			return nil, true
+		}
+		return nil, false // a local mutex
+	case *ast.SelectorExpr:
+		if s := t.info.Selections[m]; s == nil || s.Kind() != types.FieldVal {
+			return nil, true // a variable of another package
+		}
+		if !t.sharedPlace(m) {
+			return nil, false
+		}
+		if t.isPointer(m) {
+			return nil, true // a *sync.Mutex field: it can guard any memory
+		}
+		root, _ := t.placeRoot(m.X)
+		if root == nil {
+			return nil, true
+		}
+		if v, ok := t.info.Uses[root].(*types.Var); !ok || v.Parent() == t.pkg.Scope() {
+			return nil, true
+		}
+		return m.X, false
+	}
+	return nil, true
+}
+
+// lockGuard checks a Lock or an RLock of a shared mutex that is not a field
+// of a struct that the function can write (lockHavoc gives unknown). The
+// model cannot tell what such a mutex guards. A package-level variable does
+// not change in the subset, so the mutex guards nothing that the model has,
+// unless the function reaches other memory: so the lock is an error in a
+// function with a parameter that can reach shared memory (a pointer, a
+// slice, a map or an interface; a mutex, a pointer to a mutex, an io.Writer,
+// an io.Reader and a time.Time hold nothing that the model reads).
+func (f *funcCtx) lockGuard(c *ast.CallExpr) {
+	t := f.t
+	if _, unknown := t.lockHavoc(c); !unknown {
+		return
+	}
+	params := allParams(f.sig)
+	if f.lit != nil && f.fd != nil {
+		params = append(params, allParams(t.funcObj(f.fd).Type().(*types.Signature))...)
+	}
+	for _, p := range params {
+		if reachesData(p.Type()) {
+			t.unsupported(c, "a Lock of a mutex that is not a field of a struct behind a pointer (a package-level mutex, or a *sync.Mutex), in a function with the parameter "+p.Name()+
+				", which can reach shared memory: go2lean takes a mutex to guard the struct that holds it, and does not know what this one guards (another goroutine can change that memory between an Unlock and a Lock; put the mutex in the struct that it guards: see docs/trust.md)")
+			return
+		}
+	}
+}
+
+// reachesData tells if a value of type ty can reach memory that another
+// goroutine can change (mayShare), other than a mutex or a type whose model
+// holds no memory of the program.
+func reachesData(ty types.Type) bool {
+	switch path, name, _ := sysNamed(ty); path + "." + name {
+	case "sync.Mutex", "sync.RWMutex", "io.Writer", "io.Reader", "time.Time":
+		return false
+	}
+	return mayShare(ty)
+}
+
 // stateWrite gives the operation if the call writes a buffer or a builder.
 func (t *translator) stateWrite(c *ast.CallExpr) *stateOp {
 	if op := t.stateOpOf(c); op != nil && op.write {
