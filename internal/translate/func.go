@@ -1375,7 +1375,10 @@ func (f *funcCtx) checkAliasing() {
 				// move (issue #87): the caller knows what the result
 				// shares (findResShares).
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					if rule := f.ruleOfReturned(f.rootVar(se.X)); rule != RuleMove || !f.localView(se) || !isIdent(se.X) || !f.ownsMemory(f.rootVar(se.X)) {
+					if f.paramView(se) {
+						// A part of a parameter (issue #88): the callers
+						// know that the result shares its memory.
+					} else if rule := f.ruleOfReturned(f.rootVar(se.X)); rule != RuleMove || !f.localView(se) || !isIdent(se.X) || !f.ownsMemory(f.rootVar(se.X)) {
 						t.unsupportedShared(r, "return of a slice expression shares memory with the caller", rule)
 					}
 				} else if name, ok := aliasCall(r); ok && f.localBytes(r) {
@@ -1387,12 +1390,12 @@ func (f *funcCtx) checkAliasing() {
 						t.unsupportedShared(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller", rule)
 					}
 				}
-				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() {
+				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() && !f.placeResult(r) {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
 						t.unsupportedShared(r, "return of a slice or map parameter shares memory with the caller", RuleSummary)
 					}
 				}
-				if isPtr(r) && !fresh(r) {
+				if isPtr(r) && !fresh(r) && !f.placeResult(r) {
 					t.unsupportedShared(r, "return of a pointer that is not new shares memory with the caller", f.ruleOfPtrReturn(r))
 				}
 				checkLit(r, nil)
@@ -1400,7 +1403,7 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.SliceExpr:
 			// A part of a slice that a call writes is a borrow (issue #85):
 			// checkBorrows checks it.
-			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) && !f.consumedView(n) {
+			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -1408,6 +1411,7 @@ func (f *funcCtx) checkAliasing() {
 				}
 			}
 		case *ast.CallExpr:
+			f.checkFuncResult(n)
 			if name, ok := aliasCall(n); ok && writesSlice && !returned[n] {
 				t.unsupportedShared(n, "a call of "+name+" in a function that writes a slice (its result shares memory with its argument)", f.ruleOfView(n, f.aliasArg(n)))
 			}

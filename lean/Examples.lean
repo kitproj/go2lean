@@ -43,3 +43,4 @@ import Examples.Proofs.Variadic
 import Examples.Proofs.Borrow
 import Examples.Proofs.Moves
 import Examples.Proofs.Aliases
+import Examples.Proofs.Summaries

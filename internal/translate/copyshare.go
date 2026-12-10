@@ -1056,7 +1056,7 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 		return args, nil
 	}
 	sig, _ := fn.Type().(*types.Signature)
-	if sig == nil || sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) || sig.Variadic() {
+	if sig == nil || sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
 		return args, all()
 	}
 	var rs []map[int]bool
@@ -1073,15 +1073,35 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 	switch {
 	case !ok:
 		return args, all()
-	case res < len(rs):
-		return args, rs[res]
+	case res >= len(rs):
+		return args, nil
+	case sig.Variadic():
+		// The arguments past the last parameter are its elements
+		// (issue #88), or the slice itself with f(a...).
+		last := len(allParams(sig)) - 1
+		set := map[int]bool{}
+		for k := range rs[res] {
+			set[k] = true
+		}
+		for j := last + 1; j < len(args); j++ {
+			if rs[res][last] {
+				set[j] = true
+			}
+		}
+		return args, set
 	}
-	return args, nil
+	return args, rs[res]
 }
 
 // resultShares tells whether the result of the call c can share the memory
 // of an argument or of a variable of the package (see sharedArgs).
 func (t *translator) resultShares(c *ast.CallExpr) bool {
+	return t.resultSharesN(c, 0)
+}
+
+// resultSharesN tells whether the result res of the call c can share the
+// memory of an argument or of a variable of the package.
+func (t *translator) resultSharesN(c *ast.CallExpr, res int) bool {
 	if tv, ok := t.info.Types[c.Fun]; ok && tv.IsType() {
 		return false // a conversion
 	}
@@ -1090,7 +1110,7 @@ func (t *translator) resultShares(c *ast.CallExpr) bool {
 			return t.isBuiltinAppend(c) // the memory of its first argument
 		}
 	}
-	args, set := t.sharedArgs(c, 0)
+	args, set := t.sharedArgs(c, res)
 	if set[-1] {
 		return true
 	}
@@ -1147,27 +1167,8 @@ func (t *translator) findResShares() {
 // returnsShared gives, for each result of fd, the parameters (and -1) whose
 // memory a return can share (see findResShares).
 func (t *translator) returnsShared(fd *ast.FuncDecl, fn *types.Func) []map[int]bool {
-	body := fd.Body
+	fl := t.newShareFlow(fd, fn)
 	sig := fn.Type().(*types.Signature)
-	index := map[*types.Var]int{}
-	for k, p := range allParams(sig) {
-		index[p] = k
-	}
-	local := func(v *types.Var) bool { return v.Pos() >= body.Pos() && v.Pos() < body.End() }
-	// The values that each local takes (with the result, for a call with
-	// more than one); a range gives its X.
-	type src struct {
-		e   ast.Expr
-		res int
-	}
-	srcs := map[*types.Var][]src{}
-	obj := func(id *ast.Ident) *types.Var {
-		if v, ok := t.info.Defs[id].(*types.Var); ok {
-			return v
-		}
-		v, _ := t.info.Uses[id].(*types.Var)
-		return v
-	}
 	nres := sig.Results().Len()
 	out := make([]map[int]bool, nres)
 	for i := range out {
@@ -1178,62 +1179,10 @@ func (t *translator) returnsShared(fd *ast.FuncDecl, fn *types.Func) []map[int]b
 		res, i int // the result res of e gives the result i of fd
 	}
 	var results []ret
-	ast.Inspect(body, func(n ast.Node) bool {
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
-		case *ast.AssignStmt:
-			for i, l := range n.Lhs {
-				id, ok := ast.Unparen(l).(*ast.Ident)
-				if !ok {
-					// A store into a field or an element of a local
-					// (s.items = t.items; return s): the local holds the
-					// value (issue #104).
-					// An interface value holds no memory that a write
-					// goes through.
-					if lt := t.typeOf(l); lt == nil || types.IsInterface(lt) {
-						continue
-					}
-					id, _ = t.placeRoot(l)
-					if id == nil {
-						continue
-					}
-				}
-				if v := obj(id); v != nil {
-					if len(n.Lhs) == len(n.Rhs) {
-						srcs[v] = append(srcs[v], src{n.Rhs[i], 0})
-					} else if len(n.Rhs) == 1 {
-						srcs[v] = append(srcs[v], src{n.Rhs[0], i})
-					}
-				}
-			}
-		case *ast.ValueSpec:
-			for i, id := range n.Names {
-				if v := obj(id); v != nil {
-					if len(n.Values) == len(n.Names) {
-						srcs[v] = append(srcs[v], src{n.Values[i], 0})
-					} else if len(n.Values) == 1 {
-						srcs[v] = append(srcs[v], src{n.Values[0], i})
-					}
-				}
-			}
-		case *ast.RangeStmt:
-			for _, e := range []ast.Expr{n.Key, n.Value} {
-				if id, ok := e.(*ast.Ident); ok {
-					if v := obj(id); v != nil {
-						srcs[v] = append(srcs[v], src{n.X, 0})
-					}
-				}
-			}
-		case *ast.TypeSwitchStmt:
-			// switch v := x.(type): each v takes the value of x.
-			if a, ok := n.Assign.(*ast.AssignStmt); ok && len(a.Rhs) == 1 {
-				for _, c := range n.Body.List {
-					if v, ok := t.info.Implicits[c].(*types.Var); ok {
-						srcs[v] = append(srcs[v], src{a.Rhs[0], 0})
-					}
-				}
-			}
 		case *ast.ReturnStmt:
 			if len(n.Results) == nres {
 				for i, r := range n.Results {
@@ -1260,109 +1209,271 @@ func (t *translator) returnsShared(fd *ast.FuncDecl, fn *types.Func) []map[int]b
 			}
 		}
 	}
-	var shares func(e ast.Expr, res int, out map[int]bool, busy map[*types.Var]bool)
-	sharesVar := func(v *types.Var, out map[int]bool, busy map[*types.Var]bool) {
-		switch {
-		case v == nil || busy[v]:
-			return
-		case !local(v):
-			if k, ok := index[v]; ok {
-				out[k] = true
-			} else if mayShare(v.Type()) {
-				out[-1] = true // a variable of the package
-			}
-			return
-		}
-		busy[v] = true
-		for _, s := range srcs[v] {
-			shares(s.e, s.res, out, busy)
-		}
-	}
-	shares = func(e ast.Expr, res int, out map[int]bool, busy map[*types.Var]bool) {
-		if tv, ok := t.info.Types[e]; ok && tv.Type != nil {
-			if _, tuple := tv.Type.(*types.Tuple); !tuple && !mayShare(tv.Type) {
-				return
-			}
-		}
-		switch x := ast.Unparen(e).(type) {
-		case *ast.Ident:
-			v, _ := t.info.Uses[x].(*types.Var)
-			if v == nil {
-				v, _ = t.info.Defs[x].(*types.Var)
-			}
-			sharesVar(v, out, busy)
-		case *ast.SelectorExpr, *ast.IndexExpr, *ast.StarExpr:
-			if sel, ok := x.(*ast.SelectorExpr); ok {
-				if _, isVar := t.info.Uses[sel.Sel].(*types.Var); !isVar {
-					return // a method value or a constant
-				}
-			}
-			id, _ := t.placeRoot(x)
-			if id == nil {
-				out[-1] = true // a place in the result of a call
-				return
-			}
-			v, _ := t.info.Uses[id].(*types.Var)
-			sharesVar(v, out, busy)
-		case *ast.SliceExpr:
-			shares(x.X, 0, out, busy)
-		case *ast.TypeAssertExpr:
-			shares(x.X, 0, out, busy)
-		case *ast.UnaryExpr:
-			if x.Op == token.AND {
-				shares(x.X, 0, out, busy)
-			}
-		case *ast.CompositeLit:
-			for _, el := range x.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					el = kv.Value
-				}
-				shares(el, 0, out, busy)
-			}
-		case *ast.CallExpr:
-			if tv, ok := t.info.Types[x.Fun]; ok && tv.IsType() {
-				if len(x.Args) == 1 {
-					shares(x.Args[0], 0, out, busy)
-				}
-				return
-			}
-			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
-				if b, ok := t.info.Uses[id].(*types.Builtin); ok {
-					if b.Name() == "append" {
-						// The result has the memory of the first
-						// argument and the values of the others.
-						for i, a := range x.Args {
-							// An interface value holds no memory that a
-							// write goes through.
-							if at := t.typeOf(a); i == 0 || at != nil && !types.IsInterface(at) {
-								shares(a, 0, out, busy)
-							}
-						}
-					}
-					return
-				}
-			}
-			args, set := t.sharedArgs(x, res)
-			if set[-1] {
-				out[-1] = true
-			}
-			for j, a := range args {
-				if set[j] {
-					shares(a, 0, out, busy)
-				}
-			}
-		}
-	}
 	for _, r := range results {
 		if r.i < nres {
 			// The type of the result: an error or a number shares no
 			// memory.
-			if mayShare(sig.Results().At(r.i).Type()) {
-				shares(r.e, r.res, out[r.i], map[*types.Var]bool{})
+			if mayHold(sig.Results().At(r.i).Type()) {
+				fl.shares(r.e, r.res, out[r.i], map[*types.Var]bool{})
 			}
 		}
 	}
 	return out
+}
+
+// shareFlow follows the values that the variables of a function take, to
+// tell which parameters (the receiver is 0) the memory of an expression can
+// share, and -1 for a variable of the package or memory that it cannot
+// follow (findResShares, findKeeps).
+type shareFlow struct {
+	t    *translator
+	body *ast.BlockStmt
+	// index gives the index of each parameter.
+	index map[*types.Var]int
+	// srcs are the values that each variable takes (with the result, for a
+	// call with more than one); a range gives its X. A parameter that takes
+	// a new value (a = b) has its sources too.
+	srcs map[*types.Var][]flowSrc
+	// calls gives the call of each function expression (parentCall).
+	calls map[ast.Expr]*ast.CallExpr
+}
+
+type flowSrc struct {
+	e   ast.Expr
+	res int
+}
+
+func (t *translator) newShareFlow(fd *ast.FuncDecl, fn *types.Func) *shareFlow {
+	body := fd.Body
+	sig := fn.Type().(*types.Signature)
+	fl := &shareFlow{t: t, body: body, index: map[*types.Var]int{}, srcs: map[*types.Var][]flowSrc{}}
+	for k, p := range allParams(sig) {
+		fl.index[p] = k
+	}
+	srcs := fl.srcs
+	obj := fl.obj
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.AssignStmt:
+			for i, l := range n.Lhs {
+				id, ok := ast.Unparen(l).(*ast.Ident)
+				if !ok {
+					// A store into a field or an element of a local
+					// (s.items = t.items; return s): the local holds the
+					// value (issue #104).
+					// An interface value holds no memory that a write
+					// goes through.
+					if lt := t.typeOf(l); lt == nil || types.IsInterface(lt) {
+						continue
+					}
+					id, _ = t.placeRoot(l)
+					if id == nil {
+						continue
+					}
+				}
+				if v := obj(id); v != nil {
+					if len(n.Lhs) == len(n.Rhs) {
+						srcs[v] = append(srcs[v], flowSrc{n.Rhs[i], 0})
+					} else if len(n.Rhs) == 1 {
+						srcs[v] = append(srcs[v], flowSrc{n.Rhs[0], i})
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if v := obj(id); v != nil {
+					if len(n.Values) == len(n.Names) {
+						srcs[v] = append(srcs[v], flowSrc{n.Values[i], 0})
+					} else if len(n.Values) == 1 {
+						srcs[v] = append(srcs[v], flowSrc{n.Values[0], i})
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{n.Key, n.Value} {
+				if id, ok := e.(*ast.Ident); ok {
+					if v := obj(id); v != nil {
+						srcs[v] = append(srcs[v], flowSrc{n.X, 0})
+					}
+				}
+			}
+		case *ast.TypeSwitchStmt:
+			// switch v := x.(type): each v takes the value of x.
+			if a, ok := n.Assign.(*ast.AssignStmt); ok && len(a.Rhs) == 1 {
+				for _, c := range n.Body.List {
+					if v, ok := t.info.Implicits[c].(*types.Var); ok {
+						srcs[v] = append(srcs[v], flowSrc{a.Rhs[0], 0})
+					}
+				}
+			}
+		}
+		return true
+	})
+	return fl
+}
+
+func (fl *shareFlow) obj(id *ast.Ident) *types.Var {
+	if v, ok := fl.t.info.Defs[id].(*types.Var); ok {
+		return v
+	}
+	v, _ := fl.t.info.Uses[id].(*types.Var)
+	return v
+}
+
+func (fl *shareFlow) local(v *types.Var) bool {
+	return v.Pos() >= fl.body.Pos() && v.Pos() < fl.body.End()
+}
+
+func (fl *shareFlow) sharesVar(v *types.Var, out map[int]bool, busy map[*types.Var]bool) {
+	switch {
+	case v == nil || busy[v]:
+		return
+	case !fl.local(v):
+		k, ok := fl.index[v]
+		if !ok {
+			if mayHold(v.Type()) {
+				out[-1] = true // a variable of the package
+			}
+			return
+		}
+		out[k] = true
+		// A parameter that takes another value (a = b) can share it too.
+	}
+	busy[v] = true
+	for _, s := range fl.srcs[v] {
+		fl.shares(s.e, s.res, out, busy)
+	}
+}
+
+// shares adds to out the parameters whose memory the result res of e can
+// share.
+func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*types.Var]bool) {
+	t := fl.t
+	if tv, ok := t.info.Types[e]; ok && tv.Type != nil {
+		if _, tuple := tv.Type.(*types.Tuple); !tuple && !mayHold(tv.Type) {
+			return
+		}
+	}
+	if tv, ok := t.info.Types[e]; ok && tv.Type != nil {
+		if _, isFunc := tv.Type.Underlying().(*types.Signature); isFunc {
+			// A function value holds the memory of the variables that
+			// it uses: a function literal or a method value made here,
+			// or the result of a call. A function value read from a
+			// place, or a parameter, holds what it held already.
+			switch x := ast.Unparen(e).(type) {
+			case *ast.FuncLit, *ast.CallExpr:
+			case *ast.SelectorExpr:
+				if s, ok := t.info.Selections[x]; !ok || s.Kind() != types.MethodVal {
+					return
+				}
+			case *ast.Ident:
+				if v, ok := t.info.Uses[x].(*types.Var); !ok || !fl.local(v) {
+					return
+				}
+			default:
+				return
+			}
+		}
+	}
+	switch x := ast.Unparen(e).(type) {
+	case *ast.FuncLit:
+		// A function literal holds the variables around it that it uses
+		// (issue #88).
+		ast.Inspect(x.Body, func(m ast.Node) bool {
+			if id, ok := m.(*ast.Ident); ok {
+				if v, ok := t.info.Uses[id].(*types.Var); ok && !v.IsField() && (v.Pos() < x.Pos() || v.Pos() >= x.End()) {
+					fl.sharesVar(v, out, busy)
+				}
+			}
+			return true
+		})
+	case *ast.Ident:
+		v, _ := t.info.Uses[x].(*types.Var)
+		if v == nil {
+			v, _ = t.info.Defs[x].(*types.Var)
+		}
+		fl.sharesVar(v, out, busy)
+	case *ast.SelectorExpr, *ast.IndexExpr, *ast.StarExpr:
+		if sel, ok := x.(*ast.SelectorExpr); ok {
+			if s, ok := t.info.Selections[sel]; ok && s.Kind() == types.MethodVal {
+				fl.shares(sel.X, 0, out, busy) // a method value holds x
+				return
+			}
+			if _, isVar := t.info.Uses[sel.Sel].(*types.Var); !isVar {
+				return // a function or a constant
+			}
+		}
+		id, _ := t.placeRoot(x)
+		if id == nil {
+			out[-1] = true // a place in the result of a call
+			return
+		}
+		v, _ := t.info.Uses[id].(*types.Var)
+		fl.sharesVar(v, out, busy)
+	case *ast.SliceExpr:
+		fl.shares(x.X, 0, out, busy)
+	case *ast.TypeAssertExpr:
+		fl.shares(x.X, 0, out, busy)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			fl.shares(x.X, 0, out, busy)
+		}
+	case *ast.CompositeLit:
+		for _, el := range x.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			// An interface value holds no memory that a write goes
+			// through, as in append.
+			if et := t.typeOf(el); et != nil && types.IsInterface(et) {
+				continue
+			}
+			fl.shares(el, 0, out, busy)
+		}
+	case *ast.CallExpr:
+		if tv, ok := t.info.Types[x.Fun]; ok && tv.IsType() {
+			if len(x.Args) == 1 {
+				fl.shares(x.Args[0], 0, out, busy)
+			}
+			return
+		}
+		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok {
+				if b.Name() == "append" {
+					// The result has the memory of the first
+					// argument and the values of the others.
+					for i, a := range x.Args {
+						at := t.typeOf(a)
+						if i > 0 && x.Ellipsis.IsValid() && at != nil {
+							// append(s, b...) copies the elements of b.
+							if st, ok := at.Underlying().(*types.Slice); ok {
+								at = st.Elem()
+							} else {
+								at = nil // a string
+							}
+						}
+						// An interface value holds no memory that a
+						// write goes through.
+						if i == 0 || at != nil && !types.IsInterface(at) && mayHold(at) {
+							fl.shares(a, 0, out, busy)
+						}
+					}
+				}
+				return
+			}
+		}
+		args, set := t.sharedArgs(x, res)
+		if set[-1] {
+			out[-1] = true
+		}
+		for j, a := range args {
+			if set[j] {
+				fl.shares(a, 0, out, busy)
+			}
+		}
+	}
 }
 
 // noPointers: a type whose values hold no pointer, interface or function,

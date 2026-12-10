@@ -79,6 +79,7 @@ type sharedFacts struct {
 	written map[types.Object]bool         // slices and maps whose memory is written
 
 	freshLocals map[types.Object]bool // local pointers that hold only new pointers (see fresh)
+	flow        *shareFlow            // the values of the variables (see placeResult)
 }
 
 func (f *funcCtx) facts() *sharedFacts {
@@ -390,6 +391,11 @@ func (f *funcCtx) ruleOfKept(v *types.Var, at ast.Node) string {
 // ruleOfPtrCopy is the rule for a copy of the pointer r into lhs (nil if it
 // is not an assignment) in a function that writes through a pointer.
 func (f *funcCtx) ruleOfPtrCopy(r, lhs ast.Expr, at ast.Node) string {
+	if _, ok := ast.Unparen(r).(*ast.CallExpr); ok {
+		// The result is a place of an argument (issue #88): in level 1
+		// the caller can only read through it (design 3.5).
+		return RuleHeap
+	}
 	src := f.rootVar(r)
 	if src != nil && f.walks(src) {
 		return RuleListWalk
@@ -435,8 +441,10 @@ func (f *funcCtx) ruleOfAddr(e *ast.UnaryExpr) string {
 	case *ast.CallExpr, *ast.SelectorExpr:
 		// An argument that the call writes is a borrow, which the
 		// translator accepts (issue #85). An argument that the call only
-		// reads needs the fact that the function does not keep the pointer.
-		return RuleSummary
+		// reads is accepted if the function does not keep the pointer
+		// (issue #88): else the rule says why.
+		_, rule := f.lentArg(e)
+		return rule
 	case *ast.ReturnStmt:
 		switch {
 		case x == nil || isGlobalVar(x):

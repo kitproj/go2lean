@@ -88,7 +88,7 @@ The call gets the value at the place, and its final value goes back to the place
 - a place in an entry of a map, in an array, or in a variable of the package;
 - an index or a bound of the place with a call, or with a variable that the call writes (`set(&i, a[i])`), because the write back evaluates it again;
 - a place in a parameter that is a struct or an array value (`fill(s.items)` with `s S`): the caller sees the writes to the slice, and `s` is a copy in the model;
-- `&x` as an argument that the call does not write, and a method with a pointer receiver that does not write it on a value: the function can keep the pointer. This needs the summaries of step 5 of the design.
+- `&x` as an argument that the call does not write, and a method with a pointer receiver that does not write it on a value, if the function can keep the pointer (see the summaries below).
 
 **Parameters (issue #96).** Two more uses of a parameter are errors, because the model and Go differ:
 
@@ -120,7 +120,7 @@ These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(
 
 A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, a use in a function literal, and any use in a function with `goto`. A use past a `return` that follows the copy does not count, if no `break`, `continue` or `goto` is between them. A use in the other branch of an `if` does not count. An `append` writes past the length of the slice, so it is a write only for a copy that can see it: the result of an `append` or of a call. The check is in one place, `internal/translate/liveness.go`, and the checks of #98, #100 and #104 use it too.
 
-These are still errors: a move of a parameter, a field, an element or a variable of the package (the place lives on, so it is not a move); a part of a slice that is returned, unless it is a part of a local that owns new memory (`b := make([]int, n); …; return b[:k]`); and the moves of pointers (`return &x`, `q := p` where `q` lives on), which need step 5 of `docs/design/shared-memory.md`.
+These are still errors: a move of a parameter, a field, an element or a variable of the package (the place lives on, so it is not a move); a part of a slice that is returned, unless it is a part of a local that owns new memory (`b := make([]int, n); …; return b[:k]`); and the moves of pointers where the first name lives on (`q := p`). A return of a pointer (`return &x`) translates since issue #88 (see below).
 
 **Aliases to a known place (issue #86).** A new local can be a second name for a place in a function that writes (step 3 of `docs/design/shared-memory.md`):
 
@@ -138,6 +138,22 @@ These are errors, and the alias is then the error of the rules above:
 - an alias whose name is also the name of another variable of the function, a function with `goto`, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
 
 The check is Go code on the text, in `internal/translate/alias.go`, before the other checks. It writes each use of an alias as its place, and the other checks then see the place, as if the program named it. A part of a slice in the argument of `copy` is still an error, because `copy` is not supported.
+
+**Summaries of functions (issue #88).** The translator computes a summary of each function of the program (step 5 of `docs/design/shared-memory.md`, section 3.5). It says which pointer parameters the function keeps, and which results are a place of a parameter. A function keeps a parameter if it stores it (or a place of it) in a place that lives after the call: a field of a parameter, a variable of the package, a map, a channel, a function literal, a `go` statement, or a call of a function that keeps it. A result is a place of a parameter if it is the parameter, a field of it, or a pointer read from it (`return l.head`). The summary of a function of another package of the program is computed from its code. A function of the standard library keeps a pointer if its model is a method or writes the pointer, and if it has no model. A call of a function value or of an interface method keeps all its arguments. With the summaries, these translate:
+
+- `&x` as an argument of a call that does not write it and does not keep it: `sum(&p)`. The model passes `some x`, and nothing changes `x`;
+- a method with a pointer receiver on a value that is a variable or a place, if the method does not keep the receiver: `c.Next()` with `c Counter`;
+- `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move;
+- a return of a place of a parameter: `return l.head`, `return p.items`, `return a[1:]` for a slice parameter `a`;
+- the result of a call that gives new memory, as a new value: `c := NewCounter(); c.n = 5`.
+
+The caller of a function whose result is a place of a parameter takes the result as a copy of the argument: a read through it is the same in Go and in the model, and a write through it, or through the argument while the result is used, is an error (level 2). These are errors too:
+
+- `&x` or a method with a pointer receiver on a value, if the function keeps the pointer, or if its result can hold it;
+- a call whose result is a function value that holds the memory of an argument, unless the call is called at once (`h(p)()`) or its result is not used: in Go the function reads the memory as it is when it runs, and the model has the value at the call;
+- `return &x` of a parameter that is not a pointer, of a variable of the package, or in a function with `defer`; and a return of a place of a parameter as an interface value (`error`, `any`).
+
+The summaries are in `internal/translate/keeps.go`.
 
 The library functions follow these rules:
 

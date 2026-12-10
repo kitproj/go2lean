@@ -51,7 +51,8 @@ func NotWritten() int {
 	return len(a) + len(b)
 }
 
-// Front: the result is a place of the parameter (3.5).
+// Front: the result is a place of the parameter (3.5). It translates
+// since step 5 (issue #88): the callers know that the result is a place of l.
 func (l *List) Front() *Node {
 	return l.head
 }

@@ -85,8 +85,8 @@ func (t *translator) isPointerExpr(e ast.Expr) bool {
 }
 
 // fresh tells whether e makes a pointer that nothing else has: &T{…},
-// new(T), nil, the result of a call, or a local that holds only such
-// values.
+// new(T), nil, the result of a call that shares no memory of its arguments
+// (findResShares), or a local that holds only such values.
 func (f *funcCtx) fresh(e ast.Expr) bool {
 	t := f.t
 	switch x := ast.Unparen(e).(type) {
@@ -95,7 +95,8 @@ func (f *funcCtx) fresh(e ast.Expr) bool {
 	case *ast.UnaryExpr:
 		return x.Op == token.AND
 	case *ast.CallExpr:
-		return true
+		// A result that is a place of an argument is not new (issue #88).
+		return !t.resultShares(x)
 	case *ast.Ident:
 		if _, ok := t.info.Uses[x].(*types.Nil); ok {
 			return true

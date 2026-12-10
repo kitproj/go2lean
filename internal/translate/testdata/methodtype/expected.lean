@@ -214,4 +214,22 @@ def Use : GoM Int64 := do
 abbrev Use.spec : Prop :=
   ⦃ True ⦄ Use ⦃ fun _ => True ⦄
 
+/-- `func mk(n int) int` (input.go:129) -/
+def mk (n : Int64) : GoM Int64 := do
+  return n + 1
+
+/-- The contract of `mk`. -/
+abbrev mk.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ mk n ⦃ fun _ => True ⦄
+
+/-- `func (s Sq) Next() int` (input.go:133) -/
+def Sq.Next (s : Sq) : GoM Int64 := do
+  return (← Test.Methodtype.mk s.side)
+
+/-- The contract of `Next`. -/
+abbrev Sq.Next.spec : Prop :=
+  ∀ (s : Sq),
+    ⦃ True ⦄ Sq.Next s ⦃ fun _ => True ⦄
+
 end Test.Methodtype
