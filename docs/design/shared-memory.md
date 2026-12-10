@@ -275,7 +275,7 @@ example. The sizes use the labels of the repository.
 
 R9 (a function value in a struct) is a new issue (#91): a struct field of type
 `A → GoM B`. It needs no heap. The struct loses `deriving Repr` and
-`DecidableEq`, so the translator must not use `==` on it.
+`DecidableEq`, so the translator must not use `==` on it. Done in `PLAN.md` 8.44.
 
 ## 7. Decisions in this design
 

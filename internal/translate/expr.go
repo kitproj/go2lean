@@ -174,6 +174,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		if l, _, ok := t.sentinel(e); ok {
 			return val{s: l}
 		}
+		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.MethodVal {
+			return val{s: f.methodValue(e, sel)}
+		}
 		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}
@@ -1067,6 +1070,16 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			fields = append(fields, leanName(id.Name)+" := "+fieldValue(kv.Value, ft))
 		} else {
 			fields = append(fields, leanName(st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
+		}
+	}
+	for _, fd := range fields[:len(fields)-1] {
+		if strings.Contains(fd, "\n") {
+			// A function literal before another field (issue #91): Lean
+			// reads a field only at the column of the first field or
+			// after, so each field starts a line, at the indent of the
+			// body of the literal.
+			ind := strings.Repeat("  ", f.curInd+2)
+			return "({\n" + ind + strings.Join(fields, ",\n"+ind) + " } : " + lt + ")"
 		}
 	}
 	return "({ " + strings.Join(fields, ", ") + " } : " + lt + ")"

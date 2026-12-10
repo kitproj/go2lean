@@ -584,23 +584,22 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			}
 		}
 	}
+	// f(x) where f is a function parameter, or o.f(x) where f is a field
+	// of a function type (issue #91): the value that it returns.
+	if head, name, sig, ok := c.funcValue(e); ok {
+		call, ok := c.funcApp(e, head, name, sig)
+		if !ok {
+			return specVal{kind: kOther}
+		}
+		if sig.Results().Len() != 1 {
+			return c.errorf("a call of the function %s in a contract needs one result", name)
+		}
+		rt := sig.Results().At(0).Type()
+		return c.typed("(GoM.valueD "+call+" "+atom(c.f.t.zero(rt, e))+")", rt)
+	}
 	id, ok := ast.Unparen(e.Fun).(*ast.Ident)
 	if !ok {
 		return c.errorf("contracts cannot call functions")
-	}
-	// f(x) where f is a function parameter: the value that it returns.
-	if v, ok := c.info.Uses[id].(*types.Var); ok {
-		if sig, ok := v.Type().Underlying().(*types.Signature); ok {
-			call, ok := c.funcApp(e, v, sig)
-			if !ok {
-				return specVal{kind: kOther}
-			}
-			if sig.Results().Len() != 1 {
-				return c.errorf("a call of the function %s in a contract needs one result", id.Name)
-			}
-			rt := sig.Results().At(0).Type()
-			return c.typed("(GoM.valueD "+call+" "+atom(c.f.t.zero(rt, e))+")", rt)
-		}
 	}
 	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
 		x := c.expr(e.Args[0])
@@ -648,22 +647,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
 	case "lean_returns":
 		call, ok := ast.Unparen(e.Args[0]).(*ast.CallExpr)
-		var fid *ast.Ident
-		if ok {
-			fid, _ = ast.Unparen(call.Fun).(*ast.Ident)
-		}
-		var fv *types.Var
-		if fid != nil {
-			fv, _ = c.info.Uses[fid].(*types.Var)
-		}
-		if fv == nil {
-			return c.errorf("returns needs a call of a function parameter, such as returns(f(x))")
-		}
-		sig, ok := fv.Type().Underlying().(*types.Signature)
 		if !ok {
 			return c.errorf("returns needs a call of a function parameter, such as returns(f(x))")
 		}
-		app, ok := c.funcApp(call, fv, sig)
+		head, name, sig, ok := c.funcValue(call)
+		if !ok {
+			return c.errorf("returns needs a call of a function parameter, such as returns(f(x))")
+		}
+		app, ok := c.funcApp(call, head, name, sig)
 		if !ok {
 			return specVal{kind: kOther}
 		}
@@ -732,19 +723,49 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	return c.errorf("contracts cannot call functions")
 }
 
-// funcApp translates the call e of the function parameter v to a GoM term
-// (the call itself, not its value).
-func (c *specCtx) funcApp(e *ast.CallExpr, v *types.Var, sig *types.Signature) (string, bool) {
-	n, ok := c.name(v)
-	if !ok {
-		c.errorf("unknown name %s", v.Name())
-		return "", false
+// funcValue gives the function that the call e of a contract calls, if it
+// is a function value: a parameter or a variable f, or a field o.f of a
+// function type (issue #91). head is its Lean term, and name its name in
+// the messages.
+func (c *specCtx) funcValue(e *ast.CallExpr) (head, name string, sig *types.Signature, ok bool) {
+	switch x := ast.Unparen(e.Fun).(type) {
+	case *ast.Ident:
+		v, isVar := c.info.Uses[x].(*types.Var)
+		if !isVar {
+			return "", "", nil, false
+		}
+		sig, ok = v.Type().Underlying().(*types.Signature)
+		if !ok {
+			return "", "", nil, false
+		}
+		n, known := c.name(v)
+		if !known {
+			c.errorf("unknown name %s", v.Name())
+			return "sorry", v.Name(), sig, true
+		}
+		return n, v.Name(), sig, true
+	case *ast.SelectorExpr:
+		s, isSel := c.info.Selections[x]
+		if !isSel || s.Kind() != types.FieldVal {
+			return "", "", nil, false
+		}
+		sig, ok = s.Type().Underlying().(*types.Signature)
+		if !ok {
+			return "", "", nil, false
+		}
+		return atom(c.expr(x).s), types.ExprString(x), sig, true
 	}
+	return "", "", nil, false
+}
+
+// funcApp translates the call e of the function value head (named name)
+// to a GoM term (the call itself, not its value).
+func (c *specCtx) funcApp(e *ast.CallExpr, head, name string, sig *types.Signature) (string, bool) {
 	if sig.Params().Len() != len(e.Args) {
-		c.errorf("wrong number of arguments in the call of %s", v.Name())
+		c.errorf("wrong number of arguments in the call of %s", name)
 		return "", false
 	}
-	s := n
+	s := head
 	for i, a := range e.Args {
 		av := c.expr(a)
 		pt := sig.Params().At(i).Type()

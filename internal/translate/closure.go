@@ -349,21 +349,9 @@ func (f *funcCtx) checkClosure(lit *ast.FuncLit, sub *elemSub) {
 		writes = t.writesIn(f.fd.Body)
 	}
 	for v, at := range captured {
-		for _, w := range writes {
-			if w.obj != v || (w.stmt != nil && within(lit, w.stmt.Pos())) {
-				continue
-			}
-			late := w.stmt != nil && w.stmt.End() > lit.Pos()
-			for _, l := range w.loops {
-				if within(l, lit.Pos()) && !within(l, v.Pos()) {
-					late = true
-				}
-			}
-			if late {
-				t.unsupported(at, "the variable "+v.Name()+" is used by a function literal, and the code changes it after the literal is made (line "+
-					fmt.Sprint(t.fset.Position(w.stmt.Pos()).Line)+"): Go gives the new value to the literal, and the model gives the old value")
-				break
-			}
+		if w := lateWrite(v, lit, writes); w != nil {
+			t.unsupported(at, "the variable "+v.Name()+" is used by a function literal, and the code changes it after the literal is made (line "+
+				fmt.Sprint(t.fset.Position(w.stmt.Pos()).Line)+"): Go gives the new value to the literal, and the model gives the old value")
 		}
 		f.checkLoopVar(v, at)
 	}
@@ -387,6 +375,87 @@ func (f *funcCtx) checkClosure(lit *ast.FuncLit, sub *elemSub) {
 		}
 		return true
 	})
+}
+
+// lateWrite gives a write of v that comes after the function value made at
+// n: later in the text, or in a loop around n that does not declare v. A
+// write in n itself is not one. It gives nil if there is none.
+func lateWrite(v types.Object, n ast.Node, writes []writeSite) *writeSite {
+	for i, w := range writes {
+		if w.obj != v || (w.stmt != nil && within(n, w.stmt.Pos())) {
+			continue
+		}
+		late := w.stmt != nil && w.stmt.End() > n.Pos()
+		for _, l := range w.loops {
+			if within(l, n.Pos()) && !within(l, v.Pos()) {
+				late = true
+			}
+		}
+		if late {
+			return &writes[i]
+		}
+	}
+	return nil
+}
+
+// methodValue translates a method value x.M (issue #91): a function that
+// calls M on the value of x at the time the method value is made. Go
+// copies x then, as the model does. go2lean permits a method of the
+// package with a value receiver. A method with a pointer receiver would
+// write through the pointer, and the model gives the function a copy. If
+// the receiver has slices, maps or pointers in it, the function reads the
+// memory behind them when it is called in Go, so the code must not change
+// the variable of x after the method value is made (as for a variable
+// that a function literal uses).
+func (f *funcCtx) methodValue(e *ast.SelectorExpr, sel *types.Selection) string {
+	t := f.t
+	fn, ok := sel.Obj().(*types.Func)
+	if !ok {
+		return t.unsupported(e, "this selector")
+	}
+	sig := fn.Type().(*types.Signature)
+	recv := sig.Recv().Type()
+	switch {
+	case fn.Pkg() != t.pkg:
+		return t.unsupported(e, "a method of another package as a value")
+	case types.IsInterface(recv):
+		return t.unsupported(e, "a method of an interface as a value")
+	case len(sel.Index()) > 1:
+		return t.unsupported(e, "a promoted method as a value")
+	case unnamedRecv(fn):
+		return t.unsupported(e, "methods of types that have no name as values")
+	}
+	if _, ptr := recv.(*types.Pointer); ptr {
+		return t.unsupported(e, "the method value "+types.ExprString(e)+" of a method with a pointer receiver: the method can change the value through the pointer, and the model gives the function a copy (use a function literal, or a value receiver)")
+	}
+	if named, ok := recv.(*types.Named); ok && named.TypeParams().Len() > 0 {
+		return t.unsupported(e, "a method of a generic type as a value")
+	}
+	if len(t.inout[fn]) > 0 {
+		return t.unsupported(e, "the method "+fn.Name()+" as a value: it writes its slice or pointer parameter, and a function value cannot write its arguments in the model")
+	}
+	if _, ok := t.appendRet[fn]; ok {
+		return t.unsupported(e, "the method "+fn.Name()+" as a value: its result can share memory with its slice argument")
+	}
+	if mayShare(recv) && f.fd != nil {
+		if v := t.rootObj(e.X); v != nil {
+			if w := lateWrite(v, e, t.writesIn(f.fd.Body)); w != nil {
+				return t.unsupported(e, "the method value "+types.ExprString(e)+", and the code changes "+v.Name()+" after it is made (line "+
+					fmt.Sprint(t.fset.Position(w.stmt.Pos()).Line)+"): in Go the method reads the memory of the slices, maps or pointers of its receiver when it is called, and the model reads it when the method value is made")
+			}
+			f.checkLoopVar(v, e)
+		}
+	}
+	x := f.value(e.X)
+	if _, isPtr := t.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
+		// p.M with a value receiver copies *p.
+		x = f.deref(x)
+	}
+	call := t.funcLeanName(fn) + " " + atom(x)
+	if sig.Params().Len() == 0 {
+		return "(fun (_ : Unit) => " + call + ")"
+	}
+	return "(" + call + ")"
 }
 
 // checkLoopVar rejects the use in a function literal of a variable that a
@@ -446,6 +515,11 @@ func (t *translator) funcValueSig(c *ast.CallExpr) *types.Signature {
 			return nil
 		}
 	case *ast.FuncLit, *ast.CallExpr:
+	case *ast.SelectorExpr:
+		// A field of a function type: s.f(x).
+		if sel, ok := t.info.Selections[x]; !ok || sel.Kind() != types.FieldVal {
+			return nil
+		}
 	default:
 		return nil
 	}

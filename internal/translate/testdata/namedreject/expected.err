@@ -6,9 +6,9 @@ input.go:7:6: unsupported: type declarations other than structs and the named ty
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:9:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays and maps
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:11:6: unsupported: a function value in a map (function values are permitted only as parameters, results and local variables)
+input.go:11:6: unsupported: a function value in a map (function values are permitted only as parameters, results, local variables and fields of structs)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:11:6: unsupported: a function value in a map (function values are permitted only as parameters, results and local variables)
+input.go:11:6: unsupported: a function value in a map (function values are permitted only as parameters, results, local variables and fields of structs)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:13:1: unsupported: methods on types that are not structs
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

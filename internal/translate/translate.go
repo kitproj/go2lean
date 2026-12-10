@@ -1457,6 +1457,14 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 		}
 		state[fd] = active
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			// A function or a method as a value (issue #91).
+			if id, ok := n.(*ast.Ident); ok {
+				if fn, ok := t.info.Uses[id].(*types.Func); ok {
+					if callee, ok := byObj[fn]; ok && callee != fd {
+						visit(callee)
+					}
+				}
+			}
 			if c, ok := n.(*ast.CallExpr); ok {
 				if fn := t.calledFunc(c); fn != nil {
 					if callee, ok := byObj[fn]; ok {
@@ -1571,7 +1579,6 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 				"give the field a name, for example `mu sync.Mutex`, and go through it where the code uses the promoted methods or fields (`c.mu.Lock()`)")
 			continue
 		}
-		t.noFuncIn(f.Type(), s, "a struct")
 		ty := t.leanType(f.Type(), s)
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanName(f.Name()), ty, t.zero(f.Type(), s))
 	}
@@ -1586,6 +1593,10 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
 		// A generic structure: Lean derives Inhabited from the instances of
 		// its parameters.
+		b.WriteString("  deriving Inhabited\n")
+	} else if containsFunc(obj.Type(), map[types.Type]bool{}) {
+		// A Lean function has no Repr and no DecidableEq, and Go cannot
+		// compare such a struct either.
 		b.WriteString("  deriving Inhabited\n")
 	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) {
@@ -1661,6 +1672,42 @@ func containsMap(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsMap(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containsFunc tells if a value of the type holds a function value (issue
+// #91): a function type, or a struct, an array, a slice, a map or a pointer
+// with one. Lean has no Repr and no DecidableEq for a function, so a
+// structure with one derives neither, and neither does a structure that
+// holds it. Go cannot compare such a struct either.
+func containsFunc(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := ty.(type) {
+	case *types.Signature:
+		return true
+	case *types.Pointer:
+		return containsFunc(u.Elem(), seen)
+	case *types.Slice:
+		return containsFunc(u.Elem(), seen)
+	case *types.Array:
+		return containsFunc(u.Elem(), seen)
+	case *types.Map:
+		return containsFunc(u.Key(), seen) || containsFunc(u.Elem(), seen)
+	case *types.Alias:
+		return containsFunc(types.Unalias(u), seen)
+	case *types.Named:
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		defer delete(seen, u)
+		return containsFunc(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsFunc(u.Field(i).Type(), seen) {
 				return true
 			}
 		}

@@ -69,6 +69,7 @@ type sharedFacts struct {
 	parent  map[ast.Node]ast.Node
 	loops   []ast.Node                    // the for and range statements
 	lits    []*ast.FuncLit                // the function literals
+	mvals   []*ast.SelectorExpr           // the method values that are not called at once
 	jumps   []*ast.BranchStmt             // break, continue and goto
 	gotos   bool                          // the body has a goto
 	odd     map[types.Object]bool         // variables that take a value not in sources
@@ -134,6 +135,14 @@ func (f *funcCtx) facts() *sharedFacts {
 		case *ast.FuncLit:
 			lits++
 			s.lits = append(s.lits, n)
+		case *ast.SelectorExpr:
+			// A method value reads its receiver when it is called, as a
+			// function literal does (issue #91).
+			if sel, ok := t.info.Selections[n]; ok && sel.Kind() == types.MethodVal {
+				if c, ok := stack[len(stack)-2].(*ast.CallExpr); !ok || ast.Unparen(c.Fun) != n {
+					s.mvals = append(s.mvals, n)
+				}
+			}
 		case *ast.ForStmt:
 			s.loops = append(s.loops, n)
 		case *ast.BranchStmt:

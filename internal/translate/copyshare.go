@@ -1367,7 +1367,10 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 			// A function value holds the memory of the variables that
 			// it uses: a function literal or a method value made here,
 			// or the result of a call. A function value read from a
-			// place, or a parameter, holds what it held already.
+			// place holds what it held already. A parameter holds what
+			// the caller gave, so a function that stores it keeps the
+			// parameter (issue #91), and the caller checks what it
+			// gives (checkFuncEscapes).
 			switch x := ast.Unparen(e).(type) {
 			case *ast.FuncLit, *ast.CallExpr:
 			case *ast.SelectorExpr:
@@ -1375,7 +1378,11 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 					return
 				}
 			case *ast.Ident:
-				if v, ok := t.info.Uses[x].(*types.Var); !ok || !fl.local(v) {
+				v, ok := t.info.Uses[x].(*types.Var)
+				if !ok {
+					return
+				}
+				if _, param := fl.index[v]; !param && !fl.local(v) {
 					return
 				}
 			default:

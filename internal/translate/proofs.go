@@ -36,11 +36,18 @@ func funcParamHyps(fn Func) string {
 	names := fn.Params[len(fn.Params)-len(ps):]
 	var b strings.Builder
 	for i, p := range ps {
-		fs, ok := p.Type().Underlying().(*types.Signature)
-		if !ok {
-			continue
-		}
-		n := fs.Params().Len()
+		funcHyps(&b, p.Type(), names[i], strings.Trim(names[i], "«»"), 3)
+	}
+	return b.String()
+}
+
+// funcHyps writes the hypothesis of funcParamHyps for the value term of
+// type ty, named name in the hypothesis: for a function, and for each field
+// of a function type of a struct (issue #91), to depth levels of fields.
+func funcHyps(b *strings.Builder, ty types.Type, term, name string, depth int) {
+	switch u := ty.Underlying().(type) {
+	case *types.Signature:
+		n := u.Params().Len()
 		if n == 0 {
 			n = 1
 		}
@@ -48,10 +55,20 @@ func funcParamHyps(fn Func) string {
 		for k := 0; k < n; k++ {
 			args = append(args, fmt.Sprintf("a%d", k))
 		}
-		fmt.Fprintf(&b, "  have h_%s := fun %s => GoM.triple_returns (%s %s)\n",
-			strings.Trim(names[i], "«»"), strings.Join(args, " "), names[i], strings.Join(args, " "))
+		fmt.Fprintf(b, "  have h_%s := fun %s => GoM.triple_returns (%s %s)\n",
+			name, strings.Join(args, " "), term, strings.Join(args, " "))
+	case *types.Struct:
+		if depth == 0 {
+			return
+		}
+		for i := 0; i < u.NumFields(); i++ {
+			f := u.Field(i)
+			if f.Embedded() || !holdsFunc(f.Type()) {
+				continue
+			}
+			funcHyps(b, f.Type(), term+"."+leanName(f.Name()), name+"_"+f.Name(), depth-1)
+		}
 	}
-	return b.String()
 }
 
 // SystemProofStub gives the proof that a concurrent program does not

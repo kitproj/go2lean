@@ -324,10 +324,10 @@ func (t *translator) funcType(sig *types.Signature, at ast.Node) string {
 }
 
 // noFuncIn rejects a function value in a container (a slice, an array, a
-// map, a pointer or a struct): the model has function values only as
-// parameters, results and local variables.
+// map or a pointer): the model has function values only as parameters,
+// results, local variables and fields of structs (issue #91).
 func (t *translator) noFuncIn(elem types.Type, at ast.Node, what string) {
 	if _, ok := elem.Underlying().(*types.Signature); ok {
-		t.unsupported(at, "a function value in "+what+" (function values are permitted only as parameters, results and local variables)")
+		t.unsupported(at, "a function value in "+what+" (function values are permitted only as parameters, results, local variables and fields of structs)")
 	}
 }
