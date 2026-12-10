@@ -56,7 +56,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	if opts.Cases == 0 {
 		opts.Cases = 40
 	}
-	res, err := translate.Dir(dir, translate.Options{Root: "Diff", Defect: opts.Defect})
+	res, err := translate.Dir(dir, translate.Options{Defect: opts.Defect})
 	if err != nil {
 		return nil, err
 	}

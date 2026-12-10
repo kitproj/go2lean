@@ -82,9 +82,10 @@ func TerminationProofStub(name string) string {
 // ProofFile gives the content of the proof file of a package. existing is
 // the current content, or "" if there is no file. ProofFile adds a stub for
 // each function that has no theorem F.correct, before the end of the
-// namespace. It does not change other text: the proofs belong to the person
-// who writes them.
-func ProofFile(res *Result, root, existing string) string {
+// namespace, and an import of the proofs of each package that the code calls
+// now. It does not change other text: the proofs belong to the person who
+// writes them.
+func ProofFile(res *Result, existing string) string {
 	var missing []string
 	for _, sys := range res.Systems {
 		if !strings.Contains(existing, "theorem "+sys+".safe ") {
@@ -106,12 +107,12 @@ func ProofFile(res *Result, root, existing string) string {
 	}
 	if existing == "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "/-\nProofs of the contracts in %s.\n\n", res.Module)
+		fmt.Fprintf(&b, "/-\nProofs of the contracts of package %s.\n\n", res.Package.Name())
 		b.WriteString("go2lean made this file. `go2lean gen` adds a proof for each new\nfunction; it does not change the proofs that are here.\n-/\n")
-		fmt.Fprintf(&b, "import %s.Gen.%s\n", root, res.Module)
+		fmt.Fprintf(&b, "import %s\n", res.GenModule)
 		// The proofs of the other packages register their contracts.
 		for _, d := range res.Deps {
-			fmt.Fprintf(&b, "import %s.Proofs.%s\n", root, d)
+			fmt.Fprintf(&b, "import %s\n", d.ProofModule)
 		}
 		fmt.Fprintf(&b, "\nopen Go2Lean Std.WP\n\nnamespace %s\n", res.Namespace)
 		for _, m := range missing {
@@ -122,9 +123,9 @@ func ProofFile(res *Result, root, existing string) string {
 	}
 	// An import of the proofs of a package that the code calls now.
 	for _, d := range res.Deps {
-		imp := "import " + root + ".Proofs." + d + "\n"
+		imp := "import " + d.ProofModule + "\n"
 		if !strings.Contains(existing, imp) {
-			genImp := "import " + root + ".Gen." + res.Module + "\n"
+			genImp := "import " + res.GenModule + "\n"
 			existing = strings.Replace(existing, genImp, genImp+imp, 1)
 		}
 	}

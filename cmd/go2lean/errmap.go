@@ -18,10 +18,11 @@ var (
 )
 
 // goPositions maps the Lean errors in the output of lake build to the Go
-// functions that they are about. A failed proof in Proofs/X.lean is about
-// the contract of the function whose theorem has the error; an error in
-// Gen/X.lean is about the function whose definition has it. The Go position
-// comes from the doc comment that the translator writes before each def.
+// functions that they are about. A failed proof in <pkg>_proofs.lean is
+// about the contract of the function whose theorem has the error; an error
+// in <pkg>_gen.lean is about the function whose definition has it. The Go
+// position comes from the doc comment that the translator writes before
+// each def, with the directory of the file.
 func goPositions(leanDir, output string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -35,11 +36,11 @@ func goPositions(leanDir, output string) []string {
 		path := filepath.Join(leanDir, file)
 		var fn, what string
 		switch {
-		case strings.Contains(file, "/Proofs/"):
+		case strings.HasSuffix(file, "_proofs.lean"):
 			fn = enclosing(path, n, theoremRE)
 			what = "the proof of its contract failed"
-			path = strings.Replace(path, "/Proofs/", "/Gen/", 1)
-		case strings.Contains(file, "/Gen/"):
+			path = strings.TrimSuffix(path, "_proofs.lean") + "_gen.lean"
+		case strings.HasSuffix(file, "_gen.lean"):
 			fn = enclosing(path, n, defRE)
 			fn = strings.TrimSuffix(fn, ".spec")
 			what = "the generated model does not compile (a translator defect: please report it)"
@@ -50,6 +51,9 @@ func goPositions(leanDir, output string) []string {
 			continue
 		}
 		pos := docPosition(path, fn)
+		if d := filepath.Dir(file); pos != "?" && d != "." {
+			pos = filepath.ToSlash(filepath.Join(d, pos))
+		}
 		key := pos + fn + what
 		if seen[key] {
 			continue

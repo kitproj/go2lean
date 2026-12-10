@@ -1,6 +1,6 @@
 name = "go2lean"
 version = "0.5.0"
-defaultTargets = ["Go2Lean", "Examples"]
+defaultTargets = ["Go2Lean"]
 
 [leanOptions]
 autoImplicit = false
@@ -8,8 +8,8 @@ autoImplicit = false
 experimental.vcgen = true
 experimental.intrinsic = true
 
+# The library, with the translations of the copies of standard library
+# packages in std/ (Go2Lean.Gen.*) and their proofs (Go2Lean.Proofs.*).
 [[lean_lib]]
 name = "Go2Lean"
-
-[[lean_lib]]
-name = "Examples"
+globs = ["Go2Lean.*"]

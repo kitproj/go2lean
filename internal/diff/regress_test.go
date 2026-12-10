@@ -38,7 +38,7 @@ theorem Port.Unstring.refuted : ¬ Port.Unstring.spec := by
 // (testdata/portold) does not satisfy the contract of examples/port.
 func TestOldUnstringRefuted(t *testing.T) {
 	lean := needLean(t)
-	res, err := translate.Dir(filepath.Join("testdata", "portold"), translate.Options{Root: "Old"})
+	res, err := translate.Dir(filepath.Join("testdata", "portold"), translate.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

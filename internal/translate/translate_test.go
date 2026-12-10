@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,7 @@ import (
 
 func TestGolden(t *testing.T) {
 	golden.Run(t, "testdata", func(src []byte) (string, error) {
-		res, err := Sources(map[string][]byte{"input.go": src}, Options{Root: "Test"})
+		res, err := Sources(map[string][]byte{"input.go": src}, Options{})
 		if err != nil {
 			return "", err
 		}
@@ -25,9 +26,9 @@ func TestGolden(t *testing.T) {
 	})
 }
 
-// TestExamplesUpToDate checks that the Lean models in lean/Examples/Gen are
-// the output of the translator for the Go examples. Run
-// `go run ./cmd/go2lean gen -root Examples examples/<dir>` to update one.
+// TestExamplesUpToDate checks that the Lean model next to each Go example,
+// examples/<dir>/<pkg>_gen.lean, is the output of the translator. Run
+// `go run ./cmd/go2lean gen ./examples/<dir>` to update one.
 func TestExamplesUpToDate(t *testing.T) {
 	root := filepath.Join("..", "..")
 	dirs, err := os.ReadDir(filepath.Join(root, "examples"))
@@ -36,14 +37,14 @@ func TestExamplesUpToDate(t *testing.T) {
 	}
 	n := 0
 	// pooldeadlock has a deadlock on purpose, so its safety proof is false:
-	// it is not in the Lean project. internal/explore tests it.
+	// it has no Lean files. internal/explore tests it.
 	skip := map[string]bool{"pooldeadlock": true}
 	for _, d := range dirs {
 		if skip[d.Name()] {
 			continue
 		}
 		dir := filepath.Join(root, "examples", d.Name())
-		res, err := Dir(dir, Options{Root: "Examples"})
+		res, err := Dir(dir, Options{})
 		if err != nil {
 			// Each example has a generated model: an example that the
 			// translator rejects is an error, not a skip (examples/list was
@@ -52,13 +53,17 @@ func TestExamplesUpToDate(t *testing.T) {
 			continue
 		}
 		n++
-		want, err := os.ReadFile(filepath.Join(root, "lean", "Examples", "Gen", res.Module+".lean"))
+		if want := "examples." + d.Name(); res.Namespace != want {
+			t.Errorf("%s: namespace %s, want %s", d.Name(), res.Namespace, want)
+		}
+		file := filepath.Join(dir, GenFile(res.Package.Name()))
+		want, err := os.ReadFile(file)
 		if err != nil {
 			t.Errorf("%s: %v", d.Name(), err)
 			continue
 		}
 		if string(want) != res.Gen {
-			t.Errorf("lean/Examples/Gen/%s.lean is not up to date; run go2lean gen -root Examples examples/%s", res.Module, d.Name())
+			t.Errorf("%s is not up to date; run go run ./cmd/go2lean gen ./examples/%s", file, d.Name())
 		}
 	}
 	if n == 0 {
@@ -68,23 +73,23 @@ func TestExamplesUpToDate(t *testing.T) {
 
 // TestStdUpToDate checks that the translations in lean/Go2Lean/Gen are the
 // output of the translator for the copies of standard library packages in
-// std/. Run `go run ./cmd/go2lean gen -root Go2Lean std/<dir>` to update one.
+// std/. Run `go run ./cmd/go2lean gen -lib std/<dir>` to update one.
 func TestStdUpToDate(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for _, p := range libPackages {
 		dir := filepath.Join(root, "std", strings.ToLower(p.module))
-		res, err := Dir(dir, Options{Root: LibRoot})
+		res, err := Dir(dir, Options{Lib: true})
 		if err != nil {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		want, err := os.ReadFile(filepath.Join(root, "lean", "Go2Lean", "Gen", res.Module+".lean"))
+		want, err := os.ReadFile(filepath.Join(root, "lean", "Go2Lean", "Gen", pascal(res.Package.Name())+".lean"))
 		if err != nil {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
 		if string(want) != res.Gen {
-			t.Errorf("lean/Go2Lean/Gen/%s.lean is not up to date; run go2lean gen -root Go2Lean %s", res.Module, dir)
+			t.Errorf("lean/Go2Lean/Gen/%s.lean is not up to date; run go run ./cmd/go2lean gen -lib %s", pascal(res.Package.Name()), dir)
 		}
 	}
 }
@@ -122,9 +127,13 @@ func TestLibFuncs(t *testing.T) {
 }
 
 func TestProofFile(t *testing.T) {
-	res := &Result{Module: "M", Namespace: "R.M", Funcs: []Func{{Name: "F", Params: []string{"x"}}, {Name: "G"}}}
-	first := ProofFile(res, "R", "")
-	for _, s := range []string{"import R.Gen.M", "theorem F.correct : F.spec := by\n  intro x\n  go_verify [F]", "theorem G.correct", "go_spec G.correct", "end R.M"} {
+	res := &Result{
+		Names:   Names{GenModule: "r.m.m_gen", ProofModule: "r.m.m_proofs", Namespace: "r.m"},
+		Package: types.NewPackage("example.com/r/m", "m"),
+		Funcs:   []Func{{Name: "F", Params: []string{"x"}}, {Name: "G"}},
+	}
+	first := ProofFile(res, "")
+	for _, s := range []string{"import r.m.m_gen\n", "namespace r.m\n", "theorem F.correct : F.spec := by\n  intro x\n  go_verify [F]", "theorem G.correct", "go_spec G.correct", "end r.m"} {
 		if !strings.Contains(first, s) {
 			t.Errorf("new proof file has no %q:\n%s", s, first)
 		}
@@ -132,15 +141,21 @@ func TestProofFile(t *testing.T) {
 	// A proof that a person wrote stays, and a new function gets a stub.
 	edited := strings.Replace(first, "  go_verify [F]", "  my_proof", 1)
 	res.Funcs = append(res.Funcs, Func{Name: "H"})
-	second := ProofFile(res, "R", edited)
+	second := ProofFile(res, edited)
 	if !strings.Contains(second, "  my_proof") || !strings.Contains(second, "theorem H.correct") {
 		t.Errorf("proof file after a new function:\n%s", second)
 	}
-	if strings.Index(second, "theorem H.correct") > strings.LastIndex(second, "end R.M") {
+	if strings.Index(second, "theorem H.correct") > strings.LastIndex(second, "end r.m") {
 		t.Errorf("the new stub is after the end of the namespace:\n%s", second)
 	}
-	if ProofFile(res, "R", second) != second {
+	if ProofFile(res, second) != second {
 		t.Error("ProofFile changed a file that has all the proofs")
+	}
+	// A call of a new package imports its proofs, after the model.
+	res.Deps = []Dep{{Path: "example.com/r/n", Names: Names{GenModule: "r.n.n_gen", ProofModule: "r.n.n_proofs", Namespace: "r.n"}}}
+	third := ProofFile(res, second)
+	if !strings.Contains(third, "import r.m.m_gen\nimport r.n.n_proofs\n") {
+		t.Errorf("no import of the proofs of a new dependency:\n%s", third)
 	}
 }
 
@@ -176,7 +191,7 @@ func F(a []int) int {
 		if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Dir(dir, Options{Root: "Test"})
+		_, err := Dir(dir, Options{})
 		if (err != nil) != tc.wantErr || (err != nil && !strings.Contains(err.Error(), "loop variable i")) {
 			t.Errorf("go %s: error = %v, want error %v", tc.goVersion, err, tc.wantErr)
 		}
@@ -199,10 +214,10 @@ func TestBuildConstraints(t *testing.T) {
 	if want := []string{"a.go", "which_used.go"}; !slices.Equal(got, want) {
 		t.Errorf("GoFiles = %q, want %q", got, want)
 	}
-	if _, err := Dir(dir, Options{Root: "Test"}); err != nil {
+	if _, err := Dir(dir, Options{}); err != nil {
 		t.Errorf("Dir: %v", err)
 	}
-	if _, err := Needs(dir, Options{Root: "Test"}); err != nil {
+	if _, err := Needs(dir, Options{}); err != nil {
 		t.Errorf("Needs: %v", err)
 	}
 	if _, err := GoFiles("testdata"); !errors.Is(err, ErrNoGoFiles) {
@@ -215,7 +230,7 @@ func TestBuildConstraints(t *testing.T) {
 // goes on with the next one.
 func TestInternalError(t *testing.T) {
 	src := "package p\n\nfunc F() int { return 1 }\n"
-	tr, err := check(map[string][]byte{"p.go": []byte(src)}, Options{Root: "Test"})
+	tr, err := check(map[string][]byte{"p.go": []byte(src)}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

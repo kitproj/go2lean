@@ -51,15 +51,15 @@ func G(w *W) {
 			t.Fatal(err)
 		}
 	}
-	res, err := Dir(filepath.Join(dir, "b"), Options{Root: "T"})
+	res, err := Dir(filepath.Join(dir, "b"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"let r ← T.A.C.Inc (some w.c)",
+		"let r ← a.C.Inc (some w.c)",
 		"w := { w with c := r.getD default }",
-		"return (← T.A.C.Get w.c)",
-		"let r ← T.A.C.Inc ((← Ptr.get w_1).p)",
+		"return (← a.C.Get w.c)",
+		"let r ← a.C.Inc ((← Ptr.get w_1).p)",
 		"w_1 ← Ptr.modify w_1 (fun s0 => pure { s0 with p := r })",
 	} {
 		if !strings.Contains(res.Gen, want) {
