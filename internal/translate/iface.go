@@ -141,6 +141,10 @@ func (t *translator) dispatchers(fd *ast.FuncDecl) string {
 		t.dispatched[key] = true
 		sig := m.Type().(*types.Signature)
 		iname := leanName(it.Name())
+		// In `def I.M`, Lean reads the name of a struct as the case of I.
+		ns := t.ns
+		t.ns = it.Type().(*types.Named)
+		defer func() { t.ns = ns }()
 		var params, binders []string
 		for i := 0; i < sig.Params().Len(); i++ {
 			p := fmt.Sprintf("a%d", i)
@@ -149,14 +153,14 @@ func (t *translator) dispatchers(fd *ast.FuncDecl) string {
 		}
 		rt := t.leanType(sig.Results(), c)
 		fmt.Fprintf(&b, "\n/-- The dispatch of `%s.%s` to the implementations. -/\n", it.Name(), m.Name())
-		fmt.Fprintf(&b, "@[spec] def %s.%s (x : %s)", iname, leanName(m.Name()), iname)
+		fmt.Fprintf(&b, "@[spec] def %s.%s (x : %s)", iname, t.methodName(it.Type().(*types.Named), m.Name()), iname)
 		for _, bd := range binders {
 			b.WriteString(" " + bd)
 		}
 		fmt.Fprintf(&b, " : GoM %s :=\n  match x with\n", atom(rt))
 		b.WriteString("  | .nil => throw (.panic \"invalid memory address or nil pointer dereference\")\n")
 		for _, im := range t.implsOf(it) {
-			call := leanName(im.Name()) + "." + leanName(m.Name()) + " v"
+			call := leanName(im.Name()) + "." + t.methodName(im.Type().(*types.Named), m.Name()) + " v"
 			for _, p := range params {
 				call += " " + p
 			}

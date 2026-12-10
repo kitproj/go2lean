@@ -54,7 +54,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 				return t.typeRef(ty.Obj().Name())
 			}
 			if ty.TypeArgs().Len() > 0 {
-				args := []string{leanName(ty.Obj().Name())}
+				args := []string{t.typeRef(ty.Obj().Name())}
 				for i := 0; i < ty.TypeArgs().Len(); i++ {
 					args = append(args, atom(t.leanType(ty.TypeArgs().At(i), at)))
 				}
@@ -145,14 +145,12 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
 }
 
-// typeRef gives the Lean name of a type of the package. In a structure, a
-// field has the name of a type that a later field can use (`ID ID; Parent ID`),
-// and Lean reads the name as the field; so then the name has its namespace.
+// typeRef gives the Lean name of a type of the package (see qualified). In
+// a structure, a field has the name of a type that a later field can use
+// (`ID ID; Parent ID`), and Lean reads the name as the field; in a method of
+// the structure too.
 func (t *translator) typeRef(name string) string {
-	if t.fieldNames[name] {
-		return t.opts.Root + "." + pascal(t.pkg.Name()) + "." + leanName(name)
-	}
-	return leanName(name)
+	return t.qualified(name)
 }
 
 // zero gives the Go zero value of a type, as a Lean term.

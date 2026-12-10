@@ -107,6 +107,8 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.usedNames[leanName(n)] = true
 	}
 	name := t.funcLeanName(obj)
+	t.ns = recvNamed(sig)
+	defer func() { t.ns = nil }()
 	if t.monoSuffix != "" {
 		name += "_" + t.monoSuffix
 	}
