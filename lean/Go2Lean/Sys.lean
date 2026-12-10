@@ -37,9 +37,10 @@ know. Each is an opaque value (`opaque` with no definition that a proof can
 open). The model gives the same value for the same key (or flag name), which is
 true if the program does not change its environment (`Os.lean` has `os.Setenv`,
 and the translator rejects a read after it in the same function). `time.Now()` is `nowTime`, a `Time`
-that the model does not know (`Time.lean` has the methods of `Time`). The model
-has no state, so two calls give the same value, where Go can give two: a proof
-must not compare them (`docs/trust.md`).
+that the model does not know (`Time.lean` has the methods of `Time`). It is an
+input: `Std.timeNow` runs in `GoIO` (`Monad.lean`), and its value is `nowTime`
+of a new tick, so two calls give two values that a proof cannot equate, as in
+Go (issue #138).
 
 A `Mutex` has no state. In code that is not a `//lean:system` function, there is
 one goroutine, and a call of `Lock` or `Unlock` does nothing. The translator
@@ -116,8 +117,8 @@ opaque flagNumber : GoString → Int64 := fun _ => 0
 /-- The value of the boolean flag `name`. The model does not know it. -/
 opaque flagSwitch : GoString → Bool := fun _ => false
 
-/-- The value of `time.Now()`. The model does not know it. -/
-opaque nowTime : Time := {}
+/-- The value of `time.Now()` at the tick of the call (`World`). The model does not know it. -/
+opaque nowTime : Nat → Time := fun _ => {}
 
 namespace Std
 
@@ -263,11 +264,12 @@ def flagBool (name : GoString) (_value : Bool) (_usage : GoString) : GoM (Option
   vcgen [flagBool]
 
 /-- Go `time.Now()`. The value is `opaque`, so a proof cannot learn it (a definition that a
-proof could open, such as the zero time, would let it prove `time.Now().Year() == 1`). -/
-def timeNow : GoM Time := pure nowTime
+proof could open, such as the zero time, would let it prove `time.Now().Year() == 1`), and it
+is a value of a new tick, so a proof cannot equate two calls (issue #138). -/
+def timeNow : GoIO Time := do return nowTime (← World.fresh)
 
-@[spec] theorem timeNow_spec : ⦃ True ⦄ timeNow ⦃ fun _ => True ⦄ := by
-  vcgen [timeNow]
+@[spec] theorem timeNow_spec : ⦃ fun _ => True ⦄ timeNow ⦃ fun _ _ => True ⦄ := by
+  vcgen [timeNow, World.fresh]
 
 /-- Go `m.Lock()` on a `sync.Mutex`. -/
 def mutexLock (_m : Mutex) : GoM Unit := pure ()

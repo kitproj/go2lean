@@ -6,10 +6,16 @@ Files, the environment and the flags are inputs and outputs that the model does
 not know. A value that the program reads (the bytes of a file, the value of an
 environment variable, `os.Args`) is an `opaque` value; an error of a call that
 touches the system is an `opaque` error. The spec of such a function says
-nothing of the value, only that the call does not panic, so a proof cannot use
-that two calls give the same value (a second `os.Open` of a file can fail
-when the first did not). What the program writes is not in the model, as for
-`fmt.Fprintf`.
+nothing of the value, only that the call does not panic. What the program
+writes is not in the model, as for `fmt.Fprintf`.
+
+The calls on files and readers are inputs (issue #138): they run in `GoIO`
+(`Monad.lean`), and their values are `opaque` functions of a new tick
+(`World.fresh`) and the arguments. So two calls give two values that a proof
+cannot equate: a second `os.Open` of a file can fail when the first did not,
+`os.ReadFile` after `os.WriteFile` can give other bytes, and a second `Close`
+gives an error in Go. The environment, the flags and `os.Args` are not
+inputs: they have one value for the run (see below).
 
 | Go | Model |
 |---|---|
@@ -76,26 +82,32 @@ instance : GoShow Once := ⟨fun _ => "{}"⟩
 The model does not know it. The witness is an error, which is the value that Go gives for
 a file that does not exist: a program that opens a name that no file has gives the same
 result in Go and in the model, which the differential test uses. -/
-opaque ioError : GoString → GoString → Option Err :=
+opaque ioError : Nat → GoString → GoString → Option Err :=
+  fun _ _ _ => errorsNew (GoString.ofString "input/output error")
+
+/-- The error of `os.Setenv` or `os.Unsetenv` for a key. Go gives it for a key that is
+not valid (empty, or with `=`), so it is the same for each call with the key. -/
+opaque envError : GoString → GoString → Option Err :=
   fun _ _ => errorsNew (GoString.ofString "input/output error")
 
-/-- The bytes of the file `name`. -/
-opaque fileBytes : GoString → Slice UInt8 := fun _ => default
+/-- The bytes of the file `name` at a tick. -/
+opaque fileBytes : Nat → GoString → Slice UInt8 := fun _ _ => default
 
-/-- The bytes that `io.ReadAll` reads from a reader. -/
-opaque readerBytes : Reader → Slice UInt8 := fun _ => default
+/-- The bytes that `io.ReadAll` reads from a reader at a tick. -/
+opaque readerBytes : Nat → Reader → Slice UInt8 := fun _ _ => default
 
-/-- The number of bytes that one `Read` gives, before it is cut to the size of the buffer. -/
-opaque readerCount : Reader → Nat := fun _ => 0
+/-- The number of bytes that one `Read` at a tick gives, before it is cut to the size of
+the buffer. -/
+opaque readerCount : Nat → Reader → Nat := fun _ _ => 0
 
-/-- The byte `i` of the data of one `Read`. -/
-opaque readerByte : Reader → Nat → UInt8 := fun _ _ => 0
+/-- The byte `i` of the data of one `Read` at a tick. -/
+opaque readerByte : Nat → Reader → Nat → UInt8 := fun _ _ _ => 0
 
-/-- The file information that `os.Stat(name)` gives. -/
-opaque statInfo : GoString → FileInfo := fun _ => default
+/-- The file information that `os.Stat(name)` gives at a tick. -/
+opaque statInfo : Nat → GoString → FileInfo := fun _ _ => default
 
-/-- The directory that `os.Getwd()` gives. -/
-opaque getwdText : GoString := default
+/-- The directory that `os.Getwd()` gives at a tick. -/
+opaque getwdText : Nat → GoString := fun _ => default
 
 /-- Whether the environment variable `key` is set. -/
 opaque envSet : GoString → Bool := fun _ => false
@@ -121,37 +133,39 @@ namespace Std
 /-! ## Files -/
 
 /-- Go `os.Open(name)`. The file is not nil in the model; in Go it is nil if the error is not. -/
-def osOpen (name : GoString) : GoM (File × Option Err) :=
-  pure (.opened name, ioError (GoString.ofString "open") name)
+def osOpen (name : GoString) : GoIO (File × Option Err) := do
+  return (.opened name, ioError (← World.fresh) (GoString.ofString "open") name)
 
-@[spec] theorem osOpen_spec (name : GoString) : ⦃ True ⦄ osOpen name ⦃ fun _ => True ⦄ := by
-  vcgen [osOpen]
+@[spec] theorem osOpen_spec (name : GoString) : ⦃ fun _ => True ⦄ osOpen name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osOpen, World.fresh]
 
 /-- Go `os.Create(name)`. -/
-def osCreate (name : GoString) : GoM (File × Option Err) :=
-  pure (.opened name, ioError (GoString.ofString "create") name)
+def osCreate (name : GoString) : GoIO (File × Option Err) := do
+  return (.opened name, ioError (← World.fresh) (GoString.ofString "create") name)
 
-@[spec] theorem osCreate_spec (name : GoString) : ⦃ True ⦄ osCreate name ⦃ fun _ => True ⦄ := by
-  vcgen [osCreate]
+@[spec] theorem osCreate_spec (name : GoString) : ⦃ fun _ => True ⦄ osCreate name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osCreate, World.fresh]
 
 /-- Go `os.OpenFile(name, flag, perm)`. The flag and the permissions do not change the model. -/
-def osOpenFile (name : GoString) : GoM (File × Option Err) :=
-  pure (.opened name, ioError (GoString.ofString "openfile") name)
+def osOpenFile (name : GoString) : GoIO (File × Option Err) := do
+  return (.opened name, ioError (← World.fresh) (GoString.ofString "openfile") name)
 
-@[spec] theorem osOpenFile_spec (name : GoString) : ⦃ True ⦄ osOpenFile name ⦃ fun _ => True ⦄ := by
-  vcgen [osOpenFile]
+@[spec] theorem osOpenFile_spec (name : GoString) : ⦃ fun _ => True ⦄ osOpenFile name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osOpenFile, World.fresh]
 
 /-- Go `f.Close()`. -/
-def fileClose (f : File) : GoM (Option Err) := pure (ioError (GoString.ofString "close") f.name)
+def fileClose (f : File) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "close") f.name
 
-@[spec] theorem fileClose_spec (f : File) : ⦃ True ⦄ fileClose f ⦃ fun _ => True ⦄ := by
-  vcgen [fileClose]
+@[spec] theorem fileClose_spec (f : File) : ⦃ fun _ => True ⦄ fileClose f ⦃ fun _ _ => True ⦄ := by
+  vcgen [fileClose, World.fresh]
 
 /-- Go `f.Sync()`. -/
-def fileSync (f : File) : GoM (Option Err) := pure (ioError (GoString.ofString "sync") f.name)
+def fileSync (f : File) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "sync") f.name
 
-@[spec] theorem fileSync_spec (f : File) : ⦃ True ⦄ fileSync f ⦃ fun _ => True ⦄ := by
-  vcgen [fileSync]
+@[spec] theorem fileSync_spec (f : File) : ⦃ fun _ => True ⦄ fileSync f ⦃ fun _ _ => True ⦄ := by
+  vcgen [fileSync, World.fresh]
 
 /-- Go `f.WriteString(s)` and `io.WriteString(w, s)`. The count and the error are not available. -/
 def writerWriteString (_w : Writer) (_s : GoString) : GoM Unit := pure ()
@@ -160,25 +174,33 @@ def writerWriteString (_w : Writer) (_s : GoString) : GoM Unit := pure ()
     ⦃ True ⦄ writerWriteString w s ⦃ fun _ => True ⦄ := by
   vcgen [writerWriteString]
 
-/-- Go `r.Read(p)`: the count, the error, and the new `p`. The model does not know the
-count (at most `len(p)`), the error or the bytes; the bytes after the count do not change. -/
-def readerRead (r : Reader) (p : Slice UInt8) : GoM (Int64 × Option Err × Slice UInt8) :=
-  let n := min (readerCount r) p.data.size
-  pure (Int64.ofNat n, ioError (GoString.ofString "read") default,
-    ⟨p.data.mapIdx (fun i b => if i < n then readerByte r i else b),
+/-- The result of one `Read` of `r` into `p` at the tick `k`. -/
+def readAt (k : Nat) (r : Reader) (p : Slice UInt8) : Int64 × Option Err × Slice UInt8 :=
+  let n := min (readerCount k r) p.data.size
+  (Int64.ofNat n, ioError k (GoString.ofString "read") default,
+    ⟨p.data.mapIdx (fun i b => if i < n then readerByte k r i else b),
       by rw [Array.size_mapIdx]; exact p.size_lt⟩)
+
+/-- Go `r.Read(p)`: the count, the error, and the new `p`. The model does not know the
+count (at most `len(p)`), the error or the bytes; the bytes after the count do not change.
+Each call has a new tick. -/
+def readerRead (r : Reader) (p : Slice UInt8) : GoIO (Int64 × Option Err × Slice UInt8) := do
+  return readAt (← World.fresh) r p
 
 theorem toInt_ofNat_small (n : Nat) (h : n < 2 ^ 63) : (Int64.ofNat n).toInt = n := by
   simp only [Int64.toInt_ofNat', Int64.size]
   exact Int.bmod_eq_of_le (by omega) (by omega)
 
 @[spec] theorem readerRead_spec (r : Reader) (p : Slice UInt8) :
-    ⦃ True ⦄ readerRead r p
-    ⦃ fun (n, _, p') => 0 ≤ n.toInt ∧ n.toInt ≤ p.data.size ∧ p'.data.size = p.data.size ∧
+    ⦃ fun _ => True ⦄ readerRead r p
+    ⦃ fun (n, _, p') _ => 0 ≤ n.toInt ∧ n.toInt ≤ p.data.size ∧ p'.data.size = p.data.size ∧
         ∀ i, i < p.data.size → n.toInt ≤ i → p'.data[i]? = p.data[i]? ⦄ := by
-  vcgen [readerRead]
+  vcgen [readerRead, World.fresh]
+  rename_i w
+  simp only [readAt]
   have hs := p.size_lt
-  have hn : (Int64.ofNat (min (readerCount r) p.data.size)).toInt = (min (readerCount r) p.data.size : Nat) :=
+  have hn : (Int64.ofNat (min (readerCount w.tick r) p.data.size)).toInt =
+      (min (readerCount w.tick r) p.data.size : Nat) :=
     toInt_ofNat_small _ (by omega)
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [hn]; omega
@@ -186,40 +208,44 @@ theorem toInt_ofNat_small (n : Nat) (h : n < 2 ^ 63) : (Int64.ofNat n).toInt = n
   · simp
   · intro i h hi
     rw [hn] at hi
-    have hle := Nat.min_le_left (readerCount r) p.data.size
+    have hle := Nat.min_le_left (readerCount w.tick r) p.data.size
     simp [h]
     intro hlt
-    have hi' : min (readerCount r) p.data.size ≤ i := by exact_mod_cast hi
+    have hi' : min (readerCount w.tick r) p.data.size ≤ i := by exact_mod_cast hi
     exact absurd hlt (Nat.not_lt.mpr hi')
 
 /-- Go `io.ReadAll(r)`. -/
-def ioReadAll (r : Reader) : GoM (Slice UInt8 × Option Err) :=
-  pure (readerBytes r, ioError (GoString.ofString "readall") default)
+def ioReadAll (r : Reader) : GoIO (Slice UInt8 × Option Err) := do
+  let k ← World.fresh
+  return (readerBytes k r, ioError k (GoString.ofString "readall") default)
 
-@[spec] theorem ioReadAll_spec (r : Reader) : ⦃ True ⦄ ioReadAll r ⦃ fun _ => True ⦄ := by
-  vcgen [ioReadAll]
+@[spec] theorem ioReadAll_spec (r : Reader) : ⦃ fun _ => True ⦄ ioReadAll r ⦃ fun _ _ => True ⦄ := by
+  vcgen [ioReadAll, World.fresh]
 
 /-- Go `os.ReadFile(name)`. -/
-def osReadFile (name : GoString) : GoM (Slice UInt8 × Option Err) :=
-  pure (fileBytes name, ioError (GoString.ofString "readfile") name)
+def osReadFile (name : GoString) : GoIO (Slice UInt8 × Option Err) := do
+  let k ← World.fresh
+  return (fileBytes k name, ioError k (GoString.ofString "readfile") name)
 
-@[spec] theorem osReadFile_spec (name : GoString) : ⦃ True ⦄ osReadFile name ⦃ fun _ => True ⦄ := by
-  vcgen [osReadFile]
+@[spec] theorem osReadFile_spec (name : GoString) :
+    ⦃ fun _ => True ⦄ osReadFile name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osReadFile, World.fresh]
 
 /-- Go `os.WriteFile(name, data, perm)`: the data is output. -/
-def osWriteFile (name : GoString) (_data : Slice UInt8) : GoM (Option Err) :=
-  pure (ioError (GoString.ofString "writefile") name)
+def osWriteFile (name : GoString) (_data : Slice UInt8) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "writefile") name
 
 @[spec] theorem osWriteFile_spec (name : GoString) (data : Slice UInt8) :
-    ⦃ True ⦄ osWriteFile name data ⦃ fun _ => True ⦄ := by
-  vcgen [osWriteFile]
+    ⦃ fun _ => True ⦄ osWriteFile name data ⦃ fun _ _ => True ⦄ := by
+  vcgen [osWriteFile, World.fresh]
 
 /-- Go `os.Stat(name)`. -/
-def osStat (name : GoString) : GoM (FileInfo × Option Err) :=
-  pure (statInfo name, ioError (GoString.ofString "stat") name)
+def osStat (name : GoString) : GoIO (FileInfo × Option Err) := do
+  let k ← World.fresh
+  return (statInfo k name, ioError k (GoString.ofString "stat") name)
 
-@[spec] theorem osStat_spec (name : GoString) : ⦃ True ⦄ osStat name ⦃ fun _ => True ⦄ := by
-  vcgen [osStat]
+@[spec] theorem osStat_spec (name : GoString) : ⦃ fun _ => True ⦄ osStat name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osStat, World.fresh]
 
 /-- Go `fi.Name()`. -/
 def fileInfoName (fi : FileInfo) : GoM GoString := pure fi.name
@@ -240,28 +266,33 @@ def fileInfoIsDir (fi : FileInfo) : GoM Bool := pure fi.isDir
   vcgen [fileInfoIsDir]
 
 /-- Go `os.Remove(name)`. -/
-def osRemove (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "remove") name)
+def osRemove (name : GoString) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "remove") name
 
-@[spec] theorem osRemove_spec (name : GoString) : ⦃ True ⦄ osRemove name ⦃ fun _ => True ⦄ := by
-  vcgen [osRemove]
+@[spec] theorem osRemove_spec (name : GoString) : ⦃ fun _ => True ⦄ osRemove name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osRemove, World.fresh]
 
 /-- Go `os.Mkdir(name, perm)`. -/
-def osMkdir (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "mkdir") name)
+def osMkdir (name : GoString) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "mkdir") name
 
-@[spec] theorem osMkdir_spec (name : GoString) : ⦃ True ⦄ osMkdir name ⦃ fun _ => True ⦄ := by
-  vcgen [osMkdir]
+@[spec] theorem osMkdir_spec (name : GoString) : ⦃ fun _ => True ⦄ osMkdir name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osMkdir, World.fresh]
 
 /-- Go `os.MkdirAll(name, perm)`. -/
-def osMkdirAll (name : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "mkdirall") name)
+def osMkdirAll (name : GoString) : GoIO (Option Err) := do
+  return ioError (← World.fresh) (GoString.ofString "mkdirall") name
 
-@[spec] theorem osMkdirAll_spec (name : GoString) : ⦃ True ⦄ osMkdirAll name ⦃ fun _ => True ⦄ := by
-  vcgen [osMkdirAll]
+@[spec] theorem osMkdirAll_spec (name : GoString) : ⦃ fun _ => True ⦄ osMkdirAll name ⦃ fun _ _ => True ⦄ := by
+  vcgen [osMkdirAll, World.fresh]
 
 /-- Go `os.Getwd()`. -/
-def osGetwd : GoM (GoString × Option Err) := pure (getwdText, ioError (GoString.ofString "getwd") default)
+def osGetwd : GoIO (GoString × Option Err) := do
+  let k ← World.fresh
+  return (getwdText k, ioError k (GoString.ofString "getwd") default)
 
-@[spec] theorem osGetwd_spec : ⦃ True ⦄ osGetwd ⦃ fun _ => True ⦄ := by
-  vcgen [osGetwd]
+@[spec] theorem osGetwd_spec : ⦃ fun _ => True ⦄ osGetwd ⦃ fun _ _ => True ⦄ := by
+  vcgen [osGetwd, World.fresh]
 
 /-! ## The environment -/
 
@@ -274,13 +305,13 @@ def osLookupEnv (key : GoString) : GoM (GoString × Bool) := pure (envText key, 
 
 /-- Go `os.Setenv(key, value)`. The environment has no state: see the file comment. -/
 def osSetenv (key : GoString) (_value : GoString) : GoM (Option Err) :=
-  pure (ioError (GoString.ofString "setenv") key)
+  pure (envError (GoString.ofString "setenv") key)
 
 @[spec] theorem osSetenv_spec (key value : GoString) : ⦃ True ⦄ osSetenv key value ⦃ fun _ => True ⦄ := by
   vcgen [osSetenv]
 
 /-- Go `os.Unsetenv(key)`. -/
-def osUnsetenv (key : GoString) : GoM (Option Err) := pure (ioError (GoString.ofString "unsetenv") key)
+def osUnsetenv (key : GoString) : GoM (Option Err) := pure (envError (GoString.ofString "unsetenv") key)
 
 @[spec] theorem osUnsetenv_spec (key : GoString) : ⦃ True ⦄ osUnsetenv key ⦃ fun _ => True ⦄ := by
   vcgen [osUnsetenv]

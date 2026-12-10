@@ -40,7 +40,7 @@ abbrev Server.Start.spec : Prop :=
     ⦃ True ⦄ Server.Start s ⦃ fun s' => ((s'.getD default).n.toInt) = ((s.getD default).n.toInt) ⦄
 
 /-- `func Copy(from string, to string) error` (input.go:26) -/
-def Copy («from» : GoString) (to : GoString) : GoM (Option Go2Lean.Err) := do
+def Copy («from» : GoString) (to : GoString) : GoIO (Option Go2Lean.Err) := do
   let r ← Std.osOpen «from»
   let «in» : Go2Lean.File := r.1
   let mut err : (Option Go2Lean.Err) := r.2
@@ -64,10 +64,10 @@ def Copy («from» : GoString) (to : GoString) : GoM (Option Go2Lean.Err) := do
 /-- The contract of `Copy`. -/
 abbrev Copy.spec : Prop :=
   ∀ («from» : GoString) (to : GoString),
-    ⦃ True ⦄ Copy «from» to ⦃ fun _ => True; fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Copy «from» to ⦃ fun _ _ => True; fun _ => True ⦄
 
 /-- `func Load(name string) ([]byte, error)` (input.go:41) -/
-def Load (name : GoString) : GoM ((Slice UInt8) × (Option Go2Lean.Err)) := do
+def Load (name : GoString) : GoIO ((Slice UInt8) × (Option Go2Lean.Err)) := do
   let r ← Std.osReadFile name
   let data : (Slice UInt8) := r.1
   let err : (Option Go2Lean.Err) := r.2
@@ -78,10 +78,10 @@ def Load (name : GoString) : GoM ((Slice UInt8) × (Option Go2Lean.Err)) := do
 /-- The contract of `Load`. -/
 abbrev Load.spec : Prop :=
   ∀ (name : GoString),
-    ⦃ True ⦄ Load name ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Load name ⦃ fun _ _ => True ⦄
 
 /-- `func Save(name string, data []byte) error` (input.go:49) -/
-def Save (name : GoString) (data : (Slice UInt8)) : GoM (Option Go2Lean.Err) := do
+def Save (name : GoString) (data : (Slice UInt8)) : GoIO (Option Go2Lean.Err) := do
   let err : (Option Go2Lean.Err) := (← Std.osMkdirAll (GoString.ofList [111, 117, 116]))
   if err.isSome then
     return err
@@ -90,10 +90,10 @@ def Save (name : GoString) (data : (Slice UInt8)) : GoM (Option Go2Lean.Err) := 
 /-- The contract of `Save`. -/
 abbrev Save.spec : Prop :=
   ∀ (name : GoString) (data : (Slice UInt8)),
-    ⦃ True ⦄ Save name data ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Save name data ⦃ fun _ _ => True ⦄
 
 /-- `func Everything(r io.Reader) (int, error)` (input.go:56) -/
-def Everything (r : Go2Lean.Reader) : GoM (Int64 × (Option Go2Lean.Err)) := do
+def Everything (r : Go2Lean.Reader) : GoIO (Int64 × (Option Go2Lean.Err)) := do
   let r_1 ← Std.ioReadAll r
   let b : (Slice UInt8) := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2
@@ -102,10 +102,10 @@ def Everything (r : Go2Lean.Reader) : GoM (Int64 × (Option Go2Lean.Err)) := do
 /-- The contract of `Everything`. -/
 abbrev Everything.spec : Prop :=
   ∀ (r : Go2Lean.Reader),
-    ⦃ True ⦄ Everything r ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Everything r ⦃ fun _ _ => True ⦄
 
 /-- `func Size(name string) (int64, bool, string)` (input.go:61) -/
-def Size (name : GoString) : GoM (Int64 × Bool × GoString) := do
+def Size (name : GoString) : GoIO (Int64 × Bool × GoString) := do
   let r ← Std.osStat name
   let fi : Go2Lean.FileInfo := r.1
   let err : (Option Go2Lean.Err) := r.2
@@ -116,10 +116,10 @@ def Size (name : GoString) : GoM (Int64 × Bool × GoString) := do
 /-- The contract of `Size`. -/
 abbrev Size.spec : Prop :=
   ∀ (name : GoString),
-    ⦃ True ⦄ Size name ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Size name ⦃ fun _ _ => True ⦄
 
 /-- `func Tidy(name string) error` (input.go:69) -/
-def Tidy (name : GoString) : GoM (Option Go2Lean.Err) := do
+def Tidy (name : GoString) : GoIO (Option Go2Lean.Err) := do
   let err : (Option Go2Lean.Err) := (← Std.osRemove name)
   if err.isSome then
     return err
@@ -130,10 +130,10 @@ def Tidy (name : GoString) : GoM (Option Go2Lean.Err) := do
 /-- The contract of `Tidy`. -/
 abbrev Tidy.spec : Prop :=
   ∀ (name : GoString),
-    ⦃ True ⦄ Tidy name ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Tidy name ⦃ fun _ _ => True ⦄
 
 /-- `func Fill(f *os.File, buf []byte) int` (input.go:77) -/
-def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoM Int64 := do
+def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoIO Int64 := do
   let mut buf_1 := buf
   let r ← Std.readerRead (Go2Lean.File.reader f) buf_1
   buf_1 := r.2.2
@@ -146,7 +146,7 @@ def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoM Int64 := do
 /-- The contract of `Fill`. -/
 abbrev Fill.spec : Prop :=
   ∀ (f : Go2Lean.File) (buf : (Slice UInt8)),
-    ⦃ True ⦄ Fill f buf ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Fill f buf ⦃ fun _ _ => True ⦄
 
 /-- `func Write(f *os.File, s string)` (input.go:85) -/
 def Write (f : Go2Lean.File) (s : GoString) : GoM Unit := do

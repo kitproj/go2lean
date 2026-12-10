@@ -1,7 +1,7 @@
 // Package translate translates a Go package into a Lean 4 model.
 //
-// Each Go function becomes a Lean function in the GoM monad, and each
-// function's contract (its //lean:requires and //lean:ensures comments)
+// Each Go function becomes a Lean function in the GoM monad (in GoIO if it
+// reads an input: see inputs.go), and each function's contract (its //lean:requires and //lean:ensures comments)
 // becomes a Lean definition F.spec. The proofs are in a separate file that
 // the translator makes one time; see ProofStub.
 //
@@ -85,6 +85,11 @@ type Options struct {
 	// the summary of the function (see findSummaries). It is filled with
 	// depFuncs.
 	depSum map[string]map[string]*funcSummary
+
+	// depInputs gives, by import path and then by funcKey of the function,
+	// whether the function reads an input (see findInputs). It is filled
+	// with depFuncs.
+	depInputs map[string]map[string]bool
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -96,6 +101,9 @@ type Func struct {
 	InOut   []int       // the slice parameters that it writes (see findInOut)
 	HasLoop bool        // the body has a loop
 	Trusted bool        // //lean:trusted: no Lean body, and the contract is an axiom
+	// Input: the function reads an input and runs in GoIO (see inputs.go):
+	// a run of the model is (F args).run' {}.
+	Input bool
 
 	// The contract (F.spec), as Lean terms of the parameters: Pre is the
 	// precondition, Post the postcondition as a function of the result
@@ -324,6 +332,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depSum == nil {
 		opts.depSum = map[string]map[string]*funcSummary{}
 	}
+	if opts.depInputs == nil {
+		opts.depInputs = map[string]map[string]bool{}
+	}
 	t := &translator{
 		fset:  fset,
 		files: files,
@@ -467,6 +478,10 @@ type translator struct {
 	// appendWrites: the append functions that append to their parameter
 	// before they return it (issue #121).
 	appendWrites map[*types.Func]bool
+
+	// inputs are the functions of the package that read an input and run
+	// in GoIO (see inputs.go).
+	inputs map[*types.Func]bool
 }
 
 const builtinsFile = "lean_contracts.go"
@@ -729,9 +744,11 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		t.opts.depRes[path] = res
 		sums := map[string]*funcSummary{}
 		t.opts.depSum[path] = sums
+		ins := map[string]bool{}
+		t.opts.depInputs[path] = ins
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
 		if srcs, err := readDir(dir); err == nil {
-			opts := Options{exports: t.opts.exports, modules: t.opts.modules, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum}
+			opts := Options{exports: t.opts.exports, modules: t.opts.modules, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -748,6 +765,10 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findSummaries()
 				for fn, sum := range dt.sums {
 					sums[funcKey(fn)] = sum
+				}
+				dt.findInputs(dt.funcDecls())
+				for fn := range dt.inputs {
+					ins[funcKey(fn)] = true
 				}
 			}
 		}
@@ -1344,6 +1365,7 @@ func (t *translator) run() (*Result, error) {
 	funcs = t.order(seq)
 	t.findInOut(funcs)
 	t.findAppendRet(funcs)
+	t.findInputs(funcs)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 
@@ -1440,7 +1462,7 @@ func (t *translator) run() (*Result, error) {
 					return !hasLoop
 				})
 				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
-					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted,
+					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj],
 					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic})
 			}
 		}) {

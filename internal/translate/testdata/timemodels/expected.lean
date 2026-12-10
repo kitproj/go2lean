@@ -35,7 +35,7 @@ abbrev Units.spec : Prop :=
     ⦃ True ⦄ Units d ⦃ fun _ => True ⦄
 
 /-- `func Since(j *Job) time.Duration` (input.go:24) -/
-def Since (j : (Option Job)) : GoM Go2Lean.Duration := do
+def Since (j : (Option Job)) : GoIO Go2Lean.Duration := do
   if (← Std.timeIsZero ((← Ptr.get j).Started)) then
     return 2000000000
   let _ ← Std.timeSleep 3000000
@@ -44,10 +44,10 @@ def Since (j : (Option Job)) : GoM Go2Lean.Duration := do
 /-- The contract of `Since`. -/
 abbrev Since.spec : Prop :=
   ∀ (j : (Option Job)),
-    ⦃ True ⦄ Since j ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Since j ⦃ fun _ _ => True ⦄
 
 /-- `func Mark(j *Job) int64` (input.go:32) -/
-def Mark (j : (Option Job)) : GoM (Int64 × (Option Job)) := do
+def Mark (j : (Option Job)) : GoIO (Int64 × (Option Job)) := do
   let mut j_1 := j
   let v := (← Std.timeNow)
   j_1 ← Ptr.modify j_1 (fun s0 => pure { s0 with Started := v })
@@ -56,6 +56,6 @@ def Mark (j : (Option Job)) : GoM (Int64 × (Option Job)) := do
 /-- The contract of `Mark`. -/
 abbrev Mark.spec : Prop :=
   ∀ (j : (Option Job)),
-    ⦃ True ⦄ Mark j ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Mark j ⦃ fun _ _ => True ⦄
 
 end timemodels

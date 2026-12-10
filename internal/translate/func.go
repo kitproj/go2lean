@@ -53,6 +53,8 @@ type funcCtx struct {
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
 	mayPanic bool
+	// io: the function reads an input and runs in GoIO (see inputs.go).
+	io bool
 	// rangeCounter is the Lean name of the iteration counter of the range
 	// loop whose invariants are translated now: iterations() in a contract.
 	rangeCounter string
@@ -106,6 +108,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		usedNames:  map[string]bool{},
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
+		io:         t.inputs[obj],
 	}
 	for n := range t.funcNames {
 		f.usedNames[leanName(n)] = true
@@ -239,7 +242,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for _, bd := range append(tbinders, binders...) {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : GoM %s := do\n", atom(resultType))
+	fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
 	b.WriteString(f.b.String())
 
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
@@ -331,6 +334,9 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of this call")
 		return
 	}
+	if t.isInputFunc(fn) {
+		f.needIO(call)
+	}
 	if unnamedRecv(fn) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
@@ -353,6 +359,24 @@ func (f *funcCtx) runDeferred(ind int) {
 	for i := len(f.deferred) - 1; i >= 0; i-- {
 		f.line(ind, f.deferred[i])
 	}
+}
+
+// monad gives the Lean monad of the function: GoIO if it reads an input
+// (see inputs.go), else GoM.
+func (f *funcCtx) monad() string {
+	if f.io {
+		return "GoIO"
+	}
+	return "GoM"
+}
+
+// invariantHead starts the invariant of a loop. In GoIO the invariant also
+// takes the world, which no contract names.
+func (f *funcCtx) invariantHead() string {
+	if f.io {
+		return "invariant done _w =>"
+	}
+	return "invariant done =>"
 }
 
 // specText gives the contract of a function as a Lean definition F.spec.
@@ -379,6 +403,12 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	// With //lean:may_panic, the error postcondition is True: the function
 	// can panic, and the postcondition is true if it returns.
 	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
+	if f.io {
+		// GoIO: the assertions take the world, and the contract holds for
+		// each world at the call (inputs.go).
+		pre = "fun _ => " + pre
+		postFn = fmt.Sprintf("fun %s _ => %s", resPat, post)
+	}
 	if f.mayPanic {
 		postFn += "; fun _ => True"
 	}
@@ -407,7 +437,7 @@ func (f *funcCtx) trustedDecl(name string, tbinders, binders, tparams, params []
 	for _, bd := range append(append([]string{}, tbinders...), binders...) {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : GoM %s\n", atom(resultType))
+	fmt.Fprintf(&b, " : %s %s\n", f.monad(), atom(resultType))
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
 	fmt.Fprintf(&b, "\n/-- The contract of `%s` is trusted (//lean:trusted). -/\n", fd.Name.Name)
 	fmt.Fprintf(&b, "axiom %s.trusted : %s.spec\ngo_spec %s.trusted\n", name, name, name)
@@ -1693,7 +1723,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	} else {
 		f.line(ind, "while "+cond)
 	}
-	f.line(ind+1, "invariant done =>")
+	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, inv)
 	f.line(ind+1, "decreasing "+dec)
 	f.line(ind, "do")
@@ -2125,7 +2155,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		dec = fmt.Sprintf("(%s.toInt - %s.toInt).toNat", n, counter)
 	}
 	f.line(ind, fmt.Sprintf("while %s < %s", counter, n))
-	f.line(ind+1, "invariant done =>")
+	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3)))
 	f.line(ind+1, "decreasing "+dec)
 	f.line(ind, "do")

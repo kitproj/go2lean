@@ -275,6 +275,9 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 	if op == nil {
 		return "", false
 	}
+	if t.inputCall(c) {
+		f.needIO(c) // r.Read(p) of a reader of the system
+	}
 	s := op.stateFunc()
 	if op.lead != nil {
 		s += " " + atom(f.asSink(op.lead, "Reader"))

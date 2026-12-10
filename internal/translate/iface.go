@@ -135,6 +135,14 @@ func (t *translator) dispatchers(fd *ast.FuncDecl) string {
 			return true
 		}
 		key := it.Name() + "." + m.Name()
+		for _, im := range t.implsOf(it) {
+			if fn, _, _ := types.LookupFieldOrMethod(im.Type(), true, im.Pkg(), m.Name()); fn != nil {
+				if fn, ok := fn.(*types.Func); ok && t.inputs[fn] {
+					t.unsupported(c, "a call of "+it.Name()+"."+m.Name()+" through the interface: the method of "+im.Name()+" reads an input (the clock, a file or a reader), and the dispatch of a method does not (issue #138)")
+					return true
+				}
+			}
+		}
 		if t.dispatched[key] {
 			return true
 		}

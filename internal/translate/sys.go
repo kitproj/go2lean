@@ -256,9 +256,18 @@ func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
 	return "[" + strings.Join(out, ", ") + "]"
 }
 
-// sysCall translates a call of a model of Sys.lean to a GoM term, or gives
-// ok false if c is not a call of one.
+// sysCall translates a call of a model of Sys.lean to a GoM term (a GoIO
+// term for an input: see inputs.go), or gives ok false if c is not a call
+// of one.
 func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
+	term, kind, ok = f.sysCallTerm(c)
+	if ok && f.t.inputCall(c) {
+		f.needIO(c)
+	}
+	return term, kind, ok
+}
+
+func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
 	t := f.t
 	if t.stateOpOf(c) != nil {
 		return "", 0, false // a buffer or a builder: state.go

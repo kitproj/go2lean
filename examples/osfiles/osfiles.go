@@ -110,6 +110,42 @@ func Fill(f *os.File, buf []byte) int {
 	return n
 }
 
+// Retry tries to open name up to three times, and gives the number of the
+// try that worked, or 0. A second open of a file can work when the first did
+// not, so each call of Opens is a new input (issue #138).
+//
+//lean:ensures 0 <= result && result <= 3
+func Retry(name string) int {
+	//lean:invariant 0 <= i && i <= 3
+	//lean:decreases 3 - i
+	for i := 0; i < 3; i++ {
+		if Opens(name) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// ReadN reads r into buf up to n times, and gives the number of bytes. Each
+// Read gives a new count, at most len(buf).
+//
+//lean:requires 0 <= n && n <= 1000 && len(buf) <= 1000
+//lean:ensures 0 <= result && result <= 1000000
+func ReadN(r io.Reader, buf []byte, n int) int {
+	total := 0
+	//lean:invariant 0 <= i && i <= n && 0 <= total && total <= i * 1000
+	//lean:invariant len(buf) <= 1000
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		k, err := r.Read(buf)
+		if err != nil {
+			break
+		}
+		total += k
+	}
+	return total
+}
+
 // Copy copies the file src to dst, and reports each step to w.
 //
 //lean:ensures true

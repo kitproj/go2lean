@@ -904,6 +904,7 @@ func leanCall(fn translate.Func, args []value) string {
 	for _, a := range args {
 		call += " " + a.leanLit
 	}
+	call = runIO(fn, call)
 	sig := fn.Obj.Type().(*types.Signature)
 	n := sig.Results().Len() + len(fn.InOut)
 	var show string
@@ -920,6 +921,16 @@ func leanCall(fn translate.Func, args []value) string {
 		show = "fun r => \"(\" ++ " + strings.Join(parts, " ++ \", \" ++ ") + " ++ \")\""
 	}
 	return "showResult (" + show + ") (" + call + ")"
+}
+
+// runIO gives the GoM term of a call: a function that reads an input runs
+// in GoIO, from the world at the start (issue #138). The compiled model gives
+// the same value at each tick, so the world does not change what it prints.
+func runIO(fn translate.Func, call string) string {
+	if fn.Input {
+		return "((" + call + ").run' {})"
+	}
+	return call
 }
 
 func proj(i, n int) string {
