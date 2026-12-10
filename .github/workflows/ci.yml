@@ -25,9 +25,6 @@ jobs:
 
   lean:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: lean
     steps:
       - uses: actions/checkout@v4
       - name: Install elan
@@ -40,15 +37,21 @@ jobs:
           path: |
             ~/.elan/toolchains
             lean/.lake
-          key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('lean/**/*.lean', 'lean/lakefile.toml') }}
+            .lake
+          key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
           restore-keys: lean-${{ hashFiles('lean/lean-toolchain') }}-
-      - name: Build the library and check the proofs
+      - name: Build the library and check its proofs
+        working-directory: lean
         run: lake build
-      - name: Fail on sorry and on axioms other than the standard three
-        run: lake env lean --run scripts/CheckAxioms.lean
+      - name: Fail on sorry and on axioms other than the standard three, in the library
+        working-directory: lean
+        run: lake env lean --run scripts/CheckAxioms.lean Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8
+      - name: Build the examples (the Lean files next to their Go code) and check their proofs
+        run: lake build
+      - name: Fail on sorry and on axioms other than the standard three, in the examples
+        run: lake env lean --run lean/scripts/CheckAxioms.lean
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Differential test (Go against the Lean models) and the bounded check of concurrent programs
-        working-directory: .
+      - name: Differential test (Go against the Lean models), the bounded check of concurrent programs, and the layout of go2lean init
         run: go test ./internal/diff/ ./internal/explore/ ./cmd/go2lean/ -v
