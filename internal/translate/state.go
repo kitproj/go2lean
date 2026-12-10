@@ -250,6 +250,21 @@ func (t *translator) freshSlice(e ast.Expr) bool {
 	return false
 }
 
+// slices gives the slices whose memory the call writes: the p of r.Read(p)
+// (the receiver of the model) and of b.Read(p) (also). The caller sees the
+// bytes in p, so p is an in-out argument, as for a direct write p[i] = v
+// (issue #141).
+func (op *stateOp) slices() []ast.Expr {
+	var out []ast.Expr
+	if op.typ == "Reader" && op.recv != nil {
+		out = append(out, op.recv)
+	}
+	if op.also != nil {
+		out = append(out, op.also)
+	}
+	return out
+}
+
 // stateWrite gives the operation if the call writes a buffer or a builder.
 func (t *translator) stateWrite(c *ast.CallExpr) *stateOp {
 	if op := t.stateOpOf(c); op != nil && op.write {

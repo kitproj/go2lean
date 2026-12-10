@@ -201,11 +201,12 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 			if op := t.stateWrite(n); op != nil {
 				// The bytes of a buffer are memory past the buffer.
-				if op.recv != nil {
+				if op.recv != nil && op.typ != "Reader" {
 					addWrite(op.recv, op.recv, stmt(), t.levels(op.recv)+2, true)
 				}
-				if op.also != nil {
-					addWrite(op.also, op.also, stmt(), t.levels(op.also)+1, true)
+				// The p of r.Read(p) and b.Read(p): its elements (issue #141).
+				for _, a := range op.slices() {
+					addWrite(a, a, stmt(), t.levels(a)+1, true)
 				}
 				return true
 			}

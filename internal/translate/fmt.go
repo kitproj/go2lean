@@ -106,9 +106,20 @@ func (f *funcCtx) fmtArgs(c *ast.CallExpr, name string, args []ast.Expr, verbs [
 			return t.unsupported(a, "an argument of fmt."+name+" of type "+types.TypeString(at, t.qualifier)), false
 		}
 		ty := types.Typ[b.Kind()].Name()
-		out = append(out, "fmtArg \""+ty+"\" "+atom(f.valueAs(a, at)))
+		out = append(out, "fmtArg \""+ty+"\" "+f.fmtValue(a, at))
 	}
 	return "[" + strings.Join(out, ", ") + "]", true
+}
+
+// fmtValue gives the value of an argument of a fmt or log function, of the
+// basic type at. fmtArg takes a value of any type with a FmtVal instance,
+// so a constant has its type in the term: Lean reads a bare 1 as a Nat.
+func (f *funcCtx) fmtValue(a ast.Expr, at types.Type) string {
+	v := atom(f.valueAs(a, at))
+	if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isFloat(b)) && f.t.info.Types[a].Value != nil {
+		return "(" + v + " : " + f.t.leanType(at, a) + ")"
+	}
+	return v
 }
 
 // fmtVerb is a verb of a format, such as %v, with its flags.

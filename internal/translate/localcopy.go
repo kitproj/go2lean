@@ -684,9 +684,12 @@ func (t *translator) findDeepOut() {
 					}
 					if op := t.stateWrite(n); op != nil {
 						// The bytes of a buffer are memory past the buffer.
-						mark(op.recv, t.levels(op.recv)+2)
-						if op.also != nil {
-							mark(op.also, t.levels(op.also)+1)
+						if op.typ != "Reader" {
+							mark(op.recv, t.levels(op.recv)+2)
+						}
+						// The p of r.Read(p) and b.Read(p): its elements (issue #141).
+						for _, a := range op.slices() {
+							mark(a, t.levels(a)+1)
 						}
 						return true
 					}

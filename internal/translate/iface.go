@@ -141,6 +141,12 @@ func (t *translator) dispatchers(fd *ast.FuncDecl) string {
 					t.unsupported(c, "a call of "+it.Name()+"."+m.Name()+" through the interface: the method of "+im.Name()+" reads an input (the clock, a file or a reader), and the dispatch of a method does not (issue #138)")
 					return true
 				}
+				if fn, ok := fn.(*types.Func); ok && len(t.inout[fn]) > 0 {
+					// The method gives back the new value of the argument, and
+					// the dispatch gives only the results (issue #141).
+					t.unsupported(c, "a call of "+it.Name()+"."+m.Name()+" through the interface: the method of "+im.Name()+" writes its slice or pointer parameter (p[i] = v, or r.Read(p)), and the dispatch of a method cannot give the write back")
+					return true
+				}
 			}
 		}
 		if t.dispatched[key] {

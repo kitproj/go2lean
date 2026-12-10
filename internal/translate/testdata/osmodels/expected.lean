@@ -133,15 +133,15 @@ abbrev Tidy.spec : Prop :=
     ⦃ fun _ => True ⦄ Tidy name ⦃ fun _ _ => True ⦄
 
 /-- `func Fill(f *os.File, buf []byte) int` (input.go:77) -/
-def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoIO Int64 := do
+def Fill (f : Go2Lean.File) (buf : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) := do
   let mut buf_1 := buf
   let r ← Std.readerRead (Go2Lean.File.reader f) buf_1
   buf_1 := r.2.2
   let n : Int64 := r.1
   let err : (Option Go2Lean.Err) := r.2.1
   if err.isSome then
-    return 0
-  return n
+    return (0, buf_1)
+  return (n, buf_1)
 
 /-- The contract of `Fill`. -/
 abbrev Fill.spec : Prop :=
@@ -217,7 +217,7 @@ def Logging (w : Go2Lean.Writer) : GoM Go2Lean.Logger := do
   let _ ← Std.loggerSetFlags l 3
   let _ ← Std.loggerSetPrefix l (GoString.ofList [113, 58, 32])
   let _ ← Std.loggerPrintln l [fmtArg "string" (GoString.ofList [104, 101, 108, 108, 111])]
-  let _ ← Std.loggerPrint l [fmtArg "string" (GoString.ofList [97]), fmtArg "int" 1]
+  let _ ← Std.loggerPrint l [fmtArg "string" (GoString.ofList [97]), fmtArg "int" (1 : Int64)]
   return l
 
 /-- The contract of `Logging`. -/

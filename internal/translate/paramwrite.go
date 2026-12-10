@@ -139,11 +139,18 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 				}
 			}
 			if op := t.stateWrite(n); op != nil && op.recv != nil {
-				// A bytes.Buffer or a strings.Builder value in a struct
-				// shares its bytes with the copies of the struct.
-				_, path := t.placeRoot(op.recv)
-				buf := !op.ptr && path && sharesBytes(op.typ)
-				write(op.recv, op.ptr || buf, buf)
+				if op.typ != "Reader" {
+					// A bytes.Buffer or a strings.Builder value in a struct
+					// shares its bytes with the copies of the struct.
+					_, path := t.placeRoot(op.recv)
+					buf := !op.ptr && path && sharesBytes(op.typ)
+					write(op.recv, op.ptr || buf, buf)
+				}
+				// r.Read(s.buf) writes the memory of s.buf, which the
+				// copies of s share (issue #141).
+				for _, a := range op.slices() {
+					write(a, true, false)
+				}
 			} else {
 				// A call that writes a place of a local copy, such as
 				// fill(t.items), set(&t.inner) or it.Next() (issue #85).

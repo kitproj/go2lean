@@ -1088,9 +1088,11 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && op.ptr {
 							written[t.info.Uses[id]] = true
 						}
-						if op.also != nil {
-							if id, ok := ast.Unparen(op.also).(*ast.Ident); ok {
-								written[t.info.Uses[id]] = true // b.Read(p) writes p
+						// r.Read(p) and b.Read(p) write the memory of p: p, a part
+						// of it (p[i:]) or a field (s.buf) is written (issue #141).
+						for _, a := range op.slices() {
+							if id, _ := t.placeRoot(a); id != nil {
+								written[t.info.Uses[id]] = true
 							}
 						}
 						return true
