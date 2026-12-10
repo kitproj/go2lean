@@ -90,7 +90,10 @@ The call gets the value at the place, and its final value goes back to the place
 - a place in a parameter that is a struct or an array value (`fill(s.items)` with `s S`): the caller sees the writes to the slice, and `s` is a copy in the model;
 - `&x` as an argument that the call does not write, and a method with a pointer receiver that does not write it on a value: the function can keep the pointer. This needs the summaries of step 5 of the design.
 
-A function that writes through a pointer parameter and then sets the parameter to another pointer (`p = q`) gives the caller the value at `q` in the model, and Go does not. This is so for a pointer variable and for `&x` as the argument.
+**Parameters (issue #96).** Two more uses of a parameter are errors, because the model and Go differ:
+
+- an assignment to a pointer, slice or map parameter that the function writes (`p = q`, `p = new(T)`, `p = nil`, `a = make([]int, n)`). In Go the caller keeps its own pointer, and a write after the assignment goes to the new memory. In the model the parameter is in-out, so the caller would get the value of the new memory. Use a new variable for the new value. A parameter that the function does not write can take another value (`p = p.Next` in a loop that only reads);
+- a write through a slice, a map or a pointer in a parameter that is a struct or an array value (`s.items[0] = 1`, `s.m[k] = v`, `delete(s.m, k)`, `*s.p = 1` with `s S`, `rows[0][0] = 1` with `rows [2][]int`), also for a value receiver and for the parameter of a function literal. The copy of `s` shares this memory with the caller's value, so the caller sees the write in Go. In the model `s` is a copy, and the write is lost. Pass a pointer. A write to the copy itself (`s.n = 1`, `s.items = nil`) is not an error.
 
 The library functions follow these rules:
 

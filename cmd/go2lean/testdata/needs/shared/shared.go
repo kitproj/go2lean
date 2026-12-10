@@ -113,3 +113,17 @@ func Choose(c bool, x, y *Node) {
 	}
 	p.Val = 1
 }
+
+// SetParam: an in-out parameter that takes a new pointer: the translation,
+// which would write back only the old one, is missing (issue #96).
+func SetParam(c *Config) {
+	c.N = 1
+	c = &Config{}
+	c.N = 2
+}
+
+// WriteCopy: a write through a slice of a struct parameter, which the caller
+// sees (3.5, issue #96).
+func WriteCopy(b Box) {
+	b.items[0] = 1
+}
