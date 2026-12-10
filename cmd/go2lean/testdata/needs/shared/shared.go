@@ -143,3 +143,23 @@ func CopyMoved() int {
 	b.items[0] = 1
 	return b.items[0]
 }
+
+// CopyField: x shares the array of p.items, and x is read after a write
+// through p: two names that live on (4, issue #100).
+func CopyField(p *Box) int {
+	x := p.items
+	p.items[0] = 1
+	return x[0]
+}
+
+// Items gives the slice of b itself.
+func (b *Box) Items() []int {
+	return b.items
+}
+
+// CopyResult: x is the slice of p, which the caller sees after a write
+// through x: a fact about Items (3.5, issue #100).
+func CopyResult(p *Box) {
+	x := p.Items()
+	x[0] = 1
+}

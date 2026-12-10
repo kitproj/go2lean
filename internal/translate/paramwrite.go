@@ -154,6 +154,9 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 		}
 		return true
 	})
+	// Copies that share memory with the place they were copied from
+	// (issue #100).
+	f.checkSharedCopies(lc)
 }
 
 // sharesBytes: a type with state whose value shares memory with its copies.
