@@ -2,13 +2,19 @@ package namedreject
 
 type List[T any] []T
 
-type Fn func(int) int
-
 type P *int
 
 type Ch chan int
 
 type Handlers map[string]func()
+
+type Op func(int) int
+
+// A pointer receiver on a named type of a function.
+func (o *Op) Set(f func(int) int) { *o = f }
+
+// A named type of a function in an any.
+func OpAny(o Op) any { return o }
 
 func (l List[T]) Len() int { return len(l) }
 

@@ -715,7 +715,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	// v, ok := x.(T)
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if ta, ok := ast.Unparen(s.Rhs[0]).(*ast.TypeAssertExpr); ok && t.dynSubject(t.info.Types[ta.X].Type) {
-			m, ok := f.assertOk(ta)
+			m, ok := f.assertOk(ta, isBlank(s.Lhs[0]))
 			if !ok {
 				return
 			}
@@ -2486,8 +2486,8 @@ func (t *translator) resultCount(call *ast.CallExpr) int {
 	if callee := t.calledFunc(call); callee != nil {
 		return callee.Type().(*types.Signature).Results().Len()
 	}
-	if sig, ok := t.info.Types[call.Fun].Type.(*types.Signature); ok {
-		return sig.Results().Len() // a method of a buffer or a builder
+	if sig, ok := t.info.Types[call.Fun].Type.Underlying().(*types.Signature); ok {
+		return sig.Results().Len() // a method of a buffer or a builder, or a function value
 	}
 	return 0
 }
