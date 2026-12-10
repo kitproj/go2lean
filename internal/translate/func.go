@@ -885,7 +885,12 @@ func update(cur string, steps []step, value string, depth int) string {
 		}
 		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
 	case 'm':
-		// Go does not permit m[k].f = v: an entry is not addressable.
+		// Go does not permit m[k].f = v: an entry is not addressable. It
+		// permits a write through a slice or a pointer in an entry,
+		// m[k].items[0] = v: the model writes the value of the entry.
+		if len(steps) > 1 {
+			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
+		}
 		return fmt.Sprintf("%s.insert %s %s", atom(cur), st.index, atom(strip(value)))
 	case 'i':
 		if len(steps) == 1 {
@@ -1372,6 +1377,21 @@ func (f *funcCtx) checkAliasing() {
 		freshLocals[o] = all
 	}
 
+	// freshAt: e is fresh, and if it is a local, the local is not read
+	// after the statement at: else the copy is a second name for its
+	// memory (issue #104).
+	freshAt := func(e ast.Expr, at ast.Node) bool {
+		if !fresh(e) {
+			return false
+		}
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok && at != nil {
+			if v, ok := t.info.Uses[id].(*types.Var); ok && freshLocals[v] && f.liveAfterStore(v, at) {
+				return false
+			}
+		}
+		return true
+	}
+
 	checkLit := func(lit ast.Expr, moved ast.Expr) {
 		at := f.stmtOf(lit)
 		u, ok := ast.Unparen(lit).(*ast.UnaryExpr)
@@ -1393,7 +1413,7 @@ func (f *funcCtx) checkAliasing() {
 			} else if isView(e) && isSliceType(e) {
 				t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", f.ruleOfKeptView(f.viewRoot(e), at))
 			}
-			if writes && isPtr(e) && !fresh(e) &&
+			if writes && isPtr(e) && !freshAt(e, at) &&
 				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
@@ -1424,7 +1444,7 @@ func (f *funcCtx) checkAliasing() {
 				// target has no owner after the assignment.
 				move := len(n.Lhs) == len(n.Rhs) &&
 					strings.HasPrefix(types.ExprString(r), types.ExprString(n.Lhs[i])+".")
-				if writes && isPtr(r) && !fresh(r) && !move {
+				if writes && isPtr(r) && !freshAt(r, n) && !move {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				var moved ast.Expr
@@ -1443,7 +1463,7 @@ func (f *funcCtx) checkAliasing() {
 				if isSliceVar(r) {
 					t.unsupportedShared(r, "a copy of a slice or map shares its memory", f.ruleOfSliceCopy(r, lhs, n))
 				}
-				if writes && isPtr(r) && !fresh(r) {
+				if writes && isPtr(r) && !freshAt(r, n) {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				checkLit(r, nil)

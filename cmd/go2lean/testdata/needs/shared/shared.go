@@ -163,3 +163,17 @@ func CopyResult(p *Box) {
 	x := p.Items()
 	x[0] = 1
 }
+
+// StoreField: q.items takes the slice of p.items, and both live on after
+// a write through p (4, issue #104).
+func StoreField(p, q *Box) {
+	q.items = p.items
+	p.items[0] = 1
+}
+
+// StoreResult: q.items takes the slice of p, which Items gives: a fact
+// about Items (3.5, issue #104).
+func StoreResult(p, q *Box) {
+	q.items = p.Items()
+	p.items[0] = 1
+}
