@@ -70,3 +70,30 @@ func TestNeedsBuildConstraints(t *testing.T) {
 		t.Errorf("output has no result for a.go:\n%s", out.String())
 	}
 }
+
+// TestNeedsDeterministic runs go2lean needs several times on a module whose
+// package lib has methods of one name on several types, and a function of
+// that name too, and checks that the output is the same each time (#101).
+// The in-out parameters of the functions of another package of the program
+// were kept by name, so the last method in the order of a Go map won.
+func TestNeedsDeterministic(t *testing.T) {
+	t.Chdir("testdata/samename")
+	var first string
+	for i := 0; i < 5; i++ {
+		var out, errOut bytes.Buffer
+		if code := run([]string{"needs", "-all", "./..."}, &out, &errOut); code != 0 {
+			t.Fatalf("run = %d\n%s\n%s", code, out.String(), errOut.String())
+		}
+		if i == 0 {
+			first = out.String()
+			// Only the call of A.Fill writes its argument.
+			if !strings.Contains(first, "at: app/app.go:8:15\n") || strings.Contains(first, "app.go:12") || strings.Contains(first, "app.go:16") {
+				t.Fatalf("want one error, at app/app.go:8:15:\n%s", first)
+			}
+			continue
+		}
+		if out.String() != first {
+			t.Fatalf("run %d:\n%s\nrun 1:\n%s", i+1, out.String(), first)
+		}
+	}
+}

@@ -55,8 +55,9 @@ type Options struct {
 	exports map[string]string
 
 	// depFuncs gives the in-out parameters of the functions of the other
-	// packages, by import path. It is shared by all the packages of a run, so
-	// that a package is analysed once.
+	// packages, by import path and then by funcKey of the function (two
+	// methods of two types can have one name). It is shared by all the
+	// packages of a run, so that a package is analysed once.
 	depFuncs map[string]map[string][]int
 
 	// depDeep gives, by import path and then by funcKey of the
@@ -632,7 +633,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
-					funcs[fn.Name()] = idx
+					funcs[funcKey(fn)] = idx
 				}
 				dt.findDeepOut()
 				for fn, out := range dt.deepOut {
@@ -645,7 +646,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 			}
 		}
 	}
-	return funcs[fn.Name()]
+	return funcs[funcKey(fn)]
 }
 
 // funcDecls gives the functions of the package that the translator can
