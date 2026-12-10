@@ -12,9 +12,9 @@ no time zones in the model, and `==` on a `Time` is an error: use `Equal`).
 and the spec of `Std.timeNow` says nothing). The functions that read the clock
 or wait (`Std.timeSince`, `Std.timeUntil` with `sinceValue` and `untilValue`,
 and `Std.timeSleep`) are the same: a proof about a function that measures time
-is about what it does with the value, not about the value. The model has no
-state, so two calls give the same value: a proof must not compare two of them
-(`docs/trust.md`).
+is about what it does with the value, not about the value. `time.Now`,
+`time.Since` and `time.Until` are inputs: they run in `GoIO`, and each call
+has a new tick (`World`), so a proof cannot equate two calls (issue #138).
 
 | Go | Model |
 |---|---|
@@ -475,24 +475,24 @@ def timeFromUnix (sec nsec : Int64) : GoM Time :=
     | contradiction
     | (simp_all; done)
 
-/-- The value of `time.Since(t)`. The model does not know it. -/
-opaque sinceValue : Time → Int64 := fun _ => 0
+/-- The value of `time.Since(t)` at a tick. The model does not know it. -/
+opaque sinceValue : Nat → Time → Int64 := fun _ _ => 0
 
-/-- The value of `time.Until(t)`. The model does not know it. -/
-opaque untilValue : Time → Int64 := fun _ => 0
+/-- The value of `time.Until(t)` at a tick. The model does not know it. -/
+opaque untilValue : Nat → Time → Int64 := fun _ _ => 0
 
 /-- Go `time.Since(t)`. The clock is not known: the value is `opaque`, so a proof cannot
-show that it is 0. -/
-def timeSince (t : Time) : GoM Int64 := pure (sinceValue t)
+show that it is 0, and each call has a new tick. -/
+def timeSince (t : Time) : GoIO Int64 := do return sinceValue (← World.fresh) t
 
-@[spec] theorem timeSince_spec (t : Time) : ⦃ True ⦄ timeSince t ⦃ fun _ => True ⦄ := by
-  vcgen [timeSince]
+@[spec] theorem timeSince_spec (t : Time) : ⦃ fun _ => True ⦄ timeSince t ⦃ fun _ _ => True ⦄ := by
+  vcgen [timeSince, World.fresh]
 
 /-- Go `time.Until(t)`. -/
-def timeUntil (t : Time) : GoM Int64 := pure (untilValue t)
+def timeUntil (t : Time) : GoIO Int64 := do return untilValue (← World.fresh) t
 
-@[spec] theorem timeUntil_spec (t : Time) : ⦃ True ⦄ timeUntil t ⦃ fun _ => True ⦄ := by
-  vcgen [timeUntil]
+@[spec] theorem timeUntil_spec (t : Time) : ⦃ fun _ => True ⦄ timeUntil t ⦃ fun _ _ => True ⦄ := by
+  vcgen [timeUntil, World.fresh]
 
 /-- Go `time.Sleep(d)`. -/
 def timeSleep (_d : Int64) : GoM Unit := pure ()

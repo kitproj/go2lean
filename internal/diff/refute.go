@@ -247,6 +247,7 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value) string
 	for _, p := range fn.Params {
 		call += " " + p
 	}
+	call = runIO(fn, call)
 	fmt.Fprintf(&b, "  IO.println (\"PRE \" ++ toString (decide (%s)))\n", fn.Pre)
 	if printable(fn) {
 		fmt.Fprintf(&b, "  IO.println (\"RESULT \" ++ %s)\n", leanCall(fn, vars))
@@ -276,12 +277,19 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 	if fn.MayPanic {
 		lemma = "GoM.not_triple_mayPanic"
 	}
+	world := ""
+	if fn.Input {
+		// A function that reads an input: the contract is false from the
+		// world at the start (issue #138).
+		lemma = strings.Replace(lemma, "GoM.", "GoIO.", 1)
+		world = " {}"
+	}
 	var lits []string
 	for _, v := range vals {
 		lits = append(lits, v.leanLit)
 	}
-	fmt.Fprintf(&b, "\ntheorem %s.refuted : ¬ %s.spec := fun h =>\n  %s (h %s) (by %s) (by %s)\n",
-		fn.Name, fn.Name, lemma, strings.Join(lits, " "), tactic, tactic)
+	fmt.Fprintf(&b, "\ntheorem %s.refuted : ¬ %s.spec := fun h =>\n  %s (h %s) (by %s)%s (by %s)\n",
+		fn.Name, fn.Name, lemma, strings.Join(lits, " "), tactic, world, tactic)
 	fmt.Fprintf(&b, "\nend %s\n", res.Namespace)
 	return b.String()
 }

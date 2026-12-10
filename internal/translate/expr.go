@@ -744,6 +744,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if unnamedRecv(fn) {
 		return t.unsupported(c, "calls of methods of types that have no name")
 	}
+	if t.isInputFunc(fn) {
+		f.needIO(c)
+	}
 	if t.floatTypeArg(c) {
 		return t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
 	}

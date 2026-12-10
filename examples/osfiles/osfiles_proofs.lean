@@ -115,4 +115,14 @@ theorem Cache.WarmTwice.correct : Cache.WarmTwice.spec := by
   go_verify [Cache.WarmTwice]
 go_spec Cache.WarmTwice.correct
 
+theorem Retry.correct : Retry.spec := by
+  intro name
+  go_verify [Retry]
+go_spec Retry.correct
+
+theorem ReadN.correct : ReadN.spec := by
+  intro r buf n
+  go_verify [ReadN]
+go_spec ReadN.correct
+
 end examples.osfiles

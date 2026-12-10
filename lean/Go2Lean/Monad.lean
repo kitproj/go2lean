@@ -14,6 +14,11 @@ loops. The translator requires a `//lean:decreases` measure on each loop, so
 each proof is a proof of total correctness: the loop terminates.
 
 M0 has no heap. Stage C (issue #5) adds heap state to `GoM`.
+
+A function that reads an input (`time.Now`, a file, a reader: issue #138)
+runs in `GoIO`, which is `StateT World GoM`. The world counts the inputs that
+the program has read, and each input is an `opaque` value of the count at its
+call, so two calls give two values that a proof cannot equate.
 -/
 import Std.WP
 
@@ -31,6 +36,23 @@ inductive GoError where
 
 /-- The monad of a translated Go function. -/
 abbrev GoM := Except GoError
+
+/-- The inputs that the program has read so far (issue #138): `tick` is the
+number of calls of an input. An input model reads the tick and adds one
+(`World.fresh`), and its value is an `opaque` function of the tick. Two calls
+in one run have two ticks, so a proof cannot show that they give the same
+value, as Go can give two. A contract holds for each world at the call, so
+it holds for each value of each input. -/
+structure World where
+  tick : Nat := 0
+  deriving Repr, Inhabited
+
+/-- The monad of a Go function that reads an input, directly or through a
+call (issue #138). A call of a `GoM` function in it is lifted. -/
+abbrev GoIO := StateT World GoM
+
+/-- The tick of a new call of an input. -/
+def World.fresh : GoIO Nat := modifyGet fun w => (w.tick, { w with tick := w.tick + 1 })
 
 end Go2Lean
 
@@ -84,5 +106,53 @@ theorem GoM.not_triple_mayPanic {α : Type} {x : GoM α} {P : Prop} {Q : α → 
   cases x with
   | ok a => simp [GoM.refutesOk, this] at hx
   | error e => simp [GoM.refutesOk] at hx
+
+/-- Soundness for `GoIO`: if the triple is proved and the precondition is
+true, then the function returns a value from each world, and the
+postcondition is true for it. -/
+theorem GoIO.ok_of_triple {α : Type} {x : GoIO α} {P : Prop} {Q : α → Prop}
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r ⦄) (hp : P) (w : World) :
+    ∃ r, x.run' w = .ok r ∧ Q r := by
+  have h1 := h.le_wp w hp
+  rw [StateT.wp_apply_eq] at h1
+  obtain ⟨r, hr, hq⟩ :=
+    GoM.ok_of_triple (x := x.run w) (P := True) (Q := fun p => Q p.1) ⟨fun _ => h1⟩ trivial
+  refine ⟨r.1, ?_, hq⟩
+  change (fun p => p.1) <$> x.run w = _
+  rw [hr]; rfl
+
+/-- A triple of a `GoIO` function is false if its precondition is true and
+the function panics, or returns a value for which the postcondition is
+false, from one world. -/
+theorem GoIO.not_triple {α : Type} {x : GoIO α} {P : Prop} {Q : α → Prop} [DecidablePred Q]
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r ⦄) (hp : P) (w : World)
+    (hx : GoM.refutes (x.run' w) Q = true) : False := by
+  obtain ⟨r, hr, hq⟩ := GoIO.ok_of_triple h hp w
+  rw [hr] at hx
+  simp [GoM.refutes, hq] at hx
+
+/-- The same, with an error postcondition (`//lean:may_panic`): the function
+returns a value for which the postcondition is false. -/
+theorem GoIO.not_triple_mayPanic {α : Type} {x : GoIO α} {P : Prop} {Q : α → Prop}
+    {E : GoError → Prop} [DecidablePred Q]
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r; E ⦄) (hp : P) (w : World)
+    (hx : GoM.refutesOk (x.run' w) Q = true) : False := by
+  have h1 := h.le_wp w hp
+  rw [StateT.wp_apply_eq] at h1
+  have := Except.of_eq_wp (prog := x.run w) rfl
+    (fun r => match r with | .ok a => Q a.1 | .error e => E e) h1
+  change GoM.refutesOk ((fun p => p.1) <$> x.run w) Q = true at hx
+  cases hr : x.run w with
+  | ok a =>
+    rw [hr] at this hx
+    have hq : Q a.1 := this
+    have : ((fun p => p.1) <$> (Except.ok a : GoM (α × World))) = .ok a.1 := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk, hq] at hx
+  | error e =>
+    rw [hr] at hx
+    have : ((fun p => p.1) <$> (Except.error e : GoM (α × World))) = .error e := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk] at hx
 
 end Go2Lean

@@ -208,7 +208,7 @@ abbrev Magnitude.spec : Prop :=
     ⦃ True ⦄ Magnitude d ⦃ fun result => result.toInt ≥ 0 ⦄
 
 /-- `func Measure(work func() int) time.Duration` (clock.go:195) -/
-def Measure (work : (Unit → GoM Int64)) : GoM Go2Lean.Duration := do
+def Measure (work : (Unit → GoM Int64)) : GoIO Go2Lean.Duration := do
   let start : Go2Lean.Time := (← Std.timeNow)
   let _ := (← work ())
   return (← Std.timeSince start)
@@ -216,7 +216,7 @@ def Measure (work : (Unit → GoM Int64)) : GoM Go2Lean.Duration := do
 /-- The contract of `Measure`. -/
 abbrev Measure.spec : Prop :=
   ∀ (work : (Unit → GoM Int64)),
-    ⦃ GoM.Returns (work ()) ⦄ Measure work ⦃ fun _ => True ⦄
+    ⦃ fun _ => GoM.Returns (work ()) ⦄ Measure work ⦃ fun _ _ => True ⦄
 
 /-- `func Describe(d time.Duration) string` (clock.go:204) -/
 def Describe (d : Go2Lean.Duration) : GoM GoString := do

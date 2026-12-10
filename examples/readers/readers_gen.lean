@@ -8,7 +8,7 @@ set_option linter.unusedVariables false
 namespace examples.readers
 
 /-- `func Total(r io.Reader) (int, error)` (readers.go:16) -/
-def Total (r : Go2Lean.Reader) : GoM (Int64 × (Option Go2Lean.Err)) := do
+def Total (r : Go2Lean.Reader) : GoIO (Int64 × (Option Go2Lean.Err)) := do
   let r_1 ← Std.ioReadAll r
   let data : (Slice UInt8) := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2
@@ -17,7 +17,7 @@ def Total (r : Go2Lean.Reader) : GoM (Int64 × (Option Go2Lean.Err)) := do
 /-- The contract of `Total`. -/
 abbrev Total.spec : Prop :=
   ∀ (r : Go2Lean.Reader),
-    ⦃ True ⦄ Total r ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Total r ⦃ fun _ _ => True ⦄
 
 /-- `func ReadAllString(s string) (string, error)` (readers.go:24) -/
 def ReadAllString (s : GoString) : GoM (GoString × (Option Go2Lean.Err)) := do

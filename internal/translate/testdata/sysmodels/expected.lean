@@ -110,7 +110,7 @@ abbrev Check.spec : Prop :=
     ⦃ True ⦄ Check x ⦃ fun _ => x.toInt ≥ 0; fun _ => True ⦄
 
 /-- `func Env() string` (input.go:56) -/
-def Env : GoM GoString := do
+def Env : GoIO GoString := do
   let _ ← Std.flagParse
   let p : (Option GoString) := (← Std.flagString (GoString.ofList [110, 97, 109, 101]) (GoString.ofList [100]) (GoString.ofList [117, 115, 97, 103, 101]))
   let n : (Option Int64) := (← Std.flagInt (GoString.ofList [110]) 1 (GoString.ofList [117]))
@@ -121,7 +121,7 @@ def Env : GoM GoString := do
 
 /-- The contract of `Env`. -/
 abbrev Env.spec : Prop :=
-  ⦃ True ⦄ Env ⦃ fun _ => True ⦄
+  ⦃ fun _ => True ⦄ Env ⦃ fun _ _ => True ⦄
 
 /-- `func Ignore(w io.Writer)` (input.go:66) -/
 def Ignore (w : Go2Lean.Writer) : GoM Unit := do
