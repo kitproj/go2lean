@@ -79,4 +79,14 @@ theorem Configure.correct : Configure.spec := by
   go_verify [Configure]
 go_spec Configure.correct
 
+theorem ExitCode.correct : ExitCode.spec := by
+  intro code
+  go_verify [ExitCode]
+go_spec ExitCode.correct
+
+theorem FatalIfNegative.correct : FatalIfNegative.spec := by
+  intro n
+  go_verify [FatalIfNegative]
+go_spec FatalIfNegative.correct
+
 end examples.iosync

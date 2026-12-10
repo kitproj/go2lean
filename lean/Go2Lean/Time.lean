@@ -8,11 +8,13 @@ nanoseconds since the Unix epoch (`Time`, see `Sys.lean`). Go keeps the
 location and a monotonic clock reading too; the model has neither (there are
 no time zones in the model, and `==` on a `Time` is an error: use `Equal`).
 
-`time.Now()` gives a value that is not known (the spec of `Std.timeNow`
-says nothing), so a proof knows no relation between two calls. The functions
-that read the clock or wait (`Std.timeSince`, `Std.timeUntil`,
-`Std.timeSleep`) are the same: a proof about a function that measures time is
-about what it does with the value, not about the value.
+`time.Now()` gives a value that is not known (`nowTime`, an `opaque` value,
+and the spec of `Std.timeNow` says nothing). The functions that read the clock
+or wait (`Std.timeSince`, `Std.timeUntil` with `sinceValue` and `untilValue`,
+and `Std.timeSleep`) are the same: a proof about a function that measures time
+is about what it does with the value, not about the value. The model has no
+state, so two calls give the same value: a proof must not compare two of them
+(`docs/trust.md`).
 
 | Go | Model |
 |---|---|
@@ -473,14 +475,21 @@ def timeFromUnix (sec nsec : Int64) : GoM Time :=
     | contradiction
     | (simp_all; done)
 
-/-- Go `time.Since(t)`. The clock is not known. -/
-def timeSince (_t : Time) : GoM Int64 := pure 0
+/-- The value of `time.Since(t)`. The model does not know it. -/
+opaque sinceValue : Time → Int64 := fun _ => 0
+
+/-- The value of `time.Until(t)`. The model does not know it. -/
+opaque untilValue : Time → Int64 := fun _ => 0
+
+/-- Go `time.Since(t)`. The clock is not known: the value is `opaque`, so a proof cannot
+show that it is 0. -/
+def timeSince (t : Time) : GoM Int64 := pure (sinceValue t)
 
 @[spec] theorem timeSince_spec (t : Time) : ⦃ True ⦄ timeSince t ⦃ fun _ => True ⦄ := by
   vcgen [timeSince]
 
 /-- Go `time.Until(t)`. -/
-def timeUntil (_t : Time) : GoM Int64 := pure 0
+def timeUntil (t : Time) : GoM Int64 := pure (untilValue t)
 
 @[spec] theorem timeUntil_spec (t : Time) : ⦃ True ⦄ timeUntil t ⦃ fun _ => True ⦄ := by
   vcgen [timeUntil]

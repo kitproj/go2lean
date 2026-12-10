@@ -166,6 +166,32 @@ func FatalOn(n int) int {
 	return n + 1
 }
 
+// ExitCode ends the program with the status code if the code is not 0, as a
+// command does. The differential test runs the calls that end the process in
+// a child process, so it compares the status of the process with the code of
+// the model (modulo 256: the operating system keeps the low 8 bits).
+//
+//lean:may_panic
+//lean:ensures result == 0
+func ExitCode(code int) int {
+	if code != 0 {
+		os.Exit(code)
+	}
+	return code
+}
+
+// FatalIfNegative ends the program with log.Fatalf (status 1) if n is
+// negative.
+//
+//lean:may_panic
+//lean:ensures result >= 0 && result == n
+func FatalIfNegative(n int) int {
+	if n < 0 {
+		log.Fatalf("negative: %d", n)
+	}
+	return n
+}
+
 // Getenv gives the value of an environment variable, or def if it is empty.
 //
 //lean:ensures len(result) > 0 || len(def) == 0

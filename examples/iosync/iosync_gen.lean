@@ -192,7 +192,29 @@ abbrev FatalOn.spec : Prop :=
   ∀ (n : Int64),
     ⦃ n.toInt < 1000000000 ⦄ FatalOn n ⦃ fun result => result.toInt = (n.toInt + 1); fun _ => True ⦄
 
-/-- `func Getenv(key string, def string) string` (iosync.go:172) -/
+/-- `func ExitCode(code int) int` (iosync.go:176) -/
+def ExitCode (code : Int64) : GoM Int64 := do
+  if code ≠ 0 then
+    let _ ← Std.osExit code
+  return code
+
+/-- The contract of `ExitCode`. -/
+abbrev ExitCode.spec : Prop :=
+  ∀ (code : Int64),
+    ⦃ True ⦄ ExitCode code ⦃ fun result => result.toInt = 0; fun _ => True ⦄
+
+/-- `func FatalIfNegative(n int) int` (iosync.go:188) -/
+def FatalIfNegative (n : Int64) : GoM Int64 := do
+  if n < 0 then
+    let _ ← Std.logFatalf (GoString.ofList [110, 101, 103, 97, 116, 105, 118, 101, 58, 32, 37, 100]) [fmtArg "int" n]
+  return n
+
+/-- The contract of `FatalIfNegative`. -/
+abbrev FatalIfNegative.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ FatalIfNegative n ⦃ fun result => (result.toInt ≥ 0) ∧ (result.toInt = n.toInt); fun _ => True ⦄
+
+/-- `func Getenv(key string, def string) string` (iosync.go:198) -/
 def Getenv (key : GoString) («def» : GoString) : GoM GoString := do
   let v : GoString := (← Std.osGetenv key)
   if v = (default : GoString) then
@@ -204,7 +226,7 @@ abbrev Getenv.spec : Prop :=
   ∀ (key : GoString) («def» : GoString),
     ⦃ True ⦄ Getenv key «def» ⦃ fun result => ((result.size : Int) > 0) ∨ ((«def».size : Int) = 0) ⦄
 
-/-- `func Configure(w io.Writer) int` (iosync.go:183) -/
+/-- `func Configure(w io.Writer) int` (iosync.go:209) -/
 def Configure (w : Go2Lean.Writer) : GoM Int64 := do
   let verbose : (Option Bool) := (← Std.flagBool (GoString.ofList [118, 101, 114, 98, 111, 115, 101]) false (GoString.ofList [112, 114, 105, 110, 116, 32, 109, 111, 114, 101]))
   let count : (Option Int64) := (← Std.flagInt (GoString.ofList [99, 111, 117, 110, 116]) 1 (GoString.ofList [104, 111, 119, 32, 109, 97, 110, 121]))

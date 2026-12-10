@@ -36,14 +36,17 @@ them with `//lean:may_panic`, as it permits a panic. No deferred call runs.
 know. Each is an opaque value (`opaque` with no definition that a proof can
 open). The model gives the same value for the same key (or flag name), which is
 true if the program does not change its environment (`Os.lean` has `os.Setenv`,
-and the translator rejects a read after it in the same function). `time.Now()` is a `Time` that the model does not know: the spec of
-`Std.timeNow` says nothing of it, so no proof can tell two of them apart or use
-their order (`Time.lean` has the methods of `Time`).
+and the translator rejects a read after it in the same function). `time.Now()` is `nowTime`, a `Time`
+that the model does not know (`Time.lean` has the methods of `Time`). The model
+has no state, so two calls give the same value, where Go can give two: a proof
+must not compare them (`docs/trust.md`).
 
 A `Mutex` has no state. In code that is not a `//lean:system` function, there is
-one goroutine, and a call of `Lock` or `Unlock` does nothing. A proof then does
-not find a second `Lock` of a locked mutex (a deadlock) or an `Unlock` of an
-unlocked one; `//lean:system` finds them.
+one goroutine, and a call of `Lock` or `Unlock` does nothing. The translator
+rejects a second `Lock` of a locked mutex (a deadlock in Go) or an `Unlock` of
+an unlocked one (a fatal error in Go) when one function does both
+(`internal/translate/mutexuse.go`); through two functions the model does not
+find them, and `//lean:system` does.
 -/
 import Go2Lean.Strings
 
@@ -112,6 +115,9 @@ opaque flagNumber : GoString → Int64 := fun _ => 0
 
 /-- The value of the boolean flag `name`. The model does not know it. -/
 opaque flagSwitch : GoString → Bool := fun _ => false
+
+/-- The value of `time.Now()`. The model does not know it. -/
+opaque nowTime : Time := {}
 
 namespace Std
 
@@ -256,8 +262,9 @@ def flagBool (name : GoString) (_value : Bool) (_usage : GoString) : GoM (Option
     ⦃ True ⦄ flagBool name value usage ⦃ fun r => r = some (flagSwitch name) ⦄ := by
   vcgen [flagBool]
 
-/-- Go `time.Now()`. -/
-def timeNow : GoM Time := pure {}
+/-- Go `time.Now()`. The value is `opaque`, so a proof cannot learn it (a definition that a
+proof could open, such as the zero time, would let it prove `time.Now().Year() == 1`). -/
+def timeNow : GoM Time := pure nowTime
 
 @[spec] theorem timeNow_spec : ⦃ True ⦄ timeNow ⦃ fun _ => True ⦄ := by
   vcgen [timeNow]
