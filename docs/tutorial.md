@@ -75,6 +75,22 @@ Now `check` passes. The proof is about the Lean model of `Clamp`, for all the `i
 
 If `check` says that a library function has no model, or that a construct is unsupported, run `go2lean needs ./...`. It lists all of them at one time, in the code that the contracts reach, with the count and the positions of each one. `go2lean needs -all ./...` does the same for all the code of the packages.
 
+Some constructs are unsupported because two names can share memory (see "Shared memory" in `docs/subset.md`). For each of them, `needs` also gives the rule of the design `docs/design/shared-memory.md` that would accept the use, and a last section counts the uses by rule:
+
+| Rule | The use | Design |
+|---|---|---|
+| `alias` | A new name for a known place: `p := &x`, `n := l.head`, `b := a[i:j]`. | 3.2 |
+| `borrow` | A place as the argument of a call that writes it: `sort.Ints(a[:k])`, `fill(s.items)`, `parse(&cfg)`, `s.logger.Print(…)`. | 3.3 |
+| `move` | The first name is not used after the copy: `b := a` and no use of `a` after it, `a = a[1:]`, `return &x`. | 3.4 |
+| `copy-not-written` | Neither name is written. | 3.4 |
+| `summary` | The use needs a fact about a function: a parameter that it keeps, or a result that is a place of a parameter (`return l.head`). | 3.5 |
+| `list-walk` | A pointer that walks a list (`p = p.Next`) in a function that writes. | 3.6 |
+| `level-2` | Two names that live on, or that the program chooses at run time: a pointer comparison, a pointer that goes into a field while the first name is still used, a place that is not the same on all paths. | 4 |
+| `not-shared` | No memory is shared, but the translation is missing: `a = append(a, b...)`, `append([]T(nil), a...)`. | |
+| `unclassified` | The check cannot tell, or no rule of the design accepts the use (two slices of one array, both written; a map of slices). | |
+
+The rule is a guess of a simple check at the place of the error. It reads the function and nothing else: the order of the text, the variables that each statement writes, and the loops around the statement. It does not change what `check` accepts. One use can have two reasons, such as `sort.Ints(a[:k])` in a function that writes a slice. `-json` gives the counts in `rules` of each construct and in `sharedMemory`.
+
 ## 4. A loop
 
 ```go

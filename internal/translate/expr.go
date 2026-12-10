@@ -135,7 +135,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok {
 				return val{s: "(some " + f.compositeLit(lit) + ")"}
 			}
-			return val{s: t.unsupported(e, "the address of a variable (two names for one value)")}
+			return val{s: t.unsupportedShared(e, "the address of a variable (two names for one value)", f.ruleOfAddr(e))}
 		case token.ARROW:
 			return val{s: t.unsupported(e, "channels")}
 		}
@@ -377,7 +377,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			if isNil(t.info, e.X) {
 				other = e.Y
 			} else if !isNil(t.info, e.Y) {
-				return val{s: t.unsupported(e, "comparison of two pointers (the model has no pointer identity)")}
+				return val{s: t.unsupportedShared(e, "comparison of two pointers (the model has no pointer identity)", RuleHeap)}
 			}
 			fn := ".isNone"
 			if e.Op == token.NEQ {
@@ -619,7 +619,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 						return val{s: cur}
 					}
 				}
-				return val{s: t.unsupported(c, "append other than a = append(a, …)")}
+				return val{s: t.unsupportedShared(c, "append other than a = append(a, …)", f.ruleOfAppend(c))}
 			case "delete":
 				return val{s: t.unsupported(c, "delete other than as a statement on a map variable")}
 			}
@@ -729,7 +729,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		_, havePtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer)
 		switch {
 		case wantPtr && !havePtr:
-			return t.unsupported(c, "a method with a pointer receiver on a value (it takes the address of the value)")
+			return t.unsupportedShared(c, "a method with a pointer receiver on a value (it takes the address of the value)", RuleBorrow)
 		case !wantPtr && havePtr:
 			recv = f.deref(recv)
 		}

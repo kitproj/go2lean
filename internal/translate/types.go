@@ -118,7 +118,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		switch ty.Elem().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
 			// m[k] would be a second name for the same memory.
-			return t.unsupported(at, "a map of slices, maps or pointers (shared memory)")
+			return t.unsupportedShared(at, "a map of slices, maps or pointers (shared memory)", RuleUnclassified)
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
