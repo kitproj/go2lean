@@ -42,3 +42,4 @@ import Examples.Proofs.Timeparse
 import Examples.Proofs.Variadic
 import Examples.Proofs.Borrow
 import Examples.Proofs.Moves
+import Examples.Proofs.Aliases

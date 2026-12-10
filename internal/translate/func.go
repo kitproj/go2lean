@@ -836,6 +836,14 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		}
 		return root, append(steps, step{kind: 'f', name: leanName(x.Sel.Name)}), ok
 	case *ast.IndexExpr:
+		if se := f.t.partOf(x.X); se != nil {
+			// a[lo:hi][k] = v: an alias b := a[lo:hi] (issue #86) is the
+			// part, and its element k is the element lo + k of a.
+			root, steps, ok := f.path(se.X, ind)
+			tn := f.tmp("i")
+			f.line(ind, fmt.Sprintf("let %s ← %s", tn, f.partIdx(se, x.Index)))
+			return root, append(steps, step{kind: 'i', index: tn}), ok
+		}
 		root, steps, ok := f.path(x.X, ind)
 		i := f.value(x.Index)
 		if strings.Contains(i, "(←") {
@@ -865,6 +873,8 @@ func (f *funcCtx) pathRoot(e ast.Expr) (*ast.Ident, bool, bool) {
 			e = x.X
 		case *ast.IndexExpr:
 			e = x.X
+		case *ast.SliceExpr:
+			e = x.X // a[lo:hi][k] (issue #86)
 		case *ast.StarExpr:
 			e = x.X
 		default:
@@ -1184,116 +1194,10 @@ func (f *funcCtx) checkAliasing() {
 		}
 		return false
 	}
-	isPtr := func(e ast.Expr) bool {
-		// go/types records no type for the v.(type) of a type switch.
-		tv, ok := t.info.Types[e]
-		if !ok || tv.Type == nil {
-			return false
-		}
-		_, ok = tv.Type.Underlying().(*types.Pointer)
-		return ok
-	}
-	// fresh: an expression that makes a pointer that nothing else has.
-	var freshLocals map[types.Object]bool
-	fresh := func(e ast.Expr) bool {
-		switch x := ast.Unparen(e).(type) {
-		case *ast.CompositeLit:
-			return true // {…} for &T{…} in a literal of pointers
-		case *ast.UnaryExpr:
-			return x.Op == token.AND
-		case *ast.CallExpr:
-			return true
-		case *ast.Ident:
-			if _, ok := t.info.Uses[x].(*types.Nil); ok {
-				return true
-			}
-			return freshLocals[t.info.Uses[x]]
-		}
-		return false
-	}
-
-	// A function writes through a pointer if an assignment changes memory
-	// behind a pointer, or a call writes a pointer argument.
-	writes := false
-	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.AssignStmt:
-			for _, l := range n.Lhs {
-				if t.sharedRoot(l) != nil && t.throughPointer(l) {
-					writes = true
-				}
-			}
-		case *ast.IncDecStmt:
-			if t.sharedRoot(n.X) != nil && t.throughPointer(n.X) {
-				writes = true
-			}
-		case *ast.CallExpr:
-			for _, a := range t.inoutArgs(n) {
-				if b, _, ok := f.borrowOf(n, a); ok {
-					// A place (issue #85): &x writes x, not memory behind
-					// a pointer, unless the place is behind one.
-					if t.throughPointer(b.place) || !b.addr && isPtr(b.place) {
-						writes = true
-					}
-					continue
-				}
-				if isPtr(a) {
-					writes = true
-				}
-			}
-		}
-		return true
-	})
-
-	// A function that writes no slice can read through slice expressions:
-	// no write can be seen through the copy.
-	writesSlice := false
-	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
-		isSlice := func(e ast.Expr) bool {
-			_, ok := t.info.Types[e].Type.Underlying().(*types.Slice)
-			return ok
-		}
-		switch n := n.(type) {
-		case *ast.AssignStmt:
-			for _, l := range n.Lhs {
-				if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok && isSlice(ix.X) {
-					writesSlice = true
-				}
-			}
-			for _, r := range n.Rhs {
-				if c, ok := ast.Unparen(r).(*ast.CallExpr); ok {
-					if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && id.Name == "append" {
-						writesSlice = true
-					}
-					// slices.Insert, slices.Delete and append functions
-					// write the memory of their slice argument, as append.
-					if callee := t.calledFunc(c); callee != nil {
-						if _, ok := t.appendRet[callee]; ok || t.isStdAppend(c) {
-							writesSlice = true
-						}
-					}
-				}
-			}
-		case *ast.IncDecStmt:
-			if ix, ok := ast.Unparen(n.X).(*ast.IndexExpr); ok && isSlice(ix.X) {
-				writesSlice = true
-			}
-		case *ast.CallExpr:
-			for _, a := range t.inoutArgs(n) {
-				if isSlice(a) {
-					writesSlice = true
-				}
-				// A place (issue #85) that can hold a slice.
-				if b, _, ok := f.borrowOf(n, a); ok && mayShare(t.typeOf(b.place)) {
-					writesSlice = true
-				}
-			}
-			if op := t.stateWrite(n); op != nil && op.typ == "Buffer" && !bufferReads[op.method] {
-				writesSlice = true // a write can change the bytes that b.Bytes() shows (a read does not)
-			}
-		}
-		return true
-	})
+	isPtr := t.isPointerExpr
+	fresh, freshAt := f.fresh, f.freshAt
+	writes := f.writesPointer()
+	writesSlice := f.writesSliceMem()
 
 	aliasCall := t.aliasCall
 	// returned: the calls of b.Bytes() that a return gives, where b is a
@@ -1371,57 +1275,6 @@ func (f *funcCtx) checkAliasing() {
 		})
 	}
 
-	// Local pointer variables that hold only new pointers.
-	freshLocals = map[types.Object]bool{}
-	assigned := map[types.Object][]ast.Expr{}
-	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
-		if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
-			for i, l := range as.Lhs {
-				if id, ok := l.(*ast.Ident); ok {
-					o := t.info.Defs[id]
-					if o == nil {
-						o = t.info.Uses[id]
-					}
-					assigned[o] = append(assigned[o], as.Rhs[i])
-				}
-			}
-		}
-		return true
-	})
-	for o, rs := range assigned {
-		if o == nil {
-			continue // the blank identifier
-		}
-		if _, isParam := f.paramNames[o]; isParam {
-			continue
-		}
-		if _, ok := o.Type().Underlying().(*types.Pointer); !ok {
-			continue
-		}
-		all := true
-		for _, r := range rs {
-			if !fresh(r) {
-				all = false
-			}
-		}
-		freshLocals[o] = all
-	}
-
-	// freshAt: e is fresh, and if it is a local, the local is not read
-	// after the statement at: else the copy is a second name for its
-	// memory (issue #104).
-	freshAt := func(e ast.Expr, at ast.Node) bool {
-		if !fresh(e) {
-			return false
-		}
-		if id, ok := ast.Unparen(e).(*ast.Ident); ok && at != nil {
-			if v, ok := t.info.Uses[id].(*types.Var); ok && freshLocals[v] && f.liveAfterStore(v, at) {
-				return false
-			}
-		}
-		return true
-	}
-
 	var checkLit func(lit ast.Expr, moved ast.Expr)
 	checkLit = func(lit ast.Expr, moved ast.Expr) {
 		at := f.stmtOf(lit)
@@ -1462,6 +1315,9 @@ func (f *funcCtx) checkAliasing() {
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
+			if t.aliasChecks[n] {
+				return false // _ = a[i:j] where an alias was: it copies nothing
+			}
 			for i, r := range n.Rhs {
 				var lhs ast.Expr
 				if len(n.Lhs) == len(n.Rhs) {
@@ -1544,7 +1400,7 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.SliceExpr:
 			// A part of a slice that a call writes is a borrow (issue #85):
 			// checkBorrows checks it.
-			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) {
+			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) && !f.consumedView(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {

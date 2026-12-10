@@ -69,7 +69,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 A slice parameter that a function writes (`a[i] = v`, a swap, or a call that writes it) is returned by the Lean function, and the caller takes it back. This is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared, other than a move or a copy that is not written (see "Moves and copies that are not written" below):
 
 - a copy of a slice variable (`b := a`),
-- a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression, other than as the argument of a call that writes it (see "Places as arguments" below),
+- a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression, other than as the argument of a call that writes it (see "Places as arguments" below), as a name for the place (see "Aliases to a known place" below), or used at once (`a[1:][0]`, `len(a[1:])`, `string(b[1:])`, or the argument of a call that does not write it and whose result does not share it),
 - `append` other than `a = append(a, …)` on a local slice,
 - a return of a slice parameter,
 - two arguments of a call that can share memory, where the call writes one of them (see below),
@@ -120,7 +120,24 @@ These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(
 
 A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, a use in a function literal, and any use in a function with `goto`. A use past a `return` that follows the copy does not count, if no `break`, `continue` or `goto` is between them. A use in the other branch of an `if` does not count. An `append` writes past the length of the slice, so it is a write only for a copy that can see it: the result of an `append` or of a call. The check is in one place, `internal/translate/liveness.go`, and the checks of #98, #100 and #104 use it too.
 
-These are still errors: a move of a parameter, a field, an element or a variable of the package (the place lives on, so it is not a move); a part of a slice that is returned, unless it is a part of a local that owns new memory (`b := make([]int, n); …; return b[:k]`); and the moves of pointers (`q := p`, `&x`), which need steps 3 and 5 of `docs/design/shared-memory.md`.
+These are still errors: a move of a parameter, a field, an element or a variable of the package (the place lives on, so it is not a move); a part of a slice that is returned, unless it is a part of a local that owns new memory (`b := make([]int, n); …; return b[:k]`); and the moves of pointers (`return &x`, `q := p` where `q` lives on), which need step 5 of `docs/design/shared-memory.md`.
+
+**Aliases to a known place (issue #86).** A new local can be a second name for a place in a function that writes (step 3 of `docs/design/shared-memory.md`):
+
+- `p := &x`, `p := &s.f`, `e := &a[i]`: the address of a variable, a field or an element;
+- `n := l.head`, `q := p`, `n := a[i]`: a pointer that is in a place;
+- `b := a[i:j]`: a part of a slice.
+
+The translator does not make a copy. Each use of the name is a use of the place: `p.f = 1` writes `x.f`, `*e += 1` writes `a[i]`, `n.Val = v` writes `l.head.Val`, and `b[k] = v` writes `a[i+k]`, after the bounds check of Go on `k` against `j - i` (`Slice.partIdx`, with a proved spec). `len(b)` is `j - i`. The index and the bounds are the values when the alias is made, as in Go: the translator puts them in new locals (`e_i`, `b_lo`, `b_hi`), so a new value of `i` later does not move the place. A write through either name is seen through the other, as in Go. The function must not panic where Go does not, so the place is read where the alias is made (`let _ := …`), and that read panics where Go panics.
+
+These are errors, and the alias is then the error of the rules above:
+
+- a new value of the root or of a step of the path while the alias is live (`a = b`, `l.head = m`, `s.items = nil` for `e := &s.items[0]`), also through a call that writes it, `&a`, or another alias of it;
+- `append` to the root while the alias is live, because `append` can move the elements;
+- a new value of the alias itself (`p = &y`), and a use other than a read, a write or a call through it: a return of it, a store of it, a copy of it, a range over it, an `append` to it, and a use in a function literal, a `defer` or a `go`;
+- an alias whose name is also the name of another variable of the function, a function with `goto`, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
+
+The check is Go code on the text, in `internal/translate/alias.go`, before the other checks. It writes each use of an alias as its place, and the other checks then see the place, as if the program named it. A part of a slice in the argument of `copy` is still an error, because `copy` is not supported.
 
 The library functions follow these rules:
 

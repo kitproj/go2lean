@@ -39,9 +39,9 @@
         "list-walk": 1
       },
       "positions": [
-        "shared/shared.go:60:11",
-        "shared/shared.go:110:7",
-        "shared/shared.go:112:7"
+        "shared/shared.go:61:11",
+        "shared/shared.go:112:7",
+        "shared/shared.go:114:7"
       ]
     },
     {
@@ -61,8 +61,8 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:170:12",
-        "shared/shared.go:177:12"
+        "shared/shared.go:172:12",
+        "shared/shared.go:179:12"
       ]
     },
     {
@@ -73,8 +73,8 @@
         "move": 1
       },
       "positions": [
-        "shared/shared.go:135:2",
-        "shared/shared.go:143:2"
+        "shared/shared.go:137:2",
+        "shared/shared.go:145:2"
       ]
     },
     {
@@ -84,7 +84,7 @@
         "unclassified": 1
       },
       "positions": [
-        "shared/shared.go:80:7"
+        "shared/shared.go:81:7"
       ]
     },
     {
@@ -94,7 +94,7 @@
         "alias": 1
       },
       "positions": [
-        "shared/shared.go:99:7"
+        "shared/shared.go:186:7"
       ]
     },
     {
@@ -104,7 +104,7 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:105:21"
+        "shared/shared.go:107:21"
       ]
     },
     {
@@ -114,7 +114,7 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:164:2"
+        "shared/shared.go:166:2"
       ]
     },
     {
@@ -124,7 +124,7 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:128:2"
+        "shared/shared.go:130:2"
       ]
     },
     {
@@ -134,7 +134,7 @@
         "level-2": 1
       },
       "positions": [
-        "shared/shared.go:151:2"
+        "shared/shared.go:153:2"
       ]
     },
     {
@@ -144,7 +144,7 @@
         "not-shared": 1
       },
       "positions": [
-        "shared/shared.go:121:2"
+        "shared/shared.go:123:2"
       ]
     },
     {
@@ -154,7 +154,7 @@
         "level-2": 1
       },
       "positions": [
-        "shared/shared.go:67:9"
+        "shared/shared.go:68:9"
       ]
     },
     {
@@ -171,17 +171,7 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:55:9"
-      ]
-    },
-    {
-      "name": "the address of a variable (two names for one value)",
-      "count": 1,
-      "rules": {
-        "alias": 1
-      },
-      "positions": [
-        "shared/shared.go:27:7"
+        "shared/shared.go:56:9"
       ]
     },
     {
@@ -191,7 +181,7 @@
         "not-shared": 1
       },
       "positions": [
-        "shared/shared.go:73:2"
+        "shared/shared.go:74:2"
       ]
     }
   ],
@@ -199,20 +189,15 @@
     {
       "rule": "alias",
       "text": "a new name for a known place (design 3.2)",
-      "count": 2,
+      "count": 1,
       "reasons": [
         {
           "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
           "count": 1
-        },
-        {
-          "name": "the address of a variable (two names for one value)",
-          "count": 1
         }
       ],
       "positions": [
-        "shared/shared.go:27:7",
-        "shared/shared.go:99:7"
+        "shared/shared.go:186:7"
       ]
     },
     {
@@ -226,7 +211,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:143:2"
+        "shared/shared.go:145:2"
       ]
     },
     {
@@ -256,11 +241,11 @@
         }
       ],
       "positions": [
-        "shared/shared.go:55:9",
-        "shared/shared.go:105:21",
-        "shared/shared.go:128:2",
-        "shared/shared.go:164:2",
-        "shared/shared.go:177:12"
+        "shared/shared.go:56:9",
+        "shared/shared.go:107:21",
+        "shared/shared.go:130:2",
+        "shared/shared.go:166:2",
+        "shared/shared.go:179:12"
       ]
     },
     {
@@ -274,7 +259,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:60:11"
+        "shared/shared.go:61:11"
       ]
     },
     {
@@ -304,12 +289,12 @@
         }
       ],
       "positions": [
-        "shared/shared.go:67:9",
-        "shared/shared.go:110:7",
+        "shared/shared.go:68:9",
         "shared/shared.go:112:7",
-        "shared/shared.go:135:2",
-        "shared/shared.go:151:2",
-        "shared/shared.go:170:12"
+        "shared/shared.go:114:7",
+        "shared/shared.go:137:2",
+        "shared/shared.go:153:2",
+        "shared/shared.go:172:12"
       ]
     },
     {
@@ -327,8 +312,8 @@
         }
       ],
       "positions": [
-        "shared/shared.go:73:2",
-        "shared/shared.go:121:2"
+        "shared/shared.go:74:2",
+        "shared/shared.go:123:2"
       ]
     },
     {
@@ -342,13 +327,13 @@
         }
       ],
       "positions": [
-        "shared/shared.go:80:7"
+        "shared/shared.go:81:7"
       ]
     }
   ],
   "other": [
     {
-      "position": "shared/shared.go:60:2",
+      "position": "shared/shared.go:61:2",
       "message": "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates"
     }
   ],

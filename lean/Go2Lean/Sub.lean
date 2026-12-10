@@ -82,6 +82,29 @@ def extract (a : Slice α) (lo hi : GoInt) : GoM (Slice α) := a.slice lo hi
   unfold extract
   exact slice_spec a lo hi
 
+/-- The index in `a` of the element `k` of the part `a[lo:hi]`: `lo + k`. A
+use of an alias `b := a[lo:hi]` is the place (issue #86): `b[k]` is
+`a[lo:hi][k]`, that is `a[a.partIdx lo hi k]`. It panics if
+`0 ≤ lo ≤ hi ≤ len(a)` or `0 ≤ k < hi - lo` is false, as Go does. -/
+def partIdx (a : Slice α) (lo hi k : GoInt) : GoM GoInt :=
+  if 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ∧ 0 ≤ k.toInt ∧
+      k.toInt < hi.toInt - lo.toInt then
+    pure (lo + k)
+  else throw (.panic "index out of range")
+
+@[spec] theorem partIdx_spec (a : Slice α) (lo hi k : GoInt) :
+    ⦃ 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ∧ 0 ≤ k.toInt ∧
+        k.toInt < hi.toInt - lo.toInt ⦄
+    a.partIdx lo hi k
+    ⦃ fun r => r.toInt = lo.toInt + k.toInt ⦄ := by
+  vcgen [partIdx]
+  case vc1 h =>
+    have := a.size_lt
+    simp only [natCast_eq_cast] at *
+    rw [Int64.toInt_add]
+    exact Int.bmod_eq_of_le (by omega) (by omega)
+  case vc2 => contradiction
+
 theorem getElem!_mapIdx' [Inhabited α] (a : Array α) (f : Nat → α → α) (k : Nat) :
     (a.mapIdx f)[k]! = if k < a.size then f k a[k]! else a[k]! := by
   simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]

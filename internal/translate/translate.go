@@ -272,7 +272,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depRes == nil {
 		opts.depRes = map[string]map[string][]map[int]bool{}
 	}
-	return &translator{
+	t := &translator{
 		fset:  fset,
 		files: files,
 		pkg:   pkg,
@@ -281,7 +281,11 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		used:  map[*ast.CommentGroup]bool{},
 
 		goVersion: moduleGoVersion(opts.Dir),
-	}, nil
+	}
+	// Aliases to a known place become the place (issue #86), before any
+	// analysis of the package.
+	t.rewriteAliases()
+	return t, nil
 }
 
 // moduleGoVersion gives the Go version of the module of dir ("go1.21"), from
@@ -328,6 +332,16 @@ type translator struct {
 	// shared are the facts about each function body that the rules of
 	// shared memory use (see shared.go).
 	shared map[*ast.FuncDecl]*sharedFacts
+	// aliasChecks are the reads of a place that rewriteAliases puts where
+	// an alias was declared, so that the model panics where Go panics. They
+	// copy nothing.
+	aliasChecks map[ast.Stmt]bool
+	// aliasRule gives, for an alias that rewriteAliases does not rewrite,
+	// the rule of shared memory that would accept it.
+	aliasRule map[*types.Var]string
+	// aliasPlace gives the place of each alias that rewriteAliases
+	// rewrote, as text, for the error of a contract that names the alias.
+	aliasPlace map[types.Object]string
 
 	// sortTypes are the named slice types with Len, Less and Swap in the
 	// standard form, for sort.Sort and sort.Stable (see sorttype.go).
@@ -987,6 +1001,9 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 			if t.isSliceOrMap(x.X) {
 				shared = true
 			}
+			e = x.X
+		case *ast.SliceExpr:
+			// a[i:j][k] = v (an alias, issue #86) writes a.
 			e = x.X
 		case *ast.StarExpr:
 			shared = true
