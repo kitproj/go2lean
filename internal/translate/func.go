@@ -1012,18 +1012,28 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 	if b, ok := f.t.info.Uses[fn].(*types.Builtin); !ok || b.Name() != "append" {
 		return false
 	}
-	if len(call.Args) == 0 || call.Ellipsis.IsValid() {
-		rule := f.ruleOfAppend(call)
-		if call.Ellipsis.IsValid() && len(call.Args) > 0 && types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) {
-			rule = RuleNotShared // a = append(a, b...)
-		}
-		f.t.unsupportedShared(s, "this use of append", rule)
+	if len(call.Args) == 0 {
+		f.t.unsupportedShared(s, "this use of append", f.ruleOfAppend(call))
+		return true
+	}
+	spread := call.Ellipsis.IsValid()
+	if spread && types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
+		// c = append(a, b...) with c not a: c can share the memory of a.
+		f.t.unsupportedShared(s, "append(a, b...) to a different slice: the two slices can share memory", f.ruleOfAppend(call))
 		return true
 	}
 	l, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
 	if !ok {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable.
+		if spread {
+			// x.f = append(x.f, b...) (issue #94): the elements of b are
+			// copied, so x.f shares no memory with b.
+			v := f.tmp("v")
+			f.line(ind, fmt.Sprintf("let %s := %s", v, strip(f.spreadValue(call.Args[1]))))
+			f.assign(s.Lhs[0], fmt.Sprintf("(← %s.pushAll %s)", atom(f.value(s.Lhs[0])), v), ind)
+			return true
+		}
 		if types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
 			if rule := f.ruleOfAppend(call); rule != RuleMove {
 				f.t.unsupportedShared(s, "append to a different slice: the two slices can share memory", rule)
@@ -1058,10 +1068,31 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		return true
 	}
 	a := f.ident(l)
+	if spread {
+		// a = append(a, b...) (issue #94). b is read before the write, as
+		// Go does, so b can be a.
+		f.line(ind, fmt.Sprintf("%s ← %s.pushAll %s", a, a, atom(f.spreadValue(call.Args[1]))))
+		return true
+	}
+	if len(call.Args) > 2 && refersTo(f.t.info, call.Args[2:], map[types.Object]ast.Expr{f.t.info.Uses[l]: nil}) {
+		// a = append(a, 1, len(a)): Go evaluates the values before the
+		// append, so a later value reads the old a.
+		f.assign(s.Lhs[0], f.appendValue(call, ind), ind)
+		return true
+	}
 	for _, x := range call.Args[1:] {
 		f.line(ind, fmt.Sprintf("%s ← %s.push %s", a, a, atom(f.value(x))))
 	}
 	return true
+}
+
+// spreadValue gives the value of b in append(a, b...) as a slice: b itself,
+// or the bytes of b if it is a string (append(p, s...) for a []byte p).
+func (f *funcCtx) spreadValue(b ast.Expr) string {
+	if bt, ok := f.t.typeOf(b).Underlying().(*types.Basic); ok && bt.Info()&types.IsString != 0 {
+		return "(GoString.toSlice " + atom(f.value(b)) + ")"
+	}
+	return f.value(b)
 }
 
 // inoutArgs gives the arguments of a call that the callee writes (see
@@ -1421,6 +1452,14 @@ func (f *funcCtx) checkAliasing() {
 				if _, ok := t.stdModel(fn); ok {
 					return true
 				}
+			}
+			// append(a, b...) writes no argument, and copies the
+			// elements of b: b can be a (issue #94).
+			if t.isBuiltinAppend(n) && n.Ellipsis.IsValid() {
+				for _, a := range n.Args {
+					checkLit(a, nil)
+				}
+				return true
 			}
 			// A call of a function whose writes are known: no two
 			// arguments overlap where one is written (issue #85).

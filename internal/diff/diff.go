@@ -676,6 +676,10 @@ func goCall(fn translate.Func, args []value) string {
 	for i := range args {
 		argNames = append(argNames, fmt.Sprintf("a%d", i))
 	}
+	if sig.Variadic() && len(argNames) > 0 {
+		// The ... parameter is a slice in the model: f(xs...) (issue #94).
+		argNames[len(argNames)-1] += "..."
+	}
 	callee := fn.Obj.Name() + "(" + strings.Join(argNames, ", ") + ")"
 	if sig.Recv() != nil {
 		callee = "a0." + fn.Obj.Name() + "(" + strings.Join(argNames[1:], ", ") + ")"

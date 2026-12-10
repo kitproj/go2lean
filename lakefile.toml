@@ -26,6 +26,8 @@ roots = [
   "examples.abs.abs_proofs",
   "examples.aliases.aliases_gen",
   "examples.aliases.aliases_proofs",
+  "examples.appends.appends_gen",
+  "examples.appends.appends_proofs",
   "examples.binsearch.binsearch_gen",
   "examples.binsearch.binsearch_proofs",
   "examples.borrow.borrow_gen",

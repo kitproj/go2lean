@@ -607,7 +607,7 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 	t.Helper()
 	files := map[string]string{
 		"go.mod":   "module aliasgen\n\ngo 1.24\n",
-		"types.go": aliasTypes + sumTypes,
+		"types.go": aliasTypes + sumTypes + spreadTypes,
 	}
 	for _, c := range cases {
 		files["case_"+c.name+".go"] = c.src
@@ -625,6 +625,7 @@ func TestAliasing(t *testing.T) {
 	lean := needLean(t)
 	cases := append(aliasCases(), placeCases()...)
 	cases = append(cases, sumCases()...)
+	cases = append(cases, spreadCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -706,6 +707,26 @@ func TestAliasing(t *testing.T) {
 		t.Logf("summary %s: %d of %d cases accepted", a.name, n, all)
 		if n == 0 {
 			t.Errorf("no summary case of %s is accepted", a.name)
+		}
+	}
+	// Each form of a = append(a, b...) has cases that go2lean accepts
+	// (issue #94).
+	for _, s := range spreadSources {
+		n, all := 0, 0
+		for _, c := range cases {
+			if parts := strings.Split(c.name, "_"); parts[0] == "sp" && parts[3] == s.name {
+				all++
+				if !rejected[c.name] {
+					n++
+				}
+			}
+		}
+		t.Logf("append of %s: %d of %d cases accepted", s.name, n, all)
+		if n == 0 && !s.rejected {
+			t.Errorf("no append case of %s is accepted", s.name)
+		}
+		if n > 0 && s.rejected {
+			t.Errorf("%d append cases of %s are accepted, want none", n, s.name)
 		}
 	}
 	if len(run) == 0 {

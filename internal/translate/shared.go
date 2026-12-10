@@ -33,7 +33,7 @@ const (
 	// time, for one value: level 2 of the design, a heap (design 4).
 	RuleHeap = "level-2"
 	// RuleNotShared: no memory is shared; the translation is missing, such
-	// as a = append(a, b...).
+	// as c = append([]T(nil), a...).
 	RuleNotShared = "not-shared"
 	// RuleUnclassified: the check cannot tell which rule accepts the use,
 	// or no rule of level 1 or 2 does (two slices of one array, both

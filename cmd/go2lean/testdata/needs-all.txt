@@ -12,7 +12,7 @@ Library functions with no model: 3, at 5 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Hostname or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname
        at: greet/greet.go:16:15
 
-Unsupported constructs: 14, at 20 places
+Unsupported constructs: 13, at 19 places
 
     3  a copy of a pointer in a function that writes through a pointer
        shared memory, by rule: list-walk 1, level-2 2
@@ -64,11 +64,7 @@ Unsupported constructs: 14, at 20 places
     1  make of this type
        at: shapes/shapes.go:27:8
 
-    1  this use of append
-       shared memory, by rule: not-shared 1
-       at: shared/shared.go:75:2
-
-Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 16 places
+Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 15 places
 
     1  alias: a new name for a known place (design 3.2)
           1  a slice expression in a function that writes a slice (the copy and the slice share memory)
@@ -97,10 +93,9 @@ Shared memory, by the rule of docs/design/shared-memory.md that would accept the
           1  comparison of two pointers (the model has no pointer identity)
        at: shared/shared.go:69:9, shared/shared.go:113:7, shared/shared.go:115:7, shared/shared.go:138:2, shared/shared.go:154:2 and 1 more
 
-    2  not-shared: no shared memory: a translation that is missing
+    1  not-shared: no shared memory: a translation that is missing
           1  an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)
-          1  this use of append
-       at: shared/shared.go:75:2, shared/shared.go:124:2
+       at: shared/shared.go:124:2
 
     1  unclassified: the check cannot tell, or no rule of the design accepts it
           1  a copy of a slice or map shares its memory

@@ -294,6 +294,11 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 	case *ast.IndexExpr:
 		return ast.Unparen(p.X) == se
 	case *ast.CallExpr:
+		if t.isBuiltinAppend(p) && p.Ellipsis.IsValid() && len(p.Args) == 2 && ast.Unparen(p.Args[1]) == se {
+			// append(a, b[i:j]...) copies the elements of the part
+			// (issue #94).
+			return true
+		}
 		if ast.Unparen(p.Fun) == se || p.Ellipsis.IsValid() {
 			return false
 		}
@@ -754,12 +759,29 @@ func (f *funcCtx) aliasRejected(a *alias, cands []*alias) string {
 			return RuleHeap
 		}
 		for _, u := range uses {
-			if in(w.at, u) {
+			if in(w.at, u) && !f.readBeforeAppend(w.at, u) {
 				return RuleHeap
 			}
 		}
 	}
 	return ""
+}
+
+// spreadOfAppend tells whether u is b in the call append(r, b...).
+func (f *funcCtx) spreadOfAppend(call *ast.CallExpr, u ast.Expr) bool {
+	return f.t.isBuiltinAppend(call) && call.Ellipsis.IsValid() && len(call.Args) == 2 && ast.Unparen(call.Args[1]) == u
+}
+
+// readBeforeAppend tells whether the use u of an alias in the statement at
+// is b in r = append(r, b...): Go reads the elements of b before the
+// append writes r (issue #94).
+func (f *funcCtx) readBeforeAppend(at ast.Node, u *ast.Ident) bool {
+	as, ok := at.(*ast.AssignStmt)
+	if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+		return false
+	}
+	call, ok := ast.Unparen(as.Rhs[0]).(*ast.CallExpr)
+	return ok && f.spreadOfAppend(call, u) && types.ExprString(as.Lhs[0]) == types.ExprString(call.Args[0])
 }
 
 // nameShared tells whether another variable of the function has the name
@@ -829,6 +851,11 @@ func (f *funcCtx) aliasUseRule(a *alias, u *ast.Ident) string {
 			return ""
 		}
 	case *ast.CallExpr:
+		if a.kind == aliasPart && f.spreadOfAppend(p, u) {
+			// append(r, b...) copies the elements of the part (issue
+			// #94).
+			return ""
+		}
 		if ast.Unparen(p.Fun) == u || p.Ellipsis.IsValid() {
 			return RuleAlias
 		}

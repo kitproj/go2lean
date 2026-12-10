@@ -40,6 +40,10 @@ instance : Inhabited (Slice α) := ⟨⟨#[], by simp⟩⟩
 def ofList (l : List α) (h : l.length < 2 ^ 63 := by first | decide +kernel | decide | simp) : Slice α :=
   ⟨l.toArray, by simpa using h⟩
 
+/-- An empty literal `[]T{}` has no elements. -/
+@[simp, go_simp] theorem ofList_nil_data_size (h : ([] : List α).length < 2 ^ 63) :
+    (ofList ([] : List α) h).data.size = 0 := rfl
+
 /-- The number of elements, as a `Nat`. Specifications use this. -/
 abbrev size (a : Slice α) : Nat := a.data.size
 
@@ -178,6 +182,35 @@ def push (a : Slice α) (v : α) : GoM (Slice α) :=
     | contradiction
     | (simp; done)
     | (rename_i k; dsimp only; exact getElem!_push' _ _ _)
+
+theorem getElem!_append' [Inhabited α] (a b : Array α) (k : Nat) :
+    (a ++ b)[k]! = if k < a.size then a[k]! else b[k - a.size]! := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_append]
+  split <;> rfl
+
+/-- Go `a = append(a, b...)`, where the result goes back to the same
+variable: the elements of `b` after the elements of `a`. `b` is read before
+the write, as Go does, so `b` can be `a`. The model panics at 2^63, as
+`push` does. -/
+def pushAll (a b : Slice α) : GoM (Slice α) :=
+  if h : a.size + b.size < 2 ^ 63 then pure ⟨a.data ++ b.data, by simpa using h⟩
+  else throw (.panic "out of memory")
+
+@[spec] theorem pushAll_spec [Inhabited α] (a b : Slice α) :
+    ⦃ a.size + b.size < 2 ^ 63 ⦄ a.pushAll b
+    ⦃ fun r => r.size = a.size + b.size ∧
+        ∀ k : Nat, r.at! k = if k < a.size then a.at! k else b.at! (k - a.size) ⦄ := by
+  vcgen [pushAll]
+  all_goals first
+    | contradiction
+    | (simp; done)
+    | (rename_i k; dsimp only; exact getElem!_append' _ _ _)
+
+/-- `a.pushAll b` is the array of `a` and then the array of `b`, when it does
+not panic. -/
+theorem pushAll_eq (a b : Slice α) (h : a.size + b.size < 2 ^ 63) :
+    a.pushAll b = pure ⟨a.data ++ b.data, by simpa using h⟩ := by
+  simp [pushAll, h]
 
 end Slice
 
