@@ -31,10 +31,13 @@ func (a HTTPGetAction) GetProto() string {
 	return strings.ToLower(a.Scheme)
 }
 
-// GetURL gives the URL to get. The model does not know the text of
-// fmt.Sprintf, so the contract is only that it does not panic.
+// GetURL gives the URL to get. The model knows the text of fmt.Sprintf
+// (issue #125), and it panics when the text gets to 2^63 bytes, so the
+// contract asks for short strings. The bound counts the 19 bytes of the
+// format and 21 bytes for the port.
 //
-//lean:ensures len(result) >= 0
+//lean:requires len(strings.ToLower(a.Scheme)) < 1000000000000 && len(a.Path) < 1000000000000
+//lean:ensures a.Scheme == "" ==> len(result) <= len(a.Path) + 44
 func (a HTTPGetAction) GetURL() string {
 	return fmt.Sprintf("%s://localhost:%v%s", a.GetProto(), a.GetPort(), a.Path)
 }

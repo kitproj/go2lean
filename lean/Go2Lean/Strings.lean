@@ -29,12 +29,14 @@ each model with Go.
 | `fmt.Sprint(args...)` | `Std.fmtSprint` |
 
 Some text is only partly known. `fmt.Errorf` gives `errorfText format args`,
-`fmt.Sprintf` gives `sprintfText format args`, `fmt.Sprint` gives
-`sprintText args`, `strings.ToLower` of a string that is not ASCII gives
-`toLowerText s`, and `strconv` puts `quoteText s` in place of
-`strconv.Quote(s)`. These are `opaque`: a proof cannot know their bytes, only
-that the same arguments give the same text. The compiled model gives a marker
-that the differential test reads as "any text".
+`strings.ToLower` of a string that is not ASCII gives `toLowerText s`, and
+`strconv` puts `quoteText s` in place of `strconv.Quote(s)`. These are
+`opaque`: a proof cannot know their bytes, only that the same arguments give
+the same text. The compiled model gives a marker that the differential test
+reads as "any text". `fmt.Sprintf` gives `sprintfText format args` and
+`fmt.Sprint` gives `sprintText args`: the model knows the text of `%d`,
+`%s`, `%t` and `%v` of integers, strings and bools (see "The text of
+`fmt.Sprintf`" below), and else it is `opaque` too.
 
 The translator gives the arguments of a `fmt` function as `fmtArg` and
 `fmtErrArg` values: the Go type and the value. So two calls with the same
@@ -87,27 +89,56 @@ def unknownText : GoString := GoString.ofList [0, 63, 0]
 /-- The text of `strconv.Quote(s)`. The model does not know it. -/
 opaque quoteText : GoString → GoString := fun _ => unknownText
 
-/-- An argument of a `fmt` function. `val ty s`: a value of the basic Go type
-`ty` (such as "int" or "string") with the text `s` (`fmtArg`). `err e`: an
-`error` (`fmtErrArg`). The model of an error determines the text that Go
-prints for it, with the verbs that the translator permits. -/
+/-- An argument of a `fmt` function, with its basic Go type `ty` (such as
+"int" or "string"). `int ty v`: a value of a signed integer type, as an
+`int64`. `uint ty v`: a value of an unsigned integer type, as a `uint64`.
+`str ty s`: a string. `bool ty b`: a bool. `val ty s`: a value of another
+basic type (a float), with a text `s` that tells two values apart.
+`err e`: an `error` (`fmtErrArg`). The model of an error determines the
+text that Go prints for it, with the verbs that the translator permits. -/
 inductive FmtArg where
   | val (ty : String) (s : String)
+  | int (ty : String) (v : Int64)
+  | uint (ty : String) (v : UInt64)
+  | str (ty : String) (s : GoString)
+  | bool (ty : String) (b : Bool)
   | err (e : Option Err)
   deriving Inhabited
 
+/-- A value of a basic type as an argument of a `fmt` function. -/
+class FmtVal (α : Type) where
+  fmtVal : String → α → FmtArg
+
+instance : FmtVal Int64 := ⟨fun ty x => .int ty x⟩
+instance : FmtVal Int32 := ⟨fun ty x => .int ty x.toInt64⟩
+instance : FmtVal Int16 := ⟨fun ty x => .int ty x.toInt64⟩
+instance : FmtVal Int8 := ⟨fun ty x => .int ty x.toInt64⟩
+instance : FmtVal UInt64 := ⟨fun ty x => .uint ty x⟩
+instance : FmtVal UInt32 := ⟨fun ty x => .uint ty x.toUInt64⟩
+instance : FmtVal UInt16 := ⟨fun ty x => .uint ty x.toUInt64⟩
+instance : FmtVal UInt8 := ⟨fun ty x => .uint ty x.toUInt64⟩
+instance : FmtVal GoString := ⟨fun ty x => .str ty x⟩
+instance : FmtVal Bool := ⟨fun ty x => .bool ty x⟩
+/-- Another basic type (a float): its text tells two values apart. -/
+instance (priority := low) {α : Type} [GoShow α] : FmtVal α := ⟨fun ty x => .val ty (goShow x)⟩
+
 /-- An argument of a basic type: its Go type and its value. -/
-def fmtArg {α : Type} [GoShow α] (ty : String) (x : α) : FmtArg := .val ty (goShow x)
+def fmtArg {α : Type} [FmtVal α] (ty : String) (x : α) : FmtArg := FmtVal.fmtVal ty x
+
+@[simp, go_simp] theorem fmtArg_int64 (ty : String) (x : Int64) : fmtArg ty x = .int ty x := rfl
+@[simp, go_simp] theorem fmtArg_int32 (ty : String) (x : Int32) : fmtArg ty x = .int ty x.toInt64 := rfl
+@[simp, go_simp] theorem fmtArg_int16 (ty : String) (x : Int16) : fmtArg ty x = .int ty x.toInt64 := rfl
+@[simp, go_simp] theorem fmtArg_int8 (ty : String) (x : Int8) : fmtArg ty x = .int ty x.toInt64 := rfl
+@[simp, go_simp] theorem fmtArg_uint64 (ty : String) (x : UInt64) : fmtArg ty x = .uint ty x := rfl
+@[simp, go_simp] theorem fmtArg_uint32 (ty : String) (x : UInt32) : fmtArg ty x = .uint ty x.toUInt64 := rfl
+@[simp, go_simp] theorem fmtArg_uint16 (ty : String) (x : UInt16) : fmtArg ty x = .uint ty x.toUInt64 := rfl
+@[simp, go_simp] theorem fmtArg_uint8 (ty : String) (x : UInt8) : fmtArg ty x = .uint ty x.toUInt64 := rfl
+@[simp, go_simp] theorem fmtArg_string (ty : String) (x : GoString) : fmtArg ty x = .str ty x := rfl
+@[simp, go_simp] theorem fmtArg_bool (ty : String) (x : Bool) : fmtArg ty x = .bool ty x := rfl
 
 /-- An `error` argument of a `fmt` function. The translator permits only
 verbs that print the text of an error (or "<nil>"), not its dynamic type. -/
 def fmtErrArg (e : Option Err) : FmtArg := .err e
-
-/-- The text of `fmt.Sprintf(format, args...)`. The model does not know it. -/
-opaque sprintfText : GoString → List FmtArg → GoString := fun _ _ => unknownText
-
-/-- The text of `fmt.Sprint(args...)`. The model does not know it. -/
-opaque sprintText : List FmtArg → GoString := fun _ => unknownText
 
 /-- The text of `fmt.Errorf(format, args...)`. It is not `sprintfText`:
 `fmt.Errorf` reads `%w`, and `fmt.Sprintf` does not. The model does not know
@@ -1692,6 +1723,463 @@ theorem atoi_itoa (i : Int64) : atoi (itoa i) = (i, none) := by
 
 end Strconv
 
+/-! ## The text of `fmt.Sprintf`, `fmt.Sprint` and `fmt.Fprintln` (issue #125)
+
+The model knows the text of the verbs `%d` (an integer), `%s` (a string),
+`%t` (a bool) and `%v` (each of these), with no flag, width or precision,
+and of `%%`, when the format has one argument for each verb. The text is
+then the bytes of the format with the text of each argument in place of its
+verb: an integer in decimal with '-' first if it is negative (the text of
+`strconv.Itoa`), the bytes of a string, and `true` or `false`.
+`fmt.Sprint` and `fmt.Fprintln` print each argument as `%v` does.
+`fmt.Sprint` puts a space between two arguments when neither is a string;
+`fmt.Fprintln` puts a space between each two and a newline at the end.
+
+In each other case (another verb, a flag, a width, a float or an `error`
+argument, too few or too many arguments) the text is an `opaque` function
+of the format and the arguments, as before: Go gives the same text for the
+same arguments. A text of 2^63 bytes or more is the `opaque` text too; no
+machine has the memory for it, and `fmtSprintf` panics there. -/
+
+namespace Fmt
+
+/-- The text of an integer: the bytes of `strconv.Itoa`. -/
+def intBytes (v : Int64) : List UInt8 :=
+  if v.toInt < 0 then 45 :: Strconv.natDigits v.toInt.natAbs else Strconv.natDigits v.toInt.natAbs
+
+/-- The text of a bool. -/
+def boolBytes (b : Bool) : List UInt8 := if b then [116, 114, 117, 101] else [102, 97, 108, 115, 101]
+
+/-- The text of an integer is the text of `strconv.Itoa`. -/
+theorem intBytes_eq_itoa (v : Int64) : intBytes v = (Strconv.itoa v).data.toList := by
+  rw [Strconv.itoa_data]; rfl
+
+/-- The text of `%v` for an argument, or none if the model does not know it. -/
+def valueText : FmtArg → Option (List UInt8)
+  | .int _ v => some (intBytes v)
+  | .uint _ v => some (Strconv.natDigits v.toNat)
+  | .str _ s => some s.data.toList
+  | .bool _ b => some (boolBytes b)
+  | _ => none
+
+theorem uint8_eq_of_decide {a b : UInt8} (h : decide (a = b) = true) : (a = b) = True := by
+  simp only [of_decide_eq_true h]
+
+theorem uint8_ne_of_decide {a b : UInt8} (h : decide (a = b) = false) : (a = b) = False := by
+  simp only [of_decide_eq_false h]
+
+open Lean Meta Simp in
+/-- `(118 : UInt8) = 37` is `False`: `go_norm` decides the equality of two
+byte literals, as in the verbs of a format. The kernel checks `decide`. -/
+simproc ↓ [go_simp] reduceUInt8LitEq ((_ : UInt8) = _) := fun e => do
+  let_expr Eq _ x y := e | return .continue
+  let some a ← getUInt8Value? x | return .continue
+  let some b ← getUInt8Value? y | return .continue
+  if a == b then
+    let pf := mkApp3 (mkConst ``uint8_eq_of_decide) x y (← mkEqRefl (mkConst ``true))
+    return .done { expr := mkConst ``True, proof? := some pf }
+  else
+    let pf := mkApp3 (mkConst ``uint8_ne_of_decide) x y (← mkEqRefl (mkConst ``false))
+    return .done { expr := mkConst ``False, proof? := some pf }
+
+/-- The text of the verb `v` (the byte after '%') for an argument: `%v` for
+each, `%d` for an integer, `%s` for a string and `%t` for a bool. Else none. -/
+def verbText (v : UInt8) (a : FmtArg) : Option (List UInt8) :=
+  if v = 118 then valueText a
+  else
+    match a with
+    | .int _ _ | .uint _ _ => if v = 100 then valueText a else none
+    | .str _ _ => if v = 115 then valueText a else none
+    | .bool _ _ => if v = 116 then valueText a else none
+    | _ => none
+
+/-- The bytes of `fmt.Sprintf(format, args...)`, or none if the model does
+not know them. -/
+def fmtBytes : List UInt8 → List FmtArg → Option (List UInt8)
+  | [], args => if args.isEmpty then some [] else none
+  | c :: rest, args =>
+    if c = 37 then
+      match rest with
+      | [] => none
+      | v :: rest' =>
+        if v = 37 then (fun r => 37 :: r) <$> fmtBytes rest' args
+        else
+          match args with
+          | [] => none
+          | a :: as =>
+            match verbText v a, fmtBytes rest' as with
+            | some t, some r => some (t ++ r)
+            | _, _ => none
+    else (fun r => c :: r) <$> fmtBytes rest args
+
+/-- An argument of type `string`. -/
+def isStr : FmtArg → Bool
+  | .str _ _ => true
+  | _ => false
+
+/-- The bytes of `fmt.Sprint(args...)`, or none. `prev` tells if the
+argument before is a string (true for the first argument: no space). -/
+def sprintBytes (prev : Bool) : List FmtArg → Option (List UInt8)
+  | [] => some []
+  | a :: rest =>
+    match valueText a, sprintBytes (isStr a) rest with
+    | some t, some r => some ((if prev || isStr a then [] else [32]) ++ t ++ r)
+    | _, _ => none
+
+/-- The bytes of `fmt.Sprintln(args...)` without the newline, or none.
+`first` tells if no argument is before. -/
+def sprintlnBytes (first : Bool) : List FmtArg → Option (List UInt8)
+  | [] => some []
+  | a :: rest =>
+    match valueText a, sprintlnBytes false rest with
+    | some t, some r => some ((if first then [] else [32]) ++ t ++ r)
+    | _, _ => none
+
+/-- The string of the bytes `b`, or `other` if the model does not know the
+bytes, or if there are 2^63 or more. -/
+def textOf (b : Option (List UInt8)) (other : GoString) : GoString :=
+  match b with
+  | some l => if h : l.length < 2 ^ 63 then ⟨l.toArray, by simpa using h⟩ else other
+  | none => other
+
+theorem textOf_data {l : List UInt8} (other : GoString) (h : l.length < 2 ^ 63) :
+    (textOf (some l) other).data.toList = l := by
+  simp [textOf, h]
+
+/-- The most bytes of the text of an argument. -/
+def maxLen : FmtArg → Nat
+  | .int _ _ => 21
+  | .uint _ _ => 21
+  | .str _ s => s.size
+  | .bool _ _ => 5
+  | _ => 0
+
+theorem length_natDigits_le (n : Nat) (h : n < 2 ^ 64) : (Strconv.natDigits n).length ≤ 21 :=
+  Nat.le_trans ((Strconv.natDigits_spec n).2.2.2 20 (Nat.lt_of_lt_of_le h (by decide))) (by omega)
+
+theorem length_valueText {a : FmtArg} {t : List UInt8} (h : valueText a = some t) : t.length ≤ maxLen a := by
+  cases a with
+  | int ty v =>
+    simp only [valueText, Option.some.injEq] at h
+    subst h
+    have := Int64.le_toInt v
+    have := Int64.toInt_lt v
+    have h1 := length_natDigits_le v.toInt.natAbs (by omega)
+    have h2 := (Strconv.natDigits_spec v.toInt.natAbs).2.2.2 19 (by
+      have : (2 : Nat) ^ 63 < 10 ^ 19 := by decide
+      omega)
+    simp only [intBytes, maxLen]
+    split <;> (try simp only [List.length_cons]) <;> omega
+  | uint ty v =>
+    simp only [valueText, Option.some.injEq] at h
+    subst h
+    exact length_natDigits_le v.toNat v.toNat_lt
+  | str ty s =>
+    simp only [valueText, Option.some.injEq] at h
+    subst h
+    simp [maxLen, GoString.size]
+  | bool ty b =>
+    simp only [valueText, Option.some.injEq] at h
+    subst h
+    simp only [boolBytes, maxLen]
+    split <;> simp
+  | val ty s => simp [valueText] at h
+  | err e => simp [valueText] at h
+
+theorem length_verbText {v : UInt8} {a : FmtArg} {t : List UInt8} (h : verbText v a = some t) :
+    t.length ≤ maxLen a := by
+  simp only [verbText] at h
+  split at h
+  · exact length_valueText h
+  · split at h <;> (try split at h) <;> first | exact length_valueText h | simp at h
+
+/-- The text is at most the format and the most bytes of each argument. -/
+theorem length_fmtBytes (n : Nat) : ∀ (l : List UInt8), l.length ≤ n → ∀ (args : List FmtArg) (out : List UInt8),
+    fmtBytes l args = some out → out.length ≤ l.length + (args.map maxLen).sum := by
+  induction n with
+  | zero =>
+    intro l hl args out h
+    match l with
+    | [] =>
+      simp only [fmtBytes] at h
+      split at h
+      · simp only [Option.some.injEq] at h; subst h; simp
+      · simp at h
+    | _ :: _ => simp at hl
+  | succ n ih =>
+    intro l hl args out h
+    match l with
+    | [] =>
+      simp only [fmtBytes] at h
+      split at h
+      · simp only [Option.some.injEq] at h; subst h; simp
+      · simp at h
+    | c :: rest =>
+      try simp only [List.length_cons] at hl
+      unfold fmtBytes at h
+      split at h
+      · split at h
+        · simp at h
+        · rename_i v rest'
+          simp only [List.length_cons] at hl ⊢
+          split at h
+          · obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+            have := ih rest' (by omega) args r hr
+            simp only [List.length_cons]
+            omega
+          · split at h
+            · simp at h
+            · rename_i a as
+              split at h
+              · rename_i t r ht hr
+                simp only [Option.some.injEq] at h
+                subst h
+                have h1 := ih rest' (by omega) as r hr
+                have h2 := length_verbText ht
+                simp only [List.length_append, List.map_cons, List.sum_cons]
+                omega
+              · simp at h
+      · obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+        have := ih rest (by omega) args r hr
+        simp only [List.length_cons]
+        omega
+
+/- `go_verify` computes the text of a format that is a literal, the bound and
+whether the model knows the text. -/
+attribute [go_simp] valueText maxLen isStr
+
+/-- The bound of the text of `fmt.Sprintf`: the length of the format and
+the most bytes of each argument. -/
+def bound (format : GoString) (args : List FmtArg) : Nat := format.size + (args.map maxLen).sum
+
+/-- The model knows the text of `fmt.Sprintf(format, args...)`. -/
+def known (format : GoString) (args : List FmtArg) : Bool := (fmtBytes format.data.toList args).isSome
+
+/-- The condition of `fmt.Sprintf`: a text that the model knows is shorter
+than 2^63 bytes. -/
+def fits (format : GoString) (args : List FmtArg) : Prop := known format args = true → bound format args < 2 ^ 63
+
+/-- The model knows the text of the verb `v` for the argument `a`. -/
+def verbOk (v : UInt8) (a : FmtArg) : Bool := (verbText v a).isSome
+
+/-- The model knows the text of the argument `a` in `fmt.Sprint`, and of
+`%v`. -/
+def valOk (a : FmtArg) : Bool := (valueText a).isSome
+
+@[go_simp] theorem valOk_int (ty : String) (x : Int64) : valOk (.int ty x) = true := rfl
+@[go_simp] theorem valOk_uint (ty : String) (x : UInt64) : valOk (.uint ty x) = true := rfl
+@[go_simp] theorem valOk_str (ty : String) (x : GoString) : valOk (.str ty x) = true := rfl
+@[go_simp] theorem valOk_bool (ty : String) (x : Bool) : valOk (.bool ty x) = true := rfl
+@[go_simp] theorem valOk_val (ty s : String) : valOk (.val ty s) = false := rfl
+@[go_simp] theorem valOk_err (e : Option Err) : valOk (.err e) = false := rfl
+@[go_simp] theorem valOk_fmtErrArg (e : Option Err) : valOk (fmtErrArg e) = false := rfl
+
+@[go_simp] theorem verbOk_v (a : FmtArg) : verbOk 118 a = valOk a := by
+  simp [verbOk, verbText, valOk]
+
+@[go_simp] theorem verbOk_int_d (ty : String) (x : Int64) : verbOk 100 (.int ty x) = true := rfl
+@[go_simp] theorem verbOk_uint_d (ty : String) (x : UInt64) : verbOk 100 (.uint ty x) = true := rfl
+@[go_simp] theorem verbOk_str_s (ty : String) (x : GoString) : verbOk 115 (.str ty x) = true := rfl
+@[go_simp] theorem verbOk_bool_t (ty : String) (x : Bool) : verbOk 116 (.bool ty x) = true := rfl
+
+@[go_simp] theorem verbOk_int (v : UInt8) (ty : String) (x : Int64) (h1 : v ≠ 118) (h2 : v ≠ 100) :
+    verbOk v (.int ty x) = false := by
+  simp [verbOk, verbText, h1, h2]
+
+@[go_simp] theorem verbOk_uint (v : UInt8) (ty : String) (x : UInt64) (h1 : v ≠ 118) (h2 : v ≠ 100) :
+    verbOk v (.uint ty x) = false := by
+  simp [verbOk, verbText, h1, h2]
+
+@[go_simp] theorem verbOk_str (v : UInt8) (ty : String) (x : GoString) (h1 : v ≠ 118) (h2 : v ≠ 115) :
+    verbOk v (.str ty x) = false := by
+  simp [verbOk, verbText, h1, h2]
+
+@[go_simp] theorem verbOk_bool (v : UInt8) (ty : String) (x : Bool) (h1 : v ≠ 118) (h2 : v ≠ 116) :
+    verbOk v (.bool ty x) = false := by
+  simp [verbOk, verbText, h1, h2]
+
+@[go_simp] theorem verbOk_val (v : UInt8) (ty s : String) : verbOk v (.val ty s) = false := by
+  by_cases h : v = 118 <;> simp [verbOk, verbText, valueText, h]
+
+@[go_simp] theorem verbOk_err (v : UInt8) (e : Option Err) : verbOk v (.err e) = false := by
+  by_cases h : v = 118 <;> simp [verbOk, verbText, valueText, h]
+
+@[go_simp] theorem verbOk_fmtErrArg (v : UInt8) (e : Option Err) : verbOk v (fmtErrArg e) = false :=
+  verbOk_err v e
+
+@[go_simp] theorem maxLen_fmtErrArg (e : Option Err) : maxLen (fmtErrArg e) = 0 := rfl
+
+@[go_simp] theorem sum_map_maxLen_nil : (([] : List FmtArg).map maxLen).sum = 0 := rfl
+
+@[go_simp] theorem sum_map_maxLen_cons (a : FmtArg) (as : List FmtArg) :
+    ((a :: as).map maxLen).sum = maxLen a + (as.map maxLen).sum := by
+  simp
+
+open Lean Meta in
+/-- The length of a list literal of bytes, as a numeral: the length of a
+format string. -/
+dsimproc ↓ [go_simp] reduceBytesLitLength (List.length (_ : List UInt8)) := fun e => do
+  let_expr List.length _ l := e | return .continue
+  let some bs ← GoString.bytesLit? l | return .continue
+  return .done (mkNatLit bs.length)
+
+/-- The model knows the bytes of the format `l` with the arguments `args`.
+The lemmas below decide it, byte by byte, for a format that is a literal. -/
+def knownBytes (l : List UInt8) (args : List FmtArg) : Bool := (fmtBytes l args).isSome
+
+@[go_simp] theorem knownBytes_nil_nil : knownBytes [] [] = true := by
+  simp [knownBytes, fmtBytes]
+
+@[go_simp] theorem knownBytes_nil_cons (a : FmtArg) (as : List FmtArg) : knownBytes [] (a :: as) = false := by
+  simp [knownBytes, fmtBytes]
+
+@[go_simp] theorem knownBytes_lit (c : UInt8) (rest : List UInt8) (args : List FmtArg) (h : c ≠ 37) :
+    knownBytes (c :: rest) args = knownBytes rest args := by
+  simp only [knownBytes]
+  rw [fmtBytes.eq_def]
+  simp [h]
+
+@[go_simp] theorem knownBytes_pct_end (args : List FmtArg) : knownBytes [37] args = false := by
+  simp only [knownBytes]
+  rw [fmtBytes.eq_def]
+  simp
+
+@[go_simp] theorem knownBytes_pct_pct (rest : List UInt8) (args : List FmtArg) :
+    knownBytes (37 :: 37 :: rest) args = knownBytes rest args := by
+  simp only [knownBytes]
+  rw [fmtBytes.eq_def]
+  simp
+
+@[go_simp] theorem knownBytes_verb_nil (v : UInt8) (rest : List UInt8) (h : v ≠ 37) :
+    knownBytes (37 :: v :: rest) [] = false := by
+  simp only [knownBytes]
+  rw [fmtBytes.eq_def]
+  simp [h]
+
+@[go_simp] theorem knownBytes_verb (v : UInt8) (rest : List UInt8) (a : FmtArg) (as : List FmtArg)
+    (h : v ≠ 37) : knownBytes (37 :: v :: rest) (a :: as) = (verbOk v a && knownBytes rest as) := by
+  simp only [knownBytes, verbOk]
+  rw [fmtBytes.eq_def]
+  simp only [h, ite_true, ite_false]
+  cases verbText v a <;> cases fmtBytes rest as <;> rfl
+
+@[simp, go_simp] theorem known_ofList (l : List UInt8) (h : l.length < 2 ^ 63) (args : List FmtArg) :
+    known (GoString.ofList l h) args = knownBytes l args := by
+  simp [known, knownBytes, GoString.ofList]
+
+/-- The bound of the text of `fmt.Sprint`: the most bytes of each argument
+and a space. -/
+def sprintBound (args : List FmtArg) : Nat := (args.map fun a => maxLen a + 1).sum
+
+/-- The model knows the text of `fmt.Sprint(args...)`. -/
+def sprintKnown (args : List FmtArg) : Bool := (sprintBytes true args).isSome
+
+theorem length_sprintBytes (prev : Bool) (args : List FmtArg) (out : List UInt8)
+    (h : sprintBytes prev args = some out) : out.length ≤ sprintBound args := by
+  induction args generalizing prev out with
+  | nil => simp only [sprintBytes, Option.some.injEq] at h; subst h; simp
+  | cons a rest ih =>
+    simp only [sprintBytes] at h
+    split at h
+    · rename_i t r ht hr
+      simp only [Option.some.injEq] at h
+      subst h
+      have h1 := ih _ r hr
+      have h2 := length_valueText ht
+      simp only [sprintBound, List.map_cons, List.sum_cons] at h1 ⊢
+      simp only [List.length_append]
+      split <;> simp <;> omega
+    · simp at h
+
+@[simp, go_simp] theorem bound_ofList (l : List UInt8) (h : l.length < 2 ^ 63) (args : List FmtArg) :
+    bound (GoString.ofList l h) args = l.length + (args.map maxLen).sum := by
+  simp [bound, GoString.ofList, GoString.size]
+
+theorem sprintBytes_isSome (prev : Bool) (args : List FmtArg) :
+    (sprintBytes prev args).isSome = args.all valOk := by
+  induction args generalizing prev with
+  | nil => simp [sprintBytes]
+  | cons a rest ih =>
+    simp only [sprintBytes, List.all_cons, valOk]
+    have := ih (isStr a)
+    cases valueText a <;> cases h : sprintBytes (isStr a) rest <;> simp_all
+
+@[go_simp] theorem sprintKnown_nil : sprintKnown [] = true := by
+  simp [sprintKnown, sprintBytes]
+
+@[go_simp] theorem sprintKnown_cons (a : FmtArg) (as : List FmtArg) :
+    sprintKnown (a :: as) = (valOk a && sprintKnown as) := by
+  simp [sprintKnown, sprintBytes_isSome]
+
+@[go_simp] theorem sprintBound_nil : sprintBound [] = 0 := rfl
+
+@[go_simp] theorem sprintBound_cons (a : FmtArg) (as : List FmtArg) :
+    sprintBound (a :: as) = maxLen a + 1 + sprintBound as := by
+  simp [sprintBound]
+
+attribute [go_simp] fits
+
+end Fmt
+
+/-- The text of `fmt.Sprintf(format, args...)` when the model does not know it. -/
+opaque sprintfOther : GoString → List FmtArg → GoString := fun _ _ => unknownText
+
+/-- The text of `fmt.Sprint(args...)` when the model does not know it. -/
+opaque sprintOther : List FmtArg → GoString := fun _ => unknownText
+
+/-- The text of `fmt.Sprintln(args...)` when the model does not know it. -/
+opaque sprintlnOther : List FmtArg → GoString := fun _ => unknownText
+
+/-- The text of `fmt.Sprintf(format, args...)`. -/
+def sprintfText (format : GoString) (args : List FmtArg) : GoString :=
+  Fmt.textOf (Fmt.fmtBytes format.data.toList args) (sprintfOther format args)
+
+/-- The text of `fmt.Sprint(args...)`. -/
+def sprintText (args : List FmtArg) : GoString :=
+  Fmt.textOf (Fmt.sprintBytes true args) (sprintOther args)
+
+/-- The text of `fmt.Sprintln(args...)` (and `fmt.Fprintln`): with a newline at the end. -/
+def sprintlnText (args : List FmtArg) : GoString :=
+  Fmt.textOf ((fun b => b ++ [10]) <$> Fmt.sprintlnBytes true args) (sprintlnOther args)
+
+/-- The bytes of the text, when the model knows them. -/
+theorem sprintfText_data {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.fmtBytes format.data.toList args = some l) (hl : l.length < 2 ^ 63) :
+    (sprintfText format args).data.toList = l := by
+  simp only [sprintfText, h]
+  exact Fmt.textOf_data _ hl
+
+/-- A text that the model knows is at most `Fmt.bound` bytes. -/
+theorem sprintfText_size (format : GoString) (args : List FmtArg) (h : Fmt.known format args = true) :
+    (sprintfText format args).size ≤ Fmt.bound format args := by
+  simp only [Fmt.known, Option.isSome_iff_exists] at h
+  obtain ⟨l, hl⟩ := h
+  have hb := Fmt.length_fmtBytes _ _ (Nat.le_refl _) args l hl
+  simp only [sprintfText, hl, Fmt.textOf]
+  split
+  · simp only [GoString.size, Fmt.bound, List.size_toArray, Array.length_toList] at hb ⊢; omega
+  · have := (sprintfOther format args).size_lt
+    simp only [GoString.size, Fmt.bound, Array.length_toList] at hb ⊢
+    omega
+
+/-- `fmt.Sprint` of one string is the string. -/
+@[simp, go_simp] theorem sprintText_str (ty : String) (s : GoString) : sprintText [.str ty s] = s := by
+  obtain ⟨d, hd⟩ := s
+  simp [sprintText, Fmt.sprintBytes, Fmt.valueText, Fmt.isStr, Fmt.textOf, hd]
+
+/-- A text of `fmt.Sprint` that the model knows is at most `Fmt.sprintBound` bytes. -/
+theorem sprintText_size (args : List FmtArg) (h : Fmt.sprintKnown args = true) :
+    (sprintText args).size ≤ Fmt.sprintBound args := by
+  simp only [Fmt.sprintKnown, Option.isSome_iff_exists] at h
+  obtain ⟨l, hl⟩ := h
+  have hb := Fmt.length_sprintBytes true args l hl
+  simp only [sprintText, hl, Fmt.textOf]
+  split
+  · simp only [GoString.size, List.size_toArray]; omega
+  · have := (sprintOther args).size_lt
+    simp only [GoString.size] at *
+    omega
+
 /-- `uint16(x)` for a `uint64` value `x`: the value modulo 2^16. -/
 @[go_simp] theorem conv_uint64_uint16 (x : UInt64) : (conv x : UInt16).toNat = x.toNat % 65536 := by
   show (UInt16.ofInt (x.toNat : Int)).toNat = _
@@ -1757,19 +2245,59 @@ def strconvParseUint (s : GoString) (base bitSize : GoInt) : GoM (UInt64 × Opti
     ⦃ True ⦄ strconvParseUint s base bitSize ⦃ fun r => r = Strconv.parseUint s base bitSize ⦄ := by
   vcgen [strconvParseUint]
 
-/-- Go `fmt.Sprintf(format, args...)`. The model does not know the text. -/
-def fmtSprintf (format : GoString) (args : List FmtArg) : GoM GoString := pure (sprintfText format args)
+/-- Go `fmt.Sprintf(format, args...)`. It panics when a text that the model
+knows gets to 2^63 bytes, where Go runs out of memory. -/
+def fmtSprintf (format : GoString) (args : List FmtArg) : GoM GoString :=
+  match Fmt.fmtBytes format.data.toList args with
+  | some l => if l.length < 2 ^ 63 then pure (sprintfText format args) else throw (.panic "fmt: text too long")
+  | none => pure (sprintfText format args)
 
+/-- The spec of `fmt.Sprintf`: the text, and a bound of its length when the
+model knows it (`Fmt.bound`: the format and the most bytes of each
+argument). It needs that bound to be less than 2^63 (`Fmt.fits`). -/
 @[spec] theorem fmtSprintf_spec (format : GoString) (args : List FmtArg) :
-    ⦃ True ⦄ fmtSprintf format args ⦃ fun r => r = sprintfText format args ⦄ := by
-  vcgen [fmtSprintf]
+    ⦃ Fmt.fits format args ⦄ fmtSprintf format args
+    ⦃ fun r => r = sprintfText format args ∧ (Fmt.known format args = true → r.size ≤ Fmt.bound format args) ⦄ := by
+  have hs := sprintfText_size format args
+  unfold fmtSprintf
+  split
+  · rename_i l hl
+    have hk : Fmt.known format args = true := by simp [Fmt.known, hl]
+    have := Fmt.length_fmtBytes _ _ (Nat.le_refl _) args l hl
+    split
+    · vcgen
+      all_goals first | rfl | exact hs ‹_›
+    · vcgen
+      have := (‹Fmt.fits format args›) hk
+      simp only [Fmt.bound, GoString.size, Array.length_toList] at *
+      omega
+  · vcgen
+    all_goals first | rfl | exact hs ‹_›
 
-/-- Go `fmt.Sprint(args...)`. The model does not know the text. -/
-def fmtSprint (args : List FmtArg) : GoM GoString := pure (sprintText args)
+/-- Go `fmt.Sprint(args...)`. It panics when a text that the model knows gets
+to 2^63 bytes. -/
+def fmtSprint (args : List FmtArg) : GoM GoString :=
+  match Fmt.sprintBytes true args with
+  | some l => if l.length < 2 ^ 63 then pure (sprintText args) else throw (.panic "fmt: text too long")
+  | none => pure (sprintText args)
 
 @[spec] theorem fmtSprint_spec (args : List FmtArg) :
-    ⦃ True ⦄ fmtSprint args ⦃ fun r => r = sprintText args ⦄ := by
-  vcgen [fmtSprint]
+    ⦃ Fmt.sprintKnown args = true → Fmt.sprintBound args < 2 ^ 63 ⦄ fmtSprint args
+    ⦃ fun r => r = sprintText args ∧ (Fmt.sprintKnown args = true → r.size ≤ Fmt.sprintBound args) ⦄ := by
+  have hs := sprintText_size args
+  unfold fmtSprint
+  split
+  · rename_i l hl
+    have hk : Fmt.sprintKnown args = true := by simp [Fmt.sprintKnown, hl]
+    have := Fmt.length_sprintBytes true args l hl
+    split
+    · vcgen
+      all_goals first | rfl | exact hs ‹_›
+    · vcgen
+      have := (‹Fmt.sprintKnown args = true → Fmt.sprintBound args < 2 ^ 63›) hk
+      omega
+  · vcgen
+    all_goals first | rfl | exact hs ‹_›
 
 /-- Go `strings.Contains(s, substr)`. -/
 def stringsContains (s sub : GoString) : GoM Bool := pure (Strings.contains s sub)

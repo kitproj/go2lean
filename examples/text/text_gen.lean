@@ -231,25 +231,52 @@ abbrev RoundTrip.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ RoundTrip n ⦃ fun (result0, result1) => (result0.toInt = n.toInt) ∧ (result1 = none) ⦄
 
-/-- `func Sprintf(s string, n int, b bool) string` (text.go:206) -/
+/-- `func Sprintf(s string, n int, b bool) string` (text.go:209) -/
 def Sprintf (s : GoString) (n : Int64) (b : Bool) : GoM GoString := do
   return (← Std.fmtSprintf (GoString.ofList [37, 115, 61, 37, 100, 32, 40, 37, 118, 41]) [fmtArg "string" s, fmtArg "int" n, fmtArg "bool" b])
 
 /-- The contract of `Sprintf`. -/
 abbrev Sprintf.spec : Prop :=
   ∀ (s : GoString) (n : Int64) (b : Bool),
-    ⦃ True ⦄ Sprintf s n b ⦃ fun result => (result.size : Int) ≥ 0 ⦄
+    ⦃ (s.size : Int) < 1000000000000 ⦄ Sprintf s n b ⦃ fun result => (result.size : Int) ≤ ((s.size : Int) + 36) ⦄
 
-/-- `func Sprint(n int, s string, u uint8) string` (text.go:213) -/
+/-- `func Sprint(n int, s string, u uint8) string` (text.go:218) -/
 def Sprint (n : Int64) (s : GoString) (u : UInt8) : GoM GoString := do
   return (← Std.fmtSprint [fmtArg "int" n, fmtArg "string" s, fmtArg "uint8" u])
 
 /-- The contract of `Sprint`. -/
 abbrev Sprint.spec : Prop :=
   ∀ (n : Int64) (s : GoString) (u : UInt8),
-    ⦃ True ⦄ Sprint n s u ⦃ fun result => (result.size : Int) ≥ 0 ⦄
+    ⦃ (s.size : Int) < 1000000000000 ⦄ Sprint n s u ⦃ fun result => (result.size : Int) ≤ ((s.size : Int) + 45) ⦄
 
-/-- `func Wrap(s string) error` (text.go:220) -/
+/-- `func Format(a int8, b int16, c int32, d int64, e uint8, f uint16, g uint32, h uint64, t bool, s string) string` (text.go:227) -/
+def Format (a : Int8) (b : Int16) (c : Int32) (d : Int64) (e : UInt8) (f : UInt16) (g : UInt32) (h : UInt64) (t : Bool) (s : GoString) : GoM GoString := do
+  return (← Std.fmtSprintf (GoString.ofList [37, 100, 32, 37, 118, 124, 37, 100, 44, 37, 118, 59, 37, 100, 32, 37, 100, 37, 118, 32, 37, 118, 32, 37, 116, 37, 37, 37, 115, 32, 37, 118]) [fmtArg "int8" a, fmtArg "int16" b, fmtArg "int32" c, fmtArg "int64" d, fmtArg "uint8" e, fmtArg "uint16" f, fmtArg "uint32" g, fmtArg "uint64" h, fmtArg "bool" t, fmtArg "string" s, fmtArg "string" s])
+
+/-- The contract of `Format`. -/
+abbrev Format.spec : Prop :=
+  ∀ (a : Int8) (b : Int16) (c : Int32) (d : Int64) (e : UInt8) (f : UInt16) (g : UInt32) (h : UInt64) (t : Bool) (s : GoString),
+    ⦃ (s.size : Int) < 1000000000000 ⦄ Format a b c d e f g h t s ⦃ fun result => (result.size : Int) ≤ ((2 * (s.size : Int)) + 230) ⦄
+
+/-- `func FormatOther(n int, s string) string` (text.go:235) -/
+def FormatOther (n : Int64) (s : GoString) : GoM GoString := do
+  return (← Std.fmtSprintf (GoString.ofList [37, 113, 32, 37, 120, 32, 37, 53, 100]) [fmtArg "string" s, fmtArg "int" n, fmtArg "int" n])
+
+/-- The contract of `FormatOther`. -/
+abbrev FormatOther.spec : Prop :=
+  ∀ (n : Int64) (s : GoString),
+    ⦃ True ⦄ FormatOther n s ⦃ fun result => (result.size : Int) ≥ 0 ⦄
+
+/-- `func SprintAll(a int8, e uint64, t bool, s string) string` (text.go:244) -/
+def SprintAll (a : Int8) (e : UInt64) (t : Bool) (s : GoString) : GoM GoString := do
+  return (← Std.fmtSprint [fmtArg "int8" a, fmtArg "uint64" e, fmtArg "bool" t, fmtArg "string" s, fmtArg "int8" a, fmtArg "string" s, fmtArg "string" s, fmtArg "bool" t])
+
+/-- The contract of `SprintAll`. -/
+abbrev SprintAll.spec : Prop :=
+  ∀ (a : Int8) (e : UInt64) (t : Bool) (s : GoString),
+    ⦃ (s.size : Int) < 1000000000000 ⦄ SprintAll a e t s ⦃ fun result => (result.size : Int) ≤ ((3 * (s.size : Int)) + 120) ⦄
+
+/-- `func Wrap(s string) error` (text.go:251) -/
 def Wrap (s : GoString) : GoM (Option Go2Lean.Err) := do
   let r ← Std.strconvAtoi s
   let err : (Option Go2Lean.Err) := r.2

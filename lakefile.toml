@@ -84,6 +84,8 @@ roots = [
   "examples.readers.readers_proofs",
   "examples.regexps.regexps_gen",
   "examples.regexps.regexps_proofs",
+  "examples.replacer.replacer_gen",
+  "examples.replacer.replacer_proofs",
   "examples.ring.ring_gen",
   "examples.ring.ring_proofs",
   "examples.semantics.semantics_gen",

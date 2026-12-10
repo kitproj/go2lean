@@ -25,7 +25,7 @@ abbrev HTTPGetAction.GetProto.spec : Prop :=
   ∀ (a : HTTPGetAction),
     ⦃ True ⦄ HTTPGetAction.GetProto a ⦃ fun result => ((a.Scheme = (default : GoString)) → (result = (GoString.ofList [104, 116, 116, 112]))) ∧ ((a.Scheme ≠ (default : GoString)) → (result = (Strings.toLower a.Scheme))) ∧ ((a.Scheme = (GoString.ofList [72, 84, 84, 80, 83])) → (result = (GoString.ofList [104, 116, 116, 112, 115]))) ⦄
 
-/-- `func (a HTTPGetAction) GetPort() uint16` (http_get_action.go:48) -/
+/-- `func (a HTTPGetAction) GetPort() uint16` (http_get_action.go:51) -/
 def HTTPGetAction.GetPort (a : HTTPGetAction) : GoM UInt16 := do
   if a.Port > 0 then
     return a.Port
@@ -38,13 +38,13 @@ abbrev HTTPGetAction.GetPort.spec : Prop :=
   ∀ (a : HTTPGetAction),
     ⦃ True ⦄ HTTPGetAction.GetPort a ⦃ fun result => ((result.toNat : Int) > 0) ∧ (((a.Port.toNat : Int) > 0) → ((result.toNat : Int) = (a.Port.toNat : Int))) ∧ ((((a.Port.toNat : Int) = 0) ∧ ((Strings.toLower a.Scheme) = (GoString.ofList [104, 116, 116, 112, 115]))) → ((result.toNat : Int) = 443)) ∧ ((((a.Port.toNat : Int) = 0) ∧ ((Strings.toLower a.Scheme) ≠ (GoString.ofList [104, 116, 116, 112, 115]))) → ((result.toNat : Int) = 80)) ⦄
 
-/-- `func (a HTTPGetAction) GetURL() string` (http_get_action.go:38) -/
+/-- `func (a HTTPGetAction) GetURL() string` (http_get_action.go:41) -/
 def HTTPGetAction.GetURL (a : HTTPGetAction) : GoM GoString := do
   return (← Std.fmtSprintf (GoString.ofList [37, 115, 58, 47, 47, 108, 111, 99, 97, 108, 104, 111, 115, 116, 58, 37, 118, 37, 115]) [fmtArg "string" (← HTTPGetAction.GetProto a), fmtArg "uint16" (← HTTPGetAction.GetPort a), fmtArg "string" a.Path])
 
 /-- The contract of `GetURL`. -/
 abbrev HTTPGetAction.GetURL.spec : Prop :=
   ∀ (a : HTTPGetAction),
-    ⦃ True ⦄ HTTPGetAction.GetURL a ⦃ fun result => (result.size : Int) ≥ 0 ⦄
+    ⦃ (((Strings.toLower a.Scheme).size : Int) < 1000000000000) ∧ ((a.Path.size : Int) < 1000000000000) ⦄ HTTPGetAction.GetURL a ⦃ fun result => (a.Scheme = (default : GoString)) → ((result.size : Int) ≤ ((a.Path.size : Int) + 44)) ⦄
 
 end examples.httpget

@@ -1,15 +1,18 @@
 // Package progress is a copy of the Progress type of argo-workflows v3.7.18
-// (pkg/apis/workflow/v1alpha1/progress.go) and of RecoverIndexFromNodeName
-// (util/util.go), for go2lean issues #113 and #114.
+// (pkg/apis/workflow/v1alpha1/progress.go), of RecoverIndexFromNodeName
+// (util/util.go) and of generateNodeName (workflow/controller/operator.go),
+// for go2lean issues #113, #114, #116 and #125.
 //
 // The contracts convert between Progress and string (#113). M has a fix:
 // in argo-workflows it panics on a string with no "/", such as "50", so
 // ParseProgress panics too. The proofs of RecoverIndexFromNodeName and of
 // the length of a text of fmt.Sprintf reached "maximum recursion depth" in
-// go_verify before #114.
+// go_verify before #114. NewProgress and GenerateNodeName need the text of
+// fmt.Sprintf (#125), and GenerateNodeName a strings.Replacer (#116).
 package progress
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -60,6 +63,17 @@ func (in Progress) IsValid() bool {
 	return in != "" && in.N() >= 0 && in.N() <= in.M() && in.M() > 0
 }
 
+// NewProgress is the code of argo-workflows. The model knows the text of
+// fmt.Sprintf("%v/%v", n, m) (issue #125): at most 21 bytes for each
+// number and 5 for the format, so ParseProgress gets a short string. The
+// proof file also shows the text: strconv.Itoa(n) + "/" + strconv.Itoa(m).
+//
+//lean:ensures len(string(result0)) <= 47
+//lean:ensures result1 ==> result0 != ProgressUndefined
+func NewProgress(n, m int64) (Progress, bool) {
+	return ParseProgress(fmt.Sprintf("%v/%v", n, m))
+}
+
 func parseInt64(s string) int64 {
 	v, _ := strconv.ParseInt(s, 10, 64)
 	return v
@@ -81,4 +95,23 @@ func RecoverIndexFromNodeName(name string) int {
 		return -1
 	}
 	return out
+}
+
+// GenerateNodeName is generateNodeName of argo-workflows
+// (workflow/controller/operator.go), with desc a string. It removes the
+// parentheses of desc with a strings.Replacer (issue #116), and checks its
+// text with RecoverIndexFromNodeName, which needs the text of fmt.Sprintf
+// (issue #125). The contract asks for a name with no "(" and no ":": with
+// "a:b" the ":" is before the "(", and the slice expression of
+// RecoverIndexFromNodeName panics, in argo-workflows too.
+//
+//lean:requires len(name) < 1000000000000 && len(desc) < 1000000000000
+//lean:requires !strings.Contains(name, "(") && !strings.Contains(name, ":")
+func GenerateNodeName(name string, index int, desc string) string {
+	cleanName := strings.NewReplacer("(", "", ")", "").Replace(fmt.Sprint(desc))
+	newName := fmt.Sprintf("%s(%d:%v)", name, index, cleanName)
+	if out := RecoverIndexFromNodeName(newName); out != index {
+		panic(fmt.Sprintf("unrecognized node name %s, expected %d, got %d", newName, index, out))
+	}
+	return newName
 }

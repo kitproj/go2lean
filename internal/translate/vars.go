@@ -81,7 +81,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			ok := len(vs.Values) == len(vs.Names) || (len(vs.Values) == 0 && (allMutexes(t, vs) || allInitialized(t, vs)))
 			for i, n := range vs.Names {
 				obj := t.info.Defs[n]
-				if !ok || written[obj] || (len(vs.Values) > 0 && hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i])) {
+				if !ok || written[obj] || (len(vs.Values) > 0 && hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i]) && !isReplacerInit(t.info, vs.Values[i])) {
 					ok = false
 				}
 			}
@@ -131,6 +131,17 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(f.value(msg)))
 			continue
 		}
+		if isReplacerInit(t.info, value) {
+			// strings.NewReplacer with an even number of arguments: it does
+			// not panic, so its value is a definition.
+			var args []string
+			for _, a := range ast.Unparen(value).(*ast.CallExpr).Args {
+				args = append(args, f.valueAs(a, types.Typ[types.String]))
+			}
+			fmt.Fprintf(&b, "/-- `var %s = strings.NewReplacer(…)` (no function changes it) -/\n", n.Name)
+			fmt.Fprintf(&b, "@[go_simp] def %s : %s :=\n  some (Strings.replacerOf [%s])\n", leanName(n.Name), t.leanType(obj.Type(), n), strings.Join(args, ", "))
+			continue
+		}
 		if a, ok := obj.Type().Underlying().(*types.Array); ok && a.Len() > 32 {
 			// The proof of the length of a long literal is deep.
 			b.WriteString("set_option maxRecDepth 20000 in\n")
@@ -146,6 +157,22 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 		}
 	}
 	return b.String()
+}
+
+// isReplacerInit tells if e is strings.NewReplacer with an even number of
+// arguments, none of them with a call and no args...: the value of a
+// package-level variable, which cannot panic.
+func isReplacerInit(info *types.Info, e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !isPkgFunc(info, c, "strings", "NewReplacer") || c.Ellipsis.IsValid() || len(c.Args)%2 != 0 {
+		return false
+	}
+	for _, a := range c.Args {
+		if hasCall(info, a) {
+			return false
+		}
+	}
+	return true
 }
 
 // initAssignments gives the value that each init function gives a package

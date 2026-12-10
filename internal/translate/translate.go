@@ -534,6 +534,7 @@ var stdModels = map[string]stdModel{
 	"strings.Replace":       {lean: "Std.stringsReplace"},
 	"strings.ReplaceAll":    {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
 	"strings.Repeat":        {lean: "Std.stringsRepeat"},
+	"strings.NewReplacer":   {lean: "Std.stringsNewReplacer", variadic: true},
 	"strconv.ParseUint":     {lean: "Std.strconvParseUint"},
 	"strconv.ParseInt":      {lean: "Std.strconvParseInt"},
 	"strconv.ParseBool":     {lean: "Std.strconvParseBool"},
