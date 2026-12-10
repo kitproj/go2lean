@@ -1,2 +1,2 @@
-input.go:4:2: unsupported: append to a slice parameter: the result can share memory with the caller's slice
+input.go:7:2: unsupported: append to a slice parameter: the result can share memory with the caller's slice
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

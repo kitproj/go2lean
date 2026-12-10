@@ -24,6 +24,18 @@ func TestAppends(t *testing.T) {
 	if got := AppendAll([]int{1}, 2, 3); !slices.Equal(got, []int{1, 2, 3}) {
 		t.Errorf("AppendAll = %v", got)
 	}
+	if got := AppendKey([]byte("a."), "b"); string(got) != `a."b"` {
+		t.Errorf("AppendKey = %q", got)
+	}
+	if got := AppendEntry(nil, "k", "v"); string(got) != `"k" = v` {
+		t.Errorf("AppendEntry = %q", got)
+	}
+	if got := AppendKeys(nil, []string{"a", "b"}); string(got) != `"a"."b"` {
+		t.Errorf("AppendKeys = %q", got)
+	}
+	if got := Table("t", "k", ""); string(got) != "[\"t\"]\n\"k\"" {
+		t.Errorf("Table = %q", got)
+	}
 	if got := Rotated([]int{1, 2, 3}); !slices.Equal(got, []int{2, 3, 1}) {
 		t.Errorf("Rotated = %v", got)
 	}

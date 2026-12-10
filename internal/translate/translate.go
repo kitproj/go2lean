@@ -453,6 +453,9 @@ type translator struct {
 	// appendRet gives, for each append function, the index of its slice
 	// parameter (see appendret.go).
 	appendRet map[*types.Func]int
+	// appendWrites: the append functions that append to their parameter
+	// before they return it (issue #121).
+	appendWrites map[*types.Func]bool
 }
 
 const builtinsFile = "lean_contracts.go"

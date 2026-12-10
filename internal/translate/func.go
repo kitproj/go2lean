@@ -1063,7 +1063,7 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		f.assign(s.Lhs[0], f.appendValue(call, ind), ind)
 		return true
 	}
-	if _, isParam := f.paramNames[f.t.info.Uses[l]]; isParam {
+	if _, isParam := f.paramNames[f.t.info.Uses[l]]; isParam && (f.t.info.Uses[l] != f.appendParam() || !f.appendWrites()) {
 		f.t.unsupportedShared(s, "append to a slice parameter: the result can share memory with the caller's slice", RuleSummary)
 		return true
 	}

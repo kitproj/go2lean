@@ -1,6 +1,8 @@
 // Package appends appends the elements of a slice to a slice, for go2lean
 // issue #94: a = append(a, b...), x.f = append(x.f, b...), the bytes of a
-// string, and an append function that returns append(p, b...).
+// string, and an append function that returns append(p, b...). The append
+// functions of issue #121 append to their parameter before they return it,
+// as the helpers of go-toml do.
 //
 // The lengths are bounded, so that the differential test does not ask for
 // a slice that is too large for memory.
@@ -90,4 +92,65 @@ func Rotated(a []int) []int {
 	out = append(out, out[:1]...)
 	out = out[1:]
 	return out
+}
+
+// AppendKey appends k between quotes: each write of b is b = append(b, …),
+// and it returns b (issue #121).
+//
+//lean:requires len(b) < 1000 && len(k) < 1000
+//lean:ensures len(result) == len(b) + len(k) + 2
+//lean:ensures forall i int :: 0 <= i && i < len(b) ==> result[i] == b[i]
+//lean:ensures result[len(b)] == 34 && result[len(b) + len(k) + 1] == 34
+//lean:ensures forall i int :: 0 <= i && i < len(k) ==> result[len(b) + 1 + i] == k[i]
+func AppendKey(b []byte, k string) []byte {
+	b = append(b, '"')
+	b = append(b, k...)
+	b = append(b, '"')
+	return b
+}
+
+// AppendEntry appends k = v, or k alone if v is empty: an append in a
+// branch, after a call of another append function.
+//
+//lean:requires len(b) < 1000 && len(k) < 1000 && len(v) < 1000
+//lean:ensures len(v) == 0 ==> len(result) == len(b) + len(k) + 2
+//lean:ensures len(v) > 0 ==> len(result) == len(b) + len(k) + 5 + len(v)
+func AppendEntry(b []byte, k, v string) []byte {
+	b = AppendKey(b, k)
+	if len(v) > 0 {
+		b = append(b, " = "...)
+		b = append(b, v...)
+	}
+	return b
+}
+
+// AppendKeys appends each key between quotes, with a dot between two keys:
+// the appends are in a loop.
+//
+//lean:requires len(b) < 100 && len(ks) < 8
+//lean:requires forall i int :: 0 <= i && i < len(ks) ==> len(ks[i]) < 100
+//lean:ensures len(result) >= len(b) + 2*len(ks)
+func AppendKeys(b []byte, ks []string) []byte {
+	//lean:invariant len(entry(b)) + 2*i <= len(b) && len(b) <= len(entry(b)) + 103*i
+	for i, k := range ks {
+		if i > 0 {
+			b = append(b, '.')
+		}
+		b = AppendKey(b, k)
+	}
+	return b
+}
+
+// Table writes a table header and an entry into a new buffer, with the
+// result of each call in the same variable.
+//
+//lean:requires len(name) < 100 && len(k) < 100 && len(v) < 100
+//lean:ensures len(result) >= len(name) + len(k) + 6
+func Table(name, k, v string) []byte {
+	var b []byte
+	b = append(b, '[')
+	b = AppendKey(b, name)
+	b = append(b, ']', '\n')
+	b = AppendEntry(b, k, v)
+	return b
 }
