@@ -241,10 +241,27 @@ func (t *translator) internalError(r any) error {
 	return fmt.Errorf("internal error%s: %v (a bug of go2lean: please open an issue)", where, r)
 }
 
+// checkTypes type-checks the package. The reader of export data panics on
+// the export data of a newer Go; that panic is an error that says how to
+// fix it.
+func checkTypes(conf *types.Config, pkgName string, fset *token.FileSet, files []*ast.File, info *types.Info, dir string) (pkg *types.Package, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if !strings.Contains(fmt.Sprint(r), "export data") {
+				panic(r)
+			}
+			pkg, err = nil, exportDataError(r, dir)
+		}
+	}()
+	return conf.Check(pkgName, fset, files, info)
+}
+
 // check parses and type-checks one package and makes a translator for it.
 func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.exports == nil && opts.Dir != "" {
-		loadPackages(&opts)
+		if err := loadPackages(&opts); err != nil {
+			return nil, err
+		}
 	}
 	fset := token.NewFileSet()
 	names := make([]string, 0, len(srcs))
@@ -280,7 +297,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		Implicits:  map[ast.Node]types.Object{},
 	}
 	conf := types.Config{Importer: newImporter(fset, &opts)}
-	pkg, err := conf.Check(pkgName, fset, files, info)
+	pkg, err := checkTypes(&conf, pkgName, fset, files, info, opts.Dir)
 	if err != nil {
 		return nil, err
 	}

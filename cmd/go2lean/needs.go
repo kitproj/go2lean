@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -97,6 +98,10 @@ func needs(dirs []string, opts translate.Options, asJSON bool, stdout io.Writer)
 		errs, err := translate.Needs(dir, opts)
 		if err != nil {
 			rep.Packages = append(rep.Packages, packageError{Dir: dir, Error: err.Error()})
+			if errors.Is(err, translate.ErrNewerGo) {
+				// Every package would give this error.
+				break
+			}
 			continue
 		}
 		for _, e := range errs {

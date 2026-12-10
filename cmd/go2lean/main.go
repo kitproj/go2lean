@@ -56,6 +56,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "run-diff", "explore", "needs", "gen", "check":
+		// Before the go command runs: it would switch to the newer Go of
+		// the module, and go2lean could not read its export data (#112).
+		if err := checkGoVersion(args[1:]); err != nil {
+			fmt.Fprintf(stderr, "go2lean %s: %v\n", args[0], err)
+			return 1
+		}
+	}
+	switch args[0] {
 	case "version":
 		fmt.Fprintln(stdout, buildVersion())
 		return 0

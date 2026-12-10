@@ -37,7 +37,7 @@ func listPackageDirs(args []string, all bool) ([]string, error) {
 		}
 		var stderr bytes.Buffer
 		// A directory with only test files is not a package to translate.
-		cmd := exec.Command("go", "list", "-f", "{{if .GoFiles}}{{.Dir}}{{end}}", a)
+		cmd := exec.Command("go", "list", "-e", "-f", "{{if .GoFiles}}{{.Dir}}{{end}}", a)
 		cmd.Stderr = &stderr
 		b, err := cmd.Output()
 		if err != nil {
@@ -100,4 +100,27 @@ func buildVersion() string {
 		return bi.Main.Version
 	}
 	return "dev"
+}
+
+// checkGoVersion checks that go2lean can read the export data of the Go
+// that the modules of the current directory and of the directories in args
+// need. An argument can be a directory or a pattern such as ./...; the
+// others (flags, import paths) are skipped.
+func checkGoVersion(args []string) error {
+	dirs := []string{"."}
+	for _, a := range args {
+		d := strings.TrimSuffix(strings.TrimSuffix(a, "..."), "/")
+		if d == "" || strings.HasPrefix(d, "-") {
+			continue
+		}
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			dirs = append(dirs, d)
+		}
+	}
+	for _, d := range dirs {
+		if err := translate.CheckGoVersion(d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
