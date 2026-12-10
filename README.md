@@ -42,7 +42,7 @@ go tool go2lean check ./...
 
 Or get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://github.com/kitproj/go2lean/releases). Then follow [the tutorial](docs/tutorial.md). `//go:generate go tool go2lean gen .` in a package is optional.
 
-go2lean reads the export data that the go command writes, and a go2lean built with an older Go cannot read the export data of a newer Go. So go2lean stops with an error if the `go` or `toolchain` line of `go.mod` needs a newer Go than the Go it was built with. `go tool go2lean` builds go2lean with the Go of the module. For a binary, run `go install github.com/kitproj/go2lean/cmd/go2lean@latest` with the newer Go.
+go2lean reads the export data that the go command writes, and a go2lean built with an older Go cannot read the export data of a newer Go. So go2lean stops with an error if the `go` or `toolchain` line of `go.mod` needs a newer minor version of Go (1.25 for a go2lean built with 1.24; a newer patch is fine) than the Go it was built with. `go tool go2lean` builds go2lean with the Go of the module. For a binary, run `go install github.com/kitproj/go2lean/cmd/go2lean@latest` with the newer Go.
 
 ## Commands
 

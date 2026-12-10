@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -54,6 +55,34 @@ func TestGoModLines(t *testing.T) {
 	}
 	if err := checkGoVersionOf(dir, "go1.24.7"); err == nil {
 		t.Error("built with go1.24.7: no error")
+	}
+}
+
+// TestGoVersionLang checks that only the language version (major.minor) is
+// compared: the format of export data changes only between minor releases.
+func TestGoVersionLang(t *testing.T) {
+	for _, tc := range []struct {
+		gomod, built string
+		wantErr      bool
+	}{
+		{"module m\n\ngo 1.24\n\ntoolchain go1.24.9\n", "go1.24.7", false}, // a newer patch
+		{"module m\n\ngo 1.24.9\n", "go1.24.7", false},
+		{"module m\n\ngo 1.24\n", "go1.24.7", false},
+		{"module m\n\ngo 1.24\n\ntoolchain go1.25.0\n", "go1.24.7", true}, // a newer minor
+		{"module m\n\ngo 1.25rc1\n", "go1.24.7", true},
+		{"module m\n\ngo 1.26\n", "go1.27.0", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(tc.gomod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := checkGoVersionOf(dir, tc.built)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%q, built with %s: error %v, want error %v", tc.gomod, tc.built, err, tc.wantErr)
+		}
+		if err != nil && !errors.Is(err, ErrNewerGo) {
+			t.Errorf("%q: error %v is not ErrNewerGo", tc.gomod, err)
+		}
 	}
 }
 

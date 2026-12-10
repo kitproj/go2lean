@@ -71,8 +71,9 @@ func goModLines(b []byte) (v, what string) {
 	return v, what
 }
 
-// CheckGoVersion gives an error if the module of dir needs a newer Go than
-// the Go that go2lean was built with. Run it before the go command, which
+// CheckGoVersion gives an error if the module of dir needs a newer
+// language version of Go (major.minor) than the Go that go2lean was built
+// with. Run it before the go command, which
 // can switch to the newer Go of the module (GOTOOLCHAIN).
 func CheckGoVersion(dir string) error {
 	return checkGoVersionOf(dir, runtime.Version())
@@ -85,7 +86,10 @@ func checkGoVersionOf(dir, built string) error {
 		return nil
 	}
 	need, what, gomod := goModVersion(dir)
-	if need == "" || version.Compare(need, built) <= 0 {
+	// The format of export data changes only between minor releases, so
+	// only the language versions (go1.24) are compared: a go2lean built
+	// with go1.24.7 reads the export data of go1.24.9.
+	if need == "" || version.Compare(version.Lang(need), version.Lang(built)) <= 0 {
 		return nil
 	}
 	return newerGoError(fmt.Sprintf("the module needs %s (%s: %s)", need, gomod, what), built)
