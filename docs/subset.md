@@ -456,7 +456,8 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | The results of `fmt.Fprintf` and the other functions that write, `os.IsNotExist` and the other tests of an error of `os`, `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, `bufio`, `flag.FlagSet`, `flag.Var`, `flag.NFlag`, `flag.Usage`, `l.Flags()`, `l.Prefix()`, `l.Writer()`, `sync.OnceFunc`, `sync.OnceValue`, `os/exec` | #59 |
 | `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| Shared memory that more than one owner writes (a doubly linked list, a graph), `recover` | not in an issue yet |
+| Shared memory that more than one owner writes (a doubly linked list, a graph): level 2 of `docs/design/shared-memory.md`, types marked `//lean:heap`. The spike of #89 is in `spike/heap` (PLAN.md 8.53) | #90 |
+| `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | `select`, `context`, shared memory between goroutines, `//lean:always` safety properties | not in an issue yet |

@@ -248,6 +248,11 @@ must only reason about which nodes of the same type changed.
   spike (step 6) measures this on a doubly linked list and an LRU cache. If the
   proofs of the spike need much work by hand, the next choice is separation
   logic for level 2 only.
+- The spike (issue #89, PLAN.md 8.53, `spike/heap`): the model works as written
+  here, `vcgen` needs nothing new, and the frame between stores is free. The
+  list takes about 150 lines of proof, most of it automatic; the cache about
+  550, nearly all by hand, for its invariant. The spike proposes to go on with
+  this model (#90), not separation logic.
 
 ## 5. Cost to the existing examples
 
