@@ -63,6 +63,11 @@ type Options struct {
 	// function, the parameters that the function can write deep (see
 	// deepWrites). It is filled with depFuncs.
 	depDeep map[string]map[string]map[int]bool
+
+	// depRes gives, by import path and then by funcKey of the function,
+	// the parameters whose memory each result can share (see
+	// findResShares). It is filled with depFuncs.
+	depRes map[string]map[string][]map[int]bool
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -263,6 +268,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depDeep == nil {
 		opts.depDeep = map[string]map[string]map[int]bool{}
 	}
+	if opts.depRes == nil {
+		opts.depRes = map[string]map[string][]map[int]bool{}
+	}
 	return &translator{
 		fset:  fset,
 		files: files,
@@ -370,6 +378,11 @@ type translator struct {
 	// through whose own slices, maps or pointers the function can write.
 	// See deepWrites.
 	deepOut map[*types.Func]map[int]bool
+
+	// resShares gives, for each function of the package and each of its
+	// results, the parameters whose memory the result can share. See
+	// findResShares.
+	resShares map[*types.Func][]map[int]bool
 
 	// appendRet gives, for each append function, the index of its slice
 	// parameter (see appendret.go).
@@ -611,9 +624,11 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		// Set first, so that a cycle that go list would reject cannot loop.
 		t.opts.depFuncs[path] = funcs
 		t.opts.depDeep[path] = deep
+		res := map[string][]map[int]bool{}
+		t.opts.depRes[path] = res
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
 		if srcs, err := readDir(dir); err == nil {
-			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep}
+			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -622,6 +637,10 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findDeepOut()
 				for fn, out := range dt.deepOut {
 					deep[funcKey(fn)] = out
+				}
+				dt.findResShares()
+				for fn, rs := range dt.resShares {
+					res[funcKey(fn)] = rs
 				}
 			}
 		}

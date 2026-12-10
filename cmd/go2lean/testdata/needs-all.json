@@ -100,6 +100,16 @@
       ]
     },
     {
+      "name": "a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:164:2"
+      ]
+    },
+    {
       "name": "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)",
       "count": 1,
       "rules": {
@@ -107,6 +117,16 @@
       },
       "positions": [
         "shared/shared.go:128:2"
+      ]
+    },
+    {
+      "name": "a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)",
+      "count": 1,
+      "rules": {
+        "level-2": 1
+      },
+      "positions": [
+        "shared/shared.go:151:2"
       ]
     },
     {
@@ -223,10 +243,14 @@
     {
       "rule": "summary",
       "text": "a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)",
-      "count": 3,
+      "count": 4,
       "reasons": [
         {
           "name": "a slice in a struct or a slice shares its memory",
+          "count": 1
+        },
+        {
+          "name": "a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)",
           "count": 1
         },
         {
@@ -241,7 +265,8 @@
       "positions": [
         "shared/shared.go:55:9",
         "shared/shared.go:105:21",
-        "shared/shared.go:128:2"
+        "shared/shared.go:128:2",
+        "shared/shared.go:164:2"
       ]
     },
     {
@@ -261,7 +286,7 @@
     {
       "rule": "level-2",
       "text": "two names that live on or that the program chooses at run time: a heap (design 4)",
-      "count": 4,
+      "count": 5,
       "reasons": [
         {
           "name": "a copy of a pointer in a function that writes through a pointer",
@@ -269,6 +294,10 @@
         },
         {
           "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+          "count": 1
+        },
+        {
+          "name": "a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)",
           "count": 1
         },
         {
@@ -280,7 +309,8 @@
         "shared/shared.go:67:9",
         "shared/shared.go:110:7",
         "shared/shared.go:112:7",
-        "shared/shared.go:135:2"
+        "shared/shared.go:135:2",
+        "shared/shared.go:151:2"
       ]
     },
     {
