@@ -20,6 +20,8 @@ import (
 //     in a literal that does not declare the variable counts, and a
 //     statement in a literal is in a loop for a variable that the literal
 //     does not declare.
+//   - The receiver of a method value is read when the method value is
+//     called (issue #91): a use there counts as a use in a literal.
 //   - A goto can jump back: in a body with a goto, each use counts.
 //
 // The checks of copies (checkAliasing, localCopies, sharedCopies and the
@@ -62,6 +64,19 @@ func (f *funcCtx) litOf(n ast.Node) *ast.FuncLit {
 		}
 	}
 	return lit
+}
+
+// inMethodValue tells whether n is in the receiver of a method value that
+// is not called at once (issue #91): Go reads the memory of the receiver
+// when the function is called, which can be at any time, as for a use in a
+// function literal.
+func (f *funcCtx) inMethodValue(n ast.Node) bool {
+	for _, m := range f.facts().mvals {
+		if in(m.X, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // liveAfter tells whether the variable v can be read after the statement
@@ -128,6 +143,9 @@ func (f *funcCtx) live(v *types.Var, at ast.Node, early bool) bool {
 		// A use in a function literal that does not declare v can run
 		// at any time.
 		if lit := f.litOf(id); lit != nil && !declares(lit, v) {
+			return true
+		}
+		if f.inMethodValue(id) {
 			return true
 		}
 		if block != nil && (!in(block, id) || id.Pos() >= end) {
@@ -213,6 +231,9 @@ func (f *funcCtx) runsAfter(v *types.Var, at, n ast.Node) bool {
 		return true
 	}
 	if lit := f.litOf(n); lit != nil && !in(lit, at) {
+		return true
+	}
+	if f.inMethodValue(n) {
 		return true
 	}
 	if n.Pos() >= at.End() {

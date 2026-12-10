@@ -46,6 +46,8 @@ roots = [
   "examples.floatstr.floatstr_proofs",
   "examples.fraction.fraction_gen",
   "examples.fraction.fraction_proofs",
+  "examples.funcfields.funcfields_gen",
+  "examples.funcfields.funcfields_proofs",
   "examples.funcs.funcs_gen",
   "examples.funcs.funcs_proofs",
   "examples.httpget.httpget_gen",

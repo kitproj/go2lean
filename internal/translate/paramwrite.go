@@ -157,6 +157,11 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 	// Copies that share memory with the place they were copied from
 	// (issue #100).
 	f.checkSharedCopies(lc)
+	// Function values that live on (issue #91), in the body of the
+	// function (a literal stores nothing that lives on).
+	if f.fd != nil && body == f.fd.Body {
+		f.checkFuncEscapes()
+	}
 }
 
 // sharesBytes: a type with state whose value shares memory with its copies.

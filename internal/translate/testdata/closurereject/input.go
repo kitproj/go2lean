@@ -83,7 +83,7 @@ func DeleteParam(a []int) []int {
 	return a
 }
 
-// Function values in a struct, a slice and a map.
+// Function values in a slice and a map (a struct field translates: #91).
 type H struct{ F func(int) int }
 
 func InSlice(fs []func(int) int) int { return fs[0](1) }

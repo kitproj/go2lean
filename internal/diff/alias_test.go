@@ -607,7 +607,7 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 	t.Helper()
 	files := map[string]string{
 		"go.mod":   "module aliasgen\n\ngo 1.24\n",
-		"types.go": aliasTypes + sumTypes + spreadTypes,
+		"types.go": aliasTypes + sumTypes + spreadTypes + ffTypes,
 	}
 	for _, c := range cases {
 		files["case_"+c.name+".go"] = c.src
@@ -626,6 +626,7 @@ func TestAliasing(t *testing.T) {
 	cases := append(aliasCases(), placeCases()...)
 	cases = append(cases, sumCases()...)
 	cases = append(cases, spreadCases()...)
+	cases = append(cases, ffCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -727,6 +728,23 @@ func TestAliasing(t *testing.T) {
 		}
 		if n > 0 && s.rejected {
 			t.Errorf("%d append cases of %s are accepted, want none", n, s.name)
+		}
+	}
+	// Each function value that uses memory of its own has cases in fields
+	// that go2lean accepts (issue #91).
+	for _, c := range ffCaptures {
+		n, all := 0, 0
+		for _, cs := range cases {
+			if strings.HasPrefix(cs.name, "ff_"+c.name+"_") {
+				all++
+				if !rejected[cs.name] {
+					n++
+				}
+			}
+		}
+		t.Logf("function value of %s in a field: %d of %d cases accepted", c.name, n, all)
+		if n == 0 && c.late == "" {
+			t.Errorf("no case of a function value of %s in a field is accepted", c.name)
 		}
 	}
 	if len(run) == 0 {

@@ -65,7 +65,8 @@ attribute [go_simp] Int8.ofInt_toInt Int16.ofInt_toInt Int32.ofInt_toInt Int64.o
 
 open Lean Elab Tactic Meta in
 /-- `go_fn_inst` is for a proof about a function that has function
-parameters. A contract such as `forall y int :: returns(f(y))` says
+parameters, or struct parameters with fields of a function type. A
+contract such as `forall y int :: returns(f(y))` says
 `∀ y : Int, (f (Int64.ofInt y)).Returns`. For each hypothesis `∀ y : Int, …`,
 and each integer term `a` that is the argument of a function in a hypothesis or
 the goal, it adds the instance at `a.toInt`. Then `go_norm` reduces
@@ -81,7 +82,13 @@ elab "go_fn_inst" : tactic => do
       let e := stack.back
       stack := stack.pop
       if let .app f a := e then
-        if f.getAppFn.isFVar && !a.hasLooseBVars && !a.hasMVar then
+        -- A function parameter `f a`, or a field of a function type of a
+        -- struct parameter `o.f a` (issue #91).
+        let env ← getEnv
+        let fieldFn := match f.getAppFn with
+          | .const n _ => env.isProjectionFn n && f.getAppArgs.any (·.getAppFn.isFVar)
+          | _ => false
+        if (f.getAppFn.isFVar || fieldFn) && !a.hasLooseBVars && !a.hasMVar then
           if let .const n [] := (← whnfR (← inferType a)).getAppFn then
             if n ∈ intTypes && !out.any (·.1 == a) then out := out.push (a, n)
         stack := stack.push f |>.push a

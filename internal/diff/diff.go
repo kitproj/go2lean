@@ -140,7 +140,8 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
 	for _, s := range res.Structs {
-		// A struct with a pointer field has no inputs and no instance.
+		// A struct with a pointer or a function field has no inputs and no
+		// instance.
 		if supported(s.Type()) {
 			lean.WriteString(leanShowInstance(s))
 		}
@@ -881,7 +882,7 @@ func (r *Report) Print(w io.Writer, dir string) {
 	fmt.Fprintf(w, "%s: %d calls, %d with different results\n", dir, r.Calls, len(r.Mismatches))
 	sort.Strings(r.Skipped)
 	for _, s := range r.Skipped {
-		fmt.Fprintf(w, "  skipped %s: the test cannot make inputs of its types\n", s)
+		fmt.Fprintf(w, "  skipped %s: the test cannot make inputs of its types or print its results\n", s)
 	}
 	for _, m := range r.Mismatches {
 		fmt.Fprintf(w, "  %s\n    Go:   %s\n    Lean: %s\n", m.Call, m.Go, m.Lean)
