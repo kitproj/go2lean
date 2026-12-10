@@ -29,6 +29,13 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 				e = x.X
 			case *ast.StarExpr:
 				e = x.X
+			case *ast.SliceExpr:
+				e = x.X
+			case *ast.UnaryExpr:
+				if x.Op != token.AND {
+					return nil
+				}
+				e = x.X
 			default:
 				return nil
 			}

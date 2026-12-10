@@ -69,11 +69,28 @@ go2lean translates the Go constructs in the first table. For any other construct
 A slice parameter that a function writes (`a[i] = v`, a swap, or a call that writes it) is returned by the Lean function, and the caller takes it back. This is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared:
 
 - a copy of a slice variable (`b := a`),
-- a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression,
+- a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression, other than as the argument of a call that writes it (see "Places as arguments" below),
 - `append` other than `a = append(a, …)` on a local slice,
 - a return of a slice parameter,
-- the same slice two times in one call,
+- two arguments of a call that can share memory, where the call writes one of them (see below),
 - a slice in a struct literal.
+
+**Places as arguments.** The argument of a call that writes it can be a place, not only a variable (issue #85, step 2 of `docs/design/shared-memory.md`):
+
+- a field: `fill(s.items)`, `fill(p.items)` with a pointer `p`;
+- an element of a slice: `fill(rows[i])`;
+- a part of a slice: `sort.Ints(a[:k])`, `fill(a[i:j])`;
+- the address of a place: `set(&x)`, `set(&p.conf)`, `set(&a[i])`, and a method with a pointer receiver on a value, `c.Add(1)` (Go takes the address of `c`).
+
+The call gets the value at the place, and its final value goes back to the place after the call. A part of a slice is `Slice.extract a i j` (the elements as a value), and the write back is `Slice.splice a i j r` (`lean/Go2Lean/Sub.lean`); both have proved specs. The address of a place is `some x`, and the write back is `r.getD default`, as a contract reads a pointer. This is the same as Go when nothing else uses the memory during the call. So the translator rejects:
+
+- two arguments of the call whose places overlap, where the call writes one of them: one place is a prefix of the other (`t.f(t.items)`, where `f` writes `t`), or both are elements or parts of one slice (`swap(a[:k], a[k:])`). The translator does not try to show that two parts are disjoint. Two arguments that the call does not write can share memory (`slices.Equal(a, a)`);
+- a place in an entry of a map, in an array, or in a variable of the package;
+- an index or a bound of the place with a call, or with a variable that the call writes (`set(&i, a[i])`), because the write back evaluates it again;
+- a place in a parameter that is a struct or an array value (`fill(s.items)` with `s S`): the caller sees the writes to the slice, and `s` is a copy in the model;
+- `&x` as an argument that the call does not write, and a method with a pointer receiver that does not write it on a value: the function can keep the pointer. This needs the summaries of step 5 of the design.
+
+A function that writes through a pointer parameter and then sets the parameter to another pointer (`p = q`) gives the caller the value at `q` in the model, and Go does not. This is so for a pointer variable and for `&x` as the argument.
 
 The library functions follow these rules:
 
@@ -83,7 +100,7 @@ The library functions follow these rules:
 
 In Go the results of `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split` and `bytes.Fields` share memory with the argument. The model gives a copy, as for a slice expression `a[i:j]`. So the same rules apply: these calls are rejected in a function that writes a slice, and a function cannot return such a result or a slice expression, or put it in a struct or a slice, also through a local variable, an element or a `range` value. A use that only reads, such as `len(bytes.TrimSpace(p))` or `string(bytes.TrimSpace(p))`, is permitted. Go gives a nil slice for some empty results; the model has no nil slice that is different from an empty slice.
 
-The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in one call are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
+The same rules apply to maps: a copy of a map variable, a return of a map parameter, and the same map two times in a call that writes it are rejected. A map of slices, maps or pointers is rejected, because `m[k]` would be a second name for the same memory.
 
 `docs/design/shared-memory.md` is the design that will accept most of these uses. `go2lean needs` gives, for each use, the rule of the design that would accept it (see section 3 of `docs/tutorial.md`).
 
@@ -302,8 +319,8 @@ The translator rejects the code where two pointers to the same value can both be
 
 - in a function that writes through a pointer, a copy of a pointer (other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`),
 - a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
-- the same pointer two times in one call,
-- the address of a variable (`&x`), and a comparison of two pointers (the model has no pointer identity).
+- two arguments of a call that can be the same memory, where the call writes one of them,
+- the address of a variable (`&x`), other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers (the model has no pointer identity).
 
 A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
 

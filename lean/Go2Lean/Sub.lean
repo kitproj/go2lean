@@ -70,6 +70,84 @@ def slice3 (a : Slice α) (lo hi max : GoInt) : GoM (Slice α) :=
     | (simp_all <;> omega)
     | (rename_i h; exact h)
 
+/-- Go `a[lo:hi]` as the argument of a call that writes it, such as
+`sort.Ints(a[:k])` (issue #85). It is `a.slice lo hi`: the call gets the
+elements as a value, and `splice` puts the final value back in `a`. -/
+def extract (a : Slice α) (lo hi : GoInt) : GoM (Slice α) := a.slice lo hi
+
+@[spec] theorem extract_spec [Inhabited α] (a : Slice α) (lo hi : GoInt) :
+    ⦃ 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ⦄ a.extract lo hi
+    ⦃ fun r => (r.size : Int) = hi.toInt - lo.toInt ∧
+        ∀ k : Nat, k < r.size → r.at! k = a.at! (lo.toInt.toNat + k) ⦄ := by
+  unfold extract
+  exact slice_spec a lo hi
+
+theorem getElem!_mapIdx' [Inhabited α] (a : Array α) (f : Nat → α → α) (k : Nat) :
+    (a.mapIdx f)[k]! = if k < a.size then f k a[k]! else a[k]! := by
+  simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
+  by_cases h : k < a.size
+  · simp [h]
+  · simp [h]
+
+/-- The write back after a call that wrote the part `a[lo:hi]` (see
+`extract`): the elements `lo` to `hi` of `a` become the elements of `b`.
+The callee cannot change the length of the part, so `b` has `hi - lo`
+elements; the model panics if not, or if the bounds are out of range. -/
+def splice [Inhabited α] (a : Slice α) (lo hi : GoInt) (b : Slice α) : GoM (Slice α) :=
+  if 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ∧ (b.size : Int) = hi.toInt - lo.toInt then
+    pure ⟨a.data.mapIdx fun k x =>
+        if lo.toInt.toNat ≤ k ∧ k < hi.toInt.toNat then b.at! (k - lo.toInt.toNat) else x,
+      by simp [a.size_lt]⟩
+  else throw (.panic "slice bounds out of range")
+
+@[spec] theorem splice_spec [Inhabited α] (a : Slice α) (lo hi : GoInt) (b : Slice α) :
+    ⦃ 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ∧ (b.size : Int) = hi.toInt - lo.toInt ⦄
+    a.splice lo hi b
+    ⦃ fun r => r.size = a.size ∧
+        ∀ k : Nat, r.at! k = if lo.toInt.toNat ≤ k ∧ k < hi.toInt.toNat
+          then b.at! (k - lo.toInt.toNat) else a.at! k ⦄ := by
+  vcgen [splice]
+  case vc1 => simp
+  case vc2 h k =>
+    dsimp only
+    rw [getElem!_mapIdx']
+    split
+    · rfl
+    · split
+      · rename_i h1 h2
+        simp only [natCast_eq_cast] at h
+        omega
+      · rfl
+  case vc3 => contradiction
+
+/-- `extract` then `splice` with the same part gives `a` back: a call that
+writes nothing leaves `a` as it was. -/
+theorem splice_extract [Inhabited α] (a : Slice α) (lo hi : GoInt)
+    (h : 0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size) :
+    (do let b ← a.extract lo hi; a.splice lo hi b) = (pure a : GoM (Slice α)) := by
+  simp only [extract, slice, h, and_self, ite_true, splice, pure_bind]
+  split
+  · congr 1
+    cases a with
+    | mk data hlt =>
+      simp only [Slice.mk.injEq]
+      apply Array.ext
+      · simp
+      · intro k h1 h2
+        simp only [Array.getElem_mapIdx]
+        split
+        · rename_i hk
+          simp only [at!, size] at h ⊢
+          have hlen : k - lo.toInt.toNat < min hi.toInt.toNat data.size - lo.toInt.toNat := by
+            omega
+          rw [getElem!_extract' _ _ _ _ hlen, Nat.add_sub_cancel' hk.1, getElem!_pos data k h2]
+        · rfl
+  · rename_i hn
+    exfalso
+    apply hn
+    simp only [size, Array.size_extract, true_and] at *
+    omega
+
 end Slice
 
 namespace GoString

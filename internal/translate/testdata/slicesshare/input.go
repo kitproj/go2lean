@@ -57,7 +57,8 @@ func SortOfExpr(a []int) int {
 	return a[0]
 }
 
-// SortTwice gives the same slice two times.
+// SortTwice gives the same slice two times. slices.Equal writes neither, so
+// the two arguments can share memory (issue #85).
 func SortTwice(a []int) bool {
 	return slices.Equal(a, a)
 }

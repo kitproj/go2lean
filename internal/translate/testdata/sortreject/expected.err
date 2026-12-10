@@ -12,7 +12,7 @@ input.go:53:2: unsupported: sort.Sort of a value that is not T(x): go2lean suppo
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:53:12: unsupported: a slice argument that the function writes must be a variable
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:65:18: unsupported: sort.Sort of a slice that is not a variable
+input.go:65:18: unsupported: a slice or pointer argument that the function writes must be a variable, a field, an element or a part of a slice (it is a place in a parameter that is a struct or an array: the caller sees the writes to its slices and pointers)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:65:18: unsupported: a slice argument that the function writes must be a variable
+input.go:65:18: unsupported: sort.Sort of a slice that is not a variable
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

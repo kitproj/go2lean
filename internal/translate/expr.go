@@ -136,6 +136,14 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok {
 				return val{s: "(some " + f.compositeLit(lit) + ")"}
 			}
+			// &x as an argument that the call writes (issue #85): the
+			// value goes back to x after the call.
+			if f.isBorrowArg(e) {
+				return val{s: "(some " + atom(f.value(e.X)) + ")"}
+			}
+			if f.isInoutArg(e) {
+				return val{s: "sorry"} // checkBorrows gives the error
+			}
 			return val{s: t.unsupportedShared(e, "the address of a variable (two names for one value)", f.ruleOfAddr(e))}
 		case token.ARROW:
 			return val{s: t.unsupported(e, "channels")}
@@ -214,6 +222,11 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		if e.Slice3 {
 			// The model has no capacity: see Slice.slice3.
 			return val{s: fmt.Sprintf("(← %s.slice3 %s %s %s)", x, lo, hi, atom(f.intIndex(e.Max)))}
+		}
+		if f.isBorrowArg(e) {
+			// A part of a slice as an argument that the call writes (issue
+			// #85): Slice.splice puts it back after the call.
+			return val{s: fmt.Sprintf("(← %s.extract %s %s)", x, lo, hi)}
 		}
 		return val{s: fmt.Sprintf("(← %s.slice %s %s)", x, lo, hi)}
 	case *ast.StarExpr:
@@ -720,13 +733,20 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 		}
 	}
-	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil && fn.Pkg() == t.pkg {
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil && (fn.Pkg() == t.pkg || t.isDep(fn.Pkg())) {
 		recv := f.value(sel.X)
 		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)
 		_, havePtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer)
 		switch {
+		case wantPtr && !havePtr && f.isBorrowArg(sel.X):
+			// x.M() where M writes its receiver (issue #85): the value goes
+			// back to x after the call.
+			recv = "(some " + atom(recv) + ")"
+		case wantPtr && !havePtr && f.isInoutArg(sel.X):
+			return "sorry" // checkBorrows gives the error
 		case wantPtr && !havePtr:
-			return t.unsupportedShared(c, "a method with a pointer receiver on a value (it takes the address of the value)", RuleBorrow)
+			// M only reads its receiver, but it can keep the pointer.
+			return t.unsupportedShared(c, "a method with a pointer receiver on a value (it takes the address of the value)", RuleSummary)
 		case !wantPtr && havePtr:
 			recv = f.deref(recv)
 		}

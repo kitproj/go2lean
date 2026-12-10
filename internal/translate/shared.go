@@ -441,15 +441,11 @@ func (f *funcCtx) ruleOfPtrCopy(r, lhs ast.Expr, at ast.Node) string {
 func (f *funcCtx) ruleOfAddr(e *ast.UnaryExpr) string {
 	x := f.rootVar(e.X)
 	switch p := f.parentOf(e).(type) {
-	case *ast.CallExpr:
-		for _, a := range p.Args {
-			if ast.Unparen(a) == e {
-				return RuleBorrow
-			}
-		}
-		return RuleBorrow // (&x).M()
-	case *ast.SelectorExpr:
-		return RuleBorrow
+	case *ast.CallExpr, *ast.SelectorExpr:
+		// An argument that the call writes is a borrow, which the
+		// translator accepts (issue #85). An argument that the call only
+		// reads needs the fact that the function does not keep the pointer.
+		return RuleSummary
 	case *ast.ReturnStmt:
 		switch {
 		case x == nil || isGlobalVar(x):
@@ -532,7 +528,8 @@ func (f *funcCtx) ruleOfView(n, root ast.Expr) string {
 		}
 		for _, a := range t.inoutArgs(p) {
 			if ast.Unparen(a) == n {
-				return RuleBorrow
+				// A borrow (issue #85) that the translator cannot write back.
+				return RuleUnclassified
 			}
 		}
 		return RuleAlias // a call that reads it

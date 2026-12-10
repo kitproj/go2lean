@@ -207,6 +207,13 @@ func (t *translator) rootObj(e ast.Expr) types.Object {
 			e = x.X
 		case *ast.StarExpr:
 			e = x.X
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.UnaryExpr:
+			if x.Op != token.AND {
+				return nil
+			}
+			e = x.X
 		default:
 			return nil
 		}
