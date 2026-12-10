@@ -37,12 +37,26 @@ func Needs(dir string, opts Options) (errs []*Error, err error) {
 			errs = append(errs, e)
 		}
 	}
+	sortErrors(errs)
+	return errs, nil
+}
+
+// sortErrors sorts errors by their positions, and two errors at one
+// position by their messages, so that the output of go2lean needs is the
+// same from run to run even if a check records its errors in the order of
+// a Go map.
+func sortErrors(errs []*Error) {
 	sort.SliceStable(errs, func(i, j int) bool {
 		a, b := errs[i].Pos, errs[j].Pos
 		if a.Filename != b.Filename {
 			return a.Filename < b.Filename
 		}
-		return a.Offset < b.Offset
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Column != b.Column {
+			return a.Column < b.Column
+		}
+		return errs[i].Error() < errs[j].Error()
 	})
-	return errs, nil
 }

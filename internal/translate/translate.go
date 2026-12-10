@@ -55,8 +55,9 @@ type Options struct {
 	exports map[string]string
 
 	// depFuncs gives the in-out parameters of the functions of the other
-	// packages, by import path. It is shared by all the packages of a run, so
-	// that a package is analysed once.
+	// packages, by import path and then by funcKey of the function (two
+	// methods of two types can have one name). It is shared by all the
+	// packages of a run, so that a package is analysed once.
 	depFuncs map[string]map[string][]int
 
 	// depDeep gives, by import path and then by funcKey of the
@@ -362,9 +363,10 @@ type translator struct {
 	// (which has a case for each struct) cannot be used.
 	usesAny, noAny bool
 
-	// fieldNames are the names of the fields of the struct that is translated
-	// now (see typeRef).
-	fieldNames map[string]bool
+	// ns is the type whose namespace Lean opens in the declaration that is
+	// translated now: the struct of a structure, the receiver of a method
+	// (see qualified).
+	ns *types.Named
 
 	deps map[string]bool // Lean modules of other packages that are used
 	libs map[string]bool // Lean modules of the packages in std/ that are used
@@ -632,7 +634,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
-					funcs[fn.Name()] = idx
+					funcs[funcKey(fn)] = idx
 				}
 				dt.findDeepOut()
 				for fn, out := range dt.deepOut {
@@ -645,7 +647,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 			}
 		}
 	}
-	return funcs[fn.Name()]
+	return funcs[funcKey(fn)]
 }
 
 // funcDecls gives the functions of the package that the translator can
@@ -740,9 +742,19 @@ func unnamedRecv(fn *types.Func) bool {
 // method `IDs.get` before `Slice.get`; the translation uses these names of
 // the library for the values of the type. So the name of a method of such a
 // type that starts with a lower case letter has a prime.
+//
+// A method with the name of a type of its package (`func (l *List) Iter()
+// Iter`) has a prime too. In the body of `def List.Iter`, Lean reads `Iter`
+// as the function itself, and in the other methods of `List` as `List.Iter`,
+// not as the type.
 func (t *translator) methodName(named *types.Named, name string) string {
 	if plainNamed(named) && name != "" && name[0] >= 'a' && name[0] <= 'z' {
 		return leanName(name + "'")
+	}
+	if p := named.Obj().Pkg(); p != nil {
+		if _, ok := p.Scope().Lookup(name).(*types.TypeName); ok {
+			return leanName(name + "'")
+		}
 	}
 	return leanName(name)
 }
@@ -776,7 +788,51 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 		named := rt.(*types.Named)
 		return leanName(named.Obj().Name()) + "." + t.methodName(named, fn.Name())
 	}
-	return leanName(fn.Name())
+	return t.qualified(fn.Name())
+}
+
+// qualified gives the Lean name of a function, a type or a variable of the
+// package. In `def T.m` and in `structure T`, Lean opens the namespace T, so
+// it reads `f` as the field or the method `T.f` of T (in `def T.f`, as the
+// function itself), not as the name of the package. Then the name is the
+// full name.
+func (t *translator) qualified(name string) string {
+	if t.ns != nil && t.hasMember(t.ns, name) {
+		return t.opts.Root + "." + pascal(t.pkg.Name()) + "." + leanName(name)
+	}
+	return leanName(name)
+}
+
+// hasMember tells if a type of the package has a member in Lean with the
+// name: a field or a method of a struct, or a case or a method of the sum
+// type of an interface.
+func (t *translator) hasMember(named *types.Named, name string) bool {
+	named = named.Origin()
+	for i := 0; i < named.NumMethods(); i++ {
+		if named.Method(i).Name() == name {
+			return true
+		}
+	}
+	switch u := named.Underlying().(type) {
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if u.Field(i).Name() == name {
+				return true
+			}
+		}
+	case *types.Interface:
+		for i := 0; i < u.NumMethods(); i++ {
+			if u.Method(i).Name() == name {
+				return true
+			}
+		}
+		for _, im := range t.implsOf(named.Obj()) {
+			if im.Name() == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // allParams gives the parameters of a function, with the receiver first.
@@ -1396,11 +1452,8 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	t.noAny = true
 	obj := t.info.Defs[s.Name].(*types.TypeName)
 	st := obj.Type().Underlying().(*types.Struct)
-	t.fieldNames = map[string]bool{}
-	for i := 0; i < st.NumFields(); i++ {
-		t.fieldNames[st.Field(i).Name()] = true
-	}
-	defer func() { t.noAny, t.fieldNames = false, nil }()
+	t.ns, _ = obj.Type().(*types.Named)
+	defer func() { t.noAny, t.ns = false, nil }()
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-- `type %s struct` -/\n", s.Name.Name)
 	tparams := ""
@@ -1616,4 +1669,18 @@ func pascal(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// recvNamed gives the named type of the receiver of a method (T for a
+// receiver of type T or *T), or nil.
+func recvNamed(sig *types.Signature) *types.Named {
+	if sig.Recv() == nil {
+		return nil
+	}
+	rt := sig.Recv().Type()
+	if p, ok := rt.(*types.Pointer); ok {
+		rt = p.Elem()
+	}
+	named, _ := types.Unalias(rt).(*types.Named)
+	return named
 }

@@ -58,8 +58,8 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	if n, ok := f.names[obj]; ok {
 		return n
 	}
-	if n, ok := f.t.pkgVarNames[obj]; ok {
-		return n
+	if _, ok := f.t.pkgVarNames[obj]; ok {
+		return f.t.qualified(obj.Name())
 	}
 	if v, ok := obj.(*types.Var); ok && v.Parent() == f.t.pkg.Scope() {
 		return "sorry" // pkgVars gave the error at the declaration
@@ -692,7 +692,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if fn == nil {
 		if it, m := t.ifaceCall(c); it != nil {
 			sel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-			s := leanName(it.Name()) + "." + leanName(m.Name()) + " " + atom(f.value(sel.X))
+			s := leanName(it.Name()) + "." + t.methodName(it.Type().(*types.Named), m.Name()) + " " + atom(f.value(sel.X))
 			return s + f.callArgs(c, m.Type().(*types.Signature), nil)
 		}
 		if sig := t.funcValueSig(c); sig != nil {

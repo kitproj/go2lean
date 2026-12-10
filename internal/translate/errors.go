@@ -105,7 +105,7 @@ func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, 
 		if !t.sentinels[obj] {
 			return "", "", false
 		}
-		return t.pkgVarNames[obj], t.sentinelID(obj), true
+		return t.qualified(obj.Name()), t.sentinelID(obj), true
 	}
 	key := obj.Pkg().Path() + "." + obj.Name()
 	if ss, ok := stdSentinels[key]; ok {
