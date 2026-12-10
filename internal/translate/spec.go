@@ -805,10 +805,11 @@ func rewriteContract(s string) (string, error) {
 	// A quantifier at the top level extends to the end of s.
 	if q, ok := quantifierAt(s, 0); ok {
 		rest := s[len(q)+1:]
-		binders, body, found := strings.Cut(rest, "::")
-		if !found {
+		k := indexOutsideLiterals(rest, "::")
+		if k < 0 {
 			return "", fmt.Errorf("%s needs ::", q)
 		}
+		binders, body := rest[:k], rest[k+2:]
 		binders = strings.TrimSpace(binders)
 		if !hasIntType(binders) {
 			binders += " int"
@@ -822,6 +823,10 @@ func rewriteContract(s string) (string, error) {
 	// Split at the first top-level ==>, before a top-level quantifier.
 	depth := 0
 	for i := 0; i < len(s); i++ {
+		if e := literalEnd(s, i); e > i {
+			i = e - 1
+			continue
+		}
 		switch s[i] {
 		case '(', '[', '{':
 			depth++
@@ -858,13 +863,22 @@ func rewriteContract(s string) (string, error) {
 }
 
 // rewriteGroups rewrites the inside of each parenthesized group, and the
-// names old and perm.
+// names old and perm. A string or rune literal is kept as it is.
 func rewriteGroups(s string) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(s); {
+		if e := literalEnd(s, i); e > i {
+			b.WriteString(s[i:e])
+			i = e
+			continue
+		}
 		if s[i] == '(' {
 			depth, j := 0, i
 			for ; j < len(s); j++ {
+				if e := literalEnd(s, j); e > j {
+					j = e - 1
+					continue
+				}
 				if s[j] == '(' {
 					depth++
 				} else if s[j] == ')' {
@@ -901,6 +915,10 @@ func rewriteArgs(s string) (string, error) {
 	var parts []string
 	depth, start := 0, 0
 	for i := 0; i < len(s); i++ {
+		if e := literalEnd(s, i); e > i {
+			i = e - 1
+			continue
+		}
 		switch s[i] {
 		case '(', '[', '{':
 			depth++
@@ -943,4 +961,49 @@ func quantifierAt(s string, i int) (string, bool) {
 
 func isIdentByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// literalEnd tells where a Go string or rune literal that starts at s[i]
+// ends: the index after its closing quote. An interpreted string or a rune
+// can have escapes (\" and \\); a raw string ends at the next backquote.
+// If no literal starts at i, it returns i. If the literal has no end, it
+// returns len(s), and the Go parser reports the error.
+func literalEnd(s string, i int) int {
+	if i >= len(s) {
+		return i
+	}
+	q := s[i]
+	switch q {
+	case '`':
+		if k := strings.IndexByte(s[i+1:], '`'); k >= 0 {
+			return i + 1 + k + 1
+		}
+		return len(s)
+	case '"', '\'':
+		for j := i + 1; j < len(s); j++ {
+			switch s[j] {
+			case '\\':
+				j++
+			case q:
+				return j + 1
+			}
+		}
+		return len(s)
+	}
+	return i
+}
+
+// indexOutsideLiterals is strings.Index, but it does not look inside string
+// and rune literals.
+func indexOutsideLiterals(s, sep string) int {
+	for i := 0; i < len(s); i++ {
+		if e := literalEnd(s, i); e > i {
+			i = e - 1
+			continue
+		}
+		if strings.HasPrefix(s[i:], sep) {
+			return i
+		}
+	}
+	return -1
 }
