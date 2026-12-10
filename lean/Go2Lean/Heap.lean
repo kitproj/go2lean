@@ -1,0 +1,505 @@
+/-
+A heap for the struct types that the programmer marks with `//lean:heap`
+(issue #89, `docs/design/shared-memory.md` section 4).
+
+This is the library part of the spike of level 2. The translator does not
+use it yet (#90). `spike/heap` has a doubly linked list and an LRU cache,
+written by hand in the form that the translator would make, with proofs.
+
+- A pointer to a marked type `T` is `Option (Ref T)`: `none` is nil, and
+  `some r` is the address `r`. `p == q` is the comparison of the addresses.
+- The heap of a program is a structure with one `Store` for each marked type.
+  `HasStore σ T` says where the store of `T` is in the heap `σ`. A write to
+  the store of `T` does not change the store of another type, and the proofs
+  get this fact from `simp` (the projections of a structure), with no
+  separation logic.
+- A function that reads or writes a marked type runs in `HeapM σ`, which is
+  `StateT σ GoM`. A panic stops the program, so the error postcondition does
+  not see the heap.
+- A store is a map from addresses to values, and the number of addresses in
+  use (`next`). `new` takes the address `next`. A read of an address is
+  total: a pointer that is not nil always has a value, as in Go (the
+  translator makes addresses only with `new`). So the only panic of a read
+  or a write is nil.
+- The values in a store are values of the value model: a field of a slice,
+  a map or a struct type of a node is a field of the Lean structure, and
+  `p.items[i] = v` reads the node, sets the element (`Slice.set`, which can
+  panic) and writes the node back.
+-/
+import Go2Lean.Monad
+import Go2Lean.Ptr
+
+open Std.WP
+
+namespace Go2Lean
+
+/-- An address in the store of type `α`. `α` is only a tag: `Ref Node` and
+`Ref List` are different types. -/
+structure Ref (α : Type) where
+  addr : Nat
+  deriving Repr, Hashable
+
+instance {α : Type} : Inhabited (Ref α) := ⟨⟨0⟩⟩
+
+/-- Go `p == q` on two pointers: the addresses are the same. (`deriving`
+would ask for `DecidableEq α`, which a tag does not need.) -/
+instance {α : Type} : DecidableEq (Ref α) := fun a b =>
+  if h : a.addr = b.addr then isTrue (by cases a; cases b; simp_all)
+  else isFalse (by intro e; subst e; exact h rfl)
+
+theorem Ref.ext_iff' {α : Type} (a b : Ref α) : a = b ↔ a.addr = b.addr := by
+  cases a; cases b; simp
+
+/-- The store of a marked type `α`: the values at the addresses below `next`. -/
+structure Store (α : Type) where
+  /-- The number of addresses in use; `new` takes this one. -/
+  next : Nat
+  /-- The value at each address. An address that is not in use has the zero
+  value; no pointer of the program has such an address. -/
+  cell : Nat → α
+
+instance {α : Type} [Inhabited α] : Inhabited (Store α) := ⟨⟨0, fun _ => default⟩⟩
+
+namespace Store
+
+variable {α : Type}
+
+/-- The value at `r`. -/
+def read (s : Store α) (r : Ref α) : α := s.cell r.addr
+
+/-- `s` with the value `v` at `r`. -/
+def write (s : Store α) (r : Ref α) (v : α) : Store α :=
+  { s with cell := fun a => if a = r.addr then v else s.cell a }
+
+/-- A new address with the value `v`, and the store with it. -/
+def alloc (s : Store α) (v : α) : Ref α × Store α :=
+  (⟨s.next⟩, { next := s.next + 1, cell := fun a => if a = s.next then v else s.cell a })
+
+/-- `r` is an address in use. -/
+def valid (s : Store α) (r : Ref α) : Prop := r.addr < s.next
+
+/-- Each address of `ns` is in use. (A definition, so that `simp` keeps it
+as one fact.) -/
+def allValid (s : Store α) (ns : List (Ref α)) : Prop := ∀ q ∈ ns, s.valid q
+
+/-! Frame lemmas of a store: a write to one address leaves the others. -/
+
+@[simp] theorem read_write (s : Store α) (r q : Ref α) (v : α) :
+    (s.write r v).read q = if q = r then v else s.read q := by
+  simp only [read, write]
+  by_cases h : q = r
+  · subst h; simp
+  · have : q.addr ≠ r.addr := fun e => h ((Ref.ext_iff' q r).mpr e)
+    simp [h, this]
+
+theorem read_write_same (s : Store α) (r : Ref α) (v : α) : (s.write r v).read r = v := by
+  simp
+
+theorem read_write_ne (s : Store α) (r q : Ref α) (v : α) (h : q ≠ r) :
+    (s.write r v).read q = s.read q := by
+  rw [read_write]; split
+  · contradiction
+  · rfl
+
+@[simp] theorem next_write (s : Store α) (r : Ref α) (v : α) : (s.write r v).next = s.next := rfl
+
+@[simp] theorem alloc_fst (s : Store α) (v : α) : (s.alloc v).1 = ⟨s.next⟩ := rfl
+
+@[simp] theorem next_alloc (s : Store α) (v : α) : (s.alloc v).2.next = s.next + 1 := rfl
+
+@[simp] theorem read_alloc (s : Store α) (v : α) (q : Ref α) :
+    (s.alloc v).2.read q = if q.addr = s.next then v else s.read q := rfl
+
+/-- `new` does not change a value at an address in use. -/
+theorem read_alloc_valid (s : Store α) (v : α) (q : Ref α) (h : s.valid q) :
+    (s.alloc v).2.read q = s.read q := by
+  simp only [read_alloc, valid] at *
+  rw [ite_eq_right_iff.mpr (by omega)]
+
+/-- The new address is not in use before. -/
+theorem alloc_fresh (s : Store α) (v : α) (q : Ref α) (h : s.valid q) : (s.alloc v).1 ≠ q := by
+  intro e; subst e; simp [valid] at h
+
+theorem valid_alloc (s : Store α) (v : α) (q : Ref α) (h : s.valid q) : (s.alloc v).2.valid q := by
+  simp only [valid, next_alloc] at *; omega
+
+theorem valid_alloc_new (s : Store α) (v : α) : (s.alloc v).2.valid (s.alloc v).1 := by
+  simp [valid]
+
+@[simp] theorem valid_write (s : Store α) (r q : Ref α) (v : α) :
+    (s.write r v).valid q ↔ s.valid q := Iff.rfl
+
+@[simp] theorem allValid_write (s : Store α) (r : Ref α) (v : α) (ns : List (Ref α)) :
+    (s.write r v).allValid ns ↔ s.allValid ns := Iff.rfl
+
+
+/-! ## Lists of nodes
+
+A linked list in a store is a list of addresses. `dseg` says how the nodes
+of a doubly linked list are linked; `reach` gives the nodes from a pointer
+along a field, as `nodes(p)` in a contract. The frame lemmas say when a write
+or a `new` does not change a segment. -/
+
+/-- A doubly linked segment: from the pointer `p`, along `next`, the nodes are
+`ns`, and the pointer after the last node is `e`. The `prev` of the first node
+is `b`, and the `prev` of each other node is the node before it. -/
+def dseg (s : Store α) (next prev : α → Option (Ref α)) :
+    Option (Ref α) → Option (Ref α) → List (Ref α) → Option (Ref α) → Prop
+  | p, _, [], e => p = e
+  | p, b, r :: rs, e => p = some r ∧ prev (s.read r) = b ∧ dseg s next prev (next (s.read r)) (some r) rs e
+
+section dseg
+variable (next prev : α → Option (Ref α))
+
+@[simp] theorem dseg_nil (s : Store α) (p b e : Option (Ref α)) :
+    s.dseg next prev p b [] e ↔ p = e := Iff.rfl
+
+@[simp] theorem dseg_cons (s : Store α) (p b e : Option (Ref α)) (r : Ref α) (rs : List (Ref α)) :
+    s.dseg next prev p b (r :: rs) e ↔
+      p = some r ∧ prev (s.read r) = b ∧ s.dseg next prev (next (s.read r)) (some r) rs e := Iff.rfl
+
+theorem getLast?_cons_or (r : Ref α) (rs : List (Ref α)) (b : Option (Ref α)) :
+    (r :: rs).getLast?.or b = rs.getLast?.or (some r) := by
+  cases rs with
+  | nil => simp
+  | cons x xs => simp [List.getLast?_cons]
+
+/-- A segment of two parts: the second part starts at the pointer after the
+first, and the node before it is the last node of the first. -/
+theorem dseg_append (s : Store α) (xs ys : List (Ref α)) (p b e : Option (Ref α)) :
+    s.dseg next prev p b (xs ++ ys) e ↔
+      ∃ m, s.dseg next prev p b xs m ∧ s.dseg next prev m (xs.getLast?.or b) ys e := by
+  induction xs generalizing p b with
+  | nil => simp
+  | cons r rs ih =>
+    simp only [List.cons_append, dseg_cons, ih, getLast?_cons_or]
+    constructor
+    · rintro ⟨h1, h2, m, h3, h4⟩; exact ⟨m, ⟨h1, h2, h3⟩, h4⟩
+    · rintro ⟨m, ⟨h1, h2, h3⟩, h4⟩; exact ⟨h1, h2, m, h3, h4⟩
+
+/-- Frame: a write to a node that is not in the segment does not change it. -/
+theorem dseg_write_not_mem (s : Store α) (r : Ref α) (v : α) (ns : List (Ref α))
+    (p b e : Option (Ref α)) (h : r ∉ ns) :
+    (s.write r v).dseg next prev p b ns e ↔ s.dseg next prev p b ns e := by
+  induction ns generalizing p b with
+  | nil => simp
+  | cons q qs ih =>
+    simp only [List.mem_cons, not_or] at h
+    simp only [dseg_cons, read_write_ne s r q v (Ne.symm h.1), ih _ _ h.2]
+
+/-- Frame: a write that keeps the two links of a node does not change a
+segment (a write of the key or of the value of a node). -/
+theorem dseg_write_links (s : Store α) (r : Ref α) (v : α) (ns : List (Ref α))
+    (p b e : Option (Ref α)) (hn : next v = next (s.read r)) (hp : prev v = prev (s.read r)) :
+    (s.write r v).dseg next prev p b ns e ↔ s.dseg next prev p b ns e := by
+  induction ns generalizing p b with
+  | nil => simp
+  | cons q qs ih =>
+    simp only [dseg_cons, read_write]
+    by_cases hq : q = r
+    · subst hq; simp only [ite_true, hn, hp, ih]
+    · simp only [hq, ite_false, ih]
+
+/-- Frame: `new` does not change a segment of nodes in use. -/
+theorem dseg_alloc (s : Store α) (v : α) (ns : List (Ref α)) (p b e : Option (Ref α))
+    (h : ∀ q ∈ ns, s.valid q) :
+    (s.alloc v).2.dseg next prev p b ns e ↔ s.dseg next prev p b ns e := by
+  induction ns generalizing p b with
+  | nil => simp
+  | cons q qs ih =>
+    simp only [List.mem_cons, forall_eq_or_imp] at h
+    simp only [dseg_cons, read_alloc_valid s v q h.1, ih _ _ h.2]
+
+/-- A segment ends where it ends: the pointer after the last node is the
+same for each segment with the same nodes. -/
+theorem dseg_end_unique (s : Store α) (ns : List (Ref α)) (p b b' e e' : Option (Ref α))
+    (h : s.dseg next prev p b ns e) (h' : s.dseg next prev p b' ns e') : e = e' := by
+  induction ns generalizing p b b' with
+  | nil => simp only [dseg_nil] at h h'; rw [← h, ← h']
+  | cons q qs ih => exact ih _ _ _ h.2.2 h'.2.2
+
+end dseg
+
+/-- The nodes from `p` along `f`, at most `fuel` of them. -/
+def walk (s : Store α) (f : α → Option (Ref α)) : Nat → Option (Ref α) → List (Ref α)
+  | 0, _ => []
+  | _ + 1, none => []
+  | n + 1, some r => r :: s.walk f n (f (s.read r))
+
+/-- The nodes from `p` along `f`, until nil: `nodes(p)` in a contract. A
+list of nodes in use, each one time, has at most `s.next` nodes, so the walk
+ends before the fuel does (`reach_eq_of_dseg`). The fuel is one more, so that
+the nodes from a pointer that is not nil are not empty. -/
+def reach (s : Store α) (f : α → Option (Ref α)) (p : Option (Ref α)) : List (Ref α) :=
+  s.walk f (s.next + 1) p
+
+/-- The number of nodes from `p`: `length(p)` in a contract, and a measure for
+a loop that walks a list. -/
+def length (s : Store α) (f : α → Option (Ref α)) (p : Option (Ref α)) : Nat :=
+  (s.reach f p).length
+
+/-- A list of different addresses in use has at most `next` of them. -/
+theorem length_le_next (s : Store α) (ns : List (Ref α)) (hnd : ns.Nodup)
+    (hv : ∀ q ∈ ns, s.valid q) : ns.length ≤ s.next := by
+  suffices ∀ N (l : List (Ref α)), l.Nodup → (∀ q ∈ l, q.addr < N) → l.length ≤ N from
+    this s.next ns hnd hv
+  intro N
+  induction N with
+  | zero =>
+    intro l _ hl
+    cases l with
+    | nil => simp
+    | cons q _ => exact absurd (hl q (by simp)) (by omega)
+  | succ N ih =>
+    intro l hnd hl
+    by_cases hm : (⟨N⟩ : Ref α) ∈ l
+    · have hlen := List.length_erase_of_mem hm
+      have := ih (l.erase ⟨N⟩) (hnd.erase _) (fun q hq => by
+        rw [hnd.mem_erase_iff] at hq
+        have h1 := hl q hq.2
+        have h2 : q.addr ≠ N := fun e => hq.1 ((Ref.ext_iff' _ _).mpr e)
+        omega)
+      have : 0 < l.length := List.length_pos_of_mem hm
+      omega
+    · have := ih l hnd (fun q hq => by
+        have h1 := hl q hq
+        have h2 : q.addr ≠ N := by
+          intro e
+          have : q = ⟨N⟩ := (Ref.ext_iff' _ _).mpr e
+          exact hm (this ▸ hq)
+        omega)
+      omega
+
+theorem walk_of_dseg (s : Store α) (next prev : α → Option (Ref α)) (ns : List (Ref α))
+    (p b : Option (Ref α)) (h : s.dseg next prev p b ns none) (n : Nat) (hn : ns.length ≤ n) :
+    s.walk next n p = ns := by
+  induction ns generalizing p b n with
+  | nil =>
+    simp only [dseg_nil] at h; subst h
+    cases n <;> rfl
+  | cons q qs ih =>
+    obtain ⟨rfl, _, h⟩ := h
+    cases n with
+    | zero => simp at hn
+    | succ n => simp only [walk, ih _ _ h n (by simp at hn; omega)]
+
+/-- The nodes of a doubly linked list, each one time and in use, are `reach`. -/
+theorem reach_eq_of_dseg (s : Store α) (next prev : α → Option (Ref α)) (ns : List (Ref α))
+    (p b : Option (Ref α)) (h : s.dseg next prev p b ns none) (hnd : ns.Nodup)
+    (hv : ∀ q ∈ ns, s.valid q) : s.reach next p = ns :=
+  walk_of_dseg s next prev ns p b h _ (Nat.le_succ_of_le (length_le_next s ns hnd hv))
+
+
+@[simp] theorem reach_none (s : Store α) (f : α → Option (Ref α)) : s.reach f none = [] := rfl
+
+@[simp] theorem length_none (s : Store α) (f : α → Option (Ref α)) : s.length f none = 0 := by
+  simp [length]
+
+/-- A walk along a doubly linked list: if the nodes from `some r` are the
+nodes of the list from index `k`, then `r` is node `k`, and the nodes from
+the next of `r` are the nodes from index `k + 1`. A loop that walks a list
+(`for p := l.head; p != nil; p = p.next`) uses it. -/
+theorem reach_some_head (s : Store α) (f : α → Option (Ref α)) (r q : Ref α) (qs : List (Ref α))
+    (h : s.reach f (some r) = q :: qs) : r = q := by
+  unfold reach at h
+  simp only [walk, List.cons.injEq] at h; exact h.1
+
+theorem reach_step (s : Store α) (next prev : α → Option (Ref α)) (hd : Option (Ref α))
+    (ns : List (Ref α)) (hds : s.dseg next prev hd none ns none) (hnd : ns.Nodup)
+    (hv : s.allValid ns) (k : Nat) (r : Ref α) (hp : s.reach next (some r) = ns.drop k) :
+    ns.drop k = r :: s.reach next (next (s.read r)) := by
+  have e := List.take_append_drop k ns
+  rw [← e, dseg_append] at hds
+  obtain ⟨m, _, hm⟩ := hds
+  have hnd2 : (ns.drop k).Nodup := hnd.sublist (List.drop_sublist _ _)
+  have hv2 : ∀ q ∈ ns.drop k, s.valid q := fun q hq => hv q (List.mem_of_mem_drop hq)
+  cases hk : ns.drop k with
+  | nil =>
+    rw [hk] at hp
+    simp [reach, walk] at hp
+  | cons q qs =>
+    rw [hk] at hm hnd2 hv2 hp
+    obtain ⟨rfl, _, hq⟩ := hm
+    obtain rfl := reach_some_head s next r q qs hp
+    simp only [List.nodup_cons] at hnd2
+    rw [reach_eq_of_dseg s next prev qs _ _ hq hnd2.2 (fun q hq => hv2 q (by simp [hq]))]
+
+/-- A doubly linked list from `p` to nil, with `b` as the `prev` of its first
+node, its nodes each one time and in use: these are `reach next p`. -/
+def dlist (s : Store α) (next prev : α → Option (Ref α)) (p b : Option (Ref α)) : Prop :=
+  s.dseg next prev p b (s.reach next p) none ∧ (s.reach next p).Nodup ∧
+    ∀ q ∈ s.reach next p, s.valid q
+
+theorem dlist_iff (s : Store α) (next prev : α → Option (Ref α)) (p b : Option (Ref α)) :
+    s.dlist next prev p b ↔ ∃ ns, s.dseg next prev p b ns none ∧ ns.Nodup ∧ ∀ q ∈ ns, s.valid q := by
+  constructor
+  · intro h; exact ⟨_, h⟩
+  · rintro ⟨ns, h1, h2, h3⟩
+    rw [dlist, reach_eq_of_dseg s next prev ns p b h1 h2 h3]
+    exact ⟨h1, h2, h3⟩
+
+end Store
+
+/-- The store of the marked type `α` in the heap `σ`. The translator makes
+one instance for each marked type, with the field of `σ` for `α`. -/
+class HasStore (σ : Type) (α : Type) where
+  store : σ → Store α
+  setStore : σ → Store α → σ
+  store_setStore : ∀ h s, store (setStore h s) = s
+
+attribute [simp] HasStore.store_setStore
+
+/-- A function that reads or writes a marked type. -/
+abbrev HeapM (σ : Type) := StateT σ GoM
+
+namespace Heap
+
+variable {σ α : Type} [HasStore σ α]
+
+/-- The value at the pointer `p` in the heap `h`, for contracts: a nil
+pointer reads as the zero value, as a contract reads a pointer of the value
+model. -/
+def at! [Inhabited α] (h : σ) (p : Option (Ref α)) : α :=
+  match p with
+  | some r => (HasStore.store h).read r
+  | none => default
+
+@[simp] theorem at!_some [Inhabited α] (h : σ) (r : Ref α) :
+    at! h (some r) = (HasStore.store h).read r := rfl
+
+/-- The address of a pointer that is not nil, or a panic. -/
+@[spec] def addr (p : Option (Ref α)) : HeapM σ (Ref α) :=
+  match p with
+  | some r => pure r
+  | none => throw (.panic "invalid memory address or nil pointer dereference")
+
+/-- Go `*p`: the value at `p`. It panics if `p` is nil. -/
+@[spec] def load (p : Option (Ref α)) : HeapM σ α := do
+  let r ← addr p
+  let h ← get
+  return (HasStore.store h).read r
+
+/-- Go `*p = v`. It panics if `p` is nil. -/
+@[spec] def store (p : Option (Ref α)) (v : α) : HeapM σ Unit := do
+  let r ← addr p
+  modify fun h => HasStore.setStore h ((HasStore.store h).write r v)
+
+/-- A change through a pointer, such as `p.f = v` or `p.items[i] = v`: `f`
+changes the value, in the value model (it can panic). It panics if `p` is
+nil. -/
+@[spec] def modify (p : Option (Ref α)) (f : α → GoM α) : HeapM σ Unit := do
+  let v ← load p
+  let v' ← (f v : GoM α)
+  store p v'
+
+/-- Go `&T{…}` and `new(T)`: a new address with the value `v`. -/
+@[spec] def new (v : α) : HeapM σ (Option (Ref α)) :=
+  modifyGet fun h =>
+    let (r, s) := (HasStore.store h).alloc v
+    (some r, HasStore.setStore h s)
+
+/-- The facts of the precondition about the heap at the call `h0` can be
+hypotheses of the proof: a proof of a triple whose precondition is
+`h = h0 ∧ P h` can assume `P h0`, and then prove the triple with the
+precondition `h = h0` only. The contract of a `HeapM` function has this
+form. -/
+theorem triple_at {β : Type} {x : HeapM σ β} {h0 : σ} {P : σ → Prop} {Q : β → σ → Prop}
+    (hx : P h0 → ⦃ fun h => h = h0 ⦄ x ⦃ Q ⦄) : ⦃ fun h => h = h0 ∧ P h ⦄ x ⦃ Q ⦄ := by
+  constructor
+  intro h ⟨e, hp⟩
+  subst e
+  exact (hx hp).le_wp h rfl
+
+/-- The form of a contract that `vcgen` uses at a call. A contract of a
+`HeapM` function is proved for each heap at the call `h0`:
+`⦃ fun h => h = h0 ∧ P h ⦄ x ⦃ Q h0 ⦄`. At a call, `vcgen` needs a triple
+whose postcondition is the rest of the caller (`post`): the caller must show
+`P` of the heap now, and that `post` is true of each result and heap that
+`Q` permits. `go_heap_spec` makes this triple from the contract. -/
+theorem triple_call {β : Type} {x : HeapM σ β} {P : σ → Prop} {Q : σ → β → σ → Prop}
+    (hx : ∀ h0, ⦃ fun h => h = h0 ∧ P h ⦄ x ⦃ Q h0 ⦄) (post : β → σ → Prop) :
+    ⦃ fun h => P h ∧ ∀ r h', Q h r h' → post r h' ⦄ x ⦃ post ⦄ := by
+  constructor
+  intro h ⟨hp, hq⟩
+  have := (hx h).le_wp h ⟨rfl, hp⟩
+  exact WP.wp_monotone_post (x := x) (fun r h' => hq r h') h this
+
+end Heap
+
+end Go2Lean
+
+open Lean Elab Tactic Meta in
+/-- `go_split_ands` splits each hypothesis `a ∧ b`, and each `∃ x, p x`. -/
+elab "go_split_ands" : tactic => do
+  for _ in [0:256] do
+    let some h ← withMainContext do
+        (← getLCtx).findDeclM? fun d => do
+          if d.isImplementationDetail then return none
+          let ty ← instantiateMVars d.type
+          if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then return some d.fvarId
+          return none
+      | return
+    liftMetaTactic fun g => do
+      let gs ← g.cases h
+      return gs.toList.map (·.mvarId)
+
+open Lean Elab Tactic Meta in
+/-- `go_ne_symm` adds `b ≠ a` for each hypothesis `a ≠ b` (or `¬ a = b`) of
+addresses, so that `simp` decides `if b = a` as well as `if a = b`. -/
+elab "go_ne_symm" : tactic => withMainContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    let some p := ty.not? | continue
+    let some (t, a, b) := p.eq? | continue
+    unless (← whnfR t).isAppOf ``Go2Lean.Ref do continue
+    let pf ← mkAppM ``Ne.symm #[mkFVar d.fvarId]
+    let ty' ← mkAppM ``Ne #[b, a]
+    liftMetaTactic fun g => do
+      let (_, g') ← (← g.assert (← mkFreshUserName `hne) ty' pf).intro1
+      return [g']
+
+/-- `go_heap_simp` puts a verification condition of a `HeapM` function in a
+normal form: it splits the hypotheses, substitutes the pointers and the heap
+at the call, and reads each store through the writes (`Store.read_write`):
+a read of the address that was written is the new value, and a read of
+another address is the old value. A store of another type is not changed by
+a write (the `simp` lemmas of `HasStore`). -/
+syntax "go_heap_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
+macro_rules
+  | `(tactic| go_heap_simp) => `(tactic| go_heap_simp [])
+  | `(tactic| go_heap_simp [$ls,*]) => `(tactic| (
+    go_split_ands <;> (try subst_vars) <;>
+    (try simp only [Option.some.injEq] at *) <;> (try subst_vars) <;>
+    (try simp only [ne_eq] at *) <;> go_ne_symm <;>
+    simp_all [Go2Lean.Heap.at!, $ls,*] <;>
+    (try (go_split_ands <;> go_ne_symm <;> (try simp_all [Go2Lean.Heap.at!, $ls,*])))))
+
+open Lean Elab Tactic Meta in
+/-- `go_subst_some h`, with `h : e = some x`: for each other hypothesis
+`e = some y` with a variable `y`, it substitutes `x` for `y`. A verification
+condition loads a pointer field one time for each use (`(← load c).order`),
+and each load gives a new variable; a contract fact such as
+`h : c.order = some rl` says that they are all `rl`. -/
+elab "go_subst_some " h:term : tactic => do
+  for _ in [0:64] do
+    let found ← withMainContext do
+      let hv ← elabTerm h none
+      let ty ← instantiateMVars (← inferType hv)
+      let some (_, e, rhs) := ty.eq? | throwError "go_subst_some: not an equation: {ty}"
+      for d in ← getLCtx do
+        if d.isImplementationDetail then continue
+        let t ← instantiateMVars d.type
+        let some (_, e', rhs') := t.eq? | continue
+        unless rhs'.isAppOfArity ``Option.some 2 && (rhs'.getArg! 1).isFVar do continue
+        if rhs' == rhs then continue
+        unless ← isDefEq e' e do continue
+        -- `y = x`: `substCore` replaces `y`, the left side.
+        let pf ← mkAppM ``Option.some.inj #[← mkEqTrans (← mkEqSymm d.toExpr) hv]
+        return some pf
+      return none
+    let some pf := found | return
+    liftMetaTactic fun g => do
+      let (fv, g) ← (← g.assert (← mkFreshUserName `e) (← inferType pf) pf).intro1P
+      let (_, g) ← substCore g fv (symm := false)
+      return [g]

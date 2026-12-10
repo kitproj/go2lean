@@ -28,4 +28,5 @@ import Go2Lean.Str
 import Go2Lean.Unsigned
 import Go2Lean.Sub
 import Go2Lean.Ptr
+import Go2Lean.Heap
 import Go2Lean.Tactic
