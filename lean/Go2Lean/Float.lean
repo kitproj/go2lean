@@ -3,9 +3,10 @@ Models of floating-point numbers (issue #60): `float64` is the Lean `Float`
 and `float32` is `Float32`, and the models of `math` and `strconv` functions
 on them.
 
-Lean's `Float` operations are `opaque` to the kernel: a proof cannot unfold
-`a + b` or `a < b`, so it knows no value and no order of a float. What a proof
-about a function with floats shows is:
+`vcgen` and `simp` do not unfold Lean's `Float` operations: a proof with them
+knows no value and no order of a float (the kernel of Lean 4.36 can compute one,
+`Float.Model`, so `decide` can show a value for one input). What a proof about a
+function with floats shows is:
 
 * the function does not panic (a float operation never panics: division by
   zero gives an infinity or NaN, as in Go),
@@ -22,7 +23,7 @@ are `opaque` functions of their arguments, as `sprintfText` is.
 | Go | Model |
 |---|---|
 | `float64(x)` for an integer `x`, `float32(x)` | `Int64.toFloat`, `UInt64.toFloat`, `Int64.toFloat32`, `UInt64.toFloat32` |
-| `int(f)` and the other integer types | `floatToInt` (for a value out of range, or NaN, Go gives a value that depends on the machine: the model gives `Int64.minValue`, as `amd64` does) |
+| `int(f)`, `int64(f)`, `int32(f)`, …, `uint8(f)` | `floatToInt`, `floatToInt32`, `floatToInt16`, `floatToInt8`, `floatToUInt64`, `floatToUInt32`, `floatToUInt16`, `floatToUInt8` (exact if the value fits; for a value out of range, or NaN, Go gives a value that depends on the machine, and the model does not know it: `floatOutInt64 f` and the others are `opaque`) |
 | `float64(f32)`, `float32(f64)` | `Float32.toFloat`, `Float.toFloat32` |
 | `math.IsNaN(f)`, `math.IsInf(f, sign)`, `math.Inf(sign)`, `math.NaN()` | `Std.mathIsNaN`, `Std.mathIsInf`, `Std.mathInf`, `Std.mathNaN` |
 | `math.Abs(f)`, `math.Floor(f)`, `math.Ceil(f)`, `math.Sqrt(f)` | `Std.mathAbs`, `Std.mathFloor`, `Std.mathCeil`, `Std.mathSqrt` |
@@ -45,44 +46,115 @@ instance : GoShow Float := ⟨fun f => if f.isNaN then "NaN" else toString f.toB
 
 instance : GoShow Float32 := ⟨fun f => if f.isNaN then "NaN" else toString f.toBits⟩
 
-/-- Go `int(f)` and `int64(f)`: the value truncated toward zero. For NaN and
-for a value that does not fit, Go gives a value that depends on the machine;
-the model gives `Int64.minValue`, as `amd64` does. -/
+/-! Go `T(f)` for a float `f` and an integer type `T` (issue #145). Go discards the
+fraction (truncation toward zero). If the result does not fit in `T`, or `f` is NaN or
+an infinity, the Go spec says that the value depends on the implementation: `amd64`
+gives `MinInt64` for `int64(f)` and `arm64` the nearest value of the type, and the
+compiler can fold a conversion of a value that it knows on the machine that builds
+the program. So the model does not know that value: it is `floatOutInt64 f` (and the
+others), an `opaque` function of `f` and the type. A float `f32` is converted as
+`Float32.toFloat f32`, which is exact. The compiled code of each `floatOut…` is a
+`placeholder` that gives what `amd64` gives (`amd64Int64` and the others), so the
+differential test compares the model with Go on `amd64`, and `go2lean refute` does
+not decide with it. -/
+
+/-- What `amd64` gives for `int64(f)` (the instruction `CVTTSD2SQ`): `MinInt64` for NaN
+and for a value out of range. Only for the compiled code of `floatOutInt64`. -/
+def amd64Int64 (f : Float) : Int64 :=
+  if f ≥ -9223372036854775808.0 ∧ f < 9223372036854775808.0 then f.toInt64 else Int64.minValue
+
+/-- What `amd64` gives for `int32(f)` (`CVTTSD2SL`): `MinInt32` for NaN and for a value
+out of range. Go converts to `int16`, `int8`, `uint16` and `uint8` through it. -/
+def amd64Int32 (f : Float) : Int32 :=
+  if f > -2147483649.0 ∧ f < 2147483648.0 then f.toInt32 else Int32.minValue
+
+/-- What `amd64` gives for `uint64(f)`: `int64(f)` below 2^63, and `int64(f - 2^63)` with
+the high bit set from 2^63 (also for NaN). Go converts to `uint32` through `int64(f)`. -/
+def amd64UInt64 (f : Float) : UInt64 :=
+  if f < 9223372036854775808.0 then (amd64Int64 f).toUInt64
+  else (amd64Int64 (f - 9223372036854775808.0)).toUInt64 ||| 0x8000000000000000
+
+/-- `int64(f)` (and `int(f)`) out of range or NaN: a value that the model does not know. -/
+opaque floatOutInt64 : Float → Int64 := fun f => placeholder "floatOutInt64" fun _ => amd64Int64 f
+/-- `int32(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutInt32 : Float → Int32 := fun f => placeholder "floatOutInt32" fun _ => amd64Int32 f
+/-- `int16(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutInt16 : Float → Int16 := fun f => placeholder "floatOutInt16" fun _ => (conv (amd64Int32 f) : Int16)
+/-- `int8(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutInt8 : Float → Int8 := fun f => placeholder "floatOutInt8" fun _ => (conv (amd64Int32 f) : Int8)
+/-- `uint64(f)` (and `uint(f)`) out of range or NaN: a value that the model does not know. -/
+opaque floatOutUInt64 : Float → UInt64 := fun f => placeholder "floatOutUInt64" fun _ => amd64UInt64 f
+/-- `uint32(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutUInt32 : Float → UInt32 := fun f => placeholder "floatOutUInt32" fun _ => (conv (amd64Int64 f) : UInt32)
+/-- `uint16(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutUInt16 : Float → UInt16 := fun f => placeholder "floatOutUInt16" fun _ => (conv (amd64Int32 f) : UInt16)
+/-- `uint8(f)` out of range or NaN: a value that the model does not know. -/
+opaque floatOutUInt8 : Float → UInt8 := fun f => placeholder "floatOutUInt8" fun _ => (conv (amd64Int32 f) : UInt8)
+
+/-- Go `int64(f)` and `int(f)`: `f` truncated toward zero if it fits (from -2^63 to
+2^63 - 1), else `floatOutInt64 f`. -/
 def floatToInt (f : Float) : Int64 :=
-  if f.isNaN || decide (f ≥ 9223372036854775808.0) || decide (f < -9223372036854775808.0) then
-    Int64.minValue
-  else f.toInt64
+  if f ≥ -9223372036854775808.0 ∧ f < 9223372036854775808.0 then f.toInt64 else floatOutInt64 f
+
+/-- Go `int32(f)`: `f` truncated toward zero if it fits, else `floatOutInt32 f`. -/
+def floatToInt32 (f : Float) : Int32 :=
+  if f > -2147483649.0 ∧ f < 2147483648.0 then f.toInt32 else floatOutInt32 f
+
+/-- Go `int16(f)`: `f` truncated toward zero if it fits, else `floatOutInt16 f`. -/
+def floatToInt16 (f : Float) : Int16 :=
+  if f > -32769.0 ∧ f < 32768.0 then f.toInt16 else floatOutInt16 f
+
+/-- Go `int8(f)`: `f` truncated toward zero if it fits, else `floatOutInt8 f`. -/
+def floatToInt8 (f : Float) : Int8 :=
+  if f > -129.0 ∧ f < 128.0 then f.toInt8 else floatOutInt8 f
+
+/-- Go `uint64(f)` and `uint(f)`: `f` truncated toward zero if it fits (from 0 to
+2^64 - 1; a value above -1 truncates to 0), else `floatOutUInt64 f`. -/
+def floatToUInt64 (f : Float) : UInt64 :=
+  if f > -1.0 ∧ f < 18446744073709551616.0 then f.toUInt64 else floatOutUInt64 f
+
+/-- Go `uint32(f)`: `f` truncated toward zero if it fits, else `floatOutUInt32 f`. -/
+def floatToUInt32 (f : Float) : UInt32 :=
+  if f > -1.0 ∧ f < 4294967296.0 then f.toUInt32 else floatOutUInt32 f
+
+/-- Go `uint16(f)`: `f` truncated toward zero if it fits, else `floatOutUInt16 f`. -/
+def floatToUInt16 (f : Float) : UInt16 :=
+  if f > -1.0 ∧ f < 65536.0 then f.toUInt16 else floatOutUInt16 f
+
+/-- Go `uint8(f)`: `f` truncated toward zero if it fits, else `floatOutUInt8 f`. -/
+def floatToUInt8 (f : Float) : UInt8 :=
+  if f > -1.0 ∧ f < 256.0 then f.toUInt8 else floatOutUInt8 f
 
 /-- Go `x == y` on floats: false if one is NaN, and `0 == -0`. -/
 abbrev floatEq (a b : Float) : Bool := a == b
 
 /-- The text of `strconv.FormatFloat(f, fmt, prec, bitSize)`. -/
-opaque formatFloatText : Float → UInt8 → Int64 → Int64 → GoString := fun _ _ _ _ => unknownText
+opaque formatFloatText : Float → UInt8 → Int64 → Int64 → GoString := fun _ _ _ _ => placeholder "formatFloatText" fun _ => unknownText
 
 /-- The value that `strconv.ParseFloat(s, bitSize)` gives. -/
-opaque parseFloatValue : GoString → Int64 → Float := fun _ _ => 0.0
+opaque parseFloatValue : GoString → Int64 → Float := fun _ _ => placeholder "parseFloatValue" fun _ => 0.0
 
 /-- The error that `strconv.ParseFloat(s, bitSize)` gives. -/
-opaque parseFloatError : GoString → Int64 → Option Err := fun _ _ => none
+opaque parseFloatError : GoString → Int64 → Option Err := fun _ _ => placeholder "parseFloatError" fun _ => none
 
 /-- The value of `math.Pow(x, y)`. Go computes `Pow`, `Exp` and `Log` in its own code
 (`Exp` in assembly on `amd64`), and its result can differ from the C library in
 the last bit, so the model does not claim a value: the value is `opaque` (the
 compiled model uses the C library, which is not always the Go result in the last bit).
 So `examples/mathfuncs` has these functions in a file that `run-diff` does not run. -/
-opaque powValue : Float → Float → Float := fun x y => x.pow y
+opaque powValue : Float → Float → Float := fun x y => placeholder "powValue" fun _ => x.pow y
 
 /-- The value of `math.Exp(x)`: `opaque`, see `powValue`. -/
-opaque expValue : Float → Float := fun x => x.exp
+opaque expValue : Float → Float := fun x => placeholder "expValue" fun _ => x.exp
 
 /-- The value of `math.Log(x)`: `opaque`, see `powValue`. -/
-opaque logValue : Float → Float := fun x => x.log
+opaque logValue : Float → Float := fun x => placeholder "logValue" fun _ => x.log
 
 /-- The value of `math.Log2(x)`: `opaque`, see `powValue`. -/
-opaque log2Value : Float → Float := fun x => x.log2
+opaque log2Value : Float → Float := fun x => placeholder "log2Value" fun _ => x.log2
 
 /-- The value of `math.Log10(x)`: `opaque`, see `powValue`. -/
-opaque log10Value : Float → Float := fun x => x.log10
+opaque log10Value : Float → Float := fun x => placeholder "log10Value" fun _ => x.log10
 
 /-- Whether the sign bit of `x` is set (`math.Signbit`). -/
 def floatSignbit (x : Float) : Bool := (x.toBits >>> 63) != 0

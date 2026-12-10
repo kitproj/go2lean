@@ -8,7 +8,8 @@ set_option linter.unusedVariables false
 namespace nomodeltrusted
 
 /-- `func Fields(s string) int` (input.go:17), trusted: go2lean did not translate its body. -/
-opaque Fields (s : GoString) : GoM Int64
+opaque Fields (s : GoString) : GoM Int64 :=
+  placeholder "Fields" fun _ => default
 
 /-- The contract of `Fields`. -/
 abbrev Fields.spec : Prop :=

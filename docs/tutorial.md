@@ -179,11 +179,22 @@ Clamp(0, 5, 1)
   Lean: 5
   Go:   5
   The contract of Clamp is false for this input: Lean proved Clamp.refuted : ¬ Clamp.spec, by decide.
+  Axioms of the proof: propext, Classical.choice, Quot.sound.
 ```
 
 The first argument is the package directory and the function, `./mathx.Clamp` (a method is `./mathx.T.M`; in the directory of the package, `mathx.Clamp` also works). The other arguments are Go literals, one for each parameter, with the receiver first. The arguments of a `...` parameter are its elements, as in a Go call. A literal can be an integer, a string, a bool, a slice, an array, a map or a struct, of the types that `run-diff` can make, and it can name the types and constants of the package: `Span{Lo: 5, Hi: 2}`, `[]int{1, -4}`, `map[string]int{"a": -1}`, `Kind(3)`, `[]byte("ab")`. A string literal has quotes, so the shell needs them in quotes: `'"9223372037"'`.
 
-`refute` runs `gen` on the package (as `check` does) and builds its generated module. Then it runs the call in the Lean model and in Go, as `run-diff` does, and prints both results: a value, or a panic and its message. If the model shows that the contract is false, Lean checks the theorem `F.refuted : ¬ F.spec`. The proof is `decide`: the Lean kernel computes the model for the input. When the kernel cannot compute it (most `for` loops), the proof is `native_decide`, which runs the compiled model as `run-diff` does, and trusts the Lean compiler; `refute` says which one it used. The exit code is 0 if Lean proved the theorem.
+`refute` runs `gen` on the package (as `check` does) and builds its generated module. Then it runs the call in the Lean model and in Go, as `run-diff` does, and prints both results: a value, or a panic and its message. If the model shows that the contract is false, Lean checks the theorem `F.refuted : ¬ F.spec`. The proof is `decide`: the Lean kernel computes the model for the input. When the kernel cannot compute it (most `for` loops), the proof is `native_decide`, which runs the compiled model as `run-diff` does, and trusts the Lean compiler; `refute` says which one it used, and lists the axioms of the proof. The exit code is 0 if Lean proved the theorem.
+
+Some models have no value that a proof can see: `time.ParseDuration`, a float converted to an integer type that cannot hold it, the text of `fmt.Errorf`, a trusted function, the order of a `range` over a map. They are `opaque`, and the compiled model gives a stand-in for them, which is not what Go gives. If the call reaches one, `refute` does not decide with the compiled result. It tries `decide`, which cannot open an `opaque` definition, and if the kernel cannot prove the theorem without the stand-in, it says "Cannot decide" and names the models:
+
+```sh
+$ go2lean refute ./dur.Nanos '"1h"'
+Nanos("1h")
+  Lean: 0 (model only: the compiled model reaches parseDurationError, parseDurationValue)
+  Go:   3600000000000
+  Cannot decide: the model reaches parseDurationError, parseDurationValue, whose value the model does not know (…).
+```
 
 An input is not a counterexample if the contract holds for it, if it does not meet the requires lines, or if the model panics and the contract has `//lean:may_panic`:
 
@@ -204,6 +215,7 @@ With the requires line `lo <= hi`, `refute ./mathx.Clamp 0 5 1` says that the in
 go2lean refute: the contract of Clamp is false for Clamp(0, 5, 1).
 Lean: 5
 Go:   5
+Axioms: propext, Classical.choice, Quot.sound.
 Check it with lake env lean <this file>, in the directory of go.mod.
 -/
 import mathx.mathx_gen
@@ -213,6 +225,8 @@ namespace mathx
 
 theorem Clamp.refuted : ¬ Clamp.spec := fun h =>
   GoM.not_triple (h (0 : Int64) (5 : Int64) (1 : Int64)) (by decide) (by decide)
+
+#print axioms Clamp.refuted
 
 end mathx
 ```

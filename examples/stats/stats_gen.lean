@@ -20,7 +20,8 @@ abbrev Median.spec : Prop :=
     ⦃ (a.size : Int) > 0 ⦄ Median a ⦃ fun (result, a') => (((a'.size : Int) = (a.size : Int)) ∧ (a'.data.toList.Perm a.data.toList)) ∧ (∀ (p : Int) (q : Int), (((0 ≤ p) ∧ (p ≤ q)) ∧ (q < (a'.size : Int))) → (((a'.at! p.toNat).toInt) ≤ ((a'.at! q.toNat).toInt))) ∧ (result.toInt = ((a'.at! (Int.tdiv (a'.size : Int) 2).toNat).toInt)) ⦄
 
 /-- `func Trusted(x int) int` (stats.go:24), trusted: go2lean did not translate its body. -/
-opaque Trusted (x : Int64) : GoM Int64
+opaque Trusted (x : Int64) : GoM Int64 :=
+  placeholder "Trusted" fun _ => default
 
 /-- The contract of `Trusted`. -/
 abbrev Trusted.spec : Prop :=

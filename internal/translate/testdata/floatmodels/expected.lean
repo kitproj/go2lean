@@ -19,14 +19,23 @@ structure Vec where
 
 /-- `func Convert(i int, u uint8, f float64, g float32) (float64, float32, int, int8, uint16, float64)` (input.go:16) -/
 def Convert (i : Int64) (u : UInt8) (f : Float) (g : Float32) : GoM (Float × Float32 × Int64 × Int8 × UInt16 × Float) := do
-  return (((Int64.toFloat i) + (UInt64.toFloat (conv u : UInt64))), ((Float.toFloat32 f) * g), (floatToInt f), (conv (floatToInt (Float32.toFloat g)) : Int8), (conv (floatToInt f) : UInt16), (Float32.toFloat g))
+  return (((Int64.toFloat i) + (UInt64.toFloat (conv u : UInt64))), ((Float.toFloat32 f) * g), (floatToInt f), (floatToInt8 (Float32.toFloat g)), (floatToUInt16 f), (Float32.toFloat g))
 
 /-- The contract of `Convert`. -/
 abbrev Convert.spec : Prop :=
   ∀ (i : Int64) (u : UInt8) (f : Float) (g : Float32),
     ⦃ True ⦄ Convert i u f g ⦃ fun _ => True ⦄
 
-/-- `func Compare(a float64, b float64) (bool, bool, bool, bool, bool)` (input.go:20) -/
+/-- `func ToInts(f float64, g float32) (int32, int16, uint64, uint32, uint8, uint, int64)` (input.go:24) -/
+def ToInts (f : Float) (g : Float32) : GoM (Int32 × Int16 × UInt64 × UInt32 × UInt8 × UInt64 × Int64) := do
+  return ((floatToInt32 f), (floatToInt16 (Float32.toFloat g)), (floatToUInt64 f), (floatToUInt32 (Float32.toFloat g)), (floatToUInt8 f), (floatToUInt64 f), (floatToInt (Float32.toFloat g)))
+
+/-- The contract of `ToInts`. -/
+abbrev ToInts.spec : Prop :=
+  ∀ (f : Float) (g : Float32),
+    ⦃ True ⦄ ToInts f g ⦃ fun _ => True ⦄
+
+/-- `func Compare(a float64, b float64) (bool, bool, bool, bool, bool)` (input.go:28) -/
 def Compare (a : Float) (b : Float) : GoM (Bool × Bool × Bool × Bool × Bool) := do
   return (decide (a < b), decide (a ≤ b), (a == b), (!(a == b)), decide (a ≥ b))
 
@@ -35,7 +44,7 @@ abbrev Compare.spec : Prop :=
   ∀ (a : Float) (b : Float),
     ⦃ True ⦄ Compare a b ⦃ fun _ => True ⦄
 
-/-- `func Limits() (float64, float32, float64)` (input.go:24) -/
+/-- `func Limits() (float64, float32, float64)` (input.go:32) -/
 def Limits : GoM (Float × Float32 × Float) := do
   return ((Float.ofBits 0x7fefffffffffffff), (Float32.ofBits 0x3fc00000), (Float.ofBits 0xbfd0000000000000))
 
@@ -43,7 +52,7 @@ def Limits : GoM (Float × Float32 × Float) := do
 abbrev Limits.spec : Prop :=
   ⦃ True ⦄ Limits ⦃ fun _ => True ⦄
 
-/-- `func Checks(x float64) bool` (input.go:28) -/
+/-- `func Checks(x float64) bool` (input.go:36) -/
 def Checks (x : Float) : GoM Bool := do
   return (← if (← if (← if (← Std.mathIsNaN x) then pure true else (do return (← Std.mathIsInf x 0))) then pure true else (do return decide ((← Std.mathAbs x) > (Float.ofBits 0x41cdcd6500000000)))) then pure true else (do return ((← Std.mathFloor x) == (← Std.mathCeil x))))
 
@@ -52,7 +61,7 @@ abbrev Checks.spec : Prop :=
   ∀ (x : Float),
     ⦃ True ⦄ Checks x ⦃ fun _ => True ⦄
 
-/-- `func Text(x float64, v Vec) string` (input.go:32) -/
+/-- `func Text(x float64, v Vec) string` (input.go:40) -/
 def Text (x : Float) (v : Vec) : GoM GoString := do
   let s : GoString := (← Std.strconvFormatFloat x 103 (-1) 64)
   let r ← Std.strconvParseFloat s 64
@@ -67,7 +76,7 @@ abbrev Text.spec : Prop :=
   ∀ (x : Float) (v : Vec),
     ⦃ True ⦄ Text x v ⦃ fun _ => True ⦄
 
-/-- `func Zero() Vec` (input.go:41) -/
+/-- `func Zero() Vec` (input.go:49) -/
 def Zero : GoM Vec := do
   let mut v : Vec := {}
   v := { v with X := v.X + (Float.ofBits 0x3ff0000000000000) }

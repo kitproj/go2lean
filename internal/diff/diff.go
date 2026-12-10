@@ -366,6 +366,18 @@ var floatEdges = []uint64{
 	0x0000000000000001, 0x0010000000000000, // the smallest values
 	0x7ff0000000000000, 0xfff0000000000000, // +Inf, -Inf
 	0x7ff8000000000001, // NaN
+	// The limits of the conversions to integer types (issue #145).
+	0x405ff9999999999a, 0xc0601ccccccccccd, // the limits of int8
+	0x4060000000000000, 0xc060200000000000, // just out of int8
+	0x406ffccccccccccd, 0x4070000000000000, // the limit of uint8, and out of it
+	0x40dffff99999999a, 0xc0e0001ccccccccd, // the limits of int16
+	0x40e0000000000000, 0xc0e0002000000000, // just out of int16
+	0x40effffccccccccd, 0x40f0000000000000, // the limit of uint16, and out of it
+	0x41dffffffff9999a, 0xc1e00000001ccccd, // the limits of int32
+	0x41e0000000000000, 0xc1e0000000200000, // just out of int32
+	0x41effffffffccccd, 0x41f0000000000000, // the limit of uint32, and out of it
+	0xbfeccccccccccccd, 0x41ead27480000000, // truncates to 0; int32 of the issue (#145)
+	0x43efffffffffffff, 0x43f0000000000000, // the largest float64 below 2^64, and 2^64
 }
 
 // float makes a float input: a float64 from the edge values and from random

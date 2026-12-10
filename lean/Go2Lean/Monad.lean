@@ -54,6 +54,18 @@ abbrev GoIO := StateT World GoM
 /-- The tick of a new call of an input. -/
 def World.fresh : GoIO Nat := modifyGet fun w => (w.tick, { w with tick := w.tick + 1 })
 
+/-- The compiled code of a model whose Lean value is not Go's (issue #144): the
+witness of an `opaque` value that a proof does not know (`parseDurationValue`,
+`nowTime`, a trusted function), or a stand-in that the compiled model uses in
+place of a value that the proofs do not know (`GoMap.order`, `shared`). It gives
+`x ()`, and it prints the line `GO2LEAN-PLACEHOLDER name` on the standard error
+(`dbgTrace`). `go2lean refute` reads the line: a result that reaches such a value
+is the result of the stand-in, and not what Go gives, so `refute` does not decide
+the contract with it. The kernel never sees this code: it cannot open an `opaque`
+definition. -/
+def placeholder {α : Type} (name : String) (x : Unit → α) : α :=
+  dbgTrace ("GO2LEAN-PLACEHOLDER " ++ name) x
+
 end Go2Lean
 
 namespace Go2Lean

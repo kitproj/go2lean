@@ -437,7 +437,9 @@ func (f *funcCtx) trustedDecl(name string, tbinders, binders, tparams, params []
 	for _, bd := range append(append([]string{}, tbinders...), binders...) {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : %s %s\n", f.monad(), atom(resultType))
+	// The compiled code is a placeholder (issue #144): go2lean refute does
+	// not decide with the witness of a trusted function.
+	fmt.Fprintf(&b, " : %s %s :=\n  placeholder %q fun _ => default\n", f.monad(), atom(resultType), name)
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
 	fmt.Fprintf(&b, "\n/-- The contract of `%s` is trusted (//lean:trusted). -/\n", fd.Name.Name)
 	fmt.Fprintf(&b, "axiom %s.trusted : %s.spec\ngo_spec %s.trusted\n", name, name, name)

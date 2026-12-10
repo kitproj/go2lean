@@ -1148,14 +1148,16 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 		if f32(from) {
 			x = "(Float32.toFloat " + x + ")"
 		}
+		// Exact if the value fits in the type; else a value that the
+		// model does not know (issue #145).
 		lt := t.leanType(to.Underlying(), c)
 		switch lt {
 		case "Int64":
 			return "(floatToInt " + x + ")"
-		case "UInt64":
-			return t.unsupported(c, "conversion of a float to "+types.TypeString(to, t.qualifier)+" (Go gives a value that depends on the machine for a float that is negative or at least 2^63)")
+		case "Int32", "Int16", "Int8", "UInt64", "UInt32", "UInt16", "UInt8":
+			return "(floatTo" + lt + " " + x + ")"
 		}
-		return "(conv (floatToInt " + x + ") : " + lt + ")"
+		return t.unsupported(c, "conversion of a float to "+types.TypeString(to, t.qualifier))
 	}
 	return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
 }

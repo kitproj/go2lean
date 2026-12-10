@@ -11,9 +11,6 @@ func Equal(a, b P) bool { return a == b }
 //lean:ensures true
 func Arrays(a, b [2]float64) bool { return a == b }
 
-//lean:ensures true
-func ToUint(f float64) uint64 { return uint64(f) }
-
 //lean:ensures result == x
 func InContract(x float64) float64 { return x }
 
