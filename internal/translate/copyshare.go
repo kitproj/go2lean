@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"strings"
 )
 
 // sharedCopies checks the copies of a body that share memory with the place
@@ -39,6 +40,7 @@ type sharedCopies struct {
 	copies map[*types.Var][]copyFrom // the places each local is a copy of
 	memo   map[*types.Var][]copyFrom // the origins of each local, by chains
 	busy   map[*types.Var]bool
+	fresh  map[*types.Var]bool // freshLocals of the body, when needed
 }
 
 // copyFrom is a place that a local is a copy of, at the statement at (a
@@ -212,6 +214,392 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 		}
 	}
+	// Stores of values that share memory with a place (issue #104).
+	sc.checkStores(writes, seen)
+}
+
+// checkStores checks the stores of a body (issue #104): a slice, a map, a
+// pointer, or a struct or an array value with one in it, that goes into a
+// place that the checks of locals do not follow: a field, an element, a map
+// entry, a parameter, a variable of the package, an argument of append, an
+// element of a literal stored in one of these, or a channel. If the value
+// can share memory with another place that lives on (a parameter, a field,
+// an element, *p, a variable of the package, a local that is read later, or
+// the result of a call that can share an argument), Go has two names for
+// the memory and the model has two copies of it. So a store is an error in
+// a function that writes memory behind a slice, a map or a pointer, and a
+// store into a variable of the package or a channel is an error in any
+// function: the rest of the program can write the memory. A new value (a
+// literal, make, nil, the result of a call that gives new memory, a new
+// local that is not read after the store) is not an error.
+//
+// A store into a local is not checked here: localCopies and sharedCopies
+// follow the locals. A function with no write can store a value into a
+// local and return it: findResShares follows the stores into the fields
+// and the elements of a local, and the arguments of append, so the caller
+// knows that the result shares memory with the arguments.
+func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bool) {
+	f := sc.lc.f
+	t := f.t
+	wrote := false
+	for _, w := range writes {
+		if w.level >= 1 {
+			wrote = true
+			break
+		}
+	}
+	// store checks the value e (its result res, for a call with more than
+	// one) that goes to dst (nil for an argument of append or a send) at
+	// the statement at. always: the store is an error in any function.
+	var store func(e ast.Expr, res int, at ast.Node, dst ast.Expr, always bool)
+	store = func(e ast.Expr, res int, at ast.Node, dst ast.Expr, always bool) {
+		e = ast.Unparen(e)
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			if cl, ok := ast.Unparen(u.X).(*ast.CompositeLit); ok {
+				e = cl
+			}
+		}
+		if cl, ok := e.(*ast.CompositeLit); ok {
+			// Each element of a literal is stored with it.
+			for _, el := range cl.Elts {
+				if kv, ok := el.(*ast.KeyValueExpr); ok {
+					el = kv.Value
+				}
+				store(el, 0, at, nil, always)
+			}
+			return
+		}
+		if !wrote && !always {
+			return
+		}
+		ty := t.typeOf(e)
+		if tup, ok := ty.(*types.Tuple); ok {
+			if res >= tup.Len() {
+				return
+			}
+			ty = tup.At(res).Type()
+		}
+		if ty == nil || types.IsInterface(ty) || !shareType(ty) && !isRefType(ty) {
+			return
+		}
+		rule := sc.storeRule(e, res, at, dst)
+		pos := t.fset.Position(e.Pos())
+		if rule == "" || seen[pos] {
+			return
+		}
+		seen[pos] = true
+		t.unsupportedShared(e, "a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)", rule)
+	}
+	// dest tells whether the target l of an assignment is a place that the
+	// checks of locals do not follow, and whether it is a variable of the
+	// package.
+	dest := func(l ast.Expr) (bool, bool) {
+		if isBlank(l) {
+			return false, false
+		}
+		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+			v, _ := t.info.Uses[id].(*types.Var)
+			if v == nil || sc.lc.declared(v) {
+				return false, false // a new or a local variable
+			}
+			return true, isGlobalVar(v)
+		}
+		r := f.rootVar(l)
+		return true, r != nil && isGlobalVar(r)
+	}
+	lits := 0
+	var stack []ast.Node
+	ast.Inspect(sc.lc.body, func(n ast.Node) bool {
+		if n == nil {
+			if _, ok := stack[len(stack)-1].(*ast.FuncLit); ok {
+				lits--
+			}
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			lits++
+		case *ast.AssignStmt:
+			if lits > 0 || n.Tok != token.ASSIGN && n.Tok != token.DEFINE {
+				break
+			}
+			if permutes(n) {
+				break // a[i], a[j] = a[j], a[i]
+			}
+			for i, l := range n.Lhs {
+				ok, global := dest(l)
+				if !ok {
+					continue
+				}
+				switch {
+				case len(n.Lhs) == len(n.Rhs):
+					store(n.Rhs[i], 0, n, l, global)
+				case len(n.Rhs) == 1:
+					store(n.Rhs[0], i, n, l, global)
+				}
+			}
+		case *ast.SendStmt:
+			if lits == 0 {
+				store(n.Value, 0, n, nil, true)
+			}
+		case *ast.CallExpr:
+			if lits > 0 || !t.isBuiltinAppend(n) {
+				break
+			}
+			// Only the result of an append that is stored: the value of
+			// an assignment or a declaration (not a range over it, or an
+			// argument of a call).
+			var dst ast.Expr
+			switch p := stack[len(stack)-2].(type) {
+			case *ast.AssignStmt:
+				for i, r := range p.Rhs {
+					if r == n && len(p.Lhs) == len(p.Rhs) {
+						dst = p.Lhs[i]
+					}
+				}
+			case *ast.ValueSpec:
+				for i, r := range p.Values {
+					if r == n && i < len(p.Names) {
+						dst = p.Names[i]
+					}
+				}
+			}
+			if dst == nil {
+				break
+			}
+			at := sc.lc.stmtIn(stack)
+			for i, a := range n.Args {
+				if i == 0 {
+					continue
+				}
+				if i == len(n.Args)-1 && n.Ellipsis.IsValid() {
+					continue // append(a, b...) is an error of its own
+				}
+				store(a, 0, at, nil, false)
+			}
+		}
+		return true
+	})
+}
+
+// permutes tells whether the assignment a permutes places, as a swap
+// a[i], a[j] = a[j], a[i] does: the places on the right are the places on
+// the left. No memory gets a second name.
+func permutes(a *ast.AssignStmt) bool {
+	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
+		return false
+	}
+	count := map[string]int{}
+	for _, l := range a.Lhs {
+		count[types.ExprString(l)]++
+	}
+	for _, r := range a.Rhs {
+		k := types.ExprString(r)
+		if count[k] == 0 {
+			return false
+		}
+		count[k]--
+	}
+	return true
+}
+
+// liveAfterStore tells whether the variable v can be read after the
+// statement at (liveAfter), but not counting the reads after a return that
+// comes after at in a block around it: they do not run after at, as in
+//
+//	e := &Entry{…}
+//	if t.root == nil {
+//		t.root = &Node{entries: []*Entry{e}}
+//		return
+//	}
+//	… e …
+func (f *funcCtx) liveAfterStore(v *types.Var, at ast.Node) bool {
+	if f.fd == nil || f.fd.Body == nil || at == nil {
+		return true
+	}
+	if !f.liveAfter(v, at) {
+		return false
+	}
+	s := f.facts()
+	in := func(n ast.Node, p token.Pos) bool { return n.Pos() <= p && p < n.End() }
+	// The innermost block around at with a return after at.
+	var block ast.Node
+	var end token.Pos
+	for child := at; child != nil && block == nil; child = s.parent[child] {
+		var list []ast.Stmt
+		switch p := s.parent[child].(type) {
+		case *ast.BlockStmt:
+			list = p.List
+		case *ast.CaseClause:
+			list = p.Body
+		case *ast.CommClause:
+			list = p.Body
+		case *ast.FuncLit, nil:
+			return true
+		}
+		for _, st := range list {
+			if _, ok := st.(*ast.ReturnStmt); ok && st.Pos() >= child.End() {
+				block, end = s.parent[child], st.End() // the return reads too
+				break
+			}
+		}
+	}
+	if block == nil {
+		return true
+	}
+	for _, id := range s.uses[v] {
+		if s.setOnly[id] || in(at, id.Pos()) {
+			continue
+		}
+		if s.inLit[id] {
+			return true
+		}
+		if !in(block, id.Pos()) {
+			continue // after the return
+		}
+		if id.Pos() >= at.End() && id.Pos() < end {
+			return true
+		}
+		// A read before at in a loop around at, in the block.
+		for _, l := range s.loops {
+			if in(block, l.Pos()) && in(l, at.Pos()) && in(l, id.Pos()) && !in(l, v.Pos()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// newLocal tells whether the local v of the body holds new memory: its
+// values are new (freshLocals, localCopies), and it is not a copy of a
+// place (sharedCopies). It gives the rule for a copy of v otherwise.
+func (sc *sharedCopies) newLocal(v *types.Var) (bool, string) {
+	lc := sc.lc
+	for _, c := range sc.originsOf(v) {
+		if c.call {
+			return false, RuleSummary
+		}
+		return false, RuleHeap
+	}
+	if lc.vars[v] {
+		if r := lc.rule(v); r != "" {
+			return false, r
+		}
+		return true, ""
+	}
+	if sc.fresh == nil {
+		sc.fresh = lc.f.t.freshLocals(lc.body)
+	}
+	if !sc.fresh[v] {
+		return false, RuleHeap
+	}
+	return true, ""
+}
+
+// storeRule gives the rule for a store of the value e (its result res, for
+// a call) into dst (nil if it is not an assignment) at the statement at,
+// or "" if the value is new or not used after the store.
+func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr) string {
+	lc := sc.lc
+	f := lc.f
+	t := f.t
+	// local gives the rule for a value in the local v.
+	local := func(v *types.Var) string {
+		if ok, rule := sc.newLocal(v); !ok {
+			return rule
+		}
+		if f.liveAfterStore(v, at) {
+			return RuleHeap // two names for new memory
+		}
+		return "" // a move: the local is not used after the store
+	}
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if isNil(t.info, x) {
+			return ""
+		}
+		v, _ := t.info.Uses[x].(*types.Var)
+		switch {
+		case v == nil:
+			return ""
+		case isGlobalVar(v), lc.params[v], f.isParamVar(v), !lc.declared(v):
+			return RuleHeap // the caller or the rest of the program has it
+		}
+		return local(v)
+	case *ast.SelectorExpr, *ast.IndexExpr, *ast.StarExpr:
+		if sel, ok := x.(*ast.SelectorExpr); ok {
+			if s, ok := t.info.Selections[sel]; !ok || s.Kind() != types.FieldVal {
+				if _, isVar := t.info.Uses[sel.Sel].(*types.Var); isVar {
+					return RuleHeap // a variable of another package
+				}
+				return ""
+			}
+		}
+		// A move such as l.head = l.head.next: the old value of the place
+		// has no other name after the store.
+		if dst != nil && strings.HasPrefix(types.ExprString(x), types.ExprString(dst)+".") {
+			return ""
+		}
+		r := f.rootVar(x)
+		switch {
+		case r == nil:
+			if hasCall(t.info, x) {
+				return RuleSummary
+			}
+			return RuleHeap
+		case isGlobalVar(r), lc.params[r], f.isParamVar(r), !lc.declared(r):
+			return RuleHeap
+		}
+		return local(r)
+	case *ast.CallExpr:
+		if tv, ok := t.info.Types[x.Fun]; ok && tv.IsType() {
+			// A conversion: []byte(s) makes new memory.
+			if len(x.Args) == 1 && mayShare(t.typeOf(x.Args[0])) {
+				return sc.storeRule(x.Args[0], 0, at, dst)
+			}
+			return ""
+		}
+		if t.isBuiltinAppend(x) && len(x.Args) > 0 {
+			// The result can share the memory of the first argument.
+			if dst != nil && types.ExprString(x.Args[0]) == types.ExprString(dst) {
+				return ""
+			}
+			return sc.storeRule(x.Args[0], 0, at, nil)
+		}
+		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+			if _, ok := t.info.Uses[id].(*types.Builtin); ok {
+				return "" // make, new: new memory
+			}
+		}
+		args, set := t.sharedArgs(x, res)
+		if set[-1] {
+			return RuleSummary
+		}
+		for j, a := range args {
+			if !set[j] {
+				continue
+			}
+			at2 := t.typeOf(a)
+			if at2 == nil || types.IsInterface(at2) || !mayShare(at2) {
+				continue
+			}
+			a = ast.Unparen(a)
+			if u, ok := a.(*ast.UnaryExpr); ok && u.Op == token.AND {
+				a = u.X
+			}
+			// s = f(s), n = n.next(): the old value of the place has no
+			// other name after the store.
+			if dst != nil && types.ExprString(a) == types.ExprString(dst) {
+				continue
+			}
+			if sc.storeRule(a, 0, at, nil) != "" {
+				return RuleSummary // the result can share the memory of a
+			}
+		}
+	}
+	return ""
 }
 
 // add records that the local v takes the value e (its result res, for a
@@ -631,13 +1019,36 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 	return args, nil
 }
 
+// resultShares tells whether the result of the call c can share the memory
+// of an argument or of a variable of the package (see sharedArgs).
+func (t *translator) resultShares(c *ast.CallExpr) bool {
+	if tv, ok := t.info.Types[c.Fun]; ok && tv.IsType() {
+		return false // a conversion
+	}
+	if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
+		if _, ok := t.info.Uses[id].(*types.Builtin); ok {
+			return t.isBuiltinAppend(c) // the memory of its first argument
+		}
+	}
+	args, set := t.sharedArgs(c, 0)
+	if set[-1] {
+		return true
+	}
+	for j, a := range args {
+		if at := t.typeOf(a); set[j] && at != nil && !types.IsInterface(at) && mayShare(at) {
+			return true
+		}
+	}
+	return false
+}
+
 // findResShares computes resShares: for each function of the package and
 // each of its results, the parameters (the receiver is 0) whose memory the
 // result can share, and -1 for a variable of the package. A result shares
 // memory if a return gives a place of a parameter (return t.items, return
 // *p), a literal with one in it (return Iterator{list: l}), a local that
-// takes such a value, or the result of a call that can share memory with
-// such a value. It is the least fixed point over the calls of the package.
+// takes such a value (also into a field or an element, or with append), or
+// the result of a call that can share memory with such a value. It is the least fixed point over the calls of the package.
 func (t *translator) findResShares() {
 	t.resShares = map[*types.Func][]map[int]bool{}
 	var fds []*ast.FuncDecl
@@ -715,7 +1126,18 @@ func (t *translator) returnsShared(fd *ast.FuncDecl, fn *types.Func) []map[int]b
 			for i, l := range n.Lhs {
 				id, ok := ast.Unparen(l).(*ast.Ident)
 				if !ok {
-					continue
+					// A store into a field or an element of a local
+					// (s.items = t.items; return s): the local holds the
+					// value (issue #104).
+					// An interface value holds no memory that a write
+					// goes through.
+					if lt := t.typeOf(l); lt == nil || types.IsInterface(lt) {
+						continue
+					}
+					id, _ = t.placeRoot(l)
+					if id == nil {
+						continue
+					}
 				}
 				if v := obj(id); v != nil {
 					if len(n.Lhs) == len(n.Rhs) {
@@ -846,8 +1268,16 @@ func (t *translator) returnsShared(fd *ast.FuncDecl, fn *types.Func) []map[int]b
 			}
 			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 				if b, ok := t.info.Uses[id].(*types.Builtin); ok {
-					if b.Name() == "append" && len(x.Args) > 0 {
-						shares(x.Args[0], 0, out, busy)
+					if b.Name() == "append" {
+						// The result has the memory of the first
+						// argument and the values of the others.
+						for i, a := range x.Args {
+							// An interface value holds no memory that a
+							// write goes through.
+							if at := t.typeOf(a); i == 0 || at != nil && !types.IsInterface(at) {
+								shares(a, 0, out, busy)
+							}
+						}
 					}
 					return
 				}

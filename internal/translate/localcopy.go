@@ -274,9 +274,16 @@ func (lc *localCopies) ruleOfElem(el ast.Expr, at ast.Node) string {
 	}
 	// A slice, a map or a pointer.
 	switch x := ast.Unparen(el).(type) {
-	case *ast.CallExpr, *ast.Ident:
-		// The result of a call is new; checkAliasing rejects a copy of a
-		// slice, map or pointer variable in a literal.
+	case *ast.CallExpr:
+		// The result of a call is new, unless it can share the memory of
+		// an argument (issue #104).
+		if t.resultShares(x) {
+			return RuleSummary
+		}
+		return ""
+	case *ast.Ident:
+		// checkAliasing rejects a copy of a slice, map or pointer
+		// variable in a literal.
 		return ""
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {

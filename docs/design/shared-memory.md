@@ -181,6 +181,11 @@ errors in them:
 - `run-diff` (the Go program and the Lean model give the same results) on an
   example for each form, with inputs where an error in the check would give
   different results;
+- a differential test of aliasing (`internal/diff/alias_test.go`, issue
+  #104): a grid of small functions, each a copy from a source to a
+  destination and a write and a read through either name, where each
+  function that the checks accept must give the same results in Go and in
+  the model;
 - the rules are syntactic and local where possible, so that a reader can check
   them.
 
