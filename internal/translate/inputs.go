@@ -23,7 +23,9 @@ import (
 // type uses: the translator rejects them (needIO).
 //
 // An operation on an atomic or a sync.Map behind a pointer or in a slice is
-// an input too (issue #70): another goroutine can change the value.
+// an input too (issue #70): another goroutine can change the value. So is
+// a Lock or an RLock of a mutex in a struct that another goroutine can reach
+// (issue #147): the struct is new after it (lockHavoc).
 //
 // The environment, the flags and os.Args are not inputs: they have one value
 // for the run (docs/trust.md).
@@ -35,6 +37,10 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 		// strings.Reader is a value of the program. An atomic or a
 		// sync.Map that another goroutine can reach (sharedSync).
 		return op.typ == "Reader" || t.sharedSync(op)
+	}
+	if place, _ := t.lockHavoc(c); place != nil {
+		// A Lock of a mutex in a struct that another goroutine can reach.
+		return true
 	}
 	fn := t.callee(c)
 	if fn == nil || fn.Pkg() == nil {

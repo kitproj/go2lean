@@ -43,7 +43,11 @@ of a new tick, so two calls give two values that a proof cannot equate, as in
 Go (issue #138).
 
 A `Mutex` has no state. In code that is not a `//lean:system` function, there is
-one goroutine, and a call of `Lock` or `Unlock` does nothing. The translator
+one goroutine, and a call of `Lock` or `Unlock` does nothing. But a `Lock` or an
+`RLock` of a mutex in a struct that another goroutine can reach gives the struct a
+value of a new tick of the world (`Std.lockShared` and `Std.lockSharedPtr` in
+`Sync.lean`, issue #147): another goroutine can take the mutex between an
+`Unlock` and the `Lock` and change the struct. The translator
 rejects a second `Lock` of a locked mutex (a deadlock in Go) or an `Unlock` of
 an unlocked one (a fatal error in Go) when one function does both
 (`internal/translate/mutexuse.go`); through two functions the model does not

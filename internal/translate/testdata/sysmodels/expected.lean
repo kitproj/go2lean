@@ -52,9 +52,10 @@ inductive GoAny where
 def mu : Go2Lean.Mutex := {}
 
 /-- `func (c *C) Inc()` (input.go:21) -/
-def C.Inc (c : (Option C)) : GoM (Option C) := do
+def C.Inc (c : (Option C)) : GoIO (Option C) := do
   let mut c_1 := c
-  let _ ← Std.rwLock ((← Ptr.get c_1).mu)
+  let r ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r
   let d := ((← Ptr.get c_1).mu)
   let v := ((← Ptr.get c_1).n) + 1
   c_1 ← Ptr.modify c_1 (fun s0 => pure { s0 with n := v })
@@ -64,20 +65,22 @@ def C.Inc (c : (Option C)) : GoM (Option C) := do
 /-- The contract of `Inc`. -/
 abbrev C.Inc.spec : Prop :=
   ∀ (c : (Option C)),
-    ⦃ True ⦄ C.Inc c ⦃ fun c' => ((c'.getD default).n.toInt) = (((c.getD default).n.toInt) + 1) ⦄
+    ⦃ fun _ => True ⦄ C.Inc c ⦃ fun c' _ => ((c'.getD default).n.toInt) = (((c.getD default).n.toInt) + 1) ⦄
 
 /-- `func (c *C) Get() int` (input.go:27) -/
-def C.Get (c : (Option C)) : GoM Int64 := do
-  let _ ← Std.rwRLock ((← Ptr.get c).mu)
-  let d := ((← Ptr.get c).mu)
-  let rv : Int64 := (← Ptr.get c).n
+def C.Get (c : (Option C)) : GoIO (Int64 × (Option C)) := do
+  let mut c_1 := c
+  let r ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r
+  let d := ((← Ptr.get c_1).mu)
+  let rv : Int64 := (← Ptr.get c_1).n
   let _ ← Std.rwRUnlock d
-  return rv
+  return (rv, c_1)
 
 /-- The contract of `Get`. -/
 abbrev C.Get.spec : Prop :=
   ∀ (c : (Option C)),
-    ⦃ True ⦄ C.Get c ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ C.Get c ⦃ fun _ _ => True ⦄
 
 /-- `func Say(w io.Writer, x int) (r int)` (input.go:34) -/
 def Say (w : Go2Lean.Writer) (x : Int64) : GoM Int64 := do

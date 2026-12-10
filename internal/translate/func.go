@@ -303,6 +303,10 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	}
 	call := s.Call
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
+		if place, _ := t.lockHavoc(call); place != nil {
+			t.unsupported(s, "defer of a Lock of a mutex that another goroutine can reach (the lock makes the struct that holds it unknown, and the model has no write after the return)")
+			return
+		}
 		// A deferred call of a mutex: the receiver is evaluated here.
 		if term, _, ok := f.sysCall(call); ok {
 			if parts := strings.SplitN(term, " ", 2); len(parts) == 2 {
@@ -1149,6 +1153,10 @@ func (f *funcCtx) spreadValue(b ast.Expr) string {
 // inoutArgs gives the arguments of a call that the callee writes (see
 // findInOut), with the receiver as argument 0.
 func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
+	if place, _ := t.lockHavoc(call); place != nil {
+		// s.mu.Lock() makes *s unknown (issue #147): it writes s.
+		return []ast.Expr{place}
+	}
 	if op := t.stateWrite(call); op != nil {
 		if op.also != nil {
 			return []ast.Expr{op.recv, op.also}

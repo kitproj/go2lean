@@ -476,6 +476,16 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 		if !ok {
 			return t.unsupported(c, "a promoted "+name+" method (an embedded mutex)"), sysStmt, true
 		}
+		if place, _ := t.lockHavoc(c); place != nil {
+			// The struct that holds the mutex is new after the lock (issue
+			// #147): an in-out call of the place (inoutArgs), in GoIO.
+			fn := "Std.lockShared"
+			if t.isPointer(place) {
+				fn = "Std.lockSharedPtr"
+			}
+			return fn + " " + atom(recv) + " " + atom(f.value(place)), sysValue, true
+		}
+		f.lockGuard(c)
 		return mutexFunc(rname, name) + " " + atom(recv), sysStmt, true
 	}
 	return "", 0, false

@@ -36,16 +36,21 @@ func Clamp(x, lo, hi int) int {
 	return x
 }
 
-// Counter is a count that a mutex guards.
+// Counter is a count that a mutex guards. Another goroutine can hold the
+// same *Counter and change the count between an Unlock and the next Lock,
+// so a Lock of c.mu gives *c a value that the model does not know (issue
+// #147): a contract can relate what the method reads and writes in its
+// critical section, but not the count at the call to the count after it.
 type Counter struct {
 	mu sync.Mutex
 	n  int
 }
 
-// Inc adds one.
+// Inc adds one. c.n == lean_old(c.n) + 1 is false in Go: another goroutine
+// can add one too between the call and the Lock.
 //
-//lean:requires c != nil && c.n < 1000000
-//lean:ensures c.n == lean_old(c.n) + 1
+//lean:requires c != nil
+//lean:ensures c != nil
 func (c *Counter) Inc() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -69,20 +74,22 @@ type Stats struct {
 	misses int
 }
 
-// Hit counts a hit.
+// Hit counts a hit. As for Counter.Inc, the counts after the Lock are not
+// the counts at the call.
 //
-//lean:requires s != nil && s.hits < 1000000
-//lean:ensures s.hits == lean_old(s.hits) + 1 && s.misses == lean_old(s.misses)
+//lean:requires s != nil
+//lean:ensures s != nil
 func (s *Stats) Hit() {
 	s.mu.Lock()
 	s.hits++
 	s.mu.Unlock()
 }
 
-// Total gives the hits and the misses.
+// Total gives the hits and the misses that it reads under the lock: the
+// counts of *s when it returns, which the RLock made unknown.
 //
-//lean:requires s != nil && 0 <= s.hits && s.hits < 1000000 && 0 <= s.misses && s.misses < 1000000
-//lean:ensures result == s.hits + s.misses
+//lean:requires s != nil
+//lean:ensures 0 <= s.hits && s.hits < 1000000 && 0 <= s.misses && s.misses < 1000000 ==> result == s.hits + s.misses
 func (s *Stats) Total() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

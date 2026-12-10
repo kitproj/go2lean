@@ -99,49 +99,59 @@ abbrev Loop.spec : Prop :=
     ⦃ True ⦄ Loop n ⦃ fun _ => True ⦄
 
 /-- `func (c *Cache) Get() int` (input.go:60) -/
-def Cache.Get (c : (Option Cache)) : GoM Int64 := do
-  let _ ← Std.rwRLock ((← Ptr.get c).mu)
-  let d := ((← Ptr.get c).mu)
-  let rv : Int64 := (← Ptr.get c).n
+def Cache.Get (c : (Option Cache)) : GoIO (Int64 × (Option Cache)) := do
+  let mut c_1 := c
+  let r ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r
+  let d := ((← Ptr.get c_1).mu)
+  let rv : Int64 := (← Ptr.get c_1).n
   let _ ← Std.rwRUnlock d
-  return rv
+  return (rv, c_1)
 
 /-- The contract of `Get`. -/
 abbrev Cache.Get.spec : Prop :=
   ∀ (c : (Option Cache)),
-    ⦃ True ⦄ Cache.Get c ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Cache.Get c ⦃ fun _ _ => True ⦄
 
 /-- `func (c *Cache) Two() int` (input.go:66) -/
-def Cache.Two (c : (Option Cache)) : GoM Int64 := do
-  let _ ← Std.rwRLock ((← Ptr.get c).mu)
-  let _ ← Std.rwRLock ((← Ptr.get c).mu)
-  let _ ← Std.rwRUnlock ((← Ptr.get c).mu)
-  let _ ← Std.rwRUnlock ((← Ptr.get c).mu)
-  let _ ← Std.rwLock ((← Ptr.get c).mu)
-  let d := ((← Ptr.get c).mu)
-  let rv : Int64 := (← Ptr.get c).n
+def Cache.Two (c : (Option Cache)) : GoIO (Int64 × (Option Cache)) := do
+  let mut c_1 := c
+  let r ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r
+  let r_1 ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r_1
+  let _ ← Std.rwRUnlock ((← Ptr.get c_1).mu)
+  let _ ← Std.rwRUnlock ((← Ptr.get c_1).mu)
+  let r_2 ← Std.lockSharedPtr ((← Ptr.get c_1).mu) c_1
+  c_1 := r_2
+  let d := ((← Ptr.get c_1).mu)
+  let rv : Int64 := (← Ptr.get c_1).n
   let _ ← Std.rwUnlock d
-  return rv
+  return (rv, c_1)
 
 /-- The contract of `Two`. -/
 abbrev Cache.Two.spec : Prop :=
   ∀ (c : (Option Cache)),
-    ⦃ True ⦄ Cache.Two c ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Cache.Two c ⦃ fun _ _ => True ⦄
 
 /-- `func Other(a *Cache, b *Cache) int` (input.go:76) -/
-def Other (a : (Option Cache)) (b : (Option Cache)) : GoM Int64 := do
-  let _ ← Std.rwLock ((← Ptr.get a).mu)
-  let _ ← Std.rwLock ((← Ptr.get b).mu)
-  let d := ((← Ptr.get a).mu)
-  let d_1 := ((← Ptr.get b).mu)
-  let rv : Int64 := ((← Ptr.get a).n) + ((← Ptr.get b).n)
+def Other (a : (Option Cache)) (b : (Option Cache)) : GoIO (Int64 × (Option Cache) × (Option Cache)) := do
+  let mut a_1 := a
+  let mut b_1 := b
+  let r ← Std.lockSharedPtr ((← Ptr.get a_1).mu) a_1
+  a_1 := r
+  let r_1 ← Std.lockSharedPtr ((← Ptr.get b_1).mu) b_1
+  b_1 := r_1
+  let d := ((← Ptr.get a_1).mu)
+  let d_1 := ((← Ptr.get b_1).mu)
+  let rv : Int64 := ((← Ptr.get a_1).n) + ((← Ptr.get b_1).n)
   let _ ← Std.rwUnlock d_1
   let _ ← Std.rwUnlock d
-  return rv
+  return (rv, a_1, b_1)
 
 /-- The contract of `Other`. -/
 abbrev Other.spec : Prop :=
   ∀ (a : (Option Cache)) (b : (Option Cache)),
-    ⦃ True ⦄ Other a b ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Other a b ⦃ fun _ _ => True ⦄
 
 end mutexmodels
