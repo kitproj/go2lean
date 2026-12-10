@@ -521,8 +521,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	// does not change, so the contract value is the same integer.
 	if tv := c.info.Types[e.Fun]; tv.IsType() && len(e.Args) == 1 {
 		from, to := c.info.Types[e.Args[0]].Type, tv.Type
+		// string(p) and Progress(s) for `type Progress string`, and the same
+		// for bool (issue #113): a named type that is not a struct is an
+		// abbrev of its underlying type, so the value is the same.
+		if (isString(from) && isString(to)) || (isBool(from) && isBool(to)) {
+			return c.expr(e.Args[0])
+		}
 		if !isInteger(from) || !isInteger(to) {
-			return c.errorf("a conversion other than between integer types")
+			return c.errorf("a conversion other than between integer types, between string types or between bool types")
 		}
 		fs, ts := isSigned(from), isSigned(to)
 		fb, tb := intBits(from), intBits(to)

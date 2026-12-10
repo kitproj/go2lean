@@ -78,6 +78,8 @@ roots = [
   "examples.port.port_proofs",
   "examples.probe.probe_gen",
   "examples.probe.probe_proofs",
+  "examples.progress.progress_gen",
+  "examples.progress.progress_proofs",
   "examples.readers.readers_gen",
   "examples.readers.readers_proofs",
   "examples.regexps.regexps_gen",
