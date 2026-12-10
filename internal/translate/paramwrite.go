@@ -22,7 +22,12 @@ import (
 // memory of its slices, maps and pointers with the caller's value, so the
 // caller sees a write through one of them (s.items[0] = 1). So such a write
 // is an error. Borrows rooted at such a parameter are errors already
-// (borrowOf).
+// (borrowOf). A bytes.Buffer or a strings.Builder value in such a parameter
+// is the same: the copy shares the bytes of the buffer (issue #98).
+//
+// A local variable that is a struct or an array is the same if it is a copy
+// of another value, or if a copy of it is made before the write: see
+// localCopies (issue #98).
 //
 // body is the body of the function or of a function literal, and params are
 // its parameters (with the receiver). A function literal is checked when it
@@ -64,17 +69,27 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 		}
 		t.unsupportedShared(l, "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)", f.ruleOfParamSet(v, r))
 	}
+	// Locals that are copies of struct or array values (issue #98).
+	lc := f.localCopies(body, isParam)
 	// write: a write to the place l, or, if through, to the memory of the
-	// slice or map at l.
-	write := func(l ast.Expr, through bool) {
+	// slice, map or pointer at l.
+	write := func(l ast.Expr, through, buf bool) {
 		v := f.rootVar(l)
-		if v == nil || !isParam[v] || isRefType(v.Type()) {
+		if v == nil || isRefType(v.Type()) {
 			return
 		}
 		if !through && t.sharedRoot(l) == nil {
 			return // a write to the copy only: s.n = 1
 		}
-		t.unsupportedShared(l, "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)", RuleSummary)
+		if isParam[v] {
+			if buf {
+				t.unsupportedShared(l, "a write to a bytes.Buffer or a strings.Builder value in a parameter that is a struct or an array: in Go the copy shares its bytes with the caller's value, and the model writes a copy (use a pointer)", RuleSummary)
+				return
+			}
+			t.unsupportedShared(l, "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)", RuleSummary)
+			return
+		}
+		lc.write(l, v, buf)
 	}
 	var lits int
 	var stack []ast.Node
@@ -101,7 +116,7 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 				if lits == 0 && n.Tok == token.ASSIGN {
 					set(l, r)
 				}
-				write(l, false)
+				write(l, false, false)
 			}
 		case *ast.RangeStmt:
 			if lits == 0 && n.Tok == token.ASSIGN {
@@ -113,22 +128,38 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 				}
 			}
 		case *ast.IncDecStmt:
-			write(n.X, false)
+			write(n.X, false, false)
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 {
 				if b, ok := t.info.Uses[id].(*types.Builtin); ok {
 					switch b.Name() {
 					case "delete", "clear", "copy":
-						write(n.Args[0], t.isSliceOrMap(n.Args[0]))
+						write(n.Args[0], t.isSliceOrMap(n.Args[0]), false)
 					}
 				}
 			}
 			if op := t.stateWrite(n); op != nil && op.recv != nil {
-				write(op.recv, op.ptr)
+				// A bytes.Buffer or a strings.Builder value in a struct
+				// shares its bytes with the copies of the struct.
+				_, path := t.placeRoot(op.recv)
+				buf := !op.ptr && path && sharesBytes(op.typ)
+				write(op.recv, op.ptr || buf, buf)
+			} else {
+				// A call that writes a place of a local copy, such as
+				// fill(t.items), set(&t.inner) or it.Next() (issue #85).
+				for _, a := range t.inoutArgs(n) {
+					lc.callWrite(n, a)
+				}
 			}
 		}
 		return true
 	})
+}
+
+// sharesBytes: a type with state whose value shares memory with its copies.
+// A copy of a strings.Builder that is not empty panics when it is written.
+func sharesBytes(typ string) bool {
+	return typ == "Buffer" || typ == "Builder" || typ == "SyncMap"
 }
 
 // ruleOfParamSet is the rule for an assignment of r (nil if not known) to

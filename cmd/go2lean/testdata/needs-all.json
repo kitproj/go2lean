@@ -68,6 +68,18 @@
       ]
     },
     {
+      "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+      "count": 2,
+      "rules": {
+        "level-2": 1,
+        "move": 1
+      },
+      "positions": [
+        "shared/shared.go:135:2",
+        "shared/shared.go:143:2"
+      ]
+    },
+    {
       "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
       "count": 1,
       "rules": {
@@ -178,15 +190,20 @@
     {
       "rule": "move",
       "text": "the first name is not used after the copy (design 3.4)",
-      "count": 1,
+      "count": 2,
       "reasons": [
         {
           "name": "a copy of a slice or map shares its memory",
           "count": 1
+        },
+        {
+          "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+          "count": 1
         }
       ],
       "positions": [
-        "shared/shared.go:41:7"
+        "shared/shared.go:41:7",
+        "shared/shared.go:143:2"
       ]
     },
     {
@@ -244,11 +261,15 @@
     {
       "rule": "level-2",
       "text": "two names that live on or that the program chooses at run time: a heap (design 4)",
-      "count": 3,
+      "count": 4,
       "reasons": [
         {
           "name": "a copy of a pointer in a function that writes through a pointer",
           "count": 2
+        },
+        {
+          "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+          "count": 1
         },
         {
           "name": "comparison of two pointers (the model has no pointer identity)",
@@ -258,7 +279,8 @@
       "positions": [
         "shared/shared.go:67:9",
         "shared/shared.go:110:7",
-        "shared/shared.go:112:7"
+        "shared/shared.go:112:7",
+        "shared/shared.go:135:2"
       ]
     },
     {
