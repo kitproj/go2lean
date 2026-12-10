@@ -15,6 +15,11 @@ func TestRewriteContract(t *testing.T) {
 			"x > 0 && (lean_exists(func(i int) bool { return a[i] == x }))"},
 		{"perm(a, old(a)) && len(a) == len(old(a))", "lean_perm(a, lean_old(a)) && len(a) == len(lean_old(a))"},
 		{"bold(x)", "bold(x)"},
+		// Literals are kept as they are (issue #111).
+		{`strings.Index(s, "(") < 0 || old(x) > 0`, `strings.Index(s, "(") < 0 || lean_old(x) > 0`},
+		{`f(s, ")", ',') ==> g("\"(,", '\'')`, `lean_implies(f(s, ")", ','), g("\"(,", '\''))`},
+		{"h(`old(a, b))`, \"==>\")", "h(`old(a, b))`, \"==>\")"},
+		{`forall i int :: s[i] != ':' || t == "::"`, `lean_forall(func(i int) bool { return s[i] != ':' || t == "::" })`},
 	} {
 		got, err := rewriteContract(tc.in)
 		if err != nil || got != tc.want {

@@ -11,23 +11,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
+	"strings"
 )
-
-var warnOnce sync.Once
 
 // loadPackages runs go list on the package in opts.Dir: it sets the export
 // data files and the modules of the dependencies, and the import path and
 // the module of the package if they are not set.
-func loadPackages(opts *Options) {
+//
+// If go list fails, it returns its error. There is no fallback that
+// type-checks the dependencies from source: on a large module it can take
+// more than an hour (issue #112).
+func loadPackages(opts *Options) error {
+	if err := CheckGoVersion(opts.Dir); err != nil {
+		return err
+	}
 	pkgs, err := listPackages(opts.Dir)
 	if err != nil {
-		// Say so: type-checking the dependencies from source can take
-		// minutes, and it would look like a hang.
-		warnOnce.Do(func() {
-			fmt.Fprintf(os.Stderr, "go2lean: warning: %v\ngo2lean: type-checking dependencies from source, which is slow\n", err)
-		})
-		return
+		return err
 	}
 	opts.exports = map[string]string{}
 	opts.modules = map[string]string{}
@@ -43,14 +43,15 @@ func loadPackages(opts *Options) {
 			}
 		}
 	}
+	return nil
 }
 
 // newImporter returns an importer for the dependencies of the package.
 //
 // It reads the compiler export data that `go list -export` gives (see
 // loadPackages), so the Go build cache is reused and no dependency is
-// type-checked from source. If no exports are known, it falls back to the
-// source importer.
+// type-checked from source. If no exports are known (the package is not
+// in a directory, as in the golden tests), it uses the source importer.
 func newImporter(fset *token.FileSet, opts *Options) types.Importer {
 	if exports := opts.exports; exports != nil {
 		lookup := func(path string) (io.ReadCloser, error) {
@@ -81,11 +82,14 @@ func listPackages(dir string) ([]listedPackage, error) {
 	}
 	cmd := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Export,DepOnly,Module", ".")
 	cmd.Dir = abs
+	// GoFiles reads the files as go build does with cgo off, so the
+	// export data is for the same files.
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list: %v: %s", err, stderr.String())
+		return nil, listError(err, stderr.String())
 	}
 	var pkgs []listedPackage
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -97,4 +101,22 @@ func listPackages(dir string) ([]listedPackage, error) {
 		pkgs = append(pkgs, p)
 	}
 	return pkgs, nil
+}
+
+// listError is the error of go list: its output, with no line twice (go
+// list can give the error of an import once for the package and once for
+// the dependency), or its exit status if it wrote nothing.
+func listError(err error, stderr string) error {
+	var lines []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if l != "" && !seen[l] {
+			seen[l] = true
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return fmt.Errorf("go list: %v", err)
+	}
+	return fmt.Errorf("go list: %s", strings.Join(lines, "\n"))
 }

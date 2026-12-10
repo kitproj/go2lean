@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -94,6 +96,57 @@ func TestNeedsDeterministic(t *testing.T) {
 		}
 		if out.String() != first {
 			t.Fatalf("run %d:\n%s\nrun 1:\n%s", i+1, out.String(), first)
+		}
+	}
+}
+
+// TestNeedsListFails runs go2lean needs on a module where go list fails on
+// two packages: one imports a package that does not exist, and one does not
+// compile. go2lean needs reports the error of go list for each of them, goes
+// on with the other package, and does not type-check the dependencies from
+// source, which took more than an hour on a large module (#112).
+func TestNeedsListFails(t *testing.T) {
+	t.Chdir("testdata/listfail")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"needs", "-json", "./..."}, &out, &errOut); code != 1 {
+		t.Fatalf("run = %d, want 1\n%s\n%s", code, out.String(), errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("stderr:\n%s", errOut.String())
+	}
+	var rep needsReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Models) != 1 || rep.Models[0].Name != "os.Hostname" || rep.Models[0].Positions[0] != "good/good.go:9:15" {
+		t.Errorf("models = %+v, want os.Hostname at good/good.go:9:15", rep.Models)
+	}
+	want := map[string]string{"./missing": "example.com/listfail/nothere", "./typeerr": "cannot use"}
+	if len(rep.Packages) != len(want) {
+		t.Fatalf("packages = %+v, want %d", rep.Packages, len(want))
+	}
+	for _, p := range rep.Packages {
+		if !strings.HasPrefix(p.Error, "go list: ") || !strings.Contains(p.Error, want[p.Dir]) {
+			t.Errorf("%s: error %q, want the error of go list with %q", p.Dir, p.Error, want[p.Dir])
+		}
+	}
+}
+
+// TestNewerGo checks that go2lean stops with a clear error, before it runs
+// the go command, in a module that needs a newer Go than go2lean was built
+// with (#112). The go command would switch to that Go, and go2lean could not
+// read its export data.
+func TestNewerGo(t *testing.T) {
+	t.Chdir("testdata/newergo")
+	for _, args := range [][]string{{"needs", "./..."}, {"gen", "./p"}, {"check", "./..."}} {
+		var out, errOut bytes.Buffer
+		if code := run(args, &out, &errOut); code != 1 {
+			t.Fatalf("run(%q) = %d, want 1\n%s\n%s", args, code, out.String(), errOut.String())
+		}
+		for _, want := range []string{"needs go1.999.1", "toolchain go1.999.1", "built with " + runtime.Version(), "go install", "go tool go2lean"} {
+			if !strings.Contains(errOut.String(), want) {
+				t.Errorf("run(%q): stderr has no %q:\n%s", args, want, errOut.String())
+			}
 		}
 	}
 }

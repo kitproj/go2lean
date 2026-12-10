@@ -42,6 +42,8 @@ go tool go2lean check ./...
 
 Or get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://github.com/kitproj/go2lean/releases). Then follow [the tutorial](docs/tutorial.md). `//go:generate go tool go2lean gen .` in a package is optional.
 
+go2lean reads the export data that the go command writes, and a go2lean built with an older Go cannot read the export data of a newer Go. So go2lean stops with an error if the `go` or `toolchain` line of `go.mod` needs a newer minor version of Go (1.25 for a go2lean built with 1.24; a newer patch is fine) than the Go it was built with. `go tool go2lean` builds go2lean with the Go of the module. For a binary, run `go install github.com/kitproj/go2lean/cmd/go2lean@latest` with the newer Go.
+
 ## Commands
 
 ```sh
@@ -55,7 +57,7 @@ go2lean explore ./mypkg                      # search the concurrent programs fo
 
 When a proof fails, `check` names the Go function and its position, for example `numbers.go:44: Isqrt: the proof of its contract failed`.
 
-`needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the calls by function, puts the function with the most calls first, and gives the open issue for each function or the links to search for one and open one. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. For example:
+`needs` looks at the code that `check` translates (the code that the contracts reach), and does not stop at the first error. It groups the calls by function, puts the function with the most calls first, and gives the open issue for each function or the links to search for one and open one. `-all` looks at all the code of the packages, with or without contracts. `-json` prints JSON for a script. If `go list` fails on a package (a missing import, or code that does not compile), `needs` gives the error of `go list` for that package and goes on with the others. For example:
 
 ```
 Library functions with no model: 1, at 2 places
