@@ -12,11 +12,92 @@ import (
 // changes, with an initial value that has no call, is a constant in the
 // model: a Lean definition. Lookup tables are the usual case. A variable
 // with the value errors.New("…") is a sentinel error (see errors.go). A
-// variable that an init function gives a value (see initAssignments) is a
-// constant too. Other package-level variables are shared state, which the
-// model does not have.
+// variable that only init functions write is a constant too: its value is
+// the result of the init functions (see init.go). Other package-level
+// variables are shared state, which the model does not have.
 func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits []*ast.FuncDecl) []*ast.ValueSpec {
-	t.initValues = t.initAssignments(inits)
+	t.initWritten = map[types.Object]bool{}
+	for _, fd := range inits {
+		for o := range t.writtenVars(fd.Body) {
+			if v, ok := o.(*types.Var); ok && v.Parent() == t.pkg.Scope() {
+				t.initWritten[o] = true
+			}
+		}
+	}
+	written := map[types.Object]bool{}
+	for _, fd := range funcs {
+		for o := range t.writtenVars(fd.Body) {
+			written[o] = true
+		}
+	}
+	// A function literal in the value of a package-level variable is a
+	// function too.
+	for _, d := range decls {
+		for _, s := range d.Specs {
+			for _, v := range s.(*ast.ValueSpec).Values {
+				for o := range t.writtenVars(v) {
+					written[o] = true
+				}
+			}
+		}
+	}
+	var out []*ast.ValueSpec
+	t.pkgVarNames = map[types.Object]string{}
+	t.sentinels = map[types.Object]bool{}
+	t.initSpecs = nil
+	for _, d := range decls {
+		for _, s := range d.Specs {
+			vs := s.(*ast.ValueSpec)
+			if anyOf(t, vs, t.initWritten) {
+				if anyOf(t, vs, written) {
+					t.unsupportedIn(vs, "a package-level variable that an init function and another function write (it changes after the init functions run)", issuePkgState)
+					continue
+				}
+				if len(vs.Values) > 0 && (len(vs.Values) != len(vs.Names) || anyHasCall(t.info, vs.Values)) {
+					t.unsupportedIn(vs, "a package-level variable that an init function writes, with a call in its initial value", issueInit)
+					continue
+				}
+				if refersTo(t.info, vs.Values, t.initWritten) {
+					t.unsupportedIn(vs, "a package-level variable whose value reads a variable that an init function writes (Go gives it the value before init runs)", issueInit)
+					continue
+				}
+				for _, n := range vs.Names {
+					t.pkgVarNames[t.info.Defs[n]] = leanName(n.Name)
+				}
+				t.initSpecs = append(t.initSpecs, vs)
+				continue
+			}
+			ok := len(vs.Values) == len(vs.Names) || (len(vs.Values) == 0 && allMutexes(t, vs))
+			for i, n := range vs.Names {
+				obj := t.info.Defs[n]
+				if !ok || written[obj] || (len(vs.Values) > 0 && hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i]) && !isReplacerInit(t.info, vs.Values[i])) {
+					ok = false
+				}
+			}
+			if !ok {
+				t.unsupportedIn(vs, "package-level variables that a function changes, or with no value or a call in the value", issueLanguage)
+				continue
+			}
+			if refersTo(t.info, vs.Values, t.initWritten) {
+				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that an init function writes (Go gives it the value before init runs)", issueInit)
+				continue
+			}
+			for i, n := range vs.Names {
+				t.pkgVarNames[t.info.Defs[n]] = leanName(n.Name)
+				if len(vs.Values) > 0 && isSentinelInit(t.info, vs.Values[i]) {
+					t.sentinels[t.info.Defs[n]] = true
+				}
+			}
+			out = append(out, vs)
+		}
+	}
+	return out
+}
+
+// writtenVars gives the variables that are the root of a place that body
+// writes: an assignment, ++ and --, &v, the key and value of a range, a
+// call that writes an argument, and delete.
+func (t *translator) writtenVars(body ast.Node) map[types.Object]bool {
 	written := map[types.Object]bool{}
 	root := func(e ast.Expr) types.Object {
 		for {
@@ -41,72 +122,41 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			}
 		}
 	}
-	for _, fd := range funcs {
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.AssignStmt:
-				for _, l := range n.Lhs {
-					written[root(l)] = true
-				}
-			case *ast.IncDecStmt:
-				written[root(n.X)] = true
-			case *ast.UnaryExpr:
-				if n.Op == token.AND {
-					written[root(n.X)] = true
-				}
-			case *ast.RangeStmt:
-				if n.Key != nil {
-					written[root(n.Key)] = true
-				}
-				if n.Value != nil {
-					written[root(n.Value)] = true
-				}
-			case *ast.CallExpr:
-				for _, a := range t.inoutArgs(n) {
-					written[root(a)] = true
-				}
-				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && id.Name == "delete" && len(n.Args) > 0 {
-					written[root(n.Args[0])] = true
-				}
-			}
-			return true
-		})
-	}
-	var out []*ast.ValueSpec
-	t.pkgVarNames = map[types.Object]string{}
-	t.sentinels = map[types.Object]bool{}
-	for _, d := range decls {
-		for _, s := range d.Specs {
-			vs := s.(*ast.ValueSpec)
-			ok := len(vs.Values) == len(vs.Names) || (len(vs.Values) == 0 && (allMutexes(t, vs) || allInitialized(t, vs)))
-			for i, n := range vs.Names {
-				obj := t.info.Defs[n]
-				if !ok || written[obj] || (len(vs.Values) > 0 && hasCall(t.info, vs.Values[i]) && !isSentinelInit(t.info, vs.Values[i]) && !isReplacerInit(t.info, vs.Values[i])) {
-					ok = false
-				}
-			}
-			if len(vs.Values) > 0 && anyInitialized(t, vs) {
-				t.unsupportedIn(vs, "a package-level variable with a value that an init function also gives", issueInit)
-				continue
-			}
-			if !ok {
-				t.unsupportedIn(vs, "package-level variables that a function changes, or with no value or a call in the value", issueLanguage)
-				continue
-			}
-			if refersTo(t.info, vs.Values, t.initValues) {
-				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that an init function gives (Go gives it the value before init runs)", issueInit)
-				continue
-			}
-			for i, n := range vs.Names {
-				t.pkgVarNames[t.info.Defs[n]] = leanName(n.Name)
-				if len(vs.Values) > 0 && isSentinelInit(t.info, vs.Values[i]) {
-					t.sentinels[t.info.Defs[n]] = true
-				}
-			}
-			out = append(out, vs)
+	add := func(e ast.Expr) {
+		if o := root(e); o != nil {
+			written[o] = true
 		}
 	}
-	return out
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				add(l)
+			}
+		case *ast.IncDecStmt:
+			add(n.X)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				add(n.X)
+			}
+		case *ast.RangeStmt:
+			if n.Key != nil {
+				add(n.Key)
+			}
+			if n.Value != nil {
+				add(n.Value)
+			}
+		case *ast.CallExpr:
+			for _, a := range t.inoutArgs(n) {
+				add(a)
+			}
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && id.Name == "delete" && len(n.Args) > 0 {
+				add(n.Args[0])
+			}
+		}
+		return true
+	})
+	return written
 }
 
 // pkgVarDecl translates a package-level variable that no function changes.
@@ -115,15 +165,12 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 	var b strings.Builder
 	for i, n := range vs.Names {
 		obj := t.info.Defs[n]
-		value, set := t.initValues[obj]
-		if len(vs.Values) > 0 {
-			value, set = vs.Values[i], true
-		}
-		if !set {
+		if len(vs.Values) == 0 {
 			// var mu sync.Mutex: the zero value, with no state (see sys.go).
 			fmt.Fprintf(&b, "/-- `var %s` (no function changes it) -/\ndef %s : %s := {}\n", n.Name, leanName(n.Name), t.leanType(obj.Type(), n))
 			continue
 		}
+		value := vs.Values[i]
 		if t.sentinels[obj] {
 			// A sentinel: its identity is its import path and name.
 			msg := ast.Unparen(value).(*ast.CallExpr).Args[0]
@@ -175,63 +222,13 @@ func isReplacerInit(info *types.Info, e ast.Expr) bool {
 	return true
 }
 
-// initAssignments gives the value that each init function gives a package
-// variable. An init function is permitted only if its body is a list of
-// assignments `v = e` to package variables of the package, where e has no
-// call and reads no variable that an init function gives (each variable is
-// given by one assignment). The variable is then a constant, as a lookup
-// table is. Other init functions are an error.
-func (t *translator) initAssignments(inits []*ast.FuncDecl) map[types.Object]ast.Expr {
-	type assign struct {
-		stmt ast.Stmt
-		obj  types.Object
-		rhs  ast.Expr
-	}
-	var list []assign
-	vals := map[types.Object]ast.Expr{}
-	for _, fd := range inits {
-		for _, s := range fd.Body.List {
-			as, ok := s.(*ast.AssignStmt)
-			if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
-				t.unsupportedIn(s, "an init function with a statement other than an assignment of a package variable", issueInit)
-				continue
-			}
-			v, ok := t.info.Uses[identOf(as.Lhs[0])].(*types.Var)
-			if !ok || v.Parent() != t.pkg.Scope() {
-				t.unsupportedIn(s, "an init function that assigns something other than a package variable of the package", issueInit)
-				continue
-			}
-			if hasCall(t.info, as.Rhs[0]) {
-				t.unsupportedIn(s, "an init function whose value has a call", issueInit)
-				continue
-			}
-			if _, dup := vals[v]; dup {
-				t.unsupportedIn(s, "a package variable that two statements of init functions assign", issueInit)
-				delete(vals, v)
-				continue
-			}
-			vals[v] = as.Rhs[0]
-			list = append(list, assign{stmt: s, obj: v, rhs: as.Rhs[0]})
-		}
-	}
-	for _, a := range list {
-		if refersTo(t.info, []ast.Expr{a.rhs}, vals) {
-			t.unsupportedIn(a.stmt, "an init function whose value reads a variable that an init function gives", issueInit)
-			delete(vals, a.obj)
-		}
-	}
-	return vals
-}
-
 // refersTo tells if an expression of es names a variable of vars.
-func refersTo(info *types.Info, es []ast.Expr, vars map[types.Object]ast.Expr) bool {
+func refersTo(info *types.Info, es []ast.Expr, vars map[types.Object]bool) bool {
 	found := false
 	for _, e := range es {
 		ast.Inspect(e, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if _, set := vars[info.Uses[id]]; set {
-					found = true
-				}
+			if id, ok := n.(*ast.Ident); ok && vars[info.Uses[id]] {
+				found = true
 			}
 			return !found
 		})
@@ -239,26 +236,24 @@ func refersTo(info *types.Info, es []ast.Expr, vars map[types.Object]ast.Expr) b
 	return found
 }
 
-// anyInitialized tells if a variable of a declaration is given a value by
-// an init function.
-func anyInitialized(t *translator, vs *ast.ValueSpec) bool {
+// anyOf tells if a variable of a declaration is in vars.
+func anyOf(t *translator, vs *ast.ValueSpec, vars map[types.Object]bool) bool {
 	for _, n := range vs.Names {
-		if _, set := t.initValues[t.info.Defs[n]]; set {
+		if vars[t.info.Defs[n]] {
 			return true
 		}
 	}
 	return false
 }
 
-// allInitialized tells if each variable of a declaration with no value is
-// given a value by an init function.
-func allInitialized(t *translator, vs *ast.ValueSpec) bool {
-	for _, n := range vs.Names {
-		if _, set := t.initValues[t.info.Defs[n]]; !set {
-			return false
+// anyHasCall tells if an expression of es has a call.
+func anyHasCall(info *types.Info, es []ast.Expr) bool {
+	for _, e := range es {
+		if hasCall(info, e) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // allMutexes tells if each variable of a declaration with no value is a

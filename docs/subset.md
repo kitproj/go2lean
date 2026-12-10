@@ -14,7 +14,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. A shift count is a constant less than the width, or a value of an unsigned type: a count of the width or more gives 0 (or -1 for `>>` of a negative value), as in Go. |
 | Conversions between integer types | Modulo 2^n, as in Go. |
 | Constants, `min`, `max`, `panic` | |
-| Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). A variable that a function changes is shared state, which the model does not have. An `init` function is supported only if its body is assignments `v = e` to package variables, where `e` has no call and reads no variable that an `init` gives, and the variable has no initial value (see "Init functions" below). |
+| Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). A variable that a function changes is shared state, which the model does not have. A variable that only `init` functions write is a table too: its value is the result of the `init` functions (see "Init functions" below). |
 | Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | 3-index slices `a[lo:hi:max]` | The model has no capacity, so it panics if `max > len(a)` (Go panics only if `max > cap(a)`). The value is `a[lo:hi]`. |
@@ -431,7 +431,35 @@ A `time.Time` is an instant in nanoseconds since the Unix epoch (`Time.ns`); the
 
 ## Init functions
 
-An `init` function is supported when its body is a list of assignments `v = e` to package-level variables of the package, with `e` a value that has no call. Each such variable has no initial value in its declaration and is given the value `e` (a Lean definition, as a lookup table is). Several `init` functions are allowed, but each variable is given by one assignment, and no `init` reads a variable that another `init` gives, or a variable whose initial value reads one (Go gives it the value before `init` runs). A function that changes such a variable is an error, as for any package-level variable that changes. Other `init` functions (with a call, a loop, a condition, a map write `m[k] = v`, or a `:=`) are an error (see #69).
+An `init` function can fill package-level variables, as a lookup table that a loop fills from a slice (issue #69):
+
+```go
+var kindOrder = map[string]int{}
+
+func init() {
+	kinds := []string{"Namespace", "Service", "Deployment"}
+	for i, k := range kinds {
+		kindOrder[k] = i - len(kinds)
+	}
+}
+
+func Less(a, b string) bool { return kindOrder[a] < kindOrder[b] }
+```
+
+A variable that an `init` function writes, and that no other function writes, does not change after the `init` functions: it is a table. Its value in the model is the result of the `init` functions, as Go runs them: each variable first gets its initial value (or the zero value), then each `init` function runs, in the order of the source. Each `init` function is a Lean function (`init_1`, `init_2`, …) that takes the variables that the `init` functions write and gives their new values. `initVars` runs them in order, and each variable is a definition, `def kindOrder := (GoM.valueD initVars <zero values>).1`. A function that reads the table reads this definition, as it reads a lookup table.
+
+The body of an `init` function is translated as the body of a function: loops (`range`, and `for` with `//lean:decreases`), conditions, map writes, `delete`, `append`, `return`, `panic` and the library models are permitted. A proof can compute the value of a table that an `init` function fills with no loop (`decide`, `rfl`). The value of a table that a loop fills is in the model, and the differential test compares it with Go, but the kernel cannot compute a loop, so a proof needs the invariants of the loop.
+
+If an `init` function panics or exits, or does not end, Go stops before any function of the package runs. No run of a function of the package then sees the tables. The model gives them their zero values in that case, which no run of Go can contradict, so a proof about a function that reads a table holds for each run of Go.
+
+These are errors:
+
+- a variable that an `init` function writes and another function writes too (`counts["a"] = 1` in `init` and `counts[k]++` in `Inc`). It changes after the `init` functions, which the model does not have (issue #134);
+- an `init` function that uses a function or a method of the package (a call, or a function as a value). Its definition comes after the tables, and it can read a table before the `init` functions end;
+- a variable that an `init` function writes, with a call in its initial value, and a variable whose initial value reads a variable that an `init` function writes (Go gives the initial value before the `init` functions run);
+- a copy that shares memory with another variable, as in any function: `view = table` or `part = base[:2]` before a write through it, or two tables that share one map.
+
+A package with contracts translates an `init` function if it uses a declaration that the contracts reach. An `init` function that uses nothing that the contracts reach, and that is not translated, is left out, with the variables that it uses.
 
 ## Pointers
 
