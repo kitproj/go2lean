@@ -88,6 +88,26 @@
       ]
     },
     {
+      "name": "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:128:2"
+      ]
+    },
+    {
+      "name": "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)",
+      "count": 1,
+      "rules": {
+        "not-shared": 1
+      },
+      "positions": [
+        "shared/shared.go:121:2"
+      ]
+    },
+    {
       "name": "comparison of two pointers (the model has no pointer identity)",
       "count": 1,
       "rules": {
@@ -186,10 +206,14 @@
     {
       "rule": "summary",
       "text": "a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)",
-      "count": 2,
+      "count": 3,
       "reasons": [
         {
           "name": "a slice in a struct or a slice shares its memory",
+          "count": 1
+        },
+        {
+          "name": "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)",
           "count": 1
         },
         {
@@ -199,7 +223,8 @@
       ],
       "positions": [
         "shared/shared.go:55:9",
-        "shared/shared.go:105:21"
+        "shared/shared.go:105:21",
+        "shared/shared.go:128:2"
       ]
     },
     {
@@ -239,15 +264,20 @@
     {
       "rule": "not-shared",
       "text": "no shared memory: a translation that is missing",
-      "count": 1,
+      "count": 2,
       "reasons": [
+        {
+          "name": "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)",
+          "count": 1
+        },
         {
           "name": "this use of append",
           "count": 1
         }
       ],
       "positions": [
-        "shared/shared.go:73:2"
+        "shared/shared.go:73:2",
+        "shared/shared.go:121:2"
       ]
     },
     {

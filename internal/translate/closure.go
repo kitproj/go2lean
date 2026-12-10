@@ -49,6 +49,11 @@ func (f *funcCtx) funcLit(lit *ast.FuncLit, sub *elemSub) val {
 		return val{s: t.unsupported(lit, "a function literal with named results")}
 	}
 	f.checkClosure(lit, sub)
+	var params []*types.Var
+	for i := 0; i < sig.Params().Len(); i++ {
+		params = append(params, sig.Params().At(i))
+	}
+	f.checkParamWrites(lit.Body, params)
 
 	child := &funcCtx{
 		t:          t,

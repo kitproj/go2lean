@@ -12,7 +12,7 @@ Library functions with no model: 3, at 5 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Hostname or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname
        at: greet/greet.go:16:15
 
-Unsupported constructs: 10, at 16 places
+Unsupported constructs: 12, at 18 places
 
     3  a copy of a pointer in a function that writes through a pointer
        shared memory, by rule: list-walk 1, level-2 2
@@ -33,6 +33,14 @@ Unsupported constructs: 10, at 16 places
        shared memory, by rule: summary 1
        at: shared/shared.go:105:21
 
+    1  a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)
+       shared memory, by rule: summary 1
+       at: shared/shared.go:128:2
+
+    1  an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)
+       shared memory, by rule: not-shared 1
+       at: shared/shared.go:121:2
+
     1  comparison of two pointers (the model has no pointer identity)
        shared memory, by rule: level-2 1
        at: shared/shared.go:67:9
@@ -52,7 +60,7 @@ Unsupported constructs: 10, at 16 places
        shared memory, by rule: not-shared 1
        at: shared/shared.go:73:2
 
-Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 12 places
+Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 14 places
 
     2  alias: a new name for a known place (design 3.2)
           1  a slice expression in a function that writes a slice (the copy and the slice share memory)
@@ -67,10 +75,11 @@ Shared memory, by the rule of docs/design/shared-memory.md that would accept the
           1  a copy of a slice or map shares its memory
        at: shared/shared.go:49:7
 
-    2  summary: a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)
+    3  summary: a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)
           1  a slice in a struct or a slice shares its memory
+          1  a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)
           1  return of a pointer that is not new shares memory with the caller
-       at: shared/shared.go:55:9, shared/shared.go:105:21
+       at: shared/shared.go:55:9, shared/shared.go:105:21, shared/shared.go:128:2
 
     1  list-walk: a pointer that walks a list in a function that writes (design 3.6)
           1  a copy of a pointer in a function that writes through a pointer
@@ -81,9 +90,10 @@ Shared memory, by the rule of docs/design/shared-memory.md that would accept the
           1  comparison of two pointers (the model has no pointer identity)
        at: shared/shared.go:67:9, shared/shared.go:110:7, shared/shared.go:112:7
 
-    1  not-shared: no shared memory: a translation that is missing
+    2  not-shared: no shared memory: a translation that is missing
+          1  an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)
           1  this use of append
-       at: shared/shared.go:73:2
+       at: shared/shared.go:73:2, shared/shared.go:121:2
 
     1  unclassified: the check cannot tell, or no rule of the design accepts it
           1  a copy of a slice or map shares its memory
