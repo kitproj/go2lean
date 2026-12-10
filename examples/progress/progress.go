@@ -1,10 +1,12 @@
 // Package progress is a copy of the Progress type of argo-workflows v3.7.18
 // (pkg/apis/workflow/v1alpha1/progress.go) and of RecoverIndexFromNodeName
-// (util/util.go), for go2lean issue #113.
+// (util/util.go), for go2lean issues #113 and #114.
 //
 // The contracts convert between Progress and string (#113). M has a fix:
 // in argo-workflows it panics on a string with no "/", such as "50", so
-// ParseProgress panics too.
+// ParseProgress panics too. The proofs of RecoverIndexFromNodeName and of
+// the length of a text of fmt.Sprintf reached "maximum recursion depth" in
+// go_verify before #114.
 package progress
 
 import (

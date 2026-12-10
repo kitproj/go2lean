@@ -45,6 +45,52 @@ on a long literal (a table of 256 bytes in `math/bits`). -/
 def ofList (l : List UInt8) (h : l.length < 2 ^ 63 := by decide +kernel) : GoString :=
   ⟨l.toArray, by simpa using h⟩
 
+/-- Two string literals are equal exactly when their bytes are. -/
+theorem ofList_inj {a b : List UInt8} (ha : a.length < 2 ^ 63) (hb : b.length < 2 ^ 63) :
+    ofList a ha = ofList b hb ↔ a = b := by
+  constructor
+  · intro e
+    have := congrArg (fun s => s.data.toList) e
+    simpa [ofList] using this
+  · intro e; subst e; rfl
+
+theorem ofList_eq_of_decide {a b : List UInt8} (ha : a.length < 2 ^ 63) (hb : b.length < 2 ^ 63)
+    (h : decide (a = b) = true) : (ofList a ha = ofList b hb) = True := by
+  simp only [of_decide_eq_true h]
+
+theorem ofList_ne_of_decide {a b : List UInt8} (ha : a.length < 2 ^ 63) (hb : b.length < 2 ^ 63)
+    (h : decide (a = b) = false) : (ofList a ha = ofList b hb) = False := by
+  simp only [ofList_inj, of_decide_eq_false h]
+
+open Lean Meta in
+/-- The bytes of a list literal of `UInt8` numerals, such as the bytes of a
+string literal that the translator writes. -/
+def bytesLit? (e : Expr) : MetaM (Option (List UInt8)) := do
+  let some (_, es) := e.listLit? | return none
+  let mut out := #[]
+  for x in es do
+    let some v ← getUInt8Value? x | return none
+    out := out.push v
+  return some out.toList
+
+open Lean Meta Simp in
+/-- `"Running" = "Failed"` is `False`, and `"a" = "a"` is `True` (issue #114):
+`simp` and `go_norm` decide the equality of two string literals. The kernel
+checks `decide (a = b)` on the bytes. It runs before `simp` reads the bytes
+(`↓`). -/
+simproc ↓ [simp, go_simp] reduceOfListEq ((ofList _ _ : GoString) = ofList _ _) := fun e => do
+  let_expr Eq _ x y := e | return .continue
+  let_expr ofList a ha := x | return .continue
+  let_expr ofList b hb := y | return .continue
+  let some la ← bytesLit? a | return .continue
+  let some lb ← bytesLit? b | return .continue
+  if la == lb then
+    let pf := mkApp5 (mkConst ``ofList_eq_of_decide) a b ha hb (← mkEqRefl (mkConst ``true))
+    return .done { expr := mkConst ``True, proof? := some pf }
+  else
+    let pf := mkApp5 (mkConst ``ofList_ne_of_decide) a b ha hb (← mkEqRefl (mkConst ``false))
+    return .done { expr := mkConst ``False, proof? := some pf }
+
 /-- The number of bytes, as a `Nat`. Specifications use this. -/
 abbrev size (s : GoString) : Nat := s.data.size
 

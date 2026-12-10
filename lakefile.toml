@@ -96,6 +96,8 @@ roots = [
   "examples.state.state_proofs",
   "examples.stats.stats_gen",
   "examples.stats.stats_proofs",
+  "examples.statuses.statuses_gen",
+  "examples.statuses.statuses_proofs",
   "examples.stdcalls.stdcalls_gen",
   "examples.stdcalls.stdcalls_proofs",
   "examples.strfuncs.strfuncs_gen",
