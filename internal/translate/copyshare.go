@@ -243,6 +243,8 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 		}
 	}
+	// The body of a range loop over a call (issue #68).
+	sc.checkRangeCalls(writes, seen)
 	// Stores of values that share memory with a place (issue #104).
 	sc.checkStores(writes, seen)
 }
@@ -690,10 +692,194 @@ func (sc *sharedCopies) addRange(v *types.Var, r *ast.RangeStmt) {
 	}
 	root := sc.lc.f.rootVar(r.X)
 	if root == nil {
+		// range f(…) (issue #68): the value is an element of the result,
+		// which can share memory with the arguments, as for xs := f(…)
+		// and a range over xs.
+		if !rangeCall(t, r) {
+			return
+		}
+		sc.track(v)
+		for _, c := range sc.rangeOrigins(r) {
+			c.path = append(c.path, "[]")
+			c.level += level - t.levels(r.X)
+			sc.copies[v] = append(sc.copies[v], c)
+		}
 		return
 	}
 	sc.track(v)
 	sc.copies[v] = append(sc.copies[v], copyFrom{at: r, root: root, path: append(t.placePath(r.X), "[]"), level: level, src: r.X})
+}
+
+// rangeCall tells whether the range expression of r is the result of a
+// call (issue #68), or a part of it.
+func rangeCall(t *translator, r *ast.RangeStmt) bool {
+	return rangeCallOf(t, r.X) != nil
+}
+
+// rangeOrigins gives the places that the result of the call of the range
+// statement r can share memory with, at r.
+func (sc *sharedCopies) rangeOrigins(r *ast.RangeStmt) []copyFrom {
+	if sc.rejected[sc.lc.f.t.fset.Position(r.X.Pos())] {
+		return nil
+	}
+	cs := sc.origins(r.X, 0)
+	for i := range cs {
+		cs[i].at = r
+		cs[i].path = append([]string{}, cs[i].path...)
+	}
+	return cs
+}
+
+// checkRangeValue checks the value of a range loop over a call whose result
+// can share memory with an argument (issue #68), if the value can share
+// memory too: a pointer, or a slice, a map or a struct with one. In Go the
+// value is an element of that memory, and in the model a copy. So the body
+// can only read through the value: no write through it, and no use of it
+// or of a part of it that can share memory, other than a comparison and
+// len or cap.
+func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, writes []writeAt, seen map[token.Position]bool) {
+	f := sc.lc.f
+	t := f.t
+	id, ok := r.Value.(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return
+	}
+	v, _ := t.info.Defs[id].(*types.Var)
+	if v == nil || !mayShare(v.Type()) {
+		return
+	}
+	const msg = "a write or a copy of the value of a range loop over a call whose result can share memory: in Go the value is an element of that memory, and the model has a copy (read through the value only)"
+	for _, w := range writes {
+		pos := t.fset.Position(w.n.Pos())
+		if !seen[pos] && in(r.Body, w.at) && f.rootVar(w.e) == v {
+			seen[pos] = true
+			t.unsupportedShared(w.n, msg, RuleSummary)
+		}
+	}
+	var stack []ast.Node
+	ast.Inspect(r.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		u, ok := n.(*ast.Ident)
+		if !ok || t.info.Uses[u] != v {
+			return true
+		}
+		// The largest place of v around the use: v.f, v[i], *v, a part
+		// v[i:j], or a call of a method of it.
+		var m ast.Expr = u
+		i := len(stack) - 2
+		for ; i >= 0; i-- {
+			p, ok := stack[i].(ast.Expr)
+			if !ok || !isPartOf(p, m) {
+				break
+			}
+			m = p
+		}
+		if ty := t.typeOf(m); ty == nil || !mayShare(ty) {
+			return true
+		}
+		if i >= 0 {
+			switch p := stack[i].(type) {
+			case *ast.BinaryExpr:
+				if p.Op == token.EQL || p.Op == token.NEQ {
+					return true
+				}
+			case *ast.CallExpr:
+				if id, ok := ast.Unparen(p.Fun).(*ast.Ident); ok {
+					if b, ok := t.info.Uses[id].(*types.Builtin); ok && (b.Name() == "len" || b.Name() == "cap") {
+						return true
+					}
+				}
+			}
+		}
+		pos := t.fset.Position(m.Pos())
+		if !seen[pos] {
+			seen[pos] = true
+			t.unsupportedShared(m, msg, RuleSummary)
+		}
+		return true
+	})
+}
+
+// isPartOf tells whether p is a place or a method call of m: (m), *m,
+// m.f, m[i], m[i:j] or m(…) for a method value m.
+func isPartOf(p, m ast.Expr) bool {
+	switch p := p.(type) {
+	case *ast.ParenExpr:
+		return p.X == m
+	case *ast.StarExpr:
+		return p.X == m
+	case *ast.SelectorExpr:
+		return p.X == m
+	case *ast.IndexExpr:
+		return p.X == m
+	case *ast.SliceExpr:
+		return p.X == m
+	case *ast.CallExpr:
+		_, sel := m.(*ast.SelectorExpr)
+		return p.Fun == m && sel
+	}
+	return false
+}
+
+// checkRangeCalls checks the range statements over a call (issue #68). Go
+// evaluates the call one time, and then reads the elements of a slice or
+// the entries of a map from the memory of the result at each pass. The
+// model reads them from the value of the result. So the body must not write
+// memory that the result can share with an argument of the call, through
+// the argument or through a place that it is a copy of.
+func (sc *sharedCopies) checkRangeCalls(writes []writeAt, seen map[token.Position]bool) {
+	f := sc.lc.f
+	t := f.t
+	ast.Inspect(sc.lc.body, func(n ast.Node) bool {
+		r, ok := n.(*ast.RangeStmt)
+		if !ok || !rangeCall(t, r) {
+			return true
+		}
+		if ty := t.typeOf(r.X); ty == nil || !shareType(ty) {
+			return true
+		}
+		var cs []copyFrom
+		for _, c := range sc.rangeOrigins(r) {
+			cs = append(cs, c)
+			if !sc.vars[c.root] {
+				continue
+			}
+			for _, o := range sc.originsOf(c.root) {
+				o.path = append(append([]string{}, o.path...), c.path...)
+				o.level += c.level
+				cs = append(cs, o)
+			}
+		}
+		if len(cs) > 0 {
+			sc.checkRangeValue(r, writes, seen)
+		}
+		for _, w := range writes {
+			pos := t.fset.Position(w.n.Pos())
+			if seen[pos] || !in(r.Body, w.at) {
+				continue
+			}
+			// A result with no pointer in it shares only the elements of
+			// its slices and maps.
+			if !w.elem && noPointers(t.typeOf(r.X)) {
+				continue
+			}
+			root := f.rootVar(w.e)
+			path := t.placePath(w.e)
+			for _, c := range cs {
+				if c.root != root || w.level <= c.level || !overlaps(c.path, path) {
+					continue
+				}
+				seen[pos] = true
+				t.unsupportedShared(w.n, "a write in the body of a range loop over a call, to memory that the result of the call can share: in Go the loop reads the elements from that memory, and the model reads them from the value of the call", RuleSummary)
+				break
+			}
+		}
+		return true
+	})
 }
 
 // origins gives the places that a value e (its result res, for a call)

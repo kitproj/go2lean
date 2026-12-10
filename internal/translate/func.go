@@ -1742,27 +1742,11 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	}
 	f.switches++
 	for i, cc := range cases {
-		var conds []string
-		for _, e := range cc.List {
-			if hasCall(f.t.info, e) {
-				f.t.unsupported(e, "a function call in a switch case")
-			}
-			if tag != "" {
-				conds = append(conds, fmt.Sprintf("%s = %s", tag, atom(f.value(e))))
-			} else {
-				conds = append(conds, f.cond(e))
-			}
-		}
 		kw := "if"
 		if i > 0 {
 			kw = "else if"
 		}
-		if len(conds) > 1 {
-			for i := range conds {
-				conds[i] = atom(conds[i])
-			}
-		}
-		f.line(ind, kw+" "+strings.Join(conds, " ∨ ")+" then")
+		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}
 	if def != nil {
@@ -1774,6 +1758,50 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		}
 	}
 	f.switches--
+}
+
+// caseCond translates the expressions of a case clause to one condition.
+// Go evaluates them from left to right and stops at the first one that
+// matches (issue #68). Lean lifts each (← …) of a condition to before the
+// condition, but not to before the if of an earlier case: else if is a
+// branch of its own. So a case with one expression, and a case with no
+// action in its expressions after the first, is a plain condition, and
+// the other cases test each expression after the first in a branch of
+// its own, as || does.
+func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
+	var conds []val
+	for _, e := range cc.List {
+		if tag != "" {
+			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
+		} else {
+			conds = append(conds, f.expr(e))
+		}
+	}
+	if len(conds) == 1 {
+		return strip(conds[0].s)
+	}
+	lifted := false
+	for _, c := range conds[1:] {
+		lifted = lifted || strings.Contains(c.s, "(←")
+	}
+	if !lifted {
+		parts := make([]string, len(conds))
+		for i, c := range conds {
+			parts[i] = atom(c.s)
+		}
+		return strings.Join(parts, " ∨ ")
+	}
+	// c₁ ∨ c₂ ∨ c₃ is c₁ || (c₂ || c₃), with c₂ || c₃ in the else
+	// branch of c₁.
+	rest := conds[len(conds)-1]
+	for i := len(conds) - 2; i >= 0; i-- {
+		ys := rest.s
+		if rest.prop {
+			ys = "decide " + atom(ys)
+		}
+		rest = val{s: fmt.Sprintf("(← if %s then pure true else (do return %s))", strip(conds[i].s), ys)}
+	}
+	return strip(rest.s)
 }
 
 // terminates tells if a list of statements ends with a terminating statement
@@ -1965,13 +1993,16 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	pairs := false // the source is a slice of (key, value) pairs
 	switch u := xt.Underlying().(type) {
 	case *types.Slice, *types.Array:
-		if hasCall(t.info, s.X) {
-			t.unsupported(s.X, "range over an expression with a call")
+		if hasCall(t.info, s.X) && rangeCallOf(t, s.X) == nil {
+			t.unsupported(s.X, "range over an expression with a call that is not the result of a call, or a part of it")
 			return
 		}
 		// Go evaluates the range expression one time. The model reads the
 		// elements from that value, so the body must not change the slice
-		// (other than its elements, for a variable).
+		// (other than its elements, for a variable). The result of a call
+		// (issue #68) is a value of its own in the model: if it can share
+		// memory with an argument, the body must not write that memory
+		// (checkRangeCalls).
 		root, _, _ := f.pathRoot(s.X)
 		_, isVar := ast.Unparen(s.X).(*ast.Ident)
 		ast.Inspect(s.Body, func(nd ast.Node) bool {
@@ -2034,6 +2065,12 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		pairs = true
 		n = f.tmp("n")
 		f.line(ind, fmt.Sprintf("let %s := %s.len", n, src))
+	case *types.Signature:
+		// Go 1.23 calls the function with the body as yield (issue #68).
+		// The body would be a Lean function that changes the variables
+		// around it, and a function value of the model cannot.
+		t.unsupported(s.X, "range over a function (iter.Seq, iter.Seq2): the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)")
+		return
 	default:
 		t.unsupported(s.X, "range over "+types.TypeString(xt, t.qualifier))
 		return
@@ -2115,12 +2152,20 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 
 // rangePairs starts a range loop over a map or a string: it gives the name
 // of a slice of pairs (fn is GoMap.orderSlice or GoString.runeSlice). The
-// range expression must be a variable that the body does not change.
+// range expression must be a variable that the body does not change, or a
+// call (issue #68), which Go evaluates one time, before the loop. A string
+// cannot change, and the body must not write the memory of a map that the
+// call can share with an argument (checkRangeCalls).
 func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	t := f.t
+	if rangeCallOf(t, s.X) != nil {
+		src := f.tmp("xs")
+		f.line(ind, fmt.Sprintf("let %s := %s.%s", src, atom(f.value(s.X)), fn))
+		return src
+	}
 	id, ok := ast.Unparen(s.X).(*ast.Ident)
 	if !ok {
-		t.unsupported(s.X, "range over an expression that is not a variable")
+		t.unsupported(s.X, "range over an expression that is not a variable or a call")
 		return ""
 	}
 	obj := t.info.Uses[id]
@@ -2147,6 +2192,28 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	src := f.tmp("xs")
 	f.line(ind, fmt.Sprintf("let %s := %s.%s", src, f.ident(id), fn))
 	return src
+}
+
+// rangeCallOf gives the call whose result the range expression e is
+// (issue #68): f(x), a part of it (f(x)[i:j]), or a conversion of it; or
+// nil.
+func rangeCallOf(t *translator, e ast.Expr) *ast.CallExpr {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.CallExpr:
+			if !t.info.Types[x.Fun].IsType() {
+				return x
+			}
+			if len(x.Args) != 1 {
+				return nil
+			}
+			e = x.Args[0]
+		default:
+			return nil
+		}
+	}
 }
 
 // retInvariants gives the invariants of a loop about the return variable:
