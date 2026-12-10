@@ -812,7 +812,9 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 					}
 					for _, i := range t.inoutOf(callee) {
 						if i < len(args) && i != packedParam(n, callee) {
-							if id, ok := ast.Unparen(t.inoutArg(args[i])).(*ast.Ident); ok {
+							// A variable, or the root of a place (issue #85):
+							// p.items, a[:k], &x.f.
+							if id, _ := t.placeRoot(t.inoutArg(args[i])); id != nil {
 								written[t.info.Uses[id]] = true
 							}
 						}

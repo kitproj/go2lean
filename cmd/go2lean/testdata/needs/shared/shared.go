@@ -29,7 +29,8 @@ func Alias() int {
 	return x.N
 }
 
-// Borrow: a part of a slice as an argument that the call writes (3.3).
+// Borrow: a part of a slice as an argument that the call writes (3.3). It
+// translates since step 2 (issue #85).
 func Borrow(a []int, k int) {
 	sort.Ints(a[:k])
 }
@@ -85,7 +86,8 @@ func set(c *Config) {
 	c.N = 1
 }
 
-// BorrowAddr: &x as an argument that the call writes (3.3).
+// BorrowAddr: &x as an argument that the call writes (3.3). It translates
+// since step 2 (issue #85).
 func BorrowAddr() int {
 	var c Config
 	set(&c)

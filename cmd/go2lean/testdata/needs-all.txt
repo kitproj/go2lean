@@ -12,93 +12,83 @@ Library functions with no model: 3, at 5 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=os.Hostname or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname
        at: greet/greet.go:16:15
 
-Unsupported constructs: 11, at 20 places
+Unsupported constructs: 10, at 16 places
 
     3  a copy of a pointer in a function that writes through a pointer
        shared memory, by rule: list-walk 1, level-2 2
-       at: shared/shared.go:59:11, shared/shared.go:108:7, shared/shared.go:110:7
+       at: shared/shared.go:60:11, shared/shared.go:110:7, shared/shared.go:112:7
 
     3  a copy of a slice or map shares its memory
        shared memory, by rule: move 1, copy-not-written 1, unclassified 1
-       at: shared/shared.go:40:7, shared/shared.go:48:7, shared/shared.go:79:7
+       at: shared/shared.go:41:7, shared/shared.go:49:7, shared/shared.go:80:7
 
     3  channels
        at: shapes/shapes.go:27:2, shapes/shapes.go:28:2, shapes/shapes.go:29:9
 
-    2  a slice argument that the function writes must be a variable
-       shared memory, by rule: borrow 2
-       at: shared/shared.go:34:12, shared/shared.go:91:6
-
-    2  a slice expression in a function that writes a slice (the copy and the slice share memory)
-       shared memory, by rule: alias 1, borrow 1
-       at: shared/shared.go:34:12, shared/shared.go:97:7
-
-    2  the address of a variable (two names for one value)
-       shared memory, by rule: alias 1, borrow 1
-       at: shared/shared.go:27:7, shared/shared.go:91:6
+    1  a slice expression in a function that writes a slice (the copy and the slice share memory)
+       shared memory, by rule: alias 1
+       at: shared/shared.go:99:7
 
     1  a slice in a struct or a slice shares its memory
        shared memory, by rule: summary 1
-       at: shared/shared.go:103:21
+       at: shared/shared.go:105:21
 
     1  comparison of two pointers (the model has no pointer identity)
        shared memory, by rule: level-2 1
-       at: shared/shared.go:66:9
+       at: shared/shared.go:67:9
 
     1  make of this type
        at: shapes/shapes.go:27:8
 
     1  return of a pointer that is not new shares memory with the caller
        shared memory, by rule: summary 1
-       at: shared/shared.go:54:9
+       at: shared/shared.go:55:9
+
+    1  the address of a variable (two names for one value)
+       shared memory, by rule: alias 1
+       at: shared/shared.go:27:7
 
     1  this use of append
        shared memory, by rule: not-shared 1
-       at: shared/shared.go:72:2
+       at: shared/shared.go:73:2
 
-Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 16 places
+Shared memory, by the rule of docs/design/shared-memory.md that would accept the use: 12 places
 
     2  alias: a new name for a known place (design 3.2)
           1  a slice expression in a function that writes a slice (the copy and the slice share memory)
           1  the address of a variable (two names for one value)
-       at: shared/shared.go:27:7, shared/shared.go:97:7
-
-    4  borrow: a place as the argument of a call (design 3.3)
-          2  a slice argument that the function writes must be a variable
-          1  a slice expression in a function that writes a slice (the copy and the slice share memory)
-          1  the address of a variable (two names for one value)
-       at: shared/shared.go:34:12, shared/shared.go:34:12, shared/shared.go:91:6, shared/shared.go:91:6
+       at: shared/shared.go:27:7, shared/shared.go:99:7
 
     1  move: the first name is not used after the copy (design 3.4)
           1  a copy of a slice or map shares its memory
-       at: shared/shared.go:40:7
+       at: shared/shared.go:41:7
 
     1  copy-not-written: neither name is written (design 3.4)
           1  a copy of a slice or map shares its memory
-       at: shared/shared.go:48:7
+       at: shared/shared.go:49:7
 
     2  summary: a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)
           1  a slice in a struct or a slice shares its memory
           1  return of a pointer that is not new shares memory with the caller
-       at: shared/shared.go:54:9, shared/shared.go:103:21
+       at: shared/shared.go:55:9, shared/shared.go:105:21
 
     1  list-walk: a pointer that walks a list in a function that writes (design 3.6)
           1  a copy of a pointer in a function that writes through a pointer
-       at: shared/shared.go:59:11
+       at: shared/shared.go:60:11
 
     3  level-2: two names that live on or that the program chooses at run time: a heap (design 4)
           2  a copy of a pointer in a function that writes through a pointer
           1  comparison of two pointers (the model has no pointer identity)
-       at: shared/shared.go:66:9, shared/shared.go:108:7, shared/shared.go:110:7
+       at: shared/shared.go:67:9, shared/shared.go:110:7, shared/shared.go:112:7
 
     1  not-shared: no shared memory: a translation that is missing
           1  this use of append
-       at: shared/shared.go:72:2
+       at: shared/shared.go:73:2
 
     1  unclassified: the check cannot tell, or no rule of the design accepts it
           1  a copy of a slice or map shares its memory
-       at: shared/shared.go:79:7
+       at: shared/shared.go:80:7
 
 Other errors: 1
 
-shared/shared.go:59:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates
+shared/shared.go:60:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates

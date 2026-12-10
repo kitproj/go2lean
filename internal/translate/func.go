@@ -427,6 +427,13 @@ func (f *funcCtx) findMutable() {
 				e = x.X
 			case *ast.StarExpr:
 				e = x.X
+			case *ast.SliceExpr:
+				e = x.X // a part of a slice that a call writes
+			case *ast.UnaryExpr:
+				if x.Op != token.AND {
+					return
+				}
+				e = x.X // &x as an argument that a call writes
 			default:
 				return
 			}
@@ -1050,28 +1057,25 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	nres := t.resultCount(call)
 	args := t.inoutArgs(call)
 	total := nres + len(args)
+	f.checkBorrows(call, args)
 	r := f.tmp("r")
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
 	for k, a := range args {
-		id, ok := ast.Unparen(a).(*ast.Ident)
-		if !ok && t.stateWrite(call) != nil {
-			// A field of a struct: b.buf.WriteString(s).
+		if _, isPart := ast.Unparen(a).(*ast.SliceExpr); t.stateWrite(call) != nil && !isPart {
+			// A variable, or a field of a struct: b.buf.WriteString(s).
 			f.assign(a, r+proj(nres+k, total), ind)
 			continue
 		}
-		if !ok {
-			rule := RuleBorrow
-			if _, isCall := ast.Unparen(a).(*ast.CallExpr); isCall {
-				// r.New().Set(x): is the result new, or a place of r?
-				rule = RuleSummary
-			} else if r, _ := t.placeRoot(a); r == nil {
-				rule = RuleUnclassified
-			}
-			t.unsupportedShared(a, "a slice argument that the function writes must be a variable", rule)
+		// A place (issue #85): a field, an element, a part of a slice or
+		// the address of a place. checkBorrows accepted it.
+		if b, _, ok := f.borrowOf(call, a); ok {
+			f.writeBack(b, r+proj(nres+k, total), ind)
 			continue
 		}
-		f.line(ind, fmt.Sprintf("%s := %s%s", f.ident(id), r, proj(nres+k, total)))
+		if id, ok := ast.Unparen(a).(*ast.Ident); ok {
+			f.line(ind, fmt.Sprintf("%s := %s%s", f.ident(id), r, proj(nres+k, total)))
+		}
 	}
 	if as == nil {
 		return
@@ -1165,6 +1169,14 @@ func (f *funcCtx) checkAliasing() {
 			}
 		case *ast.CallExpr:
 			for _, a := range t.inoutArgs(n) {
+				if b, _, ok := f.borrowOf(n, a); ok {
+					// A place (issue #85): &x writes x, not memory behind
+					// a pointer, unless the place is behind one.
+					if t.throughPointer(b.place) || !b.addr && isPtr(b.place) {
+						writes = true
+					}
+					continue
+				}
 				if isPtr(a) {
 					writes = true
 				}
@@ -1209,6 +1221,10 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.CallExpr:
 			for _, a := range t.inoutArgs(n) {
 				if isSlice(a) {
+					writesSlice = true
+				}
+				// A place (issue #85) that can hold a slice.
+				if b, _, ok := f.borrowOf(n, a); ok && mayShare(t.typeOf(b.place)) {
 					writesSlice = true
 				}
 			}
@@ -1453,7 +1469,9 @@ func (f *funcCtx) checkAliasing() {
 				checkLit(r, nil)
 			}
 		case *ast.SliceExpr:
-			if !isString(t.info.Types[n.X].Type) && writesSlice {
+			// A part of a slice that a call writes is a borrow (issue #85):
+			// checkBorrows checks it.
+			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) {
 				t.unsupportedShared(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)", f.ruleOfView(n, n.X))
 			}
 		case *ast.CallExpr:
@@ -1466,6 +1484,15 @@ func (f *funcCtx) checkAliasing() {
 				if _, ok := t.stdModel(fn); ok {
 					return true
 				}
+			}
+			// A call of a function whose writes are known: no two
+			// arguments overlap where one is written (issue #85).
+			if t.calledFunc(n) != nil || t.stateWrite(n) != nil {
+				f.checkOverlap(n)
+				for _, a := range n.Args {
+					checkLit(a, nil)
+				}
+				return true
 			}
 			seen := map[types.Object]bool{}
 			for _, a := range n.Args {

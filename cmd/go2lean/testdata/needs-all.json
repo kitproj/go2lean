@@ -39,9 +39,9 @@
         "list-walk": 1
       },
       "positions": [
-        "shared/shared.go:59:11",
-        "shared/shared.go:108:7",
-        "shared/shared.go:110:7"
+        "shared/shared.go:60:11",
+        "shared/shared.go:110:7",
+        "shared/shared.go:112:7"
       ]
     },
     {
@@ -53,9 +53,9 @@
         "unclassified": 1
       },
       "positions": [
-        "shared/shared.go:40:7",
-        "shared/shared.go:48:7",
-        "shared/shared.go:79:7"
+        "shared/shared.go:41:7",
+        "shared/shared.go:49:7",
+        "shared/shared.go:80:7"
       ]
     },
     {
@@ -68,38 +68,13 @@
       ]
     },
     {
-      "name": "a slice argument that the function writes must be a variable",
-      "count": 2,
-      "rules": {
-        "borrow": 2
-      },
-      "positions": [
-        "shared/shared.go:34:12",
-        "shared/shared.go:91:6"
-      ]
-    },
-    {
       "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
-      "count": 2,
+      "count": 1,
       "rules": {
-        "alias": 1,
-        "borrow": 1
+        "alias": 1
       },
       "positions": [
-        "shared/shared.go:34:12",
-        "shared/shared.go:97:7"
-      ]
-    },
-    {
-      "name": "the address of a variable (two names for one value)",
-      "count": 2,
-      "rules": {
-        "alias": 1,
-        "borrow": 1
-      },
-      "positions": [
-        "shared/shared.go:27:7",
-        "shared/shared.go:91:6"
+        "shared/shared.go:99:7"
       ]
     },
     {
@@ -109,7 +84,7 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:103:21"
+        "shared/shared.go:105:21"
       ]
     },
     {
@@ -119,7 +94,7 @@
         "level-2": 1
       },
       "positions": [
-        "shared/shared.go:66:9"
+        "shared/shared.go:67:9"
       ]
     },
     {
@@ -136,7 +111,17 @@
         "summary": 1
       },
       "positions": [
-        "shared/shared.go:54:9"
+        "shared/shared.go:55:9"
+      ]
+    },
+    {
+      "name": "the address of a variable (two names for one value)",
+      "count": 1,
+      "rules": {
+        "alias": 1
+      },
+      "positions": [
+        "shared/shared.go:27:7"
       ]
     },
     {
@@ -146,7 +131,7 @@
         "not-shared": 1
       },
       "positions": [
-        "shared/shared.go:72:2"
+        "shared/shared.go:73:2"
       ]
     }
   ],
@@ -167,32 +152,7 @@
       ],
       "positions": [
         "shared/shared.go:27:7",
-        "shared/shared.go:97:7"
-      ]
-    },
-    {
-      "rule": "borrow",
-      "text": "a place as the argument of a call (design 3.3)",
-      "count": 4,
-      "reasons": [
-        {
-          "name": "a slice argument that the function writes must be a variable",
-          "count": 2
-        },
-        {
-          "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
-          "count": 1
-        },
-        {
-          "name": "the address of a variable (two names for one value)",
-          "count": 1
-        }
-      ],
-      "positions": [
-        "shared/shared.go:34:12",
-        "shared/shared.go:34:12",
-        "shared/shared.go:91:6",
-        "shared/shared.go:91:6"
+        "shared/shared.go:99:7"
       ]
     },
     {
@@ -206,7 +166,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:40:7"
+        "shared/shared.go:41:7"
       ]
     },
     {
@@ -220,7 +180,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:48:7"
+        "shared/shared.go:49:7"
       ]
     },
     {
@@ -238,8 +198,8 @@
         }
       ],
       "positions": [
-        "shared/shared.go:54:9",
-        "shared/shared.go:103:21"
+        "shared/shared.go:55:9",
+        "shared/shared.go:105:21"
       ]
     },
     {
@@ -253,7 +213,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:59:11"
+        "shared/shared.go:60:11"
       ]
     },
     {
@@ -271,9 +231,9 @@
         }
       ],
       "positions": [
-        "shared/shared.go:66:9",
-        "shared/shared.go:108:7",
-        "shared/shared.go:110:7"
+        "shared/shared.go:67:9",
+        "shared/shared.go:110:7",
+        "shared/shared.go:112:7"
       ]
     },
     {
@@ -287,7 +247,7 @@
         }
       ],
       "positions": [
-        "shared/shared.go:72:2"
+        "shared/shared.go:73:2"
       ]
     },
     {
@@ -301,13 +261,13 @@
         }
       ],
       "positions": [
-        "shared/shared.go:79:7"
+        "shared/shared.go:80:7"
       ]
     }
   ],
   "other": [
     {
-      "position": "shared/shared.go:59:2",
+      "position": "shared/shared.go:60:2",
       "message": "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates"
     }
   ],
