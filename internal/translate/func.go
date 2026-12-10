@@ -58,6 +58,11 @@ type funcCtx struct {
 	mayPanic bool
 	// io: the function reads an input and runs in GoIO (see inputs.go).
 	io bool
+	// heap: the function uses the heap of the marked types and runs in
+	// HeapM (see heap.go). It can read inputs too: the heap has the world.
+	heap bool
+	// curLoop is the loop whose contracts are read now.
+	curLoop ast.Node
 	// rangeCounter is the Lean name of the iteration counter of the range
 	// loop whose invariants are translated now: iterations() in a contract.
 	rangeCounter string
@@ -112,6 +117,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
 		io:         t.inputs[obj],
+		heap:       t.heapFuncs[obj],
 	}
 	for n := range t.funcNames {
 		f.usedNames[leanName(n)] = true
@@ -174,6 +180,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		resultType = "(" + strings.Join(resTypes, " × ") + ")"
 	}
 
+	t.checkHeapUses(fd)
 	f.findMutable()
 	for _, p := range f.inout {
 		f.mut[p] = true
@@ -371,6 +378,9 @@ func (f *funcCtx) runDeferred(ind int) {
 // monad gives the Lean monad of the function: GoIO if it reads an input
 // (see inputs.go), else GoM.
 func (f *funcCtx) monad() string {
+	if f.heap {
+		return "(HeapM " + f.t.memName() + ")"
+	}
 	if f.io {
 		return "GoIO"
 	}
@@ -380,10 +390,23 @@ func (f *funcCtx) monad() string {
 // invariantHead starts the invariant of a loop. In GoIO the invariant also
 // takes the world, which no contract names.
 func (f *funcCtx) invariantHead() string {
+	if f.heap {
+		// The heap: a measure of a list walk reads it (heapMeasure).
+		return "invariant done _h =>"
+	}
 	if f.io {
 		return "invariant done _w =>"
 	}
 	return "invariant done =>"
+}
+
+// decreasing gives the decreasing clause of a loop: it binds the heap _h
+// if the measure reads it (heapMeasure).
+func (f *funcCtx) decreasing(dec string) string {
+	if f.heap && strings.Contains(dec, "_h.") {
+		return "decreasing _h => " + dec
+	}
+	return "decreasing " + dec
 }
 
 // specText gives the contract of a function as a Lean definition F.spec.
@@ -410,9 +433,10 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	// With //lean:may_panic, the error postcondition is True: the function
 	// can panic, and the postcondition is true if it returns.
 	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
-	if f.io {
+	if f.io || f.heap {
 		// GoIO: the assertions take the world, and the contract holds for
-		// each world at the call (inputs.go).
+		// each world at the call (inputs.go). HeapM: the same, for each
+		// heap at the call; a contract does not read the heap yet (#90).
 		pre = "fun _ => " + pre
 		postFn = fmt.Sprintf("fun %s _ => %s", resPat, post)
 	}
@@ -478,12 +502,18 @@ func (f *funcCtx) findMutable() {
 				}
 				return
 			case *ast.SelectorExpr:
+				if f.t.isHeapPtrExpr(x.X) {
+					return // a write of the heap (issue #90)
+				}
 				e = x.X
 			case *ast.ParenExpr:
 				e = x.X
 			case *ast.IndexExpr:
 				e = x.X
 			case *ast.StarExpr:
+				if f.t.isHeapPtrExpr(x.X) {
+					return
+				}
 				e = x.X
 			case *ast.SliceExpr:
 				e = x.X // a part of a slice that a call writes
@@ -714,6 +744,9 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		return
 	}
 
+	if !f.checkHeapAssign(s) {
+		return
+	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
 	}
@@ -988,6 +1021,9 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 	if id, ok := ast.Unparen(l).(*ast.Ident); ok {
 		f.line(ind, fmt.Sprintf("%s := %s", f.ident(id), strip(value)))
 		return
+	}
+	if f.heapAssign(l, value, ind) {
+		return // a write of a node of the heap (issue #90)
 	}
 	if strings.Contains(value, "(←") {
 		// Go evaluates the value before the assignment.
@@ -1754,7 +1790,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	}
 	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, inv)
-	f.line(ind+1, "decreasing "+dec)
+	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
 	saved := f.switches
@@ -2187,7 +2223,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.line(ind, fmt.Sprintf("while %s < %s", counter, n))
 	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3)))
-	f.line(ind+1, "decreasing "+dec)
+	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
 	saved := f.switches

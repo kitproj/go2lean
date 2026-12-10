@@ -31,6 +31,9 @@ func (f *funcCtx) value(e ast.Expr) string {
 // valueAs translates an expression to a value of type to: a struct value or
 // nil becomes a case of an interface.
 func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
+	if types.IsInterface(to) && !isNil(f.t.info, e) && isHeapPtr(f.t.info.Types[e].Type) {
+		return f.t.heapNeeds(e, "a pointer to a //lean:heap type as an interface value (the sum type of an interface has values of the value model)")
+	}
 	if isAny(to) {
 		return f.toAny(e)
 	}
@@ -118,6 +121,12 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.BinaryExpr:
 		return f.binary(e)
 	case *ast.UnaryExpr:
+		if lit, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok && e.Op == token.AND {
+			if ty := t.info.Types[lit].Type; heapNamed(ty) != nil {
+				// &T{…} of a marked type: a new node (issue #90).
+				return val{s: f.heapNew(lit, ty, e)}
+			}
+		}
 		x := f.expr(e.X)
 		switch e.Op {
 		case token.SUB:
@@ -162,7 +171,10 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	case *ast.SelectorExpr:
 		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.FieldVal {
 			x := f.value(e.X)
-			if _, isPtr := t.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
+			if t.isHeapPtrExpr(e.X) {
+				// p.f of a marked type reads the node in the heap (issue #90).
+				x = f.heapLoad(x)
+			} else if _, isPtr := t.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
 				// p.f with a pointer p reads (*p).f.
 				x = f.deref(x)
 			}
@@ -252,6 +264,14 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		}
 		return val{s: fmt.Sprintf("(← %s.slice %s %s)", x, lo, hi)}
 	case *ast.StarExpr:
+		if t.isHeapPtrExpr(e.X) {
+			// *p of a marked type: a copy of the node, which must have no
+			// memory to share (issue #90).
+			if n := heapPtrElem(t.typeOf(e.X)); mayShare(n.Underlying()) {
+				return val{s: t.heapNeeds(e, "*p of the //lean:heap type "+n.Obj().Name()+", which has a slice, a map or a pointer (a copy of the node would share memory)")}
+			}
+			return val{s: f.heapLoad(f.value(e.X))}
+		}
 		return val{s: f.deref(f.value(e.X))}
 	case *ast.TypeAssertExpr:
 		if t.dynSubject(t.info.Types[e.X].Type) {
@@ -406,6 +426,14 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		if isSysPtr(xt) || isSysPtr(t.info.Types[e.Y].Type) {
 			return val{s: t.unsupported(e, "comparison of an *os.File (the model has no nil *os.File)")}
+		}
+		if isHeapPtr(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
+			// Two addresses of the heap (issue #90).
+			op := " = "
+			if e.Op == token.NEQ {
+				op = " ≠ "
+			}
+			return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
 		}
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -629,6 +657,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				return val{s: t.unsupported(c, "len of this type")}
 			case "new":
 				et := t.info.Types[c.Args[0]].Type
+				if heapNamed(et) != nil {
+					return val{s: f.heapNew(nil, et, c)}
+				}
 				return val{s: "(some (" + t.zero(et, c) + " : " + t.leanType(et, c) + "))"}
 			case "make":
 				mt := t.info.Types[c.Args[0]].Type

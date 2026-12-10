@@ -1,76 +1,34 @@
 /-
-The Lean model of the package `spike/heap`, written by hand in the form
-that the translator would make for types marked `//lean:heap` (issue #89).
-The translator does not make it yet (#90): this file is in place of
-`heap_gen.lean`, and the proofs are in `heap_verify.lean`, in place of
-`heap_proofs.lean`. Other names, so that `go2lean gen` and the axiom check
-of generated files do not take them for files of go2lean; CI checks them
-by name.
+The contract terms of the package `spike/heap` (issue #89), by hand, over the
+model that go2lean makes (issue #90): `heap_translated.lean` is the output of
+the translator for `list.go` and `lru.go` (`TestTranslated` checks it), and
+the proofs in `heap_verify.lean` are about its functions.
 
-What the translator would emit for a package with marked types:
+The contracts of the spike read the heap (`List.ok`, `LRU.ok`, the nodes of a
+list). The translator cannot make such a contract yet (#90, the next step:
+`old(…)`, `nodes`, `dlist` and the definitions that a contract calls), so the
+terms are here, and the contracts are theorems in `heap_verify.lean`. The
+names are not `_gen` and `_proofs`, so that the axiom check of generated
+files does not take them for files of go2lean; CI checks them by name.
+
+What the translator makes for a package with marked types:
 
 - a structure for each marked type, with `Option (Ref T)` for a field `*T`
   of a marked type `T`;
-- `Mem`, the heap of the package: one `Store` for each marked type, and an
-  instance `HasStore Mem T` with two `simp` lemmas for each type;
-- each function that reads or writes a marked type in `HeapM Mem`: `p.f` is
-  `(← Heap.load p).f`, `p.f = v` is `Heap.modify p (fun s0 => pure { s0 with f := v })`,
-  `&T{…}` is `Heap.new {…}`, and `p != nil` is `p.isSome`;
-- `let old_h ← get` at the start of a function with a loop, so that a loop
-  invariant can name the heap at the call (`old(…)`);
-- the contract of each function as a triple over the heap, where the heap at
-  the call is `h0` (`old(…)` in a contract).
+- `Mem`, the heap of the package: the world of the inputs, one `Store` for
+  each marked type, and the instances `HasWorld Mem` and `HasStore Mem T`
+  with their `simp` lemmas;
+- each function that reads or writes a marked type, or calls one, in
+  `HeapM Mem`: `p.f` is `(← Heap.load p).f`, `p.f = v` is
+  `Heap.modify p (fun s0 => pure { s0 with f := v })`, `&T{…}` is
+  `Heap.new {…}`, and `p != nil` is `p.isSome`.
 -/
-import Go2Lean
+import spike.heap.heap_translated
 open Go2Lean Std.WP
 
 set_option linter.unusedVariables false
 
 namespace spike.heap
-
-/-- `type Node struct` (`//lean:heap`) -/
-structure Node where
-  Key : Int64 := 0
-  Val : Int64 := 0
-  prev : Option (Ref Node) := none
-  next : Option (Ref Node) := none
-  deriving Repr, Inhabited
-
-/-- `type List struct` (`//lean:heap`) -/
-structure List where
-  head : Option (Ref Node) := none
-  tail : Option (Ref Node) := none
-  n : Int64 := 0
-  deriving Repr, Inhabited
-
-/-- `type LRU struct` (`//lean:heap`). The map is a value of the value model
-in the node of the cache. -/
-structure LRU where
-  cap : Int64 := 0
-  items : GoMap Int64 (Option (Ref Node)) := default
-  order : Option (Ref List) := none
-  deriving Inhabited
-
-/-- The heap of the package: one store for each marked type. -/
-structure Mem where
-  heapNode : Store Node := default
-  heapList : Store List := default
-  heapLRU : Store LRU := default
-  deriving Inhabited
-
-instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode := s }, fun _ _ => rfl⟩
-instance : HasStore Mem List := ⟨Mem.heapList, fun h s => { h with heapList := s }, fun _ _ => rfl⟩
-instance : HasStore Mem LRU := ⟨Mem.heapLRU, fun h s => { h with heapLRU := s }, fun _ _ => rfl⟩
-
-@[simp, go_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
-@[simp, go_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
-    HasStore.setStore h s = { h with heapNode := s } := rfl
-@[simp, go_simp] theorem Mem.store_List (h : Mem) : HasStore.store (α := List) h = h.heapList := rfl
-@[simp, go_simp] theorem Mem.setStore_List (h : Mem) (s : Store List) :
-    HasStore.setStore h s = { h with heapList := s } := rfl
-@[simp, go_simp] theorem Mem.store_LRU (h : Mem) : HasStore.store (α := LRU) h = h.heapLRU := rfl
-@[simp, go_simp] theorem Mem.setStore_LRU (h : Mem) (s : Store LRU) :
-    HasStore.setStore h s = { h with heapLRU := s } := rfl
 
 /-! Contract terms. `nodes(p, next)` is `Store.reach`, and
 `dlist(l.head, l.tail, next, prev)` is `List.ok` without the length. -/
@@ -91,47 +49,11 @@ next, prev) && nodes(l.head, next) == ns` in a postcondition. -/
 def List.has (h : Mem) (l : Option (Ref List)) (ns : _root_.List (Ref Node)) : Prop :=
   List.ok h l ∧ List.nodes h l = ns
 
-/-- `func NewList() *List` (list.go:30) -/
-def NewList : HeapM Mem (Option (Ref List)) := do
-  return (← Heap.new ({} : List))
-
-/-- `func (l *List) PushFront(n *Node)` (list.go:35) -/
-def List.PushFront (l : Option (Ref List)) (n : Option (Ref Node)) : HeapM Mem Unit := do
-  Heap.modify n (fun s0 => pure { s0 with prev := none })
-  let v_1 := (← Heap.load l).head
-  Heap.modify n (fun s0 => pure { s0 with next := v_1 })
-  if ((← Heap.load l).head).isSome then
-    let v_2 := (← Heap.load l).head
-    Heap.modify v_2 (fun s0 => pure { s0 with prev := n })
-  else
-    Heap.modify l (fun s0 => pure { s0 with tail := n })
-  Heap.modify l (fun s0 => pure { s0 with head := n })
-  let v_3 := ((← Heap.load l).n) + 1
-  Heap.modify l (fun s0 => pure { s0 with n := v_3 })
-
-/-- `func (l *List) Remove(n *Node)` (list.go:48) -/
-def List.Remove (l : Option (Ref List)) (n : Option (Ref Node)) : HeapM Mem Unit := do
-  if ((← Heap.load n).prev).isSome then
-    let v_1 := (← Heap.load n).prev
-    let v_2 := (← Heap.load n).next
-    Heap.modify v_1 (fun s0 => pure { s0 with next := v_2 })
-  else
-    let v_3 := (← Heap.load n).next
-    Heap.modify l (fun s0 => pure { s0 with head := v_3 })
-  if ((← Heap.load n).next).isSome then
-    let v_4 := (← Heap.load n).next
-    let v_5 := (← Heap.load n).prev
-    Heap.modify v_4 (fun s0 => pure { s0 with prev := v_5 })
-  else
-    let v_6 := (← Heap.load n).prev
-    Heap.modify l (fun s0 => pure { s0 with tail := v_6 })
-  Heap.modify n (fun s0 => pure { s0 with prev := none })
-  Heap.modify n (fun s0 => pure { s0 with next := none })
-  let v_7 := ((← Heap.load l).n) - 1
-  Heap.modify l (fun s0 => pure { s0 with n := v_7 })
-
-/-- `func (l *List) Keys() []int` (list.go:65) -/
-def List.Keys (l : Option (Ref List)) : HeapM Mem (Slice Int64) := do
+/-- `func (l *List) Keys() []int` (list.go:65), with the loop invariant
+that a proof needs. The translator makes `List.Keys` with the same code: its
+loop has no invariant, because a contract cannot read the heap yet (#90, the
+next step). This copy is by hand until then. -/
+def List.KeysInv (l : Option (Ref List)) : HeapM Mem (Slice Int64) := do
   let old_h ← get
   let mut out : Slice Int64 := default
   let mut p := (← Heap.load l).head
@@ -173,42 +95,5 @@ def LRU.ok (h : Mem) (c : Option (Ref LRU)) : Prop :=
     (Heap.at! h c).items.get? (h.heapNode.read r).Key = some (some r)) ∧
   0 < (Heap.at! h c).cap.toInt ∧
   ((List.nodes h (Heap.at! h c).order).length : Int) ≤ (Heap.at! h c).cap.toInt
-
-/-- `func NewLRU(capacity int) *LRU` (lru.go:14) -/
-def NewLRU (capacity : Int64) : HeapM Mem (Option (Ref LRU)) := do
-  let v_1 ← NewList
-  return (← Heap.new ({ cap := capacity, items := GoMap.make, order := v_1 } : LRU))
-
-/-- `func (c *LRU) Get(k int) (int, bool)` (lru.go:19) -/
-def LRU.Get (c : Option (Ref LRU)) (k : Int64) : HeapM Mem (Int64 × Bool) := do
-  let n := ((← Heap.load c).items).find k
-  let ok := ((← Heap.load c).items).has k
-  if !ok then
-    return (0, false)
-  List.Remove ((← Heap.load c).order) n
-  List.PushFront ((← Heap.load c).order) n
-  return ((← Heap.load n).Val, true)
-
-/-- `func (c *LRU) Put(k, v int)` (lru.go:32) -/
-def LRU.Put (c : Option (Ref LRU)) (k v : Int64) : HeapM Mem Unit := do
-  let n := ((← Heap.load c).items).find k
-  let ok := ((← Heap.load c).items).has k
-  if ok then
-    Heap.modify n (fun s0 => pure { s0 with Val := v })
-    List.Remove ((← Heap.load c).order) n
-    List.PushFront ((← Heap.load c).order) n
-    return
-  if ((← Heap.load ((← Heap.load c).order)).n) = ((← Heap.load c).cap) then
-    let t := (← Heap.load ((← Heap.load c).order)).tail
-    List.Remove ((← Heap.load c).order) t
-    let v_1 := (← Heap.load t).Key
-    Heap.modify c (fun s0 => pure { s0 with items := s0.items.erase v_1 })
-  let n_1 ← Heap.new ({ Key := k, Val := v } : Node)
-  Heap.modify c (fun s0 => (do return { s0 with items := (← s0.items.insert k n_1) }))
-  List.PushFront ((← Heap.load c).order) n_1
-
-/-- `func (c *LRU) Len() int` (lru.go:50) -/
-def LRU.Len (c : Option (Ref LRU)) : HeapM Mem Int64 := do
-  return (← Heap.load ((← Heap.load c).order)).n
 
 end spike.heap

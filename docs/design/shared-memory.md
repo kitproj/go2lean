@@ -191,6 +191,8 @@ errors in them:
 
 ## 4. Level 2: a heap for marked types
 
+The translator has the first step of this level (PLAN.md 8.65, `docs/subset.md` *The heap*).
+
 ### 4.1 When
 
 Level 1 cannot accept code that keeps two names for one node and decides at run

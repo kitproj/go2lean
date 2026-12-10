@@ -490,6 +490,42 @@ The translator rejects the code where two pointers to the same value can both be
 
 A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
 
+## The heap (`//lean:heap`)
+
+A struct type with the comment `//lean:heap` lives in a heap, as in Go (issue #90, level 2 of `docs/design/shared-memory.md`). A `*T` of such a type is an address (`Option (Ref T)`), and two pointers can be the same node. So a doubly linked list, a cache that keeps its nodes in a map and in a list, and a cycle can be written:
+
+```go
+// Node is a node of a doubly linked list.
+//
+//lean:heap
+type Node struct {
+	Key, Val   int
+	prev, next *Node
+}
+```
+
+The model has one state for the package, `Mem`: the world of the inputs (see "Input, output, exit and mutexes") and a store for each marked type. A function that uses the heap (it makes, reads or writes a node, or calls a function that does) runs in `HeapM Mem`. A function of `GoIO` or `GoM` can be called from it. A contract of such a function has the form of a contract in `GoIO`: `⦃ fun _ => P ⦄ F ⦃ fun r _ => Q ⦄`.
+
+The translator knows:
+
+- `&T{…}` and `new(T)` (a new node), `p.f` (a read), `p.f = v`, `p.f.g = v`, `p.items[k] = v`, `p.n++` (a write), `p == q`, `p == nil` and `*p` of a node that has no slice, map or pointer,
+- a read or a write through `nil` panics, as in Go,
+- pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
+- methods with a pointer receiver,
+- a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
+- `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
+
+The translator rejects (issue #90):
+
+- `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
+- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, a library type with a state (such as `sync.Mutex`), or a slice, a map or a struct that holds a pointer to the type itself (Lean cannot nest the structure in itself), and two marked types that point to each other,
+- a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
+- a pointer to a marked type as an interface value (also as `any` and `error`),
+- a use of the heap in a function literal, and a function that uses the heap as a function value,
+- a new node in the value of a package-level variable (issue #134),
+- an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
+- a contract that reads a node (`p.f` or `*p` in `//lean:requires`, `//lean:ensures` or a loop invariant). A proof that needs it states the contract in Lean, over the stores of `Mem` (see `spike/heap/heap_model.lean`).
+
 ## Standard library packages from their source
 
 `std/` has copies of the Go source of `unicode/utf8`, `unicode` and `math/bits` from Go 1.27.4, with `//lean:` contracts. go2lean translates each one into the library (`go2lean gen -lib`), to `lean/Go2Lean/Gen/`, and the proofs are in `lean/Go2Lean/Proofs/`; the namespace is `Go2Lean.<Package>`. A call of one of these packages from your code is a call of the translation, and its proof uses the proved contract, as for a package of your program. A Go test in each copy checks that it gives the same results as the standard library; the differential test runs each translation in Lean.
@@ -522,7 +558,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | The results of `fmt.Fprintf` and the other functions that write, `os.IsNotExist` and the other tests of an error of `os`, `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, `bufio`, `flag.FlagSet`, `flag.Var`, `flag.NFlag`, `flag.Usage`, `l.Flags()`, `l.Prefix()`, `l.Writer()`, `sync.OnceFunc`, `sync.OnceValue`, `os/exec` | #59 |
 | `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| Shared memory that more than one owner writes (a doubly linked list, a graph): level 2 of `docs/design/shared-memory.md`, types marked `//lean:heap`. The spike of #89 is in `spike/heap` (PLAN.md 8.53) | #90 |
+| For `//lean:heap` types (see "The heap"): contracts that read nodes, a node in a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |

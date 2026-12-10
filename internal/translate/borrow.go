@@ -114,6 +114,9 @@ func (f *funcCtx) borrowOf(call *ast.CallExpr, a ast.Expr) (borrow, string, bool
 // isRefType: a slice, a pointer or a map, whose memory a call can write for
 // the caller (an in-out parameter).
 func isRefType(ty types.Type) bool {
+	if isHeapPtr(ty) {
+		return false // an address of the heap (issue #90)
+	}
 	switch ty.Underlying().(type) {
 	case *types.Slice, *types.Pointer, *types.Map:
 		return true
@@ -358,7 +361,7 @@ func mayHold(ty types.Type) bool {
 }
 
 func mayHoldN(ty types.Type, depth int) bool {
-	if ty == nil {
+	if ty == nil || isHeapPtr(ty) {
 		return false
 	}
 	if depth == 0 {
@@ -390,7 +393,8 @@ func mayShare(ty types.Type) bool {
 }
 
 func mayShareN(ty types.Type, depth int) bool {
-	if ty == nil {
+	if ty == nil || isHeapPtr(ty) {
+		// An address of the heap (issue #90) is a plain value.
 		return false
 	}
 	if depth == 0 {

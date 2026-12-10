@@ -75,7 +75,7 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 	// slice, map or pointer at l.
 	write := func(l ast.Expr, through, buf bool) {
 		v := f.rootVar(l)
-		if v == nil || isRefType(v.Type()) {
+		if v == nil || isRefType(v.Type()) || t.throughHeap(l) {
 			return
 		}
 		if !through && t.sharedRoot(l) == nil {

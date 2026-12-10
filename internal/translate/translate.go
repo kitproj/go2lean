@@ -41,7 +41,8 @@ type Options struct {
 	PkgPath, ModulePath string
 
 	// Defect puts a known defect into the translation, to test that the
-	// differential test finds it. "lt-as-le" translates < as ≤. Only for tests.
+	// differential test finds it. "lt-as-le" translates < as ≤, and
+	// "heap-drop-write" drops each write of the heap. Only for tests.
 	Defect string
 
 	// Dir is the directory of the package, used to find its dependencies.
@@ -104,6 +105,9 @@ type Func struct {
 	// Input: the function reads an input and runs in GoIO (see inputs.go):
 	// a run of the model is (F args).run' {}.
 	Input bool
+	// Heap: the function uses the heap of the marked types and runs in
+	// HeapM (see heap.go): a run of the model is (F args).run' {} too.
+	Heap bool
 
 	// The contract (F.spec), as Lean terms of the parameters: Pre is the
 	// precondition, Post the postcondition as a function of the result
@@ -345,6 +349,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 
 		goVersion: moduleGoVersion(opts.Dir),
 	}
+	// The types marked //lean:heap (issue #90): a pointer to one is an
+	// address, which no rule of the value model follows.
+	t.markHeapTypes()
 	// Aliases to a known place become the place (issue #86), before any
 	// analysis of the package.
 	t.rewriteAliases()
@@ -482,6 +489,12 @@ type translator struct {
 	// inputs are the functions of the package that read an input and run
 	// in GoIO (see inputs.go).
 	inputs map[*types.Func]bool
+
+	// heapFuncs are the functions of the package that run in HeapM (see
+	// heap.go). heapValue is set while the translator makes the value of a
+	// new node, where a value of a marked type is permitted.
+	heapFuncs map[*types.Func]bool
+	heapValue int
 }
 
 const builtinsFile = "lean_contracts.go"
@@ -1129,6 +1142,9 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 			})
 			var idx []int
 			for i, p := range params {
+				if isHeapPtr(p.Type()) {
+					continue // an address: the heap has the writes (issue #90)
+				}
 				switch p.Type().Underlying().(type) {
 				case *types.Slice, *types.Pointer, *types.Map:
 					if written[p] {
@@ -1155,9 +1171,14 @@ func (t *translator) typeOf(e ast.Expr) types.Type {
 	return nil
 }
 
-// isPointer tells if an expression has a pointer type.
+// isPointer tells if an expression has a pointer type. A pointer to a
+// type marked //lean:heap is not: it is an address, a plain value (issue
+// #90).
 func (t *translator) isPointer(e ast.Expr) bool {
 	if typ := t.typeOf(e); typ != nil {
+		if isHeapPtr(typ) {
+			return false
+		}
 		_, ok := typ.Underlying().(*types.Pointer)
 		return ok
 	}
@@ -1190,6 +1211,9 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 			}
 			return nil
 		case *ast.SelectorExpr:
+			if t.isHeapPtrExpr(x.X) {
+				return nil // a write of the heap (issue #90), not of the root
+			}
 			if t.isPointer(x.X) {
 				shared = true
 			}
@@ -1203,6 +1227,9 @@ func (t *translator) sharedRoot(l ast.Expr) *ast.Ident {
 			// a[i:j][k] = v (an alias, issue #86) writes a.
 			e = x.X
 		case *ast.StarExpr:
+			if t.isHeapPtrExpr(x.X) {
+				return nil
+			}
 			shared = true
 			e = x.X
 		default:
@@ -1378,6 +1405,8 @@ func (t *translator) run() (*Result, error) {
 	t.findInOut(funcs)
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
+	t.findHeap(funcs)
+	t.checkHeapSystem(allFuncs, sysMembers)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 
@@ -1394,7 +1423,12 @@ func (t *translator) run() (*Result, error) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
 		var text string
 		if _, isStruct := obj.Type().Underlying().(*types.Struct); !isStruct {
-			if t.scope.dropped[obj] || !t.attempt(obj, s, func() { text = t.namedDecl(s) }) {
+			if t.scope.dropped[obj] || !t.attempt(obj, s, func() {
+				if heapNamed(obj.Type()) != nil {
+					t.heapNeeds(s, "//lean:heap on a type that is not a struct")
+				}
+				text = t.namedDecl(s)
+			}) {
 				continue
 			}
 			b.WriteString("\n")
@@ -1402,12 +1436,20 @@ func (t *translator) run() (*Result, error) {
 			namedOK = append(namedOK, obj)
 			continue
 		}
-		if t.scope.dropped[obj] || !t.attempt(obj, s, func() { text = t.structDecl(s) }) {
+		if t.scope.dropped[obj] || !t.attempt(obj, s, func() {
+			if heapNamed(obj.Type()) != nil {
+				t.checkHeapType(s)
+			}
+			text = t.structDecl(s)
+		}) {
 			continue
 		}
 		b.WriteString("\n")
 		b.WriteString(text)
 		res.Structs = append(res.Structs, obj)
+	}
+	if heaps := heapTypes(res.Structs); len(heaps) > 0 {
+		b.WriteString(t.memDecl(heaps))
 	}
 
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
@@ -1474,7 +1516,7 @@ func (t *translator) run() (*Result, error) {
 					return !hasLoop
 				})
 				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
-					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj],
+					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic})
 			}
 		}) {
@@ -1683,7 +1725,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	t.ns, _ = obj.Type().(*types.Named)
 	defer func() { t.noAny, t.ns = false, nil }()
 	var b strings.Builder
-	fmt.Fprintf(&b, "/-- `type %s struct` -/\n", s.Name.Name)
+	if heapNamed(obj.Type()) != nil {
+		fmt.Fprintf(&b, "/-- `type %s struct` (`//lean:heap`: its values are in the heap) -/\n", s.Name.Name)
+	} else {
+		fmt.Fprintf(&b, "/-- `type %s struct` -/\n", s.Name.Name)
+	}
 	tparams := ""
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
 		var names []string
@@ -1710,7 +1756,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	// Lean cannot derive DecidableEq for a structure that contains itself,
 	// or for one that contains such a structure.
 	selfPtr := []string{}
-	for i := 0; i < st.NumFields(); i++ {
+	for i := 0; i < st.NumFields() && heapNamed(obj.Type()) == nil; i++ {
 		if p, ok := st.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), obj.Type()) {
 			selfPtr = append(selfPtr, st.Field(i).Name())
 		}

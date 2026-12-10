@@ -204,8 +204,8 @@ them from the contract (`go_spec`). -/
   intro r h' hq rl' rn' e1 e2
   cases e1; cases e2; exact hq
 
-theorem List.Keys.correct (rl : Ref List) (h0 : Mem) :
-    ⦃ fun h => h = h0 ∧ List.ok h (some rl) ⦄ List.Keys (some rl)
+theorem List.KeysInv.correct (rl : Ref List) (h0 : Mem) :
+    ⦃ fun h => h = h0 ∧ List.ok h (some rl) ⦄ List.KeysInv (some rl)
     ⦃ fun out h => h = h0 ∧ out.size = (List.nodes h0 (some rl)).length ∧
         ∀ i : Nat, i < out.size → out.at! i = (h0.heapNode.read (List.nodes h0 (some rl))[i]!).Key ⦄ := by
   apply Heap.triple_at
@@ -215,7 +215,7 @@ theorem List.Keys.correct (rl : Ref List) (h0 : Mem) :
   simp only [Heap.at!_some, Mem.store_List] at hd ht hn
   have h63 : (List.nodes h0 (some rl)).length < 2 ^ 63 := by omega
   clear this
-  vcgen [List.Keys]
+  vcgen [List.KeysInv]
   all_goals go_heap_simp
   case vc1 => simp [Store.length, List.nodes, Heap.at!]
   case vc5 =>
@@ -485,24 +485,24 @@ theorem List.erase_getLast {ns : _root_.List (Ref Node)} {a : Ref Node} (hnd : n
   simp
 
 /-- The nodes of a list after a `new` node, with any cache store. -/
-theorem List.nodes_alloc {N : Store Node} {L : Store List} {C C' : Store LRU} {l : Option (Ref List)}
-    (nv : Node) (hok : List.ok ⟨N, L, C⟩ l) :
-    List.has ⟨(N.alloc nv).snd, L, C'⟩ l (List.nodes ⟨N, L, C⟩ l) :=
-  List.has_alloc (h := ⟨N, L, C⟩) nv hok
+theorem List.nodes_alloc {W : World} {N : Store Node} {L : Store List} {C C' : Store LRU} {l : Option (Ref List)}
+    (nv : Node) (hok : List.ok ⟨W, N, L, C⟩ l) :
+    List.has ⟨W, (N.alloc nv).snd, L, C'⟩ l (List.nodes ⟨W, N, L, C⟩ l) :=
+  List.has_alloc (h := ⟨W, N, L, C⟩) nv hok
 
 /-- The precondition of `PushFront` for the new node. -/
-theorem LRU.insertNew_pre {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
+theorem LRU.insertNew_pre {W : World} {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
     {rl : Ref List} {k v : Int64} (a : GoMap Int64 (Option (Ref Node)))
-    (hok : LRU.ok ⟨N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
-    (hlt : ((List.nodes ⟨N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt) :
+    (hok : LRU.ok ⟨W, N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
+    (hlt : ((List.nodes ⟨W, N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt) :
     ∃ rl' rn, ((C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }).read rc).order =
         some rl' ∧ some (N.alloc { Key := k, Val := v }).fst = some rn ∧
-      List.ok ⟨(N.alloc { Key := k, Val := v }).snd, L,
+      List.ok ⟨W, (N.alloc { Key := k, Val := v }).snd, L,
         C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }⟩ (some rl') ∧
       L.valid rl' ∧ (N.alloc { Key := k, Val := v }).snd.valid rn ∧
-      rn ∉ List.nodes ⟨(N.alloc { Key := k, Val := v }).snd, L,
+      rn ∉ List.nodes ⟨W, (N.alloc { Key := k, Val := v }).snd, L,
         C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }⟩ (some rl') ∧
-      (List.nodes ⟨(N.alloc { Key := k, Val := v }).snd, L,
+      (List.nodes ⟨W, (N.alloc { Key := k, Val := v }).snd, L,
         C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }⟩ (some rl')).length + 1 <
         2 ^ 63 := by
   obtain ⟨-, ⟨_, e, hvl⟩, hokl, -⟩ := hok
@@ -517,23 +517,23 @@ theorem LRU.insertNew_pre {N : Store Node} {L : Store List} {C : Store LRU} {rc 
   · rw [hw.2]; have := (C.read rc).cap.toInt_lt; omega
 
 /-- The cache after `PushFront` of the new node. -/
-theorem LRU.insertNew_post {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
+theorem LRU.insertNew_post {W : World} {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
     {rl : Ref List} {k v : Int64} {a : GoMap Int64 (Option (Ref Node))} {hf : Mem}
-    (hok : LRU.ok ⟨N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
-    (hlt : ((List.nodes ⟨N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt)
+    (hok : LRU.ok ⟨W, N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
+    (hlt : ((List.nodes ⟨W, N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt)
     (hk : (C.read rc).items.get? k = none)
     (ha : a.live = true ∧ (∀ j, a.get? j =
       if j = k then some (some (N.alloc { Key := k, Val := v }).fst) else (C.read rc).items.get? j))
     (hsz : a.size = (C.read rc).items.size + 1)
-    (hhas : List.has hf (some rl) ((N.alloc { Key := k, Val := v }).fst :: List.nodes ⟨N, L, C⟩ (some rl)))
+    (hhas : List.has hf (some rl) ((N.alloc { Key := k, Val := v }).fst :: List.nodes ⟨W, N, L, C⟩ (some rl)))
     (hL : hf.heapLRU = C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order })
     (hLn : hf.heapList.next = L.next)
     (hkv : ∀ r, (hf.heapNode.read r).Key = ((N.alloc { Key := k, Val := v }).snd.read r).Key ∧
       (hf.heapNode.read r).Val = ((N.alloc { Key := k, Val := v }).snd.read r).Val) :
     LRU.ok hf (some rc) ∧ (hf.heapLRU.read rc).cap = (C.read rc).cap ∧
-      LRU.entries hf (some rc) = (k, v) :: LRU.entries ⟨N, L, C⟩ (some rc) := by
-  have habs := LRU.key_absent (h := ⟨N, L, C⟩) hok hrl hk
-  have hent := LRU.entries_eq (h := ⟨N, L, C⟩) hrl
+      LRU.entries hf (some rc) = (k, v) :: LRU.entries ⟨W, N, L, C⟩ (some rc) := by
+  have habs := LRU.key_absent (h := ⟨W, N, L, C⟩) hok hrl hk
+  have hent := LRU.entries_eq (h := ⟨W, N, L, C⟩) hrl
   obtain ⟨⟨_, e0, hvc⟩, ⟨_, e, hvl⟩, hokl, hlive, hsize, hitems, hnone, hnodes, hcap, hlen⟩ := hok
   cases e0
   simp only [Heap.at!_some, Mem.store_LRU, hrl, Option.some.injEq] at e hokl hvl hlive hsize hitems hnone hnodes hcap hlen
@@ -543,7 +543,7 @@ theorem LRU.insertNew_post {N : Store Node} {L : Store List} {C : Store LRU} {rc
   have hc : hf.heapLRU.read rc = { cap := (C.read rc).cap, items := a, order := (C.read rc).order } := by
     simp [hL]
   have hrl' : (hf.heapLRU.read rc).order = some rl := by simp [hc, hrl]
-  have hold : ∀ q ∈ List.nodes ⟨N, L, C⟩ (some rl), (hf.heapNode.read q).Key = (N.read q).Key ∧
+  have hold : ∀ q ∈ List.nodes ⟨W, N, L, C⟩ (some rl), (hf.heapNode.read q).Key = (N.read q).Key ∧
       (hf.heapNode.read q).Val = (N.read q).Val := by
     intro q hq
     rw [(hkv q).1, (hkv q).2, Store.read_alloc_valid _ _ _ (hv q hq)]
@@ -551,7 +551,7 @@ theorem LRU.insertNew_post {N : Store Node} {L : Store List} {C : Store LRU} {rc
   have hnew : (hf.heapNode.read (N.alloc { Key := k, Val := v }).fst).Key = k ∧
       (hf.heapNode.read (N.alloc { Key := k, Val := v }).fst).Val = v := by
     simp [hkv]
-  have hfresh : (N.alloc { Key := k, Val := v }).fst ∉ List.nodes ⟨N, L, C⟩ (some rl) := fun hm =>
+  have hfresh : (N.alloc { Key := k, Val := v }).fst ∉ List.nodes ⟨W, N, L, C⟩ (some rl) := fun hm =>
     Store.alloc_fresh _ { Key := k, Val := v } _ (hv _ hm) rfl
   refine ⟨⟨⟨rc, rfl, by rw [hL]; exact hvc⟩, ⟨rl, by simp [Heap.at!, hrl'], by
       simpa [Store.valid, hLn] using hvl⟩, ?_⟩, by simp [hc], ?_⟩
@@ -585,10 +585,10 @@ theorem LRU.insertNew_post {N : Store Node} {L : Store List} {C : Store LRU} {rc
 /-- `insertNew_post` with the facts as the verification conditions give
 them: the contract of `GoMap.insert`, and the contract of `PushFront` at the
 call. -/
-theorem LRU.insertNew_vc {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
+theorem LRU.insertNew_vc {W : World} {N : Store Node} {L : Store List} {C : Store LRU} {rc : Ref LRU}
     {rl : Ref List} {k v : Int64} {a : GoMap Int64 (Option (Ref Node))} {hf : Mem}
-    (hok : LRU.ok ⟨N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
-    (hlt : ((List.nodes ⟨N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt)
+    (hok : LRU.ok ⟨W, N, L, C⟩ (some rc)) (hrl : (C.read rc).order = some rl)
+    (hlt : ((List.nodes ⟨W, N, L, C⟩ (some rl)).length : Int) < (C.read rc).cap.toInt)
     (hk : (C.read rc).items.get? k = none)
     (ha : a.live = true ∧ (∀ j, a.get? j =
         if j = k then some (some (N.alloc { Key := k, Val := v }).fst) else (C.read rc).items.get? j) ∧
@@ -598,18 +598,18 @@ theorem LRU.insertNew_vc {N : Store Node} {L : Store List} {C : Store LRU} {rc :
       ((C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }).read rc).order =
           some rl' →
         some (N.alloc { Key := k, Val := v }).fst = some rn →
-        List.has hf (some rl') (rn :: List.nodes ⟨(N.alloc { Key := k, Val := v }).snd, L,
+        List.has hf (some rl') (rn :: List.nodes ⟨W, (N.alloc { Key := k, Val := v }).snd, L,
             C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }⟩ (some rl')) ∧
           hf.heapLRU = C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order } ∧
           hf.heapList.next = L.next ∧ hf.heapNode.next = (N.alloc { Key := k, Val := v }).snd.next ∧
           (∀ (q : Ref List), ¬q = rl' → hf.heapList.read q = L.read q) ∧
           (∀ (r : Ref Node), (hf.heapNode.read r).Key = ((N.alloc { Key := k, Val := v }).snd.read r).Key ∧
             (hf.heapNode.read r).Val = ((N.alloc { Key := k, Val := v }).snd.read r).Val) ∧
-          ∀ (r : Ref Node), ¬r = rn → ¬r ∈ List.nodes ⟨(N.alloc { Key := k, Val := v }).snd, L,
+          ∀ (r : Ref Node), ¬r = rn → ¬r ∈ List.nodes ⟨W, (N.alloc { Key := k, Val := v }).snd, L,
             C.write rc { cap := (C.read rc).cap, items := a, order := (C.read rc).order }⟩ (some rl') →
             hf.heapNode.read r = (N.alloc { Key := k, Val := v }).snd.read r) :
     LRU.ok hf (some rc) ∧ (hf.heapLRU.read rc).cap = (C.read rc).cap ∧
-      LRU.entries hf (some rc) = (k, v) :: LRU.entries ⟨N, L, C⟩ (some rc) := by
+      LRU.entries hf (some rc) = (k, v) :: LRU.entries ⟨W, N, L, C⟩ (some rc) := by
   obtain ⟨hhas, hL, hLn, -, -, hkv, -⟩ := hP rl _ (by simp [hrl]) rfl
   obtain ⟨-, -, hokl, -⟩ := id hok
   simp only [Heap.at!_some, Mem.store_LRU, hrl] at hokl
@@ -629,7 +629,7 @@ theorem LRU.evict {h0 h1 : Mem} {rc : Ref LRU} {rl : Ref List} {rt : Ref Node} {
     (hL : h1.heapLRU = h0.heapLRU) (hLn : h1.heapList.next = h0.heapList.next)
     (hkv : ∀ r, (h1.heapNode.read r).Key = (h0.heapNode.read r).Key ∧
       (h1.heapNode.read r).Val = (h0.heapNode.read r).Val) :
-    LRU.ok ⟨h1.heapNode, h1.heapList, h1.heapLRU.write rc
+    LRU.ok ⟨h1.world, h1.heapNode, h1.heapList, h1.heapLRU.write rc
         { cap := (h1.heapLRU.read rc).cap,
           items := (h1.heapLRU.read rc).items.erase (h1.heapNode.read rt).Key,
           order := (h1.heapLRU.read rc).order }⟩ (some rc) ∧
@@ -637,7 +637,7 @@ theorem LRU.evict {h0 h1 : Mem} {rc : Ref LRU} {rl : Ref List} {rt : Ref Node} {
         { cap := (h1.heapLRU.read rc).cap,
           items := (h1.heapLRU.read rc).items.erase (h1.heapNode.read rt).Key,
           order := (h1.heapLRU.read rc).order }).read rc).order = some rl ∧
-    ((List.nodes ⟨h1.heapNode, h1.heapList, h1.heapLRU.write rc
+    ((List.nodes ⟨h1.world, h1.heapNode, h1.heapList, h1.heapLRU.write rc
         { cap := (h1.heapLRU.read rc).cap,
           items := (h1.heapLRU.read rc).items.erase (h1.heapNode.read rt).Key,
           order := (h1.heapLRU.read rc).order }⟩ (some rl)).length : Int) <
@@ -653,7 +653,7 @@ theorem LRU.evict {h0 h1 : Mem} {rc : Ref LRU} {rl : Ref List} {rt : Ref Node} {
         { cap := (h1.heapLRU.read rc).cap,
           items := (h1.heapLRU.read rc).items.erase (h1.heapNode.read rt).Key,
           order := (h1.heapLRU.read rc).order }).read rc).cap = (h0.heapLRU.read rc).cap ∧
-    LRU.entries ⟨h1.heapNode, h1.heapList, h1.heapLRU.write rc
+    LRU.entries ⟨h1.world, h1.heapNode, h1.heapList, h1.heapLRU.write rc
         { cap := (h1.heapLRU.read rc).cap,
           items := (h1.heapLRU.read rc).items.erase (h1.heapNode.read rt).Key,
           order := (h1.heapLRU.read rc).order }⟩ (some rc) = (LRU.entries h0 (some rc)).dropLast := by
@@ -713,7 +713,7 @@ theorem LRU.evict {h0 h1 : Mem} {rc : Ref LRU} {rl : Ref List} {rt : Ref Node} {
   · simp only [Store.read_write, ite_true, GoMap.get?_erase]; split
     · rfl
     · exact hk
-  · rw [LRU.entries_eq (h := ⟨h1.heapNode, h1.heapList, _⟩) (rl := rl) (by simp [hrl]), List.nodes_setLRU, hhas.2, hent,
+  · rw [LRU.entries_eq (h := ⟨h1.world, h1.heapNode, h1.heapList, _⟩) (rl := rl) (by simp [hrl]), List.nodes_setLRU, hhas.2, hent,
       List.map_dropLast]
     congr 1
     apply List.map_congr_left
@@ -837,7 +837,7 @@ theorem LRU.Put.correct (c : Option (Ref LRU)) (k v : Int64) (h0 : Mem) :
       simp [GoMap.find_eq, hk]
     have hhas : (h0.heapLRU.read rc).items.has (h0.heapNode.read rn).Key = true := by
       simp [GoMap.has_eq, hk]
-    have hw : List.has (Mem.mk (h0.heapNode.write rn (Node.mk (h0.heapNode.read rn).Key v
+    have hw : List.has (Mem.mk h0.world (h0.heapNode.write rn (Node.mk (h0.heapNode.read rn).Key v
           (h0.heapNode.read rn).prev (h0.heapNode.read rn).next)) h0.heapList h0.heapLRU)
         (some rl) (List.nodes h0 (some rl)) :=
       List.has_write_links _ _ hok rfl rfl
@@ -902,7 +902,7 @@ theorem NewLRU.correct (capacity : Int64) (h0 : Mem) :
   apply Heap.triple_at
   intro hcap
   have hl : ∀ C : Store LRU,
-      List.has ⟨h0.heapNode, (h0.heapList.alloc {}).snd, C⟩ (some ⟨h0.heapList.next⟩) [] := fun C => by
+      List.has ⟨h0.world, h0.heapNode, (h0.heapList.alloc {}).snd, C⟩ (some ⟨h0.heapList.next⟩) [] := fun C => by
     refine List.ok_intro [] ?_ List.nodup_nil (fun _ h => by simp at h) ?_ ?_ <;> simp [Heap.at!]
   vcgen [NewLRU, NewList]
   all_goals (have e := (by assumption : _ = h0).symm; subst e)
