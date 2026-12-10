@@ -260,15 +260,15 @@ example. The sizes use the labels of the repository.
 
 | Step | Work | Rows | Size |
 |---|---|---|---|
-| 1 | Measure. Split each `needs` reason by the rule of this design that accepts it (alias, borrow, move, copy that is not written, summary, list walk, level 2). Run the survey again. Change the order of steps 2 to 5 if the numbers say so. | all | s |
-| 2 | Places in the translator. In-out calls with a place as the argument (field, element, part of a slice, `&x`). `Slice.extract`, `Slice.splice` and their specs. | R3, R4 | m |
-| 3 | Aliases to a known place: `p := &x`, `n := l.head`, `b := a[i:j]` in a function that writes. The checks of 3.2. | R1, R2, R4 | m |
-| 4 | Moves and copies that are not written (liveness). A slice into a struct as a move. | R5, R7, R8 | m |
-| 5 | Summaries: kept parameters and results that are a place of a parameter. | R6, R8 | m |
-| 6 | Spike of level 2, in Lean only, by hand: `HeapM`, stores for each type, `vcgen` over `StateT`, frame lemmas. Prove a doubly linked list and an LRU cache. Write the result and a go/no-go in `PLAN.md`. | — | m |
-| 7 | Level 2 in the translator, if step 6 says go. | R1, R6 (rest) | l |
+| 1 (#84) | Measure. Split each `needs` reason by the rule of this design that accepts it (alias, borrow, move, copy that is not written, summary, list walk, level 2). Run the survey again. Change the order of steps 2 to 5 if the numbers say so. | all | s |
+| 2 (#85) | Places in the translator. In-out calls with a place as the argument (field, element, part of a slice, `&x`). `Slice.extract`, `Slice.splice` and their specs. | R3, R4 | m |
+| 3 (#86) | Aliases to a known place: `p := &x`, `n := l.head`, `b := a[i:j]` in a function that writes. The checks of 3.2. | R1, R2, R4 | m |
+| 4 (#87) | Moves and copies that are not written (liveness). A slice into a struct as a move. | R5, R7, R8 | m |
+| 5 (#88) | Summaries: kept parameters and results that are a place of a parameter. | R6, R8 | m |
+| 6 (#89) | Spike of level 2, in Lean only, by hand: `HeapM`, stores for each type, `vcgen` over `StateT`, frame lemmas. Prove a doubly linked list and an LRU cache. Write the result and a go/no-go in `PLAN.md`. | — | m |
+| 7 (#90) | Level 2 in the translator, if step 6 says go. | R1, R6 (rest) | l |
 
-R9 (a function value in a struct) is a new issue: a struct field of type
+R9 (a function value in a struct) is a new issue (#91): a struct field of type
 `A → GoM B`. It needs no heap. The struct loses `deriving Repr` and
 `DecidableEq`, so the translator must not use `==` on it.
 
