@@ -285,6 +285,10 @@ def pattern (i : Int64) : GoM GoString := do
     return GoString.ofList [40, 97, 43, 63, 41, 40, 98, 63, 41]
   else if i = 16 then
     return GoString.ofList [92, 66, 98]
+  else if i = 17 then
+    return GoString.ofList [92, 49, 52, 49, 43, 91, 92, 49, 52, 50, 45, 92, 49, 52, 51, 93, 92, 48, 63]
+  else if i = 18 then
+    return GoString.ofList [40, 63, 80, 60, 110, 62, 97, 43, 41, 124, 40, 63, 80, 60, 110, 62, 98, 43, 41]
   return GoString.ofList [91, 97, 45, 99, 45, 93, 43]
 
 /-- The contract of `pattern`. -/
@@ -292,7 +296,7 @@ abbrev pattern.spec : Prop :=
   ∀ (i : Int64),
     ⦃ True ⦄ pattern i ⦃ fun _ => True ⦄
 
-/-- `func text(j int) string` (regexps.go:253) -/
+/-- `func text(j int) string` (regexps.go:257) -/
 def text (j : Int64) : GoM GoString := do
   if j = 0 then
     return GoString.ofList [97, 98, 99, 100]
@@ -319,15 +323,15 @@ abbrev text.spec : Prop :=
   ∀ (j : Int64),
     ⦃ True ⦄ text j ⦃ fun _ => True ⦄
 
-/-- `func Battery(s string) []string` (regexps.go:281) -/
+/-- `func Battery(s string) []string` (regexps.go:285) -/
 def Battery (s : GoString) : GoM (Slice GoString) := do
   let mut out : (Slice GoString) := default
   let mut k : Int64 := 0
-  while k < 286
+  while k < 308
     invariant done =>
-      (((0 ≤ k.toInt) ∧ (k.toInt ≤ 286)) ∧ ((out.size : Int) ≤ (8 * k.toInt))) ∧
-        (done → ¬ (k < 286))
-    decreasing (286 - k.toInt).toNat
+      (((0 ≤ k.toInt) ∧ (k.toInt ≤ 308)) ∧ ((out.size : Int) ≤ (8 * k.toInt))) ∧
+        (done → ¬ (k < 308))
+    decreasing (308 - k.toInt).toNat
   do
     let r ← Std.regexpCompile (← pattern (k / 11))
     let re : (Option Go2Lean.Regexp) := r.1
@@ -357,5 +361,102 @@ def Battery (s : GoString) : GoM (Slice GoString) := do
 abbrev Battery.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ Battery s ⦃ fun _ => True; fun _ => True ⦄
+
+/-- `func Octal(s string) string` (regexps.go:321) -/
+def Octal (s : GoString) : GoM GoString := do
+  let re : (Option Go2Lean.Regexp) := (← Std.regexpMustCompile (GoString.ofList [97, 92, 49, 50, 63, 98, 124, 91, 92, 48, 45, 92, 48, 55, 93, 43, 124, 92, 49, 48, 49]))
+  return (← Std.regexpReplaceAllString re s (GoString.ofList [60, 36, 48, 62]))
+
+/-- The contract of `Octal`. -/
+abbrev Octal.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ Octal s ⦃ fun _ => True ⦄
+
+/-- `func SameName(s string) string` (regexps.go:330) -/
+def SameName (s : GoString) : GoM GoString := do
+  let re : (Option Go2Lean.Regexp) := (← Std.regexpMustCompile (GoString.ofList [40, 63, 80, 60, 110, 62, 97, 43, 41, 124, 40, 63, 80, 60, 110, 62, 98, 43, 41]))
+  return (← Std.regexpReplaceAllString re s (GoString.ofList [60, 36, 123, 110, 125, 62]))
+
+/-- The contract of `SameName`. -/
+abbrev SameName.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ SameName s ⦃ fun _ => True ⦄
+
+/-- `func limitPattern(i int) string` (regexps.go:340) -/
+def limitPattern (i : Int64) : GoM GoString := do
+  if i = 0 then
+    return GoString.ofList [40, 97, 123, 49, 48, 125, 41, 123, 49, 48, 48, 125]
+  else if i = 1 then
+    return GoString.ofList [40, 97, 123, 49, 48, 125, 41, 123, 49, 48, 49, 125]
+  else if i = 2 then
+    return GoString.ofList [40, 40, 97, 123, 50, 125, 41, 123, 50, 125, 41, 123, 50, 53, 48, 125]
+  else if i = 3 then
+    return GoString.ofList [40, 40, 97, 123, 50, 125, 41, 123, 50, 125, 41, 123, 50, 53, 49, 125]
+  else if i = 4 then
+    return GoString.ofList [40, 40, 97, 123, 52, 48, 125, 41, 123, 48, 125, 41, 123, 51, 48, 125]
+  else if i = 5 then
+    return GoString.ofList [40, 40, 97, 123, 52, 48, 125, 41, 123, 48, 44, 125, 41, 123, 51, 48, 125]
+  else if i = 6 then
+    return GoString.ofList [40, 40, 97, 123, 52, 48, 125, 41, 123, 49, 125, 41, 123, 51, 48, 125]
+  else if i = 7 then
+    return GoString.ofList [40, 97, 123, 50, 125, 124, 98, 123, 51, 125, 41, 123, 51, 51, 51, 125]
+  else if i = 8 then
+    return GoString.ofList [40, 97, 123, 50, 125, 124, 98, 123, 51, 125, 41, 123, 51, 51, 52, 125]
+  else if i = 9 then
+    return GoString.ofList [40, 63, 58, 97, 123, 50, 125, 41, 123, 53, 48, 49, 125]
+  else if i = 10 then
+    return GoString.ofList [91, 123, 40, 93, 123, 50, 125, 40, 97, 41, 123, 49, 48, 48, 48, 125]
+  else if i = 11 then
+    return GoString.ofList [92, 40, 123, 50, 125, 40, 97, 123, 50, 125, 41, 123, 53, 48, 49, 125]
+  else if i = 12 then
+    return GoString.ofList [40, 97, 123, 49, 48, 48, 48, 125, 41, 123, 49, 48, 48, 48, 125]
+  else if i = 13 then
+    return GoString.ofList [40, 97, 123, 48, 44, 125, 41, 123, 49, 48, 48, 48, 125]
+  else if i = 14 then
+    return GoString.ofList [40, 63, 80, 60, 120, 62, 97, 41, 40, 63, 80, 60, 120, 62, 98, 41]
+  else if i = 15 then
+    return GoString.ofList [92, 56]
+  else if i = 16 then
+    return GoString.ofList [92, 49]
+  else if i = 17 then
+    return GoString.ofList [92, 49, 56]
+  else if i = 18 then
+    return GoString.ofList [92, 49, 55]
+  else if i = 19 then
+    return GoString.ofList [40, 120, 123, 49, 48, 48, 48, 125, 41, 123, 48, 125]
+  else if i = 20 then
+    return GoString.ofList [40, 120, 123, 49, 48, 48, 48, 125, 41, 123, 49, 125]
+  else if i = 21 then
+    return GoString.ofList [40, 120, 123, 49, 48, 48, 48, 125, 41, 123, 50, 125]
+  else if i = 22 then
+    return GoString.ofList [40, 120, 123, 48, 44, 49, 48, 48, 48, 125, 41, 123, 49, 44, 125]
+  else if i = 23 then
+    return GoString.ofList [40, 120, 123, 48, 44, 49, 48, 48, 48, 125, 41, 123, 50, 44, 125]
+  return GoString.ofList [91, 92, 48, 45, 92, 55, 55, 55, 93]
+
+/-- The contract of `limitPattern`. -/
+abbrev limitPattern.spec : Prop :=
+  ∀ (i : Int64),
+    ⦃ True ⦄ limitPattern i ⦃ fun _ => True ⦄
+
+/-- `func Limits() []bool` (regexps.go:397) -/
+def Limits : GoM (Slice Bool) := do
+  let mut out : (Slice Bool) := default
+  let mut i : Int64 := 0
+  while i < 25
+    invariant done =>
+      (((0 ≤ i.toInt) ∧ (i.toInt ≤ 25)) ∧ ((out.size : Int) = i.toInt)) ∧
+        (done → ¬ (i < 25))
+    decreasing (25 - i.toInt).toNat
+  do
+    let r ← Std.regexpCompile (← limitPattern i)
+    let err : (Option Go2Lean.Err) := r.2
+    out ← out.push err.isNone
+    i := i + 1
+  return out
+
+/-- The contract of `Limits`. -/
+abbrev Limits.spec : Prop :=
+  ⦃ True ⦄ Limits ⦃ fun _ => True ⦄
 
 end examples.regexps

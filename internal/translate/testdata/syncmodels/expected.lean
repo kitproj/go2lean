@@ -49,18 +49,18 @@ inductive GoAny where
   | _ => none
 
 /-- `func (s *Stats) Hit() int64` (input.go:13) -/
-def Stats.Hit (s : (Option Stats)) : GoM (Int64 × (Option Stats)) := do
+def Stats.Hit (s : (Option Stats)) : GoIO (Int64 × (Option Stats)) := do
   let mut s_1 := s
   let r ← Std.atomicStore ((← Ptr.get s_1).on) true
   s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with on := r })
-  let r_1 ← Std.atomicAdd ((← Ptr.get s_1).hits) 1
+  let r_1 ← Std.atomicAdd (← Std.syncShared ((← Ptr.get s_1).hits)) 1
   s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with hits := r_1.2 })
   return (r_1.1, s_1)
 
 /-- The contract of `Hit`. -/
 abbrev Stats.Hit.spec : Prop :=
   ∀ (s : (Option Stats)),
-    ⦃ True ⦄ Stats.Hit s ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Stats.Hit s ⦃ fun _ _ => True ⦄
 
 /-- `func Bump(x uint32) uint32` (input.go:18) -/
 def Bump (x : UInt32) : GoM UInt32 := do

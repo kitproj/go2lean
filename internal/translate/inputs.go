@@ -22,6 +22,9 @@ import (
 // and neither can a method that a call through an interface or an error
 // type uses: the translator rejects them (needIO).
 //
+// An operation on an atomic or a sync.Map behind a pointer or in a slice is
+// an input too (issue #70): another goroutine can change the value.
+//
 // The environment, the flags and os.Args are not inputs: they have one value
 // for the run (docs/trust.md).
 
@@ -29,8 +32,9 @@ import (
 func (t *translator) inputCall(c *ast.CallExpr) bool {
 	if op := t.stateOpOf(c); op != nil {
 		// r.Read(p) on an io.Reader or an *os.File; a buffer or a
-		// strings.Reader is a value of the program.
-		return op.typ == "Reader"
+		// strings.Reader is a value of the program. An atomic or a
+		// sync.Map that another goroutine can reach (sharedSync).
+		return op.typ == "Reader" || t.sharedSync(op)
 	}
 	fn := t.callee(c)
 	if fn == nil || fn.Pkg() == nil {

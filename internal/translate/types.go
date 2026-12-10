@@ -45,6 +45,11 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Named:
 		if l, ok := sysType(ty); ok {
 			if isSyncMap(ty) {
+				if t.noAny {
+					// The values of a sync.Map are an any (GoAny), and GoAny has a case for
+					// each struct: the Lean types would be mutually recursive.
+					return t.unsupported(at, "a sync.Map in a struct or in a named type (its values are an any, and the sum type of any has a case for each struct: use a sync.Map variable)")
+				}
 				t.usesAny = true
 			}
 			return l

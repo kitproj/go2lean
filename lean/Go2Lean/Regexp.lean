@@ -258,8 +258,9 @@ def expand (re : Regexp) (inp : Array UInt8) (c : Caps) : Nat → B → B
               | some (a, b) => (inp.extract a b).toList
               | none => []
             else
-              match re.names.find? (fun p => p.2 == name) with
-              | some (n, _) => (match span c n with | some (a, b) => (inp.extract a b).toList | none => [])
+              -- The first group with the name that took part in the match: two groups can have one name.
+              match (re.names.filter (fun p => p.2 == name)).findSome? (fun p => span c p.1) with
+              | some (a, b) => (inp.extract a b).toList
               | none => []
           before ++ v ++ expand re inp c fuel rest
 
@@ -316,6 +317,19 @@ def escapeRune (c : UInt8) : Option Nat :=
   else if c == byte 't' then some 9
   else if c == byte 'v' then some 11
   else none
+
+def isOctB (b : UInt8) : Bool := 48 ≤ b && b ≤ 55
+
+/-- An escape, after its `\`: the rune and the rest. The octal escapes are those of
+Go: `\0` with up to two more octal digits, and `\1` to `\7` with one or two more
+(a single digit from 1 to 7 would be a back reference, which Go does not have). -/
+def escapeAt (e : UInt8) (r : B) : Option (Nat × B) :=
+  if isOctB e then
+    if e != byte '0' && !(match r with | d :: _ => isOctB d | [] => false) then none
+    else
+      let ds := (r.take 2).takeWhile isOctB
+      some (ds.foldl (fun n d => n * 8 + (d.toNat - 48)) (e.toNat - 48), r.drop ds.length)
+  else (escapeRune e).map (·, r)
 
 /-- A character of the pattern that is not an escape: the rune and the rest. -/
 def literalRune (t : B) : Except B (Nat × B) :=
@@ -392,8 +406,8 @@ def classChar (t : B) : Except B (Nat × B) :=
       match r with
       | [] => .error (msg "trailing backslash at end of expression")
       | e :: r' =>
-        match escapeRune e with
-        | some v => .ok (v, r')
+        match escapeAt e r' with
+        | some (v, r'') => .ok (v, r'')
         | none => .error (msg "invalid escape sequence")
     else literalRune t
   | [] => .error (msg "missing closing ]")
@@ -416,7 +430,7 @@ def parseClass (fuel : Nat) (t0 : B) : Except B (Re × B) :=
           | some (rg, isNeg) =>
             if isNeg then go f false (rest.drop 1) rs (rg :: ns) else go f false (rest.drop 1) (rg ++ rs) ns
           | none =>
-            if c == byte '\\' && (match rest with | e :: _ => e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' || e == byte '0' | [] => false) then
+            if c == byte '\\' && (match rest with | e :: _ => e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' | [] => false) then
               .error (msg "unsupported: escape")
             else
               match classChar t with
@@ -516,11 +530,11 @@ def parseAtom : Nat → PS → Except B (Re × PS)
             else if e == byte 'B' then .ok (.notWordB, { ps with rest := r' })
             else if e == byte 'A' then .ok (.bot, { ps with rest := r' })
             else if e == byte 'z' then .ok (.eot, { ps with rest := r' })
-            else if e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' || e == byte 'C' || e == byte '0' then
+            else if e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' || e == byte 'C' then
               .error (msg "unsupported: escape")
             else
-              match escapeRune e with
-              | some v => .ok (.char v, { ps with rest := r' })
+              match escapeAt e r' with
+              | some (v, r'') => .ok (.char v, { ps with rest := r'' })
               | none => .error (msg "invalid escape sequence")
       else if c == byte '*' || c == byte '+' || c == byte '?' then .error (msg "missing argument to repetition operator")
       else if (parseBrace ps.rest).isSome then .error (msg "missing argument to repetition operator")
@@ -568,7 +582,6 @@ def parseNamed : Nat → PS → B → Except B (Re × PS)
     let name := t.takeWhile (· != byte '>')
     let after := t.drop name.length
     if after.isEmpty || name.isEmpty || !name.all isNameByte then .error (msg "invalid named capture")
-    else if ps.names.any (fun p => p.2 == name) then .error (msg "duplicate capture group name")
     else
       let n := ps.ncap + 1
       match parseAlt f { rest := after.drop 1, ncap := n, names := (n, name) :: ps.names } with
@@ -578,26 +591,106 @@ def parseNamed : Nat → PS → B → Except B (Re × PS)
         else .error (msg "missing closing )")
 end
 
+/-! ## The limits of Go
+
+Go gives an error for a pattern that is too large (issue #70). The model must give an
+error for each of them: if it compiled one, a proof that `MustCompile` does not panic, or
+about the branch `err == nil`, would not be about Go. Go has three limits
+(`regexp/syntax`, parse.go):
+
+- the counts of nested repetitions with braces: along each chain of them, the product
+  of the counts is at most 1000 (`repeatIsValid`, "invalid repeat count"; `repeatsOk`);
+- the size of the compiled program: at most `maxSize` instructions (`calcSize`,
+  "expression too large"; `goSize`);
+- the height of the tree: at most 1000 (`calcHeight`, "expression nests too deeply"),
+  and the number of runes in the tree. The model does not compute the height of the tree
+  of Go: it gives an error for a pattern of more than 1000 bytes. The height of the tree
+  of Go is at most the length of the pattern (each level of the tree takes at least one
+  byte; `TestRegexpHeight` in `internal/translate` checks this on random patterns), and
+  a pattern of 1000 bytes has at most 5000 runes in its classes. So this is an error
+  where Go has none for a pattern of more than 1000 bytes (`docs/trust.md`). -/
+
+/-- The most bytes of a pattern that the model compiles. -/
+def maxLen : Nat := 1000
+
+/-- Go `maxSize`: 128 MB of instructions of 40 bytes. -/
+def maxSize : Nat := 128 * 2 ^ 20 / 40
+
+/-- Go `calcSize`, on the tree of the model, where the repetitions with braces are
+expanded. Go computes `x{n,m}` as the size of the expansion, so this is the size of Go,
+or more: Go also merges alternatives (`a|b` is `[ab]`) and factors their prefixes. -/
+def goSize : Re → Nat
+  | .cat a b => a.goSize + b.goSize
+  | .alt a b => a.goSize + b.goSize + 1
+  | .group _ r => r.goSize + 2
+  | .star _ r => r.goSize + 2
+  | .plus _ r => r.goSize + 1
+  | .plusIter _ r => r.goSize + 1
+  | .quest _ r => r.goSize + 1
+  | _ => 1
+
+/-- The rest of a pattern after a class, from after its `[`. -/
+def skipClass : Nat → Bool → B → B
+  | 0, _, t => t
+  | f + 1, first, t =>
+    match t with
+    | [] => []
+    | c :: r =>
+      if c == byte ']' && !first then r
+      else if c == byte '\\' then skipClass f false (r.drop 1)
+      else skipClass f false r
+
+/-- Go `repeatIsValid(re, 1000)` for each repetition with braces, on a pattern that the
+parser accepts. The need of an item is the least `n` for which Go accepts it: 0 for an
+item with no braces in it, and for `x{n,m}` the count `m` (or `n` if there is no
+maximum) times the need of `x`, and at least the count. `x{0}` needs 0 (Go does not look
+in it), and `x{0,}` needs what `x` needs. `mx` is the largest need of the items of the
+group so far, `last` the need of its last item, and `stack` the same for the groups
+around it. Each repetition must need at most 1000. -/
+def repeatsOk : Nat → B → List Nat → Nat → Nat → Bool
+  | 0, _, _, _, _ => false
+  | _, [], _, _, _ => true
+  | f + 1, c :: r, stack, mx, last =>
+    if c == byte '\\' then repeatsOk f (r.drop 1) stack (max mx last) 0
+    else if c == byte '[' then
+      let r' := if r.head? == some (byte '^') then r.drop 1 else r
+      repeatsOk f (skipClass (r'.length + 1) true r') stack (max mx last) 0
+    else if c == byte '(' then repeatsOk f r (max mx last :: stack) 0 0
+    else if c == byte ')' then
+      match stack with
+      | m :: s => repeatsOk f r s m (max mx last)
+      | [] => false
+    else if c == byte '|' then repeatsOk f r stack (max mx last) 0
+    else if c == byte '*' || c == byte '+' || c == byte '?' then repeatsOk f r stack mx last
+    else
+      match parseBrace (c :: r) with
+      | some (n, m, r') =>
+        if m == 0 then repeatsOk f r' stack mx 0
+        else if m < 0 && n == 0 then repeatsOk f r' stack mx last
+        else
+          let k := (if m < 0 then n else m).toNat
+          let need := max k (k * last)
+          if need > 1000 then false else repeatsOk f r' stack mx need
+      | none => repeatsOk f r stack (max mx last) 0
+
 /-- Go `regexp.Compile`: the compiled expression or the message of the error. -/
 def compile (src : GoString) : Except B Regexp :=
   let t := src.data.toList
+  if t.length > maxLen then .error (msg "unsupported: a pattern of more than 1000 bytes")
+  else
   match parseAlt (2 * t.length + 10) ⟨t, 0, []⟩ with
   | .error e => .error e
   | .ok (x, ps) =>
     if !ps.rest.isEmpty then .error (msg "unexpected )")
+    else if !repeatsOk (t.length + 1) t [] 0 0 then .error (msg "invalid repeat count")
+    else if x.goSize > maxSize then .error (msg "expression too large")
     else if h : ps.ncap < 2 ^ 61 then .ok ⟨src, x, ps.ncap, ps.names.reverse, h⟩
     else .error (msg "too many capture groups")
 
 theorem compile_src (p : GoString) (r : Regexp) (h : compile p = .ok r) : r.src = p := by
   unfold compile at h
   simp only [] at h
-  split at h
-  · cases h
-  · split at h
-    · cases h
-    · split at h
-      · cases h; rfl
-      · cases h
+  repeat (first | (split at h) | (cases h; rfl) | cases h)
 
 end Re
 
