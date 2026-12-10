@@ -8,16 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-)
 
-//go:embed assets/CheckAxioms.lean
-var checkAxioms string
+	"github.com/kitproj/go2lean/internal/translate"
+)
 
 //go:embed assets/lean-toolchain
 var leanToolchain string
 
+// lakefileTemplate is the lakefile.toml of a Go module. The Lean files are
+// next to the Go files, so srcDir is the module root, and roots lists the
+// Lean modules of the packages: go2lean gen adds them.
 const lakefileTemplate = `name = "%[1]s"
-defaultTargets = ["%[2]s"]
+defaultTargets = ["Verify"]
 
 [leanOptions]
 autoImplicit = false
@@ -28,11 +30,17 @@ experimental.intrinsic = true
 [[require]]
 name = "go2lean"
 git = "https://github.com/kitproj/go2lean"
-rev = "%[3]s"
+rev = "%[2]s"
 subDir = "lean"
 
+# The Lean files of each package are next to its Go files:
+# <dir>/<pkg>_gen.lean (made by go2lean gen) and <dir>/<pkg>_proofs.lean.
 [[lean_lib]]
-name = "%[2]s"
+name = "Verify"
+srcDir = "."
+# go2lean gen adds the Lean modules of each package that it translates. (They
+# are roots, not globs: Lake 4.36 cannot read a glob with a name in «».)
+roots = []
 `
 
 // libraryRev is the git revision of the Go2Lean Lean library that a new
@@ -45,28 +53,58 @@ func libraryRev() string {
 	return "main"
 }
 
-// initProject makes a Lake project in leanDir for the generated files of
-// library root. It does not change a file that is there.
-func initProject(leanDir, root string, stdout io.Writer) error {
-	files := map[string]string{
-		"lean-toolchain":           leanToolchain,
-		"lakefile.toml":            fmt.Sprintf(lakefileTemplate, strings.ToLower(root), root, libraryRev()),
-		root + ".lean":             "",
-		"scripts/CheckAxioms.lean": checkAxioms,
-		".gitignore":               ".lake/\n",
+// lakePackageName gives the name of the Lake package of a Go module: the
+// last part of the module path.
+func lakePackageName(modPath string) string {
+	name := translate.LeanPart(modPath[strings.LastIndex(modPath, "/")+1:])
+	if name == "go2lean" {
+		// The name of the library that it requires.
+		name += "_module"
 	}
-	for name, content := range files {
-		path := filepath.Join(leanDir, name)
+	return name
+}
+
+// initProject makes the Lake project of the Go module in dir, next to its
+// go.mod. It does not change a file that is there, but it adds .lake/ to a
+// .gitignore that does not have it.
+func initProject(dir, modPath string, stdout io.Writer) error {
+	files := []struct{ name, content string }{
+		{"lean-toolchain", leanToolchain},
+		{"lakefile.toml", fmt.Sprintf(lakefileTemplate, lakePackageName(modPath), libraryRev())},
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
 		if _, err := os.Stat(path); err == nil {
-			fmt.Fprintf(stdout, "%s: is there, not changed\n", path)
+			fmt.Fprintf(stdout, "%s: is there, not changed\n", displayPath(path))
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := writeFile(path, content); err != nil {
+		if err := writeFile(path, f.content); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "%s: made\n", path)
+		fmt.Fprintf(stdout, "%s: made\n", displayPath(path))
+	}
+	ignore := filepath.Join(dir, ".gitignore")
+	b, err := os.ReadFile(ignore)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !strings.Contains("\n"+string(b), "\n.lake/") && !strings.Contains("\n"+string(b), "\n/.lake/") {
+		s := string(b)
+		if s != "" && !strings.HasSuffix(s, "\n") {
+			s += "\n"
+		}
+		if err := writeFile(ignore, s+".lake/\n"); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s: added .lake/\n", displayPath(ignore))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lean", "lakefile.toml")); err == nil {
+		fmt.Fprintf(stdout, "\n%s has a Lean project of an older go2lean. Move each proof file\n"+
+			"lean/<Root>/Proofs/<Pkg>.lean to <dir>/<pkg>_proofs.lean, change its imports and its\n"+
+			"namespace to the names in the <pkg>_gen.lean that go2lean gen writes, and remove lean/.\n\n",
+			displayPath(filepath.Join(dir, "lean")))
 	}
 	fmt.Fprintln(stdout, "Next: add //lean: contracts to your Go functions, then go2lean check ./...")
 	return nil

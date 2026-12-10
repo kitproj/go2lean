@@ -18,8 +18,8 @@ Identity. In Go, `errors.New` gives a new pointer, and `errors.Is` compares
 pointers. The model has no pointers. It gives an identity only to a sentinel:
 `var ErrX = errors.New(msg)` at the package level, which no function
 changes. Its identity is its full Lean name, such as
-`"Examples.Errs.ErrX"`, so each use of `ErrX` has it and no other error has
-it. An `errors.New` in a function makes an error with no identity
+`"examples.errs.ErrX"` (the namespace comes from the path of the package),
+so each use of `ErrX` has it and no other error has it. An `errors.New` in a function makes an error with no identity
 (`.new none msg`): each call makes a new pointer, which no later
 `errors.Is` target can be, because the translator permits only sentinels (and
 nil) as targets. So `errorsIs` is exact on each target that the translator

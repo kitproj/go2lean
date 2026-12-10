@@ -25,7 +25,7 @@ type Result struct {
 // Run checks each system of the package in dir. leanDir is a Lean project
 // with the Go2Lean library built.
 func Run(dir, leanDir string) ([]Result, error) {
-	res, err := translate.Dir(dir, translate.Options{Root: "Explore"})
+	res, err := translate.Dir(dir, translate.Options{})
 	if err != nil {
 		return nil, err
 	}

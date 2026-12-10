@@ -7,61 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"strings"
 
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
-// findLeanDir gives the Lean project directory when -lean is not set: the
-// first "lean" directory with a lakefile.toml in the current directory or a
-// parent directory, up to the root of the Go module. So `go generate` in a
-// package directory finds the project of its module. If there is none, it
-// gives "lean".
-func findLeanDir() string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "lean"
-	}
-	for {
-		lean := filepath.Join(dir, "lean")
-		if _, err := os.Stat(filepath.Join(lean, "lakefile.toml")); err == nil {
-			if rel, err := filepath.Rel(mustGetwd(), lean); err == nil {
-				return rel
-			}
-			return lean
-		}
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return "lean"
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "lean"
-		}
-		dir = parent
-	}
-}
-
 func mustGetwd() string {
 	wd, _ := os.Getwd()
 	return wd
-}
-
-var defaultTargets = regexp.MustCompile(`(?m)^defaultTargets\s*=\s*\[\s*"([^"]+)"\s*\]`)
-
-// findRoot gives the Lean library for the generated files when -root is not
-// set: the one default target of the lakefile.toml that `go2lean init`
-// wrote. If there is no such file, it gives "Verify".
-func findRoot(leanDir string) string {
-	b, err := os.ReadFile(filepath.Join(leanDir, "lakefile.toml"))
-	if err != nil {
-		return "Verify"
-	}
-	if m := defaultTargets.FindSubmatch(b); m != nil {
-		return string(m[1])
-	}
-	return "Verify"
 }
 
 // packageDirs gives the package directories of the arguments. A directory

@@ -33,7 +33,7 @@ func TestFindsDeadlock(t *testing.T) {
 	t.Log(res[0].Output)
 }
 
-// The corrected pool has no deadlock; Examples.Pool.Pool.safe proves it.
+// The corrected pool has no deadlock; examples.pool.Pool.safe proves it.
 func TestCorrectPool(t *testing.T) {
 	res, err := Run(filepath.Join("..", "..", "examples", "pool"), lean(t))
 	if err != nil {

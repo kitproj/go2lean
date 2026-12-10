@@ -76,7 +76,7 @@ func isSentinelInit(info *types.Info, e ast.Expr) bool {
 // package: its full Lean name. Two packages of a Lean project have two
 // Lean modules, so no other sentinel or type has it.
 func (t *translator) sentinelID(obj types.Object) string {
-	return t.opts.Root + "." + pascal(t.pkg.Name()) + "." + obj.Name()
+	return t.names().Namespace + "." + obj.Name()
 }
 
 // sentinel gives the Lean value and the identity of e if e names a

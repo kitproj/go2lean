@@ -29,9 +29,16 @@ import (
 
 // Options control the translation.
 type Options struct {
-	// Root is the first part of the Lean module and namespace names,
-	// for example "Examples" gives Examples.Gen.Abs and Examples.Abs.
-	Root string
+	// Lib translates a copy of a standard library package in std/ into the
+	// Go2Lean library: the module Go2Lean.Gen.<Module> and the namespace
+	// Go2Lean.<Module>. Only for this repository.
+	Lib bool
+
+	// PkgPath is the import path of the package, and ModulePath the path
+	// of its Go module. The Lean names of the package come from the path of
+	// the package from the root of the module (see PackageNames). Dir sets
+	// them with go list. If they are empty, the package is at the root.
+	PkgPath, ModulePath string
 
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤. Only for tests.
@@ -53,6 +60,10 @@ type Options struct {
 	// of the package is translated with the exports of the package, which
 	// already include all of its own dependencies.
 	exports map[string]string
+
+	// modules gives the module path of each dependency, by import path
+	// ("" for the standard library). go list fills it with exports.
+	modules map[string]string
 
 	// depFuncs gives the in-out parameters of the functions of the other
 	// packages, by import path and then by funcKey of the function (two
@@ -89,14 +100,13 @@ type Func struct {
 
 // Result is the translation of one Go package.
 type Result struct {
-	Module    string // Lean module name, from the package name: abs → Abs
-	Namespace string // Root.Module
-	Gen       string // the content of Gen/<Module>.lean
-	Funcs     []Func // the functions, in dependency order
+	Names        // the Lean modules and the namespace
+	Gen   string // the content of the generated file, <pkg>_gen.lean
+	Funcs []Func // the functions, in dependency order
 
 	Package *types.Package
 	Structs []*types.TypeName // the struct types, in the order of the model
-	Deps    []string          // the Lean modules of the other packages that it calls
+	Deps    []Dep             // the other packages of the program that it calls
 	Systems []string          // the //lean:system functions: S.system is the state machine
 	// Terminating are the systems with //lean:terminates: every execution
 	// ends with each goroutine at its end.
@@ -105,6 +115,12 @@ type Result struct {
 	// the cases that have a value, with the Go type of each. The differential
 	// test makes inputs of type any from them.
 	Any []AnyCase
+}
+
+// A Dep is another package of the program that a package calls.
+type Dep struct {
+	Path string // the import path
+	Names
 }
 
 // An AnyCase is a case of GoAny: its Lean name and its Go type.
@@ -227,8 +243,8 @@ func (t *translator) internalError(r any) error {
 
 // check parses and type-checks one package and makes a translator for it.
 func check(srcs map[string][]byte, opts Options) (*translator, error) {
-	if opts.Root == "" {
-		opts.Root = "Gen"
+	if opts.exports == nil && opts.Dir != "" {
+		loadPackages(&opts)
 	}
 	fset := token.NewFileSet()
 	names := make([]string, 0, len(srcs))
@@ -390,8 +406,8 @@ type translator struct {
 	// (see qualified).
 	ns *types.Named
 
-	deps map[string]bool // Lean modules of other packages that are used
-	libs map[string]bool // Lean modules of the packages in std/ that are used
+	deps map[string]*types.Package // the other packages that are used, by import path
+	libs map[string]bool           // Lean modules of the packages in std/ that are used
 
 	// inout gives, for each function, the indexes of its slice parameters
 	// that it writes. The Lean function returns their final values after
@@ -631,13 +647,30 @@ func (t *translator) isDep(p *types.Package) bool {
 	if p == nil || p == t.pkg {
 		return false
 	}
+	if t.opts.modules[p.Path()] != "" {
+		return true
+	}
 	first, _, _ := strings.Cut(p.Path(), "/")
 	return strings.Contains(first, ".")
 }
 
-// depModule gives the Lean module name of another package of the program.
+// names gives the Lean names of the package.
+func (t *translator) names() Names {
+	if t.opts.Lib {
+		return libNames(t.pkg.Name())
+	}
+	return PackageNames(relPath(t.opts.PkgPath, t.opts.ModulePath), t.pkg.Name())
+}
+
+// depNames gives the Lean names of another package of the program: by its
+// path from the root of its own module.
+func (t *translator) depNames(p *types.Package) Names {
+	return PackageNames(relPath(p.Path(), t.opts.modules[p.Path()]), p.Name())
+}
+
+// depModule gives the Lean namespace of another package of the program.
 func (t *translator) depModule(p *types.Package) string {
-	return t.opts.Root + "." + pascal(p.Name())
+	return t.depNames(p).Namespace
 }
 
 // depInOut gives the in-out parameters of a function of another package.
@@ -658,7 +691,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		t.opts.depSum[path] = sums
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
 		if srcs, err := readDir(dir); err == nil {
-			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum}
+			opts := Options{exports: t.opts.exports, modules: t.opts.modules, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -706,9 +739,9 @@ func (t *translator) funcDecls() []*ast.FuncDecl {
 
 func (t *translator) useDep(p *types.Package) {
 	if t.deps == nil {
-		t.deps = map[string]bool{}
+		t.deps = map[string]*types.Package{}
 	}
-	t.deps[pascal(p.Name())] = true
+	t.deps[p.Path()] = p
 }
 
 // valueReceiver tells if a method has a receiver of a struct type of the
@@ -830,7 +863,7 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 // full name.
 func (t *translator) qualified(name string) string {
 	if t.ns != nil && t.hasMember(t.ns, name) {
-		return t.opts.Root + "." + pascal(t.pkg.Name()) + "." + leanName(name)
+		return t.names().Namespace + "." + leanName(name)
 	}
 	return leanName(name)
 }
@@ -1127,8 +1160,8 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
-	mod := pascal(t.pkg.Name())
-	ns := t.opts.Root + "." + mod
+	names := t.names()
+	ns := names.Namespace
 	t.scope = t.newScope()
 
 	var structs, ifaces []*ast.TypeSpec
@@ -1211,12 +1244,13 @@ func (t *translator) run() (*Result, error) {
 	t.dropFailedUnreachable()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "/-\nGenerated by go2lean from package %s. Do not edit:\n`go2lean gen` overwrites this file.\n-/\n", t.pkg.Name())
+	b.WriteString(GenHeader)
+	fmt.Fprintf(&b, "-- The model of package %s. `go2lean gen` overwrites this file.\n", t.pkg.Name())
 	b.WriteString("import Go2Lean\n@@DEPS@@\nopen Go2Lean Std.WP\n\n")
 	b.WriteString("set_option linter.unusedVariables false\n\n")
 	fmt.Fprintf(&b, "namespace %s\n", ns)
 
-	res := &Result{Module: mod, Namespace: ns, Package: t.pkg}
+	res := &Result{Names: names, Package: t.pkg}
 	var namedOK []*types.TypeName
 	for _, s := range t.orderStructs(structs) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
@@ -1353,14 +1387,14 @@ func (t *translator) run() (*Result, error) {
 		}
 		return nil, errors.Join(errs...)
 	}
-	var deps []string
-	for d := range t.deps {
-		deps = append(deps, d)
+	var deps []Dep
+	for path, p := range t.deps {
+		deps = append(deps, Dep{Path: path, Names: t.depNames(p)})
 	}
-	sort.Strings(deps)
+	sort.Slice(deps, func(i, j int) bool { return deps[i].GenModule < deps[j].GenModule })
 	imports := ""
 	for _, d := range deps {
-		imports += "import " + t.opts.Root + ".Gen." + d + "\n"
+		imports += "import " + d.GenModule + "\n"
 	}
 	var libs []string
 	for l := range t.libs {

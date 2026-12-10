@@ -18,7 +18,8 @@ func TestRun(t *testing.T) {
 		{[]string{"help"}, 0},
 		{[]string{"gen"}, 2},
 		{[]string{"needs"}, 2},
-		{[]string{"check", "-lean", "x", "does-not-exist"}, 1},
+		{[]string{"check", "does-not-exist"}, 1},
+		{[]string{"check", "-lib", "x"}, 2},
 		{[]string{"nope"}, 2},
 	} {
 		var out, errOut bytes.Buffer
@@ -30,29 +31,65 @@ func TestRun(t *testing.T) {
 
 func TestInitProject(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := writeFile("go.mod", "module example.com/my-mod\n\ngo 1.24\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(".gitignore", "/bin"); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
-	if code := run([]string{"init", "-lean", dir, "-root", "Proofs"}, &out, &out); code != 0 {
+	if code := run([]string{"init"}, &out, &out); code != 0 {
 		t.Fatalf("init: %d\n%s", code, out.String())
 	}
 	lake, err := os.ReadFile(filepath.Join(dir, "lakefile.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`name = "Proofs"`, `subDir = "lean"`, `git = "https://github.com/kitproj/go2lean"`, `rev = "main"`} {
+	for _, s := range []string{`name = "my_mod"`, `subDir = "lean"`, `git = "https://github.com/kitproj/go2lean"`, `rev = "main"`, `srcDir = "."`, "\nroots = []\n"} {
 		if !strings.Contains(string(lake), s) {
 			t.Errorf("lakefile.toml has no %q:\n%s", s, lake)
 		}
 	}
-	for _, f := range []string{"lean-toolchain", "Proofs.lean", "scripts/CheckAxioms.lean"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Error(err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "lean-toolchain")); err != nil {
+		t.Error(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "/bin\n.lake/\n" {
+		t.Errorf(".gitignore = %q", b)
 	}
 	// A second init does not change the files.
 	out.Reset()
-	run([]string{"init", "-lean", dir, "-root", "Proofs"}, &out, &out)
-	if !strings.Contains(out.String(), "not changed") {
+	run([]string{"init"}, &out, &out)
+	if !strings.Contains(out.String(), "not changed") || strings.Contains(out.String(), "added") {
 		t.Errorf("second init: %s", out.String())
+	}
+}
+
+// TestOldLayout checks that gen stops with a clear error in a module with a
+// Lean project of an older go2lean, in lean/ (issue #110).
+func TestOldLayout(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, content := range map[string]string{
+		"go.mod":             "module example.com/old\n\ngo 1.24\n",
+		"lean/lakefile.toml": "name = \"verify\"\n",
+		"p/p.go":             "package p\n\n//lean:ensures result >= 0\nfunc F() int { return 1 }\n",
+	} {
+		if err := writeFile(name, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"gen", "./p"}, &out, &errOut); code != 1 {
+		t.Fatalf("gen = %d, want 1", code)
+	}
+	for _, want := range []string{"an older go2lean", "go2lean init", "<dir>/<pkg>_proofs.lean"} {
+		if !strings.Contains(errOut.String(), want) {
+			t.Errorf("the error has no %q:\n%s", want, errOut.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p", "p_gen.lean")); err == nil {
+		t.Error("gen wrote a file")
 	}
 }
 
@@ -61,6 +98,7 @@ func TestAssetsUpToDate(t *testing.T) {
 	for asset, src := range map[string]string{
 		"assets/CheckAxioms.lean": "../../lean/scripts/CheckAxioms.lean",
 		"assets/lean-toolchain":   "../../lean/lean-toolchain",
+		"../../lean-toolchain":    "../../lean/lean-toolchain",
 	} {
 		a, err1 := os.ReadFile(asset)
 		b, err2 := os.ReadFile(src)

@@ -28,7 +28,7 @@ func Isqrt(n int) int {
 go tool go2lean check ./...
 ```
 
-For a package `numbers`, `go2lean` writes the Lean model to `lean/Verify/Gen/Numbers.lean`, and a proof stub for each function to `lean/Verify/Proofs/Numbers.lean`. (`Verify` is the Lean library that `go tool go2lean init` makes.) Then it builds the Lean project and runs the axiom check. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
+For a package `numbers`, `go2lean` writes the Lean model next to the Go code, to `numbers/numbers_gen.lean`, and a proof stub for each function to `numbers/numbers_proofs.lean`. Then it builds the proofs with the Lake project next to `go.mod` (`go tool go2lean init` makes it) and runs the axiom check. For `Isqrt` the stub proves the contract with no change: the result is correct, nothing overflows (`r+1` and `n/(r+1)`), there is no division by zero, and the loop terminates.
 
 ## Install
 
@@ -45,7 +45,7 @@ Or get a binary for Linux or macOS (amd64 or arm64) from the [releases](https://
 ## Commands
 
 ```sh
-go2lean init                                 # make a Lake project in lean/ that uses the Go2Lean library
+go2lean init                                 # make a Lake project next to go.mod that uses the Go2Lean library
 go2lean gen ./mypkg                          # translate; make a proof stub for each new function
 go2lean check ./...                          # gen each package with contracts, then build and check the proofs
 go2lean needs ./...                          # list the library calls with no model and the unsupported constructs
@@ -151,8 +151,9 @@ The work is done when all of these are true:
 | `internal/golden` | The golden test harness for the translator |
 | `examples/` | Go examples with `//lean:` contracts |
 | `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, pointers, the `go_verify` tactic, and the concurrency model (`Conc.lean`) |
-| `lean/Examples/Gen/` | Lean models of the examples, made by the translator |
-| `lean/Examples/Proofs/` | Proofs of the contracts |
+| `examples/<dir>/<pkg>_gen.lean` | The Lean model of each example, made by the translator |
+| `examples/<dir>/<pkg>_proofs.lean` | The proofs of its contracts |
+| `lakefile.toml`, `lean-toolchain` | The Lake project of this Go module, which builds the Lean files of the examples. It requires the library in `lean/` |
 | `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, or if a contract has no proof |
 
 ## Build and check
@@ -163,15 +164,17 @@ You need Go and [elan](https://github.com/leanprover/elan) (`brew install elan-i
 make test
 ```
 
-This runs `gofmt`, `go vet`, `go test`, `lake build` and the axiom check. CI runs the same checks. A Go test checks that the models in `lean/Examples/Gen/` are up to date with the Go examples.
+This runs `gofmt`, `go vet`, `go test`, `lake build` (of the library in `lean/`, and of the examples at the root) and the axiom check. CI runs the same checks. A Go test checks that the models `examples/*/*_gen.lean` are up to date with the Go examples.
 
 `lake build` alone passes if a proof has `sorry`. The axiom check finds it.
 
-To check one example of this repository, give the Lean library of the examples:
+To check one example of this repository:
 
 ```sh
-go run ./cmd/go2lean check -root Examples examples/numbers
+go run ./cmd/go2lean check ./examples/numbers
 ```
+
+To translate a copy of a standard library package in `std/` into the library: `go run ./cmd/go2lean gen -lib ./std/utf8`.
 
 ## Licence
 

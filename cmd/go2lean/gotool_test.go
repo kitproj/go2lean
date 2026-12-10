@@ -87,31 +87,38 @@ func Abs(x int) int {
 	if out, err := goCmd(mod, "tool", "go2lean", "init"); err != nil {
 		t.Fatalf("go tool go2lean init: %v\n%s", err, out)
 	}
+	for _, f := range []string{"lakefile.toml", "lean-toolchain"} {
+		if _, err := os.Stat(filepath.Join(mod, f)); err != nil {
+			t.Fatalf("init did not make %s next to go.mod: %v", f, err)
+		}
+	}
 	// Use this copy of the library in place of the one on GitHub.
-	lakefile := filepath.Join(mod, "lean", "lakefile.toml")
-	lf := readFile(t, lakefile)
+	lf := readFile(t, filepath.Join(mod, "lakefile.toml"))
 	lf = regexp.MustCompile(`(?m)^git = .*\nrev = .*\nsubDir = .*$`).
 		ReplaceAllString(lf, `path = "`+filepath.Join(repo, "lean")+`"`)
-	write("lean/lakefile.toml", lf)
+	write("lakefile.toml", lf)
 
-	// go generate, in the package directory, finds the module's lean directory.
+	// go generate, in the package directory, writes the Lean files next to
+	// the Go files.
 	if out, err := goCmd(filepath.Join(mod, "mathx"), "generate", "."); err != nil {
 		t.Fatalf("go generate: %v\n%s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(mod, "lean", "Verify", "Gen", "Mathx.lean")); err != nil {
-		t.Fatalf("go generate did not write the model: %v", err)
+	for _, f := range []string{"mathx_gen.lean", "mathx_proofs.lean"} {
+		if _, err := os.Stat(filepath.Join(mod, "mathx", f)); err != nil {
+			t.Fatalf("go generate did not write %s: %v", f, err)
+		}
 	}
 
 	out, err := goCmd(mod, "tool", "go2lean", "check", "./...")
 	if err != nil {
 		t.Fatalf("go tool go2lean check ./...: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Absx.lean", "Mathx.lean", "0 with sorry"} {
+	for _, want := range []string{"absx/absx_gen.lean", "mathx/mathx_gen.lean", "0 with sorry"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check output has no %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "Plain") {
+	if strings.Contains(out, "plain") {
 		t.Errorf("check translated the package without contracts:\n%s", out)
 	}
 
@@ -122,7 +129,7 @@ func Abs(x int) int {
 	if err == nil {
 		t.Fatalf("check passed with a wrong contract:\n%s", out)
 	}
-	if !strings.Contains(out, "Abs: the proof of its contract failed") {
+	if !strings.Contains(out, "absx/absx.go:8: Abs: the proof of its contract failed") {
 		t.Errorf("check output does not name Abs:\n%s", out)
 	}
 }

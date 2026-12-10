@@ -629,7 +629,7 @@ func TestAliasing(t *testing.T) {
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
 	rejected := map[string]bool{}
-	_, err := translate.Dir(all, translate.Options{Root: "Diff"})
+	_, err := translate.Dir(all, translate.Options{})
 	var joined interface{ Unwrap() []error }
 	if err != nil && !errors.As(err, &joined) {
 		t.Fatal(err)
