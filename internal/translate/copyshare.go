@@ -41,6 +41,10 @@ type sharedCopies struct {
 	memo   map[*types.Var][]copyFrom // the origins of each local, by chains
 	busy   map[*types.Var]bool
 	fresh  map[*types.Var]bool // freshLocals of the body, when needed
+	// rejected: the positions with an error already, from checkAliasing:
+	// a copy there is not followed, so that it gives one error.
+	rejected map[token.Position]bool
+	nbusy    map[*types.Var]bool // newLocal is on the variable
 }
 
 // copyFrom is a place that a local is a copy of, at the statement at (a
@@ -51,7 +55,11 @@ type copyFrom struct {
 	path  []string // the fields of the place (".f"), and "[]" for an element
 	level int      // the steps of the place through a pointer, a slice or a map
 	call  bool     // the place is an argument of a call that gives the copy
-	src   ast.Expr // the place
+	// longer: the copy is the result of append on the place (b :=
+	// append(a, v)), so it can be longer than the place and see a write
+	// past the length of the place.
+	longer bool
+	src    ast.Expr // the place
 }
 
 // writeAt is a write to the place e at the statement at, to its memory at
@@ -63,6 +71,9 @@ type writeAt struct {
 	at    ast.Node
 	level int
 	elem  bool
+	// appends: the write is append(e, …): it writes the memory past the
+	// length of e, which only a longer slice of that memory sees.
+	appends bool
 }
 
 // shareType: a type whose copies share memory past the value, and that this
@@ -83,13 +94,18 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 		return
 	}
 	sc := &sharedCopies{
-		lc:     lc,
-		vars:   map[*types.Var]bool{},
-		kills:  map[*types.Var][]ast.Node{},
-		sets:   map[string][]ast.Node{},
-		copies: map[*types.Var][]copyFrom{},
-		memo:   map[*types.Var][]copyFrom{},
-		busy:   map[*types.Var]bool{},
+		lc:       lc,
+		vars:     map[*types.Var]bool{},
+		kills:    map[*types.Var][]ast.Node{},
+		sets:     map[string][]ast.Node{},
+		copies:   map[*types.Var][]copyFrom{},
+		memo:     map[*types.Var][]copyFrom{},
+		busy:     map[*types.Var]bool{},
+		rejected: map[token.Position]bool{},
+		nbusy:    map[*types.Var]bool{},
+	}
+	for _, e := range t.errs {
+		sc.rejected[e.Pos] = true
 	}
 	var writes []writeAt
 	addWrite := func(n ast.Node, e ast.Expr, at ast.Node, level int, elem bool) {
@@ -151,7 +167,9 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 		case *ast.AssignStmt:
 			for i, l := range n.Lhs {
 				addWrite(l, l, n, t.levels(l), isElem(l))
-				if k := placeKey(l); k != "" && n.Tok == token.ASSIGN {
+				// Only a new value counts: t.items = append(t.items, v)
+				// and t.items = t.items[1:] keep the memory (issue #87).
+				if k := placeKey(l); k != "" && n.Tok == token.ASSIGN && len(n.Lhs) == len(n.Rhs) && newValue(t, n.Rhs[i]) {
 					sc.sets[k] = append(sc.sets[k], n)
 				}
 				if lits > 0 || n.Tok != token.DEFINE && n.Tok != token.ASSIGN {
@@ -190,6 +208,11 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 			for _, a := range t.inoutArgs(n) {
 				addWrite(a, a, stmt(), t.argLevel(n, a), true)
+			}
+			// append(a, …) writes the memory of a past its length, which
+			// a longer slice of the same memory can see (issue #87).
+			if t.isBuiltinAppend(n) && len(n.Args) > 0 && !newSlice(t, n.Args[0]) && f.rootVar(n.Args[0]) != nil {
+				writes = append(writes, writeAt{n: n, e: n.Args[0], at: stmt(), level: t.levels(n.Args[0]) + 1, elem: true, appends: true})
 			}
 		}
 		return true
@@ -243,7 +266,9 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 	t := f.t
 	wrote := false
 	for _, w := range writes {
-		if w.level >= 1 {
+		// An append writes only past the length of its slice: the
+		// assignment of its result is the write that counts here.
+		if w.level >= 1 && !w.appends {
 			wrote = true
 			break
 		}
@@ -251,8 +276,8 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 	// store checks the value e (its result res, for a call with more than
 	// one) that goes to dst (nil for an argument of append or a send) at
 	// the statement at. always: the store is an error in any function.
-	var store func(e ast.Expr, res int, at ast.Node, dst ast.Expr, always bool)
-	store = func(e ast.Expr, res int, at ast.Node, dst ast.Expr, always bool) {
+	var store func(e ast.Expr, res int, at ast.Node, dst, outer ast.Expr, always bool)
+	store = func(e ast.Expr, res int, at ast.Node, dst, outer ast.Expr, always bool) {
 		e = ast.Unparen(e)
 		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
 			if cl, ok := ast.Unparen(u.X).(*ast.CompositeLit); ok {
@@ -265,7 +290,10 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 				if kv, ok := el.(*ast.KeyValueExpr); ok {
 					el = kv.Value
 				}
-				store(el, 0, at, nil, always)
+				if outer == nil {
+					outer = dst
+				}
+				store(el, 0, at, nil, outer, always)
 			}
 			return
 		}
@@ -282,7 +310,7 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 		if ty == nil || types.IsInterface(ty) || !shareType(ty) && !isRefType(ty) {
 			return
 		}
-		rule := sc.storeRule(e, res, at, dst)
+		rule := sc.storeRule(e, res, at, dst, outer)
 		pos := t.fset.Position(e.Pos())
 		if rule == "" || seen[pos] {
 			return
@@ -299,8 +327,11 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 		}
 		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
 			v, _ := t.info.Uses[id].(*types.Var)
-			if v == nil || sc.lc.declared(v) {
-				return false, false // a new or a local variable
+			if v == nil || sc.lc.declared(v) || f.isNamedResult(v) {
+				// A new or a local variable, or a named result, which
+				// the function returns: its callers know what it
+				// shares (findResShares).
+				return false, false
 			}
 			return true, isGlobalVar(v)
 		}
@@ -335,14 +366,14 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 				}
 				switch {
 				case len(n.Lhs) == len(n.Rhs):
-					store(n.Rhs[i], 0, n, l, global)
+					store(n.Rhs[i], 0, n, l, nil, global)
 				case len(n.Rhs) == 1:
-					store(n.Rhs[0], i, n, l, global)
+					store(n.Rhs[0], i, n, l, nil, global)
 				}
 			}
 		case *ast.SendStmt:
 			if lits == 0 {
-				store(n.Value, 0, n, nil, true)
+				store(n.Value, 0, n, nil, nil, true)
 			}
 		case *ast.CallExpr:
 			if lits > 0 || !t.isBuiltinAppend(n) {
@@ -377,7 +408,7 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 				if i == len(n.Args)-1 && n.Ellipsis.IsValid() {
 					continue // append(a, b...) is an error of its own
 				}
-				store(a, 0, at, nil, false)
+				store(a, 0, at, nil, nil, false)
 			}
 		}
 		return true
@@ -405,79 +436,26 @@ func permutes(a *ast.AssignStmt) bool {
 	return true
 }
 
-// liveAfterStore tells whether the variable v can be read after the
-// statement at (liveAfter), but not counting the reads after a return that
-// comes after at in a block around it: they do not run after at, as in
-//
-//	e := &Entry{…}
-//	if t.root == nil {
-//		t.root = &Node{entries: []*Entry{e}}
-//		return
-//	}
-//	… e …
-func (f *funcCtx) liveAfterStore(v *types.Var, at ast.Node) bool {
-	if f.fd == nil || f.fd.Body == nil || at == nil {
-		return true
-	}
-	if !f.liveAfter(v, at) {
-		return false
-	}
-	s := f.facts()
-	in := func(n ast.Node, p token.Pos) bool { return n.Pos() <= p && p < n.End() }
-	// The innermost block around at with a return after at.
-	var block ast.Node
-	var end token.Pos
-	for child := at; child != nil && block == nil; child = s.parent[child] {
-		var list []ast.Stmt
-		switch p := s.parent[child].(type) {
-		case *ast.BlockStmt:
-			list = p.List
-		case *ast.CaseClause:
-			list = p.Body
-		case *ast.CommClause:
-			list = p.Body
-		case *ast.FuncLit, nil:
-			return true
-		}
-		for _, st := range list {
-			if _, ok := st.(*ast.ReturnStmt); ok && st.Pos() >= child.End() {
-				block, end = s.parent[child], st.End() // the return reads too
-				break
-			}
-		}
-	}
-	if block == nil {
-		return true
-	}
-	for _, id := range s.uses[v] {
-		if s.setOnly[id] || in(at, id.Pos()) {
-			continue
-		}
-		if s.inLit[id] {
-			return true
-		}
-		if !in(block, id.Pos()) {
-			continue // after the return
-		}
-		if id.Pos() >= at.End() && id.Pos() < end {
-			return true
-		}
-		// A read before at in a loop around at, in the block.
-		for _, l := range s.loops {
-			if in(block, l.Pos()) && in(l, at.Pos()) && in(l, id.Pos()) && !in(l, v.Pos()) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // newLocal tells whether the local v of the body holds new memory: its
 // values are new (freshLocals, localCopies), and it is not a copy of a
 // place (sharedCopies). It gives the rule for a copy of v otherwise.
 func (sc *sharedCopies) newLocal(v *types.Var) (bool, string) {
 	lc := sc.lc
+	f := lc.f
+	if sc.nbusy[v] {
+		return false, RuleHeap
+	}
+	sc.nbusy[v] = true
+	defer delete(sc.nbusy, v)
 	for _, c := range sc.originsOf(v) {
+		r := c.root
+		// A move of a new local into v (f := field{index: index}, with
+		// index not used after it) leaves v the only name (issue #87).
+		if !c.call && r != v && lc.declared(r) && !lc.params[r] && !f.isParamVar(r) && !f.liveAfter(r, c.at) {
+			if ok, _ := sc.newLocal(r); ok {
+				continue
+			}
+		}
 		if c.call {
 			return false, RuleSummary
 		}
@@ -500,8 +478,10 @@ func (sc *sharedCopies) newLocal(v *types.Var) (bool, string) {
 
 // storeRule gives the rule for a store of the value e (its result res, for
 // a call) into dst (nil if it is not an assignment) at the statement at,
-// or "" if the value is new or not used after the store.
-func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr) string {
+// or "" if the value is new or not used after the store. outer is the
+// target of the literal that e is an element of (nil if none): the old
+// value of the target moves into the literal (l.head = &Node{Next: l.head}).
+func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst, outer ast.Expr) string {
 	lc := sc.lc
 	f := lc.f
 	t := f.t
@@ -537,9 +517,11 @@ func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr
 				return ""
 			}
 		}
-		// A move such as l.head = l.head.next: the old value of the place
-		// has no other name after the store.
-		if dst != nil && strings.HasPrefix(types.ExprString(x), types.ExprString(dst)+".") {
+		// A move such as l.head = l.head.next, or l.head = &Node{Next:
+		// l.head}: the old value of the place has no other name after the
+		// store.
+		if dst != nil && strings.HasPrefix(types.ExprString(x), types.ExprString(dst)+".") ||
+			outer != nil && types.ExprString(x) == types.ExprString(outer) {
 			return ""
 		}
 		r := f.rootVar(x)
@@ -553,20 +535,31 @@ func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr
 			return RuleHeap
 		}
 		return local(r)
+	case *ast.SliceExpr:
+		// a[i:j] shares the memory of a (issue #87): s.items =
+		// s.items[1:] moves the old value of the place.
+		if _, ok := t.typeOf(x.X).Underlying().(*types.Slice); !ok {
+			return RuleAlias // a part of an array: checkAliasing rejects it
+		}
+		if dst != nil && types.ExprString(x.X) == types.ExprString(dst) {
+			return ""
+		}
+		return sc.storeRule(x.X, 0, at, nil, outer)
 	case *ast.CallExpr:
 		if tv, ok := t.info.Types[x.Fun]; ok && tv.IsType() {
 			// A conversion: []byte(s) makes new memory.
 			if len(x.Args) == 1 && mayShare(t.typeOf(x.Args[0])) {
-				return sc.storeRule(x.Args[0], 0, at, dst)
+				return sc.storeRule(x.Args[0], 0, at, dst, outer)
 			}
 			return ""
 		}
 		if t.isBuiltinAppend(x) && len(x.Args) > 0 {
 			// The result can share the memory of the first argument.
-			if dst != nil && types.ExprString(x.Args[0]) == types.ExprString(dst) {
+			// a = append(a[:i], …) moves the old value of a.
+			if dst != nil && types.ExprString(unslice(x.Args[0])) == types.ExprString(dst) {
 				return ""
 			}
-			return sc.storeRule(x.Args[0], 0, at, nil)
+			return sc.storeRule(x.Args[0], 0, at, nil, nil)
 		}
 		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 			if _, ok := t.info.Uses[id].(*types.Builtin); ok {
@@ -589,12 +582,12 @@ func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr
 			if u, ok := a.(*ast.UnaryExpr); ok && u.Op == token.AND {
 				a = u.X
 			}
-			// s = f(s), n = n.next(): the old value of the place has no
-			// other name after the store.
-			if dst != nil && types.ExprString(a) == types.ExprString(dst) {
+			// s = f(s), s = f(s[1:]), n = n.next(): the old value of the
+			// place has no other name after the store.
+			if dst != nil && types.ExprString(unslice(a)) == types.ExprString(dst) {
 				continue
 			}
-			if sc.storeRule(a, 0, at, nil) != "" {
+			if sc.storeRule(a, 0, at, dst, nil) != "" {
 				return RuleSummary // the result can share the memory of a
 			}
 		}
@@ -606,7 +599,10 @@ func (sc *sharedCopies) storeRule(e ast.Expr, res int, at ast.Node, dst ast.Expr
 // call with more than one result) at the statement at.
 func (sc *sharedCopies) add(v *types.Var, e ast.Expr, at ast.Node, res int) {
 	sc.track(v)
-	cs := sc.origins(e, res)
+	var cs []copyFrom
+	if !sc.rejected[sc.lc.f.t.fset.Position(e.Pos())] {
+		cs = sc.origins(e, res)
+	}
 	if len(cs) == 0 {
 		sc.kills[v] = append(sc.kills[v], at)
 	}
@@ -661,11 +657,19 @@ func (sc *sharedCopies) origins(e ast.Expr, res int) []copyFrom {
 		if isNil(t.info, x) {
 			return nil
 		}
-		// b := a for a slice or a map is an error of its own.
-		if vt := t.typeOf(x); vt == nil || !shareType(vt) || isRefType(vt) {
+		// b := a for a slice or a map is a move or a copy that is not
+		// written (issue #87): this check follows it. A copy of a
+		// pointer has rules of its own (checkAliasing).
+		if vt := t.typeOf(x); vt == nil || !shareType(vt) {
 			return nil
 		}
 		return sc.place(x)
+	case *ast.SliceExpr:
+		// a[i:j] shares the elements of a (issue #87).
+		if _, ok := t.typeOf(x.X).Underlying().(*types.Slice); ok {
+			return sc.origins(x.X, 0)
+		}
+		return nil
 	case *ast.SelectorExpr, *ast.IndexExpr, *ast.StarExpr:
 		if _, ok := t.info.Types[x]; !ok {
 			return nil
@@ -692,9 +696,19 @@ func (sc *sharedCopies) origins(e ast.Expr, res int) []copyFrom {
 			}
 			return nil
 		}
+		if t.isBuiltinAppend(x) && len(x.Args) > 0 {
+			// The result shares the memory of the first argument, and
+			// can be longer (issue #87); checkStores checks the values
+			// that it appends.
+			out := sc.origins(x.Args[0], 0)
+			for i := range out {
+				out[i].longer = true
+			}
+			return out
+		}
 		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 			if _, ok := t.info.Uses[id].(*types.Builtin); ok {
-				return nil // append has checks of its own
+				return nil // make, new: new memory
 			}
 		}
 		args, set := t.sharedArgs(x, res)
@@ -761,6 +775,7 @@ func (sc *sharedCopies) originsOf(v *types.Var) []copyFrom {
 			o.path = append(append([]string{}, o.path...), c.path...)
 			o.level += c.level
 			o.call = o.call || c.call
+			o.longer = o.longer || c.longer
 			o.at, o.src = c.at, c.src
 			out = append(out, o)
 		}
@@ -815,20 +830,55 @@ func overlaps(a, b []string) bool {
 	return true
 }
 
-// after tells whether the write w can run after the copy c of v: later in
-// the text, in the body of the range statement of the copy, or in a loop
-// around both that does not declare v.
+// after tells whether the write w can run after the copy c of v
+// (runsAfter): later in the text, in the body of the range statement of
+// the copy, or in a loop around both that does not declare v. Later in the
+// text, and with no such loop, it does not if w is in the other branch of
+// an if, or if v or the place takes a new value between them.
 func (sc *sharedCopies) after(v *types.Var, c copyFrom, w writeAt) bool {
-	if r, ok := c.at.(*ast.RangeStmt); ok && w.at.Pos() >= r.Body.Pos() && w.at.End() <= r.Body.End() {
+	f := sc.lc.f
+	if r, ok := c.at.(*ast.RangeStmt); ok && in(r.Body, w.at) && !f.facts().gotos {
+		// Each pass gives v a new value.
 		return !sc.killed(v, r.Body, w)
 	}
-	if !sc.lc.after(v, c.at, w.at) {
+	if !f.runsAfter(v, c.at, w.at) {
 		return false
 	}
-	if w.at.Pos() < c.at.End() {
+	if f.facts().gotos || f.repeats(v, c.at, w.at) || w.at.Pos() < c.at.End() {
 		return true // in a loop around both
 	}
-	return !sc.otherBranch(c.at, w.at) && !sc.killed(v, c.at, w) && !sc.placeSet(c, w)
+	if lit := f.litOf(w.at); lit != nil && !in(lit, c.at) {
+		return true
+	}
+	return !f.otherBranch(c.at, w.at) && !sc.killed(v, c.at, w) && !sc.placeSet(c, w)
+}
+
+// unslice gives the slice x of x[i:j], x[i:j][k:], or e itself.
+func unslice(e ast.Expr) ast.Expr {
+	for {
+		se, ok := ast.Unparen(e).(*ast.SliceExpr)
+		if !ok {
+			return ast.Unparen(e)
+		}
+		e = se.X
+	}
+}
+
+// newValue tells whether e makes new memory: nil, a literal, &T{…}, make,
+// new, or a conversion of one of them.
+func newValue(t *translator, e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.UnaryExpr:
+		_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
+		return ok && x.Op == token.AND
+	case *ast.CallExpr:
+		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok {
+				return b.Name() == "make" || b.Name() == "new"
+			}
+		}
+	}
+	return newSlice(t, e)
 }
 
 // placeKey gives the text of a place of fields (p.items, *p, t.inner.m),
@@ -884,26 +934,6 @@ func (sc *sharedCopies) inBlockBetween(ks []ast.Node, at ast.Node, w writeAt) bo
 	return false
 }
 
-// otherBranch tells whether n is in the else branch of an if statement
-// whose body has at, so that n does not run after at (other than in a
-// loop around both, which the caller checks).
-func (sc *sharedCopies) otherBranch(at, n ast.Node) bool {
-	f := sc.lc.f
-	if f.fd == nil || f.fd.Body == nil {
-		return false
-	}
-	in := func(x, y ast.Node) bool {
-		return x != nil && y.Pos() >= x.Pos() && y.End() <= x.End()
-	}
-	s := f.facts()
-	for p := s.parent[at]; p != nil; p = s.parent[p] {
-		if is, ok := p.(*ast.IfStmt); ok && is.Else != nil && in(is.Body, at) && in(is.Else, n) {
-			return true
-		}
-	}
-	return false
-}
-
 // killed tells whether v takes a new value after the node at and before
 // the write w, in a statement of a block around w: then w does not reach
 // the memory of the copy.
@@ -929,6 +959,12 @@ func (sc *sharedCopies) check(w writeAt) (rule string, through bool) {
 			if c.root != root || w.level <= c.level || !overlaps(c.path, path) || !sc.after(v, c, w) {
 				continue
 			}
+			// An append writes past the length of the place: only a copy
+			// that can be longer sees it (b := append(a, v), or the
+			// result of a call, which can be one).
+			if w.appends && !c.longer && !c.call {
+				continue
+			}
 			// A copy with no pointer in it shares only the elements of
 			// its slices and maps.
 			if !w.elem && noPointers(v.Type()) {
@@ -945,7 +981,9 @@ func (sc *sharedCopies) check(w writeAt) (rule string, through bool) {
 	}
 	// A write through a copy of a slice or a map to its elements, where
 	// the place it was copied from is read after the write or lives on.
-	if root == nil || !sc.vars[root] || !isRefType(root.Type()) || w.level < 1 {
+	// An append through a slice of a struct copy (s.items = append(s.items,
+	// v)) is such a write too: a longer slice of the place can see it.
+	if root == nil || !sc.vars[root] || !isRefType(root.Type()) && !w.appends || w.level < 1 {
 		return "", false
 	}
 	for _, c := range sc.originsOf(root) {
@@ -958,11 +996,28 @@ func (sc *sharedCopies) check(w writeAt) (rule string, through bool) {
 			return RuleSummary, true // a fact about the function
 		case isGlobalVar(r), sc.lc.params[r], f.isParamVar(r), !sc.lc.declared(r):
 			return RuleHeap, true // the caller or the rest of the program has it
-		case sc.lc.live(r, w.at):
+		case sc.originLive(r, c, w):
 			return RuleHeap, true
 		}
 	}
 	return "", false
+}
+
+// originLive tells whether the local r, which the copy c was copied from,
+// can be read after the write w through the copy. If w is in a later pass
+// of a loop that declares r (the copy is after w in the text), the r of
+// that pass is a new variable: the r of the copy is live only if it is read
+// after the copy, in its own pass.
+func (sc *sharedCopies) originLive(r *types.Var, c copyFrom, w writeAt) bool {
+	f := sc.lc.f
+	if w.at.Pos() < c.at.End() && !f.facts().gotos {
+		for _, l := range f.facts().loops {
+			if declares(l, r) && in(l, c.at) && in(l, w.at) {
+				return f.liveAfter(r, c.at)
+			}
+		}
+	}
+	return sc.lc.live(r, w.at)
 }
 
 // sharedArgs gives the arguments of the call c (the receiver first) and
@@ -989,6 +1044,11 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 		return m
 	}
 	if fn == nil {
+		return args, all()
+	}
+	// bytes.TrimSpace, b.Bytes(): in Go the result shares the memory of
+	// the argument (issue #87).
+	if _, ok := t.aliasCall(c); ok {
 		return args, all()
 	}
 	fn = fn.Origin()

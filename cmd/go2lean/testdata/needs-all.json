@@ -45,20 +45,6 @@
       ]
     },
     {
-      "name": "a copy of a slice or map shares its memory",
-      "count": 3,
-      "rules": {
-        "copy-not-written": 1,
-        "move": 1,
-        "unclassified": 1
-      },
-      "positions": [
-        "shared/shared.go:41:7",
-        "shared/shared.go:49:7",
-        "shared/shared.go:80:7"
-      ]
-    },
-    {
       "name": "channels",
       "count": 3,
       "positions": [
@@ -89,6 +75,16 @@
       "positions": [
         "shared/shared.go:135:2",
         "shared/shared.go:143:2"
+      ]
+    },
+    {
+      "name": "a copy of a slice or map shares its memory",
+      "count": 1,
+      "rules": {
+        "unclassified": 1
+      },
+      "positions": [
+        "shared/shared.go:80:7"
       ]
     },
     {
@@ -222,34 +218,15 @@
     {
       "rule": "move",
       "text": "the first name is not used after the copy (design 3.4)",
-      "count": 2,
+      "count": 1,
       "reasons": [
-        {
-          "name": "a copy of a slice or map shares its memory",
-          "count": 1
-        },
         {
           "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
           "count": 1
         }
       ],
       "positions": [
-        "shared/shared.go:41:7",
         "shared/shared.go:143:2"
-      ]
-    },
-    {
-      "rule": "copy-not-written",
-      "text": "neither name is written (design 3.4)",
-      "count": 1,
-      "reasons": [
-        {
-          "name": "a copy of a slice or map shares its memory",
-          "count": 1
-        }
-      ],
-      "positions": [
-        "shared/shared.go:49:7"
       ]
     },
     {

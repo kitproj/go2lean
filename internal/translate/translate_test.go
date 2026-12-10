@@ -45,8 +45,10 @@ func TestExamplesUpToDate(t *testing.T) {
 		dir := filepath.Join(root, "examples", d.Name())
 		res, err := Dir(dir, Options{Root: "Examples"})
 		if err != nil {
-			// Examples that need later milestones are modelled by hand.
-			t.Logf("%s: not translated: %v", d.Name(), strings.Split(err.Error(), "\n")[0])
+			// Each example has a generated model: an example that the
+			// translator rejects is an error, not a skip (examples/list was
+			// rejected from #105 to #87 and the test did not see it).
+			t.Errorf("%s: not translated: %v", d.Name(), strings.Split(err.Error(), "\n")[0])
 			continue
 		}
 		n++

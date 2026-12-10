@@ -12,40 +12,60 @@ import (
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
-// The differential test of aliasing (issue #104). It makes small Go
-// functions that copy a slice, a map, a pointer or a struct with a slice in
-// it from a source into a destination, write through one of the two names
-// and read through one of them. Its caller then reads all the memory of the
-// arguments (digest), so that a write that the function does not read is
-// seen too. Each function that go2lean accepts must give the same results
-// in Go and in the Lean model: the model has no shared memory, so an
-// accepted function where the two names share memory and a read sees the
-// write is a hole in the checks of shared memory.
+// The differential test of aliasing (issues #104 and #87). It makes small
+// Go functions that copy a slice, a map, a pointer or a struct with a slice
+// in it from a source into a destination, and then use each of the two
+// names: not at all, a read, a write, or (for a slice) an append. Its
+// caller then reads all the memory of the arguments (digest), so that a
+// write that the function does not read is seen too. Each function that
+// go2lean accepts must give the same results in Go and in the Lean model:
+// the model has no shared memory, so an accepted function where the two
+// names share memory and a read sees the write is a hole in the checks of
+// shared memory. The moves and the copies that are not written (issue #87)
+// are the cells where the source is not used after the copy, or where
+// neither name is written.
 //
 // The grid is enumerated, not random: each kind × source × destination ×
-// write × read. A source or a destination that does not exist for a kind
-// (*p for a map) is not in the grid.
+// use of the source × use of the destination. A source or a destination
+// that does not exist for a kind (*p for a map) is not in the grid. The
+// slices have more capacity than length (mk), so that an append in Go
+// writes the memory that the other name has, as it does in real programs.
 
 // aliasKind is a type whose copies share memory.
 type aliasKind struct {
 	name  string // the field of T and of Box with this type
 	typ   string
-	val   string              // a new value
-	write func(string) string // a write to the memory past the value
-	read  func(string) string // a read of the same memory
-	isNil func(string) string // a test that reads only the value
+	val   string                   // a new value
+	write func(x, v string) string // a write of v to the memory past the value
+	read  func(string) string      // a read of the same memory
+	isNil func(string) string      // a test that reads only the value
+	grow  func(string) string      // an append to the slice of x, or nil
+	dig   func(string) string      // the digest of a value, for a parameter
 }
 
 var aliasKinds = []aliasKind{
-	{"sl", "[]int", "[]int{1, 2}",
-		func(x string) string { return x + "[0] = 7" }, func(x string) string { return x + "[0]" }, isEmpty},
+	{"sl", "[]int", "mk()",
+		func(x, v string) string { return x + "[0] = " + v },
+		func(x string) string { return x + "[0] + 10*" + x + "[len(" + x + ")-1]" },
+		isEmpty,
+		func(x string) string { return x + " = append(" + x + ", 6)" },
+		func(x string) string { return "at(" + x + ")" }},
 	{"mp", "map[int]int", "map[int]int{0: 1}",
-		func(x string) string { return x + "[0] = 7" }, func(x string) string { return x + "[0]" }, isNil},
+		func(x, v string) string { return x + "[0] = " + v },
+		func(x string) string { return x + "[0]" },
+		isNil, nil,
+		func(x string) string { return x + "[0]" }},
 	{"pt", "*N", "&N{x: 1}",
-		func(x string) string { return x + ".x = 7" }, func(x string) string { return x + ".x" }, isNil},
-	{"st", "S", "S{items: []int{1, 2}}",
-		func(x string) string { return x + ".items[0] = 7" }, func(x string) string { return x + ".items[0]" },
-		func(x string) string { return isEmpty(x + ".items") }},
+		func(x, v string) string { return x + ".x = " + v },
+		func(x string) string { return x + ".x" },
+		isNil, nil,
+		func(x string) string { return "ptx(" + x + ")" }},
+	{"st", "S", "S{items: mk()}",
+		func(x, v string) string { return x + ".items[0] = " + v },
+		func(x string) string { return x + ".items[0] + 10*" + x + ".items[len(" + x + ".items)-1]" },
+		func(x string) string { return isEmpty(x + ".items") },
+		func(x string) string { return x + ".items = append(" + x + ".items, 6)" },
+		func(x string) string { return "at(" + x + ".items)" }},
 }
 
 func isNil(x string) string { return x + " == nil" }
@@ -61,7 +81,9 @@ type aliasSource struct {
 	// statements before the copy, the value, and the place of the source;
 	// ok is false if the kind has no such source.
 	make func(k aliasKind) (params, pre, val, place string, ok bool)
-	loop bool // the copy is in the body of a range over t.<k>s
+	// loop: the copy is in the body of a loop: a range over t.<k>s, or
+	// for range 2, or in a function literal that runs two times.
+	loop string
 }
 
 var aliasSources = []aliasSource{
@@ -80,7 +102,7 @@ var aliasSources = []aliasSource{
 		}
 		return "", "", "*t.pst", "t.pst", true
 	}},
-	{name: "range", loop: true, make: func(k aliasKind) (string, string, string, string, bool) {
+	{name: "range", loop: "range", make: func(k aliasKind) (string, string, string, string, bool) {
 		return "", "", "v", "t." + k.name + "s[0]", true
 	}},
 	{name: "call", make: func(k aliasKind) (string, string, string, string, bool) {
@@ -89,41 +111,87 @@ var aliasSources = []aliasSource{
 	{name: "new", make: func(k aliasKind) (string, string, string, string, bool) {
 		return "", "\tv := " + k.val + "\n", "v", "v", true
 	}},
+	// A local copy of a field, copied again: a move of v moves the memory
+	// of t.<k> (issue #87).
+	{name: "local", make: func(k aliasKind) (string, string, string, string, bool) {
+		return "", "\tv := t." + k.name + "\n", "v", "v", true
+	}},
+	// A new local copied in each pass of a loop: the copy in the second
+	// pass is a second name for the first (issue #87).
+	{name: "loop", loop: "count", make: func(k aliasKind) (string, string, string, string, bool) {
+		return "", "\tv := " + k.val + "\n", "v", "v", true
+	}},
+	// A new local copied in a function literal that runs two times.
+	{name: "closure", loop: "lit", make: func(k aliasKind) (string, string, string, string, bool) {
+		return "", "\tv := " + k.val + "\n", "v", "v", true
+	}},
 }
 
 // aliasDest is where the value goes: the statement before the copy, the
-// copy of the value e, and the place that names the copy.
+// copy of the value e, and the places that name the copy for a write and
+// for a read (the last element of an append: the copy of the last pass of
+// a loop).
 type aliasDest struct {
 	name string
-	make func(k aliasKind, e string, loop bool) (decl, store, place string)
+	// make gives the declarations before the copy, the copy, and the
+	// places; ok is false if the kind has no such destination.
+	make func(k aliasKind, e string, loop bool) (decl, store, wplace, rplace string, ok bool)
+	// local: the copy is a local that the function uses after the copy
+	// in a test that reads no shared memory.
+	local bool
+}
+
+func sameAt(decl, store, place string) (string, string, string, string, bool) {
+	return decl, store, place, place, true
 }
 
 var aliasDests = []aliasDest{
-	{"local", func(k aliasKind, e string, loop bool) (string, string, string) {
+	{"local", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
 		if loop {
-			return "\tvar d " + k.typ + "\n", "d = " + e, "d"
+			return sameAt("\tvar d "+k.typ+"\n", "d = "+e, "d")
 		}
-		return "", "d := " + e, "d"
-	}},
-	{"field", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "", "u." + k.name + " = " + e, "u." + k.name
-	}},
-	{"elem", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "", "u." + k.name + "s[0] = " + e, "u." + k.name + "s[0]"
-	}},
-	{"append", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "\tvar l []" + k.typ + "\n", "l = append(l, " + e + ")", "l[0]"
-	}},
-	{"lit", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "\tvar w Box\n", "w = Box{" + k.name + ": " + e + "}", "w." + k.name
-	}},
-	{"storedlit", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "", "u.bx = Box{" + k.name + ": " + e + "}", "u.bx." + k.name
-	}},
-	{"mapval", func(k aliasKind, e string, loop bool) (string, string, string) {
-		return "\tmm := map[int]" + k.typ + "{}\n", "mm[0] = " + e, "mm[0]"
-	}},
+		return sameAt("", "d := "+e, "d")
+	}, true},
+	{"field", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("", "u."+k.name+" = "+e, "u."+k.name)
+	}, false},
+	{"elem", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("", "u."+k.name+"s[0] = "+e, "u."+k.name+"s[0]")
+	}, false},
+	{"append", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return "\tvar l []" + k.typ + "\n", "l = append(l, " + e + ")", "l[0]", "l[len(l)-1]", true
+	}, false},
+	{"lit", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("\tvar w Box\n", "w = Box{"+k.name+": "+e+"}", "w."+k.name)
+	}, true},
+	{"storedlit", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("", "u.bx = Box{"+k.name+": "+e+"}", "u.bx."+k.name)
+	}, false},
+	{"mapval", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("\tmm := map[int]"+k.typ+"{}\n", "mm[0] = "+e, "mm[0]")
+	}, false},
+	// A literal in a literal (issue #87).
+	{"deeplit", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		return sameAt("\tvar w Wrap\n", "w = Wrap{b: Box{"+k.name+": "+e+"}}", "w.b."+k.name)
+	}, true},
+	// The result of append on the value (issue #87, R7).
+	{"appendof", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		if k.name != "sl" {
+			return "", "", "", "", false
+		}
+		return sameAt("\tvar d []int\n", "d = append("+e+", 5)", "d")
+	}, true},
+	// A copy that is then a part of itself: d = d[0:] (issue #87).
+	{"resliced", func(k aliasKind, e string, loop bool) (string, string, string, string, bool) {
+		if k.name != "sl" {
+			return "", "", "", "", false
+		}
+		return sameAt("\tvar d []int\n", "d = "+e+"\n\t\td = d[0:]", "d")
+	}, true},
 }
+
+// aliasUses are the uses of a name after the copy.
+var aliasUses = []string{"none", "read", "write", "grow"}
 
 const aliasTypes = `package aliasgen
 
@@ -138,6 +206,8 @@ type Box struct {
 	st S
 }
 
+type Wrap struct{ b Box }
+
 type T struct {
 	sl  []int
 	mp  map[int]int
@@ -149,6 +219,15 @@ type T struct {
 	sts []S
 	pst *S
 	bx  Box
+}
+
+// mk gives a new slice with room to append, so that an append writes the
+// memory of the slice, as in Go programs.
+func mk() []int {
+	s := make([]int, 2, 8)
+	s[0] = 1
+	s[1] = 2
+	return s
 }
 
 // digest gives the values that the elements of t start with, one digit
@@ -229,15 +308,15 @@ func pst(p *S) int {
 }
 
 func newT() *T {
-	return &T{sl: []int{1, 2}, mp: map[int]int{0: 1}, pt: &N{x: 1}, st: S{items: []int{1, 2}},
-		sls: [][]int{{1, 2}}, mps: []map[int]int{{0: 1}}, pts: []*N{&N{x: 1}}, sts: []S{{items: []int{1, 2}}},
-		pst: &S{items: []int{1, 2}}}
+	return &T{sl: mk(), mp: map[int]int{0: 1}, pt: &N{x: 1}, st: S{items: mk()},
+		sls: [][]int{mk()}, mps: []map[int]int{{0: 1}}, pts: []*N{&N{x: 1}}, sts: []S{{items: mk()}},
+		pst: &S{items: mk()}}
 }
 
 `
 
-// aliasCase is one function of the grid: case_<name> does the copy, the
-// write and the read, and Case_<name> calls it on new values.
+// aliasCase is one function of the grid: case_<name> does the copy and
+// the uses, and Case_<name> calls it on new values.
 type aliasCase struct {
 	name string
 	src  string
@@ -252,49 +331,87 @@ func aliasCases() []aliasCase {
 				continue
 			}
 			for _, d := range aliasDests {
-				for _, w := range []string{"src", "dst"} {
-					for _, r := range []string{"src", "dst"} {
-						name := strings.Join([]string{k.name, s.name, d.name, w, r}, "_")
-						var b strings.Builder
-						fmt.Fprintf(&b, "package aliasgen\n\n")
-						e := val
-						if s.name == "call" {
-							// The getter is in the file of the case: for a
-							// pointer, go2lean rejects it.
-							fmt.Fprintf(&b, "func get_%s(t *T) %s { return t.%s }\n\n", name, k.typ, k.name)
-							e = "get_" + name + "(t)"
+				if _, _, _, _, ok := d.make(k, val, s.loop != ""); !ok {
+					continue
+				}
+				for _, us := range aliasUses {
+					for _, ud := range aliasUses {
+						if us == "none" && ud == "none" || k.grow == nil && (us == "grow" || ud == "grow") {
+							continue
 						}
-						decl, store, dstPlace := d.make(k, e, s.loop)
-						place := map[string]string{"src": srcPlace, "dst": dstPlace}
-						fmt.Fprintf(&b, "func case_%s(t, u *T%s) int {\n", name, params)
-						b.WriteString(pre)
-						b.WriteString(decl)
-						if s.loop {
-							fmt.Fprintf(&b, "\tfor _, v := range t.%ss {\n\t\t%s\n\t}\n", k.name, store)
-						} else {
-							fmt.Fprintf(&b, "\t%s\n", store)
+						// Go cannot assign to a field of a map entry.
+						if k.name == "st" && d.name == "mapval" && ud == "grow" {
+							continue
 						}
-						if d.name == "local" || d.name == "lit" {
-							// A use of the copy that reads no shared memory, so
-							// that it is used when neither the write nor the
-							// read is through it.
-							fmt.Fprintf(&b, "\tif %s {\n\t\treturn -1\n\t}\n", k.isNil(dstPlace))
-						}
-						fmt.Fprintf(&b, "\t%s\n\treturn %s\n}\n\n", k.write(place[w]), k.read(place[r]))
-						fmt.Fprintf(&b, "func Case_%s() (int, int, int) {\n\tt := newT()\n\tu := newT()\n", name)
-						args := "t, u"
-						if params != "" {
-							fmt.Fprintf(&b, "\ta := %s\n", k.val)
-							args += ", a"
-						}
-						fmt.Fprintf(&b, "\tr := case_%s(%s)\n\treturn r, digest(t), digest(u)\n}\n", name, args)
-						out = append(out, aliasCase{name, b.String()})
+						name := strings.Join([]string{k.name, s.name, d.name, us, ud}, "_")
+						out = append(out, aliasCase{name, aliasCaseSrc(name, k, s, d, us, ud, params, pre, val, srcPlace)})
 					}
 				}
 			}
 		}
 	}
 	return out
+}
+
+func aliasCaseSrc(name string, k aliasKind, s aliasSource, d aliasDest, us, ud, params, pre, val, srcPlace string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package aliasgen\n\n")
+	e := val
+	if s.name == "call" {
+		// The getter is in the file of the case: for a pointer, go2lean
+		// rejects it.
+		fmt.Fprintf(&b, "func get_%s(t *T) %s { return t.%s }\n\n", name, k.typ, k.name)
+		e = "get_" + name + "(t)"
+	}
+	decl, store, dstW, dstR, _ := d.make(k, e, s.loop != "")
+	fmt.Fprintf(&b, "func case_%s(t, u *T%s) int {\n", name, params)
+	b.WriteString(pre)
+	b.WriteString(decl)
+	switch s.loop {
+	case "range":
+		fmt.Fprintf(&b, "\tfor _, v := range t.%ss {\n\t\t%s\n\t}\n", k.name, store)
+	case "count":
+		fmt.Fprintf(&b, "\tfor range 2 {\n\t\t%s\n\t}\n", store)
+	case "lit":
+		fmt.Fprintf(&b, "\tf := func() {\n\t\t%s\n\t}\n\tf()\n\tf()\n", store)
+	default:
+		fmt.Fprintf(&b, "\t%s\n", strings.ReplaceAll(store, "\n\t\t", "\n\t"))
+	}
+	if d.local {
+		// A use of the copy that reads no shared memory, so that a local
+		// copy is used in Go also when neither name is used after it.
+		fmt.Fprintf(&b, "\tif %s {\n\t\treturn -1\n\t}\n", k.isNil(dstR))
+	}
+	use := func(u, w, v string) {
+		switch u {
+		case "write":
+			fmt.Fprintf(&b, "\t%s\n", k.write(w, v))
+		case "grow":
+			fmt.Fprintf(&b, "\t%s\n", k.grow(w))
+		}
+	}
+	use(us, srcPlace, "7")
+	use(ud, dstW, "8")
+	var reads []string
+	if us == "read" {
+		reads = append(reads, "100*("+k.read(srcPlace)+")")
+	}
+	if ud == "read" {
+		reads = append(reads, k.read(dstR))
+	}
+	if len(reads) == 0 {
+		reads = append(reads, "0")
+	}
+	fmt.Fprintf(&b, "\treturn %s\n}\n\n", strings.Join(reads, " + "))
+	fmt.Fprintf(&b, "func Case_%s() (int, int, int, int) {\n\tt := newT()\n\tu := newT()\n", name)
+	args, dig := "t, u", "0"
+	if params != "" {
+		fmt.Fprintf(&b, "\ta := %s\n", k.val)
+		args += ", a"
+		dig = k.dig("a")
+	}
+	fmt.Fprintf(&b, "\tr := case_%s(%s)\n\treturn r, digest(t), digest(u), %s\n}\n", name, args, dig)
+	return b.String()
 }
 
 // aliasExcluded are the cases that the test does not run, with the reason
