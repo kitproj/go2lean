@@ -127,3 +127,19 @@ func SetParam(c *Config) {
 func WriteCopy(b Box) {
 	b.items[0] = 1
 }
+
+// CopyDeref: a write through a slice of a copy of *p, which *p sees: two
+// names for one slice that live on (4, issue #98).
+func CopyDeref(p *Box) {
+	t := *p
+	t.items[0] = 1
+}
+
+// CopyMoved: a is not used after the copy, so b can take its slice (3.4,
+// issue #98).
+func CopyMoved() int {
+	a := Box{items: make([]int, 1)}
+	b := a
+	b.items[0] = 1
+	return b.items[0]
+}

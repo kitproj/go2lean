@@ -58,6 +58,11 @@ type Options struct {
 	// packages, by import path. It is shared by all the packages of a run, so
 	// that a package is analysed once.
 	depFuncs map[string]map[string][]int
+
+	// depDeep gives, by import path and then by funcKey of the
+	// function, the parameters that the function can write deep (see
+	// deepWrites). It is filled with depFuncs.
+	depDeep map[string]map[string]map[int]bool
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -255,6 +260,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
 	}
+	if opts.depDeep == nil {
+		opts.depDeep = map[string]map[string]map[int]bool{}
+	}
 	return &translator{
 		fset:  fset,
 		files: files,
@@ -357,6 +365,11 @@ type translator struct {
 	// that it writes. The Lean function returns their final values after
 	// its results. See findInOut.
 	inout map[*types.Func][]int
+
+	// deepOut gives, for each function of the package, the parameters
+	// through whose own slices, maps or pointers the function can write.
+	// See deepWrites.
+	deepOut map[*types.Func]map[int]bool
 
 	// appendRet gives, for each append function, the index of its slice
 	// parameter (see appendret.go).
@@ -594,15 +607,21 @@ func (t *translator) depInOut(fn *types.Func) []int {
 	funcs, ok := t.opts.depFuncs[path]
 	if !ok {
 		funcs = map[string][]int{}
+		deep := map[string]map[int]bool{}
 		// Set first, so that a cycle that go list would reject cannot loop.
 		t.opts.depFuncs[path] = funcs
+		t.opts.depDeep[path] = deep
 		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
 		if srcs, err := readDir(dir); err == nil {
-			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs}
+			opts := Options{Root: t.opts.Root, exports: t.opts.exports, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
 					funcs[fn.Name()] = idx
+				}
+				dt.findDeepOut()
+				for fn, out := range dt.deepOut {
+					deep[funcKey(fn)] = out
 				}
 			}
 		}
