@@ -45,13 +45,22 @@ through a pointer does not give the stored value in a proof. An atomic in a
 local variable (or a field of one, or of a value parameter) is not shared:
 no other goroutine can reach it, so the sequential model is exact.
 
-**Mutexes.** A `Lock` or an `RLock` of a mutex in a struct that another goroutine
+**Acquires.** A `Lock` or an `RLock` of a mutex in a struct that another goroutine
 can reach (`s.mu.Lock()` with `s` a pointer) is an acquire: another goroutine can
 have changed the struct in its own critical section, between an `Unlock` and this
 `Lock`. So the lock gives the struct a value of a new tick (`Std.lockShared`,
 `Std.lockSharedPtr`, issue #147), and the function runs in `GoIO`. The code after
 the lock reads and writes that value: two reads in one critical section are equal,
 and a read after a write in it gives the value written. `Unlock` does nothing.
+An atomic in such a struct is the same (issue #152): another goroutine can write
+the struct and then `s.ready.Store(true)`, and a `Load` (or an `Add`, a `Swap`, a
+`CompareAndSwap`) that sees the atomic sees the struct too. So the translator gives
+the struct a value of a new tick before the statement of the operation
+(`Std.acquireShared`, `Std.acquireSharedPtr`), and the operation is then the
+sequential one on the atomic of that value. A `Store` is a release, as an `Unlock`:
+it makes no write of another goroutine visible, so it changes only the atomic.
+`syncShared` stays for an atomic or a `sync.Map` that is not a field of such a
+struct (an element of a slice, a package-level variable).
 
 The compiled code of `shared` is the identity (`sharedImpl`): with one
 goroutine, Go gives the value that the goroutine knows, so the differential
@@ -124,29 +133,47 @@ def syncMapShared {V : Type} (m : SyncMap V) : GoIO (SyncMap V) := do
   vcgen [syncMapShared, World.fresh]
   split <;> simp_all
 
-/-- A `Lock` or an `RLock` of a mutex that another goroutine can reach (issue #147):
-the struct `x` that holds the mutex, after the lock, is a value of a new tick of the
-world. Another goroutine can take the lock between an `Unlock` and this `Lock` and
-change the struct, so the model does not know it. The mutex `_m` is evaluated, so a
-nil pointer panics as in Go. The code in one critical section then reads and writes
-this value as one goroutine does. -/
-def lockShared {μ α : Type} [Inhabited α] (_m : μ) (x : α) : GoIO α := do
+/-- An acquire on memory that another goroutine can reach (issues #147, #152): the
+struct `x` that holds the mutex or the atomic is, after the acquire, a value of a new
+tick of the world. Another goroutine can change the struct and then release the mutex
+(`Unlock`) or write the atomic (`Store`), so the model does not know the struct after a
+`Lock`, or after a `Load`, an `Add`, a `Swap` or a `CompareAndSwap`. The code after it
+reads and writes this value as one goroutine does. -/
+def acquireShared {α : Type} [Inhabited α] (x : α) : GoIO α := do
   return shared (← World.fresh) x
 
-@[spec] theorem lockShared_spec {μ α : Type} [Inhabited α] (m : μ) (x : α) :
-    ⦃ fun _ => True ⦄ lockShared m x ⦃ fun _ _ => True ⦄ := by
-  vcgen [lockShared, World.fresh]
+@[spec] theorem acquireShared_spec {α : Type} [Inhabited α] (x : α) :
+    ⦃ fun _ => True ⦄ acquireShared x ⦃ fun _ _ => True ⦄ := by
+  vcgen [acquireShared, World.fresh]
 
-/-- `lockShared` for a pointer to the struct that holds the mutex: the value that the
-pointer points to is new, and the pointer stays nil or not nil. -/
-def lockSharedPtr {μ α : Type} [Inhabited α] (_m : μ) (p : Option α) : GoIO (Option α) := do
+/-- `acquireShared` for a pointer to the struct: the value that the pointer points to
+is new, and the pointer stays nil or not nil. -/
+def acquireSharedPtr {α : Type} [Inhabited α] (p : Option α) : GoIO (Option α) := do
   let k ← World.fresh
   return p.map (shared k)
 
+@[spec] theorem acquireSharedPtr_spec {α : Type} [Inhabited α] (p : Option α) :
+    ⦃ fun _ => True ⦄ acquireSharedPtr p ⦃ fun r _ => (r ≠ none ↔ p ≠ none) ⦄ := by
+  vcgen [acquireSharedPtr, World.fresh]
+  cases p <;> simp
+
+/-- A `Lock` or an `RLock` of a mutex that another goroutine can reach (issue #147):
+`acquireShared` of the struct `x` that holds the mutex. The mutex `_m` is evaluated,
+so a nil pointer panics as in Go. -/
+def lockShared {μ α : Type} [Inhabited α] (_m : μ) (x : α) : GoIO α :=
+  acquireShared x
+
+@[spec] theorem lockShared_spec {μ α : Type} [Inhabited α] (m : μ) (x : α) :
+    ⦃ fun _ => True ⦄ lockShared m x ⦃ fun _ _ => True ⦄ := by
+  vcgen [lockShared]
+
+/-- `lockShared` for a pointer to the struct that holds the mutex: `acquireSharedPtr`. -/
+def lockSharedPtr {μ α : Type} [Inhabited α] (_m : μ) (p : Option α) : GoIO (Option α) :=
+  acquireSharedPtr p
+
 @[spec] theorem lockSharedPtr_spec {μ α : Type} [Inhabited α] (m : μ) (p : Option α) :
     ⦃ fun _ => True ⦄ lockSharedPtr m p ⦃ fun r _ => (r ≠ none ↔ p ≠ none) ⦄ := by
-  vcgen [lockSharedPtr, World.fresh]
-  cases p <;> simp
+  vcgen [lockSharedPtr]
 
 /-! ## sync/atomic -/
 

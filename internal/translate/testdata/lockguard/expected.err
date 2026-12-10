@@ -10,5 +10,5 @@ input.go:48:2: unsupported: defer of a Lock of a mutex that another goroutine ca
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:54:3: unsupported: a function literal that changes the variable b of the code around it: Go shares the variable, and the model gives the literal a copy (return the new value, or write the loop in the function)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:54:3: unsupported: a call that reads an input (the clock, a file or a reader: sync.Lock) in a function literal: the model reads an input only in a function or a method that it calls directly (issue #138)
+input.go:54:3: unsupported: a Lock of a mutex that another goroutine can reach (it makes the struct that holds the mutex unknown, an input) in a function literal: the model reads an input only in a function or a method that it calls directly (issue #138)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

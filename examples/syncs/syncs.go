@@ -3,8 +3,9 @@
 // map that is never nil. A method that changes the value gives the new value
 // to the caller, as the methods of strings.Builder do. An atomic behind a
 // pointer (the field of *Counter) is memory that another goroutine can
-// change: each operation on it starts from a value that the model does not
-// know, so Inc and Get have no contract about the count. The functions with
+// change: each Add or Load of it gives the Counter a value that the model
+// does not know (issue #152), so Inc and Get have no contract about the
+// count, and Get writes its receiver as Inc does. The functions with
 // an atomic in a local variable have exact contracts.
 package syncs
 

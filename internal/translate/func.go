@@ -32,6 +32,9 @@ type funcCtx struct {
 	// hoisted gives the result of each call of errors.As that the statement
 	// translated before it (hoistAs).
 	hoisted map[*ast.CallExpr]string
+	// havocked has each acquire on an atomic whose struct the statement made
+	// new before it (hoistAcquire).
+	havocked map[*ast.CallExpr]bool
 
 	results     []types.Object // named results, or nil
 	resultNames []string       // Lean names of the results in contracts and bare returns
@@ -506,6 +509,9 @@ func (f *funcCtx) findMutable() {
 					mark(u.X)
 				}
 			}
+			if place, _ := f.t.acquireHavoc(s); place != nil {
+				mark(place) // a Lock or an atomic acquire makes the struct new (issues #147, #152)
+			}
 			if op := f.t.stateWrite(s); op != nil {
 				mark(op.recv)
 				if op.also != nil {
@@ -572,6 +578,12 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.DeclStmt:
 		f.declStmt(s, ind)
 	case *ast.AssignStmt:
+		lhs := s.Lhs
+		var reads []ast.Expr
+		if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
+			lhs, reads = nil, s.Lhs // x op= e reads x
+		}
+		f.hoistAcquire(ind, lhs, append(reads, s.Rhs...)...)
 		f.assignStmt(s, ind)
 	case *ast.IncDecStmt:
 		op := token.ADD
@@ -585,6 +597,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			t.unsupported(s, "expression statement")
 			return
 		}
+		f.hoistAcquire(ind, nil, call)
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
 				f.line(ind, "throw "+f.panicValue(call))
@@ -653,6 +666,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 	}
 	for _, sp := range g.Specs {
 		vs := sp.(*ast.ValueSpec)
+		f.hoistAcquire(ind, nil, vs.Values...)
 		for i, id := range vs.Names {
 			obj := f.t.info.Defs[id]
 			if obj == nil || id.Name == "_" {
@@ -1554,6 +1568,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		f.inLoopReturn = true
 		defer func() { f.inLoopReturn = false }()
 	}
+	f.hoistAcquire(ind, nil, s.Results...)
 	if len(s.Results) == 1 {
 		f.hoistAs(s.Results[0], ind)
 	}
@@ -1657,6 +1672,7 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	if s.Init != nil {
 		f.stmt(s.Init, ind)
 	}
+	f.hoistAcquire(ind, nil, s.Cond)
 	f.hoistAs(s.Cond, ind)
 	f.line(ind, "if "+f.cond(s.Cond)+" then")
 	f.block(s.Body.List, ind+1)
@@ -1762,6 +1778,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	}
 	tag := ""
 	if s.Tag != nil {
+		f.hoistAcquire(ind, nil, s.Tag)
 		tag = f.value(s.Tag)
 		if hasCall(f.t.info, s.Tag) || strings.ContainsAny(tag, " (") {
 			tn := f.tmp("tag")

@@ -1080,12 +1080,15 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 							}
 						}
 					}
-					if place, _ := t.lockHavoc(n); place != nil {
-						// s.mu.Lock() makes *s unknown: it writes s (issue #147).
+					if place, _ := t.acquireHavoc(n); place != nil {
+						// s.mu.Lock() and s.ready.Load() make *s unknown: they
+						// write s (issues #147, #152).
 						if id, _ := t.placeRoot(place); id != nil {
 							written[t.info.Uses[id]] = true
 						}
-						return true
+						if t.stateWrite(n) == nil {
+							return true
+						}
 					}
 					if op := t.stateWrite(n); op != nil {
 						// b.WriteString(s) writes the buffer: through a pointer, or in a

@@ -25,7 +25,8 @@ import (
 // An operation on an atomic or a sync.Map behind a pointer or in a slice is
 // an input too (issue #70): another goroutine can change the value. So is
 // a Lock or an RLock of a mutex in a struct that another goroutine can reach
-// (issue #147): the struct is new after it (lockHavoc).
+// (issue #147): the struct is new after it (lockHavoc). An acquire on an
+// atomic in such a struct makes the struct new too (atomicHavoc, issue #152).
 //
 // The environment, the flags and os.Args are not inputs: they have one value
 // for the run (docs/trust.md).
@@ -137,6 +138,12 @@ func (f *funcCtx) needIO(c *ast.CallExpr) {
 	case f.fd.Recv == nil && f.fd.Name.Name == "init":
 		where = "in an init function"
 	}
-	f.t.unsupported(c, "a call that reads an input (the clock, a file or a reader: "+f.t.callName(c)+") "+where+
+	what := "a call that reads an input (the clock, a file or a reader: " + f.t.callName(c) + ")"
+	if place, _ := f.t.lockHavoc(c); place != nil {
+		what = "a Lock of a mutex that another goroutine can reach (it makes the struct that holds the mutex unknown, an input)"
+	} else if op := f.t.stateOpOf(c); op != nil && (op.typ == "Atomic" || op.typ == "SyncMap") {
+		what = "the operation " + op.method + " of an atomic or a sync.Map that another goroutine can reach (it gives a value, or makes the struct that holds the atomic unknown, an input)"
+	}
+	f.t.unsupported(c, what+" "+where+
 		": the model reads an input only in a function or a method that it calls directly (issue #138)")
 }
