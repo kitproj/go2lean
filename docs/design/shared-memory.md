@@ -1,6 +1,6 @@
 # Design: shared memory (aliasing) of slices and pointers
 
-Issue #62. Status: a proposal. Do not implement it before it is agreed.
+Issue #62. Status: agreed by Alex on 2026-12-09 (PR #83).
 
 ## 1. The problem
 
@@ -283,14 +283,13 @@ R9 (a function value in a struct) is a new issue: a struct field of type
 - Decided: a heap only for types that the programmer marks, with one store for
   each type, because a write to one type then cannot change another, and this
   gives frame facts with no separation logic.
+- Decided (Alex, 2026-12-09): a type goes into the heap only when the
+  programmer marks it with `//lean:heap`, because the proofs of a type then stay
+  in the value model until the programmer asks. The translator does not choose.
+- Decided (Alex, 2026-12-09): the plan order of section 6. Step 1 first.
 - Decided: R9 goes to a separate issue, because it is not about memory.
 
 ## 8. Open questions
 
-- Level 2 marks a type by hand (`//lean:heap`). The other choice is that the
-  translator puts a type in the heap when level 1 rejects its code. A mark by
-  hand keeps the proofs of a type in the value model until the programmer asks;
-  an automatic choice accepts more code with no change to the Go. This design
-  proposes the mark.
 - Step 1 can show that a large part of R1 is the list walk of 3.6. Then a step
   for the walk comes before level 2.
