@@ -1,4 +1,4 @@
-input.go:6:14: unsupported: an assertion or a case of type interface{Usage() string} on an any (go2lean has basic types, structs of the package, named types of the package that are not structs, and errors)
+input.go:6:14: unsupported: the value of an assertion to interface{Usage() string} (the model has a type only for the interfaces of the package; use _, ok := x.(I), or a case of a type switch whose value is not used)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:6:47: unsupported: the name ok
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

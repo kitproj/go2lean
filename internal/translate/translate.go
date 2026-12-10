@@ -428,6 +428,9 @@ type translator struct {
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
 	usesAny, noAny bool
+	// anyStructs and anyNamed are the struct types and the named types of the package that
+	// translated, in this order: GoAny has a case for each (see anyCases).
+	anyStructs, anyNamed []*types.TypeName
 
 	// ns is the type whose namespace Lean opens in the declaration that is
 	// translated now: the struct of a structure, the receiver of a method
@@ -810,7 +813,7 @@ func plainNamed(ty types.Type) bool {
 	switch u := named.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&types.IsUntyped == 0
-	case *types.Slice, *types.Array, *types.Map:
+	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		return true
 	}
 	return false
@@ -1317,7 +1320,7 @@ func (t *translator) run() (*Result, error) {
 							continue
 						}
 						if _, ok := ts.Type.(*ast.StructType); !ok || ts.Assign.IsValid() {
-							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs and the named types of basic types, slices, arrays and maps")
+							t.report(t.info.Defs[ts.Name], ts, "type declarations other than structs and the named types of basic types, slices, arrays, maps and functions")
 							continue
 						}
 						structs = append(structs, ts)
@@ -1371,6 +1374,7 @@ func (t *translator) run() (*Result, error) {
 		res.Structs = append(res.Structs, obj)
 	}
 
+	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
 	for _, is := range ifaces {
 		obj := t.info.Defs[is.Name]
