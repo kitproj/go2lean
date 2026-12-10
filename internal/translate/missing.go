@@ -14,6 +14,9 @@ const (
 	issueClosures = 45 // closures and function values
 	issueLanguage = 61 // the language constructs that stay: package-level variables that change, == nil on a slice or a function
 	issueInit     = 69 // init functions that do more than give package-level variables a value
+	// issueOtherModules is the issue for the Lean of a package of another
+	// module: its owner ships it with the module.
+	issueOtherModules = 78
 )
 
 const (
@@ -127,6 +130,20 @@ func (t *translator) noModel(c *ast.CallExpr, fn *types.Func) string {
 			issue = issueClosures
 		}
 	}
+	if t.otherModule(fn.Pkg()) {
+		return t.fromOtherModule(c, "call of "+name, name, "wrap the call in a function with //lean:trusted and a contract that states what it returns")
+	}
+	return t.missingModel(c, name, name, issue, "wrap the call in a function with //lean:trusted and a contract that states what it returns")
+}
+
+// missingModel records the error for a function, a type or a variable of
+// the standard library, or of another package that go2lean has no model
+// of. A newer go2lean can add the model, so the message gives the upgrade
+// and the issue, and the workaround until then. what names it in the
+// message ("type encoding/csv.Reader"), name is the full name
+// ("encoding/csv.Reader"), and issue the open issue that adds its model,
+// or 0.
+func (t *translator) missingModel(n ast.Node, what, name string, issue int, workaround string) string {
 	next := fmt.Sprintf("add a 👍 to its issue: %s", IssueURL(issue))
 	if issue == 0 {
 		next = fmt.Sprintf("search for its issue: %s, or open one: %s", SearchURL(name), NewIssueURL(name))
@@ -135,8 +152,76 @@ func (t *translator) noModel(c *ast.CallExpr, fn *types.Func) string {
 	if version == "" {
 		version = "dev"
 	}
-	return t.record(&Error{Pos: t.fset.Position(c.Pos()), Kind: NoModel, Name: name, Issue: issue,
-		Msg: fmt.Sprintf("%s has no model in go2lean %s\n    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.\n    Upgrade go2lean: %s. If it is still missing, %s", name, version, upgradeCmd, next)})
+	return t.record(&Error{Pos: t.fset.Position(n.Pos()), Kind: NoModel, Name: name, Issue: issue,
+		Msg: fmt.Sprintf("%s has no model in go2lean %s\n    Until it has one, %s.\n    Upgrade go2lean: %s. If it is still missing, %s", what, version, workaround, upgradeCmd, next)})
+}
+
+// otherModule tells if p is a package of another module than the package
+// that go2lean translates. go2lean translates only the packages of the
+// module (8.40), and a newer go2lean does not add a model of such a
+// package: its Lean has to come with the module (issue #78).
+func (t *translator) otherModule(p *types.Package) bool {
+	if p == nil || p == t.pkg || t.opts.ModulePath == "" {
+		return false
+	}
+	m := t.opts.modules[p.Path()]
+	return m != "" && m != t.opts.ModulePath
+}
+
+// fromOtherModule records the error for a use of a package of another
+// module (see otherModule): a call, a type or a variable. what names the
+// use in the message ("call of github.com/acme/lib.Parse"), name is the
+// full name, and workaround is the first option of the user.
+func (t *translator) fromOtherModule(n ast.Node, what, name, workaround string) string {
+	return t.record(&Error{Pos: t.fset.Position(n.Pos()), Kind: OtherModule, Name: name, Issue: issueOtherModules,
+		Msg: fmt.Sprintf("unsupported: %s (the package has no Lean model)\n"+
+			"    go2lean does not model code from other modules. Options:\n"+
+			"    - %s\n"+
+			"    - copy the code you need into your module, so that go2lean translates it\n"+
+			"    The library owner can ship Lean for it once go2lean supports that: %s",
+			what, workaround, IssueURL(issueOtherModules))})
+}
+
+// unsupportedNamed records the error for a named type that has no Lean
+// type: by the origin of its package (see missingModel and
+// fromOtherModule), or the generic error for a type of the package.
+func (t *translator) unsupportedNamed(at ast.Node, ty *types.Named) string {
+	pkg := ty.Obj().Pkg()
+	if pkg == nil || pkg == t.pkg || t.isDep(pkg) {
+		return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
+	}
+	name := pkg.Path() + "." + ty.Obj().Name()
+	const workaround = "use the type only in functions with //lean:trusted, whose parameters and results have types that go2lean translates"
+	if t.otherModule(pkg) {
+		return t.fromOtherModule(at, "type "+name, name, workaround)
+	}
+	return t.missingModel(at, "type "+name, name, modelIssues[name], workaround)
+}
+
+// unsupportedPkgObj records the error for a variable or a function of
+// another package that is not called (pkg.V, or pkg.F as a value), by the
+// origin of its package. It returns false if obj is of the package or of
+// another package of the program: the caller gives its own error then.
+func (t *translator) unsupportedPkgObj(at ast.Node, obj types.Object) (string, bool) {
+	pkg := obj.Pkg()
+	if pkg == nil || pkg == t.pkg || t.isDep(pkg) {
+		return "", false
+	}
+	name := pkg.Path() + "." + obj.Name()
+	const workaround = "read it in a function with //lean:trusted and a contract that states what it returns"
+	switch {
+	case t.otherModule(pkg):
+		return t.fromOtherModule(at, "use of "+name, name, workaround), true
+	case isVar(obj):
+		return t.missingModel(at, "variable "+name, name, modelIssues[name], workaround), true
+	}
+	return "", false
+}
+
+// isVar tells if obj is a variable.
+func isVar(obj types.Object) bool {
+	_, ok := obj.(*types.Var)
+	return ok
 }
 
 // IssueURL gives the address of a GitHub issue of go2lean.
@@ -168,4 +253,45 @@ func (t *translator) isSyncMapCall(c *ast.CallExpr) bool {
 	}
 	path, name, _ := sysNamed(tv.Type)
 	return path == "sync" && name == "Map"
+}
+
+// embeddedFix gives the fix for the embedded field f of the struct
+// strct: a name for the field, and a use of a promoted method or field
+// through it, with the names of the code (`mutex sync.Mutex`, and
+// `c.mutex.Lock()` for `c.Lock()`).
+func embeddedFix(f *types.Var, strct string, q types.Qualifier) string {
+	field := strings.ToLower(f.Name())
+	recv := strings.ToLower(strct[:1])
+	if recv == field {
+		recv = "x"
+	}
+	fix := fmt.Sprintf("give the field a name, for example `%s %s`, and go through it where the code uses its promoted methods or fields", field, types.TypeString(f.Type(), q))
+	// The first exported method, or else the first exported field, of the
+	// type of the field.
+	promoted := ""
+	elem := f.Type()
+	if p, ok := elem.Underlying().(*types.Pointer); ok {
+		elem = p.Elem()
+	}
+	mt := elem
+	if !types.IsInterface(elem) {
+		mt = types.NewPointer(elem)
+	}
+	ms := types.NewMethodSet(mt)
+	for i := 0; i < ms.Len() && promoted == ""; i++ {
+		if m := ms.At(i).Obj(); m.Exported() {
+			promoted = m.Name() + "()"
+		}
+	}
+	if st, ok := elem.Underlying().(*types.Struct); ok {
+		for i := 0; i < st.NumFields() && promoted == ""; i++ {
+			if st.Field(i).Exported() {
+				promoted = st.Field(i).Name()
+			}
+		}
+	}
+	if promoted != "" {
+		fix += fmt.Sprintf(" (`%s.%s.%s` for `%s.%s`)", recv, field, promoted, recv, promoted)
+	}
+	return fix
 }

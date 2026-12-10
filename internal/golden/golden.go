@@ -7,6 +7,9 @@
 //     must not drop Go code that a contract reaches and that it cannot
 //     translate.
 //
+// A test case can also be a directory that a test of its own translates
+// (see Check), as a package of a module is.
+//
 // Run the tests with -update to write the expected files from the actual
 // results. Then examine the diff before you commit it.
 package golden
@@ -62,7 +65,14 @@ func runCase(t *testing.T, dir string, translate TranslateFunc) {
 		t.Fatal(err)
 	}
 	got, terr := translate(src)
+	Check(t, dir, got, terr)
+}
 
+// Check compares the output of a translation, or its error, with the
+// expected file in dir, or writes it with -update. A test whose input is
+// not one input.go file (a module, for example) calls it itself.
+func Check(t *testing.T, dir, got string, terr error) {
+	t.Helper()
 	if *update {
 		writeExpected(t, dir, got, terr)
 		return

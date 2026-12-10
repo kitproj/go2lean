@@ -177,6 +177,11 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.MethodVal {
 			return val{s: f.methodValue(e, sel)}
 		}
+		if obj := t.info.Uses[e.Sel]; obj != nil && t.info.Selections[e] == nil {
+			if s, ok := t.unsupportedPkgObj(e, obj); ok {
+				return val{s: s}
+			}
+		}
 		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}

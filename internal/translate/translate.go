@@ -134,12 +134,14 @@ type Error struct {
 	Pos token.Position
 	Msg string
 
-	// Kind is NoModel for a call of a library function with no model, and
+	// Kind is NoModel for a library function, type or variable with no
+	// model, OtherModule for a use of a package of another module, and
 	// Unsupported for a construct that the translator does not support.
 	// Else it is empty.
 	Kind string
-	// Name is the function ("strings.Fields") for NoModel, and the construct
-	// ("channels") for Unsupported.
+	// Name is the function, type or variable ("strings.Fields") for
+	// NoModel and OtherModule, and the construct ("channels") for
+	// Unsupported.
 	Name string
 	// Issue is the open GitHub issue that adds it, or 0.
 	Issue int
@@ -153,6 +155,9 @@ type Error struct {
 const (
 	NoModel     = "no-model"
 	Unsupported = "unsupported"
+	// OtherModule is a use of a package of another module, which go2lean
+	// does not translate (issue #78).
+	OtherModule = "other-module"
 	// Internal is a failure of go2lean itself, not a missing feature.
 	Internal = "internal"
 )
@@ -658,10 +663,13 @@ func packedParam(call *ast.CallExpr, callee *types.Func) int {
 }
 
 // isDep tells if a package is another package of the program, which
-// go2lean translates too: its import path has a domain (a dot in its first
-// element), as module paths do and standard library paths do not.
+// go2lean translates too: a package of the module (go list gives its
+// module), or, with no module, a package whose import path has a domain (a
+// dot in its first element), as module paths do and standard library paths
+// do not. A package of another module is not: go2lean does not translate
+// it (otherModule).
 func (t *translator) isDep(p *types.Package) bool {
-	if p == nil || p == t.pkg {
+	if p == nil || p == t.pkg || t.otherModule(p) {
 		return false
 	}
 	if t.opts.modules[p.Path()] != "" {
@@ -1576,7 +1584,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		if f.Embedded() {
 			t.unsupportedFix(s, "embedded fields",
 				fmt.Sprintf("embedded field %s of type %s in struct %s", f.Name(), types.TypeString(f.Type(), t.qualifier), s.Name.Name),
-				"give the field a name, for example `mu sync.Mutex`, and go through it where the code uses the promoted methods or fields (`c.mu.Lock()`)")
+				embeddedFix(f, s.Name.Name, t.qualifier))
 			continue
 		}
 		ty := t.leanType(f.Type(), s)

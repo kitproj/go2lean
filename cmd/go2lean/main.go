@@ -22,7 +22,7 @@ Usage:
   go2lean init [flags]           make a Lake project that uses the Go2Lean library
   go2lean gen [flags] dir...     translate the Go package in each dir
   go2lean check [flags] dir...   gen, then build the Lean project and check the proofs
-  go2lean needs [flags] dir...   list the library calls with no model and the unsupported constructs
+  go2lean needs [flags] dir...   list the library code with no model and the unsupported constructs
   go2lean run-diff [flags] dir... run the Go code and the Lean model on the same inputs
   go2lean explore [flags] dir...  search the concurrent programs (//lean:system) for a deadlock
   go2lean version                print the version

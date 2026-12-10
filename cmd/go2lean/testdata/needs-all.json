@@ -30,6 +30,27 @@
       ]
     }
   ],
+  "otherModules": [
+    {
+      "name": "github.com/acme/lib.Parse",
+      "count": 2,
+      "issue": 78,
+      "issueURL": "https://github.com/kitproj/go2lean/issues/78",
+      "positions": [
+        "acme/acme.go:8:35",
+        "acme/acme.go:8:50"
+      ]
+    },
+    {
+      "name": "github.com/acme/lib.Point",
+      "count": 1,
+      "issue": 78,
+      "issueURL": "https://github.com/kitproj/go2lean/issues/78",
+      "positions": [
+        "acme/acme.go:11:1"
+      ]
+    }
+  ],
   "unsupported": [
     {
       "name": "a copy of a pointer in a function that writes through a pointer",
