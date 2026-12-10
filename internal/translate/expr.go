@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -679,11 +680,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		if it, m := t.ifaceCall(c); it != nil {
 			sel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 			s := leanName(it.Name()) + "." + leanName(m.Name()) + " " + atom(f.value(sel.X))
-			sig := m.Type().(*types.Signature)
-			for i, a := range c.Args {
-				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
-			}
-			return s
+			return s + f.callArgs(c, m.Type().(*types.Signature), nil)
 		}
 		if sig := t.funcValueSig(c); sig != nil {
 			return f.funcValueCall(c, sig)
@@ -735,21 +732,79 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		}
 		s += " " + atom(recv)
 	}
-	if c.Ellipsis.IsValid() {
-		t.unsupported(c, "variadic calls")
-	}
 	if len(c.Args) == 1 {
 		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
 			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
-	params := fn.Type().(*types.Signature).Params()
-	for i, a := range c.Args {
+	return f.dropPacked(s+f.callArgs(c, fn.Type().(*types.Signature), nil), c, fn)
+}
+
+// dropPacked takes the final value of the ... parameter out of the results
+// of a call that writes it, if the call passes separate arguments: they
+// are in a new slice, so the caller does not see the writes (see
+// packedParam). The final value is the last result in the model.
+func (f *funcCtx) dropPacked(term string, c *ast.CallExpr, fn *types.Func) string {
+	t := f.t
+	p := packedParam(c, fn)
+	inout := t.inoutOf(fn)
+	if p < 0 || !slices.Contains(inout, p) {
+		return term
+	}
+	total := t.resultCount(c) + len(inout)
+	r := f.tmp("r")
+	var keep []string
+	for k := 0; k < total-1; k++ {
+		keep = append(keep, r+proj(k, total))
+	}
+	v := "()"
+	if len(keep) > 0 {
+		v = tuple(keep)
+	}
+	return fmt.Sprintf("(%s >>= fun %s => pure %s)", atom(term), r, atom(v))
+}
+
+// callArgs translates the arguments of a call of a function with the
+// signature sig, each with a space before it. The arguments of a ...
+// parameter become one slice, as in Go, unless the call passes a slice
+// with s...: then that slice is the parameter. subst, if not nil, gives the
+// type of a parameter in an instance of a generic function.
+func (f *funcCtx) callArgs(c *ast.CallExpr, sig *types.Signature, subst func(types.Type) types.Type) string {
+	t := f.t
+	params := sig.Params()
+	ptype := func(i int) types.Type {
+		ty := params.At(i).Type()
+		if subst != nil {
+			ty = subst(ty)
+		}
+		return ty
+	}
+	pack := sig.Variadic() && !c.Ellipsis.IsValid()
+	n := len(c.Args)
+	if pack {
+		n = params.Len() - 1
+	}
+	s := ""
+	for i, a := range c.Args[:n] {
 		if i < params.Len() {
-			s += " " + atom(f.valueAs(a, params.At(i).Type()))
+			s += " " + atom(f.valueAs(a, ptype(i)))
 		} else {
 			s += " " + atom(f.value(a))
 		}
+	}
+	if pack {
+		// The slice type of the ... parameter in this call: with the type
+		// arguments of a generic function, which go/types records for c.Fun.
+		st := ptype(params.Len() - 1)
+		if isig, ok := t.typeOf(c.Fun).(*types.Signature); ok && isig.Variadic() {
+			st = isig.Params().At(isig.Params().Len() - 1).Type()
+		}
+		elem := st.(*types.Slice).Elem()
+		var elems []string
+		for _, a := range c.Args[n:] {
+			elems = append(elems, f.valueAs(a, elem))
+		}
+		s += fmt.Sprintf(" (Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(st, c))
 	}
 	return s
 }
@@ -977,16 +1032,7 @@ func isPkgFunc(info *types.Info, c *ast.CallExpr, path, name string) bool {
 // instanceCall translates a call of an instance of a generic function with
 // union constraints: the arguments, with no type arguments.
 func (f *funcCtx) instanceCall(name string, c *ast.CallExpr, fn *types.Func) string {
-	params := fn.Type().(*types.Signature).Params()
-	s := name
-	for i, a := range c.Args {
-		if i < params.Len() {
-			s += " " + atom(f.valueAs(a, f.t.substType(params.At(i).Type())))
-		} else {
-			s += " " + atom(f.value(a))
-		}
-	}
-	return s
+	return f.dropPacked(name+f.callArgs(c, fn.Type().(*types.Signature), f.t.substType), c, fn)
 }
 
 // floatConversion translates a conversion to or from a float type

@@ -39,3 +39,4 @@ import Examples.Proofs.Mathfuncs
 import Examples.Proofs.Readers
 import Examples.Proofs.Timefuncs
 import Examples.Proofs.Timeparse
+import Examples.Proofs.Variadic
