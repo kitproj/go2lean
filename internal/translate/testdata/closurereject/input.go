@@ -97,6 +97,3 @@ func UseZero(a []int) {
 	f := Zero
 	f(a)
 }
-
-// A variadic function type.
-func Variadic(f func(...int) int) int { return f(1, 2) }

@@ -26,6 +26,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
 | `if`, `switch` (with and without a tag), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings, `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. See "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers | No recursion yet. |
+| Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
 | Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string`; a type argument with a float is an error. |
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. |
@@ -88,7 +89,7 @@ The same rules apply to maps: a copy of a map variable, a return of a map parame
 
 ## Function values
 
-A function type `func(A, B) C` is a Lean function `A → B → GoM C`: a call can panic. A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result and a local variable. It cannot be an element of a slice, a map, an array, a pointer or a struct, and the type cannot have `...`.
+A function type `func(A, B) C` is a Lean function `A → B → GoM C`: a call can panic. A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result and a local variable. It cannot be an element of a slice, a map, an array, a pointer or a struct.
 
 **Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. go2lean rejects a function literal in these cases, with an error that names the variable:
 
@@ -127,6 +128,10 @@ sort.Sort(byAge(people))
 A contract can call a function parameter. See [contracts.md](contracts.md). See `examples/funcs` and `examples/strfuncs`.
 
 **What a proof cannot use.** A contract cannot say what a function that is a result gives, so the proof of the code that calls `Adder(3)(x)` sees only that a value is given (a call of a function that a call gave has no spec). The same is true of the result of a function literal that is called where it is made: the postcondition of the enclosing function cannot use what the literal returns. Put the code in a function with a contract, and call it.
+
+## Variadic functions
+
+The `...` parameter of `func f(xs ...T)` is a parameter of type `Slice T` in the model, as `xs` has the type `[]T` in Go. A call with separate arguments, `f(a, b)`, gives the parameter a new slice of them (`Slice.ofList [a, b]`), and `f()` gives it an empty slice (in Go, a nil slice: the model has no nil slice that is different from an empty slice). A call `f(s...)` gives it `s`, so it is the same as a call of a function with a slice parameter: if `f` writes `xs`, the caller sees the writes in `s`, and `f(s...)` follows the rules of "Shared memory". If `f` writes `xs` and the call has separate arguments, the model drops the new value of the slice, because no variable of the caller has it. The same is true for an append function on its `...` parameter (`return append(xs, v)`): the result of `f(a, b)` can be assigned to any variable, but `s = f(s...)` must assign to the same variable. A contract uses `xs` as a slice: `len(xs)` and `xs[i]`.
 
 ## Named types
 

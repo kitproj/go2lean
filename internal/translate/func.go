@@ -106,9 +106,6 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for n := range t.funcNames {
 		f.usedNames[leanName(n)] = true
 	}
-	if sig.Variadic() {
-		t.unsupported(fd, "variadic functions")
-	}
 	name := t.funcLeanName(obj)
 	if t.monoSuffix != "" {
 		name += "_" + t.monoSuffix
@@ -456,7 +453,7 @@ func (f *funcCtx) findMutable() {
 					args = append([]ast.Expr{sel.X}, args...)
 				}
 				for _, i := range f.t.inoutOf(callee) {
-					if i < len(args) {
+					if i < len(args) && i != packedParam(s, callee) {
 						mark(f.t.inoutArg(args[i]))
 					}
 				}
@@ -1037,7 +1034,7 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 	}
 	var out []ast.Expr
 	for _, i := range t.inoutOf(callee) {
-		if i < len(args) {
+		if i < len(args) && i != packedParam(call, callee) {
 			out = append(out, t.inoutArg(args[i]))
 		}
 	}

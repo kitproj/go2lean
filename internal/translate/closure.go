@@ -45,9 +45,6 @@ func (f *funcCtx) funcLit(lit *ast.FuncLit, sub *elemSub) val {
 	if !ok {
 		return val{s: t.unsupported(lit, "this function literal")}
 	}
-	if sig.Variadic() {
-		return val{s: t.unsupported(lit, "a variadic function literal")}
-	}
 	if sig.Results().Len() > 0 && sig.Results().At(0).Name() != "" {
 		return val{s: t.unsupported(lit, "a function literal with named results")}
 	}
@@ -451,22 +448,16 @@ func (t *translator) funcValueSig(c *ast.CallExpr) *types.Signature {
 // funcValueCall translates a call of a function value.
 func (f *funcCtx) funcValueCall(c *ast.CallExpr, sig *types.Signature) string {
 	t := f.t
-	if c.Ellipsis.IsValid() || sig.Variadic() {
-		return t.unsupported(c, "variadic calls")
-	}
 	if len(c.Args) == 1 {
 		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
 			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
 	s := atom(f.value(c.Fun))
-	for i, a := range c.Args {
-		s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+	if sig.Params().Len() == 0 {
+		return s + " ()"
 	}
-	if len(c.Args) == 0 {
-		s += " ()"
-	}
-	return s
+	return s + f.callArgs(c, sig, nil)
 }
 
 // funcRef translates the name of a function of the package used as a value.
@@ -478,8 +469,6 @@ func (f *funcCtx) funcRef(id *ast.Ident, fn *types.Func) string {
 		return t.unsupported(id, "a method or a function of another package as a value")
 	case sig.TypeParams().Len() > 0:
 		return t.unsupported(id, "a generic function as a value")
-	case sig.Variadic():
-		return t.unsupported(id, "a variadic function as a value")
 	case len(t.inout[fn]) > 0:
 		return t.unsupported(id, "the function "+fn.Name()+" as a value: it writes its slice or pointer parameter, and a function value cannot write its arguments in the model")
 	}

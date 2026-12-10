@@ -93,7 +93,7 @@ func (t *translator) appendOfParam(e ast.Expr, p *types.Var) bool {
 			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
 				args = append([]ast.Expr{sel.X}, args...)
 			}
-			return i < len(args) && isP(args[i])
+			return i < len(args) && i != packedParam(call, callee) && isP(args[i])
 		}
 	}
 	return false
@@ -165,7 +165,9 @@ func (f *funcCtx) checkAppendRet() {
 				t.unsupportedShared(call, "the result of slices."+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = slices."+callee.Name()+"(v, …))", f.ruleOfAppend(call))
 				return true
 			}
-			if _, isAppend := t.appendRetOf(callee); isAppend {
+			// F(a, b) of an append function on its ... parameter: the
+			// parameter is a new slice, so the result shares no memory.
+			if i, isAppend := t.appendRetOf(callee); isAppend && i != packedParam(call, callee) {
 				t.unsupportedShared(call, "the result of "+callee.Name()+" can share memory with its slice argument: assign it to the same variable (v = "+callee.Name()+"(v, …))", f.ruleOfAppend(call))
 			}
 		}
