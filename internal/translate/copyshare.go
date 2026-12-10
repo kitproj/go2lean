@@ -74,6 +74,9 @@ type writeAt struct {
 	// appends: the write is append(e, …): it writes the memory past the
 	// length of e, which only a longer slice of that memory sees.
 	appends bool
+	// grows: the write is append(e, …) or a call of an append function
+	// (slices.Insert, slices.Delete), which can also move the elements.
+	grows bool
 }
 
 // shareType: a type whose copies share memory past the value, and that this
@@ -212,13 +215,13 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			// append(a, …) writes the memory of a past its length, which
 			// a longer slice of the same memory can see (issue #87).
 			if t.isBuiltinAppend(n) && len(n.Args) > 0 && !newSlice(t, n.Args[0]) && f.rootVar(n.Args[0]) != nil {
-				writes = append(writes, writeAt{n: n, e: n.Args[0], at: stmt(), level: t.levels(n.Args[0]) + 1, elem: true, appends: true})
+				writes = append(writes, writeAt{n: n, e: n.Args[0], at: stmt(), level: t.levels(n.Args[0]) + 1, elem: true, appends: true, grows: true})
 			}
 			// An append function writes the memory of its slice argument
 			// past its length, as append does (issue #121). slices.Insert
 			// and slices.Delete also move the elements in its length.
 			if a, std := t.appendArg(n); a != nil && !newSlice(t, a) && f.rootVar(a) != nil {
-				writes = append(writes, writeAt{n: n, e: a, at: stmt(), level: t.levels(a) + 1, elem: true, appends: !std})
+				writes = append(writes, writeAt{n: n, e: a, at: stmt(), level: t.levels(a) + 1, elem: true, appends: !std, grows: true})
 			}
 		}
 		return true
@@ -243,8 +246,8 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 		}
 	}
-	// The body of a range loop over a call (issue #68).
-	sc.checkRangeCalls(writes, seen)
+	// The body of each range loop (issues #68 and #131).
+	sc.checkRanges(writes, seen)
 	// Stores of values that share memory with a place (issue #104).
 	sc.checkStores(writes, seen)
 }
@@ -730,14 +733,19 @@ func (sc *sharedCopies) rangeOrigins(r *ast.RangeStmt) []copyFrom {
 	return cs
 }
 
-// checkRangeValue checks the value of a range loop over a call whose result
-// can share memory with an argument (issue #68), if the value can share
-// memory too: a pointer, or a slice, a map or a struct with one. In Go the
-// value is an element of that memory, and in the model a copy. So the body
-// can only read through the value: no write through it, and no use of it
-// or of a part of it that can share memory, other than a comparison and
-// len or cap.
-func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, writes []writeAt, seen map[token.Position]bool) {
+// checkRangeValue checks the value of a range loop whose elements can
+// share memory with another place (issues #68 and #131): a range over a
+// call whose result can share memory with an argument, or over a place. In
+// Go the value is an element of that memory, and in the model a copy. So a
+// write through the value is an error: the model writes only the copy. A
+// use of the value, or of a part of it, that can share memory, other than a
+// comparison and len or cap (a copy, a store, a return, an argument), is an
+// error too, for a range over a call, and for a range over a place in a
+// function that writes through a pointer, as for a copy of a pointer
+// (checkAliasing). For a range over a place, the check is for a pointer
+// value only: the checks of copies follow a slice, a map, and a struct or
+// an array value (addRange).
+func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, call bool, writes []writeAt, seen map[token.Position]bool) {
 	f := sc.lc.f
 	t := f.t
 	id, ok := r.Value.(*ast.Ident)
@@ -748,13 +756,22 @@ func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, writes []writeAt, seen
 	if v == nil || !mayShare(v.Type()) {
 		return
 	}
-	const msg = "a write or a copy of the value of a range loop over a call whose result can share memory: in Go the value is an element of that memory, and the model has a copy (read through the value only)"
+	msg, rule := "a write or a copy of the value of a range loop over a call whose result can share memory: in Go the value is an element of that memory, and the model has a copy (read through the value only)", RuleSummary
+	if !call {
+		if _, ok := v.Type().Underlying().(*types.Pointer); !ok {
+			return
+		}
+		msg, rule = "a write through the pointer that is the value of a range loop, or a copy of it in a function that writes through a pointer: in Go the value points to the memory of the element, and the model has a copy (write through the element, x[i].f = …)", RuleAlias
+	}
 	for _, w := range writes {
 		pos := t.fset.Position(w.n.Pos())
-		if !seen[pos] && in(r.Body, w.at) && f.rootVar(w.e) == v {
+		if !seen[pos] && in(r.Body, w.at) && f.rootVar(w.e) == v && w.level > 0 {
 			seen[pos] = true
-			t.unsupportedShared(w.n, msg, RuleSummary)
+			t.unsupportedShared(w.n, msg, rule)
 		}
+	}
+	if !call && !f.writesPointer() {
+		return
 	}
 	var stack []ast.Node
 	ast.Inspect(r.Body, func(n ast.Node) bool {
@@ -787,6 +804,13 @@ func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, writes []writeAt, seen
 				if p.Op == token.EQL || p.Op == token.NEQ {
 					return true
 				}
+			case *ast.AssignStmt:
+				// v = …: a new value of the copy.
+				for _, l := range p.Lhs {
+					if l == m && m == ast.Expr(u) {
+						return true
+					}
+				}
 			case *ast.CallExpr:
 				if id, ok := ast.Unparen(p.Fun).(*ast.Ident); ok {
 					if b, ok := t.info.Uses[id].(*types.Builtin); ok && (b.Name() == "len" || b.Name() == "cap") {
@@ -798,7 +822,7 @@ func (sc *sharedCopies) checkRangeValue(r *ast.RangeStmt, writes []writeAt, seen
 		pos := t.fset.Position(m.Pos())
 		if !seen[pos] {
 			seen[pos] = true
-			t.unsupportedShared(m, msg, RuleSummary)
+			t.unsupportedShared(m, msg, rule)
 		}
 		return true
 	})
@@ -825,25 +849,64 @@ func isPartOf(p, m ast.Expr) bool {
 	return false
 }
 
-// checkRangeCalls checks the range statements over a call (issue #68). Go
-// evaluates the call one time, and then reads the elements of a slice or
-// the entries of a map from the memory of the result at each pass. The
-// model reads them from the value of the result. So the body must not write
-// memory that the result can share with an argument of the call, through
-// the argument or through a place that it is a copy of.
-func (sc *sharedCopies) checkRangeCalls(writes []writeAt, seen map[token.Position]bool) {
+// checkRanges checks the body of each range loop over a slice, an array or
+// a map whose elements can share memory (issues #68 and #131). Go
+// evaluates the range expression one time, before the loop. Then it reads
+// the elements of a slice from the memory of the slice at each pass, the
+// elements of an array from a copy of the array, and the entries of a map
+// from the map. The model reads them from a value: the value of the
+// result, for a call, and a copy of the place before the loop, for a
+// place. So the body must not write the memory past that value: for a
+// call, the memory that the result can share with an argument; for a
+// place, the memory of its elements; and, through a local copy, the places
+// that it is a copy of. The writes are assignments, in-out calls, calls
+// whose summary writes the argument, append and the append functions,
+// delete, clear and copy. A write of the place itself (t.items = nil) is
+// not an error: Go and the model go on with the old value.
+//
+// A range over a slice variable reads the variable at each pass in the
+// model (rangeStmt), so a write of its elements is seen, as in Go. An
+// append to it or a call of an append function is still an error, since
+// it can move the elements, and so is a write past the elements (x[i].f =
+// … for a slice of pointers) if the value of the loop can share that
+// memory: Go sees the write through the value, and the model does not.
+// The variable itself must not change (rangeStmt). A range with no value
+// (for i := range x) reads no element, so it has none of these rules,
+// other than for a map. A write of the element
+// at the index of the pass, x[i] = … or x[i].f = … with no pointer between
+// (thisElem), is not an error either: Go has read that element, and a
+// later pass reads another.
+func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bool) {
 	f := sc.lc.f
 	t := f.t
 	ast.Inspect(sc.lc.body, func(n ast.Node) bool {
 		r, ok := n.(*ast.RangeStmt)
-		if !ok || !rangeCall(t, r) {
+		if !ok {
 			return true
 		}
-		if ty := t.typeOf(r.X); ty == nil || !shareType(ty) {
+		ty := t.typeOf(r.X)
+		if ty == nil || !shareType(ty) {
 			return true
+		}
+		// A range over a slice or an array with no value reads only its
+		// length, one time, in Go and in the model.
+		if _, isMap := ty.Underlying().(*types.Map); !isMap && (r.Value == nil || isBlank(r.Value)) {
+			return true
+		}
+		call := rangeCall(t, r)
+		var direct []copyFrom
+		// live: a slice variable that the model reads at each pass.
+		var live *types.Var
+		if call {
+			direct = sc.rangeOrigins(r)
+		} else if root := f.rootVar(r.X); root != nil {
+			direct = sc.place(r.X)
+			if _, ok := ty.Underlying().(*types.Slice); ok && isIdent(r.X) {
+				live = root
+			}
 		}
 		var cs []copyFrom
-		for _, c := range sc.rangeOrigins(r) {
+		for _, c := range direct {
 			cs = append(cs, c)
 			if !sc.vars[c.root] {
 				continue
@@ -855,7 +918,35 @@ func (sc *sharedCopies) checkRangeCalls(writes []writeAt, seen map[token.Positio
 			}
 		}
 		if len(cs) > 0 {
-			sc.checkRangeValue(r, writes, seen)
+			sc.checkRangeValue(r, call, writes, seen)
+		}
+		// valueShares: the value of the loop can share memory with the
+		// element, such as the node that a pointer element points to. A
+		// write to that memory through the slice variable (x[i].f = …) is
+		// seen through the value in Go, and not in the model.
+		valueShares := false
+		if id, ok := r.Value.(*ast.Ident); ok && id.Name != "_" {
+			if v, _ := t.info.Defs[id].(*types.Var); v != nil && mayShare(v.Type()) {
+				valueShares = true
+			}
+		}
+		// moved: the body can give the range expression a new value, so
+		// x[i] can be another element of the memory of the loop.
+		moved := false
+		if !call && len(direct) == 1 {
+			d := direct[0]
+			for _, w := range writes {
+				if in(r.Body, w.at) && f.rootVar(w.e) == d.root && w.level <= d.level && overlaps(d.path, t.placePath(w.e)) {
+					moved = true
+				}
+			}
+		}
+		msg, rule := "a write in the body of a range loop over a call, to memory that the result of the call can share: in Go the loop reads the elements from that memory, and the model reads them from the value of the call", RuleSummary
+		if !call {
+			msg, rule = "a write in the body of a range loop to the memory of its elements: in Go the loop reads the elements from that memory at each pass, and the model reads them from a copy before the loop (write after the loop, or range over the indexes)", RuleAlias
+			if _, ok := ty.Underlying().(*types.Map); ok {
+				msg = "a write in the body of a range loop to the entries of its map: in Go the loop reads the entries from the map at each pass, and the model reads them from a copy before the loop (write after the loop)"
+			}
 		}
 		for _, w := range writes {
 			pos := t.fset.Position(w.n.Pos())
@@ -864,22 +955,89 @@ func (sc *sharedCopies) checkRangeCalls(writes []writeAt, seen map[token.Positio
 			}
 			// A result with no pointer in it shares only the elements of
 			// its slices and maps.
-			if !w.elem && noPointers(t.typeOf(r.X)) {
+			if !w.elem && noPointers(ty) {
 				continue
 			}
 			root := f.rootVar(w.e)
+			if live != nil && root == live && !w.grows && (w.level <= t.levels(r.X)+1 || !valueShares) {
+				continue
+			}
 			path := t.placePath(w.e)
 			for _, c := range cs {
 				if c.root != root || w.level <= c.level || !overlaps(c.path, path) {
 					continue
 				}
+				// x[i] = … and x[i].f = … at the index of this pass: Go
+				// has read the element, and a later pass reads another.
+				if !call && !moved && w.level == c.level+1 && sc.thisElem(r, w.e) {
+					continue
+				}
 				seen[pos] = true
-				t.unsupportedShared(w.n, "a write in the body of a range loop over a call, to memory that the result of the call can share: in Go the loop reads the elements from that memory, and the model reads them from the value of the call", RuleSummary)
+				if live != nil && root == live && !w.grows {
+					t.unsupportedShared(w.n, "a write in the body of a range loop to memory that an element of its slice points to, when the value of the loop can point to it too: in Go the value sees the write, and the model has a copy (write through the value, or range over the indexes)", RuleAlias)
+				} else {
+					t.unsupportedShared(w.n, msg, rule)
+				}
 				break
 			}
 		}
 		return true
 	})
+}
+
+// thisElem tells whether the place e is the element of the range statement
+// r at the index of the pass, or a field of it: x[i] or x[i].f, with x the
+// range expression and i the key of r, which the body does not change.
+func (sc *sharedCopies) thisElem(r *ast.RangeStmt, e ast.Expr) bool {
+	t := sc.lc.f.t
+	key, ok := r.Key.(*ast.Ident)
+	if !ok || key.Name == "_" {
+		return false
+	}
+	kv, _ := t.info.Defs[key].(*types.Var)
+	if kv == nil {
+		return false
+	}
+	e = ast.Unparen(e)
+	for {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			break
+		}
+		e = ast.Unparen(sel.X)
+	}
+	ix, ok := e.(*ast.IndexExpr)
+	if !ok || types.ExprString(ix.X) != types.ExprString(r.X) {
+		return false
+	}
+	if _, ok := t.typeOf(ix.X).Underlying().(*types.Slice); !ok {
+		return false
+	}
+	id, ok := ast.Unparen(ix.Index).(*ast.Ident)
+	if !ok || t.info.Uses[id] != kv {
+		return false
+	}
+	changed := false
+	ast.Inspect(r.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if id, ok := ast.Unparen(l).(*ast.Ident); ok && t.info.Uses[id] == kv {
+					changed = true
+				}
+			}
+		case *ast.IncDecStmt:
+			if id, ok := ast.Unparen(n.X).(*ast.Ident); ok && t.info.Uses[id] == kv {
+				changed = true
+			}
+		case *ast.UnaryExpr:
+			if id, ok := ast.Unparen(n.X).(*ast.Ident); ok && n.Op == token.AND && t.info.Uses[id] == kv {
+				changed = true
+			}
+		}
+		return true
+	})
+	return !changed
 }
 
 // origins gives the places that a value e (its result res, for a call)

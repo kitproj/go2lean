@@ -11,7 +11,7 @@ import (
 )
 
 // Calls in the cases of a switch and in the expression of a range loop
-// (issue #68).
+// (issue #68), and writes in the body of a range loop (issue #131).
 //
 // A switch: Go checks the cases from the top and stops at the first that
 // matches, and in a case with a list it checks the expressions from the
@@ -20,23 +20,105 @@ import (
 // an index that panics in a case that Go does not reach for some inputs,
 // and reaches for others.
 //
-// A range loop over a call: Go calls the function one time, before the
-// loop, and then reads the elements from the memory of the result at each
-// pass. The model reads them from the value of the result. The result is
-// a field of the receiver, a parameter, a local copy of a field, a new
-// slice with the same elements, or new memory (and, to compare, the range
-// is over the field itself); the body writes nothing, the field, the
-// parameter, the element through the value or through a copy of it, or the
-// field through a call. Each case that go2lean accepts must give the same
-// results in Go and in Lean.
+// A range loop: Go evaluates the range expression one time, before the
+// loop. Then it reads the elements of a slice from the memory of the slice
+// at each pass, the elements of an array from a copy of the array, and the
+// entries of a map from the map. The model reads them from a value. The
+// range expression of the grid is a field, a field of a field, a field
+// through a pointer, a parameter, a local copy of a field, a new local, a
+// method that gives the field, a function that gives its parameter (also
+// on a local copy of the field), a copy of the slice with the same
+// pointers, or new memory. The elements are ints, pointers, the entries of
+// a map, structs with a pointer, and arrays of ints and of pointers. The
+// body writes, in the first pass, so that a later pass of Go can see it:
+// nothing, an element through the place of the memory (or through the
+// local copy), a new element, a call that writes an element, a method of
+// the receiver that writes each field, an append in the memory, a delete,
+// a new value of the range expression, or through the value of the loop: a
+// write, a copy that is written, a store that is written, a call that
+// writes, and a new value of a part of the value. Each case that go2lean
+// accepts must give the same results in Go and in Lean.
 
-// rcTypes are the helpers of the cases.
+// rcTypes are the types and the helpers of the cases.
 const rcTypes = `
-func (t *T) Sl() []int { return t.sl }
+type PS struct{ p *N }
 
-func (t *T) Pts() []*N { return t.pts }
+type RIn struct {
+	sl  []int
+	pts []*N
+	mp  map[int]int
+	ps  []PS
+	ar  [2]int
+	aps [2]*N
+}
 
-func (t *T) Mp() map[int]int { return t.mp }
+type R struct {
+	sl  []int
+	pts []*N
+	mp  map[int]int
+	ps  []PS
+	ar  [2]int
+	aps [2]*N
+	in  RIn
+	pin *RIn
+	pt  *N
+}
+
+func mkPS() []PS {
+	s := make([]PS, 2, 8)
+	s[0] = PS{p: &N{x: 1}}
+	s[1] = PS{p: &N{x: 2}}
+	return s
+}
+
+func newR() *R {
+	return &R{sl: mk(), pts: mkP(), mp: map[int]int{0: 1}, ps: mkPS(), ar: [2]int{1, 2}, aps: [2]*N{&N{x: 1}, &N{x: 2}},
+		in:  RIn{sl: mk(), pts: mkP(), mp: map[int]int{0: 1}, ps: mkPS(), ar: [2]int{1, 2}, aps: [2]*N{&N{x: 1}, &N{x: 2}}},
+		pin: &RIn{sl: mk(), pts: mkP(), mp: map[int]int{0: 1}, ps: mkPS(), ar: [2]int{1, 2}, aps: [2]*N{&N{x: 1}, &N{x: 2}}},
+		pt:  &N{x: 1}}
+}
+
+func psx(s []PS, i int) int {
+	if i >= len(s) || s[i].p == nil {
+		return 0
+	}
+	return s[i].p.x
+}
+
+// dgIn gives the values of the first two elements of each field, one digit
+// each.
+func dgIn(sl []int, pts []*N, mp map[int]int, ps []PS, ar [2]int, aps [2]*N) int {
+	n := at(sl)
+	n = 10*n + at1(sl)
+	n = 10*n + pt0(pts)
+	n = 10*n + pt1(pts)
+	n = 10*n + mp[0]
+	n = 10*n + psx(ps, 0)
+	n = 10*n + psx(ps, 1)
+	n = 10*n + ar[0]
+	n = 10*n + ar[1]
+	n = 10*n + ptx(aps[0])
+	n = 10*n + ptx(aps[1])
+	return n
+}
+
+func (r *R) Sl() []int { return r.sl }
+
+func (r *R) Pts() []*N { return r.pts }
+
+func (r *R) Mp() map[int]int { return r.mp }
+
+func (r *R) Ps() []PS { return r.ps }
+
+// setAll writes the second element of each field.
+func (r *R) setAll(v int) {
+	r.sl[1] = v
+	r.pts[1].x = v
+	r.mp[0] = v
+	r.ps[1].p.x = v
+	r.ar[1] = v
+	r.aps[1].x = v
+}
 
 func same(a []int) []int { return a }
 
@@ -52,12 +134,24 @@ func cloneP(a []*N) []*N {
 	return b
 }
 
+func clonePS(a []PS) []PS {
+	var b []PS
+	b = append(b, a...)
+	return b
+}
+
 func fresh() []int { return []int{1, 2} }
 
 func freshP() []*N { return []*N{&N{x: 1}, &N{x: 2}} }
 
+func freshPS() []PS { return []PS{PS{p: &N{x: 1}}, PS{p: &N{x: 2}}} }
+
 func set1(s []int, v int) {
 	s[1] = v
+}
+
+func setM(m map[int]int, v int) {
+	m[0] = v
 }
 
 func pos(x int) bool { return x > 0 }
@@ -65,110 +159,366 @@ func pos(x int) bool { return x > 0 }
 func get(a []int, i int) int { return a[i] }
 `
 
-// rcKind is the element type of the range loop.
+// rcKind is the element type of the range loop. X in a write is the place
+// of the memory.
 type rcKind struct {
-	name  string
-	param string // the type of the parameter a
-	arg   string // the value of a in the caller
-	dig   string // the digest of a
-	read  string // the value of the element v that the loop adds
+	name   string
+	fld    string // the field of R and RIn
+	typ    string // the type of the field and of the parameter a
+	mk     string // a new value
+	dig    string // the digest of X
+	read   string // the value of the element v that the loop adds
+	method string // a method of R that gives the field, a copy of it with the same memory, and new memory
+	clone  string
+	fresh  string
+	writes map[string]string
 }
 
 var rcKinds = []rcKind{
-	{name: "int", param: "[]int", arg: "mk()", dig: "at(a) + 10*at1(a)", read: "v"},
-	{name: "ptr", param: "[]*N", arg: "mkP()", dig: "pt0(a) + 10*pt1(a)", read: "v.x"},
-	{name: "map", param: "map[int]int", arg: "map[int]int{0: 1}", dig: "a[0]", read: "v"},
+	{name: "int", fld: "sl", typ: "[]int", mk: "mk()", dig: "at(X) + 10*at1(X)", read: "v",
+		method: "Sl", clone: "clone", fresh: "fresh()",
+		writes: map[string]string{
+			"elem":  "X[1] = 7",
+			"cur":   "X[I] = 7",
+			"move":  "X = X[1:]\n\t\t\tX[I] = 7",
+			"call":  "set1(X, 7)",
+			"app":   "X = append(X[:1], 7)",
+			"ins":   "X = slices.Insert(X, 1, 7)",
+			"sdel":  "X = slices.Delete(X, 0, 1)",
+			"reset": "X = nil",
+		}},
+	{name: "ptr", fld: "pts", typ: "[]*N", mk: "mkP()", dig: "pt0(X) + 10*pt1(X)", read: "v.x",
+		method: "Pts", clone: "cloneP", fresh: "freshP()",
+		writes: map[string]string{
+			"elem":  "X[1].x = 7",
+			"new":   "X[1] = &N{x: 7}",
+			"cur":   "X[I] = &N{x: 7}",
+			"curx":  "X[I].x = 7",
+			"call":  "setN(X[1], 7)",
+			"app":   "X = append(X[:1], &N{x: 7})",
+			"ins":   "X = slices.Insert(X, 1, &N{x: 7})",
+			"reset": "X = nil",
+			"value": "v.x = 7",
+			"copy":  "q := v\n\t\t\tq.x = 7",
+			"store": "r.pt = v\n\t\t\tr.pt.x = 8",
+			"arg":   "setN(v, 7)",
+			"vset":  "v = &N{x: 7}",
+		}},
+	{name: "map", fld: "mp", typ: "map[int]int", mk: "map[int]int{0: 1}", dig: "X[0]", read: "v",
+		method: "Mp",
+		writes: map[string]string{
+			"elem":  "X[0] = 7",
+			"cur":   "X[I] = 7",
+			"call":  "setM(X, 7)",
+			"del":   "delete(X, 0)",
+			"reset": "X = nil",
+		}},
+	{name: "ps", fld: "ps", typ: "[]PS", mk: "mkPS()", dig: "psx(X, 0) + 10*psx(X, 1)", read: "v.p.x",
+		method: "Ps", clone: "clonePS", fresh: "freshPS()",
+		writes: map[string]string{
+			"elem":  "X[1].p.x = 7",
+			"new":   "X[1] = PS{p: &N{x: 7}}",
+			"cur":   "X[I] = PS{p: &N{x: 7}}",
+			"curp":  "X[I].p = &N{x: 7}",
+			"curx":  "X[I].p.x = 7",
+			"call":  "setN(X[1].p, 7)",
+			"app":   "X = append(X[:1], PS{p: &N{x: 7}})",
+			"ins":   "X = slices.Insert(X, 1, PS{p: &N{x: 7}})",
+			"reset": "X = nil",
+			"value": "v.p.x = 7",
+			"copy":  "q := v\n\t\t\tq.p.x = 7",
+			"store": "r.pt = v.p\n\t\t\tr.pt.x = 8",
+			"arg":   "setN(v.p, 7)",
+			"vset":  "v.p = &N{x: 7}",
+		}},
+	{name: "arr", fld: "ar", typ: "[2]int", mk: "[2]int{1, 2}", dig: "X[0] + 10*X[1]", read: "v",
+		writes: map[string]string{
+			"elem":  "X[1] = 7",
+			"call":  "set1(X[:], 7)",
+			"reset": "X = [2]int{7, 7}",
+		}},
+	{name: "aps", fld: "aps", typ: "[2]*N", mk: "[2]*N{&N{x: 1}, &N{x: 2}}", dig: "ptx(X[0]) + 10*ptx(X[1])", read: "v.x",
+		writes: map[string]string{
+			"elem":  "X[1].x = 7",
+			"new":   "X[1] = &N{x: 7}",
+			"call":  "setN(X[1], 7)",
+			"reset": "X = [2]*N{&N{x: 7}, &N{x: 7}}",
+			"value": "v.x = 7",
+			"copy":  "q := v\n\t\t\tq.x = 7",
+			"store": "r.pt = v\n\t\t\tr.pt.x = 8",
+			"arg":   "setN(v, 7)",
+			"vset":  "v = &N{x: 7}",
+		}},
 }
 
-// rcSource is the range expression; ok is false if the kind has none.
+// rcSource is the range expression of a case: pre declares the locals
+// that it uses, home is the place of its memory (X in the writes), and post
+// reads a new local after the loop. ok is false if the kind has none.
 type rcSource struct {
 	name string
-	make func(k rcKind) (pre, expr string, ok bool)
+	make func(k rcKind) (pre, expr, home, post string, ok bool)
 }
 
 var rcSources = []rcSource{
-	// Not a call: the field itself, as before issue #68.
-	{"var", func(k rcKind) (string, string, bool) {
-		return "", map[string]string{"int": "t.sl", "ptr": "t.pts", "map": "t.mp"}[k.name], true
+	// Places: the range expression of issue #131.
+	{"var", func(k rcKind) (string, string, string, string, bool) {
+		return "", "r." + k.fld, "r." + k.fld, "", true
 	}},
-	{"method", func(k rcKind) (string, string, bool) {
-		return "", map[string]string{"int": "t.Sl()", "ptr": "t.Pts()", "map": "t.Mp()"}[k.name], true
+	{"in", func(k rcKind) (string, string, string, string, bool) {
+		return "", "r.in." + k.fld, "r.in." + k.fld, "", true
 	}},
-	{"param", func(k rcKind) (string, string, bool) {
-		return "", "same(a)", k.name == "int"
+	{"pin", func(k rcKind) (string, string, string, string, bool) {
+		return "", "r.pin." + k.fld, "r.pin." + k.fld, "", true
 	}},
-	{"local", func(k rcKind) (string, string, bool) {
-		return "\tb := t.sl\n", "same(b)", k.name == "int"
+	{"param", func(k rcKind) (string, string, string, string, bool) {
+		return "", "a", "a", "", true
 	}},
-	{"clone", func(k rcKind) (string, string, bool) {
-		return "", map[string]string{"int": "clone(t.sl)", "ptr": "cloneP(t.pts)"}[k.name], k.name != "map"
+	// A local copy of the field, written through the field.
+	{"local", func(k rcKind) (string, string, string, string, bool) {
+		return "\tb := r." + k.fld + "\n", "b", "r." + k.fld, "", true
 	}},
-	{"fresh", func(k rcKind) (string, string, bool) {
-		return "", map[string]string{"int": "fresh()", "ptr": "freshP()"}[k.name], k.name != "map"
+	// The same, written through the copy.
+	{"localw", func(k rcKind) (string, string, string, string, bool) {
+		return "\tb := r." + k.fld + "\n", "b", "b", "", true
+	}},
+	// A new local, read after the loop.
+	{"new", func(k rcKind) (string, string, string, string, bool) {
+		return "\tb := " + k.mk + "\n", "b", "b", "\tn = 100*n + " + strings.ReplaceAll(k.dig, "X", "b") + "\n", true
+	}},
+	// Calls: the range expressions of issue #68.
+	{"method", func(k rcKind) (string, string, string, string, bool) {
+		return "", "r." + k.method + "()", "r." + k.fld, "", k.method != ""
+	}},
+	{"same", func(k rcKind) (string, string, string, string, bool) {
+		return "", "same(a)", "a", "", k.name == "int"
+	}},
+	{"samelocal", func(k rcKind) (string, string, string, string, bool) {
+		return "\tb := r.sl\n", "same(b)", "r.sl", "", k.name == "int"
+	}},
+	{"clone", func(k rcKind) (string, string, string, string, bool) {
+		return "", k.clone + "(r." + k.fld + ")", "r." + k.fld, "", k.clone != ""
+	}},
+	{"fresh", func(k rcKind) (string, string, string, string, bool) {
+		return "", k.fresh, "r." + k.fld, "", k.fresh != ""
 	}},
 }
 
-// rcWrites are the writes in the body, in the first pass, so that a later
-// pass of Go can see them. copy and store give the value of the loop
-// another name, and write through it.
-var rcWrites = []struct {
-	name  string
-	write func(k rcKind) (string, bool)
-}{
-	{"none", func(k rcKind) (string, bool) { return "", true }},
-	{"field", func(k rcKind) (string, bool) {
-		return map[string]string{"int": "t.sl[1] = 7", "ptr": "t.pts[1].x = 7", "map": "t.mp[0] = 7"}[k.name], true
-	}},
-	{"param", func(k rcKind) (string, bool) {
-		return map[string]string{"int": "a[1] = 7", "ptr": "a[1].x = 7", "map": "a[0] = 7"}[k.name], true
-	}},
-	{"value", func(k rcKind) (string, bool) { return "v.x = 7", k.name == "ptr" }},
-	{"copy", func(k rcKind) (string, bool) { return "q := v\n\t\t\tq.x = 7", k.name == "ptr" }},
-	{"store", func(k rcKind) (string, bool) { return "t.pt = v\n\t\t\tt.pt.x = 8", k.name == "ptr" }},
-	{"call", func(k rcKind) (string, bool) {
-		return map[string]string{"int": "set1(t.sl, 7)", "ptr": "setN(t.pts[1], 7)"}[k.name], k.name != "map"
-	}},
-}
+// rcWrites are the writes of the body: the names of rcKind.writes, and
+// rcall, a method of the receiver that writes each field. The writes
+// through the value (value to vset) are the same for each home, so only
+// the first local source has them.
+var rcWrites = []string{"none", "elem", "new", "cur", "curp", "curx", "move", "call", "rcall", "app", "ins", "sdel", "del", "reset", "value", "copy", "store", "arg", "vset"}
+
+var rcValueWrites = map[string]bool{"value": true, "copy": true, "store": true, "arg": true, "vset": true}
 
 // rcExcluded are the cases that the test does not run, with the reason for
-// each. They are holes of a range loop over a variable or a field, from
-// before issue #68: a range over a call does not have them.
-var rcExcluded = map[string]string{
-	"rc_int_var_call":  "a call in the body that writes the elements of the field of the range loop: the model reads them from the value of the field before the loop",
-	"rc_ptr_var_call":  "the same, through the pointers that the elements are",
-	"rc_ptr_var_value": "a write through the value of a range loop over a field of pointers: in Go the node of the field changes, and in the model only the copy",
-	"rc_ptr_var_copy":  "the same, through a copy of the value",
-}
+// each.
+var rcExcluded = map[string]string{}
 
 func rangeCallCases() []aliasCase {
 	var out []aliasCase
 	for _, k := range rcKinds {
 		for _, s := range rcSources {
-			pre, expr, ok := s.make(k)
+			pre, expr, home, post, ok := s.make(k)
 			if !ok {
 				continue
 			}
 			for _, w := range rcWrites {
-				write, ok := w.write(k)
-				if !ok {
+				var write string
+				switch {
+				case w == "none":
+				case w == "rcall":
+					write = "r.setAll(7)"
+				case rcValueWrites[w] && s.name == "localw":
 					continue
+				default:
+					write = strings.ReplaceAll(k.writes[w], "X", home)
+					if write == "" {
+						continue
+					}
 				}
-				name := strings.Join([]string{"rc", k.name, s.name, w.name}, "_")
+				name := strings.Join([]string{"rc", k.name, s.name, w}, "_")
 				var b strings.Builder
 				fmt.Fprintf(&b, "package aliasgen\n\n")
-				fmt.Fprintf(&b, "func case_%s(t *T, a %s) int {\n%s\tn := 0\n", name, k.param, pre)
-				fmt.Fprintf(&b, "\tfor _, v := range %s {\n", expr)
+				if strings.Contains(write, "slices.") {
+					fmt.Fprintf(&b, "import \"slices\"\n\n")
+				}
+				fmt.Fprintf(&b, "func case_%s(r *R, a %s) int {\n%s\tn := 0\n", name, k.typ, pre)
+				key := "_"
+				if strings.Contains(write, "[I]") {
+					key = "i"
+					write = strings.ReplaceAll(write, "[I]", "[i]")
+				}
+				fmt.Fprintf(&b, "\tfor %s, v := range %s {\n", key, expr)
 				if write != "" {
 					fmt.Fprintf(&b, "\t\tif n == 0 {\n\t\t\t%s\n\t\t}\n", write)
 				}
-				fmt.Fprintf(&b, "\t\tn = 10*n + %s\n\t}\n\treturn n\n}\n\n", k.read)
-				fmt.Fprintf(&b, "func Case_%s() (int, int, int) {\n\tt := newT()\n\ta := %s\n", name, k.arg)
-				fmt.Fprintf(&b, "\tr := case_%s(t, a)\n\treturn r, digest(t), %s\n}\n", name, k.dig)
+				fmt.Fprintf(&b, "\t\tn = 10*n + %s\n\t}\n%s\treturn n\n}\n\n", k.read, post)
+				fmt.Fprintf(&b, "func Case_%s() (int, int, int, int, int, int) {\n\tr := newR()\n\ta := %s\n", name, k.mk)
+				fmt.Fprintf(&b, "\tres := case_%s(r, a)\n", name)
+				fmt.Fprintf(&b, "\treturn res, dgIn(r.sl, r.pts, r.mp, r.ps, r.ar, r.aps), dgIn(r.in.sl, r.in.pts, r.in.mp, r.in.ps, r.in.ar, r.in.aps),\n")
+				fmt.Fprintf(&b, "\t\tdgIn(r.pin.sl, r.pin.pts, r.pin.mp, r.pin.ps, r.pin.ar, r.pin.aps), ptx(r.pt), %s\n}\n", strings.ReplaceAll(k.dig, "X", "a"))
 				out = append(out, aliasCase{name, b.String()})
 			}
 		}
 	}
 	return out
+}
+
+// rcEscapes are more cases of range loops: the value of a range over a
+// parameter of pointers leaves a function that writes no pointer, as a
+// result, in a slice that it returns, and as the argument of a call that
+// only reads it, and the callers write through the result; a write through
+// the value of a range over a map of pointers; a function literal that
+// writes the memory of the loop; a range with no value; and nested loops.
+var rcEscapes = []aliasCase{
+	{"rcx_find", `package aliasgen
+
+func rcFind(s []*N, x int) *N {
+	for _, v := range s {
+		if v.x == x {
+			return v
+		}
+	}
+	return nil
+}
+
+func Case_rcx_find() (int, int) {
+	r := newR()
+	p := rcFind(r.pts, 2)
+	p.x = 7
+	return pt1(r.pts), p.x
+}
+`},
+	{"rcx_collect", `package aliasgen
+
+func rcCollect(s []*N) []*N {
+	var out []*N
+	for _, v := range s {
+		out = append(out, v)
+	}
+	return out
+}
+
+func Case_rcx_collect() (int, int) {
+	r := newR()
+	c := rcCollect(r.pts)
+	c[1].x = 7
+	return pt1(r.pts), pt1(c)
+}
+`},
+	{"rcx_read", `package aliasgen
+
+func rcSum(s []*N) int {
+	n := 0
+	for _, v := range s {
+		n = 10*n + ptx(v)
+	}
+	return n
+}
+
+func Case_rcx_read() (int, int) {
+	r := newR()
+	return rcSum(r.pts), pt1(r.pts)
+}
+`},
+	{"rcx_mapptr", `package aliasgen
+
+func rcMapPtr(m map[int]*N) int {
+	n := 0
+	for _, v := range m {
+		v.x = 7
+		n += v.x
+	}
+	return n
+}
+
+func Case_rcx_mapptr() (int, int) {
+	m := map[int]*N{0: &N{x: 1}}
+	n := rcMapPtr(m)
+	return n, m[0].x
+}
+`},
+	{"rcx_lit", `package aliasgen
+
+func rcLit(r *R) int {
+	set := func() { r.sl[1] = 7 }
+	n := 0
+	for _, v := range r.sl {
+		if n == 0 {
+			set()
+		}
+		n = 10*n + v
+	}
+	return n
+}
+
+func Case_rcx_lit() (int, int) {
+	r := newR()
+	n := rcLit(r)
+	return n, at1(r.sl)
+}
+`},
+	{"rcx_litp", `package aliasgen
+
+func rcLitP(r *R) int {
+	set := func() { r.pts[1].x = 7 }
+	n := 0
+	for _, v := range r.pts {
+		if n == 0 {
+			set()
+		}
+		n = 10*n + v.x
+	}
+	return n
+}
+
+func Case_rcx_litp() (int, int) {
+	r := newR()
+	n := rcLitP(r)
+	return n, pt1(r.pts)
+}
+`},
+	{"rcx_index", `package aliasgen
+
+func rcIndex(r *R) int {
+	n := 0
+	for i := range r.pts {
+		r.pts[1].x = 7
+		n = 10*n + r.pts[i].x
+	}
+	for i := range r.in.sl {
+		r.in.sl[1] = 8
+		n = 10*n + r.in.sl[i]
+	}
+	return n
+}
+
+func Case_rcx_index() (int, int, int) {
+	r := newR()
+	n := rcIndex(r)
+	return n, pt1(r.pts), at1(r.in.sl)
+}
+`},
+	{"rcx_nested", `package aliasgen
+
+func rcNested(r *R) int {
+	n := 0
+	for _, s := range r.ps {
+		for _, v := range r.pts {
+			n = 10*n + v.x + s.p.x
+		}
+		r.pts[1].x = 7
+	}
+	return n
+}
+
+func Case_rcx_nested() (int, int) {
+	r := newR()
+	n := rcNested(r)
+	return n, pt1(r.pts)
+}
+`},
 }
 
 // switchCases: the switches of the grid, each with inputs where Go stops
@@ -240,6 +590,7 @@ func switchCallCases() []aliasCase {
 func TestCallsInCasesAndRanges(t *testing.T) {
 	lean := needLean(t)
 	cases := append(switchCallCases(), rangeCallCases()...)
+	cases = append(cases, rcEscapes...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	rejected := map[string]string{}

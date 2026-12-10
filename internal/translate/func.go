@@ -1998,32 +1998,44 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 			return
 		}
 		// Go evaluates the range expression one time. The model reads the
-		// elements from that value, so the body must not change the slice
-		// (other than its elements, for a variable). The result of a call
-		// (issue #68) is a value of its own in the model: if it can share
-		// memory with an argument, the body must not write that memory
-		// (checkRangeCalls).
-		root, _, _ := f.pathRoot(s.X)
-		_, isVar := ast.Unparen(s.X).(*ast.Ident)
-		ast.Inspect(s.Body, func(nd ast.Node) bool {
-			check := func(l ast.Expr) {
-				lr, _, _ := f.pathRoot(l)
-				if root != nil && lr != nil && t.info.Uses[lr] == t.info.Uses[root] {
-					if _, isID := ast.Unparen(l).(*ast.Ident); isID || !isVar {
+		// elements of a slice variable from the variable at each pass, as
+		// Go reads them from its memory, so the body must not give the
+		// variable a new value. Go copies an array before the loop, and
+		// the model reads the elements of an array, and of any other
+		// expression, from a copy of its value before the loop. The checks
+		// of copies that share memory (checkRanges) reject the writes in
+		// the body to the memory that the copy shares: the elements of a
+		// slice, and the memory that a pointer in the elements points to
+		// (issue #131). The result of a call (issue #68) is a value of its
+		// own in the model: if it can share memory with an argument, the
+		// body must not write that memory (checkRanges too).
+		_, isArray := u.(*types.Array)
+		isVar := false
+		if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && !isArray {
+			isVar = true
+			obj := t.info.Uses[id]
+			ast.Inspect(s.Body, func(nd ast.Node) bool {
+				check := func(l ast.Expr) {
+					if lid, ok := ast.Unparen(l).(*ast.Ident); ok && t.info.Uses[lid] == obj {
 						t.unsupported(l, "a change of the slice of a range loop in its body")
 					}
 				}
-			}
-			switch as := nd.(type) {
-			case *ast.AssignStmt:
-				for _, l := range as.Lhs {
-					check(l)
+				switch as := nd.(type) {
+				case *ast.AssignStmt:
+					for _, l := range as.Lhs {
+						check(l)
+					}
+				case *ast.IncDecStmt:
+					check(as.X)
+				case *ast.UnaryExpr:
+					// &a lets a call give the variable a new value.
+					if as.Op == token.AND {
+						check(as.X)
+					}
 				}
-			case *ast.IncDecStmt:
-				check(as.X)
-			}
-			return true
-		})
+				return true
+			})
+		}
 		if isVar {
 			src = f.ident(ast.Unparen(s.X).(*ast.Ident))
 		} else {
@@ -2154,8 +2166,9 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 // of a slice of pairs (fn is GoMap.orderSlice or GoString.runeSlice). The
 // range expression must be a variable that the body does not change, or a
 // call (issue #68), which Go evaluates one time, before the loop. A string
-// cannot change, and the body must not write the memory of a map that the
-// call can share with an argument (checkRangeCalls).
+// cannot change, and the body must not write the entries of the map, also
+// by a call, or the memory that the call can share with an argument
+// (checkRanges).
 func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	t := f.t
 	if rangeCallOf(t, s.X) != nil {
@@ -2172,6 +2185,13 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	ast.Inspect(s.Body, func(nd ast.Node) bool {
 		check := func(l ast.Expr) {
 			if lr, _, _ := f.pathRoot(l); lr != nil && t.info.Uses[lr] == obj {
+				// checkRanges can reject a write of an entry first.
+				pos := t.fset.Position(l.Pos())
+				for _, e := range t.errs {
+					if e.Pos == pos {
+						return
+					}
+				}
 				t.unsupported(l, "a change of the map or string of a range loop in its body")
 			}
 		}
