@@ -972,6 +972,19 @@ func (f *funcCtx) swapIdiom(s *ast.AssignStmt, ind int) bool {
 	return true
 }
 
+// appendValue gives the value of append(a, x, y) as pushes on the value of
+// a, for a move that checkAliasing accepts (issue #87). The values to
+// append are evaluated first, in order, as Go does.
+func (f *funcCtx) appendValue(call *ast.CallExpr, ind int) string {
+	cur := f.value(call.Args[0])
+	for _, x := range call.Args[1:] {
+		v := f.tmp("v")
+		f.line(ind, fmt.Sprintf("let %s := %s", v, strip(f.value(x))))
+		cur = fmt.Sprintf("(← %s.push %s)", atom(cur), v)
+	}
+	return cur
+}
+
 // appendStmt translates a = append(a, x, y), with the same variable a, to
 // pushes. Other uses of append can share memory between two slices.
 func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
@@ -1002,7 +1015,13 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable.
 		if types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
-			f.t.unsupportedShared(s, "append to a different slice: the two slices can share memory", f.ruleOfAppend(call))
+			if rule := f.ruleOfAppend(call); rule != RuleMove {
+				f.t.unsupportedShared(s, "append to a different slice: the two slices can share memory", rule)
+				return true
+			}
+			// A move (issue #87): x.f = append(a, v), with a not used
+			// after it.
+			f.assign(s.Lhs[0], f.appendValue(call, ind), ind)
 			return true
 		}
 		cur := f.value(s.Lhs[0])
@@ -1016,7 +1035,12 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 	}
 	src, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
 	if !ok || f.t.info.Uses[src] != f.t.info.Uses[l] {
-		f.t.unsupportedShared(s, "append to a different slice: the two slices can share memory", f.ruleOfAppend(call))
+		if rule := f.ruleOfAppend(call); rule != RuleMove {
+			f.t.unsupportedShared(s, "append to a different slice: the two slices can share memory", rule)
+			return true
+		}
+		// A move (issue #87): b = append(a, v), with a not used after it.
+		f.assign(s.Lhs[0], f.appendValue(call, ind), ind)
 		return true
 	}
 	if _, isParam := f.paramNames[f.t.info.Uses[l]]; isParam {
@@ -1104,6 +1128,32 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	}
 }
 
+// aliasCall: a call of a standard library function whose result
+// shares memory with a slice argument in Go (bytes.TrimSpace). The
+// model gives a copy, as for a slice expression.
+func (t *translator) aliasCall(e ast.Expr) (string, bool) {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return "", false
+	}
+	if op := t.stateOpOf(c); op != nil {
+		// b.Bytes() shares memory with the buffer.
+		if op.typ == "Buffer" && (op.method == "Bytes" || op.method == "Next") {
+			return "bytes.Buffer." + op.method, true
+		}
+		return "", false
+	}
+	fn := t.callee(c)
+	if fn == nil {
+		return "", false
+	}
+	m, ok := t.stdModel(fn)
+	if !ok || !m.alias {
+		return "", false
+	}
+	return fn.Pkg().Path() + "." + fn.Name(), true
+}
+
 // checkAliasing rejects code where two slices or two pointers can share
 // memory and a write through one can be seen through the other, because the
 // model treats a slice and a pointer as a value with one owner.
@@ -1147,6 +1197,8 @@ func (f *funcCtx) checkAliasing() {
 	var freshLocals map[types.Object]bool
 	fresh := func(e ast.Expr) bool {
 		switch x := ast.Unparen(e).(type) {
+		case *ast.CompositeLit:
+			return true // {…} for &T{…} in a literal of pointers
 		case *ast.UnaryExpr:
 			return x.Op == token.AND
 		case *ast.CallExpr:
@@ -1243,31 +1295,7 @@ func (f *funcCtx) checkAliasing() {
 		return true
 	})
 
-	// aliasCall: a call of a standard library function whose result
-	// shares memory with a slice argument in Go (bytes.TrimSpace). The
-	// model gives a copy, as for a slice expression.
-	aliasCall := func(e ast.Expr) (string, bool) {
-		c, ok := ast.Unparen(e).(*ast.CallExpr)
-		if !ok {
-			return "", false
-		}
-		if op := t.stateOpOf(c); op != nil {
-			// b.Bytes() shares memory with the buffer.
-			if op.typ == "Buffer" && (op.method == "Bytes" || op.method == "Next") {
-				return "bytes.Buffer." + op.method, true
-			}
-			return "", false
-		}
-		fn := t.callee(c)
-		if fn == nil {
-			return "", false
-		}
-		m, ok := t.stdModel(fn)
-		if !ok || !m.alias {
-			return "", false
-		}
-		return fn.Pkg().Path() + "." + fn.Name(), true
-	}
+	aliasCall := t.aliasCall
 	// returned: the calls of b.Bytes() that a return gives, where b is a
 	// local buffer that nothing else can write after the return.
 	returned := map[*ast.CallExpr]bool{}
@@ -1394,7 +1422,8 @@ func (f *funcCtx) checkAliasing() {
 		return true
 	}
 
-	checkLit := func(lit ast.Expr, moved ast.Expr) {
+	var checkLit func(lit ast.Expr, moved ast.Expr)
+	checkLit = func(lit ast.Expr, moved ast.Expr) {
 		at := f.stmtOf(lit)
 		u, ok := ast.Unparen(lit).(*ast.UnaryExpr)
 		var cl *ast.CompositeLit
@@ -1410,10 +1439,18 @@ func (f *funcCtx) checkAliasing() {
 			if kv, ok := e.(*ast.KeyValueExpr); ok {
 				e = kv.Value
 			}
+			// A literal in the literal holds copies too (issue #87).
+			checkLit(e, nil)
+			// A move or a copy that is not written (issue #87):
+			// localCopies, sharedCopies and checkStores follow the copy.
 			if isSliceVar(e) {
-				t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", f.ruleOfSliceCopy(e, nil, at))
+				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
+					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
+				}
 			} else if isView(e) && isSliceType(e) {
-				t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", f.ruleOfKeptView(f.viewRoot(e), at))
+				if rule := f.ruleOfKeptView(f.viewRoot(e), at); !copyOK(rule) || !f.localView(e) {
+					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
+				}
 			}
 			if writes && isPtr(e) && !freshAt(e, at) &&
 				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
@@ -1431,15 +1468,19 @@ func (f *funcCtx) checkAliasing() {
 					lhs = n.Lhs[i]
 				}
 				if isSliceVar(r) {
-					t.unsupportedShared(r, "a copy of a slice or map shares its memory", f.ruleOfSliceCopy(r, lhs, n))
+					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
+						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
+					}
 				}
 				if len(n.Lhs) == len(n.Rhs) && isView(r) && isSliceType(r) {
 					if _, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident); !ok {
 						rule := f.ruleOfKeptView(f.viewRoot(r), n)
-						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(se.X) == types.ExprString(n.Lhs[i]) {
+						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(se.X) == types.ExprString(n.Lhs[i]) && !hasCall(t.info, se.X) {
 							rule = RuleMove // s.items = s.items[1:]
 						}
-						t.unsupportedShared(r, "a slice that shares memory with an argument, stored in a struct, a slice or a map", rule)
+						if rule != RuleMove || !f.localView(r) {
+							t.unsupportedShared(r, "a slice that shares memory with an argument, stored in a struct, a slice or a map", rule)
+						}
 					}
 				}
 				// A move such as l.head = l.head.Next: the old value of the
@@ -1463,7 +1504,9 @@ func (f *funcCtx) checkAliasing() {
 					lhs = n.Names[i]
 				}
 				if isSliceVar(r) {
-					t.unsupportedShared(r, "a copy of a slice or map shares its memory", f.ruleOfSliceCopy(r, lhs, n))
+					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
+						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
+					}
 				}
 				if writes && isPtr(r) && !freshAt(r, n) {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
@@ -1472,14 +1515,21 @@ func (f *funcCtx) checkAliasing() {
 			}
 		case *ast.ReturnStmt:
 			for _, r := range n.Results {
+				// A return of a part of a local that holds new memory is a
+				// move (issue #87): the caller knows what the result
+				// shares (findResShares).
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					t.unsupportedShared(r, "return of a slice expression shares memory with the caller", f.ruleOfReturned(f.rootVar(se.X)))
+					if rule := f.ruleOfReturned(f.rootVar(se.X)); rule != RuleMove || !f.localView(se) || !isIdent(se.X) || !f.ownsMemory(f.rootVar(se.X)) {
+						t.unsupportedShared(r, "return of a slice expression shares memory with the caller", rule)
+					}
 				} else if name, ok := aliasCall(r); ok && f.localBytes(r) {
 					returned[ast.Unparen(r).(*ast.CallExpr)] = true
 				} else if ok {
 					t.unsupportedShared(r, "return of the result of "+name+" shares memory with the caller (return a copy)", f.ruleOfReturned(f.viewRoot(r)))
 				} else if isView(r) && isSliceType(r) {
-					t.unsupportedShared(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller", f.ruleOfReturned(f.viewRoot(r)))
+					if rule := f.ruleOfReturned(f.viewRoot(r)); rule != RuleMove || !isIdent(r) || !f.localView(r) || !f.ownsMemory(f.rootVar(r)) {
+						t.unsupportedShared(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller", rule)
+					}
 				}
 				if isSliceVar(r) && t.info.Uses[ast.Unparen(r).(*ast.Ident)] != f.appendParam() {
 					if _, isParam := f.paramNames[t.info.Uses[ast.Unparen(r).(*ast.Ident)]]; isParam {
@@ -1495,7 +1545,11 @@ func (f *funcCtx) checkAliasing() {
 			// A part of a slice that a call writes is a borrow (issue #85):
 			// checkBorrows checks it.
 			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) {
-				t.unsupportedShared(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)", f.ruleOfView(n, n.X))
+				// A move such as a = a[1:] (issue #87): sharedCopies
+				// and checkStores follow it.
+				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
+					t.unsupportedShared(n, "a slice expression in a function that writes a slice (the copy and the slice share memory)", rule)
+				}
 			}
 		case *ast.CallExpr:
 			if name, ok := aliasCall(n); ok && writesSlice && !returned[n] {

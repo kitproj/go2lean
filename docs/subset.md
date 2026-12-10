@@ -66,7 +66,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 
 ## Shared memory
 
-A slice parameter that a function writes (`a[i] = v`, a swap, or a call that writes it) is returned by the Lean function, and the caller takes it back. This is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared:
+A slice parameter that a function writes (`a[i] = v`, a swap, or a call that writes it) is returned by the Lean function, and the caller takes it back. This is the same as Go when no other slice shares the memory. The translator rejects the code where memory can be shared, other than a move or a copy that is not written (see "Moves and copies that are not written" below):
 
 - a copy of a slice variable (`b := a`),
 - a slice expression (`a[i:j]`) in a function that writes a slice or returns the slice expression, other than as the argument of a call that writes it (see "Places as arguments" below),
@@ -112,6 +112,15 @@ These are not errors: a write to the place that does not reach the shared memory
 **Stores that share memory (issue #104).** The checks above follow the locals. A value that goes into another place makes a second name that they do not follow: a field (`u.items = t.items`), an element (`rows[i] = t.items`), a map entry (`m[k] = t.s`), a parameter (`a = t.items`), a variable of the package, an argument of `append` (`rows = append(rows, t.items)`), an element of a literal that goes into one of these (`u.s = S{items: t.items}`), or a channel. The value can be a slice, a map, a pointer, or a struct or an array value with one in it. A store is an error if the value can share memory with a place that lives on: a parameter, a field, an element, `*p`, a variable of the package, a local that is read after the store, or the result of a call that can share the memory of an argument (`u.items = t.Items()`). This is so in a function that writes memory behind a slice, a map or a pointer (a store into a field of a pointer is such a write); a store into a variable of the package or a channel is an error in any function.
 
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`). A copy of a new pointer into a local is the same: `q := p` is an error in a function that writes through a pointer if `p` is read after it. A function that writes nothing can put a place of an argument in a local and return it (`var s S; s.items = t.items; return s`): the result of a call then shares memory with the argument, and the caller follows it as above.
+
+**Moves and copies that are not written (issue #87).** Some copies are the same in Go and in the model, and the translator accepts them:
+
+- a move: the first name is not used after the copy. `b := a` where `a` is not used after it, `s.items = items` where `items` is a local that is not used after it, `return S{items: items}`, `out := append(base, v)` where `base` is a local that is not used after it, and `s.items = s.items[:n]` (the field takes a part of its own value). Only one name is left, so it is the one owner, as in the model;
+- a copy that is not written: neither name is written while both are used. `b := a; return a[0] + b[len(b)-1]` is the same in Go and in the model, because no write can be seen through the other name.
+
+A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, a use in a function literal, and any use in a function with `goto`. A use past a `return` that follows the copy does not count, if no `break`, `continue` or `goto` is between them. A use in the other branch of an `if` does not count. An `append` writes past the length of the slice, so it is a write only for a copy that can see it: the result of an `append` or of a call. The check is in one place, `internal/translate/liveness.go`, and the checks of #98, #100 and #104 use it too.
+
+These are still errors: a move of a parameter, a field, an element or a variable of the package (the place lives on, so it is not a move); a part of a slice that is returned, unless it is a part of a local that owns new memory (`b := make([]int, n); …; return b[:k]`); and the moves of pointers (`q := p`, `&x`), which need steps 3 and 5 of `docs/design/shared-memory.md`.
 
 The library functions follow these rules:
 

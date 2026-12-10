@@ -68,6 +68,10 @@ func (t *translator) unsupportedShared(n ast.Node, what, rule string) string {
 type sharedFacts struct {
 	parent  map[ast.Node]ast.Node
 	loops   []ast.Node                    // the for and range statements
+	lits    []*ast.FuncLit                // the function literals
+	jumps   []*ast.BranchStmt             // break, continue and goto
+	gotos   bool                          // the body has a goto
+	odd     map[types.Object]bool         // variables that take a value not in sources
 	uses    map[types.Object][]*ast.Ident // the uses of each variable
 	inLit   map[*ast.Ident]bool           // uses in a function literal
 	setOnly map[*ast.Ident]bool           // a use that is the left side of =
@@ -90,6 +94,7 @@ func (f *funcCtx) facts() *sharedFacts {
 		setOnly: map[*ast.Ident]bool{},
 		sources: map[types.Object][]ast.Expr{},
 		written: map[types.Object]bool{},
+		odd:     map[types.Object]bool{},
 	}
 	t.shared[f.fd] = s
 	if f.fd.Body == nil {
@@ -125,8 +130,16 @@ func (f *funcCtx) facts() *sharedFacts {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			lits++
-		case *ast.ForStmt, *ast.RangeStmt:
+			s.lits = append(s.lits, n)
+		case *ast.ForStmt:
 			s.loops = append(s.loops, n)
+		case *ast.BranchStmt:
+			if n.Tok != token.FALLTHROUGH {
+				s.jumps = append(s.jumps, n)
+			}
+			if n.Tok == token.GOTO {
+				s.gotos = true
+			}
 		case *ast.Ident:
 			if o, ok := t.info.Uses[n].(*types.Var); ok {
 				s.uses[o] = append(s.uses[o], n)
@@ -143,6 +156,11 @@ func (f *funcCtx) facts() *sharedFacts {
 				}
 				if n.Tok == token.ASSIGN {
 					s.setOnly[id] = true
+				}
+				if len(n.Lhs) != len(n.Rhs) {
+					if o := obj(id); o != nil {
+						s.odd[o] = true // x, ok := m[k]
+					}
 				}
 				if len(n.Lhs) == len(n.Rhs) {
 					if o := obj(id); o != nil {
@@ -164,9 +182,34 @@ func (f *funcCtx) facts() *sharedFacts {
 					}
 				}
 			}
+			if len(n.Values) > 0 && len(n.Values) != len(n.Names) {
+				for _, id := range n.Names {
+					if o := obj(id); o != nil {
+						s.odd[o] = true
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			s.loops = append(s.loops, n)
+			for _, e := range []ast.Expr{n.Key, n.Value} {
+				if id, ok := e.(*ast.Ident); ok {
+					if o := obj(id); o != nil {
+						s.odd[o] = true // a copy of an element
+					}
+				}
+			}
 		case *ast.IncDecStmt:
 			write(n.X)
 		case *ast.CallExpr:
+			// append(a, …), and the functions that append, write the
+			// memory of a past its length.
+			if len(n.Args) > 0 && (t.isBuiltinAppend(n) || t.isStdAppend(n)) {
+				if id, _ := t.placeRoot(n.Args[0]); id != nil {
+					if o := obj(id); o != nil {
+						s.written[o] = true
+					}
+				}
+			}
 			for _, a := range t.inoutArgs(n) {
 				if id, _ := t.placeRoot(a); id != nil {
 					if o := obj(id); o != nil {
@@ -278,60 +321,6 @@ func (f *funcCtx) parentOf(n ast.Node) ast.Node {
 		}
 		return p
 	}
-}
-
-// liveAfter tells whether a variable can be read after the statement at:
-// a read later in the text, a read in a loop around at (for a variable
-// declared outside the loop), or a read in a function literal. A variable
-// of the package is always live.
-func (f *funcCtx) liveAfter(v *types.Var, at ast.Node) bool {
-	if v == nil || isGlobalVar(v) || !f.isLocalVar(v) && !f.isParamVar(v) {
-		return true
-	}
-	s := f.facts()
-	var loops []ast.Node
-	for _, l := range s.loops {
-		if l.Pos() <= at.Pos() && at.End() <= l.End() && !(v.Pos() >= l.Pos() && v.Pos() < l.End()) {
-			loops = append(loops, l)
-		}
-	}
-	for _, id := range s.uses[v] {
-		if s.setOnly[id] || (id.Pos() >= at.Pos() && id.End() <= at.End()) {
-			continue
-		}
-		if s.inLit[id] {
-			return true
-		}
-		if id.Pos() >= at.End() {
-			if len(loops) == 0 && f.otherBranch(at, id) {
-				continue
-			}
-			return true
-		}
-		for _, l := range loops {
-			if id.Pos() >= l.Pos() && id.End() <= l.End() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// otherBranch tells whether the use id is in the other branch of an if
-// statement around at, so that it does not run after at.
-func (f *funcCtx) otherBranch(at ast.Node, id *ast.Ident) bool {
-	s := f.facts()
-	in := func(n ast.Node, x ast.Node) bool {
-		return n != nil && x.Pos() >= n.Pos() && x.End() <= n.End()
-	}
-	for p := s.parent[at]; p != nil; p = s.parent[p] {
-		if is, ok := p.(*ast.IfStmt); ok && is.Else != nil {
-			if in(is.Body, at) && in(is.Else, id) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // walks tells whether the variable takes a step from its own place, as in
@@ -757,4 +746,122 @@ func (f *funcCtx) aliasArg(c *ast.CallExpr) ast.Expr {
 		return c.Args[0]
 	}
 	return c
+}
+
+// copyOK tells whether the rule of a copy of a slice or a map is one that
+// the translator accepts (issue #87): a move, or a copy where neither name
+// is written. The checks of copies (localCopies, sharedCopies,
+// checkStores) follow the copy after it, and reject a write that the other
+// name sees.
+func copyOK(rule string) bool {
+	return rule == RuleMove || rule == RuleNoWrite
+}
+
+// localView tells whether the view e, which ruleOfView or ruleOfKeptView
+// call a move, is one that the translator accepts (issue #87): a part of a
+// slice (not of an array or a string) in a local or in a field or an
+// element (not of a variable of the package), or a local that holds one. A
+// parameter is an error: a = a[1:] on a parameter that the function writes
+// gives the caller the part, and Go writes the caller's slice.
+func (f *funcCtx) localView(e ast.Expr) bool {
+	t := f.t
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SliceExpr:
+		if _, ok := t.typeOf(x.X).Underlying().(*types.Slice); !ok {
+			return false
+		}
+		r := f.rootVar(x.X)
+		if r == nil || isGlobalVar(r) {
+			return false
+		}
+		if isIdent(x.X) {
+			return f.isLocalVar(r) // a = a[1:]
+		}
+		return true // p.items = p.items[1:]
+	case *ast.Ident:
+		v, _ := t.info.Uses[x].(*types.Var)
+		return v != nil && f.isLocalVar(v)
+	}
+	return false
+}
+
+func isIdent(e ast.Expr) bool {
+	_, ok := ast.Unparen(e).(*ast.Ident)
+	return ok
+}
+
+// appendDecl tells whether the call of append is the value of a new
+// variable: b := append(a, v) or var b = append(a, v).
+func (f *funcCtx) appendDecl(c *ast.CallExpr) bool {
+	switch p := f.parentOf(c).(type) {
+	case *ast.AssignStmt:
+		return p.Tok == token.DEFINE && len(p.Lhs) == len(p.Rhs)
+	case *ast.ValueSpec:
+		return len(p.Names) == len(p.Values)
+	}
+	return false
+}
+
+// ownsMemory tells whether each value of the local v is new memory: the
+// zero value, a literal, make, the result of a call that shares no
+// argument (findResShares; bytes.TrimSpace shares its argument), a move of
+// another such local, and v itself after append or a slice expression (v =
+// append(v, x), v = v[1:]). A value of a range, of a tuple, of a parameter,
+// a field or an element is not.
+func (f *funcCtx) ownsMemory(v *types.Var) bool {
+	return f.ownsN(v, 4)
+}
+
+func (f *funcCtx) ownsN(v *types.Var, depth int) bool {
+	t := f.t
+	s := f.facts()
+	if depth == 0 || v == nil || !f.isLocalVar(v) || s.odd[v] {
+		return false
+	}
+	for _, src := range s.sources[v] {
+		e := ast.Unparen(src)
+		for {
+			if se, ok := e.(*ast.SliceExpr); ok {
+				e = ast.Unparen(se.X)
+				continue
+			}
+			if c, ok := e.(*ast.CallExpr); ok && t.isBuiltinAppend(c) && len(c.Args) > 0 {
+				e = ast.Unparen(c.Args[0])
+				continue
+			}
+			break
+		}
+		if newSlice(t, e) {
+			continue
+		}
+		switch x := e.(type) {
+		case *ast.CallExpr:
+			if t.resultShares(x) {
+				return false
+			}
+			continue
+		case *ast.Ident:
+			w, _ := t.info.Uses[x].(*types.Var)
+			if w == v || f.ownsN(w, depth-1) {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// isNamedResult tells whether v is a named result of the function.
+func (f *funcCtx) isNamedResult(v *types.Var) bool {
+	if f.fd == nil || f.fd.Type.Results == nil {
+		return false
+	}
+	for _, fl := range f.fd.Type.Results.List {
+		for _, id := range fl.Names {
+			if f.t.info.Defs[id] == v {
+				return true
+			}
+		}
+	}
+	return false
 }

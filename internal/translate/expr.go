@@ -633,7 +633,16 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 						return val{s: cur}
 					}
 				}
-				return val{s: t.unsupportedShared(c, "append other than a = append(a, …)", f.ruleOfAppend(c))}
+				// A move (issue #87): b := append(a, v), with a not used
+				// after it. sharedCopies follows b as a copy of a.
+				if rule := f.ruleOfAppend(c); rule != RuleMove || c.Ellipsis.IsValid() || len(c.Args) < 2 || !f.appendDecl(c) {
+					return val{s: t.unsupportedShared(c, "append other than a = append(a, …)", rule)}
+				}
+				cur := f.value(c.Args[0])
+				for _, x := range c.Args[1:] {
+					cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
+				}
+				return val{s: cur}
 			case "delete":
 				return val{s: t.unsupported(c, "delete other than as a statement on a map variable")}
 			}

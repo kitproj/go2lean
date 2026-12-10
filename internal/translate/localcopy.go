@@ -177,13 +177,9 @@ func (lc *localCopies) declared(v *types.Var) bool {
 	return v.Pos() >= lc.body.Pos() && v.Pos() < lc.body.End()
 }
 
-// live tells whether v can be read after the statement at.
+// live tells whether v can be read after the statement at (liveAfter).
 func (lc *localCopies) live(v *types.Var, at ast.Node) bool {
-	f := lc.f
-	if f.fd == nil || f.fd.Body == nil || at == nil {
-		return true
-	}
-	return f.liveAfter(v, at)
+	return lc.f.liveAfter(v, at)
 }
 
 // rule gives "" if the local v is new on each path, else the rule that
@@ -282,9 +278,19 @@ func (lc *localCopies) ruleOfElem(el ast.Expr, at ast.Node) string {
 		}
 		return ""
 	case *ast.Ident:
-		// checkAliasing rejects a copy of a slice, map or pointer
-		// variable in a literal.
-		return ""
+		if isNil(t.info, x) {
+			return ""
+		}
+		v, _ := t.info.Uses[x].(*types.Var)
+		if _, ptr := ty.Underlying().(*types.Pointer); v == nil || ptr {
+			// checkAliasing rejects a copy of a pointer in a function
+			// that writes through a pointer.
+			return ""
+		}
+		// A slice or a map variable (issue #87): checkAliasing accepts a
+		// move or a copy that is not written. The literal is new only if
+		// v is a local that is not used after it and holds new memory.
+		return lc.ruleOfRef(v, at)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
 			if cl, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok {
@@ -297,6 +303,71 @@ func (lc *localCopies) ruleOfElem(el ast.Expr, at ast.Node) string {
 		return ""
 	}
 	return lc.ruleOfPlace(el, at)
+}
+
+// ruleOfRef gives "" if a copy of the slice or map variable v at the
+// statement at is a move of new memory: v is a local of the body that is
+// not used after at, and each value that it takes is new (refValues).
+func (lc *localCopies) ruleOfRef(v *types.Var, at ast.Node) string {
+	f := lc.f
+	switch {
+	case isGlobalVar(v), lc.params[v], f.isParamVar(v), !lc.declared(v):
+		return RuleHeap // the caller or the rest of the program has it
+	case lc.live(v, at):
+		return RuleHeap // two names
+	}
+	return lc.refValues(v)
+}
+
+// refValues gives "" if each value of the slice or map local v is new
+// memory: the zero value, a literal, make, the result of a call that shares
+// no argument, a move of another such local, and v itself after append or a
+// slice expression (v = append(v, x), v = v[1:]).
+func (lc *localCopies) refValues(v *types.Var) string {
+	if r, ok := lc.memo[v]; ok {
+		return r
+	}
+	if lc.busy[v] {
+		return ""
+	}
+	lc.busy[v] = true
+	r := ""
+	for _, s := range lc.srcs[v] {
+		if s.zero {
+			continue
+		}
+		if s.rng || s.tuple || s.e == nil {
+			r = RuleHeap
+			if c, ok := ast.Unparen(s.e).(*ast.CallExpr); ok && s.tuple && !lc.f.t.resultShares(c) {
+				r = "" // b, err := f(): new memory
+			}
+			if r != "" {
+				break
+			}
+			continue
+		}
+		e := ast.Unparen(s.e)
+		for {
+			if se, ok := e.(*ast.SliceExpr); ok {
+				e = ast.Unparen(se.X)
+				continue
+			}
+			if c, ok := e.(*ast.CallExpr); ok && lc.f.t.isBuiltinAppend(c) && len(c.Args) > 0 {
+				e = ast.Unparen(c.Args[0])
+				continue
+			}
+			break
+		}
+		if id, ok := e.(*ast.Ident); ok && lc.f.t.info.Uses[id] == v {
+			continue // v = append(v, x), v = v[1:]
+		}
+		if r = lc.ruleOfElem(e, s.at); r != "" {
+			break
+		}
+	}
+	delete(lc.busy, v)
+	lc.memo[v] = r
+	return r
 }
 
 // ruleOfPlace is the rule for a copy of the place e (or of a part of it) at
@@ -434,19 +505,9 @@ func isBlank(e ast.Expr) bool {
 	return ok && id.Name == "_"
 }
 
-// after tells whether the write w can run after the copy at: later in the
-// text, or in a loop around both that does not declare v.
+// after tells whether w can run after the copy at of v (runsAfter).
 func (lc *localCopies) after(v *types.Var, at, w ast.Node) bool {
-	if w.Pos() >= at.End() {
-		return true
-	}
-	for _, l := range lc.loops {
-		in := func(n ast.Node) bool { return n.Pos() >= l.Pos() && n.End() <= l.End() }
-		if in(at) && in(w) && !(v.Pos() >= l.Pos() && v.Pos() < l.End()) {
-			return true
-		}
-	}
-	return false
+	return lc.f.runsAfter(v, at, w)
 }
 
 // write checks a write through the local v at the place l. buf: a write
