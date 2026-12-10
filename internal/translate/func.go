@@ -176,6 +176,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkParamWrites(fd.Body, allPs)
 	f.t.stateCopies(f.fd.Body)
 	f.checkAppendRet()
+	f.checkMutexUse(fd.Body)
 
 	// Contracts. They must be read before the body, because the results
 	// are added to the function scope.

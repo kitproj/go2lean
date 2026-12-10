@@ -118,14 +118,15 @@ func Run(dir string, opts Options) (*Report, error) {
 
 	// Go.
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
 	goTest.WriteString(goHelpers)
+	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
-	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n")
+	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n\tgo2leanMain(t, []func() string{\n")
 	for i, c := range calls {
-		fmt.Fprintf(&goTest, "\tgo2leanRun(%d, func() string {\n%s\t})\n", i, goCall(c.fn, c.args))
+		fmt.Fprintf(&goTest, "\t\t// %d\n\t\tfunc() string {\n%s\t\t},\n", i, goCall(c.fn, c.args))
 	}
-	goTest.WriteString("}\n")
+	goTest.WriteString("\t})\n}\n")
 	goOut, err := runGo(dir, goTest.String())
 	if err != nil {
 		return nil, err
@@ -722,6 +723,108 @@ func go2leanEsc(s string) string {
 		}
 	}
 	return string(b)
+}
+
+`
+
+// goChildHelpers runs the calls in a child process, the test binary again,
+// so that a call that ends the process (os.Exit, log.Fatal, a fatal error of
+// the run time such as "sync: unlock of unlocked mutex") or that never
+// returns (a deadlock) has a result too: the parent prints "exit N" (the
+// status of the process), "fatal" or "hang" for that call, and starts a new
+// child at the next call. The Lean side prints "exit N" for GoError.exit,
+// and never "fatal" or "hang".
+const goChildHelpers = `const go2leanHang = 20 * time.Second
+
+func go2leanMain(t *testing.T, calls []func() string) {
+	if s := os.Getenv("GO2LEAN_DIFF_FROM"); s != "" {
+		from, _ := strconv.Atoi(s)
+		for i := from; i < len(calls); i++ {
+			fmt.Printf("CALL %d\n", i)
+			go2leanRun(i, calls[i])
+		}
+		fmt.Println("DONE")
+		return
+	}
+	for from := 0; from < len(calls); {
+		next, err := go2leanChild(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from = next
+	}
+}
+
+// go2leanChild runs the calls from the index from in a child process, and
+// gives the index of the next call to run.
+func go2leanChild(from int) (int, error) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGo2LeanDiff$")
+	cmd.Env = append(os.Environ(), "GO2LEAN_DIFF_FROM="+strconv.Itoa(from))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return 0, err
+	}
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	lines := make(chan string)
+	go func() {
+		sc := bufio.NewScanner(out)
+		sc.Buffer(nil, 1<<24)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	cur := -1
+	timer := time.NewTimer(go2leanHang)
+	defer timer.Stop()
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				werr := cmd.Wait()
+				if cur < 0 {
+					return 0, fmt.Errorf("the child process ended before a call: %v\n%s", werr, stderr.String())
+				}
+				var ee *exec.ExitError
+				switch {
+				case strings.Contains(stderr.String(), "fatal error:"):
+					fmt.Printf("RESULT %d fatal\n", cur)
+				case werr == nil:
+					fmt.Printf("RESULT %d exit 0\n", cur)
+				case errors.As(werr, &ee) && ee.ExitCode() >= 0:
+					fmt.Printf("RESULT %d exit %d\n", cur, ee.ExitCode())
+				default:
+					return 0, fmt.Errorf("call %d: %v\n%s", cur, werr, stderr.String())
+				}
+				return cur + 1, nil
+			}
+			if line == "DONE" {
+				for range lines {
+				}
+				return 1 << 62, cmd.Wait()
+			}
+			if rest, ok := strings.CutPrefix(line, "CALL "); ok {
+				cur, _ = strconv.Atoi(rest)
+				timer.Reset(go2leanHang)
+				continue
+			}
+			fmt.Println(line)
+		case <-timer.C:
+			_ = cmd.Process.Kill()
+			for range lines {
+			}
+			_ = cmd.Wait()
+			if cur < 0 {
+				return 0, fmt.Errorf("the child process did not start a call")
+			}
+			fmt.Printf("RESULT %d hang\n", cur)
+			return cur + 1, nil
+		}
+	}
 }
 
 `
