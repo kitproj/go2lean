@@ -10,10 +10,11 @@ import (
 
 // The open GitHub issues that add a construct or a standard library model.
 const (
-	issueErrors   = 40 // the parts of errors.Is, errors.As and error types that stay
-	issueClosures = 45 // closures and function values
-	issueLanguage = 61 // the language constructs that stay: package-level variables that change, == nil on a slice or a function
-	issueInit     = 69 // init functions that do more than give package-level variables a value
+	issueErrors   = 40  // the parts of errors.Is, errors.As and error types that stay
+	issueClosures = 45  // closures and function values
+	issueLanguage = 61  // the language constructs that stay: package-level variables that change, == nil on a slice or a function
+	issueInit     = 69  // init functions that fill package-level variables
+	issuePkgState = 134 // package-level variables that change
 	// issueOtherModules is the issue for the Lean of a package of another
 	// module: its owner ships it with the module.
 	issueOtherModules = 78

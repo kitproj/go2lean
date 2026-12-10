@@ -50,6 +50,7 @@ func (t *translator) newScope() *scope {
 	byObj := map[types.Object]ast.Node{}
 	methods := map[string][]types.Object{} // method name -> methods of the package
 	var roots []types.Object
+	var inits []*ast.FuncDecl
 	add := func(obj types.Object, node ast.Node) {
 		if obj == nil {
 			return
@@ -71,6 +72,9 @@ func (t *translator) newScope() *scope {
 				}
 				if hasDirective(d.Doc) {
 					roots = append(roots, obj)
+				}
+				if d.Recv == nil && d.Name.Name == "init" {
+					inits = append(inits, d)
 				}
 			case *ast.GenDecl:
 				for _, sp := range d.Specs {
@@ -105,60 +109,90 @@ func (t *translator) newScope() *scope {
 	for _, r := range roots {
 		mark(r)
 	}
-	for len(queue) > 0 {
-		obj := queue[0]
-		queue = queue[1:]
-		node := byObj[obj]
-		if fd, ok := node.(*ast.FuncDecl); ok && fd.Doc != nil {
-			// A contract can name functions, as in //lean:ensures result == f(x).
-			for _, c := range fd.Doc.List {
-				if !strings.HasPrefix(c.Text, "//lean:") {
-					continue
-				}
-				for _, name := range identRE.FindAllString(c.Text, -1) {
-					mark(t.pkg.Scope().Lookup(name))
-					for _, m := range methods[name] {
-						mark(m)
+	drain := func() {
+		for len(queue) > 0 {
+			obj := queue[0]
+			queue = queue[1:]
+			node := byObj[obj]
+			if fd, ok := node.(*ast.FuncDecl); ok && fd.Doc != nil {
+				// A contract can name functions, as in //lean:ensures result == f(x).
+				for _, c := range fd.Doc.List {
+					if !strings.HasPrefix(c.Text, "//lean:") {
+						continue
 					}
-				}
-			}
-		}
-		ast.Inspect(node, func(n ast.Node) bool {
-			id, ok := n.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			used := t.info.Uses[id]
-			switch u := used.(type) {
-			case *types.Func:
-				u = u.Origin()
-				if u.Pkg() != t.pkg {
-					return true
-				}
-				if sig, ok := u.Type().(*types.Signature); ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
-					// A call of an interface method can reach each method of that name.
-					for _, m := range methods[u.Name()] {
-						mark(m)
-					}
-					return true
-				}
-				mark(u)
-			case *types.Var:
-				mark(u.Origin())
-			case *types.TypeName:
-				mark(u)
-				// A value of an error type as an error uses its Error and
-				// Unwrap methods (the ErrType instance).
-				if t.errTypeOf(u.Type()) != nil {
-					for _, m := range []string{"Error", "Unwrap"} {
-						if fn := errMethod(u, m); fn != nil {
-							mark(fn)
+					for _, name := range identRE.FindAllString(c.Text, -1) {
+						mark(t.pkg.Scope().Lookup(name))
+						for _, m := range methods[name] {
+							mark(m)
 						}
 					}
 				}
 			}
-			return true
-		})
+			ast.Inspect(node, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				used := t.info.Uses[id]
+				switch u := used.(type) {
+				case *types.Func:
+					u = u.Origin()
+					if u.Pkg() != t.pkg {
+						return true
+					}
+					if sig, ok := u.Type().(*types.Signature); ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
+						// A call of an interface method can reach each method of that name.
+						for _, m := range methods[u.Name()] {
+							mark(m)
+						}
+						return true
+					}
+					mark(u)
+				case *types.Var:
+					mark(u.Origin())
+				case *types.TypeName:
+					mark(u)
+					// A value of an error type as an error uses its Error and
+					// Unwrap methods (the ErrType instance).
+					if t.errTypeOf(u.Type()) != nil {
+						for _, m := range []string{"Error", "Unwrap"} {
+							if fn := errMethod(u, m); fn != nil {
+								mark(fn)
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	// An init function that uses a reachable declaration is reachable: it
+	// can write a variable that a reachable function reads (issue #69).
+	for {
+		drain()
+		added := false
+		for _, fd := range inits {
+			obj := t.info.Defs[fd.Name]
+			if s.reach[obj] {
+				continue
+			}
+			uses := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if u := t.info.Uses[id]; u != nil && s.reach[u] {
+						uses = true
+					}
+				}
+				return !uses
+			})
+			if uses {
+				mark(obj)
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
 	}
 	return s
 }

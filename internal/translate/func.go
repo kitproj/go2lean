@@ -1089,7 +1089,7 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		f.line(ind, fmt.Sprintf("%s ← %s.pushAll %s", a, a, atom(f.spreadValue(call.Args[1]))))
 		return true
 	}
-	if len(call.Args) > 2 && refersTo(f.t.info, call.Args[2:], map[types.Object]ast.Expr{f.t.info.Uses[l]: nil}) {
+	if len(call.Args) > 2 && refersTo(f.t.info, call.Args[2:], map[types.Object]bool{f.t.info.Uses[l]: true}) {
 		// a = append(a, 1, len(a)): Go evaluates the values before the
 		// append, so a later value reads the old a.
 		f.assign(s.Lhs[0], f.appendValue(call, ind), ind)

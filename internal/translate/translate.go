@@ -415,9 +415,11 @@ type translator struct {
 	// (see errors.go).
 	sentinels map[types.Object]bool
 
-	// initValues gives the value that the init functions give a
-	// package-level variable (see initAssignments).
-	initValues map[types.Object]ast.Expr
+	// initWritten are the package-level variables that an init function
+	// writes, and initSpecs their declarations: their values are the
+	// result of the init functions (see vars.go).
+	initWritten map[types.Object]bool
+	initSpecs   []*ast.ValueSpec
 
 	// impls gives, for each interface of the package, the struct types of
 	// the package that implement it. See interfaceDecl.
@@ -1395,6 +1397,8 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString("\n")
 		b.WriteString(text)
 	}
+	// The init functions run after the variables have their values.
+	b.WriteString(t.initSection(inits))
 
 	t.dispatched = map[string]bool{}
 	// The ErrType instance of an error type comes after its methods.
