@@ -39,3 +39,11 @@ func Val() any {
 	var v atomic.Value
 	return v.Load()
 }
+
+type Holder struct {
+	m sync.Map
+}
+
+func (h *Holder) Put(k string) {
+	h.m.Store(k, 1)
+}

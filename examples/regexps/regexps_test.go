@@ -46,3 +46,16 @@ func TestRegexps(t *testing.T) {
 		t.Error("Battery")
 	}
 }
+
+func TestLimits(t *testing.T) {
+	want := []bool{true, false, true, false, true, false, false, true, false, false, true, false, false, true, true, false, false, false, true, true, true, false, true, false, true}
+	if got := Limits(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Limits %v", got)
+	}
+	if got := Octal("a\nb ab \x00\x07 A"); got != "<a\nb> <ab> <\x00\x07> <A>" {
+		t.Errorf("Octal %q", got)
+	}
+	if got := SameName("aab"); got != "<aa><b>" {
+		t.Errorf("SameName %q", got)
+	}
+}

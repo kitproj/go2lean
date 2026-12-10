@@ -47,28 +47,28 @@ inductive GoAny where
   | .err e => some e
   | _ => none
 
-/-- `func (c *Counter) Inc() int64` (syncs.go:20) -/
-def Counter.Inc (c : (Option Counter)) : GoM (Int64 × (Option Counter)) := do
+/-- `func (c *Counter) Inc() int64` (syncs.go:24) -/
+def Counter.Inc (c : (Option Counter)) : GoIO (Int64 × (Option Counter)) := do
   let mut c_1 := c
-  let r ← Std.atomicAdd ((← Ptr.get c_1).n) 1
+  let r ← Std.atomicAdd (← Std.syncShared ((← Ptr.get c_1).n)) 1
   c_1 ← Ptr.modify c_1 (fun s0 => pure { s0 with n := r.2 })
   return (r.1, c_1)
 
 /-- The contract of `Inc`. -/
 abbrev Counter.Inc.spec : Prop :=
   ∀ (c : (Option Counter)),
-    ⦃ c ≠ none ⦄ Counter.Inc c ⦃ fun _ => True ⦄
+    ⦃ fun _ => c ≠ none ⦄ Counter.Inc c ⦃ fun _ _ => True ⦄
 
-/-- `func (c *Counter) Get() int64` (syncs.go:27) -/
-def Counter.Get (c : (Option Counter)) : GoM Int64 := do
-  return Std.atomicLoad ((← Ptr.get c).n)
+/-- `func (c *Counter) Get() int64` (syncs.go:31) -/
+def Counter.Get (c : (Option Counter)) : GoIO Int64 := do
+  return Std.atomicLoad (← Std.syncShared ((← Ptr.get c).n))
 
 /-- The contract of `Get`. -/
 abbrev Counter.Get.spec : Prop :=
   ∀ (c : (Option Counter)),
-    ⦃ c ≠ none ⦄ Counter.Get c ⦃ fun _ => True ⦄
+    ⦃ fun _ => c ≠ none ⦄ Counter.Get c ⦃ fun _ _ => True ⦄
 
-/-- `func CountTo(n int) int` (syncs.go:35) -/
+/-- `func CountTo(n int) int` (syncs.go:39) -/
 def CountTo (n : Int64) : GoM Int64 := do
   let mut c : Int64 := 0
   let mut i : Int64 := 0
@@ -88,7 +88,7 @@ abbrev CountTo.spec : Prop :=
   ∀ (n : Int64),
     ⦃ (0 ≤ n.toInt) ∧ (n.toInt ≤ 1000) ⦄ CountTo n ⦃ fun result => result.toInt = n.toInt ⦄
 
-/-- `func AddAll(xs []int32) int32` (syncs.go:48) -/
+/-- `func AddAll(xs []int32) int32` (syncs.go:52) -/
 def AddAll (xs : (Slice Int32)) : GoM Int32 := do
   let mut c : Int32 := 0
   let mut i : Int64 := 0
@@ -108,7 +108,7 @@ abbrev AddAll.spec : Prop :=
   ∀ (xs : (Slice Int32)),
     ⦃ (xs.size : Int) < 1000 ⦄ AddAll xs ⦃ fun _ => True ⦄
 
-/-- `func Swap(old uint64, v uint64) uint64` (syncs.go:61) -/
+/-- `func Swap(old uint64, v uint64) uint64` (syncs.go:65) -/
 def Swap (old : UInt64) (v : UInt64) : GoM UInt64 := do
   let mut c : UInt64 := 0
   let r ← Std.atomicStore c old
@@ -122,7 +122,7 @@ abbrev Swap.spec : Prop :=
   ∀ (old : UInt64) (v : UInt64),
     ⦃ True ⦄ Swap old v ⦃ fun result => (result.toNat : Int) = (old.toNat : Int) ⦄
 
-/-- `func SwapNew(old uint64, v uint64) uint64` (syncs.go:70) -/
+/-- `func SwapNew(old uint64, v uint64) uint64` (syncs.go:74) -/
 def SwapNew (old : UInt64) (v : UInt64) : GoM UInt64 := do
   let mut c : UInt64 := 0
   let r ← Std.atomicStore c old
@@ -136,7 +136,7 @@ abbrev SwapNew.spec : Prop :=
   ∀ (old : UInt64) (v : UInt64),
     ⦃ True ⦄ SwapNew old v ⦃ fun result => (result.toNat : Int) = (v.toNat : Int) ⦄
 
-/-- `func Claim(already bool) bool` (syncs.go:80) -/
+/-- `func Claim(already bool) bool` (syncs.go:84) -/
 def Claim (already : Bool) : GoM Bool := do
   let mut f : Bool := false
   let r ← Std.atomicStore f already
@@ -150,7 +150,7 @@ abbrev Claim.spec : Prop :=
   ∀ (already : Bool),
     ⦃ True ⦄ Claim already ⦃ fun result => (result = true) ↔ (¬ (already = true)) ⦄
 
-/-- `func CAS(cur int32, old int32, new int32) int32` (syncs.go:89) -/
+/-- `func CAS(cur int32, old int32, new int32) int32` (syncs.go:93) -/
 def CAS (cur : Int32) (old : Int32) (new : Int32) : GoM Int32 := do
   let mut c : Int32 := 0
   let r ← Std.atomicStore c cur
@@ -164,7 +164,7 @@ abbrev CAS.spec : Prop :=
   ∀ (cur : Int32) (old : Int32) (new : Int32),
     ⦃ True ⦄ CAS cur old new ⦃ fun result => ((cur.toInt = old.toInt) ∧ (result.toInt = new.toInt)) ∨ ((cur.toInt ≠ old.toInt) ∧ (result.toInt = cur.toInt)) ⦄
 
-/-- `func Total(x int64, d int64) int64` (syncs.go:100) -/
+/-- `func Total(x int64, d int64) int64` (syncs.go:104) -/
 def Total (x : Int64) (d : Int64) : GoM Int64 := do
   let mut x_1 := x
   let r ← Std.atomicAdd x_1 d
@@ -176,7 +176,7 @@ abbrev Total.spec : Prop :=
   ∀ (x : Int64) (d : Int64),
     ⦃ (((0 ≤ d.toInt) ∧ (d.toInt < 1000000)) ∧ (0 ≤ x.toInt)) ∧ (x.toInt < 1000000) ⦄ Total x d ⦃ fun result => result.toInt = (x.toInt + d.toInt) ⦄
 
-/-- `func Cas(x uint32, old uint32, new uint32) bool` (syncs.go:108) -/
+/-- `func Cas(x uint32, old uint32, new uint32) bool` (syncs.go:112) -/
 def Cas (x : UInt32) (old : UInt32) (new : UInt32) : GoM Bool := do
   let mut x_1 := x
   let r ← Std.atomicCompareAndSwap x_1 old new
@@ -188,7 +188,7 @@ abbrev Cas.spec : Prop :=
   ∀ (x : UInt32) (old : UInt32) (new : UInt32),
     ⦃ True ⦄ Cas x old new ⦃ fun result => (result = true) ↔ ((x.toNat : Int) = (old.toNat : Int)) ⦄
 
-/-- `func Remember(name string, other string) int` (syncs.go:115) -/
+/-- `func Remember(name string, other string) int` (syncs.go:119) -/
 def Remember (name : GoString) (other : GoString) : GoM Int64 := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapStore m (Go2Lean.SyncKey.string name) (GoAny.int 1)
@@ -205,7 +205,7 @@ abbrev Remember.spec : Prop :=
   ∀ (name : GoString) (other : GoString),
     ⦃ True ⦄ Remember name other ⦃ fun result => (result.toInt = 0) ∨ (result.toInt = 1) ⦄
 
-/-- `func Lookup() int` (syncs.go:128) -/
+/-- `func Lookup() int` (syncs.go:132) -/
 def Lookup : GoM Int64 := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapStore m (Go2Lean.SyncKey.string (GoString.ofList [97])) (GoAny.int 7)
@@ -220,7 +220,7 @@ def Lookup : GoM Int64 := do
 abbrev Lookup.spec : Prop :=
   ⦃ True ⦄ Lookup ⦃ fun result => result.toInt = 7 ⦄
 
-/-- `func Once(key string, first int, second int) int` (syncs.go:140) -/
+/-- `func Once(key string, first int, second int) int` (syncs.go:144) -/
 def Once (key : GoString) (first : Int64) (second : Int64) : GoM Int64 := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapLoadOrStore m (Go2Lean.SyncKey.string key) (GoAny.int first)
@@ -235,7 +235,7 @@ abbrev Once.spec : Prop :=
   ∀ (key : GoString) (first : Int64) (second : Int64),
     ⦃ True ⦄ Once key first second ⦃ fun result => result.toInt = first.toInt ⦄
 
-/-- `func Forget(key string) bool` (syncs.go:150) -/
+/-- `func Forget(key string) bool` (syncs.go:154) -/
 def Forget (key : GoString) : GoM Bool := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapStore m (Go2Lean.SyncKey.string key) (GoAny.int 1)
@@ -251,7 +251,7 @@ abbrev Forget.spec : Prop :=
   ∀ (key : GoString),
     ⦃ True ⦄ Forget key ⦃ fun result => (result = true) ↔ False ⦄
 
-/-- `func Take(key string, v int) int` (syncs.go:161) -/
+/-- `func Take(key string, v int) int` (syncs.go:165) -/
 def Take (key : GoString) (v : Int64) : GoM Int64 := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapStore m (Go2Lean.SyncKey.string key) (GoAny.int v)
@@ -266,7 +266,7 @@ abbrev Take.spec : Prop :=
   ∀ (key : GoString) (v : Int64),
     ⦃ True ⦄ Take key v ⦃ fun result => result.toInt = v.toInt ⦄
 
-/-- `func Types() int` (syncs.go:171) -/
+/-- `func Types() int` (syncs.go:175) -/
 def Types : GoM Int64 := do
   let mut m : (Go2Lean.SyncMap GoAny) := default
   let r ← Std.syncMapStore m (Go2Lean.SyncKey.int 1) (GoAny.string (GoString.ofList [105, 110, 116]))

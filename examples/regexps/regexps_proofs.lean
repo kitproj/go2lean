@@ -118,4 +118,27 @@ theorem Battery.correct : Battery.spec := by
   go_verify [Battery]
 go_spec Battery.correct
 
+theorem Octal.correct : Octal.spec := by
+  intro s
+  vcgen [Octal]
+  case vc1 => decide +kernel
+  all_goals go_auto
+go_spec Octal.correct
+
+theorem SameName.correct : SameName.spec := by
+  intro s
+  vcgen [SameName]
+  case vc1 => decide +kernel
+  all_goals go_auto
+go_spec SameName.correct
+
+theorem limitPattern.correct : limitPattern.spec := by
+  intro i
+  go_verify [limitPattern]
+go_spec limitPattern.correct
+
+theorem Limits.correct : Limits.spec := by
+  go_verify [Limits]
+go_spec Limits.correct
+
 end examples.regexps

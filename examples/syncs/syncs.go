@@ -1,7 +1,11 @@
 // Package syncs has sync/atomic and sync.Map, for go2lean issue #70. With
 // one goroutine an atomic operation is a plain operation, and a sync.Map is a
 // map that is never nil. A method that changes the value gives the new value
-// to the caller, as the methods of strings.Builder do.
+// to the caller, as the methods of strings.Builder do. An atomic behind a
+// pointer (the field of *Counter) is memory that another goroutine can
+// change: each operation on it starts from a value that the model does not
+// know, so Inc and Get have no contract about the count. The functions with
+// an atomic in a local variable have exact contracts.
 package syncs
 
 import (

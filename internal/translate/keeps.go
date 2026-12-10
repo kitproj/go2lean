@@ -959,6 +959,11 @@ func holdsFuncN(ty types.Type, depth int) bool {
 	if depth == 0 {
 		return false
 	}
+	if _, ok := sysType(ty); ok {
+		// A type of the library with a model (sync.Map, time.Time, …): the
+		// model holds no function value, whatever the fields of Go are.
+		return false
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Signature:
 		return true

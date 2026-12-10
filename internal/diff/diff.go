@@ -237,6 +237,12 @@ func supportedIn(t types.Type, floats bool) bool {
 		return true
 	}
 	supported := func(t types.Type) bool { return supportedIn(t, floats) }
+	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() != nil {
+		switch n.Obj().Pkg().Path() {
+		case "sync", "sync/atomic":
+			return false // a struct with fields that a literal cannot set
+		}
+	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		if floats && u.Info()&types.IsFloat != 0 {

@@ -243,6 +243,10 @@ func pattern(i int) string {
 		return `(a+?)(b?)`
 	case 16:
 		return `\Bb`
+	case 17:
+		return `\141+[\142-\143]\0?`
+	case 18:
+		return `(?P<n>a+)|(?P<n>b+)`
 	}
 	return `[a-c-]+`
 }
@@ -280,9 +284,9 @@ func text(j int) string {
 //lean:ensures true
 func Battery(s string) []string {
 	var out []string
-	//lean:invariant 0 <= k && k <= 286 && len(out) <= 8*k
-	//lean:decreases 286 - k
-	for k := 0; k < 286; k++ {
+	//lean:invariant 0 <= k && k <= 308 && len(out) <= 8*k
+	//lean:decreases 308 - k
+	for k := 0; k < 308; k++ {
 		re, err := regexp.Compile(pattern(k / 11))
 		t := s
 		if k%11 != 10 {
@@ -307,6 +311,96 @@ func Battery(s string) []string {
 				out = append(out, strconv.Itoa(idx[len(idx)-1]))
 			}
 		}
+	}
+	return out
+}
+
+// Octal uses the octal escapes of Go: \12 is a newline, and \0 is the byte 0.
+//
+//lean:ensures true
+func Octal(s string) string {
+	re := regexp.MustCompile(`a\12?b|[\0-\07]+|\101`)
+	return re.ReplaceAllString(s, "<$0>")
+}
+
+// SameName has two groups with one name: ${n} is the first of them that
+// took part in the match.
+//
+//lean:ensures true
+func SameName(s string) string {
+	re := regexp.MustCompile(`(?P<n>a+)|(?P<n>b+)`)
+	return re.ReplaceAllString(s, "<${n}>")
+}
+
+// limitPattern gives the pattern number i of the table of Limits: patterns
+// near the limits of Go. Go gives an error for a pattern that is too large,
+// and the model must give one too.
+//
+//lean:ensures true
+func limitPattern(i int) string {
+	switch i {
+	case 0:
+		return `(a{10}){100}`
+	case 1:
+		return `(a{10}){101}`
+	case 2:
+		return `((a{2}){2}){250}`
+	case 3:
+		return `((a{2}){2}){251}`
+	case 4:
+		return `((a{40}){0}){30}`
+	case 5:
+		return `((a{40}){0,}){30}`
+	case 6:
+		return `((a{40}){1}){30}`
+	case 7:
+		return `(a{2}|b{3}){333}`
+	case 8:
+		return `(a{2}|b{3}){334}`
+	case 9:
+		return `(?:a{2}){501}`
+	case 10:
+		return `[{(]{2}(a){1000}`
+	case 11:
+		return `\({2}(a{2}){501}`
+	case 12:
+		return `(a{1000}){1000}`
+	case 13:
+		return `(a{0,}){1000}`
+	case 14:
+		return `(?P<x>a)(?P<x>b)`
+	case 15:
+		return `\8`
+	case 16:
+		return `\1`
+	case 17:
+		return `\18`
+	case 18:
+		return `\17`
+	case 19:
+		return `(x{1000}){0}`
+	case 20:
+		return `(x{1000}){1}`
+	case 21:
+		return `(x{1000}){2}`
+	case 22:
+		return `(x{0,1000}){1,}`
+	case 23:
+		return `(x{0,1000}){2,}`
+	}
+	return `[\0-\777]`
+}
+
+// Limits tells, for each pattern of the table of limitPattern, if it compiles.
+//
+//lean:ensures true
+func Limits() []bool {
+	var out []bool
+	//lean:invariant 0 <= i && i <= 25 && len(out) == i
+	//lean:decreases 25 - i
+	for i := 0; i < 25; i++ {
+		_, err := regexp.Compile(limitPattern(i))
+		out = append(out, err == nil)
 	}
 	return out
 }

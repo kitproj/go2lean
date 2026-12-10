@@ -31,6 +31,23 @@ type `V` (the `GoAny` of the program). It is never nil: the zero value works.
 
 `Range`, `Swap`, `CompareAndSwap` and `Clear` of `sync.Map`, and `atomic.Value`
 and `atomic.Pointer`, are not modelled.
+
+**Shared memory.** An atomic or a `sync.Map` that is reached through a pointer or
+a slice (a field of `*T`, `p.n.Add(1)`, `xs[i].Load()`) is memory that another
+goroutine can change: code that the translator does not see (a goroutine of
+the caller) can hold the same pointer, and that is not a data race, because
+the operations are atomic. So each operation on such a place starts from a
+value that the model does not know: `Std.syncShared x` takes a new tick of the
+world (`GoIO`, as an input: issue #138) and gives `shared k x`, an `opaque`
+value. Then the operation is the sequential one. Two `Load`s through a pointer
+give two values that a proof cannot equate, and a `Load` after a `Store`
+through a pointer does not give the stored value in a proof. An atomic in a
+local variable (or a field of one, or of a value parameter) is not shared:
+no other goroutine can reach it, so the sequential model is exact.
+
+The compiled code of `shared` is the identity (`sharedImpl`): with one
+goroutine, Go gives the value that the goroutine knows, so the differential
+test can run the model.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
@@ -69,7 +86,35 @@ instance {V : Type} : Inhabited (SyncMap V) := ⟨⟨GoMap.make, rfl⟩⟩
 
 instance {V : Type} : GoShow (SyncMap V) := ⟨fun _ => "{}"⟩
 
+/-- The compiled code of `shared`: the value that the goroutine knows. -/
+def sharedImpl {α : Type} [Inhabited α] (_k : Nat) (x : α) : α := x
+
+/-- The value of an atomic or a `sync.Map` that another goroutine can reach, at the
+tick `k` of the world: a value that the proofs do not know. -/
+@[implemented_by sharedImpl]
+opaque shared {α : Type} [Inhabited α] (k : Nat) (x : α) : α
+
 namespace Std
+
+/-- An atomic or a `sync.Map` that another goroutine can reach, before an operation
+on it: a value of a new tick of the world. -/
+def syncShared {α : Type} [Inhabited α] (x : α) : GoIO α := do return shared (← World.fresh) x
+
+@[spec] theorem syncShared_spec {α : Type} [Inhabited α] (x : α) :
+    ⦃ fun _ => True ⦄ syncShared x ⦃ fun _ _ => True ⦄ := by
+  vcgen [syncShared, World.fresh]
+
+/-- A `sync.Map` that another goroutine can reach, before an operation on it: a map of a
+new tick of the world, with fewer than 2^62 keys (no machine has the memory for more, as
+for the lengths of `Url.lean`), so that a `Store` does not need to know its size. -/
+def syncMapShared {V : Type} (m : SyncMap V) : GoIO (SyncMap V) := do
+  let r := shared (← World.fresh) m
+  return if r.data.size < 2 ^ 62 then r else default
+
+@[spec] theorem syncMapShared_spec {V : Type} (m : SyncMap V) :
+    ⦃ fun _ => True ⦄ syncMapShared m ⦃ fun r _ => r.data.size < 2 ^ 62 ⦄ := by
+  vcgen [syncMapShared, World.fresh]
+  split <;> simp_all
 
 /-! ## sync/atomic -/
 

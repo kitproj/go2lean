@@ -265,6 +265,61 @@ func (op *stateOp) slices() []ast.Expr {
 	return out
 }
 
+// sharedSync tells if the operation is on an atomic or a sync.Map that
+// another goroutine can reach: the model then starts from a value that it
+// does not know (Std.syncShared, an input: see lean/Go2Lean/Sync.lean).
+// A Store of an atomic does not read the value, so it needs none.
+func (t *translator) sharedSync(op *stateOp) bool {
+	if op.typ == "Atomic" && op.method == "Store" {
+		return false
+	}
+	return (op.typ == "Atomic" || op.typ == "SyncMap") && t.sharedPlace(op.recv)
+}
+
+// sharedPlace tells if the place e is memory that another goroutine can
+// reach: it is behind a pointer (p.n, (*p).n, a field of a pointer receiver)
+// or in the array of a slice (xs[i]), or it is a package-level variable. A
+// local variable, a value parameter and their fields and array elements are
+// not: Go copies a value, and the translator rejects go statements and a
+// function literal that changes a variable around it. An expression of
+// another form is shared too.
+func (t *translator) sharedPlace(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		v, ok := t.info.Uses[x].(*types.Var)
+		return !ok || v.Parent() == t.pkg.Scope()
+	case *ast.SelectorExpr:
+		s := t.info.Selections[x]
+		if s == nil || s.Kind() != types.FieldVal || s.Indirect() {
+			return true
+		}
+		if _, ptr := t.info.Types[x.X].Type.Underlying().(*types.Pointer); ptr {
+			return true
+		}
+		return t.sharedPlace(x.X)
+	case *ast.IndexExpr:
+		if _, arr := t.info.Types[x.X].Type.Underlying().(*types.Array); arr {
+			return t.sharedPlace(x.X)
+		}
+		return true
+	}
+	return true
+}
+
+// syncRecv translates the receiver of an operation on an atomic or a
+// sync.Map: a place that another goroutine can reach gets a new value of
+// the world first.
+func (f *funcCtx) syncRecv(c *ast.CallExpr, op *stateOp, recv string) string {
+	if !f.t.sharedSync(op) {
+		return recv
+	}
+	f.needIO(c)
+	if op.typ == "SyncMap" {
+		return "(← Std.syncMapShared " + atom(recv) + ")"
+	}
+	return "(← Std.syncShared " + atom(recv) + ")"
+}
+
 // stateWrite gives the operation if the call writes a buffer or a builder.
 func (t *translator) stateWrite(c *ast.CallExpr) *stateOp {
 	if op := t.stateOpOf(c); op != nil && op.write {
@@ -297,7 +352,7 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 	if op.lead != nil {
 		s += " " + atom(f.asSink(op.lead, "Reader"))
 	}
-	s += " " + atom(f.value(op.recv))
+	s += " " + atom(f.syncRecv(c, op, f.value(op.recv)))
 	switch op.method {
 	case "Fprint", "Fprintln", "Fprintf":
 		args := op.args
@@ -347,7 +402,7 @@ func (f *funcCtx) stateRead(c *ast.CallExpr) (string, bool) {
 	}
 	recv := f.value(op.recv)
 	if op.typ == "Atomic" {
-		return "(Std.atomicLoad " + atom(recv) + ")", true
+		return "(Std.atomicLoad " + atom(f.syncRecv(c, op, recv)) + ")", true
 	}
 	if op.typ == "Buffer" && op.method == "String" && op.ptr {
 		// A nil *bytes.Buffer prints as "<nil>".
@@ -413,7 +468,7 @@ func (f *funcCtx) syncMapLoad(c *ast.CallExpr) (string, bool) {
 	if op == nil || op.typ != "SyncMap" || op.write {
 		return "", false
 	}
-	return "Std.syncMapLoad " + atom(f.value(op.recv)) + " " + atom(f.syncKey(c.Args[0])), true
+	return "Std.syncMapLoad " + atom(f.syncRecv(c, op, f.value(op.recv))) + " " + atom(f.syncKey(c.Args[0])), true
 }
 
 // syncKey translates the key of a sync.Map method. The key is an `any` in
