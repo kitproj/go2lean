@@ -406,7 +406,13 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 					continue
 				}
 				if i == len(n.Args)-1 && n.Ellipsis.IsValid() {
-					continue // append(a, b...) is an error of its own
+					// append(a, b...) copies the elements of b (issue
+					// #94): a store only if they can share memory. The
+					// check takes b as the value that is stored.
+					st, ok := t.typeOf(a).Underlying().(*types.Slice)
+					if !ok || types.IsInterface(st.Elem()) || !mayHold(st.Elem()) {
+						continue
+					}
 				}
 				store(a, 0, at, nil, nil, false)
 			}

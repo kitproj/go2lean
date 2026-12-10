@@ -644,9 +644,13 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 			case "append":
 				// append(p, …) on the parameter of an append function, in a
 				// return (checkAppendRet): a new slice in the model.
-				if own := f.appendParam(); own != nil && len(c.Args) > 0 && !c.Ellipsis.IsValid() {
+				if own := f.appendParam(); own != nil && len(c.Args) > 0 {
 					if id, ok := ast.Unparen(c.Args[0]).(*ast.Ident); ok && t.info.Uses[id] == own {
 						cur := f.ident(id)
+						if c.Ellipsis.IsValid() {
+							// return append(p, b...) (issue #94).
+							return val{s: fmt.Sprintf("(← %s.pushAll %s)", cur, atom(f.spreadValue(c.Args[1])))}
+						}
 						for _, x := range c.Args[1:] {
 							cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
 						}

@@ -163,16 +163,6 @@
       "positions": [
         "shapes/shapes.go:27:8"
       ]
-    },
-    {
-      "name": "this use of append",
-      "count": 1,
-      "rules": {
-        "not-shared": 1
-      },
-      "positions": [
-        "shared/shared.go:75:2"
-      ]
     }
   ],
   "sharedMemory": [
@@ -285,19 +275,14 @@
     {
       "rule": "not-shared",
       "text": "no shared memory: a translation that is missing",
-      "count": 2,
+      "count": 1,
       "reasons": [
         {
           "name": "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)",
           "count": 1
-        },
-        {
-          "name": "this use of append",
-          "count": 1
         }
       ],
       "positions": [
-        "shared/shared.go:75:2",
         "shared/shared.go:124:2"
       ]
     },

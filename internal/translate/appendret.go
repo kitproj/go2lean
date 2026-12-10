@@ -80,7 +80,7 @@ func (t *translator) appendOfParam(e ast.Expr, p *types.Var) bool {
 	}
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "append" {
-			return isP(call.Args[0]) && !call.Ellipsis.IsValid()
+			return isP(call.Args[0])
 		}
 	}
 	if callee := t.calledFunc(call); callee != nil {

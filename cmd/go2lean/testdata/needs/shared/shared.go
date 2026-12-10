@@ -69,7 +69,7 @@ func Same(p, q *Node) bool {
 	return p == q
 }
 
-// NotShared: a = append(a, b...) shares no memory.
+// NotShared: a = append(a, b...) shares no memory. It translates (#94).
 func NotShared(b []int) []int {
 	a := []int{}
 	a = append(a, b...)
