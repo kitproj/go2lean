@@ -550,6 +550,18 @@ func (t *translator) inoutOf(fn *types.Func) []int {
 	return t.inout[fn]
 }
 
+// packedParam gives the index of the ... parameter of callee, counting the
+// receiver as 0, if the call passes it separate arguments: then Go puts
+// them in a new slice, and no variable of the caller sees what the callee
+// writes in it. Else it gives -1.
+func packedParam(call *ast.CallExpr, callee *types.Func) int {
+	sig := callee.Type().(*types.Signature)
+	if !sig.Variadic() || call.Ellipsis.IsValid() {
+		return -1
+	}
+	return len(allParams(sig)) - 1
+}
+
 // isDep tells if a package is another package of the program, which
 // go2lean translates too: its import path has a domain (a dot in its first
 // element), as module paths do and standard library paths do not.
@@ -791,7 +803,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						args = append([]ast.Expr{sel.X}, args...)
 					}
 					for _, i := range t.inoutOf(callee) {
-						if i < len(args) {
+						if i < len(args) && i != packedParam(n, callee) {
 							if id, ok := ast.Unparen(t.inoutArg(args[i])).(*ast.Ident); ok {
 								written[t.info.Uses[id]] = true
 							}

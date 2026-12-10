@@ -315,9 +315,6 @@ func isMap(ty types.Type) bool {
 // funcType gives the Lean type of a Go function type: a Lean function that
 // can panic. A function with no parameters takes a Unit.
 func (t *translator) funcType(sig *types.Signature, at ast.Node) string {
-	if sig.Variadic() {
-		return t.unsupported(at, "a variadic function type")
-	}
 	var parts []string
 	for i := 0; i < sig.Params().Len(); i++ {
 		parts = append(parts, t.leanType(sig.Params().At(i).Type(), at))
