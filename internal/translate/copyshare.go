@@ -214,6 +214,12 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			if t.isBuiltinAppend(n) && len(n.Args) > 0 && !newSlice(t, n.Args[0]) && f.rootVar(n.Args[0]) != nil {
 				writes = append(writes, writeAt{n: n, e: n.Args[0], at: stmt(), level: t.levels(n.Args[0]) + 1, elem: true, appends: true})
 			}
+			// An append function writes the memory of its slice argument
+			// past its length, as append does (issue #121). slices.Insert
+			// and slices.Delete also move the elements in its length.
+			if a, std := t.appendArg(n); a != nil && !newSlice(t, a) && f.rootVar(a) != nil {
+				writes = append(writes, writeAt{n: n, e: a, at: stmt(), level: t.levels(a) + 1, elem: true, appends: !std})
+			}
 		}
 		return true
 	})
@@ -264,6 +270,7 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bool) {
 	f := sc.lc.f
 	t := f.t
+	own := f.appendParam()
 	wrote := false
 	for _, w := range writes {
 		// An append writes only past the length of its slice: the
@@ -397,6 +404,11 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 					}
 				}
 			}
+			if _, isRet := stack[len(stack)-2].(*ast.ReturnStmt); isRet && own != nil {
+				// return append(p, …) in an append function for p: the
+				// result is stored in the caller's variable.
+				dst = n.Args[0]
+			}
 			if dst == nil {
 				break
 			}
@@ -414,11 +426,42 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 						continue
 					}
 				}
+				if own != nil && f.rootVar(n.Args[0]) == own && isIdent(n.Args[0]) && sc.selfStore(a, at, own) {
+					// append(p, p[0]) in an append function for p: in Go
+					// the result has two names for the memory of p[0], and
+					// the caller cannot know it (issue #121).
+					if pos := t.fset.Position(a.Pos()); !seen[pos] {
+						seen[pos] = true
+						t.unsupportedShared(a, "an append to the slice parameter of an append function of a value that shares memory with the slice: in Go the result has two names for that memory, and the model has two copies (append a new value)", RuleHeap)
+					}
+					continue
+				}
 				store(a, 0, at, nil, nil, false)
 			}
 		}
 		return true
 	})
+}
+
+// selfStore tells if the value e, appended to the slice parameter own of an
+// append function, can share memory with own: e is not new memory, can
+// hold a slice, a map or a pointer, and is not a place of another
+// parameter (the summary of the function tells the callers that the result
+// keeps it).
+func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool {
+	f := sc.lc.f
+	t := f.t
+	ty := t.typeOf(e)
+	if ty == nil || types.IsInterface(ty) || !shareType(ty) && !isRefType(ty) {
+		return false
+	}
+	if sc.storeRule(e, 0, at, nil, nil) == "" {
+		return false
+	}
+	if r := f.rootVar(e); r != nil && r != own && (sc.lc.params[r] || f.isParamVar(r)) {
+		return false
+	}
+	return true
 }
 
 // permutes tells whether the assignment a permutes places, as a swap

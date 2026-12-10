@@ -13,11 +13,12 @@ func Other(b []int) []int {
 	return c
 }
 
-// Param appends to a slice parameter: the result can share memory with
-// the caller's slice.
-func Param(a, b []int) []int {
+// Param appends to a slice parameter that it does not return: the append
+// can write the memory of the caller's slice. (An append function that
+// returns the parameter translates: issue #121.)
+func Param(a, b []int) int {
 	a = append(a, b...)
-	return a
+	return len(a)
 }
 
 // Ptrs copies pointers: a and b then have the same nodes.

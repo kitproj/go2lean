@@ -18,7 +18,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | 3-index slices `a[lo:hi:max]` | The model has no capacity, so it panics if `max > len(a)` (Go panics only if `max > cap(a)`). The value is `a[lo:hi]`. |
-| Append functions: a function that returns `append(p, …)` or `append(p, b...)` on its slice parameter `p` (or `p`, or the result of another append function on `p`) | The caller must assign the result to the same variable, `v = F(v, …)`, or return it from an append function for the same parameter. Then the old slice has no other name, so the memory that Go shares cannot be seen. |
+| Append functions: a function that returns `append(p, …)` or `append(p, b...)` on its slice parameter `p` (or `p`, or the result of another append function on `p`), or that appends to `p` with `p = append(p, …)` before it returns `p` (issue #121) | The caller must assign the result to the same variable, `v = F(v, …)`, or return it from an append function for the same parameter. Then the old slice has no other name, so the memory that Go shares cannot be seen. |
 | Generic functions whose constraints are unions of types, such as `[T string \| []byte]` | Translated once for each combination of the types (`F_string`, `F_slice_byte`). A call uses the instance of its type arguments. |
 | `uintptr` | 64 bits, as on the platforms of the releases. |
 | Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
@@ -120,7 +120,22 @@ These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(
 
 **Appends of a slice (issue #94).** `a = append(a, b...)` appends the elements of `b` to `a`. The result goes back to the same place, as for `a = append(a, v)`: a local, a field or an element (`x.f = append(x.f, b...)`, `rows[i] = append(rows[i], b...)`). In an append function, `return append(p, b...)` is the same for its parameter `p`. `b` is a slice of the element type of `a`, or a string for a `[]byte` (`p = append(p, s...)`, the bytes of `s`). In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element). Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
-Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append. If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above). These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
+Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append. If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above). These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), unless the function is an append function for it (see below), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
+
+**Append functions that append to their parameter (issue #121).** An append function can append to its slice parameter `p` before it returns it, as the helpers of `go-toml` do:
+
+```go
+func appendKey(b []byte, k string) []byte {
+	b = append(b, '"')
+	b = append(b, k...)
+	b = append(b, '"')
+	return b
+}
+```
+
+Each write of `p` is `p = append(p, …)`, with values or with `b...`, or `p = F(p, …)` for another append function `F` (also `utf8.AppendRune`). There can be any number of them, also in a branch or a loop. Each `return` gives `p`, or an append of `p` as above. `&p` is not taken, and a function literal does not assign `p`. In Go each of these appends can write the memory of the caller's slice past its length, as an append in a `return` can, and the caller must assign the result to the same variable as for each append function, so the old slice has no other name. In the model `p` is a local that the appends change, and the function returns it.
+
+These are still errors: a function that returns something other than `p` or an append of `p` (`return nil` after an append to `p`), that writes `p[i]`, or that calls `slices.Insert` or `slices.Delete` on `p` (they move the elements in the memory of the caller's slice): then the appends to `p` are appends to a slice parameter. A second name for `p` (`q := p`), `p` stored in a field, and `p` read by a function literal that is made before an append to `p` are errors, as for other locals. Two checks are new, for each append function. A value appended to `p` that shares memory with `p` (`p = append(p, p[0])` with pointer, slice or map elements, or `p = append(p, p...)`) is an error: in Go the result has two names for the memory of the element, and the caller cannot know it. And the call `v = F(v, …)` is an append to `v` for the checks of copies (see "Copies that share memory" above): if `v` is a copy of a field (`v := t.items`) and the field is used after the call, the call is an error, as `v = append(v, x)` is.
 
 **Moves and copies that are not written (issue #87).** Some copies are the same in Go and in the model, and the translator accepts them:
 

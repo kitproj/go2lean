@@ -73,4 +73,34 @@ theorem Joined.correct : Joined.spec := by
   go_verify [Joined]
 go_spec Joined.correct
 
+theorem AppendKey.correct : AppendKey.spec := by
+  intro b k
+  go_verify [AppendKey]
+go_spec AppendKey.correct
+
+theorem AppendEntry.correct : AppendEntry.spec := by
+  intro b k v
+  go_verify [AppendEntry]
+go_spec AppendEntry.correct
+
+theorem AppendKeys.correct : AppendKeys.spec := by
+  intro b ks
+  vcgen [AppendKeys]
+  all_goals (try go_fn_inst)
+  all_goals (try go_norm)
+  all_goals (try omega)
+  -- The bounds of b after a key: the key k = ks[i] has fewer than 100
+  -- bytes, by the precondition at i.
+  all_goals (try (
+    have hks := (‹(_ ∧ _) ∧ _›).2
+    have := hks i.toInt ⟨by omega, by omega⟩
+    omega))
+  all_goals grind
+go_spec AppendKeys.correct
+
+theorem Table.correct : Table.spec := by
+  intro name k v
+  go_verify [Table]
+go_spec Table.correct
+
 end examples.appends

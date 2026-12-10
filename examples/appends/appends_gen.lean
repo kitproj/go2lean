@@ -12,7 +12,7 @@ structure Buf where
   data : (Slice UInt8) := default
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func Concat(a []int, b []int) []int` (appends.go:15) -/
+/-- `func Concat(a []int, b []int) []int` (appends.go:17) -/
 def Concat (a : (Slice Int64)) (b : (Slice Int64)) : GoM (Slice Int64) := do
   let mut out : (Slice Int64) := (Slice.ofList [] : (Slice Int64))
   out ← out.pushAll a
@@ -24,7 +24,7 @@ abbrev Concat.spec : Prop :=
   ∀ (a : (Slice Int64)) (b : (Slice Int64)),
     ⦃ ((a.size : Int) < 1000) ∧ ((b.size : Int) < 1000) ⦄ Concat a b ⦃ fun result => ((result.size : Int) = ((a.size : Int) + (b.size : Int))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (a.size : Int))) → (((result.at! i.toNat).toInt) = ((a.at! i.toNat).toInt))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (b.size : Int))) → (((result.at! ((a.size : Int) + i).toNat).toInt) = ((b.at! i.toNat).toInt))) ⦄
 
-/-- `func Twice(a []int) []int` (appends.go:28) -/
+/-- `func Twice(a []int) []int` (appends.go:30) -/
 def Twice (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut out : (Slice Int64) := (Slice.ofList [] : (Slice Int64))
   out ← out.pushAll a
@@ -36,7 +36,7 @@ abbrev Twice.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ (a.size : Int) < 1000 ⦄ Twice a ⦃ fun result => ((result.size : Int) = (2 * (a.size : Int))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (a.size : Int))) → ((((result.at! i.toNat).toInt) = ((a.at! i.toNat).toInt)) ∧ (((result.at! ((a.size : Int) + i).toNat).toInt) = ((a.at! i.toNat).toInt)))) ⦄
 
-/-- `func (b *Buf) Write(p []byte)` (appends.go:46) -/
+/-- `func (b *Buf) Write(p []byte)` (appends.go:48) -/
 def Buf.Write (b : (Option Buf)) (p : (Slice UInt8)) : GoM (Option Buf) := do
   let mut b_1 := b
   let v := p
@@ -49,7 +49,7 @@ abbrev Buf.Write.spec : Prop :=
   ∀ (b : (Option Buf)) (p : (Slice UInt8)),
     ⦃ ((b ≠ none) ∧ ((((b.getD default).data).size : Int) < 1000)) ∧ ((p.size : Int) < 1000) ⦄ Buf.Write b p ⦃ fun b' => ((b' ≠ none) ∧ ((((b'.getD default).data).size : Int) = ((((b.getD default).data).size : Int) + (p.size : Int)))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (((b.getD default).data).size : Int))) → (((((b'.getD default).data).at! i.toNat).toNat : Int) = ((((b.getD default).data).at! i.toNat).toNat : Int))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (p.size : Int))) → (((((b'.getD default).data).at! ((((b.getD default).data).size : Int) + i).toNat).toNat : Int) = ((p.at! i.toNat).toNat : Int))) ⦄
 
-/-- `func (b *Buf) WriteString(s string)` (appends.go:55) -/
+/-- `func (b *Buf) WriteString(s string)` (appends.go:57) -/
 def Buf.WriteString (b : (Option Buf)) (s : GoString) : GoM (Option Buf) := do
   let mut b_1 := b
   let v := GoString.toSlice s
@@ -62,7 +62,7 @@ abbrev Buf.WriteString.spec : Prop :=
   ∀ (b : (Option Buf)) (s : GoString),
     ⦃ ((b ≠ none) ∧ ((((b.getD default).data).size : Int) < 1000)) ∧ ((s.size : Int) < 1000) ⦄ Buf.WriteString b s ⦃ fun b' => ((b' ≠ none) ∧ ((((b'.getD default).data).size : Int) = ((((b.getD default).data).size : Int) + (s.size : Int)))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (s.size : Int))) → (((((b'.getD default).data).at! ((((b.getD default).data).size : Int) + i).toNat).toNat : Int) = ((s.at! i.toNat).toNat : Int))) ⦄
 
-/-- `func Joined(p []byte, s string) []byte` (appends.go:63) -/
+/-- `func Joined(p []byte, s string) []byte` (appends.go:65) -/
 def Joined (p : (Slice UInt8)) (s : GoString) : GoM (Slice UInt8) := do
   let mut b : Buf := {}
   let r ← Buf.Write (some b) p
@@ -76,7 +76,7 @@ abbrev Joined.spec : Prop :=
   ∀ (p : (Slice UInt8)) (s : GoString),
     ⦃ ((p.size : Int) < 1000) ∧ ((s.size : Int) < 1000) ⦄ Joined p s ⦃ fun result => (result.size : Int) = ((p.size : Int) + (s.size : Int)) ⦄
 
-/-- `func AppendAll(p []int, xs ...int) []int` (appends.go:76) -/
+/-- `func AppendAll(p []int, xs ...int) []int` (appends.go:78) -/
 def AppendAll (p : (Slice Int64)) (xs : (Slice Int64)) : GoM (Slice Int64) := do
   return (← p.pushAll xs)
 
@@ -85,7 +85,7 @@ abbrev AppendAll.spec : Prop :=
   ∀ (p : (Slice Int64)) (xs : (Slice Int64)),
     ⦃ ((p.size : Int) < 1000) ∧ ((xs.size : Int) < 1000) ⦄ AppendAll p xs ⦃ fun result => ((result.size : Int) = ((p.size : Int) + (xs.size : Int))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (p.size : Int))) → (((result.at! i.toNat).toInt) = ((p.at! i.toNat).toInt))) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (xs.size : Int))) → (((result.at! ((p.size : Int) + i).toNat).toInt) = ((xs.at! i.toNat).toInt))) ⦄
 
-/-- `func Rotated(a []int) []int` (appends.go:87) -/
+/-- `func Rotated(a []int) []int` (appends.go:89) -/
 def Rotated (a : (Slice Int64)) : GoM (Slice Int64) := do
   let mut out : (Slice Int64) := (Slice.ofList [] : (Slice Int64))
   out ← out.pushAll a
@@ -97,5 +97,75 @@ def Rotated (a : (Slice Int64)) : GoM (Slice Int64) := do
 abbrev Rotated.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ (0 < (a.size : Int)) ∧ ((a.size : Int) < 1000) ⦄ Rotated a ⦃ fun result => ((result.size : Int) = (a.size : Int)) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < ((a.size : Int) - 1))) → (((result.at! i.toNat).toInt) = ((a.at! (i + 1).toNat).toInt))) ∧ (((result.at! ((a.size : Int) - 1).toNat).toInt) = ((a.at! (Int.toNat 0)).toInt)) ⦄
+
+/-- `func AppendKey(b []byte, k string) []byte` (appends.go:105) -/
+def AppendKey (b : (Slice UInt8)) (k : GoString) : GoM (Slice UInt8) := do
+  let mut b_1 := b
+  b_1 ← b_1.push 34
+  b_1 ← b_1.pushAll (GoString.toSlice k)
+  b_1 ← b_1.push 34
+  return b_1
+
+/-- The contract of `AppendKey`. -/
+abbrev AppendKey.spec : Prop :=
+  ∀ (b : (Slice UInt8)) (k : GoString),
+    ⦃ ((b.size : Int) < 1000) ∧ ((k.size : Int) < 1000) ⦄ AppendKey b k ⦃ fun result => ((result.size : Int) = (((b.size : Int) + (k.size : Int)) + 2)) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (b.size : Int))) → (((result.at! i.toNat).toNat : Int) = ((b.at! i.toNat).toNat : Int))) ∧ ((((result.at! (b.size : Int).toNat).toNat : Int) = 34) ∧ (((result.at! (((b.size : Int) + (k.size : Int)) + 1).toNat).toNat : Int) = 34)) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (k.size : Int))) → (((result.at! (((b.size : Int) + 1) + i).toNat).toNat : Int) = ((k.at! i.toNat).toNat : Int))) ⦄
+
+/-- `func AppendEntry(b []byte, k string, v string) []byte` (appends.go:118) -/
+def AppendEntry (b : (Slice UInt8)) (k : GoString) (v : GoString) : GoM (Slice UInt8) := do
+  let mut b_1 := b
+  b_1 := (← AppendKey b_1 k)
+  if v.len > 0 then
+    b_1 ← b_1.pushAll (GoString.toSlice (GoString.ofList [32, 61, 32]))
+    b_1 ← b_1.pushAll (GoString.toSlice v)
+  return b_1
+
+/-- The contract of `AppendEntry`. -/
+abbrev AppendEntry.spec : Prop :=
+  ∀ (b : (Slice UInt8)) (k : GoString) (v : GoString),
+    ⦃ (((b.size : Int) < 1000) ∧ ((k.size : Int) < 1000)) ∧ ((v.size : Int) < 1000) ⦄ AppendEntry b k v ⦃ fun result => (((v.size : Int) = 0) → ((result.size : Int) = (((b.size : Int) + (k.size : Int)) + 2))) ∧ (((v.size : Int) > 0) → ((result.size : Int) = ((((b.size : Int) + (k.size : Int)) + 5) + (v.size : Int)))) ⦄
+
+/-- `func AppendKeys(b []byte, ks []string) []byte` (appends.go:133) -/
+def AppendKeys (b : (Slice UInt8)) (ks : (Slice GoString)) : GoM (Slice UInt8) := do
+  let mut b_1 := b
+  let n := ks.len
+  let mut i : Int64 := 0
+  let b_1_entry := b_1
+  let b_1_entry_1 := b_1
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((ks.size : Int) = n.toInt) ∧
+        ((((b_1_entry.size : Int) + (2 * i.toInt)) ≤ (b_1.size : Int)) ∧ ((b_1.size : Int) ≤ ((b_1_entry_1.size : Int) + (103 * i.toInt)))) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let k : GoString := (← ks.get i)
+    let i_1 : Int64 := i
+    i := i + 1
+    if i_1 > 0 then
+      b_1 ← b_1.push 46
+    b_1 := (← AppendKey b_1 k)
+  return b_1
+
+/-- The contract of `AppendKeys`. -/
+abbrev AppendKeys.spec : Prop :=
+  ∀ (b : (Slice UInt8)) (ks : (Slice GoString)),
+    ⦃ (((b.size : Int) < 100) ∧ ((ks.size : Int) < 8)) ∧ (∀ (i : Int), ((0 ≤ i) ∧ (i < (ks.size : Int))) → (((ks.at! i.toNat).size : Int) < 100)) ⦄ AppendKeys b ks ⦃ fun result => (result.size : Int) ≥ ((b.size : Int) + (2 * (ks.size : Int))) ⦄
+
+/-- `func Table(name string, k string, v string) []byte` (appends.go:149) -/
+def Table (name : GoString) (k : GoString) (v : GoString) : GoM (Slice UInt8) := do
+  let mut b : (Slice UInt8) := default
+  b ← b.push 91
+  b := (← AppendKey b name)
+  b ← b.push 93
+  b ← b.push 10
+  b := (← AppendEntry b k v)
+  return b
+
+/-- The contract of `Table`. -/
+abbrev Table.spec : Prop :=
+  ∀ (name : GoString) (k : GoString) (v : GoString),
+    ⦃ (((name.size : Int) < 100) ∧ ((k.size : Int) < 100)) ∧ ((v.size : Int) < 100) ⦄ Table name k v ⦃ fun result => (result.size : Int) ≥ (((name.size : Int) + (k.size : Int)) + 6) ⦄
 
 end examples.appends

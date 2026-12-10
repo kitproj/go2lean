@@ -13,10 +13,27 @@ import (
 // return it from an append function for the same parameter: then the old
 // slice has no other name, and the sharing cannot be seen. In the model,
 // append makes a new slice.
+//
+// An append function can also append to its parameter before it returns it
+// (issue #121), as go-toml's helpers do:
+//
+//	func appendKey(b []byte, k string) []byte {
+//		b = append(b, '"')
+//		b = append(b, k...)
+//		return b
+//	}
+//
+// Then each write of p is p = append(p, …) or p = F(p, …) for an append
+// function F (any number of times, in branches and in loops), and each
+// return gives p or an append of p. In Go each of these appends can write
+// the memory of the caller's slice past its length, as one append in a
+// return can, and the caller's old slice has no other name after
+// v = F(v, …).
 
 // findAppendRet finds the append functions and their parameter.
 func (t *translator) findAppendRet(funcs []*ast.FuncDecl) {
 	t.appendRet = map[*types.Func]int{}
+	t.appendWrites = map[*types.Func]bool{}
 	for changed := true; changed; {
 		changed = false
 		for _, fd := range funcs {
@@ -39,11 +56,17 @@ func (t *translator) findAppendRet(funcs []*ast.FuncDecl) {
 						written = true
 					}
 				}
-				if !written && t.returnsAppendOf(fd, p) {
-					t.appendRet[fn] = i
-					changed = true
-					break
+				if written {
+					continue
 				}
+				if t.appendsToParam(fd, p) {
+					t.appendWrites[fn] = true
+				} else if !t.returnsAppendOf(fd, p) {
+					continue
+				}
+				t.appendRet[fn] = i
+				changed = true
+				break
 			}
 		}
 	}
@@ -65,6 +88,63 @@ func (t *translator) returnsAppendOf(fd *ast.FuncDecl, p *types.Var) bool {
 		return !found
 	})
 	return found
+}
+
+// appendsToParam tells if fd appends to p before it returns it (issue
+// #121): p is written at least once, each write of p is p = append(p, …) or
+// p = F(p, …) for an append function F (not slices.Insert or slices.Delete,
+// which move the elements in the memory of the caller's slice), outside of
+// function literals, and each return gives p or an append of p. &p is not
+// taken.
+func (t *translator) appendsToParam(fd *ast.FuncDecl, p *types.Var) bool {
+	isP := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && t.info.Uses[id] == p
+	}
+	writes, ok := 0, true
+	lits := 0
+	var stack []ast.Node
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if !ok {
+			return false
+		}
+		if n == nil {
+			if _, isLit := stack[len(stack)-1].(*ast.FuncLit); isLit {
+				lits--
+			}
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			lits++
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if !isP(l) {
+					continue
+				}
+				if lits > 0 || n.Tok != token.ASSIGN || len(n.Lhs) != 1 || len(n.Rhs) != 1 || !t.appendOfParam(n.Rhs[0], p) || t.isStdAppend(ast.Unparen(n.Rhs[0]).(*ast.CallExpr)) {
+					ok = false
+				}
+				writes++
+			}
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN && (n.Key != nil && isP(n.Key) || n.Value != nil && isP(n.Value)) {
+				ok = false
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND && isP(n.X) {
+				ok = false
+			}
+		case *ast.ReturnStmt:
+			if lits == 0 && (len(n.Results) != 1 || !isP(n.Results[0]) && !t.appendOfParam(n.Results[0], p)) {
+				ok = false
+			}
+		}
+		return true
+	})
+	return ok && writes > 0
 }
 
 // appendOfParam tells if e is append(p, …), or F(…, p, …) with p at the
@@ -102,7 +182,7 @@ func (t *translator) appendOfParam(e ast.Expr, p *types.Var) bool {
 // appendParam gives the parameter of the function f if it is an append
 // function, or nil.
 func (f *funcCtx) appendParam() *types.Var {
-	if f.lit != nil {
+	if f.lit != nil || f.fd == nil {
 		return nil
 	}
 	fn := f.t.funcObj(f.fd)
@@ -111,6 +191,39 @@ func (f *funcCtx) appendParam() *types.Var {
 		return nil
 	}
 	return allParams(fn.Type().(*types.Signature))[i]
+}
+
+// appendArg gives the slice argument of a call of an append function, or
+// of slices.Insert or slices.Delete (then std is true), or nil.
+func (t *translator) appendArg(call *ast.CallExpr) (a ast.Expr, std bool) {
+	callee := t.calledFunc(call)
+	if callee == nil {
+		return nil, false
+	}
+	if m, ok := t.stdModel(callee); ok && m.appendArg {
+		if len(call.Args) == 0 {
+			return nil, false
+		}
+		return call.Args[0], true
+	}
+	i, ok := t.appendRetOf(callee)
+	if !ok || i == packedParam(call, callee) {
+		return nil, false
+	}
+	args := call.Args
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && callee.Type().(*types.Signature).Recv() != nil {
+		args = append([]ast.Expr{sel.X}, args...)
+	}
+	if i >= len(args) {
+		return nil, false
+	}
+	return args[i], false
+}
+
+// appendWrites tells if f is an append function that appends to its
+// parameter before it returns it (issue #121).
+func (f *funcCtx) appendWrites() bool {
+	return f.lit == nil && f.fd != nil && f.t.appendWrites[f.t.funcObj(f.fd)]
 }
 
 // checkAppendRet checks the uses of append functions in f, and of append
@@ -126,6 +239,11 @@ func (f *funcCtx) checkAppendRet() {
 			if n.Tok == token.ASSIGN && len(n.Lhs) == 1 && len(n.Rhs) == 1 {
 				if call, isCall := ast.Unparen(n.Rhs[0]).(*ast.CallExpr); isCall {
 					if l, isID := ast.Unparen(n.Lhs[0]).(*ast.Ident); isID {
+						// p = append(p, …) in an append function that appends
+						// to p before it returns it (issue #121).
+						if v, isVar := t.info.Uses[l].(*types.Var); isVar && v == own && f.appendWrites() && t.isBuiltinAppend(call) && t.appendOfParam(call, v) {
+							ok[call] = true
+						}
 						if v, isVar := t.info.Uses[l].(*types.Var); isVar && t.appendOfParam(call, v) && !t.isBuiltinAppend(call) {
 							ok[call] = true
 							// slices.Insert and slices.Delete move the elements
