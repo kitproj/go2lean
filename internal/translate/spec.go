@@ -353,6 +353,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if c.old {
 			return c.errorf("old can name only parameters")
 		}
+		if p, ok := c.f.t.aliasPlace[obj]; ok {
+			return c.errorf("%s is a name for %s, and a contract must name the place itself (docs/design/shared-memory.md 3.7)", e.Name, p)
+		}
 		return c.errorf("unknown name %s", e.Name)
 	case *ast.IndexExpr:
 		x, i := c.expr(e.X), c.expr(e.Index)

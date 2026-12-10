@@ -77,6 +77,8 @@ type sharedFacts struct {
 	setOnly map[*ast.Ident]bool           // a use that is the left side of =
 	sources map[types.Object][]ast.Expr   // the values given to each variable
 	written map[types.Object]bool         // slices and maps whose memory is written
+
+	freshLocals map[types.Object]bool // local pointers that hold only new pointers (see fresh)
 }
 
 func (f *funcCtx) facts() *sharedFacts {
@@ -415,7 +417,7 @@ func (f *funcCtx) ruleOfPtrCopy(r, lhs ast.Expr, at ast.Node) string {
 		case f.places(v) > 1:
 			return RuleHeap // the place is not the same on all paths
 		case src != nil:
-			return RuleAlias
+			return f.aliasRuleOf(v)
 		}
 		return RuleUnclassified
 	}
@@ -479,6 +481,15 @@ func (f *funcCtx) ruleOfAddrTo(lhs ast.Expr, x *types.Var, at ast.Node) string {
 	case f.places(v) > 1:
 		return RuleHeap
 	}
+	return f.aliasRuleOf(v)
+}
+
+// aliasRuleOf is the rule for an alias v that the translator does not
+// rewrite (rewriteAliases): why it does not, or RuleAlias.
+func (f *funcCtx) aliasRuleOf(v *types.Var) string {
+	if r, ok := f.t.aliasRule[v]; ok {
+		return r
+	}
 	return RuleAlias
 }
 
@@ -501,12 +512,21 @@ func (f *funcCtx) ruleOfView(n, root ast.Expr) string {
 			case isID && lv != nil && lv == rv,
 				types.ExprString(p.Lhs[i]) == types.ExprString(root):
 				return RuleMove // a = a[1:]: the old a has no other name
+			case isID && lv != nil:
+				return f.aliasRuleOf(lv)
 			case isID:
 				return RuleAlias
 			}
 			return f.ruleOfKeptView(rv, at)
 		}
 	case *ast.ValueSpec:
+		for i, r := range p.Values {
+			if ast.Unparen(r) == n && i < len(p.Names) {
+				if v, ok := t.info.Defs[p.Names[i]].(*types.Var); ok {
+					return f.aliasRuleOf(v)
+				}
+			}
+		}
 		return RuleAlias
 	case *ast.CallExpr:
 		if t.isBuiltinAppend(p) {

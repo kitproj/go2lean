@@ -21,7 +21,8 @@ type Box struct {
 	items []int
 }
 
-// Alias: p is the place x (design 3.2).
+// Alias: p is the place x (design 3.2). It translates since step 3
+// (issue #86).
 func Alias() int {
 	x := Config{N: 1}
 	p := &x
@@ -94,7 +95,8 @@ func BorrowAddr() int {
 	return c.N
 }
 
-// AliasPart: b is the place a[1:] (3.2).
+// AliasPart: b is the place a[1:] (3.2). It translates since step 3
+// (issue #86).
 func AliasPart(a []int) {
 	b := a[1:]
 	b[0] = 1
@@ -176,4 +178,16 @@ func StoreField(p, q *Box) {
 func StoreResult(p, q *Box) {
 	q.items = p.Items()
 	p.items[0] = 1
+}
+
+// RangePart: w is the place a[1:], but a range over it is not a use that
+// the alias rule takes yet (3.2, issue #86).
+func RangePart(a []int) int {
+	w := a[1:]
+	w[0] = 1
+	s := 0
+	for _, v := range w {
+		s += v
+	}
+	return s
 }

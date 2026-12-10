@@ -183,6 +183,15 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				}
 			}
 		}
+		if se := t.partOf(e.X); se != nil {
+			// a[lo:hi][k]: the element lo + k of a (issue #86).
+			x := atom(f.value(se.X))
+			if f.pure {
+				lo, _ := f.partBounds(se, x)
+				return val{s: fmt.Sprintf("(%s.at! (%s.toInt + %s.toInt).toNat)", x, lo, atom(f.index(e.Index)))}
+			}
+			return val{s: fmt.Sprintf("(← %s.get (← %s))", x, f.partIdx(se, e.Index))}
+		}
 		xt := t.typeOf(e.X).Underlying()
 		switch xt.(type) {
 		case *types.Slice, *types.Array:
@@ -195,11 +204,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			}
 		}
 		a := atom(f.value(e.X))
-		i := atom(f.value(e.Index))
-		if it := t.info.Types[e.Index].Type; t.info.Types[e.Index].Value == nil && t.leanType(it, e) != "Int64" {
-			// An index of another integer type, such as a byte.
-			i = "(conv " + i + " : Int64)"
-		}
+		i := atom(f.index(e.Index))
 		if f.pure {
 			// For an invariant: the loop ends only after the index was in range.
 			return val{s: fmt.Sprintf("(%s.at! %s.toInt.toNat)", a, i)}
@@ -591,6 +596,12 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				return val{s: "(← throw " + f.panicValue(c) + ")"}
 			case "len":
 				at := t.typeOf(c.Args[0])
+				if se := t.partOf(c.Args[0]); se != nil && f.pure {
+					// len(a[lo:hi]) in a loop condition: the bounds are in
+					// range, else the loop panics before.
+					lo, hi := f.partBounds(se, atom(f.value(se.X)))
+					return val{s: fmt.Sprintf("(%s - %s)", hi, lo)}
+				}
 				switch at.Underlying().(type) {
 				case *types.Slice, *types.Array, *types.Map:
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
@@ -1159,4 +1170,49 @@ func containsTime(ty types.Type, seen map[types.Type]bool) bool {
 		}
 	}
 	return false
+}
+
+// index translates the index e of a slice element to a GoInt: an index of
+// another integer type, such as a byte, is converted.
+func (f *funcCtx) index(e ast.Expr) string {
+	i := atom(f.value(e))
+	if it := f.t.info.Types[e].Type; f.t.info.Types[e].Value == nil && f.t.leanType(it, e) != "Int64" {
+		i = "(conv " + i + " : Int64)"
+	}
+	return i
+}
+
+// partOf gives e as a part of a slice a[lo:hi] (not of an array or a
+// string, and with no max), or nil.
+func (t *translator) partOf(e ast.Expr) *ast.SliceExpr {
+	se, ok := ast.Unparen(e).(*ast.SliceExpr)
+	if !ok || se.Slice3 {
+		return nil
+	}
+	if ty := t.typeOf(se.X); ty == nil {
+		return nil
+	} else if _, ok := ty.Underlying().(*types.Slice); !ok {
+		return nil
+	}
+	return se
+}
+
+// partBounds gives the bounds of the part se of the slice whose value is x.
+func (f *funcCtx) partBounds(se *ast.SliceExpr, x string) (lo, hi string) {
+	lo, hi = "0", x+".len"
+	if se.Low != nil {
+		lo = atom(f.intIndex(se.Low))
+	}
+	if se.High != nil {
+		hi = atom(f.intIndex(se.High))
+	}
+	return lo, hi
+}
+
+// partIdx gives the GoM term of the index in a of the element k of the part
+// se = a[lo:hi] (Slice.partIdx): it panics as Go does for a[lo:hi][k].
+func (f *funcCtx) partIdx(se *ast.SliceExpr, k ast.Expr) string {
+	x := atom(f.value(se.X))
+	lo, hi := f.partBounds(se, x)
+	return fmt.Sprintf("%s.partIdx %s %s %s", x, lo, hi, f.index(k))
 }

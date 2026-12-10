@@ -219,6 +219,8 @@ type T struct {
 	sts []S
 	pst *S
 	bx  Box
+	n   N
+	ns  []N
 }
 
 // mk gives a new slice with room to append, so that an append writes the
@@ -248,8 +250,51 @@ func digest(t *T) int {
 	n = n*10 + dg(len(t.bx.mp) > 0, t.bx.mp[0])
 	n = n*10 + dg(t.bx.pt != nil, ptx(t.bx.pt))
 	n = n*10 + dg(len(t.bx.st.items) > 0, at(t.bx.st.items))
+	n = n*10 + dg(len(t.sl) > 1, at1(t.sl))
+	n = n*10 + t.n.x
+	n = n*10 + dg(len(t.ns) > 0, nx(t.ns, 0))
+	n = n*10 + dg(len(t.ns) > 1, nx(t.ns, 1))
+	n = n*10 + dg(len(t.pts) > 1 && t.pts[1] != nil, pt1(t.pts))
 	return n
 }
+
+func at1(s []int) int {
+	if len(s) < 2 {
+		return 0
+	}
+	return s[1]
+}
+
+func nx(s []N, i int) int {
+	if i < 0 || i >= len(s) {
+		return 0
+	}
+	return s[i].x
+}
+
+func pt1(s []*N) int {
+	if len(s) < 2 {
+		return 0
+	}
+	return ptx(s[1])
+}
+
+// setN and fill write through their argument: a call that writes through
+// an alias (issue #86).
+func setN(p *N, v int) {
+	p.x = v
+}
+
+func fill(s []int, v int) {
+	s[0] = v
+}
+
+// first reads its argument: a part of a slice as the argument of a call
+// that only reads it (issue #86).
+func first(s []int) int {
+	return s[0]
+}
+
 
 func dg(ok bool, x int) int {
 	if !ok {
@@ -309,8 +354,16 @@ func pst(p *S) int {
 
 func newT() *T {
 	return &T{sl: mk(), mp: map[int]int{0: 1}, pt: &N{x: 1}, st: S{items: mk()},
-		sls: [][]int{mk()}, mps: []map[int]int{{0: 1}}, pts: []*N{&N{x: 1}}, sts: []S{{items: mk()}},
-		pst: &S{items: mk()}}
+		sls: [][]int{mk()}, mps: []map[int]int{{0: 1}}, pts: []*N{&N{x: 1}, &N{x: 2}}, sts: []S{{items: mk()}},
+		pst: &S{items: mk()}, n: N{x: 1}, ns: mkN()}
+}
+
+// mkN gives a new slice of structs with room to append.
+func mkN() []N {
+	s := make([]N, 2, 8)
+	s[0].x = 1
+	s[1].x = 2
+	return s
 }
 
 `
@@ -414,6 +467,138 @@ func aliasCaseSrc(name string, k aliasKind, s aliasSource, d aliasDest, us, ud, 
 	return b.String()
 }
 
+// The aliases to a known place (issue #86): a second name for a place, as
+// p := &x, n := t.pt or b := t.sl[i:j], then a write through the alias or
+// through the place, something between (a new value of the root or of the
+// index, an append to the root), a second write or a call that writes
+// through the alias, and a read of the alias, of the place, or of both.
+// Each case that go2lean accepts must give the same results in Go and in
+// Lean. Go fixes the address when the alias is made, so a new index does
+// not move the alias, and a new root or an append can.
+
+// placeSource is one form of alias, and the statements of each use.
+type placeSource struct {
+	name   string
+	params string // after t, u *T
+	arg    string // the value of the parameter a in the caller, if any
+	dig    string // the digest of a
+	pre    string // the statements before the alias
+	def    string
+	aW     func(v string) string // a write through the alias
+	aR     string                // a read through the alias
+	rW     func(v string) string // a write to the same memory through the place
+	rR     string                // a read of the same memory through the place
+	call   func(v string) string // a call that writes through the alias
+	mids   map[string]string     // the statements between the two uses
+}
+
+func ptrW(x string) func(string) string {
+	return func(v string) string { return x + ".x = " + v }
+}
+
+var placeSources = []placeSource{
+	{name: "addr", pre: "\tx := N{x: 1}\n", def: "p := &x",
+		aW: ptrW("p"), aR: "p.x", rW: ptrW("x"), rR: "x.x",
+		call: func(v string) string { return "setN(p, " + v + ")" },
+		mids: map[string]string{"root": "x = N{x: 5}"}},
+	{name: "addrfield", def: "p := &t.n",
+		aW: ptrW("p"), aR: "p.x", rW: ptrW("t.n"), rR: "t.n.x",
+		call: func(v string) string { return "setN(p, " + v + ")" },
+		mids: map[string]string{"root": "t = u", "place": "t.n = N{x: 5}"}},
+	{name: "addrelem", pre: "\ti := 0\n", def: "p := &t.ns[i]",
+		aW: ptrW("p"), aR: "p.x", rW: ptrW("t.ns[0]"), rR: "t.ns[0].x",
+		call: func(v string) string { return "setN(p, " + v + ")" },
+		mids: map[string]string{"root": "t.ns = mkN()", "index": "i = 1", "grow": "t.ns = append(t.ns, N{x: 6})",
+			"place": "t.ns[0] = N{x: 5}"}},
+	{name: "ptrfield", def: "n := t.pt",
+		aW: ptrW("n"), aR: "n.x", rW: ptrW("t.pt"), rR: "t.pt.x",
+		call: func(v string) string { return "setN(n, " + v + ")" },
+		mids: map[string]string{"root": "t = u", "place": "t.pt = &N{x: 5}"}},
+	{name: "ptrelem", pre: "\ti := 0\n", def: "n := t.pts[i]",
+		aW: ptrW("n"), aR: "n.x", rW: ptrW("t.pts[0]"), rR: "t.pts[0].x",
+		call: func(v string) string { return "setN(n, " + v + ")" },
+		mids: map[string]string{"root": "t.pts = []*N{&N{x: 5}}", "index": "i = 1",
+			"grow": "t.pts = append(t.pts, &N{x: 6})", "place": "t.pts[0] = &N{x: 5}"}},
+	{name: "ptrparam", params: ", a *N", arg: "&N{x: 1}", dig: "ptx(a)", def: "n := a",
+		aW: ptrW("n"), aR: "n.x", rW: ptrW("a"), rR: "a.x",
+		call: func(v string) string { return "setN(n, " + v + ")" },
+		mids: map[string]string{"root": "a = &N{x: 5}"}},
+	{name: "part", pre: "\ti, j := 0, 2\n", def: "b := t.sl[i:j]",
+		aW: func(v string) string { return "b[0] = " + v }, aR: "first(b) + 10*b[len(b)-1]",
+		rW: func(v string) string { return "t.sl[0] = " + v }, rR: "t.sl[0] + 10*t.sl[1]",
+		call: func(v string) string { return "fill(b, " + v + ")" },
+		mids: map[string]string{"root": "t.sl = mk()", "index": "i = 1", "grow": "t.sl = append(t.sl, 6)",
+			"place": "t.sl[1] = 5"}},
+	{name: "partparam", params: ", a []int", arg: "mk()", dig: "at(a) + 10*at1(a)", pre: "\ti := 1\n", def: "b := a[i:]",
+		aW: func(v string) string { return "b[0] = " + v }, aR: "b[0] + 10*len(b)",
+		rW: func(v string) string { return "a[1] = " + v }, rR: "a[1]",
+		call: func(v string) string { return "fill(b, " + v + ")" },
+		mids: map[string]string{"root": "a = mk()", "index": "i = 0", "grow": "a = append(a, 6)", "place": "a[0] = 5"}},
+}
+
+func placeCases() []aliasCase {
+	var out []aliasCase
+	mids := []string{"none", "root", "index", "grow", "place"}
+	for _, s := range placeSources {
+		for _, u1 := range []string{"none", "alias", "root"} {
+			for _, mid := range mids {
+				if mid != "none" && s.mids[mid] == "" {
+					continue
+				}
+				for _, u2 := range []string{"none", "alias", "root", "call"} {
+					for _, rd := range []string{"alias", "root", "both"} {
+						if u1 != "alias" && u2 != "alias" && u2 != "call" && rd == "root" {
+							continue // Go: the alias is declared and not used
+						}
+						name := strings.Join([]string{"ap", s.name, u1, mid, u2, rd}, "_")
+						out = append(out, aliasCase{name, placeCaseSrc(name, s, u1, mid, u2, rd)})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func placeCaseSrc(name string, s placeSource, u1, mid, u2, rd string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package aliasgen\n\nfunc case_%s(t, u *T%s) int {\n", name, s.params)
+	b.WriteString(s.pre)
+	fmt.Fprintf(&b, "\t%s\n", s.def)
+	use := func(u, v string) {
+		switch u {
+		case "alias":
+			fmt.Fprintf(&b, "\t%s\n", s.aW(v))
+		case "root":
+			fmt.Fprintf(&b, "\t%s\n", s.rW(v))
+		case "call":
+			fmt.Fprintf(&b, "\t%s\n", s.call(v))
+		}
+	}
+	use(u1, "7")
+	if mid != "none" {
+		fmt.Fprintf(&b, "\t%s\n", s.mids[mid])
+	}
+	use(u2, "8")
+	switch rd {
+	case "alias":
+		fmt.Fprintf(&b, "\treturn %s\n}\n\n", s.aR)
+	case "root":
+		fmt.Fprintf(&b, "\treturn %s\n}\n\n", s.rR)
+	default:
+		fmt.Fprintf(&b, "\treturn 100*(%s) + %s\n}\n\n", s.aR, s.rR)
+	}
+	fmt.Fprintf(&b, "func Case_%s() (int, int, int, int) {\n\tt := newT()\n\tu := newT()\n", name)
+	args, dig := "t, u", "0"
+	if s.params != "" {
+		fmt.Fprintf(&b, "\ta := %s\n", s.arg)
+		args += ", a"
+		dig = s.dig
+	}
+	fmt.Fprintf(&b, "\tr := case_%s(%s)\n\treturn r, digest(t), digest(u), %s\n}\n", name, args, dig)
+	return b.String()
+}
+
 // aliasExcluded are the cases that the test does not run, with the reason
 // for each. Each one is a known hole with an issue of its own.
 var aliasExcluded = map[string]string{}
@@ -437,7 +622,7 @@ func writeAliasPkg(t *testing.T, dir string, cases []aliasCase) {
 // TestAliasing is the differential test of aliasing (issue #104).
 func TestAliasing(t *testing.T) {
 	lean := needLean(t)
-	cases := aliasCases()
+	cases := append(aliasCases(), placeCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -486,6 +671,22 @@ func TestAliasing(t *testing.T) {
 		}
 		if n == 0 {
 			t.Errorf("no case of %s is accepted", k.name)
+		}
+	}
+	// Each form of alias has cases that go2lean accepts (issue #86).
+	for _, s := range placeSources {
+		n, all := 0, 0
+		for _, c := range cases {
+			if strings.HasPrefix(c.name, "ap_"+s.name+"_") {
+				all++
+				if !rejected[c.name] {
+					n++
+				}
+			}
+		}
+		t.Logf("alias %s: %d of %d cases accepted", s.name, n, all)
+		if n == 0 {
+			t.Errorf("no alias case of %s is accepted", s.name)
 		}
 	}
 	if len(run) == 0 {
