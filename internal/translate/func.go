@@ -89,6 +89,10 @@ type funcOut struct {
 	params  []string
 	text    string
 	trusted bool
+	// The contract, for go2lean refute: the precondition, the
+	// postcondition as a function of the result, and //lean:may_panic.
+	pre, post string
+	mayPanic  bool
 }
 
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
@@ -238,7 +242,29 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	b.WriteString(f.b.String())
 
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
-	return funcOut{name: name, params: append(tparams, params...), text: b.String()}
+	return f.withContract(funcOut{name: name, params: append(tparams, params...), text: b.String()}, requires, ensures)
+}
+
+// withContract adds the contract to the output of a function, as
+// specText writes it.
+func (f *funcCtx) withContract(out funcOut, requires, ensures []string) funcOut {
+	out.pre = conj(requires)
+	out.post = fmt.Sprintf("fun %s => %s", f.resultPattern(conj(ensures)), conj(ensures))
+	out.mayPanic = f.mayPanic
+	return out
+}
+
+// resultPattern is the pattern of the results in the postcondition post:
+// _ if post is True.
+func (f *funcCtx) resultPattern(post string) string {
+	pats := append(append([]string{}, f.resultNames...), f.finalNames...)
+	if post == "True" || len(pats) == 0 {
+		return "_"
+	}
+	if len(pats) == 1 {
+		return pats[0]
+	}
+	return "(" + strings.Join(pats, ", ") + ")"
 }
 
 // declare gives a variable a Lean name that is not used yet in the function.
@@ -348,18 +374,7 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	for _, p := range params {
 		call += " " + p
 	}
-	resPat := "_"
-	pats := append(append([]string{}, f.resultNames...), f.finalNames...)
-	switch len(pats) {
-	case 0:
-	case 1:
-		resPat = pats[0]
-	default:
-		resPat = "(" + strings.Join(pats, ", ") + ")"
-	}
-	if post == "True" {
-		resPat = "_"
-	}
+	resPat := f.resultPattern(post)
 	// With //lean:may_panic, the error postcondition is True: the function
 	// can panic, and the postcondition is true if it returns.
 	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
@@ -395,7 +410,7 @@ func (f *funcCtx) trustedDecl(name string, tbinders, binders, tparams, params []
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
 	fmt.Fprintf(&b, "\n/-- The contract of `%s` is trusted (//lean:trusted). -/\n", fd.Name.Name)
 	fmt.Fprintf(&b, "axiom %s.trusted : %s.spec\ngo_spec %s.trusted\n", name, name, name)
-	return funcOut{name: name, params: append(tparams, params...), text: b.String(), trusted: true}
+	return f.withContract(funcOut{name: name, params: append(tparams, params...), text: b.String(), trusted: true}, requires, ensures)
 }
 
 // inoutValues gives the current values of the slice parameters that the

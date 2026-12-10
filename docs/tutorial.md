@@ -167,7 +167,59 @@ $ go2lean run-diff ./mathx
 ./mathx: 80 calls, 0 with different results
 ```
 
-## 6. A concurrent program
+## 6. When a contract is false
+
+When `check` cannot prove a contract, the contract can be false: for some input, the code does not do what the contract says. Such an input is a finding. The code has a bug, or the contract is too strong. `go2lean refute` takes the function and an input, and proves that the contract is false for it.
+
+Take `Clamp` of section 3 without its requires line. Its contract is false when `lo > hi`:
+
+```sh
+$ go2lean refute ./mathx.Clamp 0 5 1
+Clamp(0, 5, 1)
+  Lean: 5
+  Go:   5
+  The contract of Clamp is false for this input: Lean proved Clamp.refuted : ¬ Clamp.spec, by decide.
+```
+
+The first argument is the package directory and the function, `./mathx.Clamp` (a method is `./mathx.T.M`; in the directory of the package, `mathx.Clamp` also works). The other arguments are Go literals, one for each parameter, with the receiver first. The arguments of a `...` parameter are its elements, as in a Go call. A literal can be an integer, a string, a bool, a slice, an array, a map or a struct, of the types that `run-diff` can make, and it can name the types and constants of the package: `Span{Lo: 5, Hi: 2}`, `[]int{1, -4}`, `map[string]int{"a": -1}`, `Kind(3)`, `[]byte("ab")`. A string literal has quotes, so the shell needs them in quotes: `'"9223372037"'`.
+
+`refute` runs `gen` on the package (as `check` does) and builds its generated module. Then it runs the call in the Lean model and in Go, as `run-diff` does, and prints both results: a value, or a panic and its message. If the model shows that the contract is false, Lean checks the theorem `F.refuted : ¬ F.spec`. The proof is `decide`: the Lean kernel computes the model for the input. When the kernel cannot compute it (most `for` loops), the proof is `native_decide`, which runs the compiled model as `run-diff` does, and trusts the Lean compiler; `refute` says which one it used. The exit code is 0 if Lean proved the theorem.
+
+An input is not a counterexample if the contract holds for it, if it does not meet the requires lines, or if the model panics and the contract has `//lean:may_panic`:
+
+```sh
+$ go2lean refute ./mathx.Clamp 3 1 5
+Clamp(3, 1, 5)
+  Lean: 3
+  Go:   3
+  The contract of Clamp holds for this input: it is not a counterexample.
+```
+
+With the requires line `lo <= hi`, `refute ./mathx.Clamp 0 5 1` says that the input does not meet the requires lines of `Clamp`.
+
+`-keep` writes the theorem to `mathx/mathx_refute.lean`, which you can commit with the bug report or the fix:
+
+```lean
+/-
+go2lean refute: the contract of Clamp is false for Clamp(0, 5, 1).
+Lean: 5
+Go:   5
+Check it with lake env lean <this file>, in the directory of go.mod.
+-/
+import mathx.mathx_gen
+open Go2Lean Std.WP
+
+namespace mathx
+
+theorem Clamp.refuted : ¬ Clamp.spec := fun h =>
+  GoM.not_triple (h (0 : Int64) (5 : Int64) (1 : Int64)) (by decide) (by decide)
+
+end mathx
+```
+
+The file is not in the `roots` of `lakefile.toml`, so `check` does not build it: after a fix, the theorem is false, and the file must go. A second `refute -keep` of the package writes over it. The Lean results and the Go results should be the same; if they are not, `refute` says so, and `run-diff` is the next step.
+
+## 7. A concurrent program
 
 `//lean:system` on a function makes it and its goroutines into a state machine. `//lean:terminates` asks for a proof that every execution ends.
 
@@ -219,7 +271,7 @@ the goroutines that cannot continue:
   goroutine 3 (worker) at locks.go:31
 ```
 
-## 7. In CI, and with go generate
+## 8. In CI, and with go generate
 
 `go tool go2lean check ./...` translates each package with contracts, builds the Lean project and checks the proofs. It exits with a status that is not zero when a proof fails, so it can be a CI step:
 
@@ -274,7 +326,7 @@ If you want `go generate` to make the Lean files, add this line to a package. It
 
 `go generate ./...` then writes `<pkg>_gen.lean` next to the Go files, and a proof stub when there is none. CI can check that the committed models are up to date with `go generate ./... && git diff --exit-code`.
 
-## 8. Proofs that use the proofs of other packages
+## 9. Proofs that use the proofs of other packages
 
 A proof file can import the proof files (and their lemmas) of the packages that the Go package imports, directly or through other packages. `gen` adds the import of the proofs of each package that the code calls, so that the proof of a caller uses the contract of the callee. Another import of a package of the module is an error, because the Lean imports must have no cycle: the Go imports have none, so the Lean imports that follow them have none either.
 
