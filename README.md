@@ -82,7 +82,7 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 - [Contracts](docs/contracts.md): the `//lean:` comments and the expression language.
 - [Supported Go](docs/subset.md): what translates, and the rules for shared memory.
 - [Trust](docs/trust.md): what a proof means, and what you must trust.
-- [Using go2lean with an agent](docs/agents.md): a workflow for coding agents that add contracts and proofs.
+- [Using go2lean with an agent](docs/agents.md): the workflow for adding contracts and fixing proofs. `init`, `help` and a failing `check` link to it.
 - [Contributing](CONTRIBUTING.md): the repository layout, and how to build and test.
 - [PLAN.md](PLAN.md): the design and the roadmap.
 

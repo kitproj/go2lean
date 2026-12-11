@@ -327,6 +327,7 @@ func (p *project) check(pkgs []*goPackage, stdout, stderr io.Writer) error {
 				for _, l := range pos {
 					fmt.Fprintln(stderr, l)
 				}
+				fmt.Fprintln(stderr, "To fix a failing proof, read the docs here:", docsURL())
 			}
 			name := strings.Join(s[:2], " ")
 			if s[1] == "env" {
