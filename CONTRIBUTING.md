@@ -1,0 +1,37 @@
+# Contributing
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `cmd/go2lean` | The command: `init`, `gen`, `check`, `needs`, `run-diff`, `explore` and `refute` |
+| `internal/translate` | The translator, and its golden tests in `testdata/` |
+| `internal/diff` | The differential test (`run-diff`), and `refute` |
+| `internal/golden` | The golden test harness for the translator |
+| `examples/` | Go examples with `//lean:` contracts |
+| `lean/Go2Lean/` | The Lean library: the `GoM` monad, Go integers and operations, slices, pointers, the `go_verify` tactic, and the concurrency model (`Conc.lean`) |
+| `examples/<dir>/<pkg>_gen.lean` | The Lean model of each example, made by the translator |
+| `examples/<dir>/<pkg>_proofs.lean` | The proofs of its contracts |
+| `lakefile.toml`, `lean-toolchain` | The Lake project of this Go module, which builds the Lean files of the examples. It requires the library in `lean/` |
+| `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, or if a contract has no proof |
+
+## Build and check
+
+You need Go and [elan](https://github.com/leanprover/elan) (`brew install elan-init`). The Lean version is in `lean/lean-toolchain`.
+
+```sh
+make test
+```
+
+This runs `gofmt`, `go vet`, `go test`, `lake build` (of the library in `lean/`, and of the examples at the root) and the axiom check. CI runs the same checks. A Go test checks that the models `examples/*/*_gen.lean` are up to date with the Go examples.
+
+`lake build` alone passes if a proof has `sorry`. The axiom check finds it.
+
+To check one example of this repository:
+
+```sh
+go run ./cmd/go2lean check ./examples/numbers
+```
+
+To translate a copy of a standard library package in `std/` into the library: `go run ./cmd/go2lean gen -lib ./std/utf8`.
+
