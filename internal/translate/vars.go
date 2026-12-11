@@ -13,8 +13,10 @@ import (
 // model: a Lean definition. Lookup tables are the usual case. A variable
 // with the value errors.New("…") is a sentinel error (see errors.go). A
 // variable that only init functions write is a constant too: its value is
-// the result of the init functions (see init.go). Other package-level
-// variables are shared state, which the model does not have.
+// the result of the init functions (see init.go). A variable that a
+// function writes is a field of the state Mem (pkgstate.go, issue #134): its
+// declaration goes to initSpecs, and its value after the init functions is
+// the initial value of the field.
 func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits []*ast.FuncDecl) []*ast.ValueSpec {
 	t.initWritten = map[types.Object]bool{}
 	for _, fd := range inits {
@@ -45,9 +47,37 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 	t.pkgVarNames = map[types.Object]string{}
 	t.sentinels = map[types.Object]bool{}
 	t.initSpecs = nil
+	changing := map[types.Object]bool{}
+	for o := range t.initWritten {
+		changing[o] = true
+	}
+	for o := range t.stateVars {
+		changing[o] = true
+	}
 	for _, d := range decls {
 		for _, s := range d.Specs {
 			vs := s.(*ast.ValueSpec)
+			if t.stateRejected[vs] {
+				continue // findStateVars gave the error
+			}
+			if anyOf(t, vs, changing) && anyStateOf(t, vs) {
+				// A variable that a function changes (issue #134): a field
+				// of Mem, with its value after the init functions.
+				if len(vs.Values) > 0 && len(vs.Values) != len(vs.Names) {
+					t.unsupportedIn(vs, "a package-level variable that a function changes, with a value of a call of more than one result", issuePkgState)
+					continue
+				}
+				if bad := stateInitCall(t.info, vs.Values); bad != nil {
+					t.unsupportedIn(bad, "a package-level variable that a function changes, with a call in its initial value other than make, len, cap, min, max or a conversion", issuePkgState)
+					continue
+				}
+				if refersTo(t.info, vs.Values, changing) {
+					t.unsupportedIn(vs, "a package-level variable whose value reads a variable that a function or an init function changes (Go gives it the value before)", issuePkgState)
+					continue
+				}
+				t.initSpecs = append(t.initSpecs, vs)
+				continue
+			}
 			if anyOf(t, vs, t.initWritten) {
 				if anyOf(t, vs, written) {
 					t.unsupportedIn(vs, "a package-level variable that an init function and another function write (it changes after the init functions run)", issuePkgState)
@@ -80,6 +110,10 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			}
 			if refersTo(t.info, vs.Values, t.initWritten) {
 				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that an init function writes (Go gives it the value before init runs)", issueInit)
+				continue
+			}
+			if refersTo(t.info, vs.Values, changing) {
+				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that a function changes (Go gives it the value before)", issuePkgState)
 				continue
 			}
 			for i, n := range vs.Names {
@@ -234,6 +268,45 @@ func refersTo(info *types.Info, es []ast.Expr, vars map[types.Object]bool) bool 
 		})
 	}
 	return found
+}
+
+// anyStateOf tells if a variable of a declaration changes (pkgstate.go).
+func anyStateOf(t *translator, vs *ast.ValueSpec) bool {
+	for _, n := range vs.Names {
+		if t.isStateObj(t.info.Defs[n]) {
+			return true
+		}
+	}
+	return false
+}
+
+// stateInitCall gives a call in the initial value of a variable that
+// changes, other than make, len, cap, min, max and conversions, or nil. Its
+// value is a field of Mem, made before any function of the package.
+func stateInitCall(info *types.Info, es []ast.Expr) ast.Node {
+	var bad ast.Node
+	for _, e := range es {
+		ast.Inspect(e, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || bad != nil {
+				return bad == nil
+			}
+			if info.Types[c.Fun].IsType() {
+				return true
+			}
+			if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
+				if b, ok := info.Uses[id].(*types.Builtin); ok {
+					switch b.Name() {
+					case "make", "len", "cap", "min", "max":
+						return true
+					}
+				}
+			}
+			bad = c
+			return false
+		})
+	}
+	return bad
 }
 
 // anyOf tells if a variable of a declaration is in vars.

@@ -222,7 +222,7 @@ func (t *translator) leanDefsText() string {
 			strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"), filepath.Base(pos.Filename), pos.Line)
 		t.ns = recvNamed(sig)
 		fmt.Fprintf(&b, "def %s", t.funcLeanName(d.obj))
-		if len(t.heapStores) > 0 && d.usesHeap() {
+		if t.hasState() && d.usesHeap() {
 			fmt.Fprintf(&b, " (h : %s)", t.memName())
 			if d.usesOld() {
 				fmt.Fprintf(&b, " (h0 : %s)", t.memName())
@@ -307,7 +307,7 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 	if !slices.Contains(c.f.defs, call) {
 		c.f.defs = append(c.f.defs, call)
 	}
-	if len(t.heapStores) > 0 && d.usesHeap() {
+	if t.hasState() && d.usesHeap() {
 		h, ok := c.heap()
 		if !ok {
 			return specVal{kind: kOther}

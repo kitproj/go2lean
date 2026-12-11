@@ -268,17 +268,22 @@ func storeField(tn *types.TypeName) string {
 }
 
 // memDecl gives the heap of the package: a structure with the world of the
-// inputs and one store for each marked type, and the instances of
-// HasWorld and HasStore with their simp lemmas. Later, the package-level
-// variables that change (issue #134) are more fields of it.
-func (t *translator) memDecl(heaps []*types.TypeName) string {
+// inputs, one store for each marked type, and one field for each
+// package-level variable that a function changes (issue #134), whose default
+// is its value after the init functions, and the instances of HasWorld and
+// HasStore with their simp lemmas.
+func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) string {
 	mem := t.memName()
 	var b strings.Builder
-	b.WriteString("\n/-- The heap of the package (issue #90): the world of the inputs, and one\nstore for each type marked `//lean:heap`. -/\n")
+	b.WriteString("\n/-- The state of the package (issues #90, #134): the world of the inputs,\none store for each type marked `//lean:heap`, and the package-level\nvariables that a function changes, with their values after the init\nfunctions. -/\n")
 	fmt.Fprintf(&b, "structure %s where\n", mem)
 	b.WriteString("  world : World := {}\n")
 	for _, tn := range heaps {
 		fmt.Fprintf(&b, "  %s : Store %s := default\n", storeField(tn), t.typeRef(tn.Name()))
+	}
+	for _, o := range vars {
+		// stateInit has the type and the initial value: "T := v".
+		fmt.Fprintf(&b, "  %s : %s\n", t.stateVars[o], t.stateInit[o])
 	}
 	b.WriteString("  deriving Inhabited\n\n")
 	fmt.Fprintf(&b, "instance : HasWorld %s := ⟨%s.world, fun h w => { h with world := w }, fun _ _ => rfl⟩\n", mem, mem)
@@ -295,9 +300,13 @@ func (t *translator) memDecl(heaps []*types.TypeName) string {
 
 // heapDirect tells if a node of a function body reads, writes or makes a
 // value of a marked type: p.f or *p with p a pointer to one, &T{…} or
-// new(T).
+// new(T); or reads or writes a package-level variable that changes.
 func (t *translator) heapDirect(n ast.Node) bool {
 	switch n := n.(type) {
+	case *ast.Ident:
+		// A package-level variable that a function changes is a field of
+		// the state (issue #134).
+		return t.stateIdent(n) != nil
 	case *ast.SelectorExpr:
 		if sel, ok := t.info.Selections[n]; ok && sel.Kind() == types.FieldVal {
 			return t.isHeapPtrExpr(n.X)
@@ -394,6 +403,10 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 				}
 			}
 			if inLit {
+				if id, ok := n.(*ast.Ident); ok && t.stateIdent(id) != nil {
+					t.unsupportedIn(n, "a package-level variable that a function changes, in a function literal (the literal does not run in the state of the package)", issuePkgState)
+					return false
+				}
 				if t.heapDirect(n) {
 					t.heapNeeds(n, "a read or a write of the heap in a function literal")
 					return false
@@ -793,6 +806,11 @@ func (t *translator) checkHeapSystem(funcs []*ast.FuncDecl, members map[*ast.Fun
 					return false
 				}
 				if id, ok := n.(*ast.Ident); ok {
+					if t.stateIdent(id) != nil {
+						t.unsupportedIn(n, "a package-level variable that a function changes, in a concurrent program (//lean:system)", issuePkgState)
+						found = true
+						return false
+					}
 					if fn, ok := t.info.Uses[id].(*types.Func); ok && t.heapFuncs[fn] {
 						t.heapNeeds(n, "the heap in a concurrent program (//lean:system)")
 						found = true
@@ -815,10 +833,12 @@ func (t *translator) checkHeapSystem(funcs []*ast.FuncDecl, members map[*ast.Fun
 type heapEffect struct {
 	writes map[*types.TypeName]map[string]bool
 	allocs map[*types.TypeName]bool
+	// vars are the package-level variables that it writes (issue #134).
+	vars map[types.Object]bool
 }
 
 func newHeapEffect() *heapEffect {
-	return &heapEffect{writes: map[*types.TypeName]map[string]bool{}, allocs: map[*types.TypeName]bool{}}
+	return &heapEffect{writes: map[*types.TypeName]map[string]bool{}, allocs: map[*types.TypeName]bool{}, vars: map[types.Object]bool{}}
 }
 
 // add adds the effect o to e, and tells if e changed.
@@ -832,6 +852,12 @@ func (e *heapEffect) add(o *heapEffect) bool {
 	for tn := range o.allocs {
 		if !e.allocs[tn] {
 			e.allocs[tn] = true
+			changed = true
+		}
+	}
+	for v := range o.vars {
+		if !e.vars[v] {
+			e.vars[v] = true
 			changed = true
 		}
 	}
@@ -889,6 +915,9 @@ func (t *translator) heapEffectOf(n ast.Node) *heapEffect {
 	target := func(l ast.Expr) {
 		if tn, f := t.heapWriteTarget(l); tn != nil {
 			e.write(tn, f)
+		}
+		if v := t.stateRoot(l); v != nil {
+			e.vars[v] = true
 		}
 	}
 	ast.Inspect(n, func(n ast.Node) bool {
@@ -978,7 +1007,9 @@ func (t *translator) findHeapEffects(funcs []*ast.FuncDecl) {
 //     use (next), and the fields that it does not write are the same in each
 //     node.
 //
-// The world of the inputs is the same if the function reads no input.
+// The world of the inputs is the same if the function reads no input, and
+// each package-level variable that changes and that the function does not
+// write is the same (issue #134).
 func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []string {
 	var out []string
 	if !io {
@@ -1010,6 +1041,12 @@ func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []stri
 			out = append(out, "(∀ r, "+strings.Join(same, " ∧ ")+")")
 		}
 	}
+	for _, v := range t.stateFields() {
+		if !eff.vars[v] {
+			fld := t.stateVars[v]
+			out = append(out, fmt.Sprintf("%s.%s = %s.%s", now, fld, old, fld))
+		}
+	}
 	return out
 }
 
@@ -1017,7 +1054,8 @@ func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []stri
 // parts of its invariant: the stores that the loop neither writes nor
 // allocates are the same as at the start of the loop (the heap entry, which
 // the model gets before the loop), and so is the world if the function
-// reads no input. If nothing of the heap changes, it is _h = entry.
+// reads no input, and each package-level variable that the loop does not
+// write. If nothing of the heap changes, it is _h = entry.
 func (f *funcCtx) loopFrame(entry string, parts ...ast.Node) []string {
 	t := f.t
 	eff := newHeapEffect()
@@ -1039,6 +1077,14 @@ func (f *funcCtx) loopFrame(entry string, parts ...ast.Node) []string {
 			continue
 		}
 		out = append(out, fmt.Sprintf("_h.%s = %s.%s", storeField(tn), entry, storeField(tn)))
+	}
+	for _, v := range t.stateFields() {
+		if eff.vars[v] {
+			all = false
+			continue
+		}
+		fld := t.stateVars[v]
+		out = append(out, fmt.Sprintf("_h.%s = %s.%s", fld, entry, fld))
 	}
 	if all {
 		return []string{"_h = " + entry}

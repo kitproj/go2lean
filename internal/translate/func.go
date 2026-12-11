@@ -195,6 +195,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	}
 
 	t.checkHeapUses(fd)
+	t.checkStateUses(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -1104,6 +1105,9 @@ func update(cur string, steps []step, value string, depth int) string {
 
 // assign translates an assignment to a variable, or to a part of one.
 func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
+	if f.stateAssign(l, value, ind) {
+		return // a package-level variable that changes (issue #134)
+	}
 	if id, ok := ast.Unparen(l).(*ast.Ident); ok {
 		f.line(ind, fmt.Sprintf("%s := %s", f.ident(id), strip(value)))
 		return
@@ -1164,7 +1168,7 @@ func (f *funcCtx) swapIdiom(s *ast.AssignStmt, ind int) bool {
 	a2, i2, ok2 := idx(s.Lhs[1])
 	b1, j1, ok3 := idx(s.Rhs[0])
 	b2, j2, ok4 := idx(s.Rhs[1])
-	if !(ok1 && ok2 && ok3 && ok4) || a1.Name != a2.Name || a1.Name != b1.Name || a1.Name != b2.Name ||
+	if !(ok1 && ok2 && ok3 && ok4) || f.t.stateIdent(a1) != nil || a1.Name != a2.Name || a1.Name != b1.Name || a1.Name != b2.Name ||
 		!same(i1, j2) || !same(i2, j1) || hasCall(f.t.info, i1) || hasCall(f.t.info, i2) {
 		return false
 	}
@@ -1214,9 +1218,10 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		return true
 	}
 	l, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
-	if !ok {
+	if !ok || f.t.stateIdent(l) != nil {
 		// x.f = append(x.f, v): the field has one owner, so this is the
-		// same as for a variable.
+		// same as for a variable. A package-level variable that changes is
+		// a field of the state (issue #134).
 		if spread {
 			// x.f = append(x.f, b...) (issue #94): the elements of b are
 			// copied, so x.f shares no memory with b.

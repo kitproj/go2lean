@@ -19,8 +19,10 @@ structure Stack where
   n : Int64 := 0
   deriving Repr, Inhabited
 
-/-- The heap of the package (issue #90): the world of the inputs, and one
-store for each type marked `//lean:heap`. -/
+/-- The state of the package (issues #90, #134): the world of the inputs,
+one store for each type marked `//lean:heap`, and the package-level
+variables that a function changes, with their values after the init
+functions. -/
 structure Mem where
   world : World := {}
   heapNode : Store Node := default

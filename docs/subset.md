@@ -14,7 +14,8 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `+ - * / % & \| ^ &^ << >>`, comparisons, `&& \|\| !` | `/` and `%` panic on zero. A shift count is a constant less than the width, or a value of an unsigned type: a count of the width or more gives 0 (or -1 for `>>` of a negative value), as in Go. |
 | Conversions between integer types | Modulo 2^n, as in Go. |
 | Constants, `min`, `max`, `panic` | |
-| Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). A variable that a function changes is shared state, which the model does not have. A variable that only `init` functions write is a table too: its value is the result of the `init` functions (see "Init functions" below). |
+| Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). A variable that only `init` functions write is a table too: its value is the result of the `init` functions (see "Init functions" below). |
+| Package-level variables that a function changes (counters, caches in package maps, tables that `init` fills and a function changes, the top of a list of `//lean:heap` nodes) | A field of the state `Mem` of the package, and the functions that use them run in `HeapM Mem`. See "Package-level variables that change" below. |
 | Slice expressions `s[lo:hi]` on strings, and `a[lo:hi]` on slices that only read | A copy in the model. On a slice it is permitted only in a function that writes no slice and does not return the slice expression, so no write can be seen through it. `hi` must not be more than `len(a)` (the model has no capacity). |
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | 3-index slices `a[lo:hi:max]` | The model has no capacity, so it panics if `max > len(a)` (Go panics only if `max > cap(a)`). The value is `a[lo:hi]`. |
@@ -462,7 +463,7 @@ func init() {
 func Less(a, b string) bool { return kindOrder[a] < kindOrder[b] }
 ```
 
-A variable that an `init` function writes, and that no other function writes, does not change after the `init` functions: it is a table. Its value in the model is the result of the `init` functions, as Go runs them: each variable first gets its initial value (or the zero value), then each `init` function runs, in the order of the source. Each `init` function is a Lean function (`init_1`, `init_2`, …) that takes the variables that the `init` functions write and gives their new values. `initVars` runs them in order, and each variable is a definition, `def kindOrder := (GoM.valueD initVars <zero values>).1`. A function that reads the table reads this definition, as it reads a lookup table.
+A variable that an `init` function writes, and that no other function writes, does not change after the `init` functions: it is a table. (A variable that another function writes too is a variable that changes: see the next section.) Its value in the model is the result of the `init` functions, as Go runs them: each variable first gets its initial value (or the zero value), then each `init` function runs, in the order of the source. Each `init` function is a Lean function (`init_1`, `init_2`, …) that takes the variables that the `init` functions write and gives their new values. `initVars` runs them in order, and each variable is a definition, `def kindOrder := (GoM.valueD initVars <zero values>).1`. A function that reads the table reads this definition, as it reads a lookup table.
 
 The body of an `init` function is translated as the body of a function: loops (`range`, and `for` with `//lean:decreases`), conditions, map writes, `delete`, `append`, `return`, `panic` and the library models are permitted. A proof can compute the value of a table that an `init` function fills with no loop (`decide`, `rfl`). The value of a table that a loop fills is in the model, and the differential test compares it with Go, but the kernel cannot compute a loop, so a proof needs the invariants of the loop.
 
@@ -470,12 +471,57 @@ If an `init` function panics or exits, or does not end, Go stops before any func
 
 These are errors:
 
-- a variable that an `init` function writes and another function writes too (`counts["a"] = 1` in `init` and `counts[k]++` in `Inc`). It changes after the `init` functions, which the model does not have (issue #134);
 - an `init` function that uses a function or a method of the package (a call, or a function as a value). Its definition comes after the tables, and it can read a table before the `init` functions end;
 - a variable that an `init` function writes, with a call in its initial value, and a variable whose initial value reads a variable that an `init` function writes (Go gives the initial value before the `init` functions run);
 - a copy that shares memory with another variable, as in any function: `view = table` or `part = base[:2]` before a write through it, or two tables that share one map.
 
 A package with contracts translates an `init` function if it uses a declaration that the contracts reach. An `init` function that uses nothing that the contracts reach, and that is not translated, is left out, with the variables that it uses.
+
+## Package-level variables that change
+
+A package-level variable that a function of the package writes is a field of the state of the package, `Mem` (issue #134). `Mem` also has the world of the inputs and the stores of the `//lean:heap` types (see "The heap" below), so a package has one state and one monad:
+
+```go
+var calls int
+
+var doubles = map[int]int{}
+
+//lean:requires calls < 1000000
+//lean:ensures calls == old(calls)+1 && result == calls
+func Next() int {
+	calls++
+	return calls
+}
+```
+
+```lean
+structure Mem where
+  world : World := {}
+  calls : Int64 := (GoM.valueD initVars (0, default)).1
+  doubles : (GoMap Int64 Int64) := (GoM.valueD initVars (0, default)).2
+
+def Next : (HeapM Mem) Int64 := do
+  let v := ((← get).calls) + 1
+  modify fun mem => { mem with calls := v }
+  return (← get).calls
+```
+
+- **Which functions change.** A function that reads or writes such a variable, or calls a function that does, runs in `HeapM Mem`, as a function of the heap. The other functions do not change: a variable that no function writes is still a Lean definition, and a function that reads only such variables stays in `GoM`.
+- **The initial value.** The value of a field at the start is the value of the variable after its declared value and the `init` functions, as Go gives it (`initVars`, see "Init functions"). So `{}` is the state of the package before the first call, and an `init` function can fill a table that a function changes later. The declared value can have `make`, `len`, `cap`, `min`, `max` and conversions, but no other call, and it cannot read another variable that changes.
+- **Contracts.** A contract of a function in `HeapM` can read a variable (`calls`, `doubles[n]`, `len(doubles)`, `doubles != nil`), and `old(calls)` is its value at the call; a loop invariant can read it too, and `old(…)` there is the value at the start of the function. A contract that reads a variable that changes, of a function in `GoM`, is an error.
+- **The default frame.** The postcondition says that each variable that the function does not write (itself or in a function that it calls) has the same value, as for the stores of the heap (`h.calls = h0.calls`), and a loop says the same for the variables that its body does not write. The proof proves the frame.
+- **Nodes.** A variable can hold the address of a `//lean:heap` node (`var top *Node`): a function can push a node and read it from the variable. A new node in the declared value (`var top = &Node{}`) is an error.
+- **Proofs.** `go_verify_heap` is the default proof, as for the heap. See `examples/counters`: a counter, a cache in a package map, a table that `init` fills and a function changes, a stack of nodes, and a loop whose condition reads a variable, all proved by the default proof.
+- **The differential test** runs the calls of the functions in a mixed order, one after the other from one state, as one Go process does; a panic ends the program in both (the next call starts from the state at the start).
+
+The rules, so that the model is the same as Go:
+
+- **The memory of a variable is its own.** A slice or a map in a variable is used only by an index (a read or a write of an element), `len`, `cap`, `delete`, a `range`, a comparison with `nil`, an append to itself, or as an argument of a standard library function that writes no argument and whose result holds no slice, map or pointer (`strings.Join(names, ",")`). A new value of it must be new memory: a literal, `make`, `nil`, an append to itself. So `c := cache`, `return cache`, `names[1:]`, `f(cache)` for a function of the package and `names = other` are errors: a copy would share the memory, and the model would copy it.
+- **The types.** A variable that changes cannot hold a pointer to a type that is not `//lean:heap`, an interface other than `error`, a function, a channel, or a slice or a map in a slice or a map. A variable of a type of the standard library (a `sync.Mutex`, an atomic, a `strings.Builder`) keeps the rules of its type.
+- **The writes.** `&v`, a call that writes `v` through an argument (`fill(names)`, `sort.Strings(names)`), `clear(v)`, a `range` that assigns to `v`, and a `range` over `v` whose body writes `v` are errors.
+- **The order of evaluation.** Go does not fix the order of a read of a variable and a call in one expression (`count + bump()`, where `bump` changes `count`), and the model would fix one. So a statement that reads a variable and calls a function that changes it is an error: read the variable in a statement of its own. A read in the arguments of the call itself is fine (it comes first), and so is `v = f()` (the value comes first).
+- **Function literals and goroutines.** A variable that changes, in a function literal, is an error: the literal does not run in the state. In a `//lean:system` program it is an error too.
+- **Other goroutines.** Another goroutine can change a package-level variable. A function that uses the variables that change and locks a mutex, uses an atomic, a `sync` type or a channel, or has a `go` statement, itself or in a function of the package that it calls, is an error: after such an operation a write of another goroutine can be visible. So the cache with a mutex (`mu.Lock(); cache[k] = v; mu.Unlock()`) is not translated yet. `docs/trust.md` has the assumption that the model makes for the other functions.
 
 ## Pointers
 
@@ -539,7 +585,7 @@ The translator rejects (issue #90):
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal, and a function that uses the heap as a function value,
-- a new node in the value of a package-level variable (issue #134),
+- a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
 - in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop), and `go2lean refute` of such a contract,
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a generic function, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
@@ -576,7 +622,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | The results of `fmt.Fprintf` and the other functions that write, `os.IsNotExist` and the other tests of an error of `os`, `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, `bufio`, `flag.FlagSet`, `flag.Var`, `flag.NFlag`, `flag.Usage`, `l.Flags()`, `l.Prefix()`, `l.Writer()`, `sync.OnceFunc`, `sync.OnceValue`, `os/exec` | #59 |
 | `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| For `//lean:heap` types (see "The heap"): `go2lean run-diff` and `refute` of a function with a heap parameter or a contract that reads nodes, a node in a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
+| For `//lean:heap` types (see "The heap"): `go2lean run-diff` and `refute` of a function with a heap parameter or a contract that reads nodes, a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
@@ -584,5 +630,6 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet |
 | Recursion, labels, `goto`, `fallthrough` | not in an issue yet |
 | `range` over a function (`iter.Seq`, `iter.Seq2`) | #68 (PLAN.md 8.54) |
-| Package-level variables that a function changes, `s == nil` for a slice, `f == nil` for a function value, the value of an assertion to an interface of another package | #61 |
+| Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
+| `s == nil` for a slice, `f == nil` for a function value, the value of an assertion to an interface of another package | #61 |
 | Generic named types and named types of pointers and channels, named types that are error types, pointers, slices, maps and floats in an `any` and assertions to them, assertions on an `error` to an interface, `any` or an interface of the package in a struct field | not in an issue yet |
