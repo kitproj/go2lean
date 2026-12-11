@@ -59,15 +59,22 @@ go2lean explore ./mypkg                      # search concurrent programs for a 
 go2lean gen ./mypkg                          # translate only; add a proof stub per new function
 ```
 
-## What it supports
+## What it supports, and what is left
 
-go2lean supports most everyday Go:
-- integers, strings, structs, slices, maps and pointers;
-- generics, interfaces, closures, errors and `defer`;
-- goroutines, channels and mutexes;
-- models of common `strings`, `strconv`, `fmt`, `sort`, `slices`, `errors`, `time`, `regexp` and `net/url` functions.
+The bars are rough estimates of how much everyday Go code in each area go2lean handles today. Code it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
 
-Code it can't translate yet goes behind a `//lean:trusted` contract. [docs/subset.md](docs/subset.md) has the full list, and `go2lean needs` tells you what your own code uses.
+| Area | Progress | Supported | Still to do |
+|---|---|---|---|
+| Core language | `█████████░` 90% | integers, booleans, strings, structs, arrays, slices, maps, `if`/`switch`/`for`/`range`, methods, named types, generics, interfaces, `any` with type switches, `defer`, `panic` | `nil` comparisons and more types in `any` ([#135](https://github.com/kitproj/go2lean/issues/135)) |
+| Errors | `█████████░` 90% | `error` values, `fmt.Errorf` with `%w`, `errors.Is`/`As`/`Join`/`Unwrap`, error types of the package | the rest of [#40](https://github.com/kitproj/go2lean/issues/40) |
+| Functions as values | `████████░░` 80% | closures, function values in structs, method values, `sort`/`slices` functions that take a function | the rest of [#45](https://github.com/kitproj/go2lean/issues/45); `iter.Seq` |
+| Pointers and shared state | `██████░░░░` 60% | pointers with one owner (lists, trees), heap for `//lean:heap` types with frames and `old()`, package variables that change | heap in closures and goroutines, heap types from other packages, `run-diff` and `refute` with pointer inputs ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134)) |
+| Concurrency | `███████░░░` 70% | goroutines, channels, `WaitGroup`, `Mutex`, `sync.Once`; deadlock freedom and termination over all interleavings | field writes in goroutines ([#155](https://github.com/kitproj/go2lean/issues/155)); `sync/atomic` and `sync.Map` across goroutines ([#148](https://github.com/kitproj/go2lean/issues/148)) |
+| Standard library | `██████░░░░` 60% | common `strings`, `strconv`, `fmt`, `bytes`, `sort`, `slices`, `maps`, `cmp`, `unicode`, `utf8`, `math/bits`, `path`, `time`, `os`, `flag`, `log`, `regexp`, `net/url` functions; `float64` as opaque values | more models ([#139](https://github.com/kitproj/go2lean/issues/139), [#60](https://github.com/kitproj/go2lean/issues/60)); the rest of `regexp` and `net/url` ([#148](https://github.com/kitproj/go2lean/issues/148)); `io.Reader`/`io.Writer` |
+| Multi-package programs | `████░░░░░░` 40% | calls between packages of the same module | `gen` and `refute` across packages ([#146](https://github.com/kitproj/go2lean/issues/146)); third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78)) |
+| Tooling | `████████░░` 80% | `check`, `needs`, `refute`, `run-diff`, `explore`, the axiom check | bounded quantifiers in `refute`, opaque models in `run-diff`, kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149)) |
+
+To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
 ## Documentation
 
