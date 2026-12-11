@@ -51,7 +51,7 @@ jobs:
       - name: Fail on sorry and on axioms other than the standard three, in the examples
         run: lake env lean --run lean/scripts/CheckAxioms.lean
       - name: Fail on sorry and on axioms other than the standard three, in the heap spike (written by hand, so not named _gen and _proofs)
-        run: lake env lean --run lean/scripts/CheckAxioms.lean spike/heap/heap_model.lean spike/heap/heap_verify.lean spike/heap/heap_diff.lean
+        run: lake env lean --run lean/scripts/CheckAxioms.lean spike/heap/heap_verify.lean spike/heap/heap_diff.lean
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

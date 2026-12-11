@@ -6,6 +6,7 @@ import Go2Lean.DivMod
 import Go2Lean.Ptr
 import Go2Lean.GoSpec
 import Go2Lean.Funcs
+import Go2Lean.Heap
 
 open Lean Elab Tactic in
 /-- `go_nodeep tac` runs `tac`. If `tac` reaches the maximum recursion depth,
@@ -67,18 +68,10 @@ macro "go_auto" : tactic => `(tactic| (
     | go_nodeep grind
     | skip))
 
-/-- `go_verify` is the default proof of a generated specification.
-It makes the verification conditions with `vcgen`, and then tries `go_int`
-(integers, with `omega`), `grind`, and last `bv_decide` (bit vectors, with a
-SAT solver) on each one.
-
-`omega` and `grind` make proofs that the Lean kernel checks. A `bv_decide`
-proof also trusts the compiled SAT proof checker: it adds a native axiom, and
-`go2lean check` rejects it unless you permit it. Its use is to find
-counterexamples. -/
-macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
-  vcgen [$defs,*]
-  all_goals (try go_nodeep go_fn_inst)
+/-- `go_vcs` tries the automatic steps of `go_verify` on each verification
+condition, and fails with a message on the first one that it cannot
+prove. -/
+macro "go_vcs" : tactic => `(tactic| (
   all_goals first
     | go_nodeep (go_norm <;> go_divmod <;> go_square <;> go_nowrap <;> go_divmod <;> go_square <;> omega)
     | go_nodeep (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
@@ -95,3 +88,33 @@ macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
     | go_nodeep bv_decide
     | ((first | go_nodeep go_norm | skip) <;> fail "go_verify could not prove this condition. \
         Write its proof by hand in the proof file, or correct the contract or the code.")))
+
+/-- `go_verify` is the default proof of a generated specification.
+It makes the verification conditions with `vcgen`, and then tries `go_int`
+(integers, with `omega`), `grind`, and last `bv_decide` (bit vectors, with a
+SAT solver) on each one.
+
+`omega` and `grind` make proofs that the Lean kernel checks. A `bv_decide`
+proof also trusts the compiled SAT proof checker: it adds a native axiom, and
+`go2lean check` rejects it unless you permit it. Its use is to find
+counterexamples. -/
+macro "go_verify" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
+  vcgen [$defs,*]
+  all_goals (try go_nodeep go_fn_inst)
+  go_vcs))
+
+/-- `go_verify_heap` is the default proof of the contract of a function in
+`HeapM` (issue #90), after `intro` of the parameters and of the heap `h0` at
+the call: the facts of the precondition about `h0` are the hypothesis
+`go_pre` (`Heap.triple_at`), and `go_mem` names the hypotheses of each
+verification condition and closes the paths whose branch condition is
+false, before the steps of `go_verify`. The names in `[…]` are the function
+and the `//lean:def` definitions of its contract: they are unfolded. -/
+macro "go_verify_heap" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
+  apply Go2Lean.Heap.triple_at
+  intro go_pre
+  vcgen [$defs,*]
+  all_goals (try go_nodeep go_fn_inst)
+  all_goals go_mem
+  all_goals (try (simp only [Go2Lean.Heap.Post.def, $defs,*] at *))
+  go_vcs))

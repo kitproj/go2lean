@@ -128,42 +128,53 @@ func (t *translator) newScope() *scope {
 					}
 				}
 			}
-			ast.Inspect(node, func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if !ok {
-					return true
+			walk := []ast.Node{node}
+			if fd, ok := node.(*ast.FuncDecl); ok && t.defDirective(fd) != nil {
+				// A //lean:def function: go2lean does not translate its Go
+				// body, so the body reaches nothing (defs.go).
+				walk = []ast.Node{fd.Type}
+				if fd.Recv != nil {
+					walk = append(walk, fd.Recv)
 				}
-				used := t.info.Uses[id]
-				switch u := used.(type) {
-				case *types.Func:
-					u = u.Origin()
-					if u.Pkg() != t.pkg {
+			}
+			for _, w := range walk {
+				ast.Inspect(w, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
 						return true
 					}
-					if sig, ok := u.Type().(*types.Signature); ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
-						// A call of an interface method can reach each method of that name.
-						for _, m := range methods[u.Name()] {
-							mark(m)
+					used := t.info.Uses[id]
+					switch u := used.(type) {
+					case *types.Func:
+						u = u.Origin()
+						if u.Pkg() != t.pkg {
+							return true
 						}
-						return true
-					}
-					mark(u)
-				case *types.Var:
-					mark(u.Origin())
-				case *types.TypeName:
-					mark(u)
-					// A value of an error type as an error uses its Error and
-					// Unwrap methods (the ErrType instance).
-					if t.errTypeOf(u.Type()) != nil {
-						for _, m := range []string{"Error", "Unwrap"} {
-							if fn := errMethod(u, m); fn != nil {
-								mark(fn)
+						if sig, ok := u.Type().(*types.Signature); ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
+							// A call of an interface method can reach each method of that name.
+							for _, m := range methods[u.Name()] {
+								mark(m)
+							}
+							return true
+						}
+						mark(u)
+					case *types.Var:
+						mark(u.Origin())
+					case *types.TypeName:
+						mark(u)
+						// A value of an error type as an error uses its Error and
+						// Unwrap methods (the ErrType instance).
+						if t.errTypeOf(u.Type()) != nil {
+							for _, m := range []string{"Error", "Unwrap"} {
+								if fn := errMethod(u, m); fn != nil {
+									mark(fn)
+								}
 							}
 						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 		}
 	}
 	// An init function that uses a reachable declaration is reachable: it

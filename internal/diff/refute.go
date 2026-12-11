@@ -138,6 +138,9 @@ func Refute(dir, name string, args []string, leanDir string) (*Refutation, error
 	if fn.Trusted {
 		return nil, fmt.Errorf("%s is trusted (//lean:trusted): it has no model to run", name)
 	}
+	if fn.HeapContract {
+		return nil, fmt.Errorf("the contract of %s reads the heap of //lean:heap nodes: go2lean refute does not decide it yet (issue #90)", name)
+	}
 	sig := fn.Obj.Type().(*types.Signature)
 	if sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 {
 		return nil, fmt.Errorf("%s is generic: go2lean refute takes a function with no type parameters", name)
@@ -400,8 +403,10 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 	switch {
 	case fn.Heap:
 		// A function that uses the heap: the contract is false from the
-		// empty heap (issue #90).
-		lemma = strings.Replace(lemma, "GoM.", "HeapM.", 1)
+		// empty heap (issue #90). It holds for each heap at the call, and
+		// its postcondition has the default frame after the part about the
+		// result (HeapM.not_triple_at).
+		lemma = strings.Replace(lemma, "GoM.not_triple", "HeapM.not_triple_at", 1)
 		world = " {}"
 	case fn.Input:
 		// A function that reads an input: the contract is false from the

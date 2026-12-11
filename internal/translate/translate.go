@@ -114,6 +114,11 @@ type Func struct {
 	// (fun result => …), and MayPanic is //lean:may_panic.
 	Pre, Post string
 	MayPanic  bool
+	// HeapContract: the contract reads the heap (issue #90). Pre and Post
+	// then name the heap, and go2lean refute does not decide them.
+	HeapContract bool
+	// Defs: the //lean:def functions that the contract calls (Lean names).
+	Defs []string
 }
 
 // Result is the translation of one Go package.
@@ -494,6 +499,14 @@ type translator struct {
 	// heap.go). heapValue is set while the translator makes the value of a
 	// new node, where a value of a marked type is permitted.
 	heapFuncs map[*types.Func]bool
+	// heapEff is the effect of each function of the heap (the default
+	// frame), and heapStores the marked types of the package, in the order
+	// of the stores of Mem.
+	heapEff    map[*types.Func]*heapEffect
+	heapStores []*types.TypeName
+	// leanDefs are the functions with //lean:def: Lean definitions that a
+	// contract can call (defs.go).
+	leanDefs  map[*types.Func]*leanDef
 	heapValue int
 }
 
@@ -1360,6 +1373,9 @@ func (t *translator) run() (*Result, error) {
 					t.report(t.info.Defs[d.Name], d, "functions named _")
 					continue
 				}
+				if t.collectDef(d) {
+					continue // a definition for contracts (defs.go)
+				}
 				funcs = append(funcs, d)
 				if d.Recv == nil {
 					t.funcNames[d.Name.Name] = true
@@ -1406,6 +1422,7 @@ func (t *translator) run() (*Result, error) {
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
 	t.findHeap(funcs)
+	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
@@ -1449,8 +1466,10 @@ func (t *translator) run() (*Result, error) {
 		res.Structs = append(res.Structs, obj)
 	}
 	if heaps := heapTypes(res.Structs); len(heaps) > 0 {
+		t.heapStores = heaps
 		b.WriteString(t.memDecl(heaps))
 	}
+	b.WriteString(t.leanDefsText())
 
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
@@ -1517,7 +1536,7 @@ func (t *translator) run() (*Result, error) {
 				})
 				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
 					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic})
+					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs})
 			}
 		}) {
 			t.dispatched = dispatched

@@ -34,18 +34,18 @@ structure Mem where
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.world_eq (h : Mem) : HasWorld.world h = h.world := rfl
-@[simp, go_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
+@[simp, go_simp, heap_simp] theorem Mem.world_eq (h : Mem) : HasWorld.world h = h.world := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
     HasWorld.setWorld h w = { h with world := w } := rfl
 
 instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode := s }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
-@[simp, go_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
+@[simp, go_simp, heap_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
     HasStore.setStore h s = { h with heapNode := s } := rfl
 
 instance : HasStore Mem Tree := ⟨Mem.heapTree, fun h s => { h with heapTree := s }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.store_Tree (h : Mem) : HasStore.store (α := Tree) h = h.heapTree := rfl
-@[simp, go_simp] theorem Mem.setStore_Tree (h : Mem) (s : Store Tree) :
+@[simp, go_simp, heap_simp] theorem Mem.store_Tree (h : Mem) : HasStore.store (α := Tree) h = h.heapTree := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_Tree (h : Mem) (s : Store Tree) :
     HasStore.setStore h s = { h with heapTree := s } := rfl
 
 /-- `func New(v int) *Node` (input.go:27) -/
@@ -56,8 +56,11 @@ def New (v : Int64) : (HeapM Mem) (Option (Ref Node)) := do
 
 /-- The contract of `New`. -/
 abbrev New.spec : Prop :=
-  ∀ (v : Int64),
-    ⦃ fun _ => True ⦄ New v ⦃ fun _ _ => True ⦄
+  ∀ (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ New v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Same(p *Node, q *Node) bool` (input.go:36) -/
 def Same (p : (Option (Ref Node))) (q : (Option (Ref Node))) : GoM Bool := do
@@ -80,8 +83,13 @@ def Swap (p : (Option (Ref Node))) (q : (Option (Ref Node))) : (HeapM Mem) Unit 
 
 /-- The contract of `Swap`. -/
 abbrev Swap.spec : Prop :=
-  ∀ (p : (Option (Ref Node))) (q : (Option (Ref Node))),
-    ⦃ fun _ => (p ≠ none) ∧ (q ≠ none) ⦄ Swap p q ⦃ fun _ _ => True ⦄
+  ∀ (p : (Option (Ref Node))) (q : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ ((p ≠ none) ∧ (q ≠ none)) ⦄ Swap p q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Next = (h0.heapNode.read r).Next ∧ (h.heapNode.read r).Tags = (h0.heapNode.read r).Tags) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Cycle(k int) int` (input.go:55) -/
 def Cycle (k : Int64) : (HeapM Mem) Int64 := do
@@ -91,9 +99,11 @@ def Cycle (k : Int64) : (HeapM Mem) Int64 := do
   let mut p : (Option (Ref Node)) := a
   let mut sum : Int64 := 0
   let mut i : Int64 := 0
+  let loop_h ← get
   while i < k
     invariant done _h =>
-      (done → ¬ (i < k))
+      (_h = loop_h) ∧
+        (done → ¬ (i < k))
     decreasing (k.toInt - i.toInt).toNat
   do
     sum := sum + ((← Heap.load p).Val)
@@ -103,8 +113,11 @@ def Cycle (k : Int64) : (HeapM Mem) Int64 := do
 
 /-- The contract of `Cycle`. -/
 abbrev Cycle.spec : Prop :=
-  ∀ (k : Int64),
-    ⦃ fun _ => (k.toInt ≥ 0) ∧ (k.toInt < 100) ⦄ Cycle k ⦃ fun _ _ => True ⦄
+  ∀ (k : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ ((k.toInt ≥ 0) ∧ (k.toInt < 100)) ⦄ Cycle k
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Tag(n *Node, t int) int` (input.go:73) -/
 def Tag (n : (Option (Ref Node))) (t : Int64) : (HeapM Mem) Int64 := do
@@ -116,8 +129,13 @@ def Tag (n : (Option (Ref Node))) (t : Int64) : (HeapM Mem) Int64 := do
 
 /-- The contract of `Tag`. -/
 abbrev Tag.spec : Prop :=
-  ∀ (n : (Option (Ref Node))) (t : Int64),
-    ⦃ fun _ => n ≠ none ⦄ Tag n t ⦃ fun _ _ => True; fun _ => True ⦄
+  ∀ (n : (Option (Ref Node))) (t : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (n ≠ none) ⦄ Tag n t
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Val = (h0.heapNode.read r).Val ∧ (h.heapNode.read r).Next = (h0.heapNode.read r).Next) ∧
+        (h.heapTree = h0.heapTree); fun _ => True ⦄
 
 /-- `func Kid(n *Tree, name string) *Node` (input.go:83) -/
 def Kid (n : (Option (Ref Tree))) (name : GoString) : (HeapM Mem) (Option (Ref Node)) := do
@@ -129,16 +147,21 @@ def Kid (n : (Option (Ref Tree))) (name : GoString) : (HeapM Mem) (Option (Ref N
 
 /-- The contract of `Kid`. -/
 abbrev Kid.spec : Prop :=
-  ∀ (n : (Option (Ref Tree))) (name : GoString),
-    ⦃ fun _ => n ≠ none ⦄ Kid n name ⦃ fun _ _ => True; fun _ => True ⦄
+  ∀ (n : (Option (Ref Tree))) (name : GoString) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (n ≠ none) ⦄ Kid n name
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapTree.next = h0.heapTree.next); fun _ => True ⦄
 
 /-- `func Collect(n *Node, max int) []*Node` (input.go:95) -/
 def Collect (n : (Option (Ref Node))) (max : Int64) : (HeapM Mem) (Slice (Option (Ref Node))) := do
   let mut out : (Slice (Option (Ref Node))) := default
   let mut p : (Option (Ref Node)) := n
+  let loop_h ← get
   while p.isSome && (decide (out.len < max))
     invariant done _h =>
-      (done → ¬ (p.isSome && (decide (out.len < max))))
+      (_h = loop_h) ∧
+        (done → ¬ (p.isSome && (decide (out.len < max))))
     decreasing (max.toInt - (out.size : Int)).toNat
   do
     out ← out.push p
@@ -147,8 +170,12 @@ def Collect (n : (Option (Ref Node))) (max : Int64) : (HeapM Mem) (Slice (Option
 
 /-- The contract of `Collect`. -/
 abbrev Collect.spec : Prop :=
-  ∀ (n : (Option (Ref Node))) (max : Int64),
-    ⦃ fun _ => True ⦄ Collect n max ⦃ fun _ _ => True; fun _ => True ⦄
+  ∀ (n : (Option (Ref Node))) (max : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Collect n max
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ∧
+        (h.heapTree = h0.heapTree); fun _ => True ⦄
 
 /-- `func Both(v int) Pair` (input.go:105) -/
 def Both (v : Int64) : (HeapM Mem) Pair := do
@@ -157,8 +184,11 @@ def Both (v : Int64) : (HeapM Mem) Pair := do
 
 /-- The contract of `Both`. -/
 abbrev Both.spec : Prop :=
-  ∀ (v : Int64),
-    ⦃ fun _ => True ⦄ Both v ⦃ fun _ _ => True ⦄
+  ∀ (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Both v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Load(p *Node) int` (input.go:113) -/
 def Load (p : (Option (Ref Node))) : (HeapM Mem) Int64 := do
@@ -166,8 +196,12 @@ def Load (p : (Option (Ref Node))) : (HeapM Mem) Int64 := do
 
 /-- The contract of `Load`. -/
 abbrev Load.spec : Prop :=
-  ∀ (p : (Option (Ref Node))),
-    ⦃ fun _ => p ≠ none ⦄ Load p ⦃ fun _ _ => True ⦄
+  ∀ (p : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (p ≠ none) ⦄ Load p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Stamp(n *Node) int64` (input.go:120) -/
 def Stamp (n : (Option (Ref Node))) : (HeapM Mem) Int64 := do
@@ -177,8 +211,12 @@ def Stamp (n : (Option (Ref Node))) : (HeapM Mem) Int64 := do
 
 /-- The contract of `Stamp`. -/
 abbrev Stamp.spec : Prop :=
-  ∀ (n : (Option (Ref Node))),
-    ⦃ fun _ => n ≠ none ⦄ Stamp n ⦃ fun _ _ => True ⦄
+  ∀ (n : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (n ≠ none) ⦄ Stamp n
+    ⦃ fun _ h => True ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Next = (h0.heapNode.read r).Next ∧ (h.heapNode.read r).Tags = (h0.heapNode.read r).Tags) ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 /-- `func Clock() int64` (input.go:127) -/
 def Clock : GoIO Int64 := do
@@ -196,6 +234,9 @@ def Both2 : (HeapM Mem) Int64 := do
 
 /-- The contract of `Both2`. -/
 abbrev Both2.spec : Prop :=
-  ⦃ fun _ => True ⦄ Both2 ⦃ fun _ _ => True ⦄
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Both2
+    ⦃ fun _ h => True ∧
+        (h.heapTree = h0.heapTree) ⦄
 
 end heapforms

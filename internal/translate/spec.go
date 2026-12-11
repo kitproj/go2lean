@@ -194,6 +194,19 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 	}
 	sc := &specCtx{f: f, info: info, res: resObjs, d: d, bound: map[types.Object]string{},
 		contract: d.kind == "requires" || d.kind == "ensures", ensures: d.kind == "ensures"}
+	switch d.kind {
+	case "requires":
+		// The heap at the call: old(…) is the same heap.
+		sc.heapNow, sc.heapOld = f.heapName, f.heapName
+	case "ensures":
+		sc.heapNow, sc.heapOld = f.heapName, f.heapOldName
+	case "invariant":
+		// The heap at each iteration, and the heap at the call, which the
+		// model gets at the start of the function (let old_h ← get).
+		sc.heapNow, sc.heapOld = "_h", "old_h"
+	case "decreases":
+		sc.heapNow = "_h"
+	}
 	v := sc.expr(e)
 	if measure {
 		if v.kind != kInt {
@@ -214,6 +227,7 @@ const (
 	kInt
 	kSlice // a slice or a string: .size and .at!
 	kMap
+	kList // a list of addresses of a marked type (//lean:def): .length
 	kOther
 )
 
@@ -232,6 +246,46 @@ type specCtx struct {
 	contract bool // requires or ensures: a parameter is its value at the call
 	ensures  bool // a slice parameter that the function writes is its final value
 	old      bool // in old(…)
+
+	// The heap of a function in HeapM (issue #90): heapNow is the Lean name
+	// of the heap that the contract reads, and heapOld the one that it reads
+	// in old(…). Empty: the contract cannot read the heap.
+	heapNow, heapOld string
+	// raw: the expression is an argument of a //lean:def function, a value
+	// of the model (defArg): typed keeps it as it is.
+	raw bool
+}
+
+// heap gives the Lean name of the heap that a read of a node reads here:
+// the heap now, or in old(…) the heap at the call. It records an error if
+// the contract cannot read the heap.
+func (c *specCtx) heap() (string, bool) {
+	f := c.f
+	if !f.heap {
+		c.errorf("a contract that reads a //lean:heap node needs a function that uses the heap (this function runs in %s, with no heap)", strings.Trim(f.monad(), "()"))
+		return "", false
+	}
+	if c.old {
+		if c.heapOld == "" {
+			c.errorf("old(…) of a //lean:heap node is not permitted here")
+			return "", false
+		}
+		if c.heapOld == "old_h" {
+			f.usesOldHeap = true
+		}
+		if c.contract {
+			f.heapContract = true
+		}
+		return c.heapOld, true
+	}
+	if c.heapNow == "" {
+		c.errorf("a read of a //lean:heap node is not permitted here")
+		return "", false
+	}
+	if c.contract {
+		f.heapContract = true
+	}
+	return c.heapNow, true
 }
 
 // name gives the Lean name of a variable in a contract.
@@ -263,6 +317,9 @@ func (c *specCtx) errorf(format string, args ...any) specVal {
 // typed gives a variable or field of Go type ty as a contract value.
 func (c *specCtx) typed(s string, ty types.Type) specVal {
 	ty = c.f.t.substType(ty)
+	if c.raw {
+		return specVal{s: s, kind: kOther}
+	}
 	if isFloat(ty) {
 		// Lean's = on Float is not IEEE equality, and a float is opaque.
 		return c.errorf("a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)")
@@ -360,7 +417,12 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		}
 		return c.errorf("unknown name %s", e.Name)
 	case *ast.IndexExpr:
+		// The slice and the index are values of the contract language, also
+		// in an argument of a //lean:def function (raw).
+		raw := c.raw
+		c.raw = false
 		x, i := c.expr(e.X), c.expr(e.Index)
+		c.raw = raw
 		if mt, ok := c.info.Types[e.X].Type.Underlying().(*types.Map); ok {
 			return c.typed("("+atom(x.s)+".find "+atom(c.mapKey(i, mt))+")", mt.Elem())
 		}
@@ -388,7 +450,14 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			return c.errorf("unsupported selector")
 		}
 		if isHeapPtr(c.info.Types[e.X].Type) {
-			return c.errorf("a contract that reads a //lean:heap node (p.f) is not supported yet: contracts over the heap are the next step of issue #90")
+			// A read of a node: the value at the address in the heap of
+			// the contract, or the zero value if it is nil (Heap.at!).
+			x := c.expr(e.X)
+			h, ok := c.heap()
+			if !ok {
+				return specVal{kind: kOther}
+			}
+			return c.typed("(Heap.at! "+h+" "+atom(x.s)+")."+leanName(e.Sel.Name), sel.Type())
 		}
 		x := c.expr(e.X)
 		base := atom(x.s)
@@ -399,7 +468,12 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.typed(base+"."+leanName(e.Sel.Name), sel.Type())
 	case *ast.StarExpr:
 		if isHeapPtr(c.info.Types[e.X].Type) {
-			return c.errorf("a contract that reads a //lean:heap node (*p) is not supported yet: contracts over the heap are the next step of issue #90")
+			x := c.expr(e.X)
+			h, ok := c.heap()
+			if !ok {
+				return specVal{kind: kOther}
+			}
+			return c.typed("(Heap.at! "+h+" "+atom(x.s)+")", c.info.Types[e].Type)
 		}
 		x := c.expr(e.X)
 		pt := c.info.Types[e.X].Type.Underlying().(*types.Pointer)
@@ -545,6 +619,10 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		}
 		return c.expr(e.Args[0])
 	}
+	// A call of a //lean:def function: its Lean definition (defs.go).
+	if fn := c.defFunc(e); fn != nil {
+		return c.defCall(e, fn)
+	}
 	if isPkgFunc(c.info, e, "errors", "Is") {
 		var target string
 		switch {
@@ -617,6 +695,9 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 	}
 	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
 		x := c.expr(e.Args[0])
+		if x.kind == kList {
+			return specVal{s: "(" + atom(x.s) + ".length : Int)", kind: kInt}
+		}
 		if x.kind != kSlice && x.kind != kMap {
 			return c.errorf("len needs a slice, a string or a map")
 		}
@@ -948,7 +1029,7 @@ func rewriteGroups(s string) (string, error) {
 			continue
 		}
 		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns"} {
-			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || !isIdentByte(s[i-1])) {
+			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || (!isIdentByte(s[i-1]) && s[i-1] != '.')) {
 				b.WriteString("lean_")
 			}
 		}

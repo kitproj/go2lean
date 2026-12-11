@@ -1,11 +1,11 @@
-import spike.heap.heap_model
+import spike.heap.heap_translated
 open Go2Lean
 
 /-! The Lean side of the differential test of the heap spike (issue #89).
 
 `lake env lean --run spike/heap/heap_diff.lean OPS` runs the operations in
 the file `OPS`, one on each line, on the translated model
-(`heap_translated.lean`, through `heap_model.lean`), and prints one line for each. `diff_test.go` runs the
+(`heap_translated.lean`), and prints one line for each. `diff_test.go` runs the
 same operations on the Go code and compares the lines.
 
 * `N cap`: `NewLRU(cap)`, the cache of the next operations.
