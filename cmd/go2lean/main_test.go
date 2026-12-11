@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,5 +116,21 @@ func TestLibraryRev(t *testing.T) {
 		if got := libraryRev(); got != want {
 			t.Errorf("version %s: libraryRev() = %s, want %s", v, got, want)
 		}
+	}
+}
+
+func TestDocsURL(t *testing.T) {
+	defer func(v string) { version = v }(version)
+	version = "v0.7.0"
+	want := "https://github.com/kitproj/go2lean/blob/v0.7.0/docs/agents.md"
+	if got := docsURL(); got != want {
+		t.Errorf("docsURL() = %s, want %s", got, want)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"help"}, &out, io.Discard); code != 0 || !strings.Contains(out.String(), want) {
+		t.Errorf("help: code %d, output does not have %s", code, want)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "docs", "agents.md")); err != nil {
+		t.Errorf("docs/agents.md, which docsURL names: %v", err)
 	}
 }

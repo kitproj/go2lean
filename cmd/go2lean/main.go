@@ -81,6 +81,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags(io.Discard).SetOutput(stdout)
 		fs := flags(stdout)
 		fs.PrintDefaults()
+		fmt.Fprintln(stdout, "\nHow to write contracts and fix proofs (for people and coding agents):\n  "+docsURL())
 		return 0
 	case "init":
 		fs := flags(stderr)

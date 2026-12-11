@@ -53,6 +53,12 @@ func libraryRev() string {
 	return "main"
 }
 
+// docsURL is the guide to writing contracts and fixing proofs, for people
+// and for coding agents, at the version of this go2lean.
+func docsURL() string {
+	return "https://github.com/kitproj/go2lean/blob/" + libraryRev() + "/docs/agents.md"
+}
+
 // lakePackageName gives the name of the Lake package of a Go module: the
 // last part of the module path.
 func lakePackageName(modPath string) string {
@@ -107,5 +113,6 @@ func initProject(dir, modPath string, stdout io.Writer) error {
 			displayPath(filepath.Join(dir, "lean")))
 	}
 	fmt.Fprintln(stdout, "Next: add //lean: contracts to your Go functions, then go2lean check ./...")
+	fmt.Fprintln(stdout, "Coding agents and people: read the docs here:", docsURL())
 	return nil
 }
