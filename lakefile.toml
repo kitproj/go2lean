@@ -36,6 +36,8 @@ roots = [
   "examples.clock.clock_proofs",
   "examples.collections.collections_gen",
   "examples.collections.collections_proofs",
+  "examples.counters.counters_gen",
+  "examples.counters.counters_proofs",
   "examples.errs.errs_gen",
   "examples.errs.errs_proofs",
   "examples.features.features_gen",

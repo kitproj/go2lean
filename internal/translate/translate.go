@@ -138,6 +138,12 @@ type Result struct {
 	// the cases that have a value, with the Go type of each. The differential
 	// test makes inputs of type any from them.
 	Any []AnyCase
+	// State: the package has package-level variables that change (issue
+	// #134), fields of the state Mem. The differential test runs the calls
+	// one after the other from one state, as Go does. MemName is the Lean
+	// name of the state.
+	State   bool
+	MemName string
 }
 
 // A Dep is another package of the program that a package calls.
@@ -508,6 +514,17 @@ type translator struct {
 	// contract can call (defs.go).
 	leanDefs  map[*types.Func]*leanDef
 	heapValue int
+
+	// stateVars are the package-level variables that a function changes
+	// (issue #134, pkgstate.go), with their fields of Mem; stateOrder has
+	// them in the order of the source, and stateInit gives the initial
+	// value of each field (initSection).
+	stateVars  map[types.Object]string
+	stateOrder []types.Object
+	stateInit  map[types.Object]string
+	// stateRejected are the declarations of variables that change that
+	// findStateVars rejected: pkgVars gives no second error.
+	stateRejected map[*ast.ValueSpec]bool
 }
 
 const builtinsFile = "lean_contracts.go"
@@ -1421,9 +1438,11 @@ func (t *translator) run() (*Result, error) {
 	t.findInOut(funcs)
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
+	t.findStateVars(varDecls, allFuncs)
 	t.findHeap(funcs)
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
+	t.checkStateSync(funcs)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 
@@ -1465,11 +1484,7 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString(text)
 		res.Structs = append(res.Structs, obj)
 	}
-	if heaps := heapTypes(res.Structs); len(heaps) > 0 {
-		t.heapStores = heaps
-		b.WriteString(t.memDecl(heaps))
-	}
-	b.WriteString(t.leanDefsText())
+	t.heapStores = heapTypes(res.Structs)
 
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
@@ -1494,6 +1509,13 @@ func (t *translator) run() (*Result, error) {
 	}
 	// The init functions run after the variables have their values.
 	b.WriteString(t.initSection(inits))
+	// The state of the package (issue #90, #134): the stores of the marked
+	// types, and the variables that change, with their values after the
+	// init functions. Then the definitions for contracts, which read it.
+	if t.hasState() {
+		b.WriteString(t.memDecl(t.heapStores, t.stateFields()))
+	}
+	b.WriteString(t.leanDefsText())
 
 	t.dispatched = map[string]bool{}
 	// The ErrType instance of an error type comes after its methods.
@@ -1609,6 +1631,8 @@ func (t *translator) run() (*Result, error) {
 		imports += "import " + LibRoot + ".Proofs." + l + "\n"
 	}
 	res.Deps = deps
+	res.State = len(t.stateFields()) > 0
+	res.MemName = t.memName()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
 	if t.usesAny {

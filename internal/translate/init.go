@@ -45,7 +45,8 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 			objs = append(objs, t.info.Defs[n])
 		}
 	}
-	if len(inits) == 0 {
+	t.stateInit = map[types.Object]string{}
+	if len(inits) == 0 && len(objs) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -75,6 +76,9 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 		return b.String()
 	}
 	// The variables, with their initial values, then each init function.
+	// The variables that a function changes are here too (issue #134): the
+	// init functions can read and write them, and their values after the
+	// init functions are the initial values of their fields of Mem.
 	f := &funcCtx{t: t, names: map[types.Object]string{}, usedNames: map[string]bool{}, mut: map[types.Object]bool{}, pure: true}
 	var types_, zeros, cur []string
 	for _, o := range objs {
@@ -86,7 +90,11 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 		resultType = strings.Join(types_, " × ")
 	}
 	all := t.initName("initVars")
-	fmt.Fprintf(&b, "\n/-- The package-level variables that the init functions write: their\ninitial values, and then each init function, in the order of the source. -/\n")
+	if len(t.stateVars) > 0 {
+		fmt.Fprintf(&b, "\n/-- The package-level variables that the init functions or other functions\nwrite: their initial values, and then each init function, in the order of\nthe source. -/\n")
+	} else {
+		fmt.Fprintf(&b, "\n/-- The package-level variables that the init functions write: their\ninitial values, and then each init function, in the order of the source. -/\n")
+	}
 	fmt.Fprintf(&b, "def %s : GoM %s := do\n", all, atom(resultType))
 	k := 0
 	for _, vs := range t.initSpecs {
@@ -114,6 +122,12 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 
 	for j, o := range objs {
 		if t.scope.dropped[o] {
+			continue
+		}
+		if t.isStateObj(o) {
+			// A variable that a function changes (issue #134): the initial
+			// value of its field of Mem (memDecl).
+			t.stateInit[o] = fmt.Sprintf("%s := (GoM.valueD %s %s)%s", types_[j], all, tuple(zeros), proj(j, len(objs)))
 			continue
 		}
 		fmt.Fprintf(&b, "\n/-- `var %s`: its value after the init functions (zero if one fails, and then no\nfunction of the package runs). -/\n", o.Name())

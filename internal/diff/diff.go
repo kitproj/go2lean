@@ -115,6 +115,11 @@ func Run(dir string, opts Options) (*Report, error) {
 	if len(calls) == 0 {
 		return rep, nil
 	}
+	if res.State {
+		// Package-level variables that change (issue #134): the calls of
+		// the functions mix, so that one reads what another wrote.
+		rng.Shuffle(len(calls), func(i, j int) { calls[i], calls[j] = calls[j], calls[i] })
+	}
 
 	// Go.
 	var goTest strings.Builder
@@ -122,6 +127,10 @@ func Run(dir string, opts Options) (*Report, error) {
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
+	// With package-level variables that change (issue #134), a panic ends
+	// the program in the model: the next call runs in a new process, from
+	// the state at the start, and the Lean side starts from {} again.
+	fmt.Fprintf(&goTest, "var go2leanReset = %v\n\n", res.State)
 	goTest.WriteString("func TestGo2LeanDiff(t *testing.T) {\n\tgo2leanMain(t, []func() string{\n")
 	for i, c := range calls {
 		fmt.Fprintf(&goTest, "\t\t// %d\n\t\tfunc() string {\n%s\t\t},\n", i, goCall(c.fn, c.args))
@@ -154,17 +163,43 @@ func Run(dir string, opts Options) (*Report, error) {
 	// so main calls parts of 50 calls.
 	const partSize = 50
 	var parts []string
+	if res.State {
+		// The calls run one after the other from one state (issue #134),
+		// as in the Go process; an error starts again from {}.
+		lean.WriteString(strings.ReplaceAll(leanStateRun, "Mem", res.MemName))
+	}
 	for i, c := range calls {
 		if i%partSize == 0 {
 			name := fmt.Sprintf("diffPart%d", i/partSize)
 			parts = append(parts, name)
-			fmt.Fprintf(&lean, "\ndef %s : IO Unit := do\n", name)
+			if res.State {
+				fmt.Fprintf(&lean, "\ndef %s (mem0 : %s) : IO %s := do\n  let mut mem := mem0\n", name, res.MemName, res.MemName)
+			} else {
+				fmt.Fprintf(&lean, "\ndef %s : IO Unit := do\n", name)
+			}
 		}
-		fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ %s)\n", i, leanCall(c.fn, c.args))
+		if res.State {
+			fmt.Fprintf(&lean, "  let (out, mem') := %s\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", leanStateCall(c.fn, c.args), i)
+		} else {
+			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ %s)\n", i, leanCall(c.fn, c.args))
+		}
+		if res.State && (i%partSize == partSize-1 || i == len(calls)-1) {
+			lean.WriteString("  return mem\n")
+		}
 	}
 	lean.WriteString("\ndef main : IO Unit := do\n")
+	if res.State {
+		fmt.Fprintf(&lean, "  let mem : %s := {}\n", res.MemName)
+	}
 	for _, p := range parts {
-		fmt.Fprintf(&lean, "  %s\n", p)
+		if res.State {
+			fmt.Fprintf(&lean, "  let mem ← %s mem\n", p)
+		} else {
+			fmt.Fprintf(&lean, "  %s\n", p)
+		}
+	}
+	if res.State {
+		lean.WriteString("  let _ := mem\n")
 	}
 	fmt.Fprintf(&lean, "\n%s\n\ndef main : IO Unit := %s.main\n", end, res.Namespace)
 	if os.Getenv("GO2LEAN_DIFF_KEEP") != "" {
@@ -700,16 +735,18 @@ func leanType(t types.Type) string {
 // The Go side prints each result with fmt.Sprint. A tuple is (a, b). The
 // final values of the slice arguments that the function writes come after
 // the results, as in the Lean model.
-const goHelpers = `func go2leanRun(i int, f func() string) {
+const goHelpers = `func go2leanRun(i int, f func() string) (panicked bool) {
 	s := func() (s string) {
 		defer func() {
 			if recover() != nil {
 				s = "panic"
+				panicked = true
 			}
 		}()
 		return f()
 	}()
 	fmt.Printf("RESULT %d %s\n", i, go2leanEsc(s))
+	return panicked
 }
 
 // go2leanEsc writes each byte that is not printable ASCII as \xHH, as the
@@ -759,7 +796,12 @@ func go2leanMain(t *testing.T, calls []func() string) {
 		from, _ := strconv.Atoi(s)
 		for i := from; i < len(calls); i++ {
 			fmt.Printf("CALL %d\n", i)
-			go2leanRun(i, calls[i])
+			if go2leanRun(i, calls[i]) && go2leanReset {
+				// A panic ends the program in the model: the next call
+				// runs in a new process (issue #134).
+				fmt.Println("RESTART")
+				return
+			}
 		}
 		fmt.Println("DONE")
 		return
@@ -818,6 +860,12 @@ func go2leanChild(from int) (int, error) {
 				default:
 					return 0, fmt.Errorf("call %d: %v\n%s", cur, werr, stderr.String())
 				}
+				return cur + 1, nil
+			}
+			if line == "RESTART" {
+				for range lines {
+				}
+				_ = cmd.Wait()
 				return cur + 1, nil
 			}
 			if line == "DONE" {
@@ -923,6 +971,11 @@ func leanCall(fn translate.Func, args []value) string {
 		call += " " + a.leanLit
 	}
 	call = runIO(fn, call)
+	return "showResult (" + leanShow(fn) + ") (" + call + ")"
+}
+
+// leanShow gives the Lean function that prints the results of fn.
+func leanShow(fn translate.Func) string {
 	sig := fn.Obj.Type().(*types.Signature)
 	n := sig.Results().Len() + len(fn.InOut)
 	var show string
@@ -938,7 +991,39 @@ func leanCall(fn translate.Func, args []value) string {
 		}
 		show = "fun r => \"(\" ++ " + strings.Join(parts, " ++ \", \" ++ ") + " ++ \")\""
 	}
-	return "showResult (" + show + ") (" + call + ")"
+	return show
+}
+
+// leanStateRun runs a call from a state of the package (issue #134), and
+// gives the text of the result and the next state: {} after an error, as
+// Go starts a new process after a panic (go2leanReset) or an exit.
+const leanStateRun = `
+def diffRunState {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
+  match x.run m with
+  | .ok (v, m') => (fmt v, m')
+  | .error e => (showResult fmt (.error e), {})
+
+def diffRunPlain {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
+  match x with
+  | .ok v => (fmt v, m)
+  | .error e => (showResult fmt (.error e), {})
+`
+
+// leanStateCall is leanCall in a package with a state: a function that
+// uses it runs from the state mem, the others as leanCall runs them.
+func leanStateCall(fn translate.Func, args []value) string {
+	call := fn.Name
+	for _, a := range args {
+		call += " " + a.leanLit
+	}
+	if !fn.Heap {
+		call = runIO(fn, call)
+	}
+	show := leanShow(fn)
+	if fn.Heap {
+		return "diffRunState (" + show + ") (" + call + ") mem"
+	}
+	return "diffRunPlain (" + show + ") (" + call + ") mem"
 }
 
 // runIO gives the GoM term of a call: a function that reads an input runs

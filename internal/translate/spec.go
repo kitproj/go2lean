@@ -409,8 +409,20 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if l, _, ok := c.f.t.sentinelIn(c.info, e); ok {
 			return specVal{s: l, kind: kOther}
 		}
+		if fld, ok := c.f.t.stateVars[obj]; ok {
+			// A package-level variable that changes (issue #134): a field
+			// of the heap here, or of the heap at the call in old(…).
+			if !c.f.heap {
+				return c.errorf("a contract that reads the package-level variable %s needs a function that reads or writes the variables that change (this function runs in %s, with no state)", e.Name, strings.Trim(c.f.monad(), "()"))
+			}
+			h, ok := c.heap()
+			if !ok {
+				return specVal{kind: kOther}
+			}
+			return c.typed(h+"."+fld, obj.Type())
+		}
 		if c.old {
-			return c.errorf("old can name only parameters")
+			return c.errorf("old can name only parameters and package-level variables that change")
 		}
 		if p, ok := c.f.t.aliasPlace[obj]; ok {
 			return c.errorf("%s is a name for %s, and a contract must name the place itself (docs/design/shared-memory.md 3.7)", e.Name, p)

@@ -61,6 +61,9 @@ func (f *funcCtx) ident(id *ast.Ident) string {
 	if n, ok := f.names[obj]; ok {
 		return n
 	}
+	if fld, ok := f.stateField(obj); ok {
+		return f.pkgStateRead(id, fld) // issue #134
+	}
 	if _, ok := f.t.pkgVarNames[obj]; ok {
 		return f.t.qualified(obj.Name())
 	}
