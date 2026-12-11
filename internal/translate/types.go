@@ -55,6 +55,11 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return l
 		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
+			if heapNamed(ty) != nil && t.heapValue == 0 {
+				// A value of a marked type would be a copy of a node: the
+				// model has the node only in the heap (issue #90).
+				return t.heapNeeds(at, "a value of the //lean:heap type "+ty.Obj().Name()+" (use a pointer *"+ty.Obj().Name()+")")
+			}
 			if ty.TypeArgs().Len() == 0 {
 				return t.typeRef(ty.Obj().Name())
 			}
@@ -122,6 +127,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		switch ty.Elem().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
+			if isHeapPtr(ty.Elem()) {
+				break // an address of the heap is a value (issue #90)
+			}
 			// m[k] would be a second name for the same memory.
 			return t.unsupportedShared(at, "a map of slices, maps or pointers (shared memory)", RuleUnclassified)
 		}
@@ -129,6 +137,13 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Pointer:
 		if l, ok := sysType(ty); ok {
 			return l // *os.File
+		}
+		if n := heapPtrElem(ty); n != nil {
+			// An address in the store of a marked type (issue #90).
+			if n.Obj().Pkg() != t.pkg {
+				return t.heapNeeds(at, "a pointer to the //lean:heap type "+n.Obj().Name()+" of another package")
+			}
+			return "(Option (Ref " + t.typeRef(n.Obj().Name()) + "))"
 		}
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		t.noFuncIn(ty.Elem(), at, "a pointer")

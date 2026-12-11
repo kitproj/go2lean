@@ -944,8 +944,10 @@ func leanCall(fn translate.Func, args []value) string {
 // runIO gives the GoM term of a call: a function that reads an input runs
 // in GoIO, from the world at the start (issue #138). The compiled model gives
 // the same value at each tick, so the world does not change what it prints.
+// A function that uses the heap runs in HeapM, from the empty heap (issue
+// #90).
 func runIO(fn translate.Func, call string) string {
-	if fn.Input {
+	if fn.Input || fn.Heap {
 		return "((" + call + ").run' {})"
 	}
 	return call

@@ -2,9 +2,11 @@
 A heap for the struct types that the programmer marks with `//lean:heap`
 (issue #89, `docs/design/shared-memory.md` section 4).
 
-This is the library part of the spike of level 2. The translator does not
-use it yet (#90). `spike/heap` has a doubly linked list and an LRU cache,
-written by hand in the form that the translator would make, with proofs.
+This is the library of level 2. The spike (#89) wrote it, and the
+translator uses it (#90): for each marked type, a structure with
+`Option (Ref T)` for a pointer to a marked type, the heap `Mem` of the
+package, and each function that uses the heap in `HeapM Mem`.
+`spike/heap` has a doubly linked list and an LRU cache, with proofs.
 
 - A pointer to a marked type `T` is `Option (Ref T)`: `none` is nil, and
   `some r` is the address `r`. `p == q` is the comparison of the addresses.
@@ -84,7 +86,7 @@ def allValid (s : Store α) (ns : List (Ref α)) : Prop := ∀ q ∈ ns, s.valid
 
 /-! Frame lemmas of a store: a write to one address leaves the others. -/
 
-@[simp] theorem read_write (s : Store α) (r q : Ref α) (v : α) :
+@[simp, go_simp] theorem read_write (s : Store α) (r q : Ref α) (v : α) :
     (s.write r v).read q = if q = r then v else s.read q := by
   simp only [read, write]
   by_cases h : q = r
@@ -101,13 +103,13 @@ theorem read_write_ne (s : Store α) (r q : Ref α) (v : α) (h : q ≠ r) :
   · contradiction
   · rfl
 
-@[simp] theorem next_write (s : Store α) (r : Ref α) (v : α) : (s.write r v).next = s.next := rfl
+@[simp, go_simp] theorem next_write (s : Store α) (r : Ref α) (v : α) : (s.write r v).next = s.next := rfl
 
-@[simp] theorem alloc_fst (s : Store α) (v : α) : (s.alloc v).1 = ⟨s.next⟩ := rfl
+@[simp, go_simp] theorem alloc_fst (s : Store α) (v : α) : (s.alloc v).1 = ⟨s.next⟩ := rfl
 
-@[simp] theorem next_alloc (s : Store α) (v : α) : (s.alloc v).2.next = s.next + 1 := rfl
+@[simp, go_simp] theorem next_alloc (s : Store α) (v : α) : (s.alloc v).2.next = s.next + 1 := rfl
 
-@[simp] theorem read_alloc (s : Store α) (v : α) (q : Ref α) :
+@[simp, go_simp] theorem read_alloc (s : Store α) (v : α) (q : Ref α) :
     (s.alloc v).2.read q = if q.addr = s.next then v else s.read q := rfl
 
 /-- `new` does not change a value at an address in use. -/
@@ -351,6 +353,105 @@ attribute [simp] HasStore.store_setStore
 
 /-- A function that reads or writes a marked type. -/
 abbrev HeapM (σ : Type) := StateT σ GoM
+
+/-! ## One state for the heap, the inputs and the variables of the package
+
+The translator makes one structure `Mem` for each package with marked types
+(issue #90): the world of the inputs (`World`, issue #138) and one store for
+each marked type. Later the package-level variables that change (issue #134)
+are more fields of it. So there is one state monad, `HeapM Mem`, and not one
+monad for each kind of state:
+
+- a function in `GoM` (no state) is lifted into `HeapM Mem` by the
+  `MonadLift` of `StateT` (`Spec.monadLift_StateT`), as before;
+- a function in `GoIO` (`StateT World GoM`) is lifted into `HeapM σ` for
+  each `σ` with a world (`HasWorld σ`): it runs on the world of the heap, and
+  the stores do not change (`Heap.monadLift_GoIO`, a `@[spec]` lemma);
+- a function that uses the heap, directly or by a call, is in `HeapM Mem`,
+  also if it reads an input. A function in `GoIO` never calls one: it is in
+  `HeapM Mem` then.
+-/
+
+/-- The world of the inputs in the state `σ`. -/
+class HasWorld (σ : Type) where
+  world : σ → World
+  setWorld : σ → World → σ
+  world_setWorld : ∀ h w, world (setWorld h w) = w
+
+attribute [simp] HasWorld.world_setWorld
+
+/-- A function that reads an input (`GoIO`) runs in `HeapM σ` on the world of
+`σ`. The priority is low, so that a function in `GoM` is lifted directly
+(`StateT.lift`), as in `GoIO`. -/
+instance (priority := low) instMonadLiftGoIOHeapM {σ : Type} [HasWorld σ] :
+    MonadLift GoIO (HeapM σ) where
+  monadLift x := fun h => do
+    let (a, w) ← x.run (HasWorld.world h)
+    pure (a, HasWorld.setWorld h w)
+
+/-- `vcgen` at a call of a `GoIO` function in `HeapM σ`: the contract of the
+call is about the world of the heap, and the rest of the heap does not
+change. -/
+@[spec] theorem Heap.monadLift_GoIO {σ α : Type} [HasWorld σ] (x : GoIO α)
+    (post : α → σ → Prop) (eposts : GoError → Prop) :
+    Triple (MonadLift.monadLift x : HeapM σ α)
+      (fun h => wp x (fun a w => post a (HasWorld.setWorld h w)) eposts (HasWorld.world h))
+      post eposts := by
+  constructor
+  intro h hp
+  simp only [MonadLift.monadLift, StateT.wp_apply_eq] at *
+  refine WPMonad.bind_le_wp_bind (m := GoM) _ _ _ _ ?_
+  refine WP.wp_monotone_post (x := x.run (HasWorld.world h)) ?_ hp
+  intro ⟨a, w⟩ hq
+  exact WPMonad.pure_le_wp_pure (m := GoM) _ _ _ hq
+
+/-- Soundness for `HeapM`: if the triple is proved and the precondition is
+true, then the function returns a value from each heap, and the
+postcondition is true for it. A contract that does not read the heap has
+this form, as one in `GoIO` (`GoIO.ok_of_triple`). -/
+theorem HeapM.ok_of_triple {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop}
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r ⦄) (hp : P) (s : σ) :
+    ∃ r, x.run' s = .ok r ∧ Q r := by
+  have h1 := h.le_wp s hp
+  rw [StateT.wp_apply_eq] at h1
+  obtain ⟨r, hr, hq⟩ :=
+    GoM.ok_of_triple (x := x.run s) (P := True) (Q := fun p => Q p.1) ⟨fun _ => h1⟩ trivial
+  refine ⟨r.1, ?_, hq⟩
+  change (fun p => p.1) <$> x.run s = _
+  rw [hr]; rfl
+
+/-- A triple of a `HeapM` function is false if its precondition is true and
+the function panics, or returns a value for which the postcondition is
+false, from one heap (`go2lean refute`, from the empty heap). -/
+theorem HeapM.not_triple {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop} [DecidablePred Q]
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r ⦄) (hp : P) (s : σ)
+    (hx : GoM.refutes (x.run' s) Q = true) : False := by
+  obtain ⟨r, hr, hq⟩ := HeapM.ok_of_triple h hp s
+  rw [hr] at hx
+  simp [GoM.refutes, hq] at hx
+
+/-- The same, with an error postcondition (`//lean:may_panic`). -/
+theorem HeapM.not_triple_mayPanic {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop}
+    {E : GoError → Prop} [DecidablePred Q]
+    (h : ⦃ fun _ => P ⦄ x ⦃ fun r _ => Q r; E ⦄) (hp : P) (s : σ)
+    (hx : GoM.refutesOk (x.run' s) Q = true) : False := by
+  have h1 := h.le_wp s hp
+  rw [StateT.wp_apply_eq] at h1
+  have := Except.of_eq_wp (prog := x.run s) rfl
+    (fun r => match r with | .ok a => Q a.1 | .error e => E e) h1
+  change GoM.refutesOk ((fun p => p.1) <$> x.run s) Q = true at hx
+  cases hr : x.run s with
+  | ok a =>
+    rw [hr] at this hx
+    have hq : Q a.1 := this
+    have : ((fun p => p.1) <$> (Except.ok a : GoM (α × σ))) = .ok a.1 := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk, hq] at hx
+  | error e =>
+    rw [hr] at hx
+    have : ((fun p => p.1) <$> (Except.error e : GoM (α × σ))) = .error e := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk] at hx
 
 namespace Heap
 

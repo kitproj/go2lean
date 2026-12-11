@@ -81,7 +81,7 @@ func (t *translator) isPointerExpr(e ast.Expr) bool {
 		return false
 	}
 	_, ok = tv.Type.Underlying().(*types.Pointer)
-	return ok
+	return ok && !isHeapPtr(tv.Type)
 }
 
 // fresh tells whether e makes a pointer that nothing else has: &T{…},

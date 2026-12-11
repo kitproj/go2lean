@@ -122,6 +122,8 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 // directly before a for loop.
 func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (invs []string, dec string) {
 	t := f.t
+	f.curLoop = s
+	defer func() { f.curLoop = nil }()
 	g := t.commentBefore(s)
 	for _, d := range t.directives(g) {
 		switch d.kind {
@@ -385,6 +387,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			}
 			return c.errorf("unsupported selector")
 		}
+		if isHeapPtr(c.info.Types[e.X].Type) {
+			return c.errorf("a contract that reads a //lean:heap node (p.f) is not supported yet: contracts over the heap are the next step of issue #90")
+		}
 		x := c.expr(e.X)
 		base := atom(x.s)
 		if _, isPtr := c.info.Types[e.X].Type.Underlying().(*types.Pointer); isPtr {
@@ -393,6 +398,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		}
 		return c.typed(base+"."+leanName(e.Sel.Name), sel.Type())
 	case *ast.StarExpr:
+		if isHeapPtr(c.info.Types[e.X].Type) {
+			return c.errorf("a contract that reads a //lean:heap node (*p) is not supported yet: contracts over the heap are the next step of issue #90")
+		}
 		x := c.expr(e.X)
 		pt := c.info.Types[e.X].Type.Underlying().(*types.Pointer)
 		return c.typed("("+atom(x.s)+".getD default)", pt.Elem())
@@ -666,6 +674,19 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		}
 		return specVal{s: "(GoM.Returns " + app + ")", kind: kProp}
 	case "lean_length":
+		if tn := heapPtrElem(c.info.Types[e.Args[0]].Type); tn != nil {
+			// The nodes of a list in the heap (issue #90): only as the
+			// measure of a loop that walks it.
+			id, _ := ast.Unparen(e.Args[0]).(*ast.Ident)
+			if id == nil || c.d.kind != "decreases" {
+				return c.errorf("length(p) of a //lean:heap pointer is permitted only in the //lean:decreases of a loop that walks a list, p = p.next (issue #90)")
+			}
+			s, ok := c.f.heapMeasure(c.info.Uses[id], tn, e)
+			if !ok || !c.f.heap {
+				return c.errorf("length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, with p a variable of the function")
+			}
+			return specVal{s: s, kind: kInt}
+		}
 		pt, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Pointer)
 		if !ok {
 			return c.errorf("length needs a pointer to a struct with one field that points to the same struct")

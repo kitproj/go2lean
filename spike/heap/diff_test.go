@@ -12,7 +12,7 @@ import (
 )
 
 // The differential test of the spike: random operations on the Go code and
-// on the hand-written Lean model (heap_diff.lean) must print the same lines.
+// on the translated Lean model (heap_diff.lean runs it) must print the same lines.
 // It needs Lean (lake), and the root Lake package built.
 
 // ops makes the operations of one run: a cache, and a list.

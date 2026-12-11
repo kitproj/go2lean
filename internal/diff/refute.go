@@ -397,7 +397,13 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 		lemma = "GoM.not_triple_mayPanic"
 	}
 	world := ""
-	if fn.Input {
+	switch {
+	case fn.Heap:
+		// A function that uses the heap: the contract is false from the
+		// empty heap (issue #90).
+		lemma = strings.Replace(lemma, "GoM.", "HeapM.", 1)
+		world = " {}"
+	case fn.Input:
 		// A function that reads an input: the contract is false from the
 		// world at the start (issue #138).
 		lemma = strings.Replace(lemma, "GoM.", "GoIO.", 1)
