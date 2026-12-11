@@ -6,7 +6,7 @@
 LIB = Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8
 # The heap spike (#89): Lean written by hand, so not named _gen and _proofs,
 # and the default check of CheckAxioms does not find it.
-SPIKE = spike/heap/heap_model.lean spike/heap/heap_verify.lean spike/heap/heap_diff.lean
+SPIKE = spike/heap/heap_verify.lean spike/heap/heap_diff.lean
 
 all: test
 

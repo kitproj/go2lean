@@ -39,34 +39,39 @@ structure Mem where
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.world_eq (h : Mem) : HasWorld.world h = h.world := rfl
-@[simp, go_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
+@[simp, go_simp, heap_simp] theorem Mem.world_eq (h : Mem) : HasWorld.world h = h.world := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
     HasWorld.setWorld h w = { h with world := w } := rfl
 
 instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode := s }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
-@[simp, go_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
+@[simp, go_simp, heap_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
     HasStore.setStore h s = { h with heapNode := s } := rfl
 
 instance : HasStore Mem List := ⟨Mem.heapList, fun h s => { h with heapList := s }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.store_List (h : Mem) : HasStore.store (α := List) h = h.heapList := rfl
-@[simp, go_simp] theorem Mem.setStore_List (h : Mem) (s : Store List) :
+@[simp, go_simp, heap_simp] theorem Mem.store_List (h : Mem) : HasStore.store (α := List) h = h.heapList := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_List (h : Mem) (s : Store List) :
     HasStore.setStore h s = { h with heapList := s } := rfl
 
 instance : HasStore Mem LRU := ⟨Mem.heapLRU, fun h s => { h with heapLRU := s }, fun _ _ => rfl⟩
-@[simp, go_simp] theorem Mem.store_LRU (h : Mem) : HasStore.store (α := LRU) h = h.heapLRU := rfl
-@[simp, go_simp] theorem Mem.setStore_LRU (h : Mem) (s : Store LRU) :
+@[simp, go_simp, heap_simp] theorem Mem.store_LRU (h : Mem) : HasStore.store (α := LRU) h = h.heapLRU := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_LRU (h : Mem) (s : Store LRU) :
     HasStore.setStore h s = { h with heapLRU := s } := rfl
 
-/-- `func NewList() *List` (input.go:30) -/
+/-- `func NewList() *List` (input.go:27) -/
 def NewList : (HeapM Mem) (Option (Ref List)) := do
   return (← Heap.new ({} : List))
 
 /-- The contract of `NewList`. -/
 abbrev NewList.spec : Prop :=
-  ⦃ fun _ => True ⦄ NewList ⦃ fun _ _ => True ⦄
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ NewList
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
-/-- `func (l *List) PushFront(n *Node)` (input.go:35) -/
+/-- `func (l *List) PushFront(n *Node)` (input.go:32) -/
 def List.PushFront (l : (Option (Ref List))) (n : (Option (Ref Node))) : (HeapM Mem) Unit := do
   Heap.modify n (fun s0 => pure { s0 with prev := (none : (Option (Ref Node))) })
   let v := (← Heap.load l).head
@@ -83,10 +88,16 @@ def List.PushFront (l : (Option (Ref List))) (n : (Option (Ref Node))) : (HeapM 
 
 /-- The contract of `PushFront`. -/
 abbrev List.PushFront.spec : Prop :=
-  ∀ (l : (Option (Ref List))) (n : (Option (Ref Node))),
-    ⦃ fun _ => True ⦄ List.PushFront l n ⦃ fun _ _ => True ⦄
+  ∀ (l : (Option (Ref List))) (n : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ List.PushFront l n
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Key = (h0.heapNode.read r).Key ∧ (h.heapNode.read r).Val = (h0.heapNode.read r).Val) ∧
+        (h.heapList.next = h0.heapList.next) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
-/-- `func (l *List) Remove(n *Node)` (input.go:48) -/
+/-- `func (l *List) Remove(n *Node)` (input.go:45) -/
 def List.Remove (l : (Option (Ref List))) (n : (Option (Ref Node))) : (HeapM Mem) Unit := do
   if ((← Heap.load n).prev).isSome then
     let p := (← Heap.load n).prev
@@ -110,16 +121,24 @@ def List.Remove (l : (Option (Ref List))) (n : (Option (Ref Node))) : (HeapM Mem
 
 /-- The contract of `Remove`. -/
 abbrev List.Remove.spec : Prop :=
-  ∀ (l : (Option (Ref List))) (n : (Option (Ref Node))),
-    ⦃ fun _ => True ⦄ List.Remove l n ⦃ fun _ _ => True ⦄
+  ∀ (l : (Option (Ref List))) (n : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ List.Remove l n
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Key = (h0.heapNode.read r).Key ∧ (h.heapNode.read r).Val = (h0.heapNode.read r).Val) ∧
+        (h.heapList.next = h0.heapList.next) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
-/-- `func (l *List) Keys() []int` (input.go:65) -/
+/-- `func (l *List) Keys() []int` (input.go:62) -/
 def List.Keys (l : (Option (Ref List))) : (HeapM Mem) (Slice Int64) := do
   let mut out : (Slice Int64) := default
   let mut p : (Option (Ref Node)) := (← Heap.load l).head
+  let loop_h ← get
   while p.isSome
     invariant done _h =>
-      (done → ¬ p.isSome)
+      (_h = loop_h) ∧
+        (done → ¬ p.isSome)
     decreasing _h => ((_h.heapNode.length Node.next p : Nat) : Int).toNat
   do
     out ← out.push ((← Heap.load p).Key)
@@ -128,19 +147,27 @@ def List.Keys (l : (Option (Ref List))) : (HeapM Mem) (Slice Int64) := do
 
 /-- The contract of `Keys`. -/
 abbrev List.Keys.spec : Prop :=
-  ∀ (l : (Option (Ref List))),
-    ⦃ fun _ => True ⦄ List.Keys l ⦃ fun _ _ => True ⦄
+  ∀ (l : (Option (Ref List))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ List.Keys l
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ∧
+        (h.heapList = h0.heapList) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
-/-- `func NewLRU(capacity int) *LRU` (input.go:85) -/
+/-- `func NewLRU(capacity int) *LRU` (input.go:82) -/
 def NewLRU (capacity : Int64) : (HeapM Mem) (Option (Ref LRU)) := do
   return (← Heap.new ({ cap := capacity, items := (GoMap.ofList [] : (GoMap Int64 (Option (Ref Node)))), order := (← NewList) } : LRU))
 
 /-- The contract of `NewLRU`. -/
 abbrev NewLRU.spec : Prop :=
-  ∀ (capacity : Int64),
-    ⦃ fun _ => True ⦄ NewLRU capacity ⦃ fun _ _ => True ⦄
+  ∀ (capacity : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ NewLRU capacity
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ⦄
 
-/-- `func (c *LRU) Get(k int) (int, bool)` (input.go:90) -/
+/-- `func (c *LRU) Get(k int) (int, bool)` (input.go:87) -/
 def LRU.Get (c : (Option (Ref LRU))) (k : Int64) : (HeapM Mem) (Int64 × Bool) := do
   let r := (((← Heap.load c).items).find k, ((← Heap.load c).items).has k)
   let n : (Option (Ref Node)) := r.1
@@ -153,10 +180,16 @@ def LRU.Get (c : (Option (Ref LRU))) (k : Int64) : (HeapM Mem) (Int64 × Bool) :
 
 /-- The contract of `Get`. -/
 abbrev LRU.Get.spec : Prop :=
-  ∀ (c : (Option (Ref LRU))) (k : Int64),
-    ⦃ fun _ => True ⦄ LRU.Get c k ⦃ fun _ _ => True ⦄
+  ∀ (c : (Option (Ref LRU))) (k : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ LRU.Get c k
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).Key = (h0.heapNode.read r).Key ∧ (h.heapNode.read r).Val = (h0.heapNode.read r).Val) ∧
+        (h.heapList.next = h0.heapList.next) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
-/-- `func (c *LRU) Put(k int, v int)` (input.go:103) -/
+/-- `func (c *LRU) Put(k int, v int)` (input.go:100) -/
 def LRU.Put (c : (Option (Ref LRU))) (k : Int64) (v : Int64) : (HeapM Mem) Unit := do
   let r := (((← Heap.load c).items).find k, ((← Heap.load c).items).has k)
   let n : (Option (Ref Node)) := r.1
@@ -178,16 +211,26 @@ def LRU.Put (c : (Option (Ref LRU))) (k : Int64) (v : Int64) : (HeapM Mem) Unit 
 
 /-- The contract of `Put`. -/
 abbrev LRU.Put.spec : Prop :=
-  ∀ (c : (Option (Ref LRU))) (k : Int64) (v : Int64),
-    ⦃ fun _ => True ⦄ LRU.Put c k v ⦃ fun _ _ => True ⦄
+  ∀ (c : (Option (Ref LRU))) (k : Int64) (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ LRU.Put c k v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapList.next = h0.heapList.next) ∧
+        (h.heapLRU.next = h0.heapLRU.next) ∧
+        (∀ r, (h.heapLRU.read r).cap = (h0.heapLRU.read r).cap ∧ (h.heapLRU.read r).order = (h0.heapLRU.read r).order) ⦄
 
-/-- `func (c *LRU) Len() int` (input.go:121) -/
+/-- `func (c *LRU) Len() int` (input.go:118) -/
 def LRU.Len (c : (Option (Ref LRU))) : (HeapM Mem) Int64 := do
   return (← Heap.load ((← Heap.load c).order)).n
 
 /-- The contract of `Len`. -/
 abbrev LRU.Len.spec : Prop :=
-  ∀ (c : (Option (Ref LRU))),
-    ⦃ fun _ => True ⦄ LRU.Len c ⦃ fun _ _ => True ⦄
+  ∀ (c : (Option (Ref LRU))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ LRU.Len c
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ∧
+        (h.heapList = h0.heapList) ∧
+        (h.heapLRU = h0.heapLRU) ⦄
 
 end heap

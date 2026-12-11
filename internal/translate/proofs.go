@@ -14,6 +14,14 @@ func ProofStub(fn Func) string {
 		fmt.Fprintf(&b, "  intro %s\n", strings.Join(fn.Params, " "))
 	}
 	b.WriteString(funcParamHyps(fn))
+	if fn.Heap {
+		// The contract holds for each heap h0 at the call (issue #90). The
+		// proof unfolds the //lean:def functions that the contract calls.
+		b.WriteString("  intro h0\n")
+		fmt.Fprintf(&b, "  go_verify_heap [%s]\n", strings.Join(append([]string{fn.Name}, fn.Defs...), ", "))
+		fmt.Fprintf(&b, "go_spec %s.correct\n", fn.Name)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "  go_verify [%s]\n", fn.Name)
 	fmt.Fprintf(&b, "go_spec %s.correct\n", fn.Name)
 	return b.String()

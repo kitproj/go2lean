@@ -504,7 +504,7 @@ type Node struct {
 }
 ```
 
-The model has one state for the package, `Mem`: the world of the inputs (see "Input, output, exit and mutexes") and a store for each marked type. A function that uses the heap (it makes, reads or writes a node, or calls a function that does) runs in `HeapM Mem`. A function of `GoIO` or `GoM` can be called from it. A contract of such a function has the form of a contract in `GoIO`: `⦃ fun _ => P ⦄ F ⦃ fun r _ => Q ⦄`.
+The model has one state for the package, `Mem`: the world of the inputs (see "Input, output, exit and mutexes") and a store for each marked type. A function that uses the heap (it makes, reads or writes a node, or calls a function that does) runs in `HeapM Mem`. A function of `GoIO` or `GoM` can be called from it. A contract of such a function is a triple for each heap `h0` at the call: `⦃ fun h => h = h0 ∧ P ⦄ F ⦃ fun r h => Q ∧ frame ⦄`. `P` reads the heap `h` at the call, and `Q` reads the heap `h` after the call and, in `old(…)`, the heap `h0`.
 
 The translator knows:
 
@@ -515,6 +515,23 @@ The translator knows:
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
 - `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
 
+**Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
+
+**The default frame.** The translator adds to each postcondition what the function does not change, from the code: the world, if the function does no input or output; each store that it does not write (`h.heapT = h0.heapT`); for a store that it writes but where it makes no node, that it makes no node (`h.heapT.next = h0.heapT.next`) and that each field that it does not write keeps its value in each node. A function that makes nodes of a type gets no frame for that store. A loop gets the same frame in its invariant, from the heap before the loop. The proof of the contract proves the frame, so the frame is not trusted.
+
+**Definitions for contracts (`//lean:def`).** A contract can call a function of the package whose comment has `//lean:def` and a Lean body after it, on one or more lines:
+
+```go
+// nodes are the nodes of the list from its head.
+//
+//lean:def h.heapNode.reach Node.next (Heap.at! h l).head
+func (l *List) nodes() []*Node { … }
+```
+
+go2lean makes a Lean definition with that body: `def List.nodes (h : Mem) (l : Option (Ref List)) : _root_.List (Ref Node)`. The body can name the parameters and `h`, the heap. A body that names `h0` (the heap at the call) is for postconditions only: the definition takes both heaps, and it cannot be called in a precondition, an invariant or `old(…)`. The type of the result: `bool` is `Prop`, an integer is `Int`, `[]*T` is a Lean list of addresses (`len` of it in a contract is its length), and Lean infers the others. The arguments in a contract are variables, fields, constants, `nil`, `old(…)` of one, or calls of other definitions whose result is not a `bool` or an integer. The code cannot call a `//lean:def` function, and go2lean does not translate its Go body: a contract means the Lean body, and the Go body is for tests. The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that the contract calls. See `examples/stack` and `spike/heap`.
+
+**Proofs.** `go_verify_heap` is the default proof of a function that uses the heap. In a proof by hand, `go_mem` puts each verification condition in a form for the next steps: it substitutes the heap at the call and the addresses that two loads of one pointer give, names the facts (`hF`: the postcondition of the call of `F`; `hif`: a branch condition; `hsome`: the address of a pointer; `h1`, `h2`: the heaps after the calls), and closes a path whose small facts contradict each other (a branch whose condition is false). `go_spec F.correct` makes the form of the contract that `vcgen` uses at a call of `F`.
+
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
@@ -524,7 +541,8 @@ The translator rejects (issue #90):
 - a use of the heap in a function literal, and a function that uses the heap as a function value,
 - a new node in the value of a package-level variable (issue #134),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
-- a contract that reads a node (`p.f` or `*p` in `//lean:requires`, `//lean:ensures` or a loop invariant). A proof that needs it states the contract in Lean, over the stores of `Mem` (see `spike/heap/heap_model.lean`).
+- in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop), and `go2lean refute` of such a contract,
+- for `//lean:def`: another directive on the function, no Lean body, not one result, a generic function, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
 
 ## Standard library packages from their source
 
@@ -558,7 +576,7 @@ Limits: the goroutines share no memory (only channels, `WaitGroup` and `Mutex`),
 | The results of `fmt.Fprintf` and the other functions that write, `os.IsNotExist` and the other tests of an error of `os`, `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, `bufio`, `flag.FlagSet`, `flag.Var`, `flag.NFlag`, `flag.Usage`, `l.Flags()`, `l.Prefix()`, `l.Writer()`, `sync.OnceFunc`, `sync.OnceValue`, `os/exec` | #59 |
 | `strings.Map`, `strings.FieldsFunc`, `strings.IndexFunc`, `strings.TrimFunc`, `sort.Sort` (an interface of another package), and a function value in a slice, a map, a struct or a pointer | #45 |
 | A list of the library calls of a package that have no model | #46 |
-| For `//lean:heap` types (see "The heap"): contracts that read nodes, a node in a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
+| For `//lean:heap` types (see "The heap"): `go2lean run-diff` and `refute` of a function with a heap parameter or a contract that reads nodes, a node in a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | `recover` | not in an issue yet |
 | Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |

@@ -61,6 +61,17 @@ type funcCtx struct {
 	// heap: the function uses the heap of the marked types and runs in
 	// HeapM (see heap.go). It can read inputs too: the heap has the world.
 	heap bool
+	// heapName and heapOldName are the Lean names of the heap in the
+	// contract of a function in HeapM: the heap now, and at the call (h and
+	// h0). usesOldHeap: a loop invariant reads old(…) of the heap, so the
+	// body starts with let old_h ← get. heapContract: the contract reads
+	// the heap (go2lean refute does not decide it).
+	heapName, heapOldName string
+	usesOldHeap           bool
+	heapContract          bool
+	// defs: the //lean:def functions that the contract calls, for the
+	// default proof (ProofStub unfolds them).
+	defs []string
 	// curLoop is the loop whose contracts are read now.
 	curLoop ast.Node
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -101,8 +112,11 @@ type funcOut struct {
 	trusted bool
 	// The contract, for go2lean refute: the precondition, the
 	// postcondition as a function of the result, and //lean:may_panic.
-	pre, post string
-	mayPanic  bool
+	// heapContract: the contract reads the heap.
+	pre, post    string
+	mayPanic     bool
+	heapContract bool
+	defs         []string
 }
 
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
@@ -181,6 +195,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	}
 
 	t.checkHeapUses(fd)
+	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
 		f.mut[p] = true
@@ -190,6 +205,13 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.t.stateCopies(f.fd.Body)
 	f.checkAppendRet()
 	f.checkMutexUse(fd.Body)
+
+	// The names of the heap in the contract (issue #90): h now, h0 at the
+	// call.
+	if f.heap {
+		f.heapName = f.declare(nil, "h", 0)
+		f.heapOldName = f.declare(nil, "h0", 0)
+	}
 
 	// Contracts. They must be read before the body, because the results
 	// are added to the function scope.
@@ -214,6 +236,9 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.retVar = f.tmp("ret")
 		f.line(1, fmt.Sprintf("let mut %s : Option %s := none", f.retVar, atom(resultType)))
 		if post := conj(ensures); post != "True" {
+			if f.heapContract {
+				t.heapNeeds(fd, "a return in a loop of a function whose contract reads the heap (the invariant of the loop would need the contract at each heap; return after the loop)")
+			}
 			pats := append([]string{}, f.resultNames...)
 			pat := "()"
 			switch len(pats) {
@@ -253,6 +278,10 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		b.WriteString(" " + bd)
 	}
 	fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
+	if f.usesOldHeap {
+		// The heap at the call, for old(…) in a loop invariant.
+		b.WriteString("  let old_h ← get\n")
+	}
 	b.WriteString(f.b.String())
 
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
@@ -265,6 +294,8 @@ func (f *funcCtx) withContract(out funcOut, requires, ensures []string) funcOut 
 	out.pre = conj(requires)
 	out.post = fmt.Sprintf("fun %s => %s", f.resultPattern(conj(ensures)), conj(ensures))
 	out.mayPanic = f.mayPanic
+	out.heapContract = f.heapContract
+	out.defs = f.defs
 	return out
 }
 
@@ -400,10 +431,29 @@ func (f *funcCtx) invariantHead() string {
 	return "invariant done =>"
 }
 
+// heapLoopFrame gives the default frame of a loop of a function in HeapM
+// (loopFrame), and writes the line that gets the heap at the start of the
+// loop. It gives nothing for a function that does not use the heap.
+func (f *funcCtx) heapLoopFrame(ind int, parts ...ast.Node) []string {
+	if !f.heap {
+		return nil
+	}
+	entry := f.tmp("loop_h")
+	fr := f.loopFrame(entry, parts...)
+	if len(fr) == 0 {
+		return nil
+	}
+	f.line(ind, fmt.Sprintf("let %s ← get", entry))
+	for i, p := range fr {
+		fr[i] = "(" + p + ")"
+	}
+	return fr
+}
+
 // decreasing gives the decreasing clause of a loop: it binds the heap _h
 // if the measure reads it (heapMeasure).
 func (f *funcCtx) decreasing(dec string) string {
-	if f.heap && strings.Contains(dec, "_h.") {
+	if f.heap && (strings.Contains(dec, "_h.") || strings.Contains(dec, " _h ")) {
 		return "decreasing _h => " + dec
 	}
 	return "decreasing " + dec
@@ -430,13 +480,15 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 		call += " " + p
 	}
 	resPat := f.resultPattern(post)
+	if f.heap {
+		return b.String() + f.heapSpecText(call, tbinders, binders, pre, post, resPat)
+	}
 	// With //lean:may_panic, the error postcondition is True: the function
 	// can panic, and the postcondition is true if it returns.
 	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
-	if f.io || f.heap {
+	if f.io {
 		// GoIO: the assertions take the world, and the contract holds for
-		// each world at the call (inputs.go). HeapM: the same, for each
-		// heap at the call; a contract does not read the heap yet (#90).
+		// each world at the call (inputs.go).
 		pre = "fun _ => " + pre
 		postFn = fmt.Sprintf("fun %s _ => %s", resPat, post)
 	}
@@ -449,6 +501,40 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	} else {
 		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ %s ⦄\n", pre, call, postFn)
 	}
+	return b.String()
+}
+
+// heapSpecText gives the triple of the contract of a function in HeapM
+// (issue #90): for each heap h0 at the call,
+//
+//	⦃ fun h => h = h0 ∧ P ⦄ F args ⦃ fun r h => Q ∧ frame ⦄
+//
+// P reads the heap h at the call, Q reads the heap h after it and, in
+// old(…), the heap h0 at the call. The frame is the default frame of the
+// function (frameText): the stores that it does not change.
+func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, post, resPat string) string {
+	t := f.t
+	var b strings.Builder
+	h, h0 := f.heapName, f.heapOldName
+	eff := t.heapEff[t.funcObj(f.fd)]
+	if eff == nil {
+		eff = newHeapEffect()
+	}
+	frame := t.frameText(eff, f.io, h, h0)
+	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memName()))
+	fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
+	fmt.Fprintf(&b, "    ⦃ fun %s => %s = %s ∧ %s ⦄ %s\n", h, h, h0, atom(pre), call)
+	fmt.Fprintf(&b, "    ⦃ fun %s %s => %s", resPat, h, atom(post))
+	if len(frame) == 0 {
+		b.WriteString(" ∧ True")
+	}
+	for _, fr := range frame {
+		fmt.Fprintf(&b, " ∧\n        %s", atom(fr))
+	}
+	if f.mayPanic {
+		b.WriteString("; fun _ => True")
+	}
+	b.WriteString(" ⦄\n")
 	return b.String()
 }
 
@@ -1779,6 +1865,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
+	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
 	inv := "True"
 	if len(invs) > 0 {
 		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
@@ -2220,6 +2307,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	if dec == "" {
 		dec = fmt.Sprintf("(%s.toInt - %s.toInt).toNat", n, counter)
 	}
+	invs = append(f.heapLoopFrame(ind, s.Body), invs...)
 	f.line(ind, fmt.Sprintf("while %s < %s", counter, n))
 	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3)))

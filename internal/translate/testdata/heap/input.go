@@ -2,12 +2,9 @@
 // (issue #89, docs/design/shared-memory.md section 4): a doubly linked list
 // and an LRU cache that keeps its nodes in a map and in the list.
 //
-// go2lean does not translate this package: //lean:heap is level 2 of the
-// design, and the translator does not have it yet (#90). The Lean next to
-// it is written by hand, in the form that the translator would make:
-// heap_model.lean (in place of heap_gen.lean), heap_verify.lean (in place
-// of heap_proofs.lean) and heap_diff.lean (the Lean side of the
-// differential test in diff_test.go).
+// This is the spike as it was before its contracts were in the Go code
+// (issue #90, step 1): spike/heap has the contracts now, and golden
+// heapdefs has the forms of contracts over the heap.
 package heap
 
 // Node is a node of a doubly linked list.

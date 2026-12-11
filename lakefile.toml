@@ -94,6 +94,8 @@ roots = [
   "examples.shapes.shapes_proofs",
   "examples.sort.sort_gen",
   "examples.sort.sort_proofs",
+  "examples.stack.stack_gen",
+  "examples.stack.stack_proofs",
   "examples.state.state_gen",
   "examples.state.state_proofs",
   "examples.stats.stats_gen",
@@ -125,10 +127,9 @@ roots = [
   "examples.wordcount.wordcount_gen",
   "examples.wordcount.wordcount_proofs",
   # The spike of a heap for marked types (issue #89): the model that go2lean
-  # makes (#90), and the contracts and proofs by hand. Not named _gen and
+  # makes (#90), and the proofs of its contracts by hand. Not named _gen and
   # _proofs, so that the axiom check of generated files does not take them.
   "spike.heap.heap_translated",
-  "spike.heap.heap_model",
   "spike.heap.heap_verify",
   "spike.heap.heap_diff",
 ]

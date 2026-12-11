@@ -453,6 +453,61 @@ theorem HeapM.not_triple_mayPanic {σ α : Type} {x : HeapM σ α} {P : Prop} {Q
     rw [this] at hx
     simp [GoM.refutesOk] at hx
 
+/-- Soundness for the contract of a `HeapM` function (issue #90): the
+precondition names the heap at the call `h0`, and the postcondition is a
+part `Q` about the result and a part `F` about the heaps (the default frame,
+and the parts of the contract that read the heap). If the precondition is
+true at the heap `s`, the function returns a value for which `Q` is true. -/
+theorem HeapM.ok_of_triple_at {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop}
+    {F : σ → α → σ → Prop}
+    (h : ∀ h0, ⦃ fun h => h = h0 ∧ P ⦄ x ⦃ fun r h => Q r ∧ F h0 r h ⦄) (hp : P) (s : σ) :
+    ∃ r, x.run' s = .ok r ∧ Q r := by
+  have h1 := (h s).le_wp s ⟨rfl, hp⟩
+  have h2 := WP.wp_monotone_post (x := x) (post := fun r h => Q r ∧ F s r h)
+    (post' := fun r _ => Q r) (eposts := Lean.Order.bot) (fun _ _ hq => hq.1) s h1
+  rw [StateT.wp_apply_eq] at h2
+  obtain ⟨r, hr, hq⟩ :=
+    GoM.ok_of_triple (x := x.run s) (P := True) (Q := fun p => Q p.1) ⟨fun _ => h2⟩ trivial
+  refine ⟨r.1, ?_, hq⟩
+  change (fun p => p.1) <$> x.run s = _
+  rw [hr]; rfl
+
+/-- `go2lean refute` for the contract of a `HeapM` function: it is false if
+its precondition is true and the function panics, or returns a value for
+which `Q` is false, from one heap. -/
+theorem HeapM.not_triple_at {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop}
+    {F : σ → α → σ → Prop} [DecidablePred Q]
+    (h : ∀ h0, ⦃ fun h => h = h0 ∧ P ⦄ x ⦃ fun r h => Q r ∧ F h0 r h ⦄) (hp : P) (s : σ)
+    (hx : GoM.refutes (x.run' s) Q = true) : False := by
+  obtain ⟨r, hr, hq⟩ := HeapM.ok_of_triple_at h hp s
+  rw [hr] at hx
+  simp [GoM.refutes, hq] at hx
+
+/-- The same, with an error postcondition (`//lean:may_panic`). -/
+theorem HeapM.not_triple_at_mayPanic {σ α : Type} {x : HeapM σ α} {P : Prop} {Q : α → Prop}
+    {F : σ → α → σ → Prop} {E : GoError → Prop} [DecidablePred Q]
+    (h : ∀ h0, ⦃ fun h => h = h0 ∧ P ⦄ x ⦃ fun r h => Q r ∧ F h0 r h; E ⦄) (hp : P) (s : σ)
+    (hx : GoM.refutesOk (x.run' s) Q = true) : False := by
+  have h1 := (h s).le_wp s ⟨rfl, hp⟩
+  have h2 := WP.wp_monotone_post (x := x) (post := fun r h => Q r ∧ F s r h)
+    (post' := fun r _ => Q r) (eposts := E) (fun _ _ hq => hq.1) s h1
+  rw [StateT.wp_apply_eq] at h2
+  have := Except.of_eq_wp (prog := x.run s) rfl
+    (fun r => match r with | .ok a => Q a.1 | .error e => E e) h2
+  change GoM.refutesOk ((fun p => p.1) <$> x.run s) Q = true at hx
+  cases hr : x.run s with
+  | ok a =>
+    rw [hr] at this hx
+    have hq : Q a.1 := this
+    have : ((fun p => p.1) <$> (Except.ok a : GoM (α × σ))) = .ok a.1 := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk, hq] at hx
+  | error e =>
+    rw [hr] at hx
+    have : ((fun p => p.1) <$> (Except.error e : GoM (α × σ))) = .error e := rfl
+    rw [this] at hx
+    simp [GoM.refutesOk] at hx
+
 namespace Heap
 
 variable {σ α : Type} [HasStore σ α]
@@ -520,6 +575,27 @@ whose postcondition is the rest of the caller (`post`): the caller must show
 theorem triple_call {β : Type} {x : HeapM σ β} {P : σ → Prop} {Q : σ → β → σ → Prop}
     (hx : ∀ h0, ⦃ fun h => h = h0 ∧ P h ⦄ x ⦃ Q h0 ⦄) (post : β → σ → Prop) :
     ⦃ fun h => P h ∧ ∀ r h', Q h r h' → post r h' ⦄ x ⦃ post ⦄ := by
+  constructor
+  intro h ⟨hp, hq⟩
+  have := (hx h).le_wp h ⟨rfl, hp⟩
+  exact WP.wp_monotone_post (x := x) (fun r h' => hq r h') h this
+
+/-- The postcondition of the call of the function `name`, as a hypothesis
+of a verification condition. It is the proposition `p`; the name is only a
+mark, so that `go_mem` can give the hypothesis the name `h<name>` (for
+`List.Remove`, `hRemove`). -/
+def Post (_name : String) (p : Prop) : Prop := p
+
+theorem Post.def (name : String) (p : Prop) : Post name p ↔ p := Iff.rfl
+
+/-- `triple_call` with a name for the postcondition of the call, and an
+error postcondition (`//lean:may_panic`). `go_spec F.correct` makes
+`F.correct.call` with it, for a contract of a function in `HeapM`
+(issue #90): `∀ args h0, ⦃ fun h => h = h0 ∧ P h ⦄ F args ⦃ Q h0; E ⦄`. -/
+theorem triple_call_named {β : Type} (name : String) {x : HeapM σ β} {P : σ → Prop}
+    {Q : σ → β → σ → Prop} {E : GoError → Prop}
+    (hx : ∀ h0, ⦃ fun h => h = h0 ∧ P h ⦄ x ⦃ Q h0; E ⦄) (post : β → σ → Prop) :
+    ⦃ fun h => P h ∧ ∀ r h', Post name (Q h r h') → post r h' ⦄ x ⦃ post; E ⦄ := by
   constructor
   intro h ⟨hp, hq⟩
   have := (hx h).le_wp h ⟨rfl, hp⟩
@@ -604,3 +680,169 @@ elab "go_subst_some " h:term : tactic => do
       let (fv, g) ← (← g.assert (← mkFreshUserName `e) (← inferType pf) pf).intro1P
       let (_, g) ← substCore g fv (symm := false)
       return [g]
+
+namespace Go2Lean.Heap
+
+open Lean Elab Tactic Meta
+
+/-- For each two hypotheses `e = some x` and `e = some y`, with `x` and `y`
+variables, substitute `x` for `y`. A verification condition loads a pointer
+one time for each use (`(← Heap.load c).order`), and each load gives a new
+variable with such a fact; they are all the same address. -/
+partial def substSomes (g : MVarId) : MetaM MVarId := g.withContext do
+  let mut seen : Array (Expr × Expr × FVarId) := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    let some (_, e, rhs) := t.eq? | continue
+    unless rhs.isAppOfArity ``Option.some 2 && (rhs.getArg! 1).isFVar do continue
+    for (e', rhs', hid) in seen do
+      if rhs' == rhs then continue
+      unless ← withNewMCtxDepth (withTransparency .instances (isDefEq e' e)) do continue
+      -- d : e = some y, hid : e = some x; y = x replaces y.
+      let pf ← mkAppM ``Option.some.inj #[← mkEqTrans (← mkEqSymm d.toExpr) (mkFVar hid)]
+      let (fv, g') ← (← g.assert (← mkFreshUserName `e) (← inferType pf) pf).intro1P
+      let some (_, l, _) := (← g'.withContext fv.getType).eq? | return g
+      unless l.isFVar do return g
+      let (_, g') ← substCore g' fv (symm := false)
+      return ← substSomes g'
+    seen := seen.push (e, rhs, d.fvarId)
+  return g
+
+/-- For each hypothesis `x = y` of two variables, substitute the one that
+is declared first for the other: so the heap at the call keeps its name `h0`
+when a condition says `h = h0`. -/
+partial def substVarEqs (g : MVarId) : MetaM MVarId := g.withContext do
+  let lctx ← getLCtx
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    let some (_, a, b) := t.eq? | continue
+    unless a.isFVar && b.isFVar && a != b do continue
+    let some da := lctx.find? a.fvarId! | continue
+    let some db := lctx.find? b.fvarId! | continue
+    if da.isLet || db.isLet then continue
+    -- Replace the later variable by the earlier one.
+    let symm := da.index < db.index
+    let some (_, g') ← observing? (substCore g d.fvarId (symm := symm)) | continue
+    return ← substVarEqs g'
+  return g
+
+/-- A fresh name for a hypothesis: `base`, else `base_1`, `base_2`, …. -/
+def freshHypName (base : Name) : MetaM Name := do
+  let lctx ← getLCtx
+  if (lctx.findFromUserName? base).isNone then return base
+  let mut i := 1
+  repeat
+    let n := base.appendIndexAfter i
+    if (lctx.findFromUserName? n).isNone then return n
+    i := i + 1
+  return base
+
+/-- Names the hypotheses of a verification condition: the postcondition of
+a call of `F` (marked `Heap.Post "F"`) is `hF` (`hF_1` for the next call of
+`F`), and a branch condition (`b = true`, `b = false`, or their negation,
+for a `Bool` `b`) that has no name is `hif`, `hif_1`, …, a load `p = some r`
+with no name is `hsome`, `hsome_1`, …, and the heaps after the heap at the
+call `h0` are `h1`, `h2`, … in order. -/
+def nameHyps (g : MVarId) : MetaM MVarId := do
+  let mut g := g
+  let ids ← g.withContext do return (← getLCtx).getFVarIds
+  for fv in ids do
+    g ← g.withContext do
+      let d ← fv.getDecl
+      if d.isImplementationDetail then return g
+      let t ← instantiateMVars d.type
+      if t.isAppOfArity ``Go2Lean.Heap.Post 2 then
+        let .lit (.strVal nm) := (t.getArg! 0) | return g
+        let g ← g.replaceLocalDeclDefEq fv (t.getArg! 1)
+        g.withContext do g.rename fv (← freshHypName (Name.mkSimple ("h" ++ nm)))
+      else if d.userName != `h0 && !(← isProp t) && !t.isFVar then
+        -- A heap after a step (a call, a loop): h1, h2, … in order.
+        let some _ ← observing? (synthInstance (← mkAppM ``HasWorld #[t])) | return g
+        let mut i := 1
+        while ((← getLCtx).findFromUserName? (Name.mkSimple s!"h{i}")).isSome do
+          i := i + 1
+        g.rename fv (Name.mkSimple s!"h{i}")
+      else if d.userName.hasMacroScopes then
+        let body := t.not?.getD t
+        let some (ty, _, rhs) := body.eq? | return g
+        if rhs.isAppOfArity ``Option.some 2 && t.not?.isNone then
+          return ← g.rename fv (← freshHypName `hsome)
+        unless ty.isConstOf ``Bool && (rhs.isConstOf ``Bool.true || rhs.isConstOf ``Bool.false) do return g
+        g.rename fv (← freshHypName `hif)
+      else return g
+  return g
+
+/-- Closes the goal if its small hypotheses contradict each other: a path of
+the code whose branch condition is false. It looks only at the hypotheses
+with no `∀` and of a small size, in a goal `False` of its own, so a
+verification condition with large hypotheses (the heap after many writes,
+the contracts of calls) does not make `simp` slow. -/
+def prune (g : MVarId) : TacticM Bool := g.withContext do
+  let lctx ← getLCtx
+  let mut keep := lctx
+  let mut erased : FVarIdSet := {}
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    let mut dep := t.hasAnyFVar erased.contains
+    if d.isLet then
+      dep := dep || (← instantiateMVars d.value).hasAnyFVar erased.contains
+    let big ← if dep then pure true else do
+      if ← isProp t then
+        pure (t.isForall || t.sizeWithoutSharing > 200)
+      else pure false
+    if big then
+      keep := keep.erase d.fvarId
+      erased := erased.insert d.fvarId
+  let m ← mkFreshExprMVarAt keep (← getLocalInstances) (mkConst ``False)
+  let tac ← `(tactic| first
+    | contradiction
+    | (simp_all only [reduceCtorEq, Bool.false_eq_true, Bool.true_eq_false, not_true_eq_false,
+        not_false_eq_true, Bool.not_eq_true, Bool.not_eq_false, Option.some.injEq, Option.isSome_none,
+        Option.isSome_some, ne_eq, decide_eq_true_eq, decide_eq_false_iff_not, Bool.not_eq_eq_eq_not,
+        Bool.not_true, Bool.not_false]; done))
+  let saved ← saveState
+  setGoals [m.mvarId!]
+  -- A failure, even a runtime one (the recursion limit), only means that
+  -- the path is not pruned.
+  let pf ← tryCatchRuntimeEx
+    (do
+      evalTactic tac
+      let pf ← instantiateMVars m
+      pure (if (← getUnsolvedGoals).isEmpty && !pf.hasSorry && !pf.hasExprMVar then some pf else none))
+    (fun _ => pure none)
+  saved.restore (restoreInfo := true)
+  let some pf := pf | return false
+  g.assign (← mkFalseElim (← g.getType) pf)
+  return true
+
+end Go2Lean.Heap
+
+open Lean Elab Tactic Meta in
+/-- `go_mem` puts a verification condition of a function in `HeapM` in a
+form for a proof (issue #90):
+
+- it substitutes the variables that are equal to a term (`subst_vars`: the
+  heap at the call, a pointer that is `some r`), and the addresses that two
+  loads of one pointer give (`Heap.substSomes`), and reads each store as
+  the field of `Mem` (`heap_simp`);
+- it closes the condition if its small hypotheses contradict each other
+  (a path whose branch condition is false: `Heap.prune`);
+- it names the hypotheses: `hF` is the postcondition of the call of `F`
+  (`hF_1` of the next call of `F`), and `hif`, `hif_1`, … are the branch
+  conditions, in the order of the code. -/
+elab "go_mem" : tactic => do
+  replaceMainGoal [← Go2Lean.Heap.substVarEqs (← getMainGoal)]
+  evalTactic (← `(tactic| try subst_vars))
+  evalTactic (← `(tactic| try simp only [heap_simp, Option.some.injEq, Bool.not_eq_true',
+    Bool.not_eq_false', Bool.not_eq_false, Bool.not_eq_true] at *))
+  if (← getGoals).isEmpty then return
+  evalTactic (← `(tactic| try subst_vars))
+  let g ← Go2Lean.Heap.substSomes (← getMainGoal)
+  if ← Go2Lean.Heap.prune g then
+    replaceMainGoal []
+    return
+  let g ← Go2Lean.Heap.nameHyps g
+  replaceMainGoal [g]

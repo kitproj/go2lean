@@ -30,6 +30,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"reflect"
 	"strings"
 	"sync"
 )
@@ -281,13 +282,13 @@ func (t *translator) memDecl(heaps []*types.TypeName) string {
 	}
 	b.WriteString("  deriving Inhabited\n\n")
 	fmt.Fprintf(&b, "instance : HasWorld %s := ⟨%s.world, fun h w => { h with world := w }, fun _ _ => rfl⟩\n", mem, mem)
-	fmt.Fprintf(&b, "@[simp, go_simp] theorem %s.world_eq (h : %s) : HasWorld.world h = h.world := rfl\n", mem, mem)
-	fmt.Fprintf(&b, "@[simp, go_simp] theorem %s.setWorld_eq (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, mem)
+	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.world_eq (h : %s) : HasWorld.world h = h.world := rfl\n", mem, mem)
+	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setWorld_eq (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, mem)
 	for _, tn := range heaps {
 		n, fld := t.typeRef(tn.Name()), storeField(tn)
 		fmt.Fprintf(&b, "\ninstance : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", mem, n, mem, fld, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp] theorem %s.store_%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), mem, n, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, n, fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), mem, n, fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, n, fld)
 	}
 	return b.String()
 }
@@ -802,4 +803,245 @@ func (t *translator) checkHeapSystem(funcs []*ast.FuncDecl, members map[*ast.Fun
 			return true
 		})
 	}
+}
+
+// heapEffect is what a function or a loop can change in the heap (issue
+// #90, the default frame): the fields of each marked type that it writes
+// ("*" for a write of the whole node, *p = v), and the marked types of which
+// it makes new nodes. A store that it neither writes nor allocates is the
+// same after it, and the contract says so without the programmer
+// (frameText). The proof checks it: an effect that this analysis misses
+// makes a contract that go_verify cannot prove, not a false theorem.
+type heapEffect struct {
+	writes map[*types.TypeName]map[string]bool
+	allocs map[*types.TypeName]bool
+}
+
+func newHeapEffect() *heapEffect {
+	return &heapEffect{writes: map[*types.TypeName]map[string]bool{}, allocs: map[*types.TypeName]bool{}}
+}
+
+// add adds the effect o to e, and tells if e changed.
+func (e *heapEffect) add(o *heapEffect) bool {
+	changed := false
+	for tn, fs := range o.writes {
+		for f := range fs {
+			changed = e.write(tn, f) || changed
+		}
+	}
+	for tn := range o.allocs {
+		if !e.allocs[tn] {
+			e.allocs[tn] = true
+			changed = true
+		}
+	}
+	return changed
+}
+
+// write records a write of the field f of the type tn, and tells if it is
+// new.
+func (e *heapEffect) write(tn *types.TypeName, f string) bool {
+	if e.writes[tn] == nil {
+		e.writes[tn] = map[string]bool{}
+	}
+	if e.writes[tn][f] {
+		return false
+	}
+	e.writes[tn][f] = true
+	return true
+}
+
+// touches tells if the effect writes or allocates the store of tn.
+func (e *heapEffect) touches(tn *types.TypeName) bool {
+	return len(e.writes[tn]) > 0 || e.allocs[tn]
+}
+
+// heapWriteTarget gives the marked type and the field of a target in the
+// heap: for n.prev.next, the type of n.prev and next; for c.items[k], the
+// type of c and items; for *p, the type of p and "*".
+func (t *translator) heapWriteTarget(l ast.Expr) (*types.TypeName, string) {
+	e := ast.Unparen(l)
+	for {
+		switch x := e.(type) {
+		case *ast.SelectorExpr:
+			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {
+				return tn.Obj(), x.Sel.Name
+			}
+			e = ast.Unparen(x.X)
+		case *ast.IndexExpr:
+			e = ast.Unparen(x.X)
+		case *ast.StarExpr:
+			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {
+				return tn.Obj(), "*"
+			}
+			return nil, ""
+		default:
+			return nil, ""
+		}
+	}
+}
+
+// heapEffectOf gives the effect of a part of a function: its writes of the
+// heap, its new nodes, and the effects of the functions that it calls
+// (t.heapEff, as far as findHeapEffects knows them).
+func (t *translator) heapEffectOf(n ast.Node) *heapEffect {
+	e := newHeapEffect()
+	target := func(l ast.Expr) {
+		if tn, f := t.heapWriteTarget(l); tn != nil {
+			e.write(tn, f)
+		}
+	}
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false // checkHeapUses rejects the heap in it
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				target(l)
+			}
+		case *ast.IncDecStmt:
+			target(n.X)
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				if n.Key != nil {
+					target(n.Key)
+				}
+				if n.Value != nil {
+					target(n.Value)
+				}
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				if lit, ok := ast.Unparen(n.X).(*ast.CompositeLit); ok {
+					if tn := heapNamed(t.info.Types[lit].Type); tn != nil {
+						e.allocs[tn.Obj()] = true
+					}
+				}
+			}
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+				if b, ok := t.info.Uses[id].(*types.Builtin); ok {
+					switch b.Name() {
+					case "new":
+						if len(n.Args) == 1 {
+							if tn := heapNamed(t.info.Types[n.Args[0]].Type); tn != nil {
+								e.allocs[tn.Obj()] = true
+							}
+						}
+					case "delete", "clear":
+						if len(n.Args) > 0 {
+							target(n.Args[0])
+						}
+					}
+				}
+			}
+			if callee := t.calledFunc(n); callee != nil {
+				if o := t.heapEff[callee.Origin()]; o != nil {
+					e.add(o)
+				}
+			}
+		}
+		return true
+	})
+	return e
+}
+
+// findHeapEffects finds the effect of each function that uses the heap: a
+// least fixed point over the calls, as findHeap.
+func (t *translator) findHeapEffects(funcs []*ast.FuncDecl) {
+	t.heapEff = map[*types.Func]*heapEffect{}
+	for _, fd := range funcs {
+		if fn := t.funcObj(fd); t.heapFuncs[fn] {
+			t.heapEff[fn] = newHeapEffect()
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, fd := range funcs {
+			fn := t.funcObj(fd)
+			if t.heapEff[fn] == nil || fd.Body == nil {
+				continue
+			}
+			if t.heapEff[fn].add(t.heapEffectOf(fd.Body)) {
+				changed = true
+			}
+		}
+	}
+}
+
+// frameText gives the default frame of a function of the heap, as the parts
+// of its postcondition: now is the heap after the call and old the heap at
+// the call. For each marked type:
+//
+//   - a store that the function neither writes nor allocates is the same;
+//   - a store that it writes but does not allocate has the same addresses in
+//     use (next), and the fields that it does not write are the same in each
+//     node.
+//
+// The world of the inputs is the same if the function reads no input.
+func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []string {
+	var out []string
+	if !io {
+		out = append(out, fmt.Sprintf("%s.world = %s.world", now, old))
+	}
+	for _, tn := range t.heapStores {
+		fld := storeField(tn)
+		if !eff.touches(tn) {
+			out = append(out, fmt.Sprintf("%s.%s = %s.%s", now, fld, old, fld))
+			continue
+		}
+		if eff.allocs[tn] {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s.%s.next = %s.%s.next", now, fld, old, fld))
+		if eff.writes[tn]["*"] {
+			continue
+		}
+		st := tn.Type().Underlying().(*types.Struct)
+		var same []string
+		for i := 0; i < st.NumFields(); i++ {
+			f := st.Field(i)
+			if eff.writes[tn][f.Name()] {
+				continue
+			}
+			same = append(same, fmt.Sprintf("(%s.%s.read r).%s = (%s.%s.read r).%s", now, fld, leanName(f.Name()), old, fld, leanName(f.Name())))
+		}
+		if len(same) > 0 {
+			out = append(out, "(∀ r, "+strings.Join(same, " ∧ ")+")")
+		}
+	}
+	return out
+}
+
+// loopFrame gives the default frame of a loop in a function of the heap, as
+// parts of its invariant: the stores that the loop neither writes nor
+// allocates are the same as at the start of the loop (the heap entry, which
+// the model gets before the loop), and so is the world if the function
+// reads no input. If nothing of the heap changes, it is _h = entry.
+func (f *funcCtx) loopFrame(entry string, parts ...ast.Node) []string {
+	t := f.t
+	eff := newHeapEffect()
+	for _, n := range parts {
+		if n != nil && !reflect.ValueOf(n).IsNil() {
+			eff.add(t.heapEffectOf(n))
+		}
+	}
+	var out []string
+	all := true
+	if f.io {
+		all = false
+	} else {
+		out = append(out, fmt.Sprintf("_h.world = %s.world", entry))
+	}
+	for _, tn := range t.heapStores {
+		if eff.touches(tn) {
+			all = false
+			continue
+		}
+		out = append(out, fmt.Sprintf("_h.%s = %s.%s", storeField(tn), entry, storeField(tn)))
+	}
+	if all {
+		return []string{"_h = " + entry}
+	}
+	return out
 }
