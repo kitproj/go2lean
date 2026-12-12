@@ -418,14 +418,16 @@ func (sf *sysFunc) kind(ty types.Type) string {
 func (sf *sysFunc) varOf(e ast.Expr) types.Object {
 	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok {
-		sf.errorf(e, "this assignment target (a goroutine has only local variables)")
+		sf.errorf(e, "an assignment target other than a local variable")
 		return nil
+	}
+	if obj := sf.t.info.Defs[id]; obj != nil {
+		return obj
 	}
 	return sf.t.info.Uses[id]
 }
 
 func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
-	t := sf.t
 	// v, ok := <-ch
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if u, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && u.Op == token.ARROW {
@@ -441,14 +443,10 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 	switch s.Tok {
 	case token.DEFINE, token.ASSIGN:
 		for i, l := range s.Lhs {
-			if id, ok := l.(*ast.Ident); ok && id.Name == "_" {
+			if id, ok := ast.Unparen(l).(*ast.Ident); ok && id.Name == "_" {
 				continue
 			}
-			obj := t.info.Defs[l.(*ast.Ident)]
-			if obj == nil {
-				obj = sf.varOf(l)
-			}
-			if obj != nil {
+			if obj := sf.varOf(l); obj != nil {
 				sf.assignTo(obj, s.Rhs[i], s)
 			}
 		}
