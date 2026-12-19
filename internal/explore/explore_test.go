@@ -160,3 +160,16 @@ func TestCorrectPool(t *testing.T) {
 		t.Fatalf("pool: %+v", res)
 	}
 }
+
+// An assignment of two variables computes the two values first. The model
+// assigned them one after the other, and found a panic that Go does not
+// have (issue #259).
+func TestParallelAssign(t *testing.T) {
+	res, err := Run(filepath.Join("testdata", "swap"), lean(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || !res[0].OK {
+		t.Fatalf("swap: %+v", res)
+	}
+}

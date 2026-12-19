@@ -877,6 +877,25 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 	}
 	switch s.Tok {
 	case token.DEFINE, token.ASSIGN:
+		if len(s.Lhs) > 1 {
+			// Go computes all the values first, and then assigns them: in
+			// x, y = y, x the second value is the x of before (issue #259).
+			var tmps []int
+			for _, r := range s.Rhs {
+				tmp := sf.tmp()
+				sf.emit(s, fmt.Sprintf(".assign %d %s", tmp, sf.expr(r)))
+				tmps = append(tmps, tmp)
+			}
+			for i, l := range s.Lhs {
+				if id, ok := ast.Unparen(l).(*ast.Ident); ok && id.Name == "_" {
+					continue
+				}
+				if obj := sf.varOf(l); obj != nil {
+					sf.emit(s, fmt.Sprintf(".assign %d (.var %d)", sf.local(obj), tmps[i]))
+				}
+			}
+			return
+		}
 		for i, l := range s.Lhs {
 			if id, ok := ast.Unparen(l).(*ast.Ident); ok && id.Name == "_" {
 				continue
