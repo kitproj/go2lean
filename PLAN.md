@@ -12,6 +12,13 @@ Work from the top of this list, in your areas (AGENTS.md). Skip an item that has
 4. **The GA bar** (#255), in the order it lists its items.
 5. **The model of Go** (section 3.4): the inventory of the standard library (#303), a status for each part of the model (#304), the four rules for the hand-written models (#305, with #306 first, and the per-model difference tests of #189), new packages by translation of Go's own source (#188 for `net/url`, and the claims #243, #244 and #248), and a guide to the library (#307).
 6. **Guardrail, version 2** (#300): accept a stronger contract and reject a weaker one.
+7. **Strong contracts** (#186, section 8.74): run `go2lean mutate` on the examples that still have survivors (`funcs`, `funcfields`, `progress` and `errs` first), and give each survivor a stronger contract or `//lean:weak`; then the nightly `mutate` job. After it: mutation of the translator (#187), the coverage of `run-diff` (#189), the benchmark of agents (#190).
+8. **One tool in place of TLA+** (`docs/design/tla.md`; steps 1 to 4 are done, section 8.75 has the details). In this order:
+   - Step 5, scale. It blocks the rest: `explore` is slow past a few thousand states (6029 states take 2.5 minutes), and a kernel proof costs about 0.2 seconds for each state. The benchmark is `examples/replog` with `commands` at 2 and then 3; its proofs are for 1 today.
+   - The rest of step 2: `context`, `time.After`, `sync.RWMutex`.
+   - Step 6: liveness with fairness, and the three open questions of section 7 of the plan.
+   - A port of one of Alex's real TLA+ specs, as the review that the plan asks for after step 3.
+   - The small parts of step 4 that are left: `range` over a map, `copy`, `append(a, b...)`, `cap`, value receivers, and variables of the package as cells (#134).
 
 When a step is done, or the order changes, update this list in the same PR.
 
@@ -1276,7 +1283,22 @@ This updates the open items in sections 8.58 and 8.61. Check the open claims bef
 
 The split proofs bound the advance and rule out returned errors under their preconditions. They do not establish the exact token for every input. Add full result specifications and pinned Go source references. Keep the duplicate capture name differential test and make the separate comparisons for partial UTF-8, Unicode whitespace and populated flag sets part of the regular suite. Record each model's status separately from the list of supported calls.
 
-### 8.74 Values in a concurrent program (step 4 of `docs/design/tla.md`, issue #293)
+### 8.74 `go2lean mutate`, and the weak contracts of the examples (issue #186)
+
+- What #186 asks: a measure of how strong a contract is. A contract that says too little proves as easily as a good one.
+- New: `go2lean mutate` (`internal/mutate`, `cmd/go2lean/mutate.go`). It changes one token of a function (a comparison, an operator, an index, a condition, a deleted statement, a zero result), translates the mutant in memory and runs the proof file on it. A mutant that still proves is a survivor. A survivor that gives the same Go results on the `run-diff` inputs is "probably equivalent" and is not counted.
+- New: `//lean:weak <reason>` marks a contract that is weak on purpose. `mutate` lists it and does not count its survivors. The reason is required.
+- Decided: a mutant is a byte edit at a token, not a printed AST, so the comments and the line numbers stay the same and the proof file needs no change.
+- Decided: a proof counts only if the theorem is in the kernel environment. A proof that runs out of heartbeats has a name in the environment and no axioms, so the first version counted it as proved.
+- Result, with at most 6 mutants per function, 53 of the 54 example packages: 662 functions, 1483 mutants, 856 killed, 501 survived, 126 probably equivalent, 0 lost. 256 functions have a survivor.
+- Done, all mutants, no survivor unless stated: `abs`, `numbers`, `appends` (1 survivor left in `AppendKeys`: `i > 0` to `i >= 0`), `shapes`, `port`, `fraction`, `wordcount`, `state`, `features`, `parse`.
+- Left, the examples in Claude's areas (survivors before any change, all mutants): `funcs` 23 (`Adder`, `CountAbove`, `byAge.Less`, `byOldest.Less`, `KeepNonNegative`, `FirstNegativeIndex`, `OnePerAge`), `funcfields` 6 (`Range.Clamp`, `Run`, `CountTo`), `progress` 5 (`Progress.N`, `Progress.IsValid`, `RecoverIndexFromNodeName`, `GenerateNodeName`), `errs` 39 (`KeyError.Error`, `KeyError.Unwrap`, `PtrError.Unwrap`, `Text`, `KeyText`, `PtrErrorf`, `NumErrFunc`, `NumErrNum`, `NumErrIsSyntax`, `Build`, `SentinelBits`, `ValueBits`, `Classify`); then `semantics`, `lang`, `aliases`, `syncs`, `iosync` and the others. For each survivor: a stronger contract, or `//lean:weak` with the reason.
+- Left, for Codex: the examples of the standard library models (`floats`, `osfiles`, `timefuncs`, `clock`, `regexps` and the others). Run `go2lean mutate ./examples/<pkg>` for the list.
+- Left: a nightly CI job that runs `mutate` on the examples, when they have no survivor; `mutate` for `//lean:system` programs; the `go test` error on the `CountTo` mutant of `funcfields` that deletes a statement (the equivalence test of that mutant does not run).
+- Left, the issues that reuse this engine or come after it: mutation of the translator (#187), the coverage of `run-diff` (#189), the benchmark of agents (#190).
+- README table: the Tooling row has `mutate` and links #186. No change to the percentage.
+
+### 8.75 Values in a concurrent program (step 4 of `docs/design/tla.md`, issue #293)
 
 - The exit test passes in part. `examples/replog` is a replicated log with three nodes: `Run.safe` and three `//lean:always` invariants are proved, among them "two nodes agree on the entries that both have committed". The proofs are for a log of 1 entry (544 states, about 2 minutes). With 2 entries `explore` checks 6029 states in 2.5 minutes; the kernel proof was not tried, and the plan asked for 3. `internal/explore/testdata/replogbad` has a leader that counts a late ack, and `explore` finds the commit with no majority.
 - The model has `Conc.Val`: an integer, or a list of values (`nil` and `cons`, so `DecidableEq` derives). Locals, cells and channel buffers hold a `Val`. A struct and an array are the list of their parts, a slice is the list of its elements, and a map is the list of its `[key, value]` entries in the order of the keys, so equal maps are equal values. New expressions: `nil`, `snoc`, `len`, `index`, `update`, `slice`, `mapGet`, `mapHas`, `mapSet`, `mapDel`. No new instruction. The proofs of the examples before this step take the same time.
