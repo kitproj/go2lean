@@ -30,7 +30,7 @@ func refute(target string, args, cells []string, keep bool, stdout io.Writer) (i
 	if err != nil {
 		return 1, err
 	}
-	if err := p.gen(pkg, io.Discard); err != nil {
+	if err := p.genTarget(pkg, io.Discard); err != nil {
 		return 1, err
 	}
 	if err := p.saveRoots(); err != nil {
