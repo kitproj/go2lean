@@ -151,11 +151,11 @@ Two more things make the model honest about its coverage and its faults:
 
 Order of work:
 
-1. The corpora as soundness tests, because an unsound translation comes first.
-2. The inventory, and the README percentages from it.
-3. The four rules for the existing hand-written models, `strings` and `bytes` first. Complete the specs that are not complete, such as `LastIndex`.
+1. The corpora as soundness tests, because an unsound translation comes first (#301, #302).
+2. The inventory, and the README percentages from it (#303), and the status of each part (#304).
+3. The four rules for the existing hand-written models, `strings` and `bytes` first. Complete the specs that are not complete, such as `LastIndex` (#305, #306).
 4. New packages by the default route, translation of Go's source, where the translator can read them. The open claims for `path/filepath`, `encoding/binary` and `encoding/hex` (#243, #244, #248) try that route first.
-5. A short guide to the library for other projects: the types, the names that are stable, and how to require it.
+5. A short guide to the library for other projects: the types, the names that are stable, and how to require it (#307).
 
 ## 4. Go subset, by stage
 
