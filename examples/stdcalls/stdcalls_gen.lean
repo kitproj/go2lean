@@ -10,6 +10,84 @@ set_option linter.unusedVariables false
 
 namespace examples.stdcalls
 
+/-- `func RoundTrip16(v uint16) uint16` (binary.go:8) -/
+def RoundTrip16 (v : UInt16) : GoM UInt16 := do
+  let mut b : (Slice UInt8) := (← (Slice.make 2 : GoM (Slice UInt8)))
+  let r ← Std.binaryBigPutUint16 b v
+  b := r
+  return (← Std.binaryBigUint16 b)
+
+/-- The contract of `RoundTrip16`. -/
+abbrev RoundTrip16.spec : Prop :=
+  ∀ (v : UInt16),
+    ⦃ True ⦄ RoundTrip16 v ⦃ fun result => (result.toNat : Int) = (v.toNat : Int) ⦄
+
+/-- `func RoundTrip32(v uint32) uint32` (binary.go:18) -/
+def RoundTrip32 (v : UInt32) : GoM UInt32 := do
+  let mut b : (Slice UInt8) := (← (Slice.make 4 : GoM (Slice UInt8)))
+  let r ← Std.binaryLittlePutUint32 b v
+  b := r
+  return (← Std.binaryLittleUint32 b)
+
+/-- The contract of `RoundTrip32`. -/
+abbrev RoundTrip32.spec : Prop :=
+  ∀ (v : UInt32),
+    ⦃ True ⦄ RoundTrip32 v ⦃ fun result => (result.toNat : Int) = (v.toNat : Int) ⦄
+
+/-- `func RoundTrip64(v uint64) uint64` (binary.go:27) -/
+def RoundTrip64 (v : UInt64) : GoM UInt64 := do
+  let mut b : (Slice UInt8) := (← (Slice.make 8 : GoM (Slice UInt8)))
+  let r ← Std.binaryLittlePutUint64 b v
+  b := r
+  return (← Std.binaryLittleUint64 b)
+
+/-- The contract of `RoundTrip64`. -/
+abbrev RoundTrip64.spec : Prop :=
+  ∀ (v : UInt64),
+    ⦃ True ⦄ RoundTrip64 v ⦃ fun result => (result.toNat : Int) = (v.toNat : Int) ⦄
+
+/-- `func Frame(payload []byte) []byte` (binary.go:37) -/
+def Frame (payload : (Slice UInt8)) : GoM (Slice UInt8) := do
+  let mut out : (Slice UInt8) := default
+  out := (← Std.binaryBigAppendUint32 out (conv payload.len : UInt32))
+  out ← out.pushAll payload
+  return out
+
+/-- The contract of `Frame`. -/
+abbrev Frame.spec : Prop :=
+  ∀ (payload : (Slice UInt8)),
+    ⦃ (payload.size : Int) < 1000000 ⦄ Frame payload ⦃ fun result => (result.size : Int) = ((payload.size : Int) + 4) ⦄
+
+/-- `func FrameLen(b []byte) uint32` (binary.go:47) -/
+def FrameLen (b : (Slice UInt8)) : GoM UInt32 := do
+  return (← Std.binaryBigUint32 b)
+
+/-- The contract of `FrameLen`. -/
+abbrev FrameLen.spec : Prop :=
+  ∀ (b : (Slice UInt8)),
+    ⦃ (b.size : Int) ≥ 4 ⦄ FrameLen b ⦃ fun _ => True ⦄
+
+/-- `func Read16(b []byte) (uint16, uint16)` (binary.go:55) -/
+def Read16 (b : (Slice UInt8)) : GoM (UInt16 × UInt16) := do
+  return ((← Std.binaryBigUint16 b), (← Std.binaryLittleUint16 b))
+
+/-- The contract of `Read16`. -/
+abbrev Read16.spec : Prop :=
+  ∀ (b : (Slice UInt8)),
+    ⦃ True ⦄ Read16 b ⦃ fun _ => True; fun _ => True ⦄
+
+/-- `func Write64(b []byte, v uint64) []byte` (binary.go:63) -/
+def Write64 (b : (Slice UInt8)) (v : UInt64) : GoM ((Slice UInt8) × (Slice UInt8)) := do
+  let mut b_1 := b
+  let r ← Std.binaryBigPutUint64 b_1 v
+  b_1 := r
+  return (b_1, b_1)
+
+/-- The contract of `Write64`. -/
+abbrev Write64.spec : Prop :=
+  ∀ (b : (Slice UInt8)) (v : UInt64),
+    ⦃ True ⦄ Write64 b v ⦃ fun _ => True; fun _ => True ⦄
+
 /-- `func BitLen(x uint64) int` (bits.go:8) -/
 def BitLen (x : UInt64) : GoM Int64 := do
   return (← Go2Lean.Bits.Len64 x)
@@ -115,6 +193,73 @@ def MulFull (x : UInt64) (y : UInt64) : GoM (UInt64 × UInt64) := do
 abbrev MulFull.spec : Prop :=
   ∀ (x : UInt64) (y : UInt64),
     ⦃ True ⦄ MulFull x y ⦃ fun _ => True ⦄
+
+/-- `func FileClean(p string) string` (filepath.go:10) -/
+def FileClean (p : GoString) : GoM GoString := do
+  return (← Std.pathClean p)
+
+/-- The contract of `FileClean`. -/
+abbrev FileClean.spec : Prop :=
+  ∀ (p : GoString),
+    ⦃ True ⦄ FileClean p ⦃ fun result => ((result.size : Int) > 0) ∧ (result = (Path.clean p)) ⦄
+
+/-- `func FileJoin(dir string, name string) string` (filepath.go:17) -/
+def FileJoin (dir : GoString) (name : GoString) : GoM GoString := do
+  return (← Std.pathJoin (Slice.ofList [dir, name] : (Slice GoString)))
+
+/-- The contract of `FileJoin`. -/
+abbrev FileJoin.spec : Prop :=
+  ∀ (dir : GoString) (name : GoString),
+    ⦃ True ⦄ FileJoin dir name ⦃ fun result => ((result.size : Int) = 0) ↔ (((dir.size : Int) = 0) ∧ ((name.size : Int) = 0)) ⦄
+
+/-- `func FileJoinAll(parts []string) string` (filepath.go:22) -/
+def FileJoinAll (parts : (Slice GoString)) : GoM GoString := do
+  return (← Std.pathJoin parts)
+
+/-- The contract of `FileJoinAll`. -/
+abbrev FileJoinAll.spec : Prop :=
+  ∀ (parts : (Slice GoString)),
+    ⦃ True ⦄ FileJoinAll parts ⦃ fun _ => True ⦄
+
+/-- `func FileSplit(p string) (dir string, file string)` (filepath.go:29) -/
+def FileSplit (p : GoString) : GoM (GoString × GoString) := do
+  let mut dir : GoString := default
+  let mut file : GoString := default
+  return (← Std.pathSplit p)
+
+/-- The contract of `FileSplit`. -/
+abbrev FileSplit.spec : Prop :=
+  ∀ (p : GoString),
+    ⦃ True ⦄ FileSplit p ⦃ fun (dir, file) => ((dir.size : Int) + (file.size : Int)) = (p.size : Int) ⦄
+
+/-- `func FileBaseDir(p string) (base string, dir string)` (filepath.go:37) -/
+def FileBaseDir (p : GoString) : GoM (GoString × GoString) := do
+  let mut base : GoString := default
+  let mut dir : GoString := default
+  return ((← Std.pathBase p), (← Std.pathDir p))
+
+/-- The contract of `FileBaseDir`. -/
+abbrev FileBaseDir.spec : Prop :=
+  ∀ (p : GoString),
+    ⦃ True ⦄ FileBaseDir p ⦃ fun (base, dir) => (((base.size : Int) > 0) ∧ ((dir.size : Int) > 0)) ∧ (((base = (Path.base p)) ∧ (dir = (Path.dir p))) ∧ (((Path.isAbs p) = true) ↔ (((p.size : Int) > 0) ∧ (((p.at! (Int.toNat 0)).toNat : Int) = 47)))) ⦄
+
+/-- `func FileExt(p string) string` (filepath.go:44) -/
+def FileExt (p : GoString) : GoM GoString := do
+  return (← Std.pathExt p)
+
+/-- The contract of `FileExt`. -/
+abbrev FileExt.spec : Prop :=
+  ∀ (p : GoString),
+    ⦃ True ⦄ FileExt p ⦃ fun result => ((result.size : Int) = 0) ∨ (((result.at! (Int.toNat 0)).toNat : Int) = 46) ⦄
+
+/-- `func Slashes(p string) string` (filepath.go:52) -/
+def Slashes (p : GoString) : GoM GoString := do
+  return (← Std.filepathSlash (← Std.filepathSlash p))
+
+/-- The contract of `Slashes`. -/
+abbrev Slashes.spec : Prop :=
+  ∀ (p : GoString),
+    ⦃ True ⦄ Slashes p ⦃ fun result => result = p ⦄
 
 /-- `func CleanPath(p string) string` (path.go:9) -/
 def CleanPath (p : GoString) : GoM GoString := do
