@@ -60,7 +60,8 @@ each mutant. A mutant that still meets the contract survived, and mutate
 prints it next to the contract: the contract is probably too weak. A survivor
 that gives the same results as the function in Go, on the inputs of run-diff,
 is counted as probably equivalent and not printed. Nothing in the package
-directory changes. Each mutant costs a run of the proofs of the package. It
+directory changes. It does not test a function with //lean:weak and a reason:
+its contract says little on purpose. Each mutant costs a run of the proofs of the package. It
 exits with 1 if a mutant survived. Its flags:
   -max n       mutants for each function (default 10; 0 for all)
   -run regexp  only the functions with a name that matches

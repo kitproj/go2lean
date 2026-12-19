@@ -52,7 +52,8 @@ func TestMutate(t *testing.T) {
 		t.Fatalf("mutate: exit code %d, want 1 (a mutant survived)\n%s%s", code, out, errs)
 	}
 	for _, want := range []string{
-		"pick: 2 functions with a proved contract, 10 mutants: 6 killed, 2 survived, 2 probably equivalent\n",
+		"pick: 2 functions with a proved contract, 10 mutants: 6 killed, 2 survived, 2 probably equivalent; 1 contract weak on purpose (//lean:weak)\n",
+		"  not tested, //lean:weak: Half: only the absence of a panic matters\n",
 		// The contract of MaxWeak holds for the smaller of a and b.
 		"  pick/pick.go:18: the contract of MaxWeak still proves when:\n" +
 			"    pick/pick.go:20:2: `if a > b { return a }` is deleted\n" +

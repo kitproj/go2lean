@@ -87,6 +87,8 @@ type mutatePackage struct {
 	reports []mutantReport
 	// unproved are the functions with no proved contract, which have no mutants.
 	unproved []string
+	// weak are the functions with //lean:weak, "F: reason": no mutants.
+	weak []string
 	// invalid counts the mutants that do not compile or that the translator
 	// does not support, and same the mutants with the model of the function
 	// that Go does not tell from it.
@@ -201,6 +203,7 @@ func mutatePkg(pkg *goPackage, o mutateOptions, stderr io.Writer) (*mutatePackag
 			}
 		}
 	}
+	out := &mutatePackage{dir: pkg.Dir}
 	var targets []*mutTarget
 	for _, fn := range res.Funcs {
 		if fn.Trusted || fn.Obj == nil || (o.run != nil && !o.run.MatchString(fn.Name)) {
@@ -211,9 +214,12 @@ func mutatePkg(pkg *goPackage, o mutateOptions, stderr io.Writer) (*mutatePackag
 		if fd == nil || fd.Body == nil {
 			continue
 		}
+		if reason, ok := weakReason(fd); ok {
+			out.weak = append(out.weak, fn.Name+": "+reason)
+			continue
+		}
 		targets = append(targets, &mutTarget{fn: fn, key: key, contract: contractPos(fset, fd)})
 	}
-	out := &mutatePackage{dir: pkg.Dir}
 	if len(targets) == 0 {
 		return out, nil
 	}
@@ -436,6 +442,20 @@ func objKey(fn *types.Func) string {
 	return fn.Name()
 }
 
+// weakReason gives the reason of the //lean:weak line of a function: its
+// contract says little on purpose, and mutate does not test it.
+func weakReason(fd *ast.FuncDecl) (string, bool) {
+	if fd.Doc == nil {
+		return "", false
+	}
+	for _, c := range fd.Doc.List {
+		if rest, ok := strings.CutPrefix(c.Text, "//lean:weak"); ok && (rest == "" || rest[0] == ' ') {
+			return strings.TrimSpace(rest), true
+		}
+	}
+	return "", false
+}
+
 // contractPos gives the position of the contract of a function: its first
 // //lean:ensures line, or else its first //lean: line, or else the function.
 func contractPos(fset *token.FileSet, fd *ast.FuncDecl) token.Position {
@@ -620,7 +640,15 @@ func (r *mutatePackage) print(w io.Writer, verbose bool) {
 	if n := count[mutLost]; n > 0 {
 		fmt.Fprintf(w, ", %d lost by the translator", n)
 	}
+	if n := len(r.weak); n > 0 {
+		fmt.Fprintf(w, "; %s weak on purpose (//lean:weak)", plural(n, "contract"))
+	}
 	fmt.Fprintln(w)
+	if verbose {
+		for _, f := range r.weak {
+			fmt.Fprintf(w, "  not tested, //lean:weak: %s\n", f)
+		}
+	}
 	sort.Strings(r.unproved)
 	for _, f := range r.unproved {
 		fmt.Fprintf(w, "  skipped %s: its theorem %s.correct is not there or uses sorry\n", f, f)

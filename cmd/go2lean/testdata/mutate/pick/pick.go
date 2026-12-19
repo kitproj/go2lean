@@ -22,3 +22,10 @@ func MaxWeak(a, b int64) int64 {
 	}
 	return b
 }
+
+// Half is not tested: its contract says little on purpose.
+//
+//lean:weak only the absence of a panic matters
+func Half(a int64) int64 {
+	return a / 2
+}
