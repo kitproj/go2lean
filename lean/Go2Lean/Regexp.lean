@@ -1,8 +1,8 @@
 /-
 Models of `regexp` (issue #70): `regexp.Compile`, `regexp.MustCompile`,
 `regexp.MatchString`, `regexp.QuoteMeta` and the methods `Match`, `MatchString`,
-`FindString`, `FindIndex`, `FindStringIndex`, `FindStringSubmatch`, `FindStringSubmatchIndex`,
-`FindAllString`, `Split`, `ReplaceAllString`, `ReplaceAllLiteralString`, `NumSubexp`
+`FindString`, `FindIndex`, `FindStringIndex`, `FindStringSubmatch`, `FindSubmatchIndex`, `FindStringSubmatchIndex`,
+`FindAllString`, `Split`, `ReplaceAllString`, `ReplaceAllLiteral`, `ReplaceAllLiteralString`, `NumSubexp`
 and `String` of a `*regexp.Regexp`.
 
 A `Regexp` is the pattern and its syntax tree (`Re`). The functions are
@@ -32,9 +32,10 @@ of a compile error has the message of Go and not its fragment.
 | `regexp.MatchString(p, s)`, `regexp.QuoteMeta(s)` | `Std.regexpMatchStringPat`, `Std.regexpQuoteMeta` |
 | `re.Match(b)` | `Std.regexpMatch` |
 | `re.MatchString(s)`, `re.FindString(s)` | `Std.regexpMatchString`, `Std.regexpFindString` |
-| `re.FindIndex(b)` | `Std.regexpFindIndex` |
+| `re.FindIndex(b)`, `re.FindSubmatchIndex(b)` | `Std.regexpFindIndex`, `Std.regexpFindSubmatchIndex` |
 | `re.FindStringIndex(s)`, `re.FindStringSubmatchIndex(s)` | `Std.regexpFindStringIndex`, `Std.regexpFindStringSubmatchIndex` |
 | `re.FindStringSubmatch(s)`, `re.FindAllString(s, n)` | `Std.regexpFindStringSubmatch`, `Std.regexpFindAllString` |
+| `re.ReplaceAllLiteral(b, repl)` | `Std.regexpReplaceAllLiteral` |
 | `re.ReplaceAllString(s, r)`, `re.ReplaceAllLiteralString(s, r)` | `Std.regexpReplaceAllString`, `Std.regexpReplaceAllLiteralString` |
 | `re.Split(s, n)` | `Std.regexpSplit` |
 | `re.NumSubexp()`, `re.String()` | `Std.regexpNumSubexp`, `Std.regexpString` |
@@ -910,12 +911,28 @@ def regexpFindStringIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64
   | none => pure default
 
 @[spec] theorem regexpFindStringSubmatchIndex_spec (re : Option Regexp) (s : GoString) :
-    ⦃ re ≠ none ⦄ regexpFindStringSubmatchIndex re s ⦃ fun _ => True ⦄ := by
+    ⦃ re ≠ none ⦄ regexpFindStringSubmatchIndex re s
+    ⦃ fun xs => xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2 ⦄ := by
   vcgen [regexpFindStringSubmatchIndex, reOrPanic]
   all_goals first
     | (simp; done)
     | (simp_all; done)
     | (rw [length_submatchIndex]; have h := Regexp.ncap_lt ‹Regexp›; omega)
+    | (rename_i hpre hr c hc sl hsl
+       right
+       have h := congrArg List.length hsl
+       rw [length_submatchIndex] at h
+       simpa [numSubexp, hr] using h)
+    | (left; rfl)
+
+/-- Go `re.FindSubmatchIndex(b)` uses byte offsets and pads absent groups with (-1, -1). -/
+def regexpFindSubmatchIndex (re : Option Regexp) (b : Slice UInt8) : GoM (Slice Int64) :=
+  regexpFindStringSubmatchIndex re (GoString.ofSlice b)
+
+@[spec] theorem regexpFindSubmatchIndex_spec (re : Option Regexp) (b : Slice UInt8) :
+    ⦃ re ≠ none ⦄ regexpFindSubmatchIndex re b
+    ⦃ fun xs => xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2 ⦄ :=
+  regexpFindStringSubmatchIndex_spec re (GoString.ofSlice b)
 
 @[spec] theorem regexpFindStringIndex_spec (re : Option Regexp) (s : GoString) :
     ⦃ re ≠ none ⦄ regexpFindStringIndex re s ⦃ fun xs => xs.size = 0 ∨ xs.size = 2 ⦄ := by
@@ -987,9 +1004,24 @@ def regexpReplaceAllLiteralString (re : Option Regexp) (src repl : GoString) : G
   all_goals simp_all
 
 @[spec] theorem regexpReplaceAllLiteralString_spec (re : Option Regexp) (src repl : GoString) :
-    ⦃ re ≠ none ⦄ regexpReplaceAllLiteralString re src repl ⦃ fun _ => True ⦄ := by
+    ⦃ re ≠ none ⦄ regexpReplaceAllLiteralString re src repl
+    ⦃ fun out => ∀ r, re = some r →
+      out = GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)) ⦄ := by
   vcgen [regexpReplaceAllLiteralString, reOrPanic]
   all_goals simp_all
+
+/-- Go `re.ReplaceAllLiteral(src, repl)` copies the replacement bytes without expanding groups. -/
+def regexpReplaceAllLiteral (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice UInt8) := do
+  let out ← regexpReplaceAllLiteralString re (GoString.ofSlice src) (GoString.ofSlice repl)
+  pure out.toSlice
+
+@[spec] theorem regexpReplaceAllLiteral_spec (re : Option Regexp) (src repl : Slice UInt8) :
+    ⦃ re ≠ none ⦄ regexpReplaceAllLiteral re src repl
+    ⦃ fun out => ∀ r, re = some r →
+      GoString.ofSlice out = GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)) ⦄ := by
+  vcgen [regexpReplaceAllLiteral]
+  rename_i h r hr
+  exact h r hr
 
 /-- Go `re.NumSubexp()`. -/
 def regexpNumSubexp (re : Option Regexp) : GoM Int64 := do
