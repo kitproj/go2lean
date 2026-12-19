@@ -17,7 +17,7 @@ More than one agent works on this repository at once (Claude and Codex). Every a
 
 ### Claim work before you start it
 
-1. Look for an existing claim of the function or feature: `gh api -X GET search/issues -f q='repo:kitproj/go2lean is:open label:claim'`, and the open PRs. If someone else has claimed it, pick something else.
+1. Look for an existing claim of the function or feature: `gh api -X GET search/issues -f q='repo:kitproj/go2lean is:issue is:open label:claim'`, and the open PRs. If someone else has claimed it, pick something else.
 2. Open a claim issue. Title: `Claim: <package.Func>, …` (for example `Claim: math.Erf, math.Gamma`). Labels: `claim` and `agent:<you>`. Body: the parent issue (for example `Part of #60`) and your branch name.
 3. Search again. If an open claim with a lower issue number names the same function, close yours with a comment saying so, and pick something else. The lower number wins.
 4. Put `Closes #<claim>` in the PR description, so the claim closes when the PR merges. If you stop without a PR, close the claim with a comment that says so.
