@@ -182,10 +182,12 @@ theorem toInt_compare (a b : Slice UInt8) : (compare a b).toInt = cmpList a.data
 
 /-! ### The functions of `strings` on bytes -/
 
-/-- Go `bytes.HasPrefix(s, prefix)`. -/
+/-- Go `bytes.HasPrefix(s, prefix)`. Status: exact.
+[Go 1.24.11, src/bytes/bytes.go:594–596](https://github.com/golang/go/blob/go1.24.11/src/bytes/bytes.go#L594-L596) -/
 def hasPrefix (s pre : Slice UInt8) : Bool := Strings.hasPrefix (str s) (str pre)
 
-/-- Go `bytes.HasSuffix(s, suffix)`. -/
+/-- Go `bytes.HasSuffix(s, suffix)`. Status: exact.
+[Go 1.24.11, src/bytes/bytes.go:599–601](https://github.com/golang/go/blob/go1.24.11/src/bytes/bytes.go#L599-L601) -/
 def hasSuffix (s suf : Slice UInt8) : Bool := Strings.hasSuffix (str s) (str suf)
 
 /-- Go `bytes.Contains(s, sub)`. -/
@@ -210,10 +212,12 @@ def count (s sep : Slice UInt8) : Int64 := Strings.countGo (str s) (str sep)
 /-- Go `bytes.TrimSpace(s)`. -/
 def trimSpace (s : Slice UInt8) : Slice UInt8 := GoString.toSlice (Strings.trimSpace (str s))
 
-/-- Go `bytes.TrimPrefix(s, prefix)`. -/
+/-- Go `bytes.TrimPrefix(s, prefix)`. Status: exact for the returned bytes under the slice sharing rules.
+[Go 1.24.11, src/bytes/bytes.go:880–885](https://github.com/golang/go/blob/go1.24.11/src/bytes/bytes.go#L880-L885) -/
 def trimPrefix (s pre : Slice UInt8) : Slice UInt8 := GoString.toSlice (Strings.trimPrefix (str s) (str pre))
 
-/-- Go `bytes.TrimSuffix(s, suffix)`. -/
+/-- Go `bytes.TrimSuffix(s, suffix)`. Status: exact for the returned bytes under the slice sharing rules.
+[Go 1.24.11, src/bytes/bytes.go:889–894](https://github.com/golang/go/blob/go1.24.11/src/bytes/bytes.go#L889-L894) -/
 def trimSuffix (s suf : Slice UInt8) : Slice UInt8 := GoString.toSlice (Strings.trimSuffix (str s) (str suf))
 
 /-- Go `bytes.Trim(s, cutset)`. The cutset is a string in Go. -/
