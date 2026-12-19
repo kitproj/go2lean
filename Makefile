@@ -1,9 +1,9 @@
 # Run the same checks as CI.
-.PHONY: all test go lean corpus
+.PHONY: all test go lean corpus golean-corpus
 
 # The modules of the library to check: the library, and the proofs of the
 # copies of standard library packages in std/.
-LIB = Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8
+LIB = Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8 Go2Lean.Proofs.Url
 # The heap spike (#89): Lean written by hand, so not named _gen and _proofs,
 # and the default check of CheckAxioms does not find it.
 SPIKE = spike/heap/heap_verify.lean spike/heap/heap_diff.lean
@@ -36,3 +36,11 @@ lean:
 corpus:
 	cd lean && lake build
 	./scripts/corpus.sh
+
+# The programs of OathTech/golean at a pinned commit (issue #301): run-diff on
+# each one, and a count of agree, differ and not translated. Slow (tens of
+# minutes); not a part of test. Set GOLEAN_JOBS for more parallel jobs, and
+# pass --update to scripts/golean-corpus.sh to rewrite corpus/golean/pass.txt.
+golean-corpus:
+	cd lean && lake build
+	./scripts/golean-corpus.sh
