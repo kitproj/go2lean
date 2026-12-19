@@ -7,10 +7,10 @@ set_option linter.unusedVariables false
 
 namespace examples.replog
 
-/-- The concurrent program that `Run` starts (replog.go:99): a state machine. -/
+/-- The concurrent program that `Run` starts (replog.go:96): a state machine. -/
 def Run.system : Conc.Sys := { main := 0, funcs := [
   { name := "Run", nlocals := 8,
-    pos := ["replog.go:100", "replog.go:100", "replog.go:100", "replog.go:100", "replog.go:101", "replog.go:102", "replog.go:103", "replog.go:104", "replog.go:105", "replog.go:106", "replog.go:107", "replog.go:108", "replog.go:109", "replog.go:110"],
+    pos := ["replog.go:97", "replog.go:97", "replog.go:97", "replog.go:97", "replog.go:98", "replog.go:99", "replog.go:100", "replog.go:101", "replog.go:102", "replog.go:103", "replog.go:104", "replog.go:105", "replog.go:106", "replog.go:107"],
     code := [
       .makeMutex 0,
       .alloc 3 [(.snoc (.snoc (.snoc .nil .nil) .nil) .nil), (.snoc (.snoc (.snoc .nil (.lit 0)) (.lit 0)) (.lit 0))],
@@ -27,43 +27,33 @@ def Run.system : Conc.Sys := { main := 0, funcs := [
       .wgWait (.var 7),
       .ret []] },
   { name := "leader", nlocals := 20,
-    pos := ["replog.go:44", "replog.go:44", "replog.go:45", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:47", "replog.go:47", "replog.go:47", "replog.go:47", "replog.go:48", "replog.go:48", "replog.go:48", "replog.go:48", "replog.go:49", "replog.go:50", "replog.go:51", "replog.go:52", "replog.go:56", "replog.go:56", "replog.go:56", "replog.go:57", "replog.go:58", "replog.go:57", "replog.go:55", "replog.go:61", "replog.go:62", "replog.go:62", "replog.go:62", "replog.go:62", "replog.go:62", "replog.go:63", "replog.go:44", "replog.go:44", "replog.go:65", "replog.go:66", "replog.go:67", "replog.go:67"],
+    pos := ["replog.go:44", "replog.go:44", "replog.go:45", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:46", "replog.go:47", "replog.go:47", "replog.go:48", "replog.go:48", "replog.go:49", "replog.go:50", "replog.go:51", "replog.go:52", "replog.go:56", "replog.go:56", "replog.go:56", "replog.go:57", "replog.go:58", "replog.go:57", "replog.go:55", "replog.go:61", "replog.go:62", "replog.go:62", "replog.go:62", "replog.go:63", "replog.go:44", "replog.go:44", "replog.go:65", "replog.go:66", "replog.go:67", "replog.go:67"],
     code := [
       .assign 7 (.lit 1),
-      .jz (.le (.var 7) (.lit 1)) 39,
+      .jz (.le (.var 7) (.lit 1)) 29,
       .lock (.var 0),
       .load 9 (.var 1) false,
-      .jz (.not (.mul (.le (.lit 0) (.lit 0)) (.lt (.lit 0) (.len (.var 9))))) 6,
-      .panic,
       .assign 8 (.snoc (.index (.var 9) (.lit 0)) (.var 7)),
       .load 10 (.var 1) false,
-      .jz (.not (.mul (.le (.lit 0) (.lit 0)) (.lt (.lit 0) (.len (.var 10))))) 10,
-      .panic,
       .store (.var 1) (.update (.var 10) (.lit 0) (.var 8)) false,
       .load 12 (.var 1) false,
-      .jz (.not (.mul (.le (.lit 0) (.lit 0)) (.lt (.lit 0) (.len (.var 12))))) 14,
-      .panic,
       .assign 11 (.len (.index (.var 12) (.lit 0))),
       .load 14 (.var 2) false,
-      .jz (.not (.mul (.le (.lit 0) (.lit 0)) (.lt (.lit 0) (.len (.var 14))))) 18,
-      .panic,
       .assign 13 (.index (.var 14) (.lit 0)),
       .unlock (.var 0),
       .assign 15 (.snoc (.snoc (.snoc .nil (.var 11)) (.var 7)) (.var 13)),
       .send (.var 3) (.var 15),
       .send (.var 4) (.var 15),
       .recv (.var 5) 16 17,
-      .jz (.not (.var 17)) 26,
+      .jz (.not (.var 17)) 18,
       .assign 16 (.snoc (.snoc .nil (.lit 0)) (.lit 0)),
-      .jz (.le (.var 11) (.index (.var 16) (.lit 1))) 29,
-      .jmp 30,
-      .jmp 29,
-      .jmp 23,
+      .jz (.le (.var 11) (.index (.var 16) (.lit 1))) 21,
+      .jmp 22,
+      .jmp 21,
+      .jmp 15,
       .lock (.var 0),
       .assign 18 (.var 11),
       .load 19 (.var 2) false,
-      .jz (.not (.mul (.le (.lit 0) (.lit 0)) (.lt (.lit 0) (.len (.var 19))))) 35,
-      .panic,
       .store (.var 2) (.update (.var 19) (.lit 0) (.var 18)) false,
       .unlock (.var 0),
       .assign 7 (.add (.var 7) (.lit 1)),
@@ -106,15 +96,15 @@ def Run.system : Conc.Sys := { main := 0, funcs := [
       .wgAdd (.var 6) (.lit (-1)),
       .ret []] }] }
 
-/-- `//lean:always forall i < 3 :: c.commit[i] <= len(c.logs[i]) && len(c.logs[i]) <= commands` (replog.go:88): a condition over the states of `Run.system`. -/
+/-- `//lean:always forall i < 3 :: c.commit[i] <= len(c.logs[i]) && len(c.logs[i]) <= commands` (replog.go:92): a condition over the states of `Run.system`. -/
 def Run.invariant_1 : Conc.SExpr :=
   (.all (.lit 3) (.mul (.not (.not (.le (.index (.cell (.var 2)) (.bound 0)) (.len (.index (.cell (.var 1)) (.bound 0)))))) (.not (.not (.le (.len (.index (.cell (.var 1)) (.bound 0))) (.lit 1))))))
 
-/-- `//lean:always forall i < 3 :: forall j < 3 :: forall k < c.commit[i] :: k >= c.commit[j] || c.logs[i][k] == c.logs[j][k]` (replog.go:92): a condition over the states of `Run.system`. -/
+/-- `//lean:always forall i < 3 :: forall j < 3 :: forall k < c.commit[i] :: k >= c.commit[j] || c.logs[i][k] == c.logs[j][k]` (replog.go:93): a condition over the states of `Run.system`. -/
 def Run.invariant_2 : Conc.SExpr :=
   (.all (.lit 3) (.all (.lit 3) (.all (.index (.cell (.var 2)) (.bound 1)) (.not (.mul (.not (.le (.index (.cell (.var 2)) (.bound 1)) (.bound 0))) (.not (.eq (.index (.index (.cell (.var 1)) (.bound 2)) (.bound 0)) (.index (.index (.cell (.var 1)) (.bound 1)) (.bound 0)))))))))
 
-/-- `//lean:always forall k < c.commit[0] :: len(c.logs[1]) > k || len(c.logs[2]) > k` (replog.go:96): a condition over the states of `Run.system`. -/
+/-- `//lean:always forall k < c.commit[0] :: len(c.logs[1]) > k || len(c.logs[2]) > k` (replog.go:94): a condition over the states of `Run.system`. -/
 def Run.invariant_3 : Conc.SExpr :=
   (.all (.index (.cell (.var 2)) (.lit 0)) (.not (.mul (.not (.lt (.bound 0) (.len (.index (.cell (.var 1)) (.lit 1))))) (.not (.lt (.bound 0) (.len (.index (.cell (.var 1)) (.lit 2))))))))
 

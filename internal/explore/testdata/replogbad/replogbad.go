@@ -78,16 +78,13 @@ func follower(c *cluster, id int, in chan msg, acks chan ack, wg *sync.WaitGroup
 //
 // A node commits only what it has, and no log is longer than the bound:
 //
-//lean:always forall i < 3 :: c.commit[i] <= len(c.logs[i]) && len(c.logs[i]) <= commands
-//
 // Two nodes agree on the entries that both have committed:
-//
-//lean:always forall i < 3 :: forall j < 3 :: forall k < c.commit[i] :: k >= c.commit[j] || c.logs[i][k] == c.logs[j][k]
 //
 // An entry that the leader has committed is in the log of a follower too:
 //
+//lean:always forall i < 3 :: c.commit[i] <= len(c.logs[i]) && len(c.logs[i]) <= commands
+//lean:always forall i < 3 :: forall j < 3 :: forall k < c.commit[i] :: k >= c.commit[j] || c.logs[i][k] == c.logs[j][k]
 //lean:always forall k < c.commit[0] :: len(c.logs[1]) > k || len(c.logs[2]) > k
-//
 //lean:system
 func Run() {
 	c := &cluster{}
