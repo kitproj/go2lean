@@ -1,6 +1,6 @@
 # Design: doing the job of TLA+
 
-Status: proposed. Steps 1 to 3 are started (`PLAN.md` 8.68 to 8.70): invariants, `select`, calls, shared memory and the data race check are done. The other steps are not agreed yet.
+Status: proposed. Steps 1 to 3 are started (`PLAN.md` 8.68, 8.69 and 8.71): invariants, `select`, calls, shared memory and the data race check are done. The other steps are not agreed yet.
 
 ## 1. The problem
 
