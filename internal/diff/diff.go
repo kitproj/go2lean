@@ -62,6 +62,17 @@ func Run(dir string, opts Options) (*Report, error) {
 		return nil, err
 	}
 	rep := &Report{}
+	// The Go and the Lean sources name the types relative to testPkg:
+	// make them under testPkgMu, then run them both at once without it.
+	testPkgMu.Lock()
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			testPkgMu.Unlock()
+		}
+	}
+	defer unlock()
 	calls, skipped := makeCalls(res, opts, "")
 	rep.Skipped = skipped
 	if len(calls) == 0 {
@@ -69,10 +80,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	}
 
 	// Go.
-	goOut, err := runGo(dir, goTestSource(res, calls), nil)
-	if err != nil {
-		return nil, err
-	}
+	goSrc := goTestSource(res, calls)
 
 	// Lean.
 	var lean strings.Builder
@@ -138,9 +146,22 @@ func Run(dir string, opts Options) (*Report, error) {
 	if os.Getenv("GO2LEAN_DIFF_KEEP") != "" {
 		_ = os.WriteFile(os.Getenv("GO2LEAN_DIFF_KEEP"), []byte(lean.String()), 0o644)
 	}
-	leanOut, err := runLean(opts.LeanDir, lean.String())
-	if err != nil {
-		return nil, err
+	unlock()
+	var goOut map[int]string
+	var goErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		goOut, goErr = runGo(dir, goSrc, nil)
+	}()
+	leanOut, leanErr := runLean(opts.LeanDir, lean.String())
+	wg.Wait()
+	if goErr != nil {
+		return nil, goErr
+	}
+	if leanErr != nil {
+		return nil, leanErr
 	}
 
 	for i, c := range calls {
@@ -166,7 +187,8 @@ type call struct {
 	args []value
 }
 
-// makeCalls makes the calls of the test: opts.Cases inputs for each function
+// makeCalls sets testPkg (call it with testPkgMu held, and make the sources
+// before you unlock) and makes the calls of the test: opts.Cases inputs for each function
 // (only for the function named only, if it is not ""). It gives the
 // functions that have no calls too.
 func makeCalls(res *translate.Result, opts Options, only string) (calls []call, skipped []string) {
@@ -246,8 +268,6 @@ func goTestSource(res *translate.Result, calls []call) string {
 	return goTest.String()
 }
 
-var goResultsMu sync.Mutex
-
 // GoResults runs the function fn of the package in dir in Go, on the inputs
 // that Run makes for it, and gives the result of each call. res is the
 // translation of the package. The files of replace (by path) take the place
@@ -258,14 +278,13 @@ func GoResults(dir string, res *translate.Result, fn string, opts Options, repla
 	if opts.Cases == 0 {
 		opts.Cases = 40
 	}
-	// makeCalls and goCall use testPkg.
-	goResultsMu.Lock()
+	testPkgMu.Lock()
 	calls, _ := makeCalls(res, opts, fn)
 	src := ""
 	if len(calls) > 0 {
 		src = goTestSource(res, calls)
 	}
-	goResultsMu.Unlock()
+	testPkgMu.Unlock()
 	if len(calls) == 0 {
 		return nil, nil
 	}
@@ -746,8 +765,12 @@ func isError(t types.Type) bool {
 }
 
 // testPkg is the package under test: its names are not qualified, and those
-// of other packages are (time.Duration).
-var testPkg *types.Package
+// of other packages are (time.Duration). Hold testPkgMu while you set it and
+// make text with it, so that the tests can run in parallel.
+var (
+	testPkgMu sync.Mutex
+	testPkg   *types.Package
+)
 
 func qualifier(p *types.Package) string {
 	if p == testPkg {

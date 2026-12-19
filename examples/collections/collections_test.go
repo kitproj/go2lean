@@ -62,6 +62,17 @@ func TestMaps(t *testing.T) {
 	if want := map[string]int{"a": 1, "b": 3, "c": 4}; !maps.Equal(dst, want) {
 		t.Errorf("Merge = %v, want %v", dst, want)
 	}
+	if !SameMap(nil, map[string]int{}, "a") || SameMap(dst, map[string]int{"a": 1}, "a") {
+		t.Error("SameMap")
+	}
+	if !SameKeys(map[string]int{"a": 1}, map[string]bool{"a": false}, "a") || SameKeys(map[string]int{"a": 1}, map[string]bool{"b": true}, "a") {
+		t.Error("SameKeys")
+	}
+	m := map[string]int{"a": -1, "b": 0, "c": 2}
+	PruneNegative(m, "a")
+	if want := map[string]int{"b": 0, "c": 2}; !maps.Equal(m, want) {
+		t.Errorf("PruneNegative = %v, want %v", m, want)
+	}
 }
 
 func TestCmp(t *testing.T) {
@@ -76,5 +87,20 @@ func TestCmp(t *testing.T) {
 	}
 	if IndexOf([]int{4, 5, 5}, 5) != 1 || IndexOf(nil, 5) != -1 {
 		t.Error("IndexOf")
+	}
+}
+
+func TestReplaceGrowClip(t *testing.T) {
+	if got := ReplaceRange([]int{1, 2, 3, 4}, 1, 3); !slices.Equal(got, []int{1, 7, 8, 4}) {
+		t.Errorf("ReplaceRange = %v", got)
+	}
+	if got := Grow([]int{1, 2}); !slices.Equal(got, []int{1, 2}) {
+		t.Errorf("Grow = %v", got)
+	}
+	if got := ClipFirst([]int{5, 6}); got != 7 {
+		t.Errorf("ClipFirst = %d", got)
+	}
+	if !Less(1, 2) || Less(2, 2) {
+		t.Errorf("Less")
 	}
 }

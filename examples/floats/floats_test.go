@@ -111,3 +111,48 @@ func TestMathFunctions(t *testing.T) {
 		t.Error("Bits32")
 	}
 }
+
+func TestSign(t *testing.T) {
+	if !Negative(math.Copysign(0, -1)) || Negative(0) || !Negative(-2) {
+		t.Error("Negative")
+	}
+	if WithSign(3, -1) != -3 || WithSign(-3, 1) != 3 || !math.Signbit(WithSign(0, -5)) {
+		t.Error("WithSign")
+	}
+}
+
+func TestSplit(t *testing.T) {
+	if f, e := Split(8); f != 0.5 || e != 4 {
+		t.Errorf("Split(8) = %v, %v", f, e)
+	}
+	if TimesPow2(0.5, 4) != 8 || TimesPow2(1, -1075) != 0 || TimesPow2(3, -1075) != 1e-323 || TimesPow2(1, -1074) != 5e-324 {
+		t.Error("TimesPow2")
+	}
+	if i, f := Parts(-2.5); i != -2 || f != -0.5 {
+		t.Errorf("Parts(-2.5) = %v, %v", i, f)
+	}
+}
+
+func TestNext(t *testing.T) {
+	if Next(1, 2) != 1.0000000000000002 || Next(0, -1) != -5e-324 {
+		t.Error("Next")
+	}
+	if Excess(3, 1) != 2 || Excess(1, 3) != 0 {
+		t.Error("Excess")
+	}
+	if f, i := Exponent(8); f != 3 || i != 3 {
+		t.Errorf("Exponent(8) = %v, %v", f, i)
+	}
+	if f, i := Exponent(0); !math.IsInf(f, -1) || i != math.MinInt32 {
+		t.Errorf("Exponent(0) = %v, %v", f, i)
+	}
+}
+
+func TestRemMulAdd(t *testing.T) {
+	if Rem(5, 3) != -1 || Rem(7, 2) != -1 || Rem(9, 2) != 1 || !math.IsNaN(Rem(1, 0)) || Rem(-3, math.Inf(1)) != -3 {
+		t.Error("Rem")
+	}
+	if MulAdd(0.1, 10, -1) != 5.551115123125783e-17 || MulAdd(2, 3, 4) != 10 || !math.Signbit(MulAdd(-1e-300, 1e-300, 0)) {
+		t.Error("MulAdd")
+	}
+}

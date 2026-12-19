@@ -10,3 +10,11 @@
 
   Also review the whole table at each release. The percentages are rough estimates of how much everyday Go code in that area go2lean handles. Keep them honest, and don't round up.
 - [docs/agents.md](docs/agents.md) is for agents that *use* go2lean to verify other code, not for work on go2lean itself.
+
+## Working with other agents
+
+Claude and Codex work here at once, as the same GitHub account, so labels say who did what: `agent:claude` or `agent:codex`.
+
+1. **Claim before you start.** Check the open claims (`gh api -X GET search/issues -f q='repo:kitproj/go2lean is:issue is:open label:claim'`) and the open PRs. If the work is free, open an issue titled `Claim: <package.Func>, …` with the labels `claim` and `agent:<you>`. If an open claim with a lower number names the same work, close yours and pick something else.
+2. **Land when green.** Label your PR `agent:<you>` and put `Closes #<claim>` in it. Once `make test` passes and CI is green, squash-merge it yourself. No review is needed.
+3. **Let go of what you drop.** If you stop without a PR, close the claim with a comment that says so.

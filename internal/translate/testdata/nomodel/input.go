@@ -2,19 +2,22 @@ package nomodel
 
 import (
 	"bytes"
-	"slices"
+	"maps"
 	"strings"
 	"unicode"
 )
 
-func Cut(a, b []byte) bool { _, _, ok := bytes.Cut(a, b); return ok }
+func ToTitle(a []byte) int { return len(bytes.ToTitle(a)) }
 
 func Title(s string) string { return strings.Title(s) }
 
-func Punct(r rune) bool { return unicode.IsPunct(r) }
+func Fold(r rune) rune { return unicode.SimpleFold(r) }
 
 func Apply(f func(int) int, x int) int { return f(x) }
 
-func Max(a []int) int { return slices.MaxFunc(a, func(x, y int) int { return x - y }) }
+func Grow(m map[int]int) int {
+	maps.Insert(m, maps.All(m))
+	return len(m)
+}
 
 func Write(b *strings.Builder) int { return b.Cap() }

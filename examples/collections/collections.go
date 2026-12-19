@@ -184,6 +184,30 @@ func Merge(dst, src map[string]int, k string) {
 	maps.Copy(dst, src)
 }
 
+// SameMap is maps.Equal.
+//
+//lean:ensures result ==> has(a, k) == has(b, k) && a[k] == b[k]
+//lean:ensures has(a, k) != has(b, k) ==> !result
+func SameMap(a, b map[string]int, k string) bool {
+	return maps.Equal(a, b)
+}
+
+// SameKeys is maps.EqualFunc with a function that ignores the values.
+//
+//lean:ensures result ==> has(a, k) == has(b, k)
+func SameKeys(a map[string]int, b map[string]bool, k string) bool {
+	return maps.EqualFunc(a, b, func(x int, y bool) bool { return true })
+}
+
+// PruneNegative is maps.DeleteFunc: it deletes the negative values.
+//
+//lean:ensures has(m, k) == (has(old(m), k) && old(m)[k] >= 0)
+//lean:ensures has(m, k) ==> m[k] == old(m)[k]
+//lean:ensures len(m) <= len(old(m))
+func PruneNegative(m map[string]int, k string) {
+	maps.DeleteFunc(m, func(_ string, v int) bool { return v < 0 })
+}
+
 // CompareNames is cmp.Compare on strings.
 //
 //lean:ensures (result == -1) == (a < b) && (result == 0) == (a == b) && (result == 1) == (a > b)
@@ -213,4 +237,118 @@ func NameOr(name, def string) string {
 //lean:ensures port == 0 && def == 0 ==> result == 80
 func PortOr(port, def int) int {
 	return cmp.Or(port, def, 80)
+}
+
+// Largest is slices.Max.
+//
+//lean:requires len(a) > 0
+//lean:ensures exists i int :: 0 <= i && i < len(a) && a[i] == result
+//lean:ensures forall i int :: 0 <= i && i < len(a) ==> a[i] <= result
+func Largest(a []int) int {
+	return slices.Max(a)
+}
+
+// Smallest is slices.Min of strings.
+//
+//lean:requires len(a) > 0
+//lean:ensures forall i int :: 0 <= i && i < len(a) ==> result <= a[i]
+func Smallest(a []string) string {
+	return slices.Min(a)
+}
+
+// Sorted is slices.IsSorted and sort.IntsAreSorted.
+//
+//lean:ensures result0 == result1
+//lean:ensures result0 == (forall p, q int :: 0 <= p && p <= q && q < len(a) ==> a[p] <= a[q])
+func Sorted(a []int) (bool, bool) {
+	return slices.IsSorted(a), sort.IntsAreSorted(a)
+}
+
+// Find is slices.BinarySearch.
+//
+//lean:ensures 0 <= result0 && result0 <= len(a)
+//lean:ensures result1 == (result0 < len(a) && a[result0] == v)
+//lean:ensures (forall p, q int :: 0 <= p && p <= q && q < len(a) ==> a[p] <= a[q]) ==> (forall k int :: 0 <= k && k < result0 ==> a[k] < v)
+func Find(a []int, v int) (int, bool) {
+	return slices.BinarySearch(a, v)
+}
+
+// Positions is sort.SearchInts and sort.SearchStrings, and
+// sort.StringsAreSorted.
+//
+//lean:ensures 0 <= result0 && result0 <= len(a)
+//lean:ensures 0 <= result1 && result1 <= len(names)
+func Positions(a []int, x int, names []string, name string) (int, int, bool) {
+	return sort.SearchInts(a, x), sort.SearchStrings(names, name), sort.StringsAreSorted(names)
+}
+
+// CompareSlices is slices.Compare.
+//
+//lean:ensures -1 <= result && result <= 1
+func CompareSlices(a, b []int) int {
+	return slices.Compare(a, b)
+}
+
+// Dedup is slices.Compact.
+//
+//lean:ensures len(result) <= len(a)
+//lean:ensures len(a) > 0 ==> len(result) > 0
+func Dedup(a []int) []int {
+	return slices.Compact(a)
+}
+
+// Join2 is slices.Concat of two slices.
+//
+//lean:requires len(a) + len(b) < 1000000
+//lean:ensures len(result) == len(a) + len(b)
+func Join2(a, b []int) []int {
+	return slices.Concat(a, b)
+}
+
+// Tile is slices.Repeat with a small count.
+//
+//lean:requires len(a) < 1000000
+//lean:ensures len(result) == len(a) * int(n)
+//lean:ensures forall k int :: 0 <= k && k < len(result) ==> result[k] == a[k%len(a)]
+func Tile(a []int, n uint8) []int {
+	return slices.Repeat(a, int(n))
+}
+
+// ReplaceRange is slices.Replace: a[i:j] becomes 7, 8.
+//
+//lean:requires 0 <= i && i <= j && j <= len(a) && len(a) < 1000000
+//lean:ensures len(result) == len(a) - (j - i) + 2
+//lean:ensures forall k int :: 0 <= k && k < i ==> result[k] == a[k]
+//lean:ensures result[i] == 7 && result[i+1] == 8
+func ReplaceRange(a []int, i, j int) []int {
+	v := slices.Clone(a)
+	v = slices.Replace(v, i, j, 7, 8)
+	return v
+}
+
+// Grow is slices.Grow: the elements do not change.
+//
+//lean:requires len(a) < 1000000
+//lean:ensures len(result) == len(a)
+//lean:ensures forall k int :: 0 <= k && k < len(a) ==> result[k] == a[k]
+func Grow(a []int) []int {
+	v := slices.Clone(a)
+	v = slices.Grow(v, 10)
+	return v
+}
+
+// ClipFirst is slices.Clip: the elements do not change.
+//
+//lean:requires len(a) > 0 && len(a) < 1000000 && a[0] > -1000000 && a[0] < 1000000
+//lean:ensures result == a[0] + len(a)
+func ClipFirst(a []int) int {
+	c := slices.Clip(a)
+	return c[0] + len(c)
+}
+
+// Less is cmp.Less.
+//
+//lean:ensures result == (x < y)
+func Less(x, y int) bool {
+	return cmp.Less(x, y)
 }

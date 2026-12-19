@@ -85,4 +85,44 @@ theorem SendTo.correct : SendTo.spec := by
   go_verify [SendTo]
 go_spec SendTo.correct
 
+theorem Peek.correct : Peek.spec := by
+  intro s
+  go_verify [Peek]
+go_spec Peek.correct
+
+theorem Replay.correct : Replay.spec := by
+  intro s ops
+  go_verify [Replay]
+go_spec Replay.correct
+
+theorem Flush.correct : Flush.spec := by
+  intro w s
+  go_verify [Flush]
+go_spec Flush.correct
+
+theorem ReplayReader.correct : ReplayReader.spec := by
+  intro s ops
+  go_verify [ReplayReader]
+go_spec ReplayReader.correct
+
+theorem ReplayBytes.correct : ReplayBytes.spec := by
+  intro s ops
+  go_verify [ReplayBytes]
+go_spec ReplayBytes.correct
+
+theorem Window.correct : Window.spec := by
+  intro w s off n t
+  go_verify [Window]
+go_spec Window.correct
+
+theorem ReadAtBytes.correct : ReadAtBytes.spec := by
+  intro w s off n
+  go_verify [ReadAtBytes]
+go_spec ReadAtBytes.correct
+
+theorem At.correct : At.spec := by
+  intro s off n asBytes
+  go_verify [At]
+go_spec At.correct
+
 end examples.readers

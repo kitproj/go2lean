@@ -1,0 +1,684 @@
+/-
+Models of the `strings` and `bytes` functions that look for a rune or a byte (issue #60).
+They read the runes of a string as `range` decodes them (`GoString.runesFrom`), or from the
+end as `utf8.DecodeLastRuneInString` does (`Strings.lastRunesFrom`), as the Go code does.
+Go's fast paths (a byte search for an ASCII rune or an ASCII set) give the same index: an
+ASCII byte is always a rune of its own, and the encoding of a valid rune starts with a byte
+that no other rune of the decoding covers.
+
+| Go | Model |
+|---|---|
+| `strings.IndexRune(s, r)`, `strings.ContainsRune(s, r)` | `Std.stringsIndexRune`, `Std.stringsContainsRune` |
+| `strings.IndexAny(s, chars)`, `strings.ContainsAny(s, chars)` | `Std.stringsIndexAny`, `Std.stringsContainsAny` |
+| `strings.LastIndexAny(s, chars)`, `strings.LastIndexByte(s, c)` | `Std.stringsLastIndexAny`, `Std.stringsLastIndexByte` |
+| `strings.Compare(a, b)`, `strings.Clone(s)` | `Std.stringsCompare`, `Std.stringsClone` |
+| `strings.CutPrefix(s, prefix)`, `strings.CutSuffix(s, suffix)` | `Std.stringsCutPrefix`, `Std.stringsCutSuffix` |
+| The same functions of `bytes` that give an index or a `bool` | `Std.bytesIndexRune` and the others |
+| `strconv.AppendInt`, `AppendUint`, `AppendBool` | `Std.strconvAppendInt` and the others: the `Format` model, appended to `dst` |
+| `strings.SplitAfter`, `strings.SplitAfterN`, and the `bytes` functions of the same names; `bytes.Clone` | `Std.stringsSplitAfterN` (the parts of `SplitN`, each but the last with the separator), `Std.bytesClone` |
+| `bytes.Cut`, `CutPrefix`, `CutSuffix`, `SplitN`, `Replace`, `ReplaceAll`, `ToValidUTF8`, `Runes`, `IndexFunc`, `LastIndexFunc`, `ContainsFunc`, `TrimFunc`, `TrimLeftFunc`, `TrimRightFunc`, `FieldsFunc`, `Map`; `strings.ContainsFunc` | `Std.bytesCut` and the others: the `strings` model on the bytes |
+-/
+import Go2Lean.StringsFunc
+import Go2Lean.Bytes
+
+open Std.WP
+
+namespace Go2Lean
+
+namespace Strings
+
+/-- The bounds of an index that `idxOpt` gives for a list of byte indices below `n`. -/
+theorem idxOpt_bounds (o : Option Nat) (n : Nat) (hn : n < 2 ^ 63) (h : ∀ i, o = some i → i < n) :
+    -1 ≤ (idxOpt o).toInt ∧ (idxOpt o).toInt < n := by
+  cases o with
+  | none => simp [idxOpt]; omega
+  | some i =>
+    have hi := h i rfl
+    have : (Int64.ofNat i).toInt = i := Std.toInt_ofNat_lt _ (by omega)
+    simp only [idxOpt, this]
+    omega
+
+theorem findRune_mem (p : Int32 → Bool) (l : List (Nat × Int32)) (i : Nat) (h : findRune p l = some i) :
+    ∃ c, (i, c) ∈ l := by
+  simp only [findRune, Option.map_eq_some_iff] at h
+  obtain ⟨x, hx, rfl⟩ := h
+  exact ⟨x.2, List.mem_of_find?_eq_some hx⟩
+
+/-- Go `strings.IndexRune(s, r)`: the byte index of the first rune of `s` that is `r`, or -1.
+A byte that is not valid UTF-8 is the rune U+FFFD, so `IndexRune(s, utf8.RuneError)` finds
+it; a rune that is not valid is never found. -/
+def indexRuneGo (s : GoString) (r : Int32) : GoInt :=
+  idxOpt (findRune (· == r) (GoString.runesFrom s.data 0))
+
+/-- Go `strings.IndexAny(s, chars)`: the byte index of the first rune of `s` that is in
+`chars`, or -1. -/
+def indexAnyGo (s chars : GoString) : GoInt :=
+  idxOpt (findRune (fun c => decide (0 ≤ (indexRuneGo chars c).toInt)) (GoString.runesFrom s.data 0))
+
+/-- Go `strings.LastIndexAny(s, chars)`: the byte index of the last rune of `s` (decoded from
+the end) that is in `chars`, or -1. -/
+def lastIndexAnyGo (s chars : GoString) : GoInt :=
+  idxOpt (findRune (fun c => decide (0 ≤ (indexRuneGo chars c).toInt)) (lastRunesFrom s.data s.data.size))
+
+/-- Go `strings.LastIndexByte(s, c)`: the index of the last byte `c` of `s`, or -1. -/
+def lastIndexByteGo (s : GoString) (c : UInt8) : GoInt :=
+  idxOpt ((List.range s.data.size).reverse.find? (fun i => s.data.getD i 0 == c))
+
+theorem indexRuneGo_bounds (s : GoString) (r : Int32) :
+    -1 ≤ (indexRuneGo s r).toInt ∧ (indexRuneGo s r).toInt < s.size :=
+  idxOpt_bounds _ _ s.size_lt fun i h => by
+    obtain ⟨c, hc⟩ := findRune_mem _ _ i h
+    exact (runesFrom_lt _ _ _ hc).2
+
+theorem indexAnyGo_bounds (s chars : GoString) :
+    -1 ≤ (indexAnyGo s chars).toInt ∧ (indexAnyGo s chars).toInt < s.size :=
+  idxOpt_bounds _ _ s.size_lt fun i h => by
+    obtain ⟨c, hc⟩ := findRune_mem _ _ i h
+    exact (runesFrom_lt _ _ _ hc).2
+
+theorem lastIndexAnyGo_bounds (s chars : GoString) :
+    -1 ≤ (lastIndexAnyGo s chars).toInt ∧ (lastIndexAnyGo s chars).toInt < s.size :=
+  idxOpt_bounds _ _ s.size_lt fun i h => by
+    obtain ⟨c, hc⟩ := findRune_mem _ _ i h
+    exact lastRunesFrom_lt _ _ _ hc
+
+theorem lastIndexByteGo_bounds (s : GoString) (c : UInt8) :
+    -1 ≤ (lastIndexByteGo s c).toInt ∧ (lastIndexByteGo s c).toInt < s.size :=
+  idxOpt_bounds _ _ s.size_lt fun i h => by
+    have := List.mem_of_find?_eq_some h
+    simp only [List.mem_reverse, List.mem_range] at this
+    exact this
+
+end Strings
+
+namespace Std
+
+/-- Go `strings.IndexRune(s, r)`. -/
+def stringsIndexRune (s : GoString) (r : Int32) : GoM GoInt := pure (Strings.indexRuneGo s r)
+
+@[spec] theorem stringsIndexRune_spec (s : GoString) (r : Int32) :
+    ⦃ True ⦄ stringsIndexRune s r
+    ⦃ fun x => x = Strings.indexRuneGo s r ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.indexRuneGo_bounds s r
+  vcgen [stringsIndexRune]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `strings.ContainsRune(s, r)`. -/
+def stringsContainsRune (s : GoString) (r : Int32) : GoM Bool :=
+  pure (decide (0 ≤ (Strings.indexRuneGo s r).toInt))
+
+@[spec] theorem stringsContainsRune_spec (s : GoString) (r : Int32) :
+    ⦃ True ⦄ stringsContainsRune s r ⦃ fun x => x = decide (0 ≤ (Strings.indexRuneGo s r).toInt) ⦄ := by
+  vcgen [stringsContainsRune]
+
+/-- Go `strings.IndexAny(s, chars)`. -/
+def stringsIndexAny (s chars : GoString) : GoM GoInt := pure (Strings.indexAnyGo s chars)
+
+@[spec] theorem stringsIndexAny_spec (s chars : GoString) :
+    ⦃ True ⦄ stringsIndexAny s chars
+    ⦃ fun x => x = Strings.indexAnyGo s chars ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.indexAnyGo_bounds s chars
+  vcgen [stringsIndexAny]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `strings.ContainsAny(s, chars)`. -/
+def stringsContainsAny (s chars : GoString) : GoM Bool :=
+  pure (decide (0 ≤ (Strings.indexAnyGo s chars).toInt))
+
+@[spec] theorem stringsContainsAny_spec (s chars : GoString) :
+    ⦃ True ⦄ stringsContainsAny s chars ⦃ fun x => x = decide (0 ≤ (Strings.indexAnyGo s chars).toInt) ⦄ := by
+  vcgen [stringsContainsAny]
+
+/-- Go `strings.LastIndexAny(s, chars)`. -/
+def stringsLastIndexAny (s chars : GoString) : GoM GoInt := pure (Strings.lastIndexAnyGo s chars)
+
+@[spec] theorem stringsLastIndexAny_spec (s chars : GoString) :
+    ⦃ True ⦄ stringsLastIndexAny s chars
+    ⦃ fun x => x = Strings.lastIndexAnyGo s chars ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.lastIndexAnyGo_bounds s chars
+  vcgen [stringsLastIndexAny]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `strings.LastIndexByte(s, c)`. -/
+def stringsLastIndexByte (s : GoString) (c : UInt8) : GoM GoInt := pure (Strings.lastIndexByteGo s c)
+
+@[spec] theorem stringsLastIndexByte_spec (s : GoString) (c : UInt8) :
+    ⦃ True ⦄ stringsLastIndexByte s c
+    ⦃ fun x => x = Strings.lastIndexByteGo s c ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.lastIndexByteGo_bounds s c
+  vcgen [stringsLastIndexByte]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `strings.Compare(a, b)`: -1, 0 or 1, by the bytes. -/
+def stringsCompare (a b : GoString) : GoM GoInt := pure (Bytes.compare (GoString.toSlice a) (GoString.toSlice b))
+
+@[spec] theorem stringsCompare_spec (a b : GoString) :
+    ⦃ True ⦄ stringsCompare a b
+    ⦃ fun r => r = Bytes.compare (GoString.toSlice a) (GoString.toSlice b) ∧ -1 ≤ r.toInt ∧ r.toInt ≤ 1 ⦄ := by
+  have hr := Bytes.cmpList_range (GoString.toSlice a).data.toList (GoString.toSlice b).data.toList
+  vcgen [stringsCompare]
+  all_goals (rw [Bytes.toInt_compare]; omega)
+
+/-- Go `strings.Clone(s)`: the same bytes (in new memory, which a string value does not show). -/
+def stringsClone (s : GoString) : GoM GoString := pure s
+
+@[spec] theorem stringsClone_spec (s : GoString) : ⦃ True ⦄ stringsClone s ⦃ fun r => r = s ⦄ := by
+  vcgen [stringsClone]
+
+/-- Go `strings.CutPrefix(s, prefix)`: `s` without the prefix and true, or `s` and false. -/
+def stringsCutPrefix (s pre : GoString) : GoM (GoString × Bool) :=
+  pure (Strings.trimPrefix s pre, Strings.hasPrefix s pre)
+
+@[spec] theorem stringsCutPrefix_spec (s pre : GoString) :
+    ⦃ True ⦄ stringsCutPrefix s pre
+    ⦃ fun r => r = (Strings.trimPrefix s pre, Strings.hasPrefix s pre) ⦄ := by
+  vcgen [stringsCutPrefix]
+
+/-- Go `strings.CutSuffix(s, suffix)`: `s` without the suffix and true, or `s` and false. -/
+def stringsCutSuffix (s suf : GoString) : GoM (GoString × Bool) :=
+  pure (Strings.trimSuffix s suf, Strings.hasSuffix s suf)
+
+@[spec] theorem stringsCutSuffix_spec (s suf : GoString) :
+    ⦃ True ⦄ stringsCutSuffix s suf
+    ⦃ fun r => r = (Strings.trimSuffix s suf, Strings.hasSuffix s suf) ⦄ := by
+  vcgen [stringsCutSuffix]
+
+/-- Go `bytes.IndexRune(s, r)`. -/
+def bytesIndexRune (s : Slice UInt8) (r : Int32) : GoM GoInt := stringsIndexRune (Bytes.str s) r
+
+@[spec] theorem bytesIndexRune_spec (s : Slice UInt8) (r : Int32) :
+    ⦃ True ⦄ bytesIndexRune s r
+    ⦃ fun x => x = Strings.indexRuneGo (Bytes.str s) r ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.indexRuneGo_bounds (Bytes.str s) r
+  vcgen [bytesIndexRune, stringsIndexRune]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `bytes.ContainsRune(s, r)`. -/
+def bytesContainsRune (s : Slice UInt8) (r : Int32) : GoM Bool := stringsContainsRune (Bytes.str s) r
+
+@[spec] theorem bytesContainsRune_spec (s : Slice UInt8) (r : Int32) :
+    ⦃ True ⦄ bytesContainsRune s r ⦃ fun x => x = decide (0 ≤ (Strings.indexRuneGo (Bytes.str s) r).toInt) ⦄ := by
+  vcgen [bytesContainsRune, stringsContainsRune]
+
+/-- Go `bytes.IndexAny(s, chars)`: `chars` is a string. -/
+def bytesIndexAny (s : Slice UInt8) (chars : GoString) : GoM GoInt := stringsIndexAny (Bytes.str s) chars
+
+@[spec] theorem bytesIndexAny_spec (s : Slice UInt8) (chars : GoString) :
+    ⦃ True ⦄ bytesIndexAny s chars
+    ⦃ fun x => x = Strings.indexAnyGo (Bytes.str s) chars ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.indexAnyGo_bounds (Bytes.str s) chars
+  vcgen [bytesIndexAny, stringsIndexAny]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `bytes.ContainsAny(s, chars)`. -/
+def bytesContainsAny (s : Slice UInt8) (chars : GoString) : GoM Bool := stringsContainsAny (Bytes.str s) chars
+
+@[spec] theorem bytesContainsAny_spec (s : Slice UInt8) (chars : GoString) :
+    ⦃ True ⦄ bytesContainsAny s chars ⦃ fun x => x = decide (0 ≤ (Strings.indexAnyGo (Bytes.str s) chars).toInt) ⦄ := by
+  vcgen [bytesContainsAny, stringsContainsAny]
+
+/-- Go `bytes.LastIndexAny(s, chars)`. -/
+def bytesLastIndexAny (s : Slice UInt8) (chars : GoString) : GoM GoInt := stringsLastIndexAny (Bytes.str s) chars
+
+@[spec] theorem bytesLastIndexAny_spec (s : Slice UInt8) (chars : GoString) :
+    ⦃ True ⦄ bytesLastIndexAny s chars
+    ⦃ fun x => x = Strings.lastIndexAnyGo (Bytes.str s) chars ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.lastIndexAnyGo_bounds (Bytes.str s) chars
+  vcgen [bytesLastIndexAny, stringsLastIndexAny]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `bytes.LastIndexByte(s, c)`. -/
+def bytesLastIndexByte (s : Slice UInt8) (c : UInt8) : GoM GoInt := stringsLastIndexByte (Bytes.str s) c
+
+@[spec] theorem bytesLastIndexByte_spec (s : Slice UInt8) (c : UInt8) :
+    ⦃ True ⦄ bytesLastIndexByte s c
+    ⦃ fun x => x = Strings.lastIndexByteGo (Bytes.str s) c ∧ -1 ≤ x.toInt ∧ x.toInt < s.size ⦄ := by
+  have := Strings.lastIndexByteGo_bounds (Bytes.str s) c
+  vcgen [bytesLastIndexByte, stringsLastIndexByte]
+  all_goals first
+    | exact ⟨rfl, this⟩
+    | exact this
+    | exact this.1
+    | exact this.2
+    | rfl
+
+/-- Go `bytes.Cut(s, sep)`: `strings` on the bytes. -/
+def bytesCut (s sep : Slice UInt8) : GoM (Slice UInt8 × Slice UInt8 × Bool) :=
+  (fun c => (GoString.toSlice c.1, GoString.toSlice c.2.1, c.2.2)) <$> stringsCut (Bytes.str s) (Bytes.str sep)
+
+@[spec] theorem bytesCut_spec (s sep : Slice UInt8) :
+    ⦃ True ⦄ bytesCut s sep
+    ⦃ fun r => r = (GoString.toSlice (Strings.cut (Bytes.str s) (Bytes.str sep)).1,
+        GoString.toSlice (Strings.cut (Bytes.str s) (Bytes.str sep)).2.1, (Strings.cut (Bytes.str s) (Bytes.str sep)).2.2) ⦄ := by
+  apply triple_of; intro _
+  obtain ⟨c, hc, h⟩ := GoM.ok_of_triple (stringsCut_spec (Bytes.str s) (Bytes.str sep)) trivial
+  exact ⟨_, by rw [bytesCut, hc]; rfl, by subst h; rfl⟩
+
+/-- Go `bytes.CutPrefix(s, prefix)`: `strings` on the bytes. -/
+def bytesCutPrefix (s pre : Slice UInt8) : GoM (Slice UInt8 × Bool) :=
+  (fun c => (GoString.toSlice c.1, c.2)) <$> stringsCutPrefix (Bytes.str s) (Bytes.str pre)
+
+@[spec] theorem bytesCutPrefix_spec (s pre : Slice UInt8) :
+    ⦃ True ⦄ bytesCutPrefix s pre
+    ⦃ fun r => r = (GoString.toSlice (Strings.trimPrefix (Bytes.str s) (Bytes.str pre)), Strings.hasPrefix (Bytes.str s) (Bytes.str pre)) ⦄ := by
+  apply triple_of; intro _
+  obtain ⟨c, hc, h⟩ := GoM.ok_of_triple (stringsCutPrefix_spec (Bytes.str s) (Bytes.str pre)) trivial
+  exact ⟨_, by rw [bytesCutPrefix, hc]; rfl, by subst h; rfl⟩
+
+/-- Go `bytes.CutSuffix(s, suffix)`: `strings` on the bytes. -/
+def bytesCutSuffix (s suf : Slice UInt8) : GoM (Slice UInt8 × Bool) :=
+  (fun c => (GoString.toSlice c.1, c.2)) <$> stringsCutSuffix (Bytes.str s) (Bytes.str suf)
+
+@[spec] theorem bytesCutSuffix_spec (s suf : Slice UInt8) :
+    ⦃ True ⦄ bytesCutSuffix s suf
+    ⦃ fun r => r = (GoString.toSlice (Strings.trimSuffix (Bytes.str s) (Bytes.str suf)), Strings.hasSuffix (Bytes.str s) (Bytes.str suf)) ⦄ := by
+  apply triple_of; intro _
+  obtain ⟨c, hc, h⟩ := GoM.ok_of_triple (stringsCutSuffix_spec (Bytes.str s) (Bytes.str suf)) trivial
+  exact ⟨_, by rw [bytesCutSuffix, hc]; rfl, by subst h; rfl⟩
+
+/-- Go `bytes.SplitN(s, sep, n)`: `strings` on the bytes. -/
+def bytesSplitN (s sep : Slice UInt8) (n : GoInt) : GoM (Slice (Slice UInt8)) :=
+  Bytes.mapSlice GoString.toSlice <$> stringsSplitN (Bytes.str s) (Bytes.str sep) n
+
+@[spec] theorem bytesSplitN_spec (s sep : Slice UInt8) (n : GoInt) :
+    ⦃ s.size + 1 < 2 ^ 63 ⦄ bytesSplitN s sep n
+    ⦃ fun r => r = Bytes.mapSlice GoString.toSlice (Strings.splitNSlice (Bytes.str s) (Bytes.str sep) n.toInt) ∧
+        r.size ≤ s.size + 1 ∧ (n.toInt = 0 → r.size = 0) ∧
+        (0 < n.toInt → sep.size ≠ 0 → 1 ≤ r.size ∧ (r.size : Int) ≤ n.toInt) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, -, hl, h0, h1⟩ := GoM.ok_of_triple (stringsSplitN_spec (Bytes.str s) (Bytes.str sep) n) hp
+  refine ⟨_, by rw [bytesSplitN, ht]; rfl, ?_⟩
+  simp only [Bytes.size_mapSlice]
+  exact ⟨by rw [he], hl, h0, h1⟩
+
+/-- Go `bytes.Replace(s, old, new, n)`: `strings` on the bytes. -/
+def bytesReplace (s old new : Slice UInt8) (n : GoInt) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsReplace (Bytes.str s) (Bytes.str old) (Bytes.str new) n
+
+@[spec] theorem bytesReplace_spec (s old new : Slice UInt8) (n : GoInt) :
+    ⦃ ((Bytes.str s).size + 1) * ((Bytes.str new).size + 1) < 2 ^ 63 ∨ ((Bytes.str s).size < 2 ^ 31 ∧ (Bytes.str new).size < 2 ^ 31) ∨
+        ((Bytes.str new).size ≤ (Bytes.str old).size ∧ (Bytes.str old).size ≠ 0) ⦄ bytesReplace s old new n
+    ⦃ fun r => r = GoString.toSlice (Strings.replace (Bytes.str s) (Bytes.str old) (Bytes.str new) n.toInt) ∧
+        (n.toInt = 0 → r = s) ∧ (Bytes.str old = Bytes.str new → r = s) ∧
+        (new.size ≤ old.size → old.size ≠ 0 → r.size ≤ s.size) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, h0, h1, h2⟩ := GoM.ok_of_triple (stringsReplace_spec (Bytes.str s) (Bytes.str old) (Bytes.str new) n) hp
+  refine ⟨_, by rw [bytesReplace, ht]; rfl, ?_⟩
+  exact ⟨by rw [he], fun h => by rw [h0 h]; rfl, fun h => by rw [h1 h]; rfl, h2⟩
+
+/-- Go `bytes.ReplaceAll(s, old, new)`: `strings` on the bytes. -/
+def bytesReplaceAll (s old new : Slice UInt8) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsReplaceAll (Bytes.str s) (Bytes.str old) (Bytes.str new)
+
+@[spec] theorem bytesReplaceAll_spec (s old new : Slice UInt8) :
+    ⦃ ((Bytes.str s).size + 1) * ((Bytes.str new).size + 1) < 2 ^ 63 ∨ ((Bytes.str s).size < 2 ^ 31 ∧ (Bytes.str new).size < 2 ^ 31) ∨
+        ((Bytes.str new).size ≤ (Bytes.str old).size ∧ (Bytes.str old).size ≠ 0) ⦄ bytesReplaceAll s old new
+    ⦃ fun r => r = GoString.toSlice (Strings.replaceAll (Bytes.str s) (Bytes.str old) (Bytes.str new)) ∧
+        (Bytes.str old = Bytes.str new → r = s) ∧ (new.size ≤ old.size → old.size ≠ 0 → r.size ≤ s.size) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, h1, h2⟩ := GoM.ok_of_triple (stringsReplaceAll_spec (Bytes.str s) (Bytes.str old) (Bytes.str new)) hp
+  refine ⟨_, by rw [bytesReplaceAll, ht]; rfl, ?_⟩
+  exact ⟨by rw [he], fun h => by rw [h1 h]; rfl, h2⟩
+
+/-- Go `bytes.ToValidUTF8(s, replacement)`: `strings` on the bytes. -/
+def bytesToValidUTF8 (s repl : Slice UInt8) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsToValidUTF8 (Bytes.str s) (Bytes.str repl)
+
+@[spec] theorem bytesToValidUTF8_spec (s repl : Slice UInt8) :
+    ⦃ True ⦄ bytesToValidUTF8 s repl
+    ⦃ fun r => r = GoString.toSlice (Strings.toValidUTF8 (Bytes.str s) (Bytes.str repl)) ∧ (repl.size = 0 → r.size ≤ s.size) ∧
+        ((∀ j, ∀ hj : j < s.data.size, s.data[j] < 128) → r = s) ⦄ := by
+  apply triple_of; intro _
+  obtain ⟨t, ht, he, h1, h2⟩ := GoM.ok_of_triple (stringsToValidUTF8_spec (Bytes.str s) (Bytes.str repl)) trivial
+  refine ⟨_, by rw [bytesToValidUTF8, ht]; rfl, ?_⟩
+  exact ⟨by rw [he], h1, fun h => by rw [h2 h]; rfl⟩
+
+/-- Go `bytes.TrimFunc(s, f)`: `strings` on the bytes. -/
+def bytesTrimFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsTrimFunc (Bytes.str s) f
+
+@[spec] theorem bytesTrimFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesTrimFunc s f
+    ⦃ fun r => (Bytes.str r).size ≤ (Bytes.str s).size ∧ ∃ a b, (Bytes.str s).data.toList = a ++ (Bytes.str r).data.toList ++ b ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, h⟩ := GoM.ok_of_triple (stringsTrimFunc_spec (Bytes.str s) f) hp
+  exact ⟨GoString.toSlice t, by rw [bytesTrimFunc, ht]; rfl, h⟩
+
+/-- Go `bytes.TrimLeftFunc(s, f)`: `strings` on the bytes. -/
+def bytesTrimLeftFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsTrimLeftFunc (Bytes.str s) f
+
+@[spec] theorem bytesTrimLeftFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesTrimLeftFunc s f
+    ⦃ fun r => (Bytes.str r).size ≤ (Bytes.str s).size ∧ ∃ k, k ≤ (Bytes.str s).size ∧ (Bytes.str r).data.toList = (Bytes.str s).data.toList.drop k ∧
+        (∀ e ∈ (Bytes.str s).runes, e.1.toInt < k → GoM.valueD (f e.2) false = true) ∧
+        (k < (Bytes.str s).size → ∃ c, (Int64.ofNat k, c) ∈ (Bytes.str s).runes ∧ GoM.valueD (f c) false = false) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, h⟩ := GoM.ok_of_triple (stringsTrimLeftFunc_spec (Bytes.str s) f) hp
+  exact ⟨GoString.toSlice t, by rw [bytesTrimLeftFunc, ht]; rfl, h⟩
+
+/-- Go `bytes.TrimRightFunc(s, f)`: `strings` on the bytes. -/
+def bytesTrimRightFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsTrimRightFunc (Bytes.str s) f
+
+@[spec] theorem bytesTrimRightFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesTrimRightFunc s f
+    ⦃ fun r => (Bytes.str r).size ≤ (Bytes.str s).size ∧ ∃ k, k ≤ (Bytes.str s).size ∧ (Bytes.str r).data.toList = (Bytes.str s).data.toList.take k ∧
+        (∀ e ∈ Strings.lastRunes (Bytes.str s), k ≤ e.1.toInt → GoM.valueD (f e.2) false = true) ∧
+        (0 < k → ∃ e ∈ Strings.lastRunes (Bytes.str s), e.1.toInt < k ∧ GoM.valueD (f e.2) false = false) ∧
+        (k = 0 → ∀ e ∈ Strings.lastRunes (Bytes.str s), GoM.valueD (f e.2) false = true) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, h⟩ := GoM.ok_of_triple (stringsTrimRightFunc_spec (Bytes.str s) f) hp
+  exact ⟨GoString.toSlice t, by rw [bytesTrimRightFunc, ht]; rfl, h⟩
+
+/-- Go `bytes.FieldsFunc(s, f)`: `strings` on the bytes. -/
+def bytesFieldsFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM (Slice (Slice UInt8)) :=
+  Bytes.mapSlice GoString.toSlice <$> stringsFieldsFunc (Bytes.str s) f
+
+@[spec] theorem bytesFieldsFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesFieldsFunc s f
+    ⦃ fun r => r.size ≤ s.size ∧ ∃ t : Slice GoString, r = Bytes.mapSlice GoString.toSlice t ∧
+        ∀ i : Int, 0 ≤ i ∧ i < t.size →
+          0 < (t.at! i.toNat).size ∧ (t.at! i.toNat).data.toList <:+: (Bytes.str s).data.toList ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, h1, h2⟩ := GoM.ok_of_triple (stringsFieldsFunc_spec (Bytes.str s) f) hp
+  refine ⟨_, by rw [bytesFieldsFunc, ht]; rfl, ?_⟩
+  exact ⟨by rw [Bytes.size_mapSlice]; exact h1, t, rfl, h2⟩
+
+/-- Go `bytes.Map(mapping, s)`: `strings` on the bytes. -/
+def bytesMap (f : Int32 → GoM Int32) (s : Slice UInt8) : GoM (Slice UInt8) :=
+  GoString.toSlice <$> stringsMap f (Bytes.str s)
+
+@[spec] theorem bytesMap_spec (f : Int32 → GoM Int32) (s : Slice UInt8) :
+    ⦃ (∀ c, (f c).Returns) ∧ 4 * s.size < 2 ^ 63 ⦄ bytesMap f s
+    ⦃ fun r => (Bytes.str r).data.toList = mapBytes (fun c => GoM.valueD (f c) 0) ((Bytes.str s).runes.map (·.2)) ∧
+        (Bytes.str r).size ≤ 4 * (Bytes.str s).size ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, h⟩ := GoM.ok_of_triple (stringsMap_spec f (Bytes.str s)) hp
+  exact ⟨GoString.toSlice t, by rw [bytesMap, ht]; rfl, h⟩
+
+/-- Go `bytes.IndexFunc(s, f)`: `strings` on the bytes. -/
+def bytesIndexFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM GoInt := stringsIndexFunc (Bytes.str s) f
+
+@[spec] theorem bytesIndexFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesIndexFunc s f
+    ⦃ fun r => (-1 ≤ r.toInt ∧ r.toInt < (s.size : Int)) ∧
+        (r.toInt = -1 → ∀ e ∈ (Bytes.str s).runes, GoM.valueD (f e.2) false = false) ∧
+        (0 ≤ r.toInt → ∃ c, (r, c) ∈ (Bytes.str s).runes ∧ GoM.valueD (f c) false = true ∧
+          ∀ e ∈ (Bytes.str s).runes, e.1.toInt < r.toInt → GoM.valueD (f e.2) false = false) ⦄ :=
+  stringsIndexFunc_spec (Bytes.str s) f
+
+/-- Go `bytes.LastIndexFunc(s, f)`: `strings` on the bytes. -/
+def bytesLastIndexFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM GoInt := stringsLastIndexFunc (Bytes.str s) f
+
+@[spec] theorem bytesLastIndexFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesLastIndexFunc s f
+    ⦃ fun r => (-1 ≤ r.toInt ∧ r.toInt < (s.size : Int)) ∧
+        (r.toInt = -1 → ∀ e ∈ Strings.lastRunes (Bytes.str s), GoM.valueD (f e.2) false = false) ∧
+        (0 ≤ r.toInt → ∃ c, (r, c) ∈ Strings.lastRunes (Bytes.str s) ∧ GoM.valueD (f c) false = true ∧
+          ∀ e ∈ Strings.lastRunes (Bytes.str s), r.toInt < e.1.toInt → GoM.valueD (f e.2) false = false) ⦄ :=
+  stringsLastIndexFunc_spec (Bytes.str s) f
+
+/-- Go `strings.ContainsFunc(s, f)`: `IndexFunc(s, f) >= 0`. -/
+def stringsContainsFunc (s : GoString) (f : Int32 → GoM Bool) : GoM Bool := do
+  let i ← stringsIndexFunc s f
+  pure (decide (0 ≤ i.toInt))
+
+@[spec] theorem stringsContainsFunc_spec (s : GoString) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ stringsContainsFunc s f
+    ⦃ fun r => r = true ↔ ∃ e ∈ s.runes, GoM.valueD (f e.2) false = true ⦄ := by
+  vcgen [stringsContainsFunc]
+  · exact ‹∀ c, GoM.Returns (f c)› _
+  · rename_i h
+    obtain ⟨⟨hlo, _⟩, hneg, hpos⟩ := h
+    simp only [decide_eq_true_eq]
+    constructor
+    · intro hi
+      obtain ⟨c, hc, hf, _⟩ := hpos hi
+      exact ⟨_, hc, hf⟩
+    · rintro ⟨e, he, hf⟩
+      refine Classical.byContradiction fun hi => ?_
+      have := hneg (by omega) e he
+      rw [hf] at this
+      exact Bool.noConfusion this
+
+/-- Go `bytes.ContainsFunc(s, f)`. -/
+def bytesContainsFunc (s : Slice UInt8) (f : Int32 → GoM Bool) : GoM Bool := stringsContainsFunc (Bytes.str s) f
+
+@[spec] theorem bytesContainsFunc_spec (s : Slice UInt8) (f : Int32 → GoM Bool) :
+    ⦃ ∀ c, (f c).Returns ⦄ bytesContainsFunc s f
+    ⦃ fun r => r = true ↔ ∃ e ∈ (Bytes.str s).runes, GoM.valueD (f e.2) false = true ⦄ :=
+  stringsContainsFunc_spec (Bytes.str s) f
+
+/-- Go `bytes.Runes(s)`: the runes of the bytes, as `[]rune(string(s))`. -/
+def bytesRunes (s : Slice UInt8) : GoM (Slice Int32) := GoString.toRunesM (Bytes.str s)
+
+@[spec] theorem bytesRunes_spec (s : Slice UInt8) :
+    ⦃ True ⦄ bytesRunes s
+    ⦃ fun r => r = GoString.toRunes (Bytes.str s) ∧ r.data.toList = (Bytes.str s).runes.map (·.2) ∧
+        r.size ≤ (Bytes.str s).size ⦄ :=
+  GoString.toRunesM_spec (Bytes.str s)
+
+
+/-! ## SplitAfter, SplitAfterN, bytes.Clone -/
+
+/-- The parts of `strings.SplitAfterN` from those of `strings.SplitN`: each
+part but the last keeps the separator after it, as Go's `genSplit` with
+`sepSave = len(sep)`. -/
+def afterList (sep : GoString) : List GoString → List GoString
+  | [] => []
+  | [p] => [p]
+  | p :: q :: rest => GoString.ofBytes (p.data.toList ++ sep.data.toList) :: afterList sep (q :: rest)
+
+theorem length_afterList (sep : GoString) (l : List GoString) : (afterList sep l).length = l.length := by
+  induction l with
+  | nil => rfl
+  | cons p rest ih =>
+    cases rest with
+    | nil => rfl
+    | cons q qs => simp only [afterList, List.length_cons] at ih ⊢; rw [ih]
+
+/-- `afterList` on a slice. -/
+def afterParts (sep : GoString) (r : Slice GoString) : Slice GoString :=
+  ⟨(afterList sep r.data.toList).toArray, by
+    rw [List.size_toArray, length_afterList, Array.length_toList]; exact r.size_lt⟩
+
+@[simp, go_simp] theorem size_afterParts (sep : GoString) (r : Slice GoString) :
+    (afterParts sep r).size = r.size := by
+  simp only [afterParts, Slice.size_eq, List.size_toArray, length_afterList, Array.length_toList]
+
+/-- Go `strings.SplitAfterN(s, sep, n)`. -/
+def stringsSplitAfterN (s sep : GoString) (n : GoInt) : GoM (Slice GoString) :=
+  afterParts sep <$> stringsSplitN s sep n
+
+/-- Go `strings.SplitAfter(s, sep)`: the parts of `strings.Split`. -/
+def stringsSplitAfter (s sep : GoString) : GoM (Slice GoString) := afterParts sep <$> stringsSplit s sep
+
+@[spec] theorem stringsSplitAfterN_spec (s sep : GoString) (n : GoInt) :
+    ⦃ s.size + 1 < 2 ^ 63 ⦄ stringsSplitAfterN s sep n
+    ⦃ fun r => r = afterParts sep (Strings.splitNSlice s sep n.toInt) ∧
+        r.size ≤ s.size + 1 ∧ (n.toInt = 0 → r.size = 0) ∧
+        (0 < n.toInt → sep.size ≠ 0 → 1 ≤ r.size ∧ (r.size : Int) ≤ n.toInt) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, -, hl, h0, h1⟩ := GoM.ok_of_triple (stringsSplitN_spec s sep n) hp
+  refine ⟨_, by rw [stringsSplitAfterN, ht]; rfl, ?_⟩
+  simp only [size_afterParts]
+  exact ⟨by rw [he], hl, h0, h1⟩
+
+@[spec] theorem stringsSplitAfter_spec (s sep : GoString) :
+    ⦃ s.size + 1 < 2 ^ 63 ⦄ stringsSplitAfter s sep
+    ⦃ fun r => r = afterParts sep (Strings.splitSlice s sep) ∧ r.size ≤ s.size + 1 ∧
+        (sep.size ≠ 0 → 1 ≤ r.size) ⦄ := by
+  have hl := Strings.length_split s sep
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, h1⟩ := GoM.ok_of_triple (stringsSplit_spec s sep) hp
+  refine ⟨_, by rw [stringsSplitAfter, ht]; rfl, by rw [he], ?_, ?_⟩
+  · rw [size_afterParts, he]
+    simp only [Strings.splitSlice]
+    split
+    · simpa [Slice.size] using hl
+    · simp
+  · rw [size_afterParts]; exact h1
+
+/-- Go `bytes.SplitAfterN(s, sep, n)`: `strings` on the bytes. -/
+def bytesSplitAfterN (s sep : Slice UInt8) (n : GoInt) : GoM (Slice (Slice UInt8)) :=
+  Bytes.mapSlice GoString.toSlice <$> stringsSplitAfterN (Bytes.str s) (Bytes.str sep) n
+
+/-- Go `bytes.SplitAfter(s, sep)`: `strings` on the bytes. -/
+def bytesSplitAfter (s sep : Slice UInt8) : GoM (Slice (Slice UInt8)) :=
+  Bytes.mapSlice GoString.toSlice <$> stringsSplitAfter (Bytes.str s) (Bytes.str sep)
+
+@[spec] theorem bytesSplitAfterN_spec (s sep : Slice UInt8) (n : GoInt) :
+    ⦃ s.size + 1 < 2 ^ 63 ⦄ bytesSplitAfterN s sep n
+    ⦃ fun r => r = Bytes.mapSlice GoString.toSlice (afterParts (Bytes.str sep) (Strings.splitNSlice (Bytes.str s) (Bytes.str sep) n.toInt)) ∧
+        r.size ≤ s.size + 1 ∧ (n.toInt = 0 → r.size = 0) ∧
+        (0 < n.toInt → sep.size ≠ 0 → 1 ≤ r.size ∧ (r.size : Int) ≤ n.toInt) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, hl, h0, h1⟩ :=
+    GoM.ok_of_triple (stringsSplitAfterN_spec (Bytes.str s) (Bytes.str sep) n) hp
+  refine ⟨_, by rw [bytesSplitAfterN, ht]; rfl, ?_⟩
+  simp only [Bytes.size_mapSlice]
+  exact ⟨by rw [he], hl, h0, h1⟩
+
+@[spec] theorem bytesSplitAfter_spec (s sep : Slice UInt8) :
+    ⦃ s.size + 1 < 2 ^ 63 ⦄ bytesSplitAfter s sep
+    ⦃ fun r => r = Bytes.mapSlice GoString.toSlice (afterParts (Bytes.str sep) (Strings.splitSlice (Bytes.str s) (Bytes.str sep))) ∧
+        r.size ≤ s.size + 1 ∧ (sep.size ≠ 0 → 1 ≤ r.size) ⦄ := by
+  apply triple_of; intro hp
+  obtain ⟨t, ht, he, hl, h1⟩ := GoM.ok_of_triple (stringsSplitAfter_spec (Bytes.str s) (Bytes.str sep)) hp
+  refine ⟨_, by rw [bytesSplitAfter, ht]; rfl, ?_⟩
+  simp only [Bytes.size_mapSlice]
+  exact ⟨by rw [he], hl, h1⟩
+
+/-- Go `bytes.Clone(b)`: a copy. A slice is a value in the model. -/
+def bytesClone (b : Slice UInt8) : GoM (Slice UInt8) := pure b
+
+@[spec] theorem bytesClone_spec (b : Slice UInt8) : ⦃ True ⦄ bytesClone b ⦃ fun r => r = b ⦄ :=
+  triple_pure rfl
+
+/-! ## AppendInt, AppendUint, AppendBool -/
+
+theorem formatUint_size (u : UInt64) (base : Int64) (hb : 2 ≤ base.toInt ∧ base.toInt ≤ 36) :
+    1 ≤ (Strconv.formatUint u base).size ∧ (Strconv.formatUint u base).size ≤ 66 := by
+  have h := Strconv.formatUint_data u base hb
+  have hl := congrArg List.length h
+  obtain ⟨hne, -, -, hk⟩ := Strconv.digitsIn_spec base.toInt.toNat u.toNat (by omega)
+  have := hk 64 (UInt64.toNat_lt u)
+  have := List.length_pos_iff.2 hne
+  simp only [Array.length_toList] at hl
+  simp only [GoString.size, hl]
+  omega
+
+theorem formatInt_size (i : Int64) (base : Int64) (hb : 2 ≤ base.toInt ∧ base.toInt ≤ 36) :
+    1 ≤ (Strconv.formatInt i base).size ∧ (Strconv.formatInt i base).size ≤ 66 := by
+  have h := Strconv.formatInt_data i base hb
+  have hl := congrArg List.length h
+  have h1 := Int64.le_toInt i
+  have h2 := Int64.toInt_lt i
+  obtain ⟨hne, -, -, hk⟩ := Strconv.digitsIn_spec base.toInt.toNat i.toInt.natAbs (by omega)
+  have := hk 64 (by omega)
+  have := List.length_pos_iff.2 hne
+  simp only [Array.length_toList] at hl
+  simp only [GoString.size, hl]
+  split <;> (try simp only [List.length_cons]) <;> omega
+
+/-- Go `strconv.AppendUint(dst, u, base)`: `dst`, then `FormatUint(u, base)`. -/
+def strconvAppendUint (dst : Slice UInt8) (u : UInt64) (base : GoInt) : GoM (Slice UInt8) := do
+  let s ← strconvFormatUint u base
+  dst.pushAll (GoString.toSlice s)
+
+/-- Go `strconv.AppendInt(dst, i, base)`: `dst`, then `FormatInt(i, base)`. -/
+def strconvAppendInt (dst : Slice UInt8) (i : Int64) (base : GoInt) : GoM (Slice UInt8) := do
+  let s ← strconvFormatInt i base
+  dst.pushAll (GoString.toSlice s)
+
+/-- Go `strconv.AppendBool(dst, b)`: `dst`, then "true" or "false". -/
+def strconvAppendBool (dst : Slice UInt8) (b : Bool) : GoM (Slice UInt8) := do
+  let s ← strconvFormatBool b
+  dst.pushAll (GoString.toSlice s)
+
+@[spec] theorem strconvAppendUint_spec (dst : Slice UInt8) (u : UInt64) (base : GoInt) :
+    ⦃ (2 ≤ base.toInt ∧ base.toInt ≤ 36) ∧ dst.size + 66 < 2 ^ 63 ⦄ strconvAppendUint dst u base
+    ⦃ fun r => r.data.toList = dst.data.toList ++ (Strconv.formatUint u base).data.toList ∧
+        dst.size + 1 ≤ r.size ∧ r.size ≤ dst.size + 66 ⦄ := by
+  apply triple_of; intro ⟨hb, hd⟩
+  have ⟨h1, h2⟩ := formatUint_size u base hb
+  obtain ⟨t, ht, he, -⟩ := GoM.ok_of_triple (strconvFormatUint_spec u base) hb
+  subst he
+  have hs : dst.size + (GoString.toSlice (Strconv.formatUint u base)).size < 2 ^ 63 := by
+    rw [Bytes.size_toSlice]; omega
+  refine ⟨_, by rw [strconvAppendUint, ht]; exact Slice.pushAll_eq _ _ hs, ?_⟩
+  have e : (GoString.toSlice (Strconv.formatUint u base)).data.size = (Strconv.formatUint u base).data.size := rfl
+  simp only [GoString.size] at h1 h2
+  refine ⟨by simp, ?_, ?_⟩ <;> simp only [Slice.size_eq, Array.size_append, e] <;> omega
+
+@[spec] theorem strconvAppendInt_spec (dst : Slice UInt8) (i : Int64) (base : GoInt) :
+    ⦃ (2 ≤ base.toInt ∧ base.toInt ≤ 36) ∧ dst.size + 66 < 2 ^ 63 ⦄ strconvAppendInt dst i base
+    ⦃ fun r => r.data.toList = dst.data.toList ++ (Strconv.formatInt i base).data.toList ∧
+        dst.size + 1 ≤ r.size ∧ r.size ≤ dst.size + 66 ⦄ := by
+  apply triple_of; intro ⟨hb, hd⟩
+  have ⟨h1, h2⟩ := formatInt_size i base hb
+  obtain ⟨t, ht, he, -⟩ := GoM.ok_of_triple (strconvFormatInt_spec i base) hb
+  subst he
+  have hs : dst.size + (GoString.toSlice (Strconv.formatInt i base)).size < 2 ^ 63 := by
+    rw [Bytes.size_toSlice]; omega
+  refine ⟨_, by rw [strconvAppendInt, ht]; exact Slice.pushAll_eq _ _ hs, ?_⟩
+  have e : (GoString.toSlice (Strconv.formatInt i base)).data.size = (Strconv.formatInt i base).data.size := rfl
+  simp only [GoString.size] at h1 h2
+  refine ⟨by simp, ?_, ?_⟩ <;> simp only [Slice.size_eq, Array.size_append, e] <;> omega
+
+theorem formatBool_size (b : Bool) : (Strconv.formatBool b).size = if b then 4 else 5 := by
+  cases b <;> rfl
+
+@[spec] theorem strconvAppendBool_spec (dst : Slice UInt8) (b : Bool) :
+    ⦃ dst.size + 5 < 2 ^ 63 ⦄ strconvAppendBool dst b
+    ⦃ fun r => r.data.toList = dst.data.toList ++ (Strconv.formatBool b).data.toList ∧
+        r.size = dst.size + (if b then 4 else 5) ⦄ := by
+  apply triple_of; intro hd
+  obtain ⟨t, ht, he, -⟩ := GoM.ok_of_triple (strconvFormatBool_spec b) trivial
+  subst he
+  have h4 := formatBool_size b
+  have hs : dst.size + (GoString.toSlice (Strconv.formatBool b)).size < 2 ^ 63 := by
+    rw [Bytes.size_toSlice, h4]; split <;> omega
+  refine ⟨_, by rw [strconvAppendBool, ht]; exact Slice.pushAll_eq _ _ hs, by simp, ?_⟩
+  simp only [Slice.size_eq, Array.size_append]
+  rw [← h4]; rfl
+
+end Std
+
+end Go2Lean

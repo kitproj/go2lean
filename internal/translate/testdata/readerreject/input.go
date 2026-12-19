@@ -28,12 +28,16 @@ func Total(r io.Reader) (int, error) {
 	return len(data), err
 }
 
-func Seek(r *strings.Reader) {
-	r.Seek(0, io.SeekStart)
+func Reuse(r *bytes.Reader, data []byte) {
+	r.Reset(data)
 }
 
-func Unread(b *bytes.Buffer) error {
-	return b.UnreadByte()
+func Fill(b *bytes.Buffer, r io.Reader) {
+	b.ReadFrom(r)
+}
+
+func Capacity(b *bytes.Buffer) int {
+	return b.Cap()
 }
 
 func Scan(r io.Reader) *bufio.Scanner {

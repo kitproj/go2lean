@@ -254,3 +254,81 @@ func DoubleTwice(x int) int {
 func DoubleThenInc(x int) int {
 	return Compose(Double, func(y int) int { return y + 1 }, x)
 }
+
+// Oldest is slices.MaxFunc: a person of the largest age.
+//
+//lean:requires len(people) > 0
+//lean:ensures exists i int :: 0 <= i && i < len(people) && people[i].Age == result.Age
+//lean:ensures forall i int :: 0 <= i && i < len(people) ==> people[i].Age <= result.Age
+func Oldest(people []Person) Person {
+	return slices.MaxFunc(people, func(a, b Person) int { return cmp.Compare(a.Age, b.Age) })
+}
+
+// Youngest is slices.MinFunc: a person of the smallest age.
+//
+//lean:requires len(people) > 0
+//lean:ensures exists i int :: 0 <= i && i < len(people) && people[i].Age == result.Age
+//lean:ensures forall i int :: 0 <= i && i < len(people) ==> result.Age <= people[i].Age
+func Youngest(people []Person) Person {
+	return slices.MinFunc(people, func(a, b Person) int { return cmp.Compare(a.Age, b.Age) })
+}
+
+// IsSortedDesc is slices.IsSortedFunc: a is in decreasing order.
+//
+//lean:ensures result == (forall p, q int :: 0 <= p && p <= q && q < len(a) ==> a[p] >= a[q])
+func IsSortedDesc(a []int) bool {
+	return slices.IsSortedFunc(a, func(x, y int) int { return cmp.Compare(y, x) })
+}
+
+// HasAges is slices.EqualFunc: the ages of the people are ages.
+//
+//lean:ensures result == (len(people) == len(ages) && (forall i int :: 0 <= i && i < len(people) ==> people[i].Age == ages[i]))
+func HasAges(people []Person, ages []int) bool {
+	return slices.EqualFunc(people, ages, func(p Person, n int) bool { return p.Age == n })
+}
+
+// CompareAges is slices.CompareFunc on the ages.
+//
+//lean:ensures -1 <= result && result <= 1
+//lean:ensures (result == 0) == (len(a) == len(b) && (forall i int :: 0 <= i && i < len(a) ==> a[i].Age == b[i].Age))
+func CompareAges(a, b []Person) int {
+	return slices.CompareFunc(a, b, func(p, q Person) int { return cmp.Compare(p.Age, q.Age) })
+}
+
+// OnePerAge is slices.CompactFunc: one person of each run of equal ages.
+//
+//lean:ensures len(result) <= len(people)
+//lean:ensures len(people) > 0 ==> len(result) > 0 && result[0].Name == people[0].Name
+func OnePerAge(people []Person) []Person {
+	v := slices.Clone(people)
+	v = slices.CompactFunc(v, func(p, q Person) bool { return p.Age == q.Age })
+	return v
+}
+
+// FindAge is slices.BinarySearchFunc on people sorted by age.
+//
+//lean:requires forall p, q int :: 0 <= p && p <= q && q < len(people) ==> people[p].Age <= people[q].Age
+//lean:ensures 0 <= result0 && result0 <= len(people)
+//lean:ensures result1 == (result0 < len(people) && people[result0].Age == age)
+//lean:ensures forall k int :: 0 <= k && k < result0 ==> people[k].Age < age
+//lean:ensures forall k int :: result0 <= k && k < len(people) ==> people[k].Age >= age
+func FindAge(people []Person, age int) (int, bool) {
+	return slices.BinarySearchFunc(people, age, func(p Person, t int) int { return cmp.Compare(p.Age, t) })
+}
+
+// AgesSorted is sort.SliceIsSorted: the people are in increasing order of age.
+//
+//lean:ensures result == (forall p, q int :: 0 <= p && p <= q && q < len(people) ==> people[p].Age <= people[q].Age)
+func AgesSorted(people []Person) bool {
+	return sort.SliceIsSorted(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+}
+
+// FindAt is sort.Find on a sorted slice.
+//
+//lean:requires forall p, q int :: 0 <= p && p <= q && q < len(a) ==> a[p] <= a[q]
+//lean:ensures 0 <= result0 && result0 <= len(a)
+//lean:ensures result1 == (result0 < len(a) && a[result0] == x)
+//lean:ensures forall k int :: 0 <= k && k < result0 ==> a[k] < x
+func FindAt(a []int, x int) (int, bool) {
+	return sort.Find(len(a), func(i int) int { return cmp.Compare(x, a[i]) })
+}

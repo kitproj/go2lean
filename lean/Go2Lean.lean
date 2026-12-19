@@ -9,8 +9,14 @@ import Go2Lean.StringsMore
 import Go2Lean.Replacer
 import Go2Lean.Slices
 import Go2Lean.Bytes
+import Go2Lean.Bufio
 import Go2Lean.Funcs
+import Go2Lean.SlicesOrd
+import Go2Lean.SlicesFunc
+import Go2Lean.MapsFunc
+import Go2Lean.Unquote
 import Go2Lean.StringsFunc
+import Go2Lean.Runes
 import Go2Lean.Errors
 import Go2Lean.Sys
 import Go2Lean.Os

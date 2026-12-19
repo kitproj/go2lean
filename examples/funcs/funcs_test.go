@@ -82,3 +82,44 @@ func TestSearches(t *testing.T) {
 		t.Errorf("KeepNonNegative = %v", got)
 	}
 }
+
+func TestSlicesFuncs(t *testing.T) {
+	people := []Person{{"a", 30}, {"b", 20}, {"c", 30}, {"d", 10}}
+	if got := Oldest(people); got.Name != "a" {
+		t.Errorf("Oldest = %v", got)
+	}
+	if got := Youngest(people); got.Name != "d" {
+		t.Errorf("Youngest = %v", got)
+	}
+	if !IsSortedDesc([]int{3, 3, 1}) || IsSortedDesc([]int{1, 2}) {
+		t.Errorf("IsSortedDesc")
+	}
+	if !HasAges(people, []int{30, 20, 30, 10}) || HasAges(people, []int{30}) {
+		t.Errorf("HasAges")
+	}
+	if got := CompareAges(people[:2], people[:1]); got != 1 {
+		t.Errorf("CompareAges = %d", got)
+	}
+	if got := OnePerAge([]Person{{"a", 1}, {"b", 1}, {"c", 2}, {"d", 1}}); len(got) != 3 || got[0].Name != "a" || got[2].Name != "d" {
+		t.Errorf("OnePerAge = %v", got)
+	}
+	sorted := []Person{{"d", 10}, {"b", 20}, {"a", 30}, {"c", 30}}
+	if i, ok := FindAge(sorted, 30); i != 2 || !ok {
+		t.Errorf("FindAge = %d, %v", i, ok)
+	}
+	if i, ok := FindAge(sorted, 25); i != 2 || ok {
+		t.Errorf("FindAge = %d, %v", i, ok)
+	}
+}
+
+func TestSortFind(t *testing.T) {
+	if !AgesSorted([]Person{{"a", 1}, {"b", 1}, {"c", 2}}) || AgesSorted([]Person{{"a", 2}, {"b", 1}}) {
+		t.Errorf("AgesSorted")
+	}
+	if i, ok := FindAt([]int{1, 3, 3, 5}, 3); i != 1 || !ok {
+		t.Errorf("FindAt = %d, %v", i, ok)
+	}
+	if i, ok := FindAt([]int{1, 3, 5}, 4); i != 2 || ok {
+		t.Errorf("FindAt = %d, %v", i, ok)
+	}
+}

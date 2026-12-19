@@ -274,3 +274,119 @@ func Slug(s string) string {
 func ToValidUTF8(s, repl string) string {
 	return strings.ToValidUTF8(s, repl)
 }
+
+// IndexRune is strings.IndexRune.
+//
+//lean:ensures -1 <= result && result < len(s)
+func IndexRune(s string, r rune) int {
+	return strings.IndexRune(s, r)
+}
+
+// IndexAny is strings.IndexAny, with strings.ContainsAny and strings.ContainsRune.
+//
+//lean:ensures -1 <= result0 && result0 < len(s)
+func IndexAny(s, chars string, r rune) (int, bool, bool) {
+	return strings.IndexAny(s, chars), strings.ContainsAny(s, chars), strings.ContainsRune(s, r)
+}
+
+// LastIndexAny is strings.LastIndexAny and strings.LastIndexByte.
+//
+//lean:ensures -1 <= result0 && result0 < len(s) && -1 <= result1 && result1 < len(s)
+func LastIndexAny(s, chars string, c byte) (int, int) {
+	return strings.LastIndexAny(s, chars), strings.LastIndexByte(s, c)
+}
+
+// Compare is strings.Compare, with strings.Clone.
+//
+//lean:ensures -1 <= result0 && result0 <= 1 && result1 == a
+func Compare(a, b string) (int, string) {
+	return strings.Compare(a, b), strings.Clone(a)
+}
+
+// CutAffixes is strings.CutPrefix and strings.CutSuffix.
+//
+//lean:ensures true
+func CutAffixes(s, prefix, suffix string) (string, bool, string, bool) {
+	a, ok1 := strings.CutPrefix(s, prefix)
+	b, ok2 := strings.CutSuffix(s, suffix)
+	return a, ok1, b, ok2
+}
+
+// SplitAfterParts is the number of parts of strings.SplitAfter and
+// strings.SplitAfterN, and the first part of strings.SplitAfter.
+//
+//lean:requires len(s) < 1000000
+//lean:ensures result0 <= len(s)+1 && result1 <= len(s)+1
+//lean:ensures len(sep) > 0 ==> result0 >= 1
+func SplitAfterParts(s, sep string, n int8) (int, int, string) {
+	parts := strings.SplitAfter(s, sep)
+	first := ""
+	if len(parts) > 0 {
+		first = parts[0]
+	}
+	return len(parts), len(strings.SplitAfterN(s, sep, int(n))), first
+}
+
+// AppendNumbers is strconv.AppendInt, strconv.AppendUint and
+// strconv.AppendBool on a new slice, as a string.
+//
+//lean:requires base >= 2 && base <= 36
+//lean:ensures len(result) >= 6
+func AppendNumbers(i int64, u uint64, base uint8, b bool) string {
+	buf := []byte("x")
+	buf = strconv.AppendInt(buf, i, int(base))
+	buf = strconv.AppendUint(buf, u, int(base))
+	buf = strconv.AppendBool(buf, b)
+	return string(buf)
+}
+
+// Unquoted is strconv.Unquote of s in double quotes: an ASCII string with no
+// quote (34), backslash (92) or newline (10) is its own value.
+//
+//lean:requires forall i int :: 0 <= i && i < len(s) ==> s[i] != 34 && s[i] != 92 && s[i] != 10 && s[i] < 128
+//lean:requires len(s) < 1000000
+//lean:ensures result == s
+func Unquoted(s string) string {
+	r, err := strconv.Unquote("\"" + s + "\"")
+	if err != nil {
+		return "?"
+	}
+	return r
+}
+
+// Raw is strconv.Unquote of s in backquotes: a string with no backquote (96)
+// or carriage return (13) is its own value.
+//
+//lean:requires forall i int :: 0 <= i && i < len(s) ==> s[i] != 96 && s[i] != 13
+//lean:requires len(s) < 1000000
+//lean:ensures result == s
+func Raw(s string) string {
+	r, err := strconv.Unquote("`" + s + "`")
+	if err != nil {
+		return "?"
+	}
+	return r
+}
+
+// UnquoteAny is strconv.Unquote of any string.
+//
+//lean:ensures err != nil ==> len(v) == 0
+func UnquoteAny(s string) (v string, err error) {
+	return strconv.Unquote(s)
+}
+
+// NextChar is strconv.UnquoteChar: a character takes at least one byte.
+//
+//lean:ensures err == nil ==> len(tail) < len(s)
+//lean:ensures err != nil ==> r == 0 && len(tail) == 0
+func NextChar(s string, q byte) (r rune, mb bool, tail string, err error) {
+	return strconv.UnquoteChar(s, q)
+}
+
+// Backquotable is strconv.CanBackquote: if true, each ASCII byte is not a
+// backquote (96) or DEL (127), and is printable or a tab (9).
+//
+//lean:ensures result ==> forall i int :: 0 <= i && i < len(s) && s[i] < 128 ==> s[i] != 96 && s[i] != 127 && (s[i] >= 32 || s[i] == 9)
+func Backquotable(s string) bool {
+	return strconv.CanBackquote(s)
+}

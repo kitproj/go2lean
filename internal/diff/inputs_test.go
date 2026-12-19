@@ -19,6 +19,7 @@ import (
 // cannot prove the contract; it still proves that the function does not
 // panic, so the failure is the contract and not the model.
 func TestInputsDiffer(t *testing.T) {
+	t.Parallel()
 	lean, err := filepath.Abs(needLean(t))
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +29,11 @@ func TestInputsDiffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	models := "Std.timeNow, Std.timeSince, Std.readerRead, Std.readAt, Std.osReadFile, Std.osWriteFile, " +
-		"Std.osOpen, Std.fileClose, World.fresh, now"
+		"Std.osOpen, Std.fileClose, Std.bufferWriteTo, World.fresh, now"
 	var ok strings.Builder
 	ok.WriteString(res.Gen)
 	fmt.Fprintf(&ok, "\nnamespace %s\n", res.Namespace)
-	want := map[string]bool{"SameNow": true, "SameSince": true, "SameRead": true, "SameFile": true, "SameClose": true, "SameNowCall": true}
+	want := map[string]bool{"SameNow": true, "SameSince": true, "SameRead": true, "SameFile": true, "SameClose": true, "SameNowCall": true, "SameWriteTo": true}
 	for _, fn := range res.Funcs {
 		if !want[fn.Name] {
 			continue

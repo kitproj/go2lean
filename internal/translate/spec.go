@@ -117,6 +117,8 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 			}
 		case "terminates":
 			t.errorf(d.pos, "//lean:terminates is permitted only on a //lean:system function")
+		case "always":
+			t.errorf(d.pos, "//lean:always is permitted only on a //lean:system function")
 		default:
 			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures, trusted, may_panic or weak", d.kind)
 		}

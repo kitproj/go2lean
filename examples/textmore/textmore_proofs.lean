@@ -225,4 +225,112 @@ theorem ToValidUTF8.correct : ToValidUTF8.spec := by
   go_verify [ToValidUTF8]
 go_spec ToValidUTF8.correct
 
+theorem IndexRune.correct : IndexRune.spec := by
+  intro s r
+  go_verify [IndexRune]
+go_spec IndexRune.correct
+
+theorem IndexAny.correct : IndexAny.spec := by
+  intro s chars r
+  go_verify [IndexAny]
+go_spec IndexAny.correct
+
+theorem LastIndexAny.correct : LastIndexAny.spec := by
+  intro s chars c
+  go_verify [LastIndexAny]
+go_spec LastIndexAny.correct
+
+theorem Compare.correct : Compare.spec := by
+  intro a b
+  go_verify [Compare]
+go_spec Compare.correct
+
+theorem CutAffixes.correct : CutAffixes.spec := by
+  intro s «prefix» suffix
+  go_verify [CutAffixes]
+go_spec CutAffixes.correct
+
+theorem SplitAfterParts.correct : SplitAfterParts.spec := by
+  intro s sep n
+  go_verify [SplitAfterParts]
+go_spec SplitAfterParts.correct
+
+theorem AppendNumbers.correct : AppendNumbers.spec := by
+  intro i u base b
+  go_verify [AppendNumbers]
+go_spec AppendNumbers.correct
+
+theorem Unquoted.correct : Unquoted.spec := by
+  intro s
+  vcgen [Unquoted]
+  all_goals (try go_auto)
+  -- The spec of strconv.Unquote for a double-quoted ASCII literal: the
+  -- literal is 34, the bytes of s, and 34.
+  case vc3 =>
+    go_norm
+    rename_i pre a5 a4 a3 b hspec hne h5 h4 _ _ _
+    have hlit : a4.data.toList = 34 :: (s.data.toList ++ [34]) := by
+      rw [h4.1, h5.1]; simp [GoString.ofList]
+    have hq := GoString.forall_mem_of_index (P := fun x => ((¬ (x.toNat : Int) = 34 ∧ ¬ (x.toNat : Int) = 92) ∧ ¬ (x.toNat : Int) = 10) ∧ (x.toNat : Int) < 128) pre.1
+    exact absurd (hspec.2.2.2 s.data.toList hlit (fun hm => by have := hq _ hm; simp at this)
+      (fun hm => by have := hq _ hm; simp at this) (fun hm => by have := hq _ hm; simp at this)
+      (fun x hx => by have := hq x hx; omega)).1 hne
+  case vc4 =>
+    go_norm
+    rename_i pre a5 a4 a3 h5 h4 hspec _ _ _
+    have hlit : a4.data.toList = 34 :: (s.data.toList ++ [34]) := by
+      rw [h4.1, h5.1]; simp [GoString.ofList]
+    have hq := GoString.forall_mem_of_index (P := fun x => ((¬ (x.toNat : Int) = 34 ∧ ¬ (x.toNat : Int) = 92) ∧ ¬ (x.toNat : Int) = 10) ∧ (x.toNat : Int) < 128) pre.1
+    exact GoString.eq_of_toList (hspec.2 s.data.toList hlit (fun hm => by have := hq _ hm; simp at this)
+      (fun hm => by have := hq _ hm; simp at this) (fun hm => by have := hq _ hm; simp at this)
+      (fun x hx => by have := hq x hx; omega))
+go_spec Unquoted.correct
+
+theorem Raw.correct : Raw.spec := by
+  intro s
+  vcgen [Raw]
+  all_goals (try go_auto)
+  -- The spec of strconv.Unquote for a backquoted literal.
+  case vc3 =>
+    go_norm
+    rename_i pre a5 a4 a3 b hspec hne h5 h4 _ _ _
+    have hlit : a4.data.toList = 96 :: (s.data.toList ++ [96]) := by
+      rw [h4.1, h5.1]; simp [GoString.ofList]
+    have hq := GoString.forall_mem_of_index (P := fun x => ¬ (x.toNat : Int) = 96 ∧ ¬ (x.toNat : Int) = 13) pre.1
+    exact absurd (hspec.2.2.1 s.data.toList hlit (fun hm => by have := hq _ hm; simp at this)
+      (fun hm => by have := hq _ hm; simp at this)).1 hne
+  case vc4 =>
+    go_norm
+    rename_i pre a5 a4 a3 h5 h4 hspec _ _ _
+    have hlit : a4.data.toList = 96 :: (s.data.toList ++ [96]) := by
+      rw [h4.1, h5.1]; simp [GoString.ofList]
+    have hq := GoString.forall_mem_of_index (P := fun x => ¬ (x.toNat : Int) = 96 ∧ ¬ (x.toNat : Int) = 13) pre.1
+    exact GoString.eq_of_toList (hspec.1 s.data.toList hlit (fun hm => by have := hq _ hm; simp at this)
+      (fun hm => by have := hq _ hm; simp at this))
+go_spec Raw.correct
+
+theorem UnquoteAny.correct : UnquoteAny.spec := by
+  intro s
+  go_verify [UnquoteAny]
+go_spec UnquoteAny.correct
+
+theorem NextChar.correct : NextChar.spec := by
+  intro s q
+  vcgen [NextChar]
+  all_goals (try go_auto)
+  case vc1 =>
+    go_norm
+    rename_i r mb tail err h _ _
+    rcases h with ⟨hb, hs⟩ | he
+    · exact ⟨fun _ => by omega, fun h => absurd hb h⟩
+    · simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+      simp [GoString.ofBytes, errorsSentinel]
+go_spec NextChar.correct
+
+theorem Backquotable.correct : Backquotable.spec := by
+  intro s
+  go_verify [Backquotable]
+go_spec Backquotable.correct
+
 end examples.textmore

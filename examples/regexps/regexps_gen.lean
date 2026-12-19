@@ -7,6 +7,64 @@ set_option linter.unusedVariables false
 
 namespace examples.regexps
 
+/-- `func AllGroups(pattern string, s string, n int) ([][]string, int)` (allgroups.go:8) -/
+def AllGroups (pattern_1 : GoString) (s : GoString) (n : Int64) : GoM ((Slice (Slice GoString)) × Int64) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return ((default : (Slice (Slice GoString))), 0)
+  return ((← Std.regexpFindAllStringSubmatch re s n), (← Std.regexpFindAllString re s n).len)
+
+/-- The contract of `AllGroups`. -/
+abbrev AllGroups.spec : Prop :=
+  ∀ (pattern_1 : GoString) (s : GoString) (n : Int64),
+    ⦃ True ⦄ AllGroups pattern_1 s n ⦃ fun (result0, result1) => (result0.size : Int) = result1.toInt ⦄
+
+/-- `func AllOffsets(pattern string, b []byte, n int, groups bool) ([][]int, [][]int)` (allindex.go:9) -/
+def AllOffsets (pattern_1 : GoString) (b : (Slice UInt8)) (n : Int64) (groups : Bool) : GoM ((Slice (Slice Int64)) × (Slice (Slice Int64))) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return ((default : (Slice (Slice Int64))), (default : (Slice (Slice Int64))))
+  if groups then
+    return ((← Std.regexpFindAllSubmatchIndex re b n), (← Std.regexpFindAllStringSubmatchIndex re (GoString.ofSlice b) n))
+  return ((← Std.regexpFindAllIndex re b n), (← Std.regexpFindAllStringIndex re (GoString.ofSlice b) n))
+
+/-- The contract of `AllOffsets`. -/
+abbrev AllOffsets.spec : Prop :=
+  ∀ (pattern_1 : GoString) (b : (Slice UInt8)) (n : Int64) (groups : Bool),
+    ⦃ True ⦄ AllOffsets pattern_1 b n groups ⦃ fun (result0, result1) => (result0.size : Int) = (result1.size : Int) ⦄
+
+/-- `func WhereBytes(pattern string, b []byte) []int` (index.go:8) -/
+def WhereBytes (pattern_1 : GoString) (b : (Slice UInt8)) : GoM (Slice Int64) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return (default : (Slice Int64))
+  return (← Std.regexpFindIndex re b)
+
+/-- The contract of `WhereBytes`. -/
+abbrev WhereBytes.spec : Prop :=
+  ∀ (pattern_1 : GoString) (b : (Slice UInt8)),
+    ⦃ True ⦄ WhereBytes pattern_1 b ⦃ fun result => ((result.size : Int) = 0) ∨ ((result.size : Int) = 2) ⦄
+
+/-- `func GroupOffsets(pattern string, b []byte) ([]int, int)` (index.go:19) -/
+def GroupOffsets (pattern_1 : GoString) (b : (Slice UInt8)) : GoM ((Slice Int64) × Int64) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return ((default : (Slice Int64)), 0)
+  return ((← Std.regexpFindSubmatchIndex re b), (← Std.regexpNumSubexp re))
+
+/-- The contract of `GroupOffsets`. -/
+abbrev GroupOffsets.spec : Prop :=
+  ∀ (pattern_1 : GoString) (b : (Slice UInt8)),
+    ⦃ True ⦄ GroupOffsets pattern_1 b ⦃ fun (result0, result1) => ((result0.size : Int) = 0) ∨ ((result0.size : Int) = (2 * (result1.toInt + 1))) ⦄
+
 /-- `func Valid(pattern string) bool` (regexps.go:17) -/
 def Valid (pattern_1 : GoString) : GoM Bool := do
   let r ← Std.regexpCompile pattern_1
@@ -458,5 +516,80 @@ def Limits : GoM (Slice Bool) := do
 /-- The contract of `Limits`. -/
 abbrev Limits.spec : Prop :=
   ⦃ True ⦄ Limits ⦃ fun _ => True ⦄
+
+/-- `func Split(pattern string, s string, n int) []string` (regexps.go:411) -/
+def Split (pattern_1 : GoString) (s : GoString) (n : Int64) : GoM (Slice GoString) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return (default : (Slice GoString))
+  return (← Std.regexpSplit re s n)
+
+/-- The contract of `Split`. -/
+abbrev Split.spec : Prop :=
+  ∀ (pattern_1 : GoString) (s : GoString) (n : Int64),
+    ⦃ True ⦄ Split pattern_1 s n ⦃ fun result => (n.toInt ≥ 0) → ((result.size : Int) ≤ n.toInt) ⦄
+
+/-- `func SplitEmpty(s string, n int) []string` (regexps.go:422) -/
+def SplitEmpty (s : GoString) (n : Int64) : GoM (Slice GoString) := do
+  return (← Std.regexpSplit (← Std.regexpMustCompile (default : GoString)) s n)
+
+/-- The contract of `SplitEmpty`. -/
+abbrev SplitEmpty.spec : Prop :=
+  ∀ (s : GoString) (n : Int64),
+    ⦃ True ⦄ SplitEmpty s n ⦃ fun _ => True ⦄
+
+/-- `func SplitZero(s string) []string` (regexps.go:429) -/
+def SplitZero (s : GoString) : GoM (Slice GoString) := do
+  let re : (Option Go2Lean.Regexp) := default
+  return (← Std.regexpSplit re s 0)
+
+/-- The contract of `SplitZero`. -/
+abbrev SplitZero.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ SplitZero s ⦃ fun result => (result.size : Int) = 0 ⦄
+
+/-- `func MatchBytes(pattern string, b []byte) (bool, bool)` (regexps.go:437) -/
+def MatchBytes (pattern_1 : GoString) (b : (Slice UInt8)) : GoM (Bool × Bool) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return (false, false)
+  return ((← Std.regexpMatch re b), (← Std.regexpMatchString re (GoString.ofSlice b)))
+
+/-- The contract of `MatchBytes`. -/
+abbrev MatchBytes.spec : Prop :=
+  ∀ (pattern_1 : GoString) (b : (Slice UInt8)),
+    ⦃ True ⦄ MatchBytes pattern_1 b ⦃ fun (result0, result1) => (result0 = true) ↔ (result1 = true) ⦄
+
+/-- `func LiteralBytes(pattern string, src []byte, repl []byte) (string, string)` (replace.go:8) -/
+def LiteralBytes (pattern_1 : GoString) (src : (Slice UInt8)) (repl : (Slice UInt8)) : GoM (GoString × GoString) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return ((default : GoString), (default : GoString))
+  return ((GoString.ofSlice (← Std.regexpReplaceAllLiteral re src repl)), (← Std.regexpReplaceAllLiteralString re (GoString.ofSlice src) (GoString.ofSlice repl)))
+
+/-- The contract of `LiteralBytes`. -/
+abbrev LiteralBytes.spec : Prop :=
+  ∀ (pattern_1 : GoString) (src : (Slice UInt8)) (repl : (Slice UInt8)),
+    ⦃ True ⦄ LiteralBytes pattern_1 src repl ⦃ fun (result0, result1) => result0 = result1 ⦄
+
+/-- `func ExpandBytes(pattern string, src []byte, repl []byte) (string, string)` (replace.go:19) -/
+def ExpandBytes (pattern_1 : GoString) (src : (Slice UInt8)) (repl : (Slice UInt8)) : GoM (GoString × GoString) := do
+  let r ← Std.regexpCompile pattern_1
+  let re : (Option Go2Lean.Regexp) := r.1
+  let err : (Option Go2Lean.Err) := r.2
+  if err.isSome then
+    return ((default : GoString), (default : GoString))
+  return ((GoString.ofSlice (← Std.regexpReplaceAll re src repl)), (← Std.regexpReplaceAllString re (GoString.ofSlice src) (GoString.ofSlice repl)))
+
+/-- The contract of `ExpandBytes`. -/
+abbrev ExpandBytes.spec : Prop :=
+  ∀ (pattern_1 : GoString) (src : (Slice UInt8)) (repl : (Slice UInt8)),
+    ⦃ True ⦄ ExpandBytes pattern_1 src repl ⦃ fun (result0, result1) => result0 = result1 ⦄
 
 end examples.regexps

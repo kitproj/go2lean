@@ -169,4 +169,72 @@ theorem EqualFold.correct : EqualFold.spec := by
   go_verify [EqualFold]
 go_spec EqualFold.correct
 
+theorem RuneSearch.correct : RuneSearch.spec := by
+  intro s r chars c
+  go_verify [RuneSearch]
+go_spec RuneSearch.correct
+
+theorem CutAll.correct : CutAll.spec := by
+  intro s sep
+  go_verify [CutAll]
+go_spec CutAll.correct
+
+theorem SplitNCount.correct : SplitNCount.spec := by
+  intro s sep n
+  go_verify [SplitNCount]
+go_spec SplitNCount.correct
+
+theorem ReplaceBytes.correct : ReplaceBytes.spec := by
+  intro s old new n
+  go_verify [ReplaceBytes]
+go_spec ReplaceBytes.correct
+
+theorem Valid.correct : Valid.spec := by
+  intro s r
+  go_verify [Valid]
+go_spec Valid.correct
+
+theorem RuneCount.correct : RuneCount.spec := by
+  intro s
+  go_verify [RuneCount]
+go_spec RuneCount.correct
+
+theorem SpaceSearch.correct : SpaceSearch.spec := by
+  intro s
+  go_verify [SpaceSearch]
+go_spec SpaceSearch.correct
+
+theorem TrimSpaces.correct : TrimSpaces.spec := by
+  intro s
+  go_verify [TrimSpaces]
+go_spec TrimSpaces.correct
+
+theorem Shout.correct : Shout.spec := by
+  intro s
+  vcgen [Shout]
+  -- The mapping function returns a value for each rune.
+  case vc1 => split <;> exact GoM.returns_pure _
+  all_goals (go_norm <;> grind)
+go_spec Shout.correct
+
+theorem SplitAfterCount.correct : SplitAfterCount.spec := by
+  intro s sep n
+  go_verify [SplitAfterCount]
+go_spec SplitAfterCount.correct
+
+theorem CloneLen.correct : CloneLen.spec := by
+  intro s
+  go_verify [CloneLen]
+go_spec CloneLen.correct
+
+theorem ScanLine.correct : ScanLine.spec := by
+  intro data eof
+  go_verify [ScanLine]
+go_spec ScanLine.correct
+
+theorem ScanByte.correct : ScanByte.spec := by
+  intro data eof
+  go_verify [ScanByte]
+go_spec ScanByte.correct
+
 end examples.textbytes

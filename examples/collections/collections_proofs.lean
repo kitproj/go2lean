@@ -209,4 +209,125 @@ theorem PortOr.correct : PortOr.spec := by
   all_goals simp_all
 go_spec PortOr.correct
 
+theorem Largest.correct : Largest.spec := by
+  intro a
+  go_verify [Largest]
+go_spec Largest.correct
+
+theorem Smallest.correct : Smallest.spec := by
+  intro a
+  go_verify [Smallest]
+go_spec Smallest.correct
+
+theorem Sorted.correct : Sorted.spec := by
+  intro a
+  go_verify [Sorted]
+go_spec Sorted.correct
+
+theorem Find.correct : Find.spec := by
+  intro a v
+  go_verify [Find]
+go_spec Find.correct
+
+theorem Positions.correct : Positions.spec := by
+  intro a x names name
+  go_verify [Positions]
+go_spec Positions.correct
+
+theorem CompareSlices.correct : CompareSlices.spec := by
+  intro a b
+  go_verify [CompareSlices]
+go_spec CompareSlices.correct
+
+theorem Dedup.correct : Dedup.spec := by
+  intro a
+  go_verify [Dedup]
+go_spec Dedup.correct
+
+theorem Join2.correct : Join2.spec := by
+  intro a b
+  go_verify [Join2]
+go_spec Join2.correct
+
+theorem Tile.correct : Tile.spec := by
+  intro a n
+  vcgen [Tile]
+  -- The length of the result fits in an int: len(a) * n < 10^6 * 256.
+  case vc2 =>
+    go_norm
+    have h2 : n.toNat < 256 := UInt8.toNat_lt n
+    rename_i h1 _
+    have h1 : a.data.size < 1000000 := Int.ofNat_lt.mp h1
+    rw [Int.toNat_natCast]
+    exact Nat.lt_of_le_of_lt (Nat.mul_le_mul (Nat.le_of_lt h1) (Nat.le_of_lt h2)) (by decide)
+  all_goals go_auto
+go_spec Tile.correct
+
+section
+-- The elements of the slice literal that slices.Replace inserts.
+attribute [local simp, local go_simp] Slice.ofList_data_size Slice.ofList_data_getElem!
+
+theorem ReplaceRange.correct : ReplaceRange.spec := by
+  intro a i j
+  vcgen [ReplaceRange]
+  -- The two new elements: the spec of slices.Replace at i and i + 1.
+  case vc7 =>
+    go_norm
+    obtain ⟨_, h⟩ : _ ∧ ∀ k : Nat, _ := by assumption
+    have := h i.toInt.toNat
+    simpa using this
+  case vc8 =>
+    go_norm
+    obtain ⟨_, h⟩ : _ ∧ ∀ k : Nat, _ := by assumption
+    have := h (i.toInt.toNat + 1)
+    have e : (i.toInt + 1).toNat = i.toInt.toNat + 1 := by omega
+    rw [e]
+    generalize i.toInt.toNat = n at this ⊢
+    have hn : ¬ (n + 1 < n) := by omega
+    simpa [hn] using this
+  all_goals go_auto
+go_spec ReplaceRange.correct
+
+end
+
+theorem Grow.correct : Grow.spec := by
+  intro a
+  go_verify [Grow]
+go_spec Grow.correct
+
+theorem ClipFirst.correct : ClipFirst.spec := by
+  intro a
+  go_verify [ClipFirst]
+go_spec ClipFirst.correct
+
+theorem Less.correct : Less.spec := by
+  intro x y
+  go_verify [Less]
+go_spec Less.correct
+
+theorem SameMap.correct : SameMap.spec := by
+  intro a b k
+  go_verify [SameMap]
+go_spec SameMap.correct
+
+theorem SameKeys.correct : SameKeys.spec := by
+  intro a b k
+  go_verify [SameKeys]
+go_spec SameKeys.correct
+
+theorem PruneNegative.correct : PruneNegative.spec := by
+  intro m k
+  vcgen [PruneNegative]
+  -- The spec of maps.DeleteFunc at k: the entry stays if it is not negative.
+  all_goals try go_auto
+  all_goals
+    go_norm
+    obtain ⟨_, _, h⟩ : _ ∧ _ ∧ ∀ k : GoString, _ := by assumption
+    simp only [h k] at *
+    clear h
+    cases hm : m.get? k with
+    | none => simp_all
+    | some v => by_cases hv : v.toInt < 0 <;> simp_all [Option.filter] <;> omega
+go_spec PruneNegative.correct
+
 end examples.collections

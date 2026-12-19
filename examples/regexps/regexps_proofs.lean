@@ -10,6 +10,11 @@ open Go2Lean Std.WP
 
 namespace examples.regexps
 
+theorem WhereBytes.correct : WhereBytes.spec := by
+  intro pattern_1 b
+  go_verify [WhereBytes]
+go_spec WhereBytes.correct
+
 theorem Valid.correct : Valid.spec := by
   intro pattern
   go_verify [Valid]
@@ -141,4 +146,67 @@ theorem Limits.correct : Limits.spec := by
   go_verify [Limits]
 go_spec Limits.correct
 
+theorem Split.correct : Split.spec := by
+  intro pattern_1 s n
+  vcgen [Split]
+  all_goals first | (simp_all; done) | omega | skip
+  rename_i h hn
+  rw [Re.splitLimit, ite_eq_right (by omega)] at h
+  have bound := Int.ofNat_le.mpr h
+  rw [Int.toNat_of_nonneg hn] at bound
+  exact bound
+go_spec Split.correct
+
+theorem SplitEmpty.correct : SplitEmpty.spec := by
+  intro s n
+  vcgen [SplitEmpty] <;> first | decide +kernel | simp_all
+go_spec SplitEmpty.correct
+
+theorem SplitZero.correct : SplitZero.spec := by
+  intro s
+  vcgen [SplitZero] <;> simp_all [Re.splitLimit]
+go_spec SplitZero.correct
+
+theorem MatchBytes.correct : MatchBytes.spec := by
+  intro pattern_1 b
+  vcgen [MatchBytes]
+  all_goals cases (‹Option Regexp›) <;> simp_all [GoString.ofSlice]
+go_spec MatchBytes.correct
+
+theorem GroupOffsets.correct : GroupOffsets.spec := by
+  intro pattern_1 b
+  go_verify [GroupOffsets]
+go_spec GroupOffsets.correct
+
+theorem LiteralBytes.correct : LiteralBytes.spec := by
+  intro pattern_1 src repl
+  vcgen [LiteralBytes]
+  all_goals cases (‹Option Regexp›) <;> simp_all
+go_spec LiteralBytes.correct
+
+theorem ExpandBytes.correct : ExpandBytes.spec := by
+  intro pattern_1 src repl
+  vcgen [ExpandBytes]
+  all_goals cases (‹Option Regexp›) <;> simp_all
+go_spec ExpandBytes.correct
+
+theorem AllGroups.correct : AllGroups.spec := by
+  intro pattern_1 s n
+  vcgen [AllGroups]
+  all_goals cases (‹Option Regexp›) <;> simp_all
+go_spec AllGroups.correct
+
+theorem AllOffsets.correct : AllOffsets.spec := by
+  intro pattern_1 b n groups
+  vcgen [AllOffsets]
+  all_goals cases (‹Option Regexp›) <;> simp_all
+go_spec AllOffsets.correct
+
 end examples.regexps
+
+-- Go consumes the entire unbraced reference before deciding whether it is numeric.
+#guard (Re.extract "1é".toUTF8.toList).map (·.2.1) == some (-1)
+#guard (Re.extract "1٢".toUTF8.toList).map (·.2.1) == some (-1)
+#guard (Re.extract "{1}é".toUTF8.toList).map (·.2.1) == some 1
+#guard (Re.extract "123456789".toUTF8.toList).map (·.2.1) == some 123456789
+#guard (Re.extract "1234567890".toUTF8.toList).map (·.2.1) == some (-1)

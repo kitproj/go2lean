@@ -261,3 +261,74 @@ func Bits32(x float32) uint32 {
 func FromBits32(b uint32) float32 {
 	return math.Float32frombits(b)
 }
+
+// Negative tells whether the sign bit of x is set, so also for -0 and a NaN with
+// the sign bit.
+//
+//lean:ensures true
+func Negative(x float64) bool {
+	return math.Signbit(x)
+}
+
+// WithSign gives the magnitude of x with the sign of s.
+//
+//lean:ensures true
+func WithSign(x, s float64) float64 {
+	return math.Copysign(x, s)
+}
+
+// Split gives the fraction in [0.5, 1) and the power of two of x.
+//
+//lean:ensures true
+func Split(x float64) (float64, int) {
+	return math.Frexp(x)
+}
+
+// TimesPow2 gives x times 2^n.
+//
+//lean:ensures true
+func TimesPow2(x float64, n int) float64 {
+	return math.Ldexp(x, n)
+}
+
+// Parts gives the integer part and the fraction of x, both with the sign of x.
+//
+//lean:ensures true
+func Parts(x float64) (float64, float64) {
+	return math.Modf(x)
+}
+
+// Next gives the float after x in the direction of y.
+//
+//lean:ensures true
+func Next(x, y float64) float64 {
+	return math.Nextafter(x, y)
+}
+
+// Excess gives how far x is above y, and 0 if it is not.
+//
+//lean:ensures true
+func Excess(x, y float64) float64 {
+	return math.Dim(x, y)
+}
+
+// Exponent gives the binary exponent of x, as a float and as an int.
+//
+//lean:ensures true
+func Exponent(x float64) (float64, int) {
+	return math.Logb(x), math.Ilogb(x)
+}
+
+// Rem gives the IEEE 754 remainder of x by y: x - n*y, with n the integer nearest to x/y.
+//
+//lean:ensures true
+func Rem(x, y float64) float64 {
+	return math.Remainder(x, y)
+}
+
+// MulAdd gives x*y + z with one rounding.
+//
+//lean:ensures true
+func MulAdd(x, y, z float64) float64 {
+	return math.FMA(x, y, z)
+}
