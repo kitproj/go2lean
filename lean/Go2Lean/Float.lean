@@ -32,6 +32,7 @@ are `opaque` functions of their arguments, as `sprintfText` is.
 | `math.Sin(x)`, `math.Cos(x)`, `math.Cbrt(x)`, `math.Hypot(x, y)` | `Std.mathSin`, `Std.mathCos`, `Std.mathCbrt`, `Std.mathHypot` (opaque values) |
 | `math.Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Exp2`, `Expm1`, `Log1p` | `Std.mathTan` and the others (opaque values) |
 | `math.Signbit(x)`, `math.Copysign(x, s)` | `Std.mathSignbit`, `Std.mathCopysign` (exact, from the bit patterns) |
+| `math.Frexp(f)`, `math.Ldexp(frac, exp)`, `math.Modf(f)` | `Std.mathFrexp`, `Std.mathLdexp`, `Std.mathModf` (exact: ports of the Go code with the bit patterns) |
 | `math.Pow(x, y)`, `math.Exp(x)`, `math.Log(x)`, `math.Log2(x)`, `math.Log10(x)` | `Std.mathPow`, `Std.mathExp`, `Std.mathLog`, `Std.mathLog2`, `Std.mathLog10` (`opaque` values: see below) |
 | `strconv.FormatFloat(f, fmt, prec, bitSize)` | `Std.strconvFormatFloat` |
 | `strconv.ParseFloat(s, bitSize)` | `Std.strconvParseFloat` |
@@ -210,6 +211,49 @@ opaque log1pValue : Float → Float := fun x => placeholder "log1pValue" fun _ =
 
 /-- Whether the sign bit of `x` is set (`math.Signbit`). -/
 def floatSignbit (x : Float) : Bool := (x.toBits >>> 63) != 0
+
+/-- Go's `normalize` in package `math`: a subnormal `x` times `2^52`, and `-52`. -/
+def floatNormalize (x : Float) : Float × Int64 :=
+  if x.abs < Float.ofBits 0x0010000000000000 then (x * Float.ofBits 0x4330000000000000, -52) else (x, 0)
+
+/-- The biased exponent of `x`: bits 52 to 62. -/
+def floatExpBits (x : Float) : UInt64 := (x.toBits >>> 52) &&& 0x7FF
+
+/-- `math.Frexp(f)`: a port of Go's `frexp` with the bit patterns, so the same
+value as Go, also for `±0`, the infinities and NaN (`f` and `0`). -/
+def floatFrexp (f : Float) : Float × Int64 :=
+  if f == 0.0 || f.isInf || f.isNaN then (f, 0) else
+  let (f, e) := floatNormalize f
+  let x := f.toBits
+  (Float.ofBits ((x &&& ~~~((0x7FF : UInt64) <<< 52)) ||| ((1022 : UInt64) <<< 52)),
+   e + (floatExpBits f).toInt64 - 1023 + 1)
+
+/-- `math.Ldexp(frac, exp)`: a port of Go's `ldexp` with the bit patterns and the
+`int` arithmetic of Go (which wraps for an `exp` near the limits of `int`). The one
+rounding, for a subnormal result, is a multiplication by `2^-53`, as in Go. -/
+def floatLdexp (frac : Float) (exp : Int64) : Float :=
+  if frac == 0.0 || frac.isInf || frac.isNaN then frac else
+  let (f, e) := floatNormalize frac
+  let x := f.toBits
+  let exp := exp + e + (floatExpBits f).toInt64 - 1023
+  if exp < -1075 then Float.ofBits (x &&& 0x8000000000000000)
+  else if exp > 1023 then (if f < 0.0 then -1.0 / 0.0 else 1.0 / 0.0)
+  else
+    let (exp, m) := if exp < -1022 then (exp + 53, Float.ofBits 0x3CA0000000000000) else (exp, 1.0)
+    m * Float.ofBits ((x &&& ~~~((0x7FF : UInt64) <<< 52)) ||| ((exp + 1023).toUInt64 <<< 52))
+
+/-- Go's `modf` for an `f` that is not below 0: the integer part from the bit
+pattern, and the rest. -/
+def floatModfPos (f : Float) : Float × Float :=
+  if f < 1.0 then (if f == 0.0 then (f, f) else (0.0, f)) else
+  let e := floatExpBits f - 1023
+  let x := if e < 52 then f.toBits &&& ~~~(((1 : UInt64) <<< (52 - e)) - 1) else f.toBits
+  (Float.ofBits x, f - Float.ofBits x)
+
+/-- `math.Modf(f)`: a port of Go's `modf`, so the same value as Go, also for `-0`
+(`-0`, `-0`), a negative integer (`f`, `-0`), the infinities (`f`, NaN) and NaN. -/
+def floatModf (f : Float) : Float × Float :=
+  if f < 0.0 then (let r := floatModfPos (-f); (-r.1, -r.2)) else floatModfPos f
 
 /-- `math.Copysign(x, s)`: the magnitude of `x` with the sign bit of `s`, from the
 bit patterns as Go computes it (so also for NaN, the infinities and `-0`). -/
@@ -426,6 +470,24 @@ def mathAtan2 (y x : Float) : GoM Float := pure (atan2Value y x)
 
 @[spec] theorem mathAtan2_spec (y x : Float) : ⦃ True ⦄ mathAtan2 y x ⦃ fun r => r = atan2Value y x ⦄ := by
   vcgen [mathAtan2]
+
+/-- Go `math.Frexp(f)`. -/
+def mathFrexp (f : Float) : GoM (Float × Int64) := pure (floatFrexp f)
+
+@[spec] theorem mathFrexp_spec (f : Float) : ⦃ True ⦄ mathFrexp f ⦃ fun r => r = floatFrexp f ⦄ := by
+  vcgen [mathFrexp]
+
+/-- Go `math.Ldexp(frac, exp)`. -/
+def mathLdexp (frac : Float) (exp : Int64) : GoM Float := pure (floatLdexp frac exp)
+
+@[spec] theorem mathLdexp_spec (frac : Float) (exp : Int64) : ⦃ True ⦄ mathLdexp frac exp ⦃ fun r => r = floatLdexp frac exp ⦄ := by
+  vcgen [mathLdexp]
+
+/-- Go `math.Modf(f)`. -/
+def mathModf (f : Float) : GoM (Float × Float) := pure (floatModf f)
+
+@[spec] theorem mathModf_spec (f : Float) : ⦃ True ⦄ mathModf f ⦃ fun r => r = floatModf f ⦄ := by
+  vcgen [mathModf]
 
 /-- Go `math.Signbit(x)`. -/
 def mathSignbit (x : Float) : GoM Bool := pure (floatSignbit x)

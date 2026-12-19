@@ -150,4 +150,19 @@ theorem WithSign.correct : WithSign.spec := by
   go_verify [WithSign]
 go_spec WithSign.correct
 
+theorem Split.correct : Split.spec := by
+  intro x
+  go_verify [Split]
+go_spec Split.correct
+
+theorem TimesPow2.correct : TimesPow2.spec := by
+  intro x n
+  go_verify [TimesPow2]
+go_spec TimesPow2.correct
+
+theorem Parts.correct : Parts.spec := by
+  intro x
+  go_verify [Parts]
+go_spec Parts.correct
+
 end examples.floats

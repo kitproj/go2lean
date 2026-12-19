@@ -120,3 +120,15 @@ func TestSign(t *testing.T) {
 		t.Error("WithSign")
 	}
 }
+
+func TestSplit(t *testing.T) {
+	if f, e := Split(8); f != 0.5 || e != 4 {
+		t.Errorf("Split(8) = %v, %v", f, e)
+	}
+	if TimesPow2(0.5, 4) != 8 || TimesPow2(1, -1075) != 0 || TimesPow2(3, -1075) != 1e-323 || TimesPow2(1, -1074) != 5e-324 {
+		t.Error("TimesPow2")
+	}
+	if i, f := Parts(-2.5); i != -2 || f != -0.5 {
+		t.Errorf("Parts(-2.5) = %v, %v", i, f)
+	}
+}
