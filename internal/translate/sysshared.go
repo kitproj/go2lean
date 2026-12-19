@@ -722,7 +722,7 @@ func (sf *sysFunc) captureArgs(lit *ast.FuncLit, at ast.Node) []string {
 		if sf.t.sysAssigned[obj] && !sf.isCell(obj) {
 			sf.errorf(at, "the variable "+obj.Name()+" in a function literal, which the program assigns after its declaration (only an integer, a boolean, a string, an array, a slice or a map can be shared this way)")
 		}
-		if sysHasRef(obj.Type()) && sf.t.sysParamObj[obj] && !sf.isCell(obj) && !sf.flat(obj) {
+		if sysHasRef(obj.Type()) && sf.t.sysParamObj[obj] && !sf.flat(obj) {
 			// The caller of the function has the elements too.
 			sf.errorf(at, "the slice or map parameter "+obj.Name()+" in a function literal (copy it with slices.Clone or maps.Clone first)")
 		}

@@ -31,6 +31,13 @@ func keep(xs []int, wg *sync.WaitGroup) {
 
 func reader(xs []int) {}
 
+func change(xs []int, wg *sync.WaitGroup) {
+	go func() { // the elements are those of the caller
+		defer wg.Done()
+		xs[0] = 1
+	}()
+}
+
 //lean:system
 func Run() {
 	var wg sync.WaitGroup
@@ -71,6 +78,8 @@ func Run() {
 	set(nil)
 	wg.Add(1)
 	keep(nil, &wg)
+	wg.Add(1)
+	change(nil, &wg)
 	wg.Wait()
 	_, _, _, _, _, _, _, _, _, _, _, _ = b, c, d, f, n, t, u, v, w, g, h, e
 }

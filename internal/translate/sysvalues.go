@@ -287,7 +287,7 @@ func (sf *sysFunc) rootValue(p place, at ast.Node) string {
 // value with the part changed. root is the value of the variable, and v
 // gives the new value of the part from its old value.
 func (sf *sysFunc) writePlace(p place, root string, v func(old string) string, at ast.Node) {
-	if p.obj != nil && sf.params[p.obj] && sysHasRef(p.obj.Type()) {
+	if p.obj != nil && sf.t.sysParamObj[p.obj] && sysHasRef(p.obj.Type()) {
 		// In Go the caller sees the change; in the model the parameter is a
 		// copy.
 		sf.errorf(at, "a change of the parameter "+p.obj.Name()+", which is a slice or a map or has one in it (copy it with slices.Clone or maps.Clone first)")
@@ -424,7 +424,8 @@ func (sf *sysFunc) paramCheck(l ast.Expr, at ast.Node) {
 	if _, isIdent := ast.Unparen(l).(*ast.Ident); !isIdent {
 		return // writePlace has the check for a part
 	}
-	if obj, ok := sf.localRoot(l); ok && sf.params[obj] && sysHasRef(obj.Type()) {
+	// Also a parameter of the function around a function literal.
+	if obj := sf.obj(ast.Unparen(l).(*ast.Ident)); obj != nil && sf.t.sysParamObj[obj] && sysHasRef(obj.Type()) {
 		sf.errorf(at, "a change of the parameter "+obj.Name()+", which is a slice or a map or has one in it (copy it with slices.Clone or maps.Clone first)")
 	}
 }
