@@ -194,8 +194,12 @@ def contains (s sub : Slice UInt8) : Bool := Strings.contains (str s) (str sub)
 /-- Go `bytes.Index(s, sep)`. -/
 def index (s sep : Slice UInt8) : Int64 := Strings.indexGo (str s) (str sep)
 
-/-- Go `bytes.LastIndex(s, sep)`. -/
+/-- Go [`bytes.LastIndex(s, sep)`](https://github.com/golang/go/blob/go1.24.11/src/bytes/bytes.go#L111). -/
 def lastIndex (s sep : Slice UInt8) : Int64 := Strings.lastIndexGo (str s) (str sep)
+
+@[go_simp] theorem lastIndex_isLastIndex (s sep : Slice UInt8) :
+    Strings.IsLastIndex s.data.toList sep.data.toList (lastIndex s sep).toInt :=
+  Strings.lastIndexGo_isLastIndex (str s) (str sep)
 
 /-- Go `bytes.IndexByte(b, c)`. -/
 def indexByte (s : Slice UInt8) (c : UInt8) : Int64 := Strings.indexByteGo (str s) c
@@ -376,10 +380,13 @@ def bytesLastIndex (s sep : Slice UInt8) : GoM GoInt := stringsLastIndex (str s)
 
 @[spec] theorem bytesLastIndex_spec (s sep : Slice UInt8) :
     ⦃ True ⦄ bytesLastIndex s sep
-    ⦃ fun r => r = Bytes.lastIndex s sep ∧ -1 ≤ r.toInt ∧ (0 ≤ r.toInt → r.toInt + sep.size ≤ s.size) ⦄ := by
+    ⦃ fun r => r = Bytes.lastIndex s sep ∧ -1 ≤ r.toInt ∧
+        (0 ≤ r.toInt → r.toInt + sep.size ≤ s.size) ∧
+        Strings.IsLastIndex s.data.toList sep.data.toList r.toInt ⦄ := by
   have ⟨h1, h2⟩ := Strings.lastIndexGo_spec (str s) (str sep)
   vcgen [bytesLastIndex, stringsLastIndex]
   all_goals first
+    | exact Bytes.lastIndex_isLastIndex s sep
     | exact h1
     | exact (h2 ‹_›).1
     | rfl
