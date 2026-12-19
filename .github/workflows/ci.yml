@@ -23,31 +23,17 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
-  lean:
+  # The Lean jobs. Each has its own runner, so the differential test of
+  # internal/diff, the longest, runs beside the rest. The ruleset of main
+  # requires a check named lean: the job lean passes only if both pass.
+  lean-checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install elan
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.elan/toolchains
-            lean/.lake
-            .lake
-          key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
-          restore-keys: lean-${{ hashFiles('lean/lean-toolchain') }}-
-      - name: Build the library and check its proofs
-        working-directory: lean
-        run: lake build
+      - uses: ./.github/actions/lean-build
       - name: Fail on sorry and on axioms other than the standard three, in the library
         working-directory: lean
         run: lake env lean --run scripts/CheckAxioms.lean Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8
-      - name: Build the examples (the Lean files next to their Go code) and check their proofs
-        run: lake build
       - name: Fail on sorry and on axioms other than the standard three, in the examples
         run: lake env lean --run lean/scripts/CheckAxioms.lean
       - name: Fail on sorry and on axioms other than the standard three, in the heap spike (written by hand, so not named _gen and _proofs)
@@ -55,5 +41,29 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Differential test (Go against the Lean models), the bounded check of concurrent programs, and the layout of go2lean init
-        run: go test ./internal/diff/ ./internal/explore/ ./cmd/go2lean/ ./spike/heap/ -v
+      - name: The bounded check of concurrent programs, the layout of go2lean init, and the differential test of the heap spike
+        run: go test ./internal/explore/ ./cmd/go2lean/ ./spike/heap/ -v
+
+  lean-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/lean-build
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Differential test (Go against the Lean models)
+        run: go test ./internal/diff/ -v
+
+  lean:
+    needs: [lean-checks, lean-diff]
+    # always(): a required check that is skipped counts as passed, so this job
+    # must run, and fail, when one of the two fails or is cancelled.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Both Lean jobs passed
+        run: |
+          echo "lean-checks: ${{ needs.lean-checks.result }}, lean-diff: ${{ needs.lean-diff.result }}"
+          test "${{ needs.lean-checks.result }}" = success
+          test "${{ needs.lean-diff.result }}" = success
