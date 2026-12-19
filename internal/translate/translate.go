@@ -91,6 +91,10 @@ type Options struct {
 	// whether the function reads an input (see findInputs). It is filled
 	// with depFuncs.
 	depInputs map[string]map[string]bool
+
+	// depModels gives what the model of each other package of the program
+	// has, by import path (see depModelOf). It is shared as depFuncs is.
+	depModels map[string]*depModel
 }
 
 // Func is a translated function, for the proof stubs and the differential
@@ -146,6 +150,11 @@ type Result struct {
 	// name of the state.
 	State   bool
 	MemName string
+
+	// kept and why are what the model has and why it leaves out the
+	// others (see depModel).
+	kept map[string]bool
+	why  map[string]string
 }
 
 // A Dep is another package of the program that a package calls.
@@ -367,6 +376,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	if opts.depInputs == nil {
 		opts.depInputs = map[string]map[string]bool{}
+	}
+	if opts.depModels == nil {
+		opts.depModels = map[string]*depModel{}
 	}
 	t := &translator{
 		fset:  fset,
@@ -601,122 +613,136 @@ type stdModel struct {
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
-	"sort.Ints":               {lean: "Std.sortInts", inout: []int{0}},
-	"strings.Split":           {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
-	"strings.SplitN":          {lean: "Std.stringsSplitN"},
-	"strings.HasPrefix":       {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
-	"strings.Index":           {lean: "Std.stringsIndex", contract: "Strings.indexGo"},
-	"strings.IndexByte":       {lean: "Std.stringsIndexByte"},
-	"strings.IndexRune":       {lean: "Std.stringsIndexRune"},
-	"strings.ContainsRune":    {lean: "Std.stringsContainsRune"},
-	"strings.IndexAny":        {lean: "Std.stringsIndexAny"},
-	"strings.ContainsAny":     {lean: "Std.stringsContainsAny"},
-	"strings.LastIndexAny":    {lean: "Std.stringsLastIndexAny"},
-	"strings.LastIndexByte":   {lean: "Std.stringsLastIndexByte"},
-	"strings.Compare":         {lean: "Std.stringsCompare"},
-	"strings.Clone":           {lean: "Std.stringsClone"},
-	"strings.CutPrefix":       {lean: "Std.stringsCutPrefix"},
-	"strings.CutSuffix":       {lean: "Std.stringsCutSuffix"},
-	"bytes.IndexRune":         {lean: "Std.bytesIndexRune"},
-	"bytes.ContainsRune":      {lean: "Std.bytesContainsRune"},
-	"bytes.IndexAny":          {lean: "Std.bytesIndexAny"},
-	"bytes.ContainsAny":       {lean: "Std.bytesContainsAny"},
-	"bytes.LastIndexAny":      {lean: "Std.bytesLastIndexAny"},
-	"bytes.LastIndexByte":     {lean: "Std.bytesLastIndexByte"},
-	"strings.LastIndex":       {lean: "Std.stringsLastIndex", contract: "Strings.lastIndexGo"},
-	"strings.Count":           {lean: "Std.stringsCount", contract: "Strings.countGo"},
-	"strings.Cut":             {lean: "Std.stringsCut"},
-	"strings.Contains":        {lean: "Std.stringsContains", contract: "Strings.contains"},
-	"strings.HasSuffix":       {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix"},
-	"strings.TrimPrefix":      {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix"},
-	"strings.TrimSuffix":      {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix"},
-	"strings.TrimSpace":       {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace"},
-	"strings.Trim":            {lean: "Std.stringsTrim", contract: "Strings.trim"},
-	"strings.TrimLeft":        {lean: "Std.stringsTrimLeft", contract: "Strings.trimLeft"},
-	"strings.TrimRight":       {lean: "Std.stringsTrimRight", contract: "Strings.trimRight"},
-	"strings.ToLower":         {lean: "Std.stringsToLower", contract: "Strings.toLower"},
-	"strings.ToUpper":         {lean: "Std.stringsToUpper", contract: "Strings.toUpper"},
-	"strings.EqualFold":       {lean: "Std.stringsEqualFold", contract: "Strings.equalFold"},
-	"strings.Fields":          {lean: "Std.stringsFields", contract: "Strings.fieldsSlice"},
-	"strings.ToValidUTF8":     {lean: "Std.stringsToValidUTF8", contract: "Strings.toValidUTF8"},
-	"strings.Join":            {lean: "Std.stringsJoin"},
-	"strings.Replace":         {lean: "Std.stringsReplace"},
-	"strings.ReplaceAll":      {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
-	"strings.Repeat":          {lean: "Std.stringsRepeat"},
-	"strings.NewReplacer":     {lean: "Std.stringsNewReplacer", variadic: true},
-	"strconv.ParseUint":       {lean: "Std.strconvParseUint"},
-	"strconv.ParseInt":        {lean: "Std.strconvParseInt"},
-	"strconv.ParseBool":       {lean: "Std.strconvParseBool"},
-	"strconv.Atoi":            {lean: "Std.strconvAtoi"},
-	"strconv.Itoa":            {lean: "Std.strconvItoa"},
-	"strconv.FormatInt":       {lean: "Std.strconvFormatInt"},
-	"strconv.FormatUint":      {lean: "Std.strconvFormatUint"},
-	"strconv.FormatBool":      {lean: "Std.strconvFormatBool"},
-	"strconv.AppendInt":       {lean: "Std.strconvAppendInt", appendArg: true},
-	"strconv.AppendUint":      {lean: "Std.strconvAppendUint", appendArg: true},
-	"strconv.AppendBool":      {lean: "Std.strconvAppendBool", appendArg: true},
-	"strconv.Quote":           {lean: "Std.strconvQuote", contract: "quoteText"},
-	"strconv.Unquote":         {lean: "Std.strconvUnquote"},
-	"strconv.UnquoteChar":     {lean: "Std.strconvUnquoteChar"},
-	"strconv.CanBackquote":    {lean: "Std.strconvCanBackquote"},
-	"sort.Strings":            {lean: "Std.slicesSort", inout: []int{0}},
-	"slices.Sort":             {lean: "Std.slicesSort", inout: []int{0}},
-	"slices.Contains":         {lean: "Std.slicesContains"},
-	"slices.Index":            {lean: "Std.slicesIndex"},
-	"slices.Equal":            {lean: "Std.slicesEqual"},
-	"slices.Clone":            {lean: "Std.slicesClone"},
-	"slices.Reverse":          {lean: "Std.slicesReverse", inout: []int{0}},
-	"slices.Insert":           {lean: "Std.slicesInsert", variadic: true, appendArg: true},
-	"slices.Delete":           {lean: "Std.slicesDelete", appendArg: true},
-	"slices.Compact":          {lean: "Std.slicesCompact", appendArg: true},
-	"slices.Max":              {lean: "Std.slicesMax"},
-	"slices.Min":              {lean: "Std.slicesMin"},
-	"slices.IsSorted":         {lean: "Std.slicesIsSorted"},
-	"slices.BinarySearch":     {lean: "Std.slicesBinarySearch"},
-	"slices.Compare":          {lean: "Std.slicesCompare"},
-	"slices.Concat":           {lean: "Std.slicesConcat", variadic: true},
-	"slices.Repeat":           {lean: "Std.slicesRepeat"},
-	"sort.IntsAreSorted":      {lean: "Std.slicesIsSorted"},
-	"sort.StringsAreSorted":   {lean: "Std.slicesIsSorted"},
-	"sort.SearchInts":         {lean: "Std.sortSearchOrd"},
-	"sort.SearchStrings":      {lean: "Std.sortSearchOrd"},
-	"maps.Clone":              {lean: "Std.mapsClone"},
-	"maps.Copy":               {lean: "Std.mapsCopy", inout: []int{0}},
-	"maps.Equal":              {lean: "Std.mapsEqual"},
-	"maps.EqualFunc":          {lean: "Std.mapsEqualFunc"},
-	"maps.DeleteFunc":         {lean: "Std.mapsDeleteFunc", inout: []int{0}},
-	"cmp.Compare":             {lean: "Std.cmpCompare"},
-	"sort.Slice":              {lean: "Std.sortSlice", inout: []int{0}, lessSlice: true},
-	"sort.SliceStable":        {lean: "Std.sortSliceStable", inout: []int{0}, lessSlice: true},
-	"sort.Sort":               {lean: "Std.sortSlice", inout: []int{0}, sortIface: true},
-	"sort.Stable":             {lean: "Std.sortSliceStable", inout: []int{0}, sortIface: true},
-	"slices.SortFunc":         {lean: "Std.slicesSortFunc", inout: []int{0}},
-	"slices.SortStableFunc":   {lean: "Std.slicesSortStableFunc", inout: []int{0}},
-	"sort.Search":             {lean: "Std.sortSearch"},
-	"slices.IndexFunc":        {lean: "Std.slicesIndexFunc"},
-	"slices.ContainsFunc":     {lean: "Std.slicesContainsFunc"},
-	"slices.DeleteFunc":       {lean: "Std.slicesDeleteFunc", appendArg: true},
-	"slices.MaxFunc":          {lean: "Std.slicesMaxFunc"},
-	"slices.MinFunc":          {lean: "Std.slicesMinFunc"},
-	"slices.IsSortedFunc":     {lean: "Std.slicesIsSortedFunc"},
-	"slices.EqualFunc":        {lean: "Std.slicesEqualFunc"},
-	"slices.CompareFunc":      {lean: "Std.slicesCompareFunc"},
-	"slices.CompactFunc":      {lean: "Std.slicesCompactFunc", appendArg: true},
-	"slices.BinarySearchFunc": {lean: "Std.slicesBinarySearchFunc"},
-	"sort.SliceIsSorted":      {lean: "Std.sortSliceIsSorted", lessSlice: true},
-	"sort.Find":               {lean: "Std.sortFind"},
-	"slices.Replace":          {lean: "Std.slicesReplace", variadic: true, appendArg: true},
-	"slices.Clip":             {lean: "Std.slicesClip", alias: true},
-	"slices.Grow":             {lean: "Std.slicesGrow", appendArg: true},
-	"cmp.Less":                {lean: "Std.cmpLess"},
-	"cmp.Or":                  {lean: "Std.cmpOr", variadic: true},
-	"strings.IndexFunc":       {lean: "Std.stringsIndexFunc"},
-	"strings.LastIndexFunc":   {lean: "Std.stringsLastIndexFunc"},
-	"strings.TrimLeftFunc":    {lean: "Std.stringsTrimLeftFunc"},
-	"strings.TrimRightFunc":   {lean: "Std.stringsTrimRightFunc"},
-	"strings.TrimFunc":        {lean: "Std.stringsTrimFunc"},
-	"strings.Map":             {lean: "Std.stringsMap"},
-	"strings.FieldsFunc":      {lean: "Std.stringsFieldsFunc"},
+	"sort.Ints":                        {lean: "Std.sortInts", inout: []int{0}},
+	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
+	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
+	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
+	"strings.Index":                    {lean: "Std.stringsIndex", contract: "Strings.indexGo"},
+	"strings.IndexByte":                {lean: "Std.stringsIndexByte"},
+	"strings.IndexRune":                {lean: "Std.stringsIndexRune"},
+	"strings.ContainsRune":             {lean: "Std.stringsContainsRune"},
+	"strings.IndexAny":                 {lean: "Std.stringsIndexAny"},
+	"strings.ContainsAny":              {lean: "Std.stringsContainsAny"},
+	"strings.LastIndexAny":             {lean: "Std.stringsLastIndexAny"},
+	"strings.LastIndexByte":            {lean: "Std.stringsLastIndexByte"},
+	"strings.Compare":                  {lean: "Std.stringsCompare"},
+	"strings.Clone":                    {lean: "Std.stringsClone"},
+	"strings.CutPrefix":                {lean: "Std.stringsCutPrefix"},
+	"strings.CutSuffix":                {lean: "Std.stringsCutSuffix"},
+	"bytes.IndexRune":                  {lean: "Std.bytesIndexRune"},
+	"bytes.ContainsRune":               {lean: "Std.bytesContainsRune"},
+	"bytes.IndexAny":                   {lean: "Std.bytesIndexAny"},
+	"bytes.ContainsAny":                {lean: "Std.bytesContainsAny"},
+	"bytes.LastIndexAny":               {lean: "Std.bytesLastIndexAny"},
+	"bytes.LastIndexByte":              {lean: "Std.bytesLastIndexByte"},
+	"strings.LastIndex":                {lean: "Std.stringsLastIndex", contract: "Strings.lastIndexGo"},
+	"strings.Count":                    {lean: "Std.stringsCount", contract: "Strings.countGo"},
+	"strings.Cut":                      {lean: "Std.stringsCut"},
+	"strings.Contains":                 {lean: "Std.stringsContains", contract: "Strings.contains"},
+	"strings.HasSuffix":                {lean: "Std.stringsHasSuffix", contract: "Strings.hasSuffix"},
+	"strings.TrimPrefix":               {lean: "Std.stringsTrimPrefix", contract: "Strings.trimPrefix"},
+	"strings.TrimSuffix":               {lean: "Std.stringsTrimSuffix", contract: "Strings.trimSuffix"},
+	"strings.TrimSpace":                {lean: "Std.stringsTrimSpace", contract: "Strings.trimSpace"},
+	"strings.Trim":                     {lean: "Std.stringsTrim", contract: "Strings.trim"},
+	"strings.TrimLeft":                 {lean: "Std.stringsTrimLeft", contract: "Strings.trimLeft"},
+	"strings.TrimRight":                {lean: "Std.stringsTrimRight", contract: "Strings.trimRight"},
+	"strings.ToLower":                  {lean: "Std.stringsToLower", contract: "Strings.toLower"},
+	"strings.ToUpper":                  {lean: "Std.stringsToUpper", contract: "Strings.toUpper"},
+	"strings.EqualFold":                {lean: "Std.stringsEqualFold", contract: "Strings.equalFold"},
+	"strings.Fields":                   {lean: "Std.stringsFields", contract: "Strings.fieldsSlice"},
+	"strings.ToValidUTF8":              {lean: "Std.stringsToValidUTF8", contract: "Strings.toValidUTF8"},
+	"strings.Join":                     {lean: "Std.stringsJoin"},
+	"strings.Replace":                  {lean: "Std.stringsReplace"},
+	"strings.ReplaceAll":               {lean: "Std.stringsReplaceAll", contract: "Strings.replaceAll"},
+	"strings.Repeat":                   {lean: "Std.stringsRepeat"},
+	"strings.NewReplacer":              {lean: "Std.stringsNewReplacer", variadic: true},
+	"strconv.ParseUint":                {lean: "Std.strconvParseUint"},
+	"strconv.ParseInt":                 {lean: "Std.strconvParseInt"},
+	"strconv.ParseBool":                {lean: "Std.strconvParseBool"},
+	"strconv.Atoi":                     {lean: "Std.strconvAtoi"},
+	"strconv.Itoa":                     {lean: "Std.strconvItoa"},
+	"strconv.FormatInt":                {lean: "Std.strconvFormatInt"},
+	"strconv.FormatUint":               {lean: "Std.strconvFormatUint"},
+	"strconv.FormatBool":               {lean: "Std.strconvFormatBool"},
+	"strconv.AppendInt":                {lean: "Std.strconvAppendInt", appendArg: true},
+	"strconv.AppendUint":               {lean: "Std.strconvAppendUint", appendArg: true},
+	"strconv.AppendBool":               {lean: "Std.strconvAppendBool", appendArg: true},
+	"strconv.Quote":                    {lean: "Std.strconvQuote", contract: "Strconv.quoteGo"},
+	"strconv.QuoteToASCII":             {lean: "Std.strconvQuoteToASCII"},
+	"strconv.QuoteToGraphic":           {lean: "Std.strconvQuoteToGraphic"},
+	"strconv.QuoteRune":                {lean: "Std.strconvQuoteRune"},
+	"strconv.QuoteRuneToASCII":         {lean: "Std.strconvQuoteRuneToASCII"},
+	"strconv.QuoteRuneToGraphic":       {lean: "Std.strconvQuoteRuneToGraphic"},
+	"strconv.AppendQuote":              {lean: "Std.strconvAppendQuote", appendArg: true},
+	"strconv.AppendQuoteToASCII":       {lean: "Std.strconvAppendQuoteToASCII", appendArg: true},
+	"strconv.AppendQuoteToGraphic":     {lean: "Std.strconvAppendQuoteToGraphic", appendArg: true},
+	"strconv.AppendQuoteRune":          {lean: "Std.strconvAppendQuoteRune", appendArg: true},
+	"strconv.AppendQuoteRuneToASCII":   {lean: "Std.strconvAppendQuoteRuneToASCII", appendArg: true},
+	"strconv.AppendQuoteRuneToGraphic": {lean: "Std.strconvAppendQuoteRuneToGraphic", appendArg: true},
+	"strconv.QuotedPrefix":             {lean: "Std.strconvQuotedPrefix"},
+	"strconv.IsPrint":                  {lean: LibRoot + ".Unicode.IsPrint", lib: "Unicode"},
+	"strconv.IsGraphic":                {lean: LibRoot + ".Unicode.IsGraphic", lib: "Unicode"},
+	"strconv.Unquote":                  {lean: "Std.strconvUnquote"},
+	"strconv.UnquoteChar":              {lean: "Std.strconvUnquoteChar"},
+	"strconv.CanBackquote":             {lean: "Std.strconvCanBackquote"},
+	"sort.Strings":                     {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Sort":                      {lean: "Std.slicesSort", inout: []int{0}},
+	"slices.Contains":                  {lean: "Std.slicesContains"},
+	"slices.Index":                     {lean: "Std.slicesIndex"},
+	"slices.Equal":                     {lean: "Std.slicesEqual"},
+	"slices.Clone":                     {lean: "Std.slicesClone"},
+	"slices.Reverse":                   {lean: "Std.slicesReverse", inout: []int{0}},
+	"slices.Insert":                    {lean: "Std.slicesInsert", variadic: true, appendArg: true},
+	"slices.Delete":                    {lean: "Std.slicesDelete", appendArg: true},
+	"slices.Compact":                   {lean: "Std.slicesCompact", appendArg: true},
+	"slices.Max":                       {lean: "Std.slicesMax"},
+	"slices.Min":                       {lean: "Std.slicesMin"},
+	"slices.IsSorted":                  {lean: "Std.slicesIsSorted"},
+	"slices.BinarySearch":              {lean: "Std.slicesBinarySearch"},
+	"slices.Compare":                   {lean: "Std.slicesCompare"},
+	"slices.Concat":                    {lean: "Std.slicesConcat", variadic: true},
+	"slices.Repeat":                    {lean: "Std.slicesRepeat"},
+	"sort.IntsAreSorted":               {lean: "Std.slicesIsSorted"},
+	"sort.StringsAreSorted":            {lean: "Std.slicesIsSorted"},
+	"sort.SearchInts":                  {lean: "Std.sortSearchOrd"},
+	"sort.SearchStrings":               {lean: "Std.sortSearchOrd"},
+	"maps.Clone":                       {lean: "Std.mapsClone"},
+	"maps.Copy":                        {lean: "Std.mapsCopy", inout: []int{0}},
+	"maps.Equal":                       {lean: "Std.mapsEqual"},
+	"maps.EqualFunc":                   {lean: "Std.mapsEqualFunc"},
+	"maps.DeleteFunc":                  {lean: "Std.mapsDeleteFunc", inout: []int{0}},
+	"cmp.Compare":                      {lean: "Std.cmpCompare"},
+	"sort.Slice":                       {lean: "Std.sortSlice", inout: []int{0}, lessSlice: true},
+	"sort.SliceStable":                 {lean: "Std.sortSliceStable", inout: []int{0}, lessSlice: true},
+	"sort.Sort":                        {lean: "Std.sortSlice", inout: []int{0}, sortIface: true},
+	"sort.Stable":                      {lean: "Std.sortSliceStable", inout: []int{0}, sortIface: true},
+	"slices.SortFunc":                  {lean: "Std.slicesSortFunc", inout: []int{0}},
+	"slices.SortStableFunc":            {lean: "Std.slicesSortStableFunc", inout: []int{0}},
+	"sort.Search":                      {lean: "Std.sortSearch"},
+	"slices.IndexFunc":                 {lean: "Std.slicesIndexFunc"},
+	"slices.ContainsFunc":              {lean: "Std.slicesContainsFunc"},
+	"slices.DeleteFunc":                {lean: "Std.slicesDeleteFunc", appendArg: true},
+	"slices.MaxFunc":                   {lean: "Std.slicesMaxFunc"},
+	"slices.MinFunc":                   {lean: "Std.slicesMinFunc"},
+	"slices.IsSortedFunc":              {lean: "Std.slicesIsSortedFunc"},
+	"slices.EqualFunc":                 {lean: "Std.slicesEqualFunc"},
+	"slices.CompareFunc":               {lean: "Std.slicesCompareFunc"},
+	"slices.CompactFunc":               {lean: "Std.slicesCompactFunc", appendArg: true},
+	"slices.BinarySearchFunc":          {lean: "Std.slicesBinarySearchFunc"},
+	"sort.SliceIsSorted":               {lean: "Std.sortSliceIsSorted", lessSlice: true},
+	"sort.Find":                        {lean: "Std.sortFind"},
+	"slices.Replace":                   {lean: "Std.slicesReplace", variadic: true, appendArg: true},
+	"slices.Clip":                      {lean: "Std.slicesClip", alias: true},
+	"slices.Grow":                      {lean: "Std.slicesGrow", appendArg: true},
+	"cmp.Less":                         {lean: "Std.cmpLess"},
+	"cmp.Or":                           {lean: "Std.cmpOr", variadic: true},
+	"strings.IndexFunc":                {lean: "Std.stringsIndexFunc"},
+	"strings.LastIndexFunc":            {lean: "Std.stringsLastIndexFunc"},
+	"strings.TrimLeftFunc":             {lean: "Std.stringsTrimLeftFunc"},
+	"strings.TrimRightFunc":            {lean: "Std.stringsTrimRightFunc"},
+	"strings.TrimFunc":                 {lean: "Std.stringsTrimFunc"},
+	"strings.Map":                      {lean: "Std.stringsMap"},
+	"strings.FieldsFunc":               {lean: "Std.stringsFieldsFunc"},
 
 	"bytes.Equal":           {lean: "Std.bytesEqual", contract: "Bytes.equal"},
 	"bytes.Compare":         {lean: "Std.bytesCompare", contract: "Bytes.compare"},
@@ -910,9 +936,12 @@ func (t *translator) depNames(p *types.Package) Names {
 	return PackageNames(relPath(p.Path(), t.opts.modules[p.Path()]), p.Name())
 }
 
-// depModule gives the Lean namespace of another package of the program.
+// depModule gives the Lean namespace of another package of the program, from
+// the root: a parameter or a local with the name of the namespace (`q` of
+// package q) would else hide it, and `q.G` would be the method G of the
+// value (issue #265).
 func (t *translator) depModule(p *types.Package) string {
-	return t.depNames(p).Namespace
+	return "_root_." + t.depNames(p).Namespace
 }
 
 // depInOut gives the in-out parameters of a function of another package.
@@ -1089,6 +1118,9 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 		return m.lean
 	}
 	if t.isDep(fn.Pkg()) {
+		if t.depLeftOut(nil, fn) {
+			return "sorry"
+		}
 		t.useDep(fn.Pkg())
 		prefix := t.depModule(fn.Pkg()) + "."
 		if sig.Recv() != nil {
@@ -1115,10 +1147,11 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 // package. In `def T.m` and in `structure T`, Lean opens the namespace T, so
 // it reads `f` as the field or the method `T.f` of T (in `def T.f`, as the
 // function itself), not as the name of the package. Then the name is the
-// full name.
+// full name, from the root: a parameter or a local with the name of the
+// namespace would else hide it (issue #265).
 func (t *translator) qualified(name string) string {
 	if t.ns != nil && t.hasMember(t.ns, name) {
-		return t.names().Namespace + "." + leanName(name)
+		return "_root_." + t.names().Namespace + "." + leanName(name)
 	}
 	return leanName(name)
 }
@@ -1785,6 +1818,7 @@ func (t *translator) run() (*Result, error) {
 	res.Deps = deps
 	res.State = len(t.stateFields()) > 0
 	res.MemName = t.memName()
+	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
 	if t.usesAny {

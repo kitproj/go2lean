@@ -812,6 +812,12 @@ func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
 	if f.mut[obj] {
 		kw = "let mut"
 	}
+	// Only a checked Lookup local has this type. General *flag.Flag
+	// values would allow an untracked alias of the registered flag.
+	if f.flagLookupLocal(obj, at) {
+		f.line(ind, fmt.Sprintf("let %s : Option Go2Lean.Flag := %s", n, strip(value)))
+		return
+	}
 	f.line(ind, fmt.Sprintf("%s %s : %s := %s", kw, n, f.t.leanType(obj.Type(), at), strip(value)))
 }
 
@@ -1019,6 +1025,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 	case *ast.Ident:
 		return x, nil, true
 	case *ast.SelectorExpr:
+		if t.flagSetUsage(x) {
+			t.unsupported(x, "the Usage callback of flag.FlagSet")
+			return nil, nil, false
+		}
 		root, steps, ok := f.path(x.X, ind)
 		if t.isPointer(x.X) {
 			steps = append(steps, step{kind: 'd'})
@@ -1376,6 +1386,9 @@ func (t *translator) aliasCall(e ast.Expr) (string, bool) {
 	c, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
 		return "", false
+	}
+	if t.flagSetMethod(c, "Args") {
+		return "flag.FlagSet.Args", true
 	}
 	if op := t.stateOpOf(c); op != nil {
 		// b.Bytes() shares memory with the buffer.

@@ -125,4 +125,41 @@ theorem ReadN.correct : ReadN.spec := by
   go_verify [ReadN]
 go_spec ReadN.correct
 
+theorem FreshFlags.correct : FreshFlags.spec := by
+  intro name i
+  vcgen [FreshFlags]
+  all_goals simp_all [Std.flagLookup, show (default : Slice (GoString × Flag)).data = #[] from rfl, show (default : Slice GoString).data = #[] from rfl, Slice.size]
+go_spec FreshFlags.correct
+
+theorem FlagInfo.correct : FlagInfo.spec := by
+  intro fs name i
+  cases fs <;> vcgen [FlagInfo]
+  all_goals simp_all [Slice.size]
+  intro h hi
+  rw [Array.getElem?_eq_none (by change _ ≤ i.toInt.toNat; omega)]
+  rfl
+go_spec FlagInfo.correct
+
+theorem FlagArgs.correct : FlagArgs.spec := by
+  intro fs
+  go_verify [FlagArgs]
+go_spec FlagArgs.correct
+
+theorem EmptyFlags.correct : EmptyFlags.spec := by
+  intro name
+  vcgen [EmptyFlags]
+  all_goals simp_all [Std.flagLookup, show (default : Slice (GoString × Flag)).data = #[] from rfl, show (default : Slice GoString).data = #[] from rfl, Slice.size]
+go_spec EmptyFlags.correct
+
+theorem FlagDetails.correct : FlagDetails.spec := by
+  intro fs key
+  go_verify [FlagDetails]
+go_spec FlagDetails.correct
+
+theorem FreshLookup.correct : FreshLookup.spec := by
+  intro name key
+  vcgen [FreshLookup]
+  all_goals simp_all [Std.flagLookup, show (default : Slice (GoString × Flag)).data = #[] from rfl]
+go_spec FreshLookup.correct
+
 end examples.osfiles
