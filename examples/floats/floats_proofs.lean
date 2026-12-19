@@ -140,4 +140,14 @@ theorem FromBits32.correct : FromBits32.spec := by
   go_verify [FromBits32]
 go_spec FromBits32.correct
 
+theorem Negative.correct : Negative.spec := by
+  intro x
+  go_verify [Negative]
+go_spec Negative.correct
+
+theorem WithSign.correct : WithSign.spec := by
+  intro x s
+  go_verify [WithSign]
+go_spec WithSign.correct
+
 end examples.floats

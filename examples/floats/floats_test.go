@@ -111,3 +111,12 @@ func TestMathFunctions(t *testing.T) {
 		t.Error("Bits32")
 	}
 }
+
+func TestSign(t *testing.T) {
+	if !Negative(math.Copysign(0, -1)) || Negative(0) || !Negative(-2) {
+		t.Error("Negative")
+	}
+	if WithSign(3, -1) != -3 || WithSign(-3, 1) != 3 || !math.Signbit(WithSign(0, -5)) {
+		t.Error("WithSign")
+	}
+}

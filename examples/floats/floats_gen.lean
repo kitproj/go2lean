@@ -306,4 +306,22 @@ abbrev FromBits32.spec : Prop :=
   ∀ (b : UInt32),
     ⦃ True ⦄ FromBits32 b ⦃ fun _ => True ⦄
 
+/-- `func Negative(x float64) bool` (floats.go:269) -/
+def Negative (x : Float) : GoM Bool := do
+  return (← Std.mathSignbit x)
+
+/-- The contract of `Negative`. -/
+abbrev Negative.spec : Prop :=
+  ∀ (x : Float),
+    ⦃ True ⦄ Negative x ⦃ fun _ => True ⦄
+
+/-- `func WithSign(x float64, s float64) float64` (floats.go:276) -/
+def WithSign (x : Float) (s : Float) : GoM Float := do
+  return (← Std.mathCopysign x s)
+
+/-- The contract of `WithSign`. -/
+abbrev WithSign.spec : Prop :=
+  ∀ (x : Float) (s : Float),
+    ⦃ True ⦄ WithSign x s ⦃ fun _ => True ⦄
+
 end examples.floats

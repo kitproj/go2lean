@@ -261,3 +261,18 @@ func Bits32(x float32) uint32 {
 func FromBits32(b uint32) float32 {
 	return math.Float32frombits(b)
 }
+
+// Negative tells whether the sign bit of x is set, so also for -0 and a NaN with
+// the sign bit.
+//
+//lean:ensures true
+func Negative(x float64) bool {
+	return math.Signbit(x)
+}
+
+// WithSign gives the magnitude of x with the sign of s.
+//
+//lean:ensures true
+func WithSign(x, s float64) float64 {
+	return math.Copysign(x, s)
+}
