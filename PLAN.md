@@ -1205,3 +1205,18 @@ If they are not, we change the encoding before we write the translator.
 - Blockers, for the owners of the areas: the round trip `Parse(u.String()) == u` needs the model of `encoding/hex.Encode` (in another PR); `ParseBytes` needs `fmt.Errorf` with a `[]byte` argument. Both are standard library models.
 - Left: a CI job (nightly, and on each PR that changes the translator); the other five modules of #255; a check of the patch by Go tokens (the line check would accept a `//` line in a raw string); a `go_simp` lemma for the size of a slice literal, and the length of an array in the model, so that the uuid proofs need fewer lemmas.
 - README table: no change. The corpus measures the tools, and adds no Go construct or model.
+
+### 8.73 `go2lean mutate`, and the weak contracts of the examples (issue #186)
+
+- What #186 asks: a measure of how strong a contract is. A contract that says too little proves as easily as a good one.
+- New: `go2lean mutate` (`internal/mutate`, `cmd/go2lean/mutate.go`). It changes one token of a function (a comparison, an operator, an index, a condition, a deleted statement, a zero result), translates the mutant in memory and runs the proof file on it. A mutant that still proves is a survivor. A survivor that gives the same Go results on the `run-diff` inputs is "probably equivalent" and is not counted.
+- New: `//lean:weak <reason>` marks a contract that is weak on purpose. `mutate` lists it and does not count its survivors. The reason is required.
+- Decided: a mutant is a byte edit at a token, not a printed AST, so the comments and the line numbers stay the same and the proof file needs no change.
+- Decided: a proof counts only if the theorem is in the kernel environment. A proof that runs out of heartbeats has a name in the environment and no axioms, so the first version counted it as proved.
+- Result, with at most 6 mutants per function, 53 of the 54 example packages: 662 functions, 1483 mutants, 856 killed, 501 survived, 126 probably equivalent, 0 lost. 256 functions have a survivor.
+- Done, all mutants, no survivor unless stated: `abs`, `numbers`, `appends` (1 survivor left in `AppendKeys`: `i > 0` to `i >= 0`), `shapes`, `port`, `fraction`, `wordcount`, `state`, `features`, `parse`.
+- Left, the examples in Claude's areas (survivors before any change, all mutants): `funcs` 23 (`Adder`, `CountAbove`, `byAge.Less`, `byOldest.Less`, `KeepNonNegative`, `FirstNegativeIndex`, `OnePerAge`), `funcfields` 6 (`Range.Clamp`, `Run`, `CountTo`), `progress` 5 (`Progress.N`, `Progress.IsValid`, `RecoverIndexFromNodeName`, `GenerateNodeName`), `errs` 39 (`KeyError.Error`, `KeyError.Unwrap`, `PtrError.Unwrap`, `Text`, `KeyText`, `PtrErrorf`, `NumErrFunc`, `NumErrNum`, `NumErrIsSyntax`, `Build`, `SentinelBits`, `ValueBits`, `Classify`); then `semantics`, `lang`, `aliases`, `syncs`, `iosync` and the others. For each survivor: a stronger contract, or `//lean:weak` with the reason.
+- Left, for Codex: the examples of the standard library models (`floats`, `osfiles`, `timefuncs`, `clock`, `regexps` and the others). Run `go2lean mutate ./examples/<pkg>` for the list.
+- Left: a nightly CI job that runs `mutate` on the examples, when they have no survivor; `mutate` for `//lean:system` programs; the `go test` error on the `CountTo` mutant of `funcfields` that deletes a statement (the equivalence test of that mutant does not run).
+- Left, the issues that reuse this engine or come after it: mutation of the translator (#187), the coverage of `run-diff` (#189), the benchmark of agents (#190).
+- README table: the Tooling row has `mutate` and links #186. No change to the percentage.
