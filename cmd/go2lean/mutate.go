@@ -490,7 +490,9 @@ var leanImportRE = regexp.MustCompile(`(?m)^import[ \t]+(\S+)[ \t]*\r?\n`)
 // import of the model, then a command that prints, for target number i,
 // "GO2LEAN_MUTATE i s". s is "proved" if the theorem F.correct is there and
 // does not use sorry (Lean puts sorry in place of a proof that fails),
-// "nomodel" if the model F is not there, and else "failed".
+// "nomodel" if the model F is not there, and else "failed". It looks in the
+// environment of the kernel: Lean checks a theorem in the background, and a
+// theorem whose proof ran out of heartbeats has a name and no proof.
 func mutantLean(gen, proofs, genModule, namespace string, targets []*mutTarget) string {
 	var b strings.Builder
 	seen := map[string]bool{genModule: true}
@@ -505,7 +507,7 @@ func mutantLean(gen, proofs, genModule, namespace string, targets []*mutTarget) 
 	b.WriteString(leanImportRE.ReplaceAllString(gen, ""))
 	b.WriteString("\n")
 	b.WriteString(leanImportRE.ReplaceAllString(proofs, ""))
-	b.WriteString("\nopen Lean Elab Command in\nrun_cmd do\n  let env ← getEnv\n  for (i, d, t) in ([\n")
+	b.WriteString("\nopen Lean Elab Command in\nrun_cmd do\n  let kenv := (← getEnv).checked.get\n  for (i, d, t) in ([\n")
 	for i, t := range targets {
 		sep := ","
 		if i == len(targets)-1 {
@@ -514,8 +516,8 @@ func mutantLean(gen, proofs, genModule, namespace string, targets []*mutTarget) 
 		fmt.Fprintf(&b, "      (%d, `%s.%s, `%s.%s.correct)%s\n", i, namespace, t.fn.Name, namespace, t.fn.Name, sep)
 	}
 	b.WriteString(`    ] : List (Nat × Name × Name)) do
-    let s ← if !env.contains d then pure "nomodel"
-      else if !env.contains t then pure "failed"
+    let s ← if (kenv.find? d).isNone then pure "nomodel"
+      else if (kenv.find? t).isNone then pure "failed"
       else do
         let axs ← liftCoreM (collectAxioms t)
         pure (if axs.contains ` + "``sorryAx" + ` then "failed" else "proved")
