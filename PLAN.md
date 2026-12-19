@@ -1,6 +1,19 @@
 # go2lean: project plan
 
-Status: draft 11, 2026-12-07, with the M0 to M7 results, issue #12, unicode/utf8, string functions and tranche 1 of the library models (sections 8.1 to 8.12). All the milestones are done. Alex can overrule each line that starts with "Decided:".
+Status: draft 12, 2026-12-19. Milestones M0 to M7 are done, and section 8 records their results. Section 0 says what comes next. Alex can overrule each line that starts with "Decided:".
+
+## 0. What to work on next
+
+Work from the top of this list, in your areas (AGENTS.md). Skip an item that has an open claim, and take the next one. Each step links its issues.
+
+1. **Unsound translations.** An open `bug` issue for a translation that proves something false about the Go code comes before everything else.
+2. **Soundness tests from outside corpora** (section 3.4): the programs of `OathTech/golean` (#301), then Goose's semantics tests (#302). Each difference they find is a step 1 issue.
+3. **Guardrail, version 1** (#299): `contracts.lock`, so that a changed contract fails the build. It is what makes go2lean a guardrail for agents (README, "Use it as a guardrail").
+4. **The GA bar** (#255), in the order it lists its items.
+5. **The model of Go** (section 3.4): the inventory of the standard library (#303), a status for each part of the model (#304), the four rules for the hand-written models (#305, with #306 first), and a guide to the library (#307).
+6. **Guardrail, version 2** (#300): accept a stronger contract and reject a weaker one.
+
+When a step is done, or the order changes, update this list in the same PR.
 
 ## 1. Goal
 
