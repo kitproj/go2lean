@@ -237,11 +237,14 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || len(ph) == 0:
+		case !gok || !lok || (len(ph) == 0 && len(opaqueOfModels(libraryDir(leanDir), reach[c.fn.Name])) == 0):
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
 			kind = 2
+			if len(ph) == 0 {
+				ph = opaqueOfModels(libraryDir(leanDir), reach[c.fn.Name])
+			}
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
 		}
 		if len(ph) > 0 && agree {
@@ -499,9 +502,11 @@ func libOpaque(leanDir string) map[string][]string {
 // libraryDir is the directory of the Go2Lean library for the Lake project
 // leanDir: leanDir itself (the go2lean repository), or the package that the
 // project requires as "go2lean" (a path in lakefile.toml, or a downloaded
-// .lake/packages/go2lean). Without this a module outside the repository
-// (the corpora) would have no model of the library to read the placeholders
-// from, and a call that reaches an opaque reader would be a mismatch.
+// .lake/packages/go2lean). A module outside the repository has no Go2Lean
+// in leanDir, so the placeholders of the models that its calls reach are
+// unknown from the usual lookup. They are read from here only for a call
+// whose results differ from Go's (see compare): a call that agrees stays a
+// comparison, as it was.
 func libraryDir(leanDir string) string {
 	has := func(d string) bool {
 		_, err := os.Stat(filepath.Join(d, "Go2Lean"))
@@ -538,7 +543,6 @@ func libraryDir(leanDir string) string {
 }
 
 func computeLibOpaque(leanDir string) map[string][]string {
-	leanDir = libraryDir(leanDir)
 	files, _ := filepath.Glob(filepath.Join(leanDir, "Go2Lean", "*.lean"))
 	sub, _ := filepath.Glob(filepath.Join(leanDir, "Go2Lean", "*", "*.lean"))
 	files = append(files, sub...)
