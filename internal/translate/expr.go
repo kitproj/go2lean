@@ -1453,6 +1453,11 @@ func netInterfaceField(name string) string {
 func (f *funcCtx) copyTerm(c *ast.CallExpr) string {
 	t := f.t
 	dst := t.typeOf(c.Args[0])
+	if n, ok := types.Unalias(dst).(*types.Named); ok && n.Obj().Pkg() != nil && isStdPath(n.Obj().Pkg().Path()) {
+		// net.IP and the other slices of the standard library have a model that
+		// the program only reads.
+		return t.unsupported(c, "copy to a value of the type "+types.TypeString(dst, t.qualifier)+" of the standard library (its model is read-only)")
+	}
 	if _, ok := dst.Underlying().(*types.Slice); !ok {
 		return t.unsupported(c, "copy to a value that is not a slice")
 	}
