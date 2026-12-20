@@ -169,6 +169,9 @@ type Result struct {
 	// name of the state.
 	State   bool
 	MemName string
+	// Unicode are the models that the code uses whose results depend on the
+	// Unicode tables (TargetUnicode); see toolchain.go.
+	Unicode []string
 
 	// kept and why are what the model has and why it leaves out the
 	// others (see depModel).
@@ -177,6 +180,8 @@ type Result struct {
 	// capTaint gives the functions that can reach a slice expression with
 	// an upper bound that can be more than the length (reslice.go).
 	capTaint map[string]bool
+	// bufGrow and bufUnread tell if the program calls bytes.Buffer.Grow, and UnreadByte or UnreadRune (bufcap.go).
+	bufGrow, bufUnread bool
 }
 
 // A Dep is another package of the program that a package calls.
@@ -464,6 +469,8 @@ type translator struct {
 	// capTaint is the set of the functions of the package that reach a
 	// reslice (reslice.go), once it is computed.
 	capTaint map[types.Object]bool
+	// bufGrow and bufUnread: see checkBufferCapacity.
+	bufGrow, bufUnread bool
 	// capByName gives the methods of the package by name.
 	capByName      map[string][]types.Object
 	capTypeMethods map[types.Object][]types.Object
@@ -1894,6 +1901,7 @@ func (t *translator) run() (*Result, error) {
 	res.Always = t.always
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
+	t.checkBufferCapacity()
 	t.checkUnusedDirectives()
 
 	if len(t.errs) > 0 {
@@ -1936,8 +1944,17 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	res.capTaint = t.capTaintNames()
+	res.bufGrow, res.bufUnread = t.bufGrow, t.bufUnread
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
+	if !t.opts.Lib {
+		// The proof is about the Unicode tables of the target Go (#469).
+		res.Unicode = UnicodeUses(res.Gen)
+		if note := AssumptionNote(res.Unicode); note != "" {
+			const mark = "`go2lean gen` overwrites this file.\n"
+			res.Gen = strings.Replace(res.Gen, mark, mark+"-- Unicode: this model "+note+".\n", 1)
+		}
+	}
 	if t.usesAny {
 		res.Any = t.anyCases(res.Structs, namedOK)
 	}
