@@ -55,3 +55,31 @@ func TestToolchainMatches(t *testing.T) {
 		t.Fatalf("the go command gives %+v", tc)
 	}
 }
+
+// TestInventoryUnicodeModelsListed: each model that the library inventory
+// (cmd/stdinventory/status.tsv) marks as an assumption about Unicode 17 or
+// Go 1.24 is in unicodeUseRE, so that check and run-diff say so.
+func TestInventoryUnicodeModelsListed(t *testing.T) {
+	src, err := os.ReadFile("../../cmd/stdinventory/status.tsv")
+	if err != nil {
+		t.Skip("no inventory:", err)
+	}
+	n := 0
+	for _, l := range strings.Split(string(src), "\n") {
+		f := strings.Split(l, "\t")
+		if len(f) < 5 || f[2] != "assumption" || !(strings.Contains(f[4], "Unicode") || strings.Contains(f[4], "Go 1.24")) {
+			continue
+		}
+		file, sym, _ := strings.Cut(f[3], ":")
+		if strings.HasPrefix(file, "Gen/") {
+			continue // the translated unicode package: found as Go2Lean.Unicode.*
+		}
+		n++
+		if len(UnicodeUses("Std."+sym)) == 0 {
+			t.Errorf("%s (%s) depends on the Unicode tables and is not in unicodeUseRE", f[0], sym)
+		}
+	}
+	if n == 0 {
+		t.Error("no Unicode model in the inventory: did its format change?")
+	}
+}

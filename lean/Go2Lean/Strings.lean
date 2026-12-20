@@ -28,12 +28,9 @@ each model with Go.
 | `fmt.Sprintf(format, args...)` | `Std.fmtSprintf` |
 | `fmt.Sprint(args...)` | `Std.fmtSprint` |
 
-Some text is only partly known. `fmt.Errorf` gives `errorfText format args`,
-`strings.ToLower` of a string that is not ASCII gives `toLowerText s`, and
-`strconv` puts `quoteText s` in place of `strconv.Quote(s)`. These are
-`opaque`: a proof cannot know their bytes, only that the same arguments give
-the same text. The compiled model gives a marker that the differential test
-reads as "any text". `fmt.Sprintf` gives `sprintfText format args` and
+The text of `fmt.Errorf` is known for the same plain verbs as `fmt.Sprintf`
+and for a single plain %q of a string or unnamed byte slice.
+Unsupported formats use an opaque fallback.
 `fmt.Sprint` gives `sprintText args`: the model knows the text of `%d`,
 `%s`, `%t` and `%v` of integers, strings and bools (see "The text of
 `fmt.Sprintf`" below), and else it is `opaque` too.
@@ -43,6 +40,8 @@ The translator gives the arguments of a `fmt` function as `fmtArg` and
 list of arguments have the same arguments in Go, and give the same text.
 -/
 import Go2Lean.Str
+import Go2Lean.CaseData
+import Go2Lean.QuoteCore
 import Go2Lean.Show
 
 open Std.WP
@@ -86,8 +85,13 @@ end GoString
 /-- Bytes that the differential test reads as "any text". -/
 def unknownText : GoString := GoString.ofList [0, 63, 0]
 
-/-- The text of `strconv.Quote(s)`. The model does not know it. -/
-opaque quoteText : GoString → GoString := fun _ => placeholder "quoteText" fun _ => unknownText
+/-- The full quoted string, including the two double quotes. -/
+def quoteText (s : GoString) : GoString :=
+  GoString.ofBytes (Strconv.quote s.data 34 false false)
+
+theorem quoteText_data (s : GoString) (h : (Strconv.quote s.data 34 false false).length < 2^63) :
+    (quoteText s).data.toList = Strconv.quote s.data 34 false false :=
+  GoString.ofBytes_data h
 
 /-- An argument of a `fmt` function, with its basic Go type `ty` (such as
 "int" or "string"). `int ty v`: a value of a signed integer type, as an
@@ -139,48 +143,6 @@ def fmtArg {α : Type} [FmtVal α] (ty : String) (x : α) : FmtArg := FmtVal.fmt
 /-- An `error` argument of a `fmt` function. The translator permits only
 verbs that print the text of an error (or "<nil>"), not its dynamic type. -/
 def fmtErrArg (e : Option Err) : FmtArg := .err e
-
-/-- The text of `fmt.Errorf(format, args...)`. It is not `sprintfText`:
-`fmt.Errorf` reads `%w`, and `fmt.Sprintf` does not. The model does not know
-it. -/
-opaque errorfText : GoString → List FmtArg → GoString := fun _ _ => placeholder "errorfText" fun _ => unknownText
-
-/-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
-`errors.New`, so it wraps no error. -/
-def errorf (format : GoString) (args : List FmtArg) : Option Err :=
-  some (.new none (errorfText format args))
-
-/-- Go `fmt.Errorf(format, args...)` with one `%w` verb: `w` is its argument
-(nil if it is nil or not an `error`). `errors.Unwrap` gives `w`. -/
-def errorfW (format : GoString) (args : List FmtArg) (w : Option Err) : Option Err :=
-  some (.wrap (errorfText format args) w)
-
-/-- Go `fmt.Errorf(format, args...)` with two or more `%w` verbs: `ws` are
-their arguments of type `error`, in order. Go keeps the errors that are not
-nil. `errors.Unwrap` gives nil. -/
-def errorfWs (format : GoString) (args : List FmtArg) (ws : List (Option Err)) : Option Err :=
-  some (.wrapList (errorfText format args) (ws.filterMap id))
-
-@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List FmtArg) :
-    (errorf format args = none) ↔ False := by
-  simp [errorf]
-
-@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List FmtArg) :
-    (errorf format args).isSome = true := rfl
-
-@[simp, go_simp] theorem errorfW_ne_none (format : GoString) (args : List FmtArg) (w : Option Err) :
-    (errorfW format args w = none) ↔ False := by
-  simp [errorfW]
-
-@[simp, go_simp] theorem errorfW_isSome (format : GoString) (args : List FmtArg) (w : Option Err) :
-    (errorfW format args w).isSome = true := rfl
-
-@[simp, go_simp] theorem errorfWs_ne_none (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
-    (errorfWs format args ws = none) ↔ False := by
-  simp [errorfWs]
-
-@[simp, go_simp] theorem errorfWs_isSome (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
-    (errorfWs format args ws).isSome = true := rfl
 
 /-! ## strings -/
 
@@ -236,7 +198,8 @@ def splitBytes (s sep : GoString) : List (List UInt8) :=
   if sep.data.size = 0 then explodeFrom s.data 0
   else splitAux sep.data.toList s.data.toList 0 []
 
-/-- Go `strings.Split(s, sep)`. -/
+/-- Go `strings.Split(s, sep)`. Status: exact.
+[Go 1.24.11, src/strings/strings.go:291–319](https://github.com/golang/go/blob/go1.24.11/src/strings/strings.go#L291-L319) -/
 def split (s sep : GoString) : List GoString := (splitBytes s sep).map GoString.ofBytes
 
 theorem length_split (s sep : GoString) : (split s sep).length ≤ s.size + 1 := by
@@ -334,7 +297,8 @@ def indexGo (s sub : GoString) : Int64 :=
   | some k => Int64.ofNat k
   | none => -1
 
-/-- Go `strings.Cut(s, sep)`: the bytes before and after the first `sep`. -/
+/-- Go `strings.Cut(s, sep)`: the bytes before and after the first `sep`. Status: exact.
+[Go 1.24.11, src/internal/stringslite/strings.go:108–113](https://github.com/golang/go/blob/go1.24.11/src/internal/stringslite/strings.go#L108-L113) -/
 def cut (s sep : GoString) : GoString × GoString × Bool :=
   match index s sep with
   | some k => (GoString.ofBytes (s.data.toList.take k),
@@ -420,7 +384,35 @@ theorem cut_spec (s sep : GoString) :
     omega
   · simp
 
-/-- Go `strings.Contains(s, sub)`: `strings.Index(s, sub) >= 0`. -/
+/-- A successful cut splits the input at the first separator. A failed
+cut certifies absence and returns the original input and an empty suffix. -/
+structure IsCut (s sep : GoString) (r : GoString × GoString × Bool) : Prop where
+  hit : r.2.2 = true → s.data.toList = r.1.data.toList ++ sep.data.toList ++ r.2.1.data.toList ∧
+    ∀ i, i < r.1.size → ¬ sep.data.toList <+: s.data.toList.drop i
+  miss : r.2.2 = false → r.1 = s ∧ r.2.1 = default ∧
+    ∀ i, i ≤ s.size → ¬ sep.data.toList <+: s.data.toList.drop i
+
+@[go_simp] theorem cut_first (s sep : GoString) : IsCut s sep (cut s sep) := by
+  unfold cut
+  split
+  · rename_i k hk
+    have hs := s.size_lt
+    have hle := index_le s sep k hk
+    obtain ⟨_, _, ⟨t, ht⟩, hfirst⟩ := indexFrom_some _ _ 0 k hk
+    simp only [Nat.sub_zero] at ht hfirst
+    refine ⟨fun _ => ?_, by simp⟩
+    simp only [GoString.size]
+    rw [← Array.length_toList (xs := (GoString.ofBytes _).data),
+      GoString.ofBytes_data (by simp; omega), GoString.ofBytes_data (by simp; omega)]
+    constructor
+    · rw [← List.drop_drop, ← ht, ← Array.length_toList (xs := sep.data), List.drop_left, List.append_assoc, ht, List.take_append_drop]
+    · simpa [List.length_take, Array.length_toList, Nat.min_eq_left (show k ≤ s.data.size by
+        simp only [GoString.size] at hle; omega)] using fun i => hfirst i (Nat.zero_le i)
+  · rename_i hk
+    exact ⟨by simp, fun _ => ⟨rfl, rfl, fun i _ => indexFrom_none _ _ 0 hk i (Nat.zero_le i)⟩⟩
+
+/-- Go `strings.Contains(s, sub)`: `strings.Index(s, sub) >= 0`. Status: exact.
+[Go 1.24.11, src/strings/strings.go:62–64](https://github.com/golang/go/blob/go1.24.11/src/strings/strings.go#L62-L64) -/
 def contains (s sub : GoString) : Bool := (index s sub).isSome
 
 theorem contains_iff (s sub : GoString) :
@@ -667,7 +659,8 @@ theorem trimSpaceBytes_spec (l : List UInt8) :
     exact absurd this (by simp)
 
 
-/-- Go `strings.TrimSpace(s)`. -/
+/-- Go `strings.TrimSpace(s)`. Status: exact.
+[Go 1.24.11, src/strings/strings.go:1089–1121](https://github.com/golang/go/blob/go1.24.11/src/strings/strings.go#L1089-L1121) -/
 def trimSpace (s : GoString) : GoString := GoString.ofBytes (trimSpaceBytes s.data.toList)
 
 theorem trimSpace_data (s : GoString) : (trimSpace s).data.toList = trimSpaceBytes s.data.toList := by
@@ -679,7 +672,7 @@ theorem trimSpace_data (s : GoString) : (trimSpace s).data.toList = trimSpaceByt
 
 /-- `strings.TrimSpace`: the result is `s` with white space runes removed
 at the start and at the end, and it does not start or end with one. -/
-theorem trimSpace_spec (s : GoString) :
+@[go_simp] theorem trimSpace_spec (s : GoString) :
     (∃ a b, IsSpaces a ∧ IsSpaces b ∧ s.data.toList = a ++ (trimSpace s).data.toList ++ b) ∧
     startsWithSpace (trimSpace s).data.toList = false ∧
     endsWithSpace (trimSpace s).data.toList = false := by
@@ -743,31 +736,149 @@ theorem length_joinBytes (elems : List GoString) (sep : GoString) :
     List.map_map]
   rfl
 
-/-- `strings.Join(elems, sep)` panics: the length of the result is more
-than the largest `int`, as Go checks it. -/
+/-- Go's overflow checks. The separator check also rejects equality with
+the truncated quotient, even if the final byte count would fit. -/
 def joinPanics (elems : List GoString) (sep : GoString) : Bool :=
   2 ≤ elems.length &&
     ((0 < sep.size && (2 ^ 63 - 1) / (elems.length - 1) ≤ sep.size) ||
       decide (2 ^ 63 - 1 < sep.size * (elems.length - 1) + sizes elems))
 
 /-- Go `strings.Join(elems, sep)`, for contracts: the result when it does
-not panic. -/
+not panic. Status: exact.
+[Go 1.24.11, src/strings/strings.go:483–513](https://github.com/golang/go/blob/go1.24.11/src/strings/strings.go#L483-L513) -/
 def join (elems : List GoString) (sep : GoString) : GoString := GoString.ofBytes (joinBytes elems sep)
+
+/-- For a nonempty separator, split at the first match, then resume after
+the entire separator. Testing against the full remaining input rules out
+earlier matches that overlap the delimiter. -/
+inductive SplitAtFirst (sep : List UInt8) : List UInt8 → List (List UInt8) → Prop where
+  | last (s) (miss : ∀ i, i < s.length → ¬ sep <+: s.drop i) : SplitAtFirst sep s [s]
+  | step (a b parts) (first : ∀ i, i < a.length → ¬ sep <+: (a ++ sep ++ b).drop i)
+      (rest : SplitAtFirst sep b parts) : SplitAtFirst sep (a ++ sep ++ b) (a :: parts)
+
+private theorem splitAux_first (sep l : List UInt8) (hs : sep ≠ []) (k : Nat) (cur : List UInt8)
+    (h : ∀ i, i < cur.length → ¬ sep <+: (cur.reverse ++ l.drop k).drop i) :
+    SplitAtFirst sep (cur.reverse ++ l.drop k) (splitAux sep l k cur) := by
+  induction l generalizing k cur with
+  | nil =>
+    simp only [List.drop_nil, List.append_nil, splitAux] at *
+    exact .last _ (by simpa using h)
+  | cons c rest ih =>
+    cases k with
+    | succ k => exact ih k cur h
+    | zero =>
+      simp only [List.drop_zero, splitAux] at *
+      split
+      · rename_i hp
+        obtain ⟨s0, ss, rfl⟩ := List.exists_cons_of_ne_nil hs
+        obtain ⟨t, ht⟩ := List.isPrefixOf_iff_prefix.mp hp
+        simp only [List.cons_append, List.cons.injEq] at ht
+        obtain ⟨rfl, rfl⟩ := ht
+        rw [← List.cons_append, ← List.append_assoc]
+        refine .step _ _ _ ?_ ?_
+        · simpa using h
+        · simpa using ih ((s0 :: ss).length - 1) [] (by simp)
+      · rename_i hp
+        have hnext : ∀ i, i < (c :: cur).length → ¬ sep <+: ((c :: cur).reverse ++ rest.drop 0).drop i := by
+          simp only [List.reverse_cons, List.append_assoc, List.singleton_append, List.drop_zero, List.length_cons]
+          intro i hi
+          by_cases hi' : i < cur.length
+          · exact h i hi'
+          · have : i = cur.reverse.length := by simp; omega
+            rw [this, List.drop_left]
+            exact fun hpre => hp (List.isPrefixOf_iff_prefix.mpr hpre)
+        simpa using ih 0 (c :: cur) hnext
+
+theorem SplitAtFirst.reassemble {sep s parts} (h : SplitAtFirst sep s parts) :
+    sep.intercalate parts = s := by
+  induction h with
+  | last => simp
+  | step a b parts _ rest ih =>
+    cases parts with
+    | nil => cases rest
+    | cons => rw [List.intercalate_cons_cons, ih, List.append_assoc]
+
+private theorem explodeFrom_flatten (b : Array UInt8) (i : Nat) :
+    (explodeFrom b i).flatten = b.toList.drop i := by
+  rw [explodeFrom]
+  split
+  · rw [List.flatten_cons, explodeFrom_flatten, Array.toList_extract]
+    simpa [List.extract] using List.take_append_drop (max (GoString.decodeAt b i).2 1) (b.toList.drop i)
+  · simp [List.drop_eq_nil_of_le (by simp; omega : b.toList.length ≤ i)]
+termination_by b.size - i
+decreasing_by have : 1 ≤ max (GoString.decodeAt b i).2 1 := Nat.le_max_right _ _; omega
+
+/-- Split on rune boundaries for an empty separator, or on successive
+leftmost non-overlapping matches. Joining the parts recovers every byte. -/
+structure IsSplit (s sep : GoString) (parts : List GoString) : Prop where
+  runes : sep.size = 0 → parts.map (·.data.toList) = explodeFrom s.data 0
+  cuts : sep.size ≠ 0 → SplitAtFirst sep.data.toList s.data.toList (parts.map (·.data.toList))
+  reassemble : joinBytes parts sep = s.data.toList
+
+@[go_simp] theorem split_spec (s sep : GoString) : IsSplit s sep (split s sep) := by
+  have hcuts : sep.size ≠ 0 → SplitAtFirst sep.data.toList s.data.toList (splitBytes s sep) := by
+    intro hn
+    have hs : sep.data.toList ≠ [] := fun he => hn (by simpa [GoString.size] using congrArg List.length he)
+    rw [splitBytes, ite_eq_right (show sep.data.size ≠ 0 from hn)]
+    simpa using splitAux_first sep.data.toList s.data.toList hs 0 [] (by simp)
+  have hj : sep.data.toList.intercalate (splitBytes s sep) = s.data.toList := by
+    by_cases hn : sep.size = 0
+    · have he : sep.data.toList = [] := List.eq_nil_of_length_eq_zero (by simpa [GoString.size] using hn)
+      have empty (l : List (List UInt8)) : [].intercalate l = l.flatten := by
+        induction l with
+        | nil => rfl
+        | cons x xs ih =>
+          cases xs with
+          | nil => simp
+          | cons => rw [List.intercalate_cons_cons, ih]; simp
+      simp [splitBytes, show sep.data.size = 0 from hn, he, empty, explodeFrom_flatten]
+    · exact (hcuts hn).reassemble
+  have hd : (split s sep).map (·.data.toList) = splitBytes s sep := by
+    rw [split, List.map_map]
+    conv => rhs; rw [← List.map_id (splitBytes s sep)]
+    apply List.map_congr_left
+    intro x hx
+    refine GoString.ofBytes_data ?_
+    have hsize := s.size_lt
+    obtain ⟨a, b, he⟩ := List.mem_iff_append.mp hx
+    have hl := congrArg List.length hj
+    rw [length_intercalate, Array.length_toList, he] at hl
+    simp only [List.map_append, List.map_cons, List.sum_append, List.sum_cons, Array.length_toList] at hl
+    omega
+  refine ⟨?_, by rw [hd]; exact hcuts, by rw [joinBytes, hd]; exact hj⟩
+  intro h
+  rw [hd, splitBytes, ite_eq_left (show sep.data.size = 0 from h)]
+
+@[go_simp] theorem splitSlice_spec (s sep : GoString) (h : (split s sep).length < 2 ^ 63) :
+    IsSplit s sep (splitSlice s sep).data.toList := by
+  simpa [splitSlice, h] using split_spec s sep
+
+/-- The byte and length guarantees for every join that passes Go's
+overflow checks, including the empty and singleton fast paths. -/
+theorem join_exact (elems : List GoString) (sep : GoString) (h : joinPanics elems sep = false) :
+    (join elems sep).data.toList = sep.data.toList.intercalate (elems.map (·.data.toList)) ∧
+    (join elems sep).size = sep.size * (elems.length - 1) + sizes elems := by
+  have hl := length_joinBytes elems sep
+  have hb : (joinBytes elems sep).length < 2 ^ 63 := by
+    by_cases hlen : 2 ≤ elems.length
+    · simp only [joinPanics, hlen, decide_true, Bool.true_and, Bool.or_eq_false_iff,
+        decide_eq_false_iff_not] at h
+      omega
+    · cases elems with
+      | nil => simp [joinBytes]
+      | cons a t =>
+        cases t with
+        | nil => simpa [joinBytes] using a.size_lt
+        | cons => simp at hlen
+  have hd : (join elems sep).data.toList = joinBytes elems sep := GoString.ofBytes_data hb
+  exact ⟨hd, by rw [← hl, ← hd, Array.length_toList]⟩
 
 theorem join_ok (elems : List GoString) (sep : GoString)
     (h : (sep.size + 1) * elems.length + sizes elems < 2 ^ 63) :
     joinPanics elems sep = false ∧ (join elems sep).data.toList = joinBytes elems sep ∧
       (join elems sep).size = sep.size * (elems.length - 1) + sizes elems := by
-  have hlen := length_joinBytes elems sep
-  have hd : (join elems sep).data.toList = joinBytes elems sep := by
-    apply GoString.ofBytes_data
-    have m1 : sep.size * (elems.length - 1) ≤ (sep.size + 1) * elems.length :=
-      Nat.mul_le_mul (Nat.le_succ _) (Nat.sub_le _ _)
-    omega
-  have hl := congrArg List.length hd
-  simp only [Array.length_toList] at hl
-  refine ⟨?_, hd, ?_⟩
-  · simp only [joinPanics, Bool.and_eq_false_iff, decide_eq_false_iff_not, Bool.or_eq_false_iff]
+  have ok : joinPanics elems sep = false := by
+    simp only [joinPanics, Bool.and_eq_false_iff, decide_eq_false_iff_not, Bool.or_eq_false_iff]
     simp only [GoString.size] at *
     generalize sep.data.size = S at *
     generalize elems.length = K at *
@@ -779,8 +890,7 @@ theorem join_ok (elems : List GoString) (sep : GoString)
       have : S + 1 ≤ (2 ^ 63 - 1) / (K - 1) := (Nat.le_div_iff_mul_le (by omega)).2 (by omega)
       omega
     · left; exact hk
-  · simp only [GoString.size] at *
-    omega
+  exact ⟨ok, join_exact elems sep ok⟩
 
 /-! ### ToLower -/
 
@@ -790,14 +900,55 @@ def isAscii (l : List UInt8) : Bool := l.all (fun c => c.toNat < 128)
 /-- The ASCII lower case of a byte: 'A' to 'Z' become 'a' to 'z'. -/
 def lowerByte (c : UInt8) : UInt8 := if 65 ≤ c.toNat ∧ c.toNat ≤ 90 then c + 32 else c
 
-/-- The text of `strings.ToLower(s)` for a string `s` that is not ASCII.
-The model does not know it. -/
-opaque toLowerText : GoString → GoString := fun _ => placeholder "toLowerText" fun _ => unknownText
+/-- Each entry packs a rune and its image in two 21-bit fields.
+The generator enumerates the Unicode scalar values in order, omitting
+identity mappings. Search the half-open interval [lo, hi). -/
+def caseLookup (table : Array Nat) (key lo hi : Nat) : Nat :=
+  if lo < hi then
+    let mid := (lo + hi) / 2
+    let entry := table[mid]!
+    if key < entry / 2097152 then caseLookup table key lo mid
+    else if entry / 2097152 < key then caseLookup table key (mid + 1) hi
+    else entry % 2097152
+  else key
+termination_by hi - lo
+decreasing_by all_goals omega
 
-/-- Go `strings.ToLower(s)`. It is exact for ASCII strings. For a string
-with a byte of 0x80 or more, Go maps each rune with `unicode.ToLower` and
-puts U+FFFD in place of each byte that is not valid UTF-8; the model does
-not know this text (`toLowerText`). -/
+def caseRune (table : Array Nat) (r : Int32) : Int32 :=
+  Int32.ofInt (caseLookup table r.toInt.toNat 0 table.size)
+
+/-- [Go strings.Map](https://github.com/golang/go/blob/go1.27.4/src/strings/strings.go#L513).
+Malformed bytes decode individually as U+FFFD, then the mapped runes are
+encoded again. Case conversion uses one output rune per input rune. -/
+def caseBytes (table : Array Nat) (s : GoString) : List UInt8 :=
+  s.runes.flatMap fun p => GoString.encodeRune (caseRune table p.2)
+
+theorem caseBytes_bound (table : Array Nat) (s : GoString) :
+    (caseBytes table s).length ≤ 4 * s.size := by
+  have aux (l : List (GoInt × Int32)) :
+      (l.flatMap fun p => GoString.encodeRune (caseRune table p.2)).length ≤ 4 * l.length := by
+    induction l with
+    | nil => simp
+    | cons p ps ih =>
+      simp only [List.flatMap_cons, List.length_append, List.length_cons]
+      have := (GoString.length_encodeRune (caseRune table p.2)).2
+      omega
+  exact Nat.le_trans (aux s.runes) (Nat.mul_le_mul_left _ s.size_runeSlice_le')
+
+/-- strings.Map grows by len(s)+utf8.UTFMax on the first change. -/
+def caseFits (table : Array Nat) (s : GoString) : Bool :=
+  isAscii s.data.toList || caseBytes table s == s.data.toList ||
+    (decide (s.size + 4 < 2^63) && decide ((caseBytes table s).length < 2^63))
+
+theorem caseFits_of_size (table : Array Nat) (s : GoString) (h : 4*s.size + 4 < 2^63) :
+    caseFits table s = true := by
+  have := caseBytes_bound table s
+  simp [caseFits, show s.size + 4 < 2^63 by omega, show (caseBytes table s).length < 2^63 by omega]
+
+def toLowerText (s : GoString) := GoString.ofBytes (caseBytes CaseData.lower s)
+
+/-- [Go strings.ToLower](https://github.com/golang/go/blob/go1.27.4/src/strings/strings.go#L708).
+Unicode 17.0.0, generated from std/unicode.ToLower. -/
 def toLower (s : GoString) : GoString :=
   if isAscii s.data.toList then GoString.ofBytes (s.data.toList.map lowerByte) else toLowerText s
 
@@ -1043,6 +1194,25 @@ def parseUintCore (l : List UInt8) (base bitSize : Int64) : Except UErr Nat :=
     | .ok n => .ok n
     | .error .syntax => .error .syntax
     | .error .range => .error .range
+
+/-- Go diagnoses an empty input before it checks the base, and checks the
+base before the bit size. This also fixes the error attached to a lone
+sign in ParseInt, which calls the unsigned core on the remaining bytes. -/
+theorem parseUintCore_invalid (l : List UInt8) (base bits : Int64)
+    (h : (base.toInt ≠ 0 ∧ ¬ (2 ≤ base.toInt ∧ base.toInt ≤ 36)) ∨
+      bits.toInt < 0 ∨ 64 < bits.toInt) :
+    parseUintCore l base bits =
+      .error (if l = [] then .syntax else
+        if base.toInt ≠ 0 ∧ ¬ (2 ≤ base.toInt ∧ base.toInt ≤ 36) then .base else .bitSize) := by
+  by_cases hl : l = []
+  · simp [parseUintCore, hl]
+  by_cases hb : 2 ≤ base.toInt ∧ base.toInt ≤ 36
+  · have hs : bitsOf bits < 0 ∨ 64 < bitsOf bits := by unfold bitsOf; split <;> omega
+    simp [parseUintCore, hl, hb, hs]
+  by_cases hz : base.toInt = 0
+  · have hs : bitsOf bits < 0 ∨ 64 < bitsOf bits := by unfold bitsOf; split <;> omega
+    simp [parseUintCore, parseUintBase0, hl, hz, hs]
+  · simp [parseUintCore, hl, hb, hz]
 
 /-- Go `strconv.ErrSyntax`, a sentinel. -/
 @[go_simp] def errSyntax : Option Err := errorsSentinel "strconv.ErrSyntax" (GoString.ofString "invalid syntax")
@@ -1722,7 +1892,7 @@ theorem itoa_spec (i : Int64) :
     exact hab2 (by omega)
 
 /-- `strconv.Atoi(strconv.Itoa(i))` gives `i` and a nil error. -/
-theorem atoi_itoa (i : Int64) : atoi (itoa i) = (i, none) := by
+@[go_simp] theorem atoi_itoa (i : Int64) : atoi (itoa i) = (i, none) := by
   obtain ⟨a1, a2, a3, _⟩ := natDigits_spec i.toInt.natAbs
   have hnum : isNumeral 10 (natDigits i.toInt.natAbs) = true :=
     (isNumeral_iff 10 _).2 ⟨a1, fun c hc => (a2 c hc).1⟩
@@ -1883,6 +2053,17 @@ def textOf (b : Option (List UInt8)) (other : GoString) : GoString :=
 theorem textOf_data {l : List UInt8} (other : GoString) (h : l.length < 2 ^ 63) :
     (textOf (some l) other).data.toList = l := by
   simp [textOf, h]
+
+/-- Delay the fallback so differential tests observe a placeholder only
+when the text actually depends on it. -/
+def textOr (b : Option (List UInt8)) (other : Unit → GoString) : GoString :=
+  match b with
+  | some l => if h : l.length < 2 ^ 63 then GoString.ofList l h else other ()
+  | none => other ()
+
+theorem textOr_eq (b : Option (List UInt8)) (other : Unit → GoString) :
+    textOr b other = textOf b (other ()) := by
+  cases b <;> rfl
 
 /-- The most bytes of the text of an argument. -/
 def maxLen : FmtArg → Nat
@@ -2159,6 +2340,90 @@ attribute [go_simp] fits
 
 end Fmt
 
+/-- Text of a format outside the supported subset, including %w.
+The wrapped errors are tracked separately. -/
+opaque errorfOther : GoString → List FmtArg → GoString := fun _ _ =>
+  placeholder "errorfOther" fun _ => unknownText
+
+/-- A single unmodified %q of a string or an unnamed byte slice.
+The translator passes either as a GoString. Reject other directives,
+including escaped percent signs, rather than interpreting them literally. -/
+def Fmt.quotedMessage (format : List UInt8) (args : List FmtArg) : Option (List UInt8) := do
+  let [.str _ value] := args | none
+  let 37 :: 113 :: suffix := format.dropWhile (· != 37) | none
+  if suffix.contains 37 then none
+  else some (format.takeWhile (· != 37) ++ Strconv.quote value.data 34 false false ++ suffix)
+
+def Fmt.errorBytes (format : GoString) (args : List FmtArg) : Option (List UInt8) :=
+  Fmt.fmtBytes format.data.toList args <|> Fmt.quotedMessage format.data.toList args
+
+/-- [Go fmt.Errorf](https://github.com/golang/go/blob/go1.24.11/src/fmt/errors.go#L22-L27).
+Status: havoc for unsupported text, including %w. Known representable
+formats are exact subject to the Unicode tables used by %q. Do not evaluate the opaque
+fallback unless the formatter actually needs it. -/
+def errorfText (format : GoString) (args : List FmtArg) : GoString :=
+  match Fmt.errorBytes format args with
+  | some l => if h : l.length < 2^63 then ⟨l.toArray, by simpa using h⟩ else errorfOther format args
+  | none => errorfOther format args
+
+theorem errorfText_data {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.errorBytes format args = some l) (hl : l.length < 2^63) :
+    (errorfText format args).data.toList = l := by
+  simp [errorfText, h, hl]
+
+/-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
+`errors.New`, so it wraps no error. Status: exact structure for correctly
+classified verbs, text as in `errorfText`.
+[Go 1.24.11, fmt/errors.go:22–30](https://github.com/golang/go/blob/go1.24.11/src/fmt/errors.go#L22-L30) -/
+def errorf (format : GoString) (args : List FmtArg) : Option Err :=
+  some (.new none (errorfText format args))
+
+/-- Go `fmt.Errorf(format, args...)` with one `%w` verb: `w` is its argument
+(nil if it is nil or not an `error`). `errors.Unwrap` gives `w`. Status: exact
+structure for correctly classified verbs, opaque message.
+[Go 1.24.11, fmt/errors.go:31–34](https://github.com/golang/go/blob/go1.24.11/src/fmt/errors.go#L31-L34) -/
+def errorfW (format : GoString) (args : List FmtArg) (w : Option Err) : Option Err :=
+  some (.wrap (errorfText format args) w)
+
+/-- Go `fmt.Errorf(format, args...)` with two or more `%w` verbs: `ws` are
+their arguments of type `error`, in order. Go keeps the errors that are not
+nil. `errors.Unwrap` gives nil. Status: exact structure for correctly
+classified unindexed verbs, opaque message.
+[Go 1.24.11, fmt/errors.go:35–49](https://github.com/golang/go/blob/go1.24.11/src/fmt/errors.go#L35-L49) -/
+def errorfWs (format : GoString) (args : List FmtArg) (ws : List (Option Err)) : Option Err :=
+  some (.wrapList (errorfText format args) (ws.filterMap id))
+
+theorem errorf_known {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.errorBytes format args = some l) (hl : l.length < 2^63) :
+    errorf format args = some (.new none (GoString.ofList l hl)) := by
+  simp [errorf, errorfText, h, hl, GoString.ofList]
+
+theorem errorf_unknown {format : GoString} {args : List FmtArg}
+    (h : Fmt.errorBytes format args = none) :
+    errorf format args = some (.new none (errorfOther format args)) := by
+  simp [errorf, errorfText, h]
+
+@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List FmtArg) :
+    (errorf format args = none) ↔ False := by
+  simp [errorf]
+
+@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List FmtArg) :
+    (errorf format args).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfW_ne_none (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w = none) ↔ False := by
+  simp [errorfW]
+
+@[simp, go_simp] theorem errorfW_isSome (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfWs_ne_none (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws = none) ↔ False := by
+  simp [errorfWs]
+
+@[simp, go_simp] theorem errorfWs_isSome (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws).isSome = true := rfl
+
 /-- The text of `fmt.Sprintf(format, args...)` when the model does not know it. -/
 opaque sprintfOther : GoString → List FmtArg → GoString := fun _ _ => placeholder "sprintfOther" fun _ => unknownText
 
@@ -2170,11 +2435,11 @@ opaque sprintlnOther : List FmtArg → GoString := fun _ => placeholder "sprintl
 
 /-- The text of `fmt.Sprintf(format, args...)`. -/
 def sprintfText (format : GoString) (args : List FmtArg) : GoString :=
-  Fmt.textOf (Fmt.fmtBytes format.data.toList args) (sprintfOther format args)
+  Fmt.textOr (Fmt.fmtBytes format.data.toList args) (fun _ => sprintfOther format args)
 
 /-- The text of `fmt.Sprint(args...)`. -/
 def sprintText (args : List FmtArg) : GoString :=
-  Fmt.textOf (Fmt.sprintBytes true args) (sprintOther args)
+  Fmt.textOr (Fmt.sprintBytes true args) (fun _ => sprintOther args)
 
 /-- The text of `fmt.Sprintln(args...)` (and `fmt.Fprintln`): with a newline at the end. -/
 def sprintlnText (args : List FmtArg) : GoString :=
@@ -2184,7 +2449,15 @@ def sprintlnText (args : List FmtArg) : GoString :=
 theorem sprintfText_data {format : GoString} {args : List FmtArg} {l : List UInt8}
     (h : Fmt.fmtBytes format.data.toList args = some l) (hl : l.length < 2 ^ 63) :
     (sprintfText format args).data.toList = l := by
-  simp only [sprintfText, h]
+  simp only [sprintfText, Fmt.textOr_eq, h]
+  exact Fmt.textOf_data _ hl
+
+/-- The bytes of Sprint, including exactly the spaces between adjacent
+non-string arguments. -/
+theorem sprintText_data {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.sprintBytes true args = some l) (hl : l.length < 2 ^ 63) :
+    (sprintText args).data.toList = l := by
+  simp only [sprintText, Fmt.textOr_eq, h]
   exact Fmt.textOf_data _ hl
 
 /-- A text that the model knows is at most `Fmt.bound` bytes. -/
@@ -2193,7 +2466,7 @@ theorem sprintfText_size (format : GoString) (args : List FmtArg) (h : Fmt.known
   simp only [Fmt.known, Option.isSome_iff_exists] at h
   obtain ⟨l, hl⟩ := h
   have hb := Fmt.length_fmtBytes _ _ (Nat.le_refl _) args l hl
-  simp only [sprintfText, hl, Fmt.textOf]
+  simp only [sprintfText, hl, Fmt.textOr_eq, Fmt.textOf]
   split
   · simp only [GoString.size, Fmt.bound, List.size_toArray, Array.length_toList] at hb ⊢; omega
   · have := (sprintfOther format args).size_lt
@@ -2203,7 +2476,7 @@ theorem sprintfText_size (format : GoString) (args : List FmtArg) (h : Fmt.known
 /-- `fmt.Sprint` of one string is the string. -/
 @[simp, go_simp] theorem sprintText_str (ty : String) (s : GoString) : sprintText [.str ty s] = s := by
   obtain ⟨d, hd⟩ := s
-  simp [sprintText, Fmt.sprintBytes, Fmt.valueText, Fmt.isStr, Fmt.textOf, hd]
+  simp [sprintText, Fmt.sprintBytes, Fmt.valueText, Fmt.isStr, Fmt.textOr_eq, Fmt.textOf, hd]
 
 /-- A text of `fmt.Sprint` that the model knows is at most `Fmt.sprintBound` bytes. -/
 theorem sprintText_size (args : List FmtArg) (h : Fmt.sprintKnown args = true) :
@@ -2211,7 +2484,7 @@ theorem sprintText_size (args : List FmtArg) (h : Fmt.sprintKnown args = true) :
   simp only [Fmt.sprintKnown, Option.isSome_iff_exists] at h
   obtain ⟨l, hl⟩ := h
   have hb := Fmt.length_sprintBytes true args l hl
-  simp only [sprintText, hl, Fmt.textOf]
+  simp only [sprintText, hl, Fmt.textOr_eq, Fmt.textOf]
   split
   · simp only [GoString.size, List.size_toArray]; omega
   · have := (sprintOther args).size_lt
@@ -2278,7 +2551,8 @@ def stringsCut (s sep : GoString) : GoM (GoString × GoString × Bool) := pure (
     ⦃ True ⦄ stringsCut s sep ⦃ fun r => r = Strings.cut s sep ⦄ := by
   vcgen [stringsCut]
 
-/-- Go `strconv.ParseUint(s, base, bitSize)`. -/
+/-- [Go 1.24.11 strconv.ParseUint](https://github.com/golang/go/blob/go1.24.11/src/strconv/atoi.go#L73-L170).
+Status: assumption for NumError text, which uses Unicode 17 quoting within size bounds. -/
 def strconvParseUint (s : GoString) (base bitSize : GoInt) : GoM (UInt64 × Option Err) :=
   pure (Strconv.parseUint s base bitSize)
 
@@ -2287,11 +2561,32 @@ def strconvParseUint (s : GoString) (base bitSize : GoInt) : GoM (UInt64 × Opti
   vcgen [strconvParseUint]
 
 /-- Go `fmt.Sprintf(format, args...)`. It panics when a text that the model
-knows gets to 2^63 bytes, where Go runs out of memory. -/
+knows gets to 2^63 bytes, where Go runs out of memory.
+Status: exact for representable plain verbs accepted by `Fmt.fmtBytes`,
+havoc for unsupported formats or arguments.
+[Go 1.24.11, fmt/print.go:237–243](https://github.com/golang/go/blob/go1.24.11/src/fmt/print.go#L237-L243),
+[doPrintf](https://github.com/golang/go/blob/go1.24.11/src/fmt/print.go#L1019-L1198). -/
 def fmtSprintf (format : GoString) (args : List FmtArg) : GoM GoString :=
   match Fmt.fmtBytes format.data.toList args with
   | some l => if l.length < 2 ^ 63 then pure (sprintfText format args) else throw (.panic "fmt: text too long")
   | none => pure (sprintfText format args)
+
+/-- Exact bytes under the actual length bound, even when the conservative
+bound in the automation spec is too large. -/
+theorem fmtSprintf_known {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.fmtBytes format.data.toList args = some l) (hl : l.length < 2 ^ 63) :
+    fmtSprintf format args = pure (GoString.ofList l hl) := by
+  simp [fmtSprintf, sprintfText, Fmt.textOr, h, hl]
+
+theorem fmtSprintf_tooLong {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.fmtBytes format.data.toList args = some l) (hl : 2 ^ 63 ≤ l.length) :
+    fmtSprintf format args = throw (.panic "fmt: text too long") := by
+  simp [fmtSprintf, h, Nat.not_lt.mpr hl]
+
+theorem fmtSprintf_unknown {format : GoString} {args : List FmtArg}
+    (h : Fmt.fmtBytes format.data.toList args = none) :
+    fmtSprintf format args = pure (sprintfOther format args) := by
+  simp [fmtSprintf, sprintfText, Fmt.textOr, h]
 
 /-- The spec of `fmt.Sprintf`: the text, and a bound of its length when the
 model knows it (`Fmt.bound`: the format and the most bytes of each
@@ -2316,11 +2611,31 @@ argument). It needs that bound to be less than 2^63 (`Fmt.fits`). -/
     all_goals first | rfl | exact hs ‹_›
 
 /-- Go `fmt.Sprint(args...)`. It panics when a text that the model knows gets
-to 2^63 bytes. -/
+to 2^63 bytes. Status: exact for representable output from integers,
+strings and booleans, havoc for unsupported values.
+[Go 1.24.11, fmt/print.go:277–283](https://github.com/golang/go/blob/go1.24.11/src/fmt/print.go#L277-L283),
+[doPrint](https://github.com/golang/go/blob/go1.24.11/src/fmt/print.go#L1200-L1211). -/
 def fmtSprint (args : List FmtArg) : GoM GoString :=
   match Fmt.sprintBytes true args with
   | some l => if l.length < 2 ^ 63 then pure (sprintText args) else throw (.panic "fmt: text too long")
   | none => pure (sprintText args)
+
+/-- Exact bytes under the actual length bound, even when the conservative
+bound in the automation spec is too large. -/
+theorem fmtSprint_known {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.sprintBytes true args = some l) (hl : l.length < 2 ^ 63) :
+    fmtSprint args = pure (GoString.ofList l hl) := by
+  simp [fmtSprint, sprintText, Fmt.textOr, h, hl]
+
+theorem fmtSprint_tooLong {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.sprintBytes true args = some l) (hl : 2 ^ 63 ≤ l.length) :
+    fmtSprint args = throw (.panic "fmt: text too long") := by
+  simp [fmtSprint, h, Nat.not_lt.mpr hl]
+
+theorem fmtSprint_unknown {args : List FmtArg}
+    (h : Fmt.sprintBytes true args = none) :
+    fmtSprint args = pure (sprintOther args) := by
+  simp [fmtSprint, sprintText, Fmt.textOr, h]
 
 @[spec] theorem fmtSprint_spec (args : List FmtArg) :
     ⦃ Fmt.sprintKnown args = true → Fmt.sprintBound args < 2 ^ 63 ⦄ fmtSprint args
@@ -2388,8 +2703,7 @@ def stringsTrimSpace (s : GoString) : GoM GoString := pure (Strings.trimSpace s)
     ⦃ True ⦄ stringsTrimSpace s ⦃ fun r => r = Strings.trimSpace s ⦄ := by
   vcgen [stringsTrimSpace]
 
-/-- Go `strings.Join(elems, sep)`. It panics when the length of the result
-is more than the largest `int`, as Go does. -/
+/-- Go `strings.Join(elems, sep)`, with the overflow checks of `joinPanics`. -/
 def stringsJoin (elems : Slice GoString) (sep : GoString) : GoM GoString :=
   if Strings.joinPanics elems.data.toList sep then throw (.panic "strings: Join output length overflow")
   else pure (Strings.join elems.data.toList sep)
@@ -2407,13 +2721,17 @@ def stringsJoin (elems : Slice GoString) (sep : GoString) : GoM GoString :=
 
 
 /-- Go `strings.ToLower(s)`. -/
-def stringsToLower (s : GoString) : GoM GoString := pure (Strings.toLower s)
+def stringsToLower (s : GoString) : GoM GoString :=
+  if Strings.caseFits CaseData.lower s then pure (Strings.toLower s)
+  else throw (.panic "strings: case mapping too long")
 
 @[spec] theorem stringsToLower_spec (s : GoString) :
-    ⦃ True ⦄ stringsToLower s ⦃ fun r => r = Strings.toLower s ⦄ := by
+    ⦃ 4*s.size + 4 < 2^63 ⦄ stringsToLower s ⦃ fun r => r = Strings.toLower s ⦄ := by
   vcgen [stringsToLower]
+  all_goals try exact absurd (Strings.caseFits_of_size CaseData.lower s ‹_›) ‹_›
 
-/-- Go `strconv.ParseInt(s, base, bitSize)`. -/
+/-- [Go 1.24.11 strconv.ParseInt](https://github.com/golang/go/blob/go1.24.11/src/strconv/atoi.go#L197-L239).
+Status: assumption for NumError text, which uses Unicode 17 quoting within size bounds. -/
 def strconvParseInt (s : GoString) (base bitSize : GoInt) : GoM (Int64 × Option Err) :=
   pure (Strconv.parseInt s base bitSize)
 
@@ -2421,14 +2739,16 @@ def strconvParseInt (s : GoString) (base bitSize : GoInt) : GoM (Int64 × Option
     ⦃ True ⦄ strconvParseInt s base bitSize ⦃ fun r => r = Strconv.parseInt s base bitSize ⦄ := by
   vcgen [strconvParseInt]
 
-/-- Go `strconv.Atoi(s)`. -/
+/-- [Go 1.24.11 strconv.Atoi](https://github.com/golang/go/blob/go1.24.11/src/strconv/atoi.go#L242-L277).
+Status: assumption for NumError text, which uses Unicode 17 quoting within size bounds. -/
 def strconvAtoi (s : GoString) : GoM (GoInt × Option Err) := pure (Strconv.atoi s)
 
 @[spec] theorem strconvAtoi_spec (s : GoString) :
     ⦃ True ⦄ strconvAtoi s ⦃ fun r => r = Strconv.atoi s ⦄ := by
   vcgen [strconvAtoi]
 
-/-- Go `strconv.Itoa(i)`. -/
+/-- [Go 1.24.11 strconv.Itoa](https://github.com/golang/go/blob/go1.24.11/src/strconv/itoa.go#L34-L36).
+Status: exact. -/
 def strconvItoa (i : GoInt) : GoM GoString := pure (Strconv.itoa i)
 
 @[spec] theorem strconvItoa_spec (i : GoInt) :
