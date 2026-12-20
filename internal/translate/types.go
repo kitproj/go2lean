@@ -379,6 +379,9 @@ var leanKeywords = map[string]bool{
 	"noncomputable": true, "macro": true, "syntax": true, "notation": true,
 	"invariant": true, "decreasing": true, "while": true, "repeat": true,
 	"prefix": true, "infix": true, "infixl": true, "infixr": true, "postfix": true,
+	// rec is not a token, but `let rec x` is a recursive definition, so a
+	// variable `rec` needs «» (issue #631).
+	"rec":    true,
 	"result": false,
 }
 
