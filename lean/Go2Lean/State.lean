@@ -1216,7 +1216,7 @@ def strReaderReadRune (r : StrReader) : GoM (Int32 × Int64 × Option Err × Str
     let d := GoString.decodeAt r.data.data 0
     pure (d.1, Int64.ofNat d.2, none, { r with data := r.data.dropN d.2, back := r.back ++ r.data.data.extract 0 d.2, prevRune := Int64.ofNat r.back.size + r.past })
 
-@[spec] theorem strReaderReadRune_spec (r : StrReader) :
+theorem strReaderReadRune_result (r : StrReader) :
     ⦃ True ⦄ strReaderReadRune r
     ⦃ fun (c, n, e, r') => (r.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ r'.data = r.data ∧ r'.size = r.size ∧ c = 0 ∧ r'.prevRune = -1) ∧
         (0 < r.data.size → e = none ∧ 1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ n.toInt ≤ r.data.size ∧
@@ -1238,6 +1238,22 @@ def strReaderReadRune (r : StrReader) : GoM (Int32 × Int64 × Option Err × Str
       | (rw [hn]; simp [Slice.dropN]; omega; done)
       | (rw [hn]; simp [Slice.dropN]; exact Int.ofNat_sub (by omega); done)
       | (rw [hn]; simp [Slice.dropN, Nat.cast_sub hw.2.2]; done)
+
+/-- Keep the automatic rule small for loops. The full result above also
+identifies the rune, width and cursor used by UnreadRune. -/
+@[spec] theorem strReaderReadRune_spec (r : StrReader) :
+    ⦃ True ⦄ strReaderReadRune r
+    ⦃ fun (_, n, e, r') => (r.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ r'.data = r.data ∧ r'.size = r.size) ∧
+        (0 < r.data.size → e = none ∧ 1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ n.toInt ≤ r.data.size ∧
+          r'.data.size = r.data.size - n.toInt ∧ r'.size = r.size ∧
+          r'.data.data = r.data.data.extract (GoString.decodeAt r.data.data 0).2 r.data.size) ⦄ := by
+  refine triple_of fun h => ?_
+  obtain ⟨⟨c,n,e,r'⟩, hr, he, hs⟩ := GoM.ok_of_triple (strReaderReadRune_result r) h
+  refine ⟨(c,n,e,r'), hr, fun h0 => ?_, fun hp => ?_⟩
+  · obtain ⟨a,b,d,f,_⟩ := he h0
+    exact ⟨a,b,d,f⟩
+  · obtain ⟨a,b,d,f,g,i,j,_⟩ := hs hp
+    exact ⟨a,b,d,f,g,i,j⟩
 
 /-- Go `r.Len()` of a `strings.Reader`: the unread bytes. -/
 def strReaderLen (r : StrReader) : Int64 := r.data.len
