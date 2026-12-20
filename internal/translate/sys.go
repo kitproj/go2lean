@@ -182,6 +182,15 @@ func (t *translator) sysVar(e *ast.SelectorExpr) (string, bool) {
 		}
 		return "", false
 	}
+	if ok && obj.Pkg() != nil && obj.Pkg().Path() == "crypto/rand" && obj.Name() == "Reader" {
+		// crypto/rand.Reader is an io.Reader input (issue #439): like the Reader
+		// of os.Stdin, the model does not know its bytes. Each read has a new
+		// tick (Std.readerReadFull, Std.readerRead), so a proof can say nothing
+		// of the bytes, nor equate two reads. Go's rand.Reader is a variable that
+		// a program can set: sysVar is for a read, and an assignment to it is
+		// rejected (see assignTarget).
+		return "(default : Go2Lean.Reader)", true
+	}
 	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "os" {
 		return "", false
 	}
