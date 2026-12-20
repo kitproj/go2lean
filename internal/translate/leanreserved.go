@@ -49,7 +49,7 @@ var LeanReservedNames = []string{
 // `Strings.hasPrefix` when there is none, so they are not reserved. The matrix
 // test tries them as Go names, and TestLeanReservedNames accepts them.
 var LeanNamespaceNames = []string{
-	"Bytes", "Conc", "Fs", "GoFunc", "Io", "Path", "Strconv", "Strings",
+	"Bufio", "Bytes", "Conc", "Fs", "GoFunc", "Io", "Path", "Strconv", "Strings",
 	"Std", "Go2Lean", "Lean", "Init", "Heap", "Exists",
 	"Array", "Char", "Decidable", "Eq", "Except", "Fin", "Id", "List", "Nonempty",
 	"Or", "And", "Not", "Prod", "Subtype", "Sum",
