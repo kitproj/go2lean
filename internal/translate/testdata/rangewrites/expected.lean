@@ -25,7 +25,10 @@ structure T where
   arr : (Slice Int64) := Slice.ofList (List.replicate 2 0)
   n : Int64 := 0
   last : Int64 := 0
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq
+
+/-- The zero value of `T`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
+instance : Inhabited T := ⟨{}⟩
 
 /-- `func OtherField(t *T) int` (input.go:18) -/
 def OtherField (t : (Option T)) : GoM (Int64 × (Option T)) := do
@@ -96,7 +99,7 @@ def Double (t : (Option T)) : GoM (Option T) := do
     let v : Int64 := (← xs.get i)
     let i_1 : Int64 := i
     i := i + 1
-    t_1 ← Ptr.modify t_1 (fun s0 => (do return { s0 with items := (← s0.items.set i_1 (2 * v)) }))
+    t_1 ← Ptr.modify t_1 (fun s0 => (do return { s0 with items := (← s0.items.set i_1 ((2 : Int64) * v)) }))
   return t_1
 
 /-- The contract of `Double`. -/

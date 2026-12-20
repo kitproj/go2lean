@@ -204,7 +204,7 @@ def GroupsOK (pattern_1 : GoString) (s : GoString) : GoM Bool := do
   if err.isSome then
     return true
   let m : (Slice GoString) := (← Std.regexpFindStringSubmatch re s)
-  return (← if (m.len = 0) then pure true else (do return decide (m.len = ((← Std.regexpNumSubexp re) + 1))))
+  return (← if (m.len = 0) then pure true else (do return decide (m.len = ((← Std.regexpNumSubexp re) + (1 : Int64)))))
 
 /-- The contract of `GroupsOK`. -/
 abbrev GroupsOK.spec : Prop :=
@@ -443,27 +443,27 @@ def Battery (s : GoString) : GoM (Slice GoString) := do
         (done → ¬ (k < 308))
     decreasing (308 - k.toInt).toNat
   do
-    let r ← Std.regexpCompile (← pattern (k / 11))
+    let r ← Std.regexpCompile (← pattern (k / (11 : Int64)))
     let re : (Option Go2Lean.Regexp) := r.1
     let err : (Option Go2Lean.Err) := r.2
     let mut t : GoString := s
-    if (k % 11) ≠ 10 then
-      t := (← text (k % 11))
+    if (k % (11 : Int64)) ≠ 10 then
+      t := (← text (k % (11 : Int64)))
     if err.isNone then
       out ← out.push (← Std.regexpFindString re t)
       out ← out.push (← Std.regexpReplaceAllString re t (GoString.ofList [91, 36, 48, 93]))
       let m : (Slice GoString) := (← Std.regexpFindStringSubmatch re t)
       out ← out.push (← Std.strconvItoa m.len)
       if m.len > 0 then
-        out ← out.push (← m.get (m.len - 1))
+        out ← out.push (← m.get (m.len - (1 : Int64)))
       let all : (Slice GoString) := (← Std.regexpFindAllString re t (-1))
       out ← out.push (← Std.strconvItoa all.len)
       if all.len > 0 then
-        out ← out.push (← all.get (all.len - 1))
+        out ← out.push (← all.get (all.len - (1 : Int64)))
       let idx : (Slice Int64) := (← Std.regexpFindStringSubmatchIndex re t)
       if idx.len > 0 then
         out ← out.push (← Std.strconvItoa (← idx.get 0))
-        out ← out.push (← Std.strconvItoa (← idx.get (idx.len - 1)))
+        out ← out.push (← Std.strconvItoa (← idx.get (idx.len - (1 : Int64))))
     k := k + 1
   return out
 
@@ -615,6 +615,24 @@ def MatchBytes (pattern_1 : GoString) (b : (Slice UInt8)) : GoM (Bool × Bool) :
 abbrev MatchBytes.spec : Prop :=
   ∀ (pattern_1 : GoString) (b : (Slice UInt8)),
     ⦃ True ⦄ MatchBytes pattern_1 b ⦃ fun (result0, result1) => (result0 = true) ↔ (result1 = true) ⦄
+
+/-- `func IsSHA(s string) bool` (regexps.go:448) -/
+def IsSHA (s : GoString) : GoM Bool := do
+  return (← Std.regexpMatchString (← Std.regexpMustCompile (GoString.ofList [94, 91, 48, 45, 57, 65, 45, 70, 97, 45, 102, 93, 123, 52, 48, 125, 36])) s)
+
+/-- The contract of `IsSHA`. -/
+abbrev IsSHA.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ IsSHA s ⦃ fun _ => True ⦄
+
+/-- `func IsSSH(s string) bool` (regexps.go:455) -/
+def IsSSH (s : GoString) : GoM Bool := do
+  return (← Std.regexpMatchString (← Std.regexpMustCompile (GoString.ofList [94, 40, 115, 115, 104, 58, 47, 47, 41, 63, 40, 91, 94, 47, 58, 93, 42, 63, 41, 64, 91, 94, 64, 93, 43, 36])) s)
+
+/-- The contract of `IsSSH`. -/
+abbrev IsSSH.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ IsSSH s ⦃ fun _ => True ⦄
 
 /-- `func LiteralBytes(pattern string, src []byte, repl []byte) (string, string)` (replace.go:8) -/
 def LiteralBytes (pattern_1 : GoString) (src : (Slice UInt8)) (repl : (Slice UInt8)) : GoM (GoString × GoString) := do
