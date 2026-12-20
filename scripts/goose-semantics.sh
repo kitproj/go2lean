@@ -119,6 +119,11 @@ sort -o "$out/results.tsv" "$out/results.tsv"
 if ls "$out"/coverage/*.tsv > /dev/null 2>&1; then
 	"$go2lean" coverage -q -write "$out/coverage.tsv" -comment "Per-model run-diff coverage of the semantics tests of goose-lang/goose at ${GOOSE_COMMIT:0:8}, summed (scripts/goose-semantics.sh)." "$out"/coverage/*.tsv
 fi
+if [ -s "$out/coverage.tsv" ]; then
+	echo
+	echo "== per-model coverage (coverage.tsv; model, reached, compared, unknown, differed)"
+	grep -v '^#' "$out/coverage.tsv"
+fi
 
 echo
 echo "== goose semantics summary ($(wc -l < "$out/results.tsv") files)"
