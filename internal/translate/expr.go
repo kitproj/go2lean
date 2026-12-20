@@ -386,6 +386,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		return val{s: "(" + atom(f.boolOf(x)) + op + atom(f.boolOf(y)) + ")"}
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if v, ok := f.reflectCompare(e); ok {
+			return v
+		}
 		nilable := func(ty types.Type) bool { return t.ifaceOf(ty) != nil || isAny(ty) }
 		if nilable(xt) || (isNil(t.info, e.X) && nilable(t.info.Types[e.Y].Type)) {
 			other := e.X

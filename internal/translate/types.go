@@ -261,7 +261,7 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		t.usesAny = true
 		return "GoAny.nil"
 	}
-	if isError(ty) {
+	if isError(ty) || reflectNamed(ty) == "Type" {
 		return "none"
 	}
 	if _, isStruct := ty.Underlying().(*types.Struct); isStruct && !isBytesReader(ty) && holdsBytesReader(ty) {
