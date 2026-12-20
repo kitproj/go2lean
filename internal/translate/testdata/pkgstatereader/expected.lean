@@ -30,7 +30,7 @@ instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _
 @[simp, go_simp, heap_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
     HasWorld.setWorld h w = { h with world := w } := rfl
 
-/-- `func SetRand(r io.Reader)` (input.go:20) -/
+/-- `func SetRand(r io.Reader)` (input.go:22) -/
 def SetRand (r : Go2Lean.Reader) : (HeapM Mem) Unit := do
   modify fun mem => { mem with rander := r }
   let v := ((← get).count) + 1
@@ -44,7 +44,7 @@ abbrev SetRand.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Reset()` (input.go:28) -/
+/-- `func Reset()` (input.go:30) -/
 def Reset : (HeapM Mem) Unit := do
   modify fun mem => { mem with rander := (default : Go2Lean.Reader) }
   pure ()
@@ -57,68 +57,16 @@ abbrev Reset.spec : Prop :=
         (h.world = h0.world) ∧
         (h.count = h0.count) ⦄
 
-/-- `func Fill() int` (input.go:36) -/
-def Fill : (HeapM Mem) Int64 := do
-  let mut b : (Slice UInt8) := Slice.ofList (List.replicate 8 0)
-  let r ← Std.readerReadFull ((← get).rander) (← b.extract 0 b.len)
-  b := (← b.splice 0 b.len r.2.2)
-  let k : Int64 := r.1
-  let err : (Option Go2Lean.Err) := r.2.1
-  if err.isSome then
-    return -1
-  let v := ((← get).count) + 1
-  modify fun mem => { mem with count := v }
-  return k + ((← get).count)
+/-- `func Count() int` (input.go:37) -/
+def Count : (HeapM Mem) Int64 := do
+  return (← get).count
 
-/-- The contract of `Fill`. -/
-abbrev Fill.spec : Prop :=
+/-- The contract of `Count`. -/
+abbrev Count.spec : Prop :=
   ∀ (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ Fill
+    ⦃ fun h => h = h0 ∧ True ⦄ Count
     ⦃ fun _ h => True ∧
-        (h.rander = h0.rander) ⦄
-
-/-- `func All() int` (input.go:49) -/
-def All : (HeapM Mem) Int64 := do
-  let r ← Std.ioReadAll ((← get).rander)
-  let b : (Slice UInt8) := r.1
-  let err : (Option Go2Lean.Err) := r.2
-  if err.isSome then
-    return -1
-  return b.len
-
-/-- The contract of `All`. -/
-abbrev All.spec : Prop :=
-  ∀ (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ All
-    ⦃ fun _ h => True ∧
-        (h.rander = h0.rander) ∧
-        (h.count = h0.count) ⦄
-
-/-- `func fillFrom(r io.Reader) int` (input.go:58) -/
-def fillFrom (r : Go2Lean.Reader) : GoIO Int64 := do
-  let mut b : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerReadFull r (← b.extract 0 b.len)
-  b := (← b.splice 0 b.len r_1.2.2)
-  let k : Int64 := r_1.1
-  let err : (Option Go2Lean.Err) := r_1.2.1
-  if err.isSome then
-    return -1
-  return k
-
-/-- The contract of `fillFrom`. -/
-abbrev fillFrom.spec : Prop :=
-  ∀ (r : Go2Lean.Reader),
-    ⦃ fun _ => True ⦄ fillFrom r ⦃ fun _ _ => True ⦄
-
-/-- `func Via() int` (input.go:70) -/
-def Via : (HeapM Mem) Int64 := do
-  return (← fillFrom ((← get).rander))
-
-/-- The contract of `Via`. -/
-abbrev Via.spec : Prop :=
-  ∀ (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ Via
-    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
         (h.rander = h0.rander) ∧
         (h.count = h0.count) ⦄
 

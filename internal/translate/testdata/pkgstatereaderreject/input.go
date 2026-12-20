@@ -43,3 +43,9 @@ func Local() {
 func Other(r io.Reader) {
 	noValue = r
 }
+
+// Read reads the reader that SetRand can change: its Read can panic (#593).
+func Read(b []byte) error {
+	_, err := io.ReadFull(rander, b)
+	return err
+}
