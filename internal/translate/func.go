@@ -2939,13 +2939,3 @@ func (f *funcCtx) checkNetInterfaceWrites() {
 		return true
 	})
 }
-
-// isBuiltinCall tells if c is a call of the builtin name.
-func isBuiltinCall(info *types.Info, c *ast.CallExpr, name string) bool {
-	id, ok := ast.Unparen(c.Fun).(*ast.Ident)
-	if !ok {
-		return false
-	}
-	b, ok := info.Uses[id].(*types.Builtin)
-	return ok && b.Name() == name
-}
