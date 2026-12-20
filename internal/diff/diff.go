@@ -1459,11 +1459,14 @@ func plainStruct(t types.Type) string {
 	has := false
 	for _, ty := range []types.Type{t, types.NewPointer(t)} {
 		ms := types.NewMethodSet(ty)
-		for _, n := range []string{"String", "Error", "Format", "GoString"} {
-			for i := 0; i < ms.Len(); i++ {
-				if ms.At(i).Obj().Name() == n {
-					has = true
-				}
+		for i := 0; i < ms.Len(); i++ {
+			switch ms.At(i).Obj().Name() {
+			case "String":
+				has = true
+			case "Error":
+				// The model runs Error (fmt prints an error with it), so
+				// Go and the model print the same: leave it to fmt.
+				return ""
 			}
 		}
 	}
