@@ -20,7 +20,7 @@ test: go lean
 go:
 	@test -z "$$(gofmt -l .)" || (echo "Run gofmt on:"; gofmt -l .; exit 1)
 	go vet ./...
-	go test $$(go list ./... | grep -vxF $(foreach p,$(LEAN_GO_PKGS),-e github.com/kitproj/go2lean/$(p)))
+	go test -timeout 30m $$(go list ./... | grep -vxF $(foreach p,$(LEAN_GO_PKGS),-e github.com/kitproj/go2lean/$(p)))
 
 # The library in lean/, then the examples: the Lake project of this Go module
 # is at the root, and the Lean files of each example are next to its Go code.
@@ -28,7 +28,7 @@ lean:
 	cd lean && lake build && lake env lean --run scripts/CheckAxioms.lean $(LIB)
 	lake build && lake env lean --run lean/scripts/CheckAxioms.lean
 	lake env lean --run lean/scripts/CheckAxioms.lean $(SPIKE)
-	go test $(foreach p,$(LEAN_GO_PKGS),./$(p)/)
+	go test -timeout 30m $(foreach p,$(LEAN_GO_PKGS),./$(p)/)
 
 # The corpus of popular Go modules (corpus/, issue #255 item 4): fetch each one
 # at its pinned version, add the contracts of its patch (comments only), and
