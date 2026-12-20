@@ -206,6 +206,16 @@ func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
 	if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 {
 		return nil
 	}
+	if path, name, ptr := sysNamed(t.info.Types[sel.X].Type); path == "net/url" && name == "Values" && !ptr {
+		// v.Set, v.Add and v.Del change the map that v is: the model gives the new map
+		// (urlvalues.go).
+		switch sel.Sel.Name {
+		case "Set", "Add":
+			return &stateOp{typ: "UrlValues", method: sel.Sel.Name, recv: sel.X, write: true, args: c.Args}
+		case "Del":
+			return &stateOp{typ: "UrlValues", method: "Del", recv: sel.X, write: true, args: c.Args}
+		}
+	}
 	typ, ptr, ok := stateNamed(t.info.Types[sel.X].Type)
 	if !ok {
 		return nil

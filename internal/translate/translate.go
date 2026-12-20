@@ -1443,7 +1443,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						// field behind a pointer.
 						if id := t.sharedRoot(op.recv); id != nil {
 							written[t.info.Uses[id]] = true
-						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && op.ptr {
+						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && (op.ptr || op.typ == "UrlValues") {
 							written[t.info.Uses[id]] = true
 						}
 						// r.Read(p) and b.Read(p) write the memory of p: p, a part
@@ -1665,6 +1665,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkImportedFlagInits()
 	t.checkNetValues()
 	t.checkCsv()
+	t.checkUrlValues()
 
 	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
