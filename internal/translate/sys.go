@@ -89,6 +89,10 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.Scanner", true
 		}
+	case "math/big.Int":
+		if !ptr {
+			return "Go2Lean.BigInt", true
+		}
 	case "net/url.URL":
 		if !ptr {
 			return "Go2Lean.URL", true
@@ -96,6 +100,11 @@ func sysType(ty types.Type) (string, bool) {
 	case "net/url.Userinfo":
 		if !ptr {
 			return "Go2Lean.Userinfo", true
+		}
+	case "net/url.Values":
+		// A map from a string to a slice of strings, used through its methods only (urlvalues.go).
+		if !ptr {
+			return "Go2Lean.UrlValues", true
 		}
 	case "time.Time":
 		if !ptr {
@@ -344,8 +353,13 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	sig := fn.Type().(*types.Signature)
 	path := fn.Pkg().Path()
 	name := fn.Name()
+	if s, ok := f.bigCall(c); ok {
+		return s, sysValue, true
+	}
 	if sig.Recv() == nil {
 		switch path + "." + name {
+		case "math/big.NewInt":
+			return f.bigNewInt(c), sysValue, true
 		case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln":
 			// The count and the error are the outcome of a fresh call, and the
 			// writer or a formatting method can panic or exit, even if the
@@ -403,6 +417,10 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 		case "encoding/csv.NewWriter":
 			if t.csv.newWriters[c] {
 				return "pure ()", sysValue, true
+			}
+		case "encoding/json.Marshal":
+			if t.json.marshal[c] {
+				return "Std.jsonMarshalString " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 			}
 		case "net.ParseIP":
 			return "Std.netParseIP " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
@@ -481,6 +499,8 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
 			}
 			return s, sysValue, true
+		case "net/url.ParseQuery":
+			return "Std.urlParseQuery " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "net/url.Parse", "net/url.QueryEscape", "net/url.PathEscape", "net/url.QueryUnescape",
 			"net/url.PathUnescape", "net/url.User", "net/url.UserPassword":
 			s := "Std.url" + name
@@ -631,7 +651,14 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
 		}
 		return term, sysValue, true
-	case "net/url.URL.Redacted", "net/url.URL.String", "net/url.URL.Hostname", "net/url.URL.Port", "net/url.URL.EscapedPath", "net/url.URL.IsAbs":
+	case "net/url.Values.Get", "net/url.Values.Has", "net/url.Values.Encode":
+		// A read: the model of a nil map is the empty one (urlvalues.go).
+		term := "Std.urlValues" + name + " " + atom(f.value(sel.X))
+		for i, a := range c.Args {
+			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		}
+		return term, sysValue, true
+	case "net/url.URL.Redacted", "net/url.URL.String", "net/url.URL.Hostname", "net/url.URL.Port", "net/url.URL.EscapedPath", "net/url.URL.IsAbs", "net/url.URL.Query":
 		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
 			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
 		}

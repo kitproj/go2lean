@@ -415,6 +415,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	t := &translator{
 		csv:   newCsvInfo(),
+		json:  newJsonInfo(),
 		fset:  fset,
 		files: files,
 		pkg:   pkg,
@@ -464,7 +465,8 @@ func moduleGoVersion(dir string) string {
 }
 
 type translator struct {
-	csv *csvInfo // the idioms of encoding/csv (csv.go)
+	json *jsonInfo // the calls of encoding/json that the model has (json.go)
+	csv  *csvInfo  // the idioms of encoding/csv (csv.go)
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
@@ -677,6 +679,17 @@ type stdModel struct {
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
 	"sort.Ints":                        {lean: "Std.sortInts", inout: []int{0}},
+	"unicode/utf16.DecodeRune":         {lean: "Std.utf16DecodeRune"},
+	"math/big.NewInt":                  {lean: "Std.bigNewInt"},
+	"math/big.Int.Set":                 {lean: "Std.bigIntSet", inout: []int{0}},
+	"math/big.Int.Abs":                 {lean: "Std.bigIntAbs", inout: []int{0}},
+	"math/big.Int.Mul":                 {lean: "Std.bigIntMul", inout: []int{0}},
+	"math/big.Int.Div":                 {lean: "Std.bigIntDiv", inout: []int{0}},
+	"math/big.Int.DivMod":              {lean: "Std.bigIntDivMod", inout: []int{0, 3}},
+	"math/big.Int.Sign":                {lean: "Std.bigIntSign"},
+	"math/big.Int.Cmp":                 {lean: "Std.bigIntCmp"},
+	"math/big.Int.IsInt64":             {lean: "Std.bigIntIsInt64"},
+	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1450,7 +1463,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						// field behind a pointer.
 						if id := t.sharedRoot(op.recv); id != nil {
 							written[t.info.Uses[id]] = true
-						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && op.ptr {
+						} else if id, ok := ast.Unparen(op.recv).(*ast.Ident); ok && (op.ptr || op.typ == "UrlValues") {
 							written[t.info.Uses[id]] = true
 						}
 						// r.Read(p) and b.Read(p) write the memory of p: p, a part
@@ -1672,6 +1685,8 @@ func (t *translator) run() (*Result, error) {
 	t.checkImportedFlagInits()
 	t.checkNetValues()
 	t.checkCsv()
+	t.checkJson()
+	t.checkUrlValues()
 
 	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
@@ -2160,10 +2175,12 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// A Lean function has no Repr and no DecidableEq, and Go cannot
 		// compare such a struct either.
 	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
-		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) {
+		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
+		containsBigInt(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
-		// are not equal in Go.
+		// are not equal in Go. BigInt has none: the pointers of two big.Int
+		// with the same value are not equal in Go.
 		derives = append(derives, "Repr")
 	} else {
 		derives = append(derives, "Repr", "DecidableEq")

@@ -196,6 +196,7 @@ func (t *translator) initFunc(fd *ast.FuncDecl, name string, objs []types.Object
 	f.checkAliasing()
 	f.checkFlags()
 	f.t.stateCopies(fd.Body)
+	f.checkBig(fd.Body)
 	f.checkAppendRet()
 
 	for i, o := range objs {
