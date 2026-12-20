@@ -333,6 +333,53 @@ def bufferReset (_b : Buffer) : GoM Buffer := pure {}
   vcgen [bufferReset]
   rfl
 
+/-- Go 1.24.11 src/bytes/buffer.go:126–170. Havoc for the capacity decision.
+Equal unread bytes and read history can hide different capacities (#482).
+A separate input per call prevents equating the two decisions. -/
+opaque bufferGrowMovesAt : Nat → Buffer → Int64 → Bool :=
+  fun _ _ _ => placeholder "bytes.Buffer.Grow" fun _ => false
+
+/-- On an empty buffer, grow resets a nonzero offset before reslicing.
+On a nonempty buffer moving the bytes clears the offset but keeps lastRead.
+Neither a zero request nor a zero offset can change a nonempty buffer's
+read history. -/
+def bufferAfterGrow (k : Nat) (b : Buffer) (n : Int64) : Buffer :=
+  if b.back.size = 0 then b
+  else if b.data.size = 0 then { data := b.data }
+  else if n = 0 then b
+  else if bufferGrowMovesAt k b n then { b with back := #[] } else b
+
+@[simp] theorem bufferAfterGrow_data (k : Nat) (b : Buffer) (n : Int64) :
+    (bufferAfterGrow k b n).data = b.data := by
+  unfold bufferAfterGrow
+  repeat' split
+  all_goals rfl
+
+/-- Go 1.24.11 src/bytes/buffer.go:126–170. Each successful Grow consumes a
+fresh tick, including calls where the capacity decision is unobservable. -/
+def bufferGrowIO (b : Buffer) (n : Int64) : GoIO Buffer := do
+  if n < 0 then throw (.panic "bytes.Buffer.Grow: negative count")
+  if growLimit ≤ n then throw (.panic "out of memory")
+  let k ← World.fresh
+  return bufferAfterGrow k b n
+
+@[spec] theorem bufferGrowIO_spec (b : Buffer) (n : Int64) :
+    ⦃ fun _ => 0 ≤ n.toInt ∧ n.toInt < 1099511627776 ⦄ bufferGrowIO b n
+    ⦃ fun b' w => 0 < w.tick ∧ b'.data = b.data ∧ b' = bufferAfterGrow (w.tick - 1) b n ⦄ := by
+  vcgen [bufferGrowIO, World.fresh]
+  all_goals simp_all [Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le] <;> omega
+
+theorem bufferGrowIO_run (b : Buffer) (n : Int64) (w : World)
+    (hlo : ¬ n < 0) (hhi : ¬ growLimit ≤ n) :
+    (bufferGrowIO b n).run w = .ok (bufferAfterGrow w.tick b n, { tick := w.tick + 1 }) := by
+  unfold bufferGrowIO
+  simp only [hlo, hhi, ↓reduceIte]
+  rfl
+
+@[spec] def bufferGrowIOP (p : Option Buffer) (n : Int64) : GoIO (Option Buffer) := do
+  let b ← Ptr.get p
+  return some (← bufferGrowIO b n)
+
 /-- Whether `b.Grow(n)` on a buffer that is not empty moves the unread bytes to the
 front of new or old memory (Go's read offset becomes 0). That depends on the capacity,
 which the model does not know, so this is `opaque`. It matters only to an `UnreadByte`
