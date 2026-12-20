@@ -189,7 +189,7 @@ func (f *funcCtx) reflectOperand(c *ast.CallExpr, a ast.Expr) string {
 	// The operand is still evaluated: it can panic, or call a function.
 	v := f.value(a)
 	if strings.Contains(v, "←") {
-		return "(Function.const _ " + tag + " " + atom(v) + ")"
+		return "((fun _ => " + tag + ") " + atom(v) + ")"
 	}
 	return tag
 }

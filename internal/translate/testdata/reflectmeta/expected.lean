@@ -73,7 +73,7 @@ abbrev Composite.spec : Prop :=
 
 /-- `func Operand(s []int, i int) reflect.Kind` (input.go:33) -/
 def Operand (s : (Slice Int64)) (i : Int64) : GoM UInt64 := do
-  return (← Std.reflectValueKind (← Std.reflectValueOf (Function.const _ (some (.int : Go2Lean.Reflect.Ty)) (← s.get i))))
+  return (← Std.reflectValueKind (← Std.reflectValueOf ((fun _ => (some (.int : Go2Lean.Reflect.Ty))) (← s.get i))))
 
 /-- The contract of `Operand`. -/
 abbrev Operand.spec : Prop :=
