@@ -341,7 +341,7 @@ math/bits.TrailingZeros16	translated	exact	Gen/Bits.lean:TrailingZeros16	Transla
 math/bits.TrailingZeros32	translated	exact	Gen/Bits.lean:TrailingZeros32	Translated std/bits copy
 math/bits.TrailingZeros64	translated	exact	Gen/Bits.lean:TrailingZeros64	Translated std/bits copy
 math/bits.TrailingZeros8	translated	exact	Gen/Bits.lean:TrailingZeros8	Translated std/bits copy
-net.Interfaces	not yet	unreviewed	Net.lean:netInterfaces	Fresh interface table or error, pending dispatch (#439)
+net.Interfaces	havoc	havoc	Net.lean:netInterfaces	Fresh interface table or error for each call; dispatched as an input (#439)
 net/url.Parse	modelled	assumption	Url.lean:urlParse	Go 1.24 parser port, error text uses Unicode 17, no concrete *url.Error
 net/url.ParseQuery	not yet	unreviewed	UrlValues.lean:urlParseQuery	Library helper only, dispatch pending (#475)
 net/url.PathEscape	modelled	exact	Url.lean:urlPathEscape	Path segment byte escapes including slash, uppercase hex
@@ -418,7 +418,7 @@ path/filepath.Dir	modelled	exact	Path.lean:pathDir	Unix only, cleaned directory 
 path/filepath.Ext	modelled	exact	Path.lean:pathExt	Unix only, last dot suffix in final component
 path/filepath.FromSlash	modelled	exact	Path.lean:filepathSlash	Unix only, slash is already the native separator
 path/filepath.IsAbs	modelled	exact	Path.lean:pathIsAbs	Unix only, leading slash test
-path/filepath.Join	modelled	assumption	Path.lean:pathJoin	Unix only, bounded length sum and count until distinct overflow dispatch (#498)
+path/filepath.Join	modelled	exact	Path.lean:filepathJoin	Unix only, own dispatch apart from path.Join, panics on strings.Join length overflow
 path/filepath.Split	modelled	exact	Path.lean:pathSplit	Unix only, splits after last slash, retaining directory separator
 path/filepath.ToSlash	modelled	exact	Path.lean:filepathSlash	Unix only, native separator is already slash
 regexp.Compile	modelled	assumption	Regexp.lean:regexpCompile	Supported syntax up to 1000 bytes, compile errors omit pattern fragment
