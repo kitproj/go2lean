@@ -114,10 +114,6 @@ def octValue : List UInt8 → Nat → Option Nat
   | [], v => some v
   | c :: cs, v => if 48 ≤ c.toNat ∧ c.toNat ≤ 55 then octValue cs (v * 8 + (c.toNat - 48)) else none
 
-/-- Go `utf8.ValidRune` on a value of up to 32 bits: a value of 2^31 or more is
-a negative `rune` in Go, which is not valid either. -/
-def validRuneNat (v : Nat) : Bool := v ≤ 0x10FFFF && !(0xD800 ≤ v && v ≤ 0xDFFF)
-
 /-- The number of hex digits of `\x`, `\u` and `\U`. -/
 def hexLen (e : UInt8) : Nat := if e = 120 then 2 else if e = 117 then 4 else 8
 

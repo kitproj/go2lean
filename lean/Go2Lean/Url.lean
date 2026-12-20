@@ -6,12 +6,13 @@ Models of `net/url` (issue #70): `url.Parse`, `URL.String`, `URL.Redacted`, `URL
 The models are a port of the algorithms of Go 1.24 (`net/url/url.go`) on the
 bytes of the strings, so the compiled model gives what Go gives, and the
 differential test checks it on many inputs (`examples/urls`). The functions are
-trusted: the proofs are shallow (see `docs/trust.md`). The text of an error
-puts `quoteText` in place of `strconv.Quote`, as the `strconv` errors do.
+trusted: the proofs are shallow (see `docs/trust.md`). The error messages quote invalid input with the same
+functions as `strconv.Quote`.
 
 | Go | Model |
 |---|---|
 | `url.Parse(s)` | `Std.urlParse` (a `*url.URL`, which is an `Option URL`, and an error) |
+| `u.ResolveReference(ref)`, `u.JoinPath(elem...)` | `Std.urlResolveReference`, `Std.urlJoinPath` |
 | `u.String()`, `u.Redacted()` | `Std.urlString`, `Std.urlRedacted` |
 | `u.Hostname()`, `u.Port()`, `u.EscapedPath()` | `Std.urlHostname`, `urlPort`, `urlEscapedPath` |
 | `u.IsAbs()`, `u.RequestURI()` | `Std.urlIsAbs`, `urlRequestURI` |
@@ -20,8 +21,8 @@ puts `quoteText` in place of `strconv.Quote`, as the `strconv` errors do.
 | `url.User(name)`, `url.UserPassword(name, pw)` | `Std.urlUser`, `urlUserPassword` |
 | `ui.Username()`, `ui.Password()`, `ui.String()` | `Std.urlUsername`, `urlPassword`, `urlUserinfoString` |
 
-`url.Values` (`u.Query()`, `url.ParseQuery`) is not modelled: it is a
-`map[string][]string`, a map of slices, which the translator rejects.
+`Go2Lean.UrlValues` models the map of string slices for Query and ParseQuery.
+Translator dispatch requires exclusive writeback of both the map and its slices.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
@@ -29,6 +30,7 @@ import Go2Lean.Str
 import Go2Lean.Strings
 import Go2Lean.Errors
 import Go2Lean.Ptr
+import Go2Lean.Path
 
 open Std.WP
 
@@ -103,7 +105,7 @@ def escape (s : B) (m : Mode) : B :=
     else [c]
 
 def quoted (s : B) : B :=
-  (GoString.append (GoString.ofString "\"") (GoString.append (quoteText (GoString.ofBytes s)) (GoString.ofString "\""))).data.toList
+  Strconv.quote s.toArray 34 false false
 
 def msg (s : String) : B := s.toUTF8.toList
 
@@ -356,6 +358,61 @@ def redacted (u : URL) : URL :=
     else u
   | none => u
 
+/-- Remove dot segments on escaped bytes. Keep empty segments because
+`ResolveReference` preserves repeated slashes, unlike `JoinPath`.
+[Go 1.24.11, net/url/url.go:1047–1109](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L1047-L1109) -/
+def resolvePath (base ref : B) : B :=
+  let full := if ref.isEmpty then base else if ref.head? == some Path.slash then ref
+    else base.take (((lastIndexOf Path.slash base).map (· + 1)).getD 0) ++ ref
+  if full.isEmpty then [] else
+  let parts := Path.segs full
+  let rev := parts.foldl (fun (acc : List B) part =>
+    if part == [Path.dot] then (if acc.isEmpty then [[]] else acc)
+    else if part == [Path.dot, Path.dot] then acc.drop 1
+    else part :: acc) []
+  let last := parts.getLast?.getD []
+  let body := List.intercalate [Path.slash] rev.reverse ++
+    (if last == [Path.dot] || last == [Path.dot, Path.dot] then [Path.slash] else [])
+  if body.head? == some Path.slash then body else Path.slash :: body
+
+/-- Both methods ignore a setPath error, leaving the original path intact. -/
+def withPath (u : URL) (p : B) : URL :=
+  match setPath p with
+  | .error _ => u
+  | .ok (path, raw) => { u with Path := GoString.ofBytes path, RawPath := GoString.ofBytes raw }
+
+/-- Resolve a reference against a base, inheriting only the components
+selected by Go. A reference with its own scheme never reads the base.
+[Go 1.24.11, net/url/url.go:1134–1171](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L1134-L1171) -/
+def resolveReference (base ref : URL) : URL :=
+  let u := if ref.Scheme.size == 0 then { ref with Scheme := base.Scheme } else ref
+  if ref.Scheme.size != 0 || ref.Host.size != 0 || ref.User.isSome then
+    withPath u (resolvePath (escapedPath ref) [])
+  else if ref.Opaque.size != 0 then { u with User := none, Host := default, Path := default }
+  else
+    let u := if ref.Path.size == 0 && !ref.ForceQuery && ref.RawQuery.size == 0 then
+        let q := { u with RawQuery := base.RawQuery }
+        if ref.Fragment.size == 0 then
+          { q with Fragment := base.Fragment, RawFragment := base.RawFragment }
+        else q
+      else u
+    if ref.Path.size == 0 && base.Opaque.size != 0 then
+      { u with Opaque := base.Opaque, User := none, Host := default, Path := default }
+    else withPath { u with Host := base.Host, User := base.User }
+      (resolvePath (escapedPath base) (escapedPath ref))
+
+/-- Join escaped elements after temporarily rooting relative paths, so
+leading parent segments cannot escape the root. Restore a trailing slash.
+[Go 1.24.11, net/url/url.go:1259–1278](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L1259-L1278) -/
+def joinPath (u : URL) (elem : Slice GoString) : URL :=
+  let base := escapedPath u
+  let rooted := base.head? == some Path.slash
+  let parts := (if rooted then base else Path.slash :: base) :: elem.data.toList.map (·.data.toList)
+  let clean := Path.cleanBytes (List.intercalate [Path.slash] parts)
+  let p := if rooted then clean else clean.drop 1
+  let trailing := (parts.getLast?.getD []).getLast? == some Path.slash
+  withPath u (if trailing && p.getLast? != some Path.slash then p ++ [Path.slash] else p)
+
 end Url
 
 namespace Std
@@ -482,11 +539,12 @@ def urlUsername (ui : Option Userinfo) : GoM GoString := pure ((ui.map (·.usern
 def urlPassword (ui : Option Userinfo) : GoM (GoString × Bool) :=
   pure (match ui with | some u => (u.password, u.passwordSet) | none => (default, false))
 
-/-- Go `ui.String()`: it panics for a nil `*Userinfo`. -/
+/-- Go `ui.String()` returns the empty string for a nil receiver.
+[Go 1.24.11, net/url/url.go:432–441](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L432-L441) -/
 def urlUserinfoString (ui : Option Userinfo) : GoM GoString :=
-  match ui with
-  | some u => pure (GoString.ofBytes (Url.userinfoString u))
-  | none => throw (.panic "invalid memory address or nil pointer dereference")
+  pure (match ui with
+    | some u => GoString.ofBytes (Url.userinfoString u)
+    | none => default)
 
 @[spec] theorem urlUsername_spec (ui : Option Userinfo) :
     ⦃ True ⦄ urlUsername ui ⦃ fun r => (ui = none → r = default) ∧ ∀ u, ui = some u → r = u.username ⦄ := by
@@ -500,9 +558,35 @@ def urlUserinfoString (ui : Option Userinfo) : GoM GoString :=
   all_goals (intros; simp_all)
 
 @[spec] theorem urlUserinfoString_spec (ui : Option Userinfo) :
-    ⦃ ui ≠ none ⦄ urlUserinfoString ui ⦃ fun _ => True ⦄ := by
-  vcgen [urlUserinfoString]
-  all_goals simp_all
+    ⦃ True ⦄ urlUserinfoString ui ⦃ fun r => r = match ui with
+      | some u => GoString.ofBytes (Url.userinfoString u)
+      | none => default ⦄ := by
+  cases ui <;> vcgen [urlUserinfoString]
+
+/-- Go `u.ResolveReference(ref)`. A nil receiver panics only when the
+reference must inherit its scheme. -/
+def urlResolveReference (u ref : Option URL) : GoM (Option URL) :=
+  match ref with
+  | none => throw (.panic "invalid memory address or nil pointer dereference")
+  | some r =>
+    if u = none ∧ r.Scheme.size = 0 then
+      throw (.panic "invalid memory address or nil pointer dereference")
+    else pure (some (Url.resolveReference (u.getD default) r))
+
+@[spec] theorem urlResolveReference_spec (u ref : Option URL) :
+    ⦃ ref ≠ none ∧ (u ≠ none ∨ (ref.getD default).Scheme.size ≠ 0) ⦄ urlResolveReference u ref
+    ⦃ fun r => r = some (Url.resolveReference (u.getD default) (ref.getD default)) ⦄ := by
+  cases ref <;> vcgen [urlResolveReference] <;> simp_all
+
+/-- Go `u.JoinPath(elem...)`, with a copied URL as the result. -/
+def urlJoinPath (u : Option URL) (elem : Slice GoString) : GoM (Option URL) :=
+  match u with
+  | none => throw (.panic "invalid memory address or nil pointer dereference")
+  | some v => pure (some (Url.joinPath v elem))
+
+@[spec] theorem urlJoinPath_spec (u : Option URL) (elem : Slice GoString) :
+    ⦃ u ≠ none ⦄ urlJoinPath u elem ⦃ fun r => r = some (Url.joinPath (u.getD default) elem) ⦄ := by
+  cases u <;> vcgen [urlJoinPath] <;> simp_all
 
 end Std
 

@@ -28,11 +28,8 @@ each model with Go.
 | `fmt.Sprintf(format, args...)` | `Std.fmtSprintf` |
 | `fmt.Sprint(args...)` | `Std.fmtSprint` |
 
-Some text is only partly known. `fmt.Errorf` gives `errorfText format args`,
-`strconv` puts `quoteText s` in place of `strconv.Quote(s)`. These are
-`opaque`: a proof cannot know their bytes, only that the same arguments give
-the same text. The compiled model gives a marker that the differential test
-reads as "any text". `fmt.Sprintf` gives `sprintfText format args` and
+The text of `fmt.Errorf` is known for the same plain verbs as `fmt.Sprintf`.
+Unsupported formats use an opaque fallback.
 `fmt.Sprint` gives `sprintText args`: the model knows the text of `%d`,
 `%s`, `%t` and `%v` of integers, strings and bools (see "The text of
 `fmt.Sprintf`" below), and else it is `opaque` too.
@@ -43,6 +40,7 @@ list of arguments have the same arguments in Go, and give the same text.
 -/
 import Go2Lean.Str
 import Go2Lean.CaseData
+import Go2Lean.QuoteCore
 import Go2Lean.Show
 
 open Std.WP
@@ -50,32 +48,6 @@ open Std.WP
 namespace Go2Lean
 
 namespace GoString
-
-/-- The UTF-8 encoding of the rune `r`, as Go's `utf8.EncodeRune`: a value
-that is not a valid rune (negative, more than U+10FFFF, or a surrogate half)
-gives U+FFFD. -/
-def encodeRune (r : Int32) : List UInt8 :=
-  if r.toInt < 0 ∨ 0x10FFFF < r.toInt ∨ (0xD800 ≤ r.toInt ∧ r.toInt ≤ 0xDFFF) then [0xEF, 0xBF, 0xBD]
-  else if r.toInt.toNat < 0x80 then [UInt8.ofNat r.toInt.toNat]
-  else if r.toInt.toNat < 0x800 then
-    [UInt8.ofNat (0xC0 + r.toInt.toNat / 64), UInt8.ofNat (0x80 + r.toInt.toNat % 64)]
-  else if r.toInt.toNat < 0x10000 then
-    [UInt8.ofNat (0xE0 + r.toInt.toNat / 4096), UInt8.ofNat (0x80 + r.toInt.toNat / 64 % 64),
-     UInt8.ofNat (0x80 + r.toInt.toNat % 64)]
-  else
-    [UInt8.ofNat (0xF0 + r.toInt.toNat / 262144), UInt8.ofNat (0x80 + r.toInt.toNat / 4096 % 64),
-     UInt8.ofNat (0x80 + r.toInt.toNat / 64 % 64), UInt8.ofNat (0x80 + r.toInt.toNat % 64)]
-
-theorem length_encodeRune (r : Int32) : 1 ≤ (encodeRune r).length ∧ (encodeRune r).length ≤ 4 := by
-  simp only [encodeRune]
-  split
-  · simp
-  · split
-    · simp
-    · split
-      · simp
-      · split <;> simp
-
 
 /-- A string from its bytes. A list of 2^63 bytes or more cannot be a Go
 string; it gives "" (no model makes one). -/
@@ -112,8 +84,13 @@ end GoString
 /-- Bytes that the differential test reads as "any text". -/
 def unknownText : GoString := GoString.ofList [0, 63, 0]
 
-/-- The text of `strconv.Quote(s)`. The model does not know it. -/
-opaque quoteText : GoString → GoString := fun _ => placeholder "quoteText" fun _ => unknownText
+/-- The full quoted string, including the two double quotes. -/
+def quoteText (s : GoString) : GoString :=
+  GoString.ofBytes (Strconv.quote s.data 34 false false)
+
+theorem quoteText_data (s : GoString) (h : (Strconv.quote s.data 34 false false).length < 2^63) :
+    (quoteText s).data.toList = Strconv.quote s.data 34 false false :=
+  GoString.ofBytes_data h
 
 /-- An argument of a `fmt` function, with its basic Go type `ty` (such as
 "int" or "string"). `int ty v`: a value of a signed integer type, as an
@@ -165,48 +142,6 @@ def fmtArg {α : Type} [FmtVal α] (ty : String) (x : α) : FmtArg := FmtVal.fmt
 /-- An `error` argument of a `fmt` function. The translator permits only
 verbs that print the text of an error (or "<nil>"), not its dynamic type. -/
 def fmtErrArg (e : Option Err) : FmtArg := .err e
-
-/-- The text of `fmt.Errorf(format, args...)`. It is not `sprintfText`:
-`fmt.Errorf` reads `%w`, and `fmt.Sprintf` does not. The model does not know
-it. -/
-opaque errorfText : GoString → List FmtArg → GoString := fun _ _ => placeholder "errorfText" fun _ => unknownText
-
-/-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
-`errors.New`, so it wraps no error. -/
-def errorf (format : GoString) (args : List FmtArg) : Option Err :=
-  some (.new none (errorfText format args))
-
-/-- Go `fmt.Errorf(format, args...)` with one `%w` verb: `w` is its argument
-(nil if it is nil or not an `error`). `errors.Unwrap` gives `w`. -/
-def errorfW (format : GoString) (args : List FmtArg) (w : Option Err) : Option Err :=
-  some (.wrap (errorfText format args) w)
-
-/-- Go `fmt.Errorf(format, args...)` with two or more `%w` verbs: `ws` are
-their arguments of type `error`, in order. Go keeps the errors that are not
-nil. `errors.Unwrap` gives nil. -/
-def errorfWs (format : GoString) (args : List FmtArg) (ws : List (Option Err)) : Option Err :=
-  some (.wrapList (errorfText format args) (ws.filterMap id))
-
-@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List FmtArg) :
-    (errorf format args = none) ↔ False := by
-  simp [errorf]
-
-@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List FmtArg) :
-    (errorf format args).isSome = true := rfl
-
-@[simp, go_simp] theorem errorfW_ne_none (format : GoString) (args : List FmtArg) (w : Option Err) :
-    (errorfW format args w = none) ↔ False := by
-  simp [errorfW]
-
-@[simp, go_simp] theorem errorfW_isSome (format : GoString) (args : List FmtArg) (w : Option Err) :
-    (errorfW format args w).isSome = true := rfl
-
-@[simp, go_simp] theorem errorfWs_ne_none (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
-    (errorfWs format args ws = none) ↔ False := by
-  simp [errorfWs]
-
-@[simp, go_simp] theorem errorfWs_isSome (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
-    (errorfWs format args ws).isSome = true := rfl
 
 /-! ## strings -/
 
@@ -2373,6 +2308,73 @@ theorem sprintBytes_isSome (prev : Bool) (args : List FmtArg) :
 attribute [go_simp] fits
 
 end Fmt
+
+/-- Text of a format outside the supported subset, including %w.
+The wrapped errors are tracked separately. -/
+opaque errorfOther : GoString → List FmtArg → GoString := fun _ _ =>
+  placeholder "errorfOther" fun _ => unknownText
+
+/-- A single unmodified %q of a string or an unnamed byte slice.
+The translator passes either as a GoString. Reject other directives,
+including escaped percent signs, rather than interpreting them literally. -/
+def Fmt.quotedMessage (format : List UInt8) (args : List FmtArg) : Option (List UInt8) := do
+  let [.str _ value] := args | none
+  let 37 :: 113 :: suffix := format.dropWhile (· != 37) | none
+  if suffix.contains 37 then none
+  else some (format.takeWhile (· != 37) ++ Strconv.quote value.data 34 false false ++ suffix)
+
+def Fmt.errorBytes (format : GoString) (args : List FmtArg) : Option (List UInt8) :=
+  Fmt.fmtBytes format.data.toList args <|> Fmt.quotedMessage format.data.toList args
+
+/-- [Go fmt.Errorf](https://github.com/golang/go/blob/go1.24.11/src/fmt/errors.go#L22-L27).
+Exact for a known, representable format. Do not evaluate the opaque
+fallback unless the formatter actually needs it. -/
+def errorfText (format : GoString) (args : List FmtArg) : GoString :=
+  match Fmt.errorBytes format args with
+  | some l => if h : l.length < 2^63 then ⟨l.toArray, by simpa using h⟩ else errorfOther format args
+  | none => errorfOther format args
+
+theorem errorfText_data {format : GoString} {args : List FmtArg} {l : List UInt8}
+    (h : Fmt.errorBytes format args = some l) (hl : l.length < 2^63) :
+    (errorfText format args).data.toList = l := by
+  simp [errorfText, h, hl]
+
+/-- Go `fmt.Errorf(format, args...)` with no `%w` verb: Go makes it with
+`errors.New`, so it wraps no error. -/
+def errorf (format : GoString) (args : List FmtArg) : Option Err :=
+  some (.new none (errorfText format args))
+
+/-- Go `fmt.Errorf(format, args...)` with one `%w` verb: `w` is its argument
+(nil if it is nil or not an `error`). `errors.Unwrap` gives `w`. -/
+def errorfW (format : GoString) (args : List FmtArg) (w : Option Err) : Option Err :=
+  some (.wrap (errorfText format args) w)
+
+/-- Go `fmt.Errorf(format, args...)` with two or more `%w` verbs: `ws` are
+their arguments of type `error`, in order. Go keeps the errors that are not
+nil. `errors.Unwrap` gives nil. -/
+def errorfWs (format : GoString) (args : List FmtArg) (ws : List (Option Err)) : Option Err :=
+  some (.wrapList (errorfText format args) (ws.filterMap id))
+
+@[simp, go_simp] theorem errorf_ne_none (format : GoString) (args : List FmtArg) :
+    (errorf format args = none) ↔ False := by
+  simp [errorf]
+
+@[simp, go_simp] theorem errorf_isSome (format : GoString) (args : List FmtArg) :
+    (errorf format args).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfW_ne_none (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w = none) ↔ False := by
+  simp [errorfW]
+
+@[simp, go_simp] theorem errorfW_isSome (format : GoString) (args : List FmtArg) (w : Option Err) :
+    (errorfW format args w).isSome = true := rfl
+
+@[simp, go_simp] theorem errorfWs_ne_none (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws = none) ↔ False := by
+  simp [errorfWs]
+
+@[simp, go_simp] theorem errorfWs_isSome (format : GoString) (args : List FmtArg) (ws : List (Option Err)) :
+    (errorfWs format args ws).isSome = true := rfl
 
 /-- The text of `fmt.Sprintf(format, args...)` when the model does not know it. -/
 opaque sprintfOther : GoString → List FmtArg → GoString := fun _ _ => placeholder "sprintfOther" fun _ => unknownText

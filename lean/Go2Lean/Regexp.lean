@@ -314,6 +314,76 @@ def replaceAll (re : Regexp) (inp : Array UInt8) (repl : Caps → B) : B :=
   go (inp.size + 3) 0 0
 
 
+/-- A reference consumes part of the template, never adding more text to scan. -/
+theorem extract_rest {t name rest : B} {n : Int} (h : extract t = some (name, n, rest)) :
+    rest.length ≤ t.length := by
+  unfold extract at h
+  split at h
+  · contradiction
+  dsimp only at h
+  cases hb : (t.head? == some (byte '{')) <;>
+    simp only [hb, Bool.false_eq_true, Bool.false_and, Bool.true_and, ite_true, ite_false] at h
+  all_goals
+    repeat first | contradiction | split at h
+  all_goals
+    have := congrArg (fun p : B × Int × B => p.2.2.length) (Option.some.inj h)
+    simp only [List.length_drop] at this
+    omega
+
+/-- One recursive expansion copies at most one source span and one prefix
+of the template. The fuel is the initial template length plus one. -/
+theorem expand_length (r : Regexp) (src : Array UInt8) (c : Caps) (fuel : Nat) (t : B) :
+    (expand r src c fuel t).length ≤ (fuel + 1) * (src.size + t.length + 1) := by
+  induction fuel generalizing t with
+  | zero => simp [expand]; omega
+  | succ fuel ih =>
+    have recBound (u : B) (hu : u.length ≤ t.length) :
+        (expand r src c fuel u).length ≤ (fuel + 1) * (src.size + t.length + 1) :=
+      Nat.le_trans (ih u) (Nat.mul_le_mul_left _ (by omega))
+    rw [expand, Nat.succ_mul]
+    split
+    · omega
+    · rename_i i _
+      dsimp only
+      split
+      · have := recBound ((t.drop (i+1)).drop 1) (by simp)
+        simp only [List.length_append, List.length_take, List.length_cons, List.length_nil]
+        omega
+      · split
+        · have := recBound (t.drop (i+1)) (by simp)
+          simp only [List.length_append, List.length_take, List.length_cons, List.length_nil]
+          omega
+        · rename_i name num rest he
+          have hr := recBound rest (Nat.le_trans (extract_rest he) (by simp))
+          simp only [List.length_append, List.length_take]
+          split <;> split <;> simp only [Array.length_toList, Array.size_extract, List.length_nil] <;> omega
+
+/-- Bound the unmatched prefix and replacement for every iteration,
+including empty matches, plus the last suffix. -/
+theorem replaceAll_length (r : Regexp) (src : Array UInt8) (f : Caps → B) (m : Nat)
+    (h : ∀ c, (f c).length ≤ m) :
+    (replaceAll r src f).length ≤ (src.size + 3) * (src.size + m) + src.size := by
+  suffices bound : ∀ fuel last pos, (replaceAll.go r src f fuel last pos).length ≤
+      fuel * (src.size + m) + src.size from bound _ _ _
+  intro fuel
+  induction fuel with
+  | zero => intros; simp [replaceAll.go]
+  | succ fuel ih =>
+    intro last pos
+    rw [replaceAll.go, Nat.succ_mul]
+    split
+    · simp; omega
+    · split
+      · simp; omega
+      · rename_i c _
+        cases hp : (span c 0).getD (0, 0) with
+        | mk a b =>
+          simp only [List.length_append, Array.length_toList, Array.size_extract]
+          generalize (if b < _ then _ else _) = next
+          have := ih b next
+          have := h c
+          split <;> first | omega | (simp only [List.length_nil]; omega)
+
 /-! ## The parser -/
 
 /-- The state of the parser: the rest of the pattern, the number of groups and their names. -/
@@ -1160,33 +1230,93 @@ def regexpSplit (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoS
     | (apply Nat.lt_of_le_of_lt (Re.split_length _ _ _); unfold Re.splitLimit; split <;> have := n.toInt_lt <;> omega)
     | (rename_i xs hx; have h := Re.split_length ‹Regexp› s n; rw [← hx, Array.length_toList] at h; exact h)
 
+/-- Unlike the pure byte projection used in specifications, the executable
+method must panic if the result does not fit a Go int (#459). -/
+def checkedReplacement (bs : Re.B) : GoM GoString :=
+  if bs.length < 2 ^ 63 then pure (GoString.ofBytes bs)
+  else throw (.panic "regexp: replacement output too long")
+
+theorem checkedReplacement_overflow (bs : Re.B) (h : bs.length ≥ 2 ^ 63) :
+    checkedReplacement bs = throw (.panic "regexp: replacement output too long") := by
+  rw [checkedReplacement, ite_eq_right (Nat.not_lt.mpr h)]
+
+theorem checkedReplacement_ok (bs : Re.B) (h : bs.length < 2 ^ 63) :
+    checkedReplacement bs = pure (GoString.ofBytes bs) ∧
+      (GoString.ofBytes bs).data.toList = bs :=
+  ⟨by rw [checkedReplacement, ite_eq_left h], GoString.ofBytes_data h⟩
+
 /-- Expand each template against its own match, using the source byte offsets. -/
-def expandedReplacement (r : Regexp) (src repl : Array UInt8) : GoString :=
+def expandedBytes (r : Regexp) (src repl : Array UInt8) : Re.B :=
   let t := repl.toList
-  GoString.ofBytes (Re.replaceAll r src (fun c => Re.expand r src c (t.length + 1) t))
+  Re.replaceAll r src (fun c => Re.expand r src c (t.length + 1) t)
+
+def expandedReplacement (r : Regexp) (src repl : Array UInt8) : GoString :=
+  GoString.ofBytes (expandedBytes r src repl)
+
+/-- Sufficient size conditions, with an alternative for short templates.
+The executable methods check the actual output length, not these bounds. -/
+def expansionBound (s t : Nat) : Nat := (s + 3) * (s + (t + 2) * (s + t + 1)) + s
+
+private theorem expansionBound_mono {s t a b : Nat} (hs : s ≤ a) (ht : t ≤ b) :
+    expansionBound s t ≤ expansionBound a b :=
+  Nat.add_le_add (Nat.mul_le_mul (by omega)
+    (Nat.add_le_add hs (Nat.mul_le_mul (by omega) (by omega)))) hs
+
+theorem expandedBytes_fit (r : Regexp) (src repl : Array UInt8)
+    (h : (src.size < 2 ^ 20 ∧ repl.size < 2 ^ 20) ∨ (src.size < 2 ^ 29 ∧ repl.size < 16)) :
+    (expandedBytes r src repl).length < 2 ^ 63 := by
+  have hlen : (expandedBytes r src repl).length ≤ expansionBound src.size repl.size := by
+    unfold expandedBytes expansionBound
+    apply Re.replaceAll_length
+    intro c
+    simpa only [Array.length_toList] using Re.expand_length r src c (repl.toList.length + 1) repl.toList
+  apply Nat.lt_of_le_of_lt hlen
+  rcases h with ⟨hs, ht⟩ | ⟨hs, ht⟩
+  · exact Nat.lt_of_le_of_lt (expansionBound_mono (Nat.le_of_lt hs) (Nat.le_of_lt ht)) (by decide)
+  · exact Nat.lt_of_le_of_lt (expansionBound_mono (Nat.le_of_lt hs) (Nat.le_of_lt ht)) (by decide)
+
+theorem literalBytes_fit (r : Regexp) (src repl : Array UInt8)
+    (h : src.size < 2 ^ 30 ∧ repl.size < 2 ^ 30) :
+    (Re.replaceAll r src (fun _ => repl.toList)).length < 2 ^ 63 := by
+  have hl := Re.replaceAll_length r src (fun _ => repl.toList) repl.size (by simp)
+  apply Nat.lt_of_le_of_lt hl
+  have ht := Nat.mul_le_mul (show src.size + 3 ≤ 2 ^ 30 + 3 by omega)
+    (show src.size + repl.size ≤ 2 ^ 31 by omega)
+  omega
 
 /-- Go `re.ReplaceAllString(src, repl)`: `$1` and `${name}` in `repl` are the groups. -/
 def regexpReplaceAllString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
   let r ← reOrPanic re
-  pure (expandedReplacement r src.data repl.data)
+  checkedReplacement (expandedBytes r src.data repl.data)
 
 /-- Go `re.ReplaceAllLiteralString(src, repl)`. -/
 def regexpReplaceAllLiteralString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
   let r ← reOrPanic re
-  pure (GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)))
+  checkedReplacement (Re.replaceAll r src.data (fun _ => repl.data.toList))
 
 @[spec] theorem regexpReplaceAllString_spec (re : Option Regexp) (src repl : GoString) :
-    ⦃ re ≠ none ⦄ regexpReplaceAllString re src repl
+    ⦃ re ≠ none ∧ ((src.size < 2 ^ 20 ∧ repl.size < 2 ^ 20) ∨ (src.size < 2 ^ 29 ∧ repl.size < 16)) ⦄
+    regexpReplaceAllString re src repl
     ⦃ fun out => ∀ r, re = some r → out = expandedReplacement r src.data repl.data ⦄ := by
-  vcgen [regexpReplaceAllString, reOrPanic]
-  all_goals simp_all
+  apply triple_of
+  rintro ⟨hne, h⟩
+  obtain ⟨r, rfl⟩ := Option.ne_none_iff_exists'.mp hne
+  refine ⟨_, (checkedReplacement_ok _ (expandedBytes_fit r src.data repl.data h)).1, ?_⟩
+  intro _ hr
+  cases hr
+  rfl
 
 @[spec] theorem regexpReplaceAllLiteralString_spec (re : Option Regexp) (src repl : GoString) :
-    ⦃ re ≠ none ⦄ regexpReplaceAllLiteralString re src repl
+    ⦃ re ≠ none ∧ src.size < 2 ^ 30 ∧ repl.size < 2 ^ 30 ⦄ regexpReplaceAllLiteralString re src repl
     ⦃ fun out => ∀ r, re = some r →
       out = GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)) ⦄ := by
-  vcgen [regexpReplaceAllLiteralString, reOrPanic]
-  all_goals simp_all
+  apply triple_of
+  rintro ⟨hne, h⟩
+  obtain ⟨r, rfl⟩ := Option.ne_none_iff_exists'.mp hne
+  refine ⟨_, (checkedReplacement_ok _ (literalBytes_fit r src.data repl.data h)).1, ?_⟩
+  intro _ hr
+  cases hr
+  rfl
 
 /-- Go `re.ReplaceAll(src, repl)` expands group references in the replacement bytes. -/
 def regexpReplaceAll (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice UInt8) := do
@@ -1194,11 +1324,11 @@ def regexpReplaceAll (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice 
   pure out.toSlice
 
 @[spec] theorem regexpReplaceAll_spec (re : Option Regexp) (src repl : Slice UInt8) :
-    ⦃ re ≠ none ⦄ regexpReplaceAll re src repl
+    ⦃ re ≠ none ∧ ((src.size < 2 ^ 20 ∧ repl.size < 2 ^ 20) ∨ (src.size < 2 ^ 29 ∧ repl.size < 16)) ⦄
+    regexpReplaceAll re src repl
     ⦃ fun out => ∀ r, re = some r → GoString.ofSlice out = expandedReplacement r src.data repl.data ⦄ := by
   vcgen [regexpReplaceAll]
-  rename_i h r hr
-  exact h r hr
+  all_goals try solve | simp_all [GoString.ofSlice]
 
 /-- Go `re.ReplaceAllLiteral(src, repl)` copies the replacement bytes without expanding groups. -/
 def regexpReplaceAllLiteral (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice UInt8) := do
@@ -1206,12 +1336,11 @@ def regexpReplaceAllLiteral (re : Option Regexp) (src repl : Slice UInt8) : GoM 
   pure out.toSlice
 
 @[spec] theorem regexpReplaceAllLiteral_spec (re : Option Regexp) (src repl : Slice UInt8) :
-    ⦃ re ≠ none ⦄ regexpReplaceAllLiteral re src repl
+    ⦃ re ≠ none ∧ src.size < 2 ^ 30 ∧ repl.size < 2 ^ 30 ⦄ regexpReplaceAllLiteral re src repl
     ⦃ fun out => ∀ r, re = some r →
       GoString.ofSlice out = GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)) ⦄ := by
   vcgen [regexpReplaceAllLiteral]
-  rename_i h r hr
-  exact h r hr
+  all_goals try solve | simp_all [GoString.ofSlice]
 
 /-- Go `re.NumSubexp()`. -/
 def regexpNumSubexp (re : Option Regexp) : GoM Int64 := do

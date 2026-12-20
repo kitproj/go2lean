@@ -42,10 +42,8 @@ open Std.WP
 
 namespace Go2Lean
 
-/-- The model of an instant holds the instants that are less than 2^62 seconds from the
-epoch (146 billion years). Go holds 2^63 seconds, and wraps or saturates beyond them in
-`time.Unix`, `Add` and `Sub`. `time.Unix` panics there in the model, so that a proof never
-depends on a result that Go computes differently; `Add` stays at the limit. -/
+/-- Conservative range for Unix construction and calendar arithmetic.
+This bound is not a saturation point for Go time arithmetic (#465). -/
 def timeLimit : Int := 4611686018427387904 * 1000000000
 
 @[simp, go_simp] theorem timeLimit_eq : timeLimit = 4611686018427387904000000000 := by decide
@@ -311,8 +309,41 @@ opaque parseDurationValue : GoString → Int64 := fun _ => placeholder "parseDur
 /-- The error of `time.ParseDuration(s)`: `opaque`. -/
 opaque parseDurationError : GoString → Option Err := fun _ => placeholder "parseDurationError" fun _ => none
 
-/-- An instant, kept within the range of the model (see `timeAdd`). -/
-def clampTime (n : Int) : Time := { ns := max (-timeLimit) (min n timeLimit) }
+/-- Go 1.24.11 [Time.Add](https://github.com/golang/go/blob/go1.24.11/src/time/time.go#L1166-L1187)
+and [addSec](https://github.com/golang/go/blob/go1.24.11/src/time/time.go#L192-L214).
+Go normalizes the fraction before checking the signed seconds since year one.
+Underflow sets the seconds to -MaxInt64, while an exact MinInt64 is valid. -/
+def Time.addNs (t : Time) (delta : Int) : Time :=
+  let n := t.ns + delta
+  let sec := (n - zeroTimeNs) / 1000000000
+  let frac := n % 1000000000
+  if sec > 9223372036854775807 then
+    {ns := zeroTimeNs + 9223372036854775807 * 1000000000 + frac}
+  else if sec < -9223372036854775808 then
+    {ns := zeroTimeNs - 9223372036854775807 * 1000000000 + frac}
+  else {ns := n}
+
+theorem Time.addNs_in_range (t : Time) (delta : Int)
+    (lo : -timeLimit ≤ t.ns + delta) (hi : t.ns + delta ≤ timeLimit) :
+    (t.addNs delta).ns = t.ns + delta := by
+  unfold Time.addNs zeroTimeNs
+  simp only [timeLimit_eq] at *
+  split <;> try omega
+  split <;> first | rfl | omega
+
+/-- Outside the supported calendar range Go uses wrapping machine arithmetic.
+Keep every input to the opaque result, since different normalizations may
+have the same mathematical timestamp before overflow. -/
+opaque extremeDate : Int → Int → Int → Int → Int → Int → Int → Time :=
+  fun _ _ _ _ _ _ _ => placeholder "extremeDate" fun _ => default
+
+/-- A trillion bounds each field independently so a carry during normalization
+cannot overflow a Go int even if large fields cancel each other. -/
+def calendarTime (y mo d h mi s ns : Int) : Time :=
+  let n := dateNs y mo d h mi s ns
+  if [y, mo, d, h, mi, s, ns].all (fun x => x.natAbs ≤ 1000000000000) &&
+      -timeLimit < n && n < timeLimit then {ns := n}
+  else extremeDate y mo d h mi s ns
 
 theorem ofInt_toInt_small (n : Int) (h1 : -9223372036854775808 ≤ n) (h2 : n < 9223372036854775808) :
     (Int64.ofInt n).toInt = n := by
@@ -324,7 +355,7 @@ zero time, halves up. -/
 def Time.roundTo (t : Time) (d : Int64) : Time :=
   if d ≤ 0 then t else
     let r := (t.ns - zeroTimeNs) % d.toInt
-    if r + r < d.toInt then { ns := t.ns - r } else clampTime (t.ns + (d.toInt - r))
+    if r + r < d.toInt then t.addNs (-r) else t.addNs (d.toInt - r)
 
 /-- `d.Round(m)`: `d` rounded to the nearest multiple of `m`, halves away from zero. It stays at
 the limits of `Duration` if the result does not fit. -/
@@ -422,19 +453,15 @@ def timeSub (t u : Time) : GoM Int64 := pure (clampDuration (t.ns - u.ns))
   vcgen [timeSub]
   all_goals (simp only [clampDuration_toInt]; omega)
 
-/-- Go `t.Add(d)`. An instant that would be further than `timeLimit` from the epoch
-stays at the limit (Go goes on to 2^63 seconds): a contract cannot name the instant
-of a `time.Time`, so a panic here would make each use of `Add` on a parameter
-unprovable. -/
-def timeAdd (t : Time) (d : Int64) : GoM Time :=
-  pure { ns := max (-timeLimit) (min (t.ns + d.toInt) timeLimit) }
+/-- Go `t.Add(d)` on wall time. -/
+def timeAdd (t : Time) (d : Int64) : GoM Time := pure (t.addNs d.toInt)
 
 @[spec] theorem timeAdd_spec (t : Time) (d : Int64) :
     ⦃ True ⦄ timeAdd t d
-    ⦃ fun r => r.ns = max (-timeLimit) (min (t.ns + d.toInt) timeLimit) ∧
+    ⦃ fun r => r = t.addNs d.toInt ∧
         (-timeLimit ≤ t.ns + d.toInt → t.ns + d.toInt ≤ timeLimit → r.ns = t.ns + d.toInt) ⦄ := by
   vcgen [timeAdd]
-  omega
+  apply Time.addNs_in_range <;> assumption
 
 /-- Go `t.Before(u)`. -/
 def timeBefore (t u : Time) : GoM Bool := pure (decide (t.ns < u.ns))
@@ -663,47 +690,42 @@ def timeClock (t : Time) : GoM (Int64 × Int64 × Int64) :=
   all_goals omega
 
 /-- Go `time.Date(year, month, day, hour, min, sec, nsec, loc)`. A field out of range goes into
-the next (`dateNs`). The instant stays within the range of the model, as for `Add`. -/
+the next (`dateNs`). Extreme dates are opaque. -/
 def timeDateNew (y mo d h mi s ns : Int64) (_loc : Location) : GoM Time :=
-  pure (clampTime (dateNs y.toInt mo.toInt d.toInt h.toInt mi.toInt s.toInt ns.toInt))
+  pure (calendarTime y.toInt mo.toInt d.toInt h.toInt mi.toInt s.toInt ns.toInt)
 
 @[spec] theorem timeDateNew_spec (y mo d h mi s ns : Int64) (loc : Location) :
     ⦃ True ⦄ timeDateNew y mo d h mi s ns loc
-    ⦃ fun r => r = clampTime (dateNs y.toInt mo.toInt d.toInt h.toInt mi.toInt s.toInt ns.toInt) ⦄ := by
+    ⦃ fun r => r = calendarTime y.toInt mo.toInt d.toInt h.toInt mi.toInt s.toInt ns.toInt ⦄ := by
   vcgen [timeDateNew]
 
-/-- Go `t.AddDate(years, months, days)`. -/
-def timeAddDate (t : Time) (y mo d : Int64) : GoM Time :=
-  pure (clampTime (dateNs (t.civil.1 + y.toInt) (t.civil.2.1 + mo.toInt) (t.civil.2.2 + d.toInt)
-    (t.secOfDay / 3600) ((t.secOfDay % 3600) / 60) (t.secOfDay % 60) (t.ns % 1000000000)))
+/-- Outside the calendar range the source date itself may have wrapped.
+Keep the original instant and the offsets as separate inputs. -/
+opaque extremeAddDate : Time → Int64 → Int64 → Int64 → Time :=
+  fun _ _ _ _ => placeholder "extremeAddDate" fun _ => default
+
+def addDateValue (t : Time) (y mo d : Int64) : Time :=
+  if -timeLimit < t.ns ∧ t.ns < timeLimit then
+    calendarTime (t.civil.1 + y.toInt) (t.civil.2.1 + mo.toInt) (t.civil.2.2 + d.toInt)
+      (t.secOfDay / 3600) ((t.secOfDay % 3600) / 60) (t.secOfDay % 60) (t.ns % 1000000000)
+  else extremeAddDate t y mo d
+
+/-- Go `t.AddDate(years, months, days)` under the UTC assumption. -/
+def timeAddDate (t : Time) (y mo d : Int64) : GoM Time := pure (addDateValue t y mo d)
 
 @[spec] theorem timeAddDate_spec (t : Time) (y mo d : Int64) :
-    ⦃ True ⦄ timeAddDate t y mo d
-    ⦃ fun r => r = clampTime (dateNs (t.civil.1 + y.toInt) (t.civil.2.1 + mo.toInt) (t.civil.2.2 + d.toInt)
-      (t.secOfDay / 3600) ((t.secOfDay % 3600) / 60) (t.secOfDay % 60) (t.ns % 1000000000)) ⦄ := by
+    ⦃ True ⦄ timeAddDate t y mo d ⦃ fun r => r = addDateValue t y mo d ⦄ := by
   vcgen [timeAddDate]
 
 /-- Go `t.Truncate(d)`: `t` if `d <= 0`, else `t` rounded down to a multiple of `d` since the
 zero time. -/
 def timeTruncate (t : Time) (d : Int64) : GoM Time :=
-  pure (if d ≤ 0 then t else { ns := t.ns - (t.ns - zeroTimeNs) % d.toInt })
-
-theorem int64_le_zero_iff (d : Int64) : d ≤ 0 ↔ d.toInt ≤ 0 := by
-  simp [Int64.le_iff_toInt_le]
+  pure (if d ≤ 0 then t else t.addNs (-((t.ns - zeroTimeNs) % d.toInt)))
 
 @[spec] theorem timeTruncate_spec (t : Time) (d : Int64) :
     ⦃ True ⦄ timeTruncate t d
-    ⦃ fun r => (d ≤ 0 → r = t) ∧ (0 < d.toInt → r.ns ≤ t.ns ∧ t.ns - r.ns < d.toInt) ⦄ := by
+    ⦃ fun r => r = if d ≤ 0 then t else t.addNs (-((t.ns - zeroTimeNs) % d.toInt)) ⦄ := by
   vcgen [timeTruncate]
-  · rename_i h; exact if_pos h
-  all_goals
-    rename_i h0
-    have hn : ¬ d ≤ 0 := by rw [int64_le_zero_iff]; omega
-    have h1 := Int.emod_nonneg (t.ns - zeroTimeNs) (Int.ne_of_gt h0)
-    have h2 := Int.emod_lt_of_pos (t.ns - zeroTimeNs) h0
-    rw [if_neg hn]
-    simp only []
-    omega
 
 /-- Go `t.Round(d)`. -/
 def timeRound (t : Time) (d : Int64) : GoM Time := pure (t.roundTo d)
