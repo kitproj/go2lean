@@ -409,6 +409,10 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			if t.csv.newWriters[c] {
 				return "pure ()", sysValue, true
 			}
+		case "encoding/json.Marshal":
+			if t.json.marshal[c] {
+				return "Std.jsonMarshalString " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+			}
 		case "net.ParseIP":
 			return "Std.netParseIP " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "net.ParseCIDR":

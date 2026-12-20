@@ -123,6 +123,9 @@ var stateReadMethods = map[string]map[string]bool{
 // stateOpOf gives the operation of a call of a method of strings.Builder or
 // bytes.Buffer that the models have, or of fmt.Fprint* on one of them.
 func (t *translator) stateOpOf(c *ast.CallExpr) *stateOp {
+	if op := t.json.unmarshal[c]; op != nil {
+		return op // json.Unmarshal(data, &s): the model gives the error and the new s (json.go)
+	}
 	if op := t.csv.writes[c]; op != nil {
 		return op // w.Write(vals) of a csv.Writer: the records go to its buffer (csv.go)
 	}
@@ -605,6 +608,9 @@ func (f *funcCtx) stateCall(c *ast.CallExpr) (string, bool) {
 	}
 	if t.inputCall(c) {
 		f.needIO(c) // r.Read(p) of a reader of the system
+	}
+	if op.typ == "Json" {
+		return "Std.jsonUnmarshalString " + atom(f.valueAs(op.args[0], types.NewSlice(types.Typ[types.Uint8]))) + " " + atom(f.value(op.recv)), true
 	}
 	if op.method == "CsvWrite" {
 		// The records of Write are the bytes of the buffer (Std.csvWrite): the
