@@ -35,13 +35,13 @@ func Several(a, b error) []error {
 // The operand of %w is evaluated once, and after the earlier operands.
 var trace []int
 
-func get(n int, err error) error {
+func pick(n int, err error) error {
 	trace = append(trace, n)
 	return err
 }
 
 func Once() error {
-	return fmt.Errorf("%v %w %v", get(1, io.EOF), get(2, io.EOF), get(3, io.EOF))
+	return fmt.Errorf("%v %w %v", pick(1, io.EOF), pick(2, io.EOF), pick(3, io.EOF))
 }
 
 func Is() bool {

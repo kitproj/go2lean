@@ -46,23 +46,23 @@ abbrev Several.spec : Prop :=
   ∀ (a : (Option Go2Lean.Err)) (b : (Option Go2Lean.Err)),
     ⦃ True ⦄ Several a b ⦃ fun _ => True ⦄
 
-/-- `func get(n int, err error) error` (input.go:38) -/
-def get (n : Int64) (err : (Option Go2Lean.Err)) : (HeapM Mem) (Option Go2Lean.Err) := do
+/-- `func pick(n int, err error) error` (input.go:38) -/
+def pick (n : Int64) (err : (Option Go2Lean.Err)) : (HeapM Mem) (Option Go2Lean.Err) := do
   let v := n
   let v_1 := (← ((← get).trace).push v)
   modify fun mem => { mem with trace := v_1 }
   return err
 
-/-- The contract of `get`. -/
-abbrev get.spec : Prop :=
+/-- The contract of `pick`. -/
+abbrev pick.spec : Prop :=
   ∀ (n : Int64) (err : (Option Go2Lean.Err)) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ get n err
+    ⦃ fun h => h = h0 ∧ True ⦄ pick n err
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
 /-- `func Once() error` (input.go:43) -/
 def Once : (HeapM Mem) (Option Go2Lean.Err) := do
-  return (← do let a := (← get 1 Io.eof); let a_1 := (← get 2 Io.eof); let a_2 := (← get 3 Io.eof); pure (errorfW (GoString.ofList [37, 118, 32, 37, 119, 32, 37, 118]) [fmtErrArg a, fmtErrArg a_1, fmtErrArg a_2] a_1))
+  return (← do let a := (← pick 1 Io.eof); let a_1 := (← pick 2 Io.eof); let a_2 := (← pick 3 Io.eof); pure (errorfW (GoString.ofList [37, 118, 32, 37, 119, 32, 37, 118]) [fmtErrArg a, fmtErrArg a_1, fmtErrArg a_2] a_1))
 
 /-- The contract of `Once`. -/
 abbrev Once.spec : Prop :=
