@@ -20,11 +20,14 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 734 of 11,123 declarations have mappings.
-The table counts 77 translations, 552 hand models and 105 entries with
+With the pinned toolchain, 745 of 11,123 declarations have mappings.
+The table counts 77 translations, 563 hand models and 105 entries with
 unknown results. In the survey below, 3,629 of 6,133 direct call sites
 target a mapped declaration (59.17%). Of those same 6,133 calls, 1,340
 target entries marked exact after excluding known restrictions (21.84%).
+The survey counts are from before the 11 declarations of `math/big.Int` and
+`unicode/utf16.DecodeRune` were mapped (#615, #599), so they understate; they
+are not measured again here.
 These counts measure declarations and static uses, not runtime test
 coverage. The UUID module is also in the survey, so its separate corpus
 count must not be added to the survey.
