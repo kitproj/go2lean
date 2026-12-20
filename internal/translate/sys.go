@@ -519,6 +519,29 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return "Std.urlRedacted " + atom(recv), sysValue, true
 		}
 		return "Std.url" + name + " " + atom(f.valueRecv(sel)), sysValue, true
+	case "net/url.URL.ResolveReference", "net/url.URL.JoinPath":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		// A nil receiver is a nil pointer: the model decides whether Go
+		// panics. A URL value is addressable, so Go takes its address.
+		recv := f.value(sel.X)
+		if !t.isPointer(sel.X) {
+			recv = "some " + atom(recv)
+		}
+		// The result is a new URL (JoinPath copies, ResolveReference builds
+		// one), not a view of the receiver or the argument.
+		return "Std.url" + name + " " + atom(recv) + f.callArgs(c, sig, nil), sysValue, true
+	case "regexp.Regexp.ReplaceAllStringFunc":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		// The callback runs in order on each match. It is a function of the
+		// program that cannot write a captured variable or read an input
+		// (closure.go, funcRef), so the model can call it as a GoM function.
+		// The spec requires that it returns (does not panic).
+		return "Std.regexpReplaceAllStringFunc " + atom(f.value(sel.X)) + " " +
+			atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())) + " " + atom(f.funcRaw(c.Args[1])), sysValue, true
 	case "regexp.Regexp.Match", "regexp.Regexp.MatchString", "regexp.Regexp.FindString", "regexp.Regexp.FindIndex", "regexp.Regexp.FindStringIndex",
 		"regexp.Regexp.FindStringSubmatch", "regexp.Regexp.FindSubmatchIndex", "regexp.Regexp.FindStringSubmatchIndex",
 		"regexp.Regexp.FindAllString", "regexp.Regexp.FindAllStringSubmatch", "regexp.Regexp.Split",

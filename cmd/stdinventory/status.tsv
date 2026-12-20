@@ -352,11 +352,11 @@ net/url.URL	modelled	exact	Url.lean:URL	URL fields as values, optional user info
 net/url.URL.EscapedPath	modelled	exact	Url.lean:urlEscapedPath	Uses valid matching RawPath or escapes decoded path, including star exception
 net/url.URL.Hostname	modelled	exact	Url.lean:urlHostname	Strips valid port and surrounding IPv6 brackets
 net/url.URL.IsAbs	modelled	exact	Url.lean:urlIsAbs	True exactly for nonempty scheme
-net/url.URL.JoinPath	not yet	unreviewed	Url.lean:urlJoinPath	Library helper only, dispatch pending (#462)
+net/url.URL.JoinPath	modelled	assumption	Url.lean:urlJoinPath	Result is a new URL; JoinPath proofs need a bound on the escaped path (no lemma yet for a parsed URL)
 net/url.URL.Port	modelled	exact	Url.lean:urlPort	Final colon suffix only for valid numeric port
 net/url.URL.Query	not yet	unreviewed	UrlValues.lean:urlQuery	Library helper only, dispatch pending (#475)
 net/url.URL.Redacted	modelled	exact	Url.lean:urlRedacted	Masks present passwords before rendering, empty for nil URL
-net/url.URL.ResolveReference	not yet	unreviewed	Url.lean:urlResolveReference	Library helper only, dispatch pending (#462)
+net/url.URL.ResolveReference	modelled	assumption	Url.lean:urlResolveReference	Result is a new URL; JoinPath proofs need a bound on the escaped path (no lemma yet for a parsed URL)
 net/url.URL.String	modelled	exact	Url.lean:urlString	Go 1.24 URL rendering with escaped path, query flags and fragment
 net/url.User	modelled	exact	Url.lean:urlUser	Username with absent password
 net/url.UserPassword	modelled	exact	Url.lean:urlUserPassword	Explicit password including empty string
@@ -450,7 +450,7 @@ regexp.Regexp.ReplaceAll	modelled	assumption	Regexp.lean:regexpReplaceAll	Bounde
 regexp.Regexp.ReplaceAllLiteral	modelled	assumption	Regexp.lean:regexpReplaceAllLiteral	Literal replacement assumes sufficient matcher fuel
 regexp.Regexp.ReplaceAllLiteralString	modelled	assumption	Regexp.lean:regexpReplaceAllLiteralString	Literal replacement assumes sufficient matcher fuel
 regexp.Regexp.ReplaceAllString	modelled	assumption	Regexp.lean:regexpReplaceAllString	Bounded matcher, replacement names use Unicode 17 letter and digit tables
-regexp.Regexp.ReplaceAllStringFunc	not yet	unreviewed	RegexpFunc.lean:regexpReplaceAllStringFunc	Library helper only, dispatch pending (#462)
+regexp.Regexp.ReplaceAllStringFunc	modelled	assumption	RegexpFunc.lean:regexpReplaceAllStringFunc	Callback is a function of the program (no captured writes, no inputs) that returns; the spec needs a bound on the result length
 regexp.Regexp.Split	modelled	assumption	Regexp.lean:regexpSplit	Split limits and empty matches assume sufficient matcher fuel
 regexp.Regexp.String	modelled	exact	Regexp.lean:regexpString	Original compiled pattern bytes
 regexp.Regexp.SubexpIndex	modelled	exact	Regexp.lean:regexpSubexpIndex	First named capture index, empty or absent name gives -1
