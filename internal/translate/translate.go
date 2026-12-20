@@ -464,6 +464,8 @@ type translator struct {
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
+	// genText is the Lean text of the declarations, for needs (needs.go).
+	genText string
 	// capTaint is the set of the functions of the package that reach a
 	// reslice (reslice.go), once it is computed.
 	capTaint map[types.Object]bool
@@ -1898,6 +1900,7 @@ func (t *translator) run() (*Result, error) {
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
 	t.checkUnusedDirectives()
+	t.genText = b.String()
 
 	if len(t.errs) > 0 {
 		sort.SliceStable(t.errs, func(i, j int) bool {
@@ -2111,7 +2114,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			continue
 		}
 		ty := t.leanType(f.Type(), s)
-		fmt.Fprintf(&b, "  %s : %s := %s\n", leanName(f.Name()), ty, t.zero(f.Type(), s))
+		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, t.zero(f.Type(), s))
 	}
 	// Lean derives Inhabited from the `default` of the field types, which is
 	// not the zero value of a field of a fixed array type (issue #388). Such
