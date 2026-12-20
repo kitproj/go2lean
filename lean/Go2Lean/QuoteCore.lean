@@ -1,5 +1,10 @@
 /-
-Go 1.27.4 src/strconv/quote.go (appendQuotedWith and appendEscapedRune).
+Go 1.27.4 src/strconv/quote.go
+* [appendQuotedWith, appendQuotedRuneWith and appendEscapedRune](https://github.com/golang/go/blob/go1.27.4/src/strconv/quote.go#L31-L115)
+* [IsPrint and IsGraphic](https://github.com/golang/go/blob/go1.27.4/src/strconv/quote.go#L518-L581)
+
+Status: exact for ASCII-only quoting. Other modes assume Unicode 17
+printability and graphic tables. Go 1.24 uses Unicode 15.
 The error constructors in Strings need these functions before Gen.Unicode
 can be imported. TestPrintData derives the same tables from std/unicode.
 -/
