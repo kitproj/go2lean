@@ -1,0 +1,33 @@
+Library code with no model: 3, at 3 places
+
+    1  bufio.NewScanner
+       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.NewScanner or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.NewScanner
+       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
+       at: status.go:34:7
+
+    1  bufio.Scanner
+       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.Scanner or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.Scanner
+       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
+       at: status.go:34:2
+
+    1  bufio.Scanner.Scan
+       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.Scanner.Scan or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.Scanner.Scan
+       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
+       at: status.go:35:9
+
+Library models that the translated code uses and that are not exact: 4
+A proof about the code holds under them (internal/libstatus/status.tsv; the axiom check lists the ones a proof reaches).
+
+    1  havoc: os.Getwd (Os.lean:osGetwd)
+       External input or effect
+
+    1  havoc: time.Now (Sys.lean:timeNow)
+       External clock
+
+    1  assumption: bytes.Buffer (State.lean:Buffer)
+       Owned unread bytes and read history, no observable capacity or aliasing
+
+    1  assumption: bytes.Buffer.WriteString (State.lean:bufferWriteString)
+       Appends string bytes under the model size limit, excluding allocation failure
+
+Unsupported constructs: 0, at 0 places
