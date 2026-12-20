@@ -169,6 +169,9 @@ type Result struct {
 	// name of the state.
 	State   bool
 	MemName string
+	// Unicode are the models that the code uses whose results depend on the
+	// Unicode tables (TargetUnicode); see toolchain.go.
+	Unicode []string
 
 	// kept and why are what the model has and why it leaves out the
 	// others (see depModel).
@@ -1935,6 +1938,14 @@ func (t *translator) run() (*Result, error) {
 	res.capTaint = t.capTaintNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
+	if !t.opts.Lib {
+		// The proof is about the Unicode tables of the target Go (#469).
+		res.Unicode = UnicodeUses(res.Gen)
+		if note := AssumptionNote(res.Unicode); note != "" {
+			const mark = "`go2lean gen` overwrites this file.\n"
+			res.Gen = strings.Replace(res.Gen, mark, mark+"-- Unicode: this model "+note+".\n", 1)
+		}
+	}
 	if t.usesAny {
 		res.Any = t.anyCases(res.Structs, namedOK)
 	}
