@@ -9,7 +9,10 @@ import "sort"
 //
 //lean:ensures true
 func ByParity(a []int) []int {
-	b := append([]int(nil), a...)
+	var b []int
+	for _, x := range a {
+		b = append(b, x)
+	}
 	sort.Slice(b, func(i, j int) bool { return b[i]%2 < b[j]%2 })
 	return b
 }
@@ -18,7 +21,10 @@ func ByParity(a []int) []int {
 //
 //lean:ensures true
 func ByParityStable(a []int) []int {
-	b := append([]int(nil), a...)
+	var b []int
+	for _, x := range a {
+		b = append(b, x)
+	}
 	sort.SliceStable(b, func(i, j int) bool { return b[i]%2 < b[j]%2 })
 	return b
 }
