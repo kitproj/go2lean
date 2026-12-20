@@ -466,7 +466,7 @@ func moduleGoVersion(dir string) string {
 
 type translator struct {
 	json *jsonInfo // the calls of encoding/json that the model has (json.go)
-	csv *csvInfo // the idioms of encoding/csv (csv.go)
+	csv  *csvInfo  // the idioms of encoding/csv (csv.go)
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
