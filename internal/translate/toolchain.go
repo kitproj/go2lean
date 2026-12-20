@@ -31,7 +31,12 @@ var unicodeUseRE = regexp.MustCompile(
 	`\bGo2Lean\.Unicode\.\w+` + // a call of the unicode package
 		`|\bStd\.(?:strings|bytes)(?:ToLower|ToUpper|ToTitle|Title|EqualFold)\b` +
 		`|\bStd\.strconv\w*(?:Quote|IsPrint|IsGraphic)\w*` +
-		`|\bStd\.regexp(?:Replace|Expand)\w*`) // names in templates are Unicode letters
+		`|\bStd\.regexp(?:Replace|Expand)\w*` + // names in templates are Unicode letters
+		// The error texts quote the input with strconv.Quote, which asks
+		// IsPrint (#481 of Codex: strconv, fmt.Errorf %q, net/url errors).
+		`|\bStd\.strconv(?:ParseInt|ParseUint|ParseFloat|ParseBool|Atoi|Unquote\w*)\b` +
+		`|\bStd\.fmt\w*(?:Errorf|Sprintf)\w*` +
+		`|\bStd\.url(?:Parse|PathUnescape|QueryUnescape)\b`)
 
 // UnicodeUses gives the models in the generated Lean text gen whose results
 // depend on the Unicode version, sorted and without duplicates.
