@@ -192,8 +192,8 @@ func (t *translator) defaultIsZero(ty types.Type) bool {
 	if _, ok := ty.(*types.TypeParam); ok {
 		return true
 	}
-	if t.ifaceOf(ty) != nil || isAny(ty) || isError(ty) {
-		return true
+	if t.ifaceOf(ty) != nil || isAny(ty) || isError(ty) || reflectKind(ty) != "" {
+		return true // reflect.Type: none, reflect.Value: the invalid Value (reflect.go)
 	}
 	if holdsBytesReader(ty) {
 		return false // its zero value has isBytes := true, which default does not
@@ -263,6 +263,12 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	}
 	if isError(ty) {
 		return "none"
+	}
+	switch reflectKind(ty) {
+	case "Type":
+		return "none" // the nil Type (reflect.go)
+	case "Value":
+		return "{}" // the invalid Value (reflect.go)
 	}
 	if _, isStruct := ty.Underlying().(*types.Struct); isStruct && !isBytesReader(ty) && holdsBytesReader(ty) {
 		return t.unsupported(at, "the zero value of "+types.TypeString(ty, t.qualifier)+" (it has a bytes.Reader value inside, whose zero value words its errors as bytes.Reader and the model of a struct does not keep that: use a *bytes.Reader from bytes.NewReader)")

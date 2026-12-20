@@ -27,6 +27,12 @@ target a mapped declaration (61.43%). Of those same 6,133 calls, 1,421
 target entries marked exact after excluding known restrictions (23.16%).
 Measured on the head of #630 (main after #628, #629, #609 and #635, and the dispatch of
 `math/big.Int` and `unicode/utf16.DecodeRune`) with the script below.
+The `reflect` rows of #620 map 12 declarations, which adds 640 mapped
+call sites (61.58% to 71.87% on the same survey and toolchain, main before
+and after). Most of those sites are in mapstructure, yaml, envconfig and
+other code that reflects on values of an interface type, which the
+translator rejects: the percentage counts a mapped declaration, not a
+translated call.
 These counts measure declarations and static uses, not runtime test
 coverage. The UUID module is also in the survey, so its separate corpus
 count must not be added to the survey.

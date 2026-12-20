@@ -101,6 +101,20 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.Userinfo", true
 		}
+	case "reflect.Value":
+		// The type metadata of the value only (reflect.go).
+		if !ptr {
+			return "Go2Lean.Reflect.Value", true
+		}
+	case "reflect.Type":
+		// The type metadata: none is the nil Type (reflect.go).
+		if !ptr {
+			return "(Option Go2Lean.Reflect.Ty)", true
+		}
+	case "reflect.Kind":
+		if !ptr {
+			return "UInt64", true
+		}
 	case "net/url.Values":
 		// A map from a string to a slice of strings, used through its methods only (urlvalues.go).
 		if !ptr {
@@ -355,6 +369,20 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	name := fn.Name()
 	if s, ok := f.bigCall(c); ok {
 		return s, sysValue, true
+	}
+	if path == "reflect" {
+		var sel *ast.SelectorExpr
+		rname := ""
+		if sig.Recv() != nil {
+			sel, _ = ast.Unparen(c.Fun).(*ast.SelectorExpr)
+			_, rname, _ = sysNamed(sig.Recv().Type())
+		}
+		if sig.Recv() == nil || sel != nil {
+			if s, ok := f.reflectCall(c, path, rname, name, sel); ok {
+				return s, sysValue, true
+			}
+		}
+		return "", 0, false
 	}
 	if sig.Recv() == nil {
 		switch path + "." + name {

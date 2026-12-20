@@ -1,0 +1,75 @@
+input.go:16:22: unsupported: reflect.ValueOf of a value of the interface type any (the dynamic type is not known statically; only the untyped nil is accepted)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:17:21: unsupported: reflect.TypeOf of a value of the interface type error (the dynamic type is not known statically; only the untyped nil is accepted)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:18:21: unsupported: reflect.TypeOf of a call (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:22:1: unsupported: channels
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:21: unsupported: reflect.TypeOf of a value of the defined type Celsius (its Name, String and method set are observable and the model has only predeclared types and unnamed pointers, slices, arrays and maps of them)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:24:22: unsupported: reflect.ValueOf of a value of the defined type Point (its Name, String and method set are observable and the model has only predeclared types and unnamed pointers, slices, arrays and maps of them)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:25:21: unsupported: reflect.TypeOf of a value of a function type (the model has no func Kind)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:26:21: unsupported: reflect.TypeOf of a value of a channel type (the model has no chan Kind)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:27:21: unsupported: reflect.TypeOf of a value of the defined type Celsius (its Name, String and method set are observable and the model has only predeclared types and unnamed pointers, slices, arrays and maps of them)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:28:21: unsupported: reflect.TypeOf of an expression that may panic or have an effect (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:29:21: unsupported: reflect.TypeOf of a value of a struct type (the model has no fields or tags)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:34:21: unsupported: reflect.TypeOf of a call (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:35:21: unsupported: reflect.TypeOf of an expression that may panic or have an effect (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:36:21: unsupported: reflect.TypeOf of an expression that may panic or have an effect (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:37:21: unsupported: reflect.TypeOf of an expression that may panic or have an effect (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:38:21: unsupported: reflect.TypeOf of a conversion of a slice to an array (it panics if the slice is short) (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:39:21: unsupported: reflect.TypeOf of a call (the model uses only the type of the argument, so the argument must not have effects or panic: use a constant, nil, a variable or a conversion of one)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:44:6: reflect.DeepEqual has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.DeepEqual, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.DeepEqual
+input.go:45:6: reflect.Zero has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Zero, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Zero
+input.go:46:6: unsupported: a reflect.Type used with the method Elem (the model of reflect.Type has Kind, Name and String)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:46:6: reflect.Type.Elem has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Type.Elem, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Type.Elem
+input.go:47:6: unsupported: a reflect.Type used with the method NumMethod (the model of reflect.Type has Kind, Name and String)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:47:6: reflect.Type.NumMethod has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Type.NumMethod, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Type.NumMethod
+input.go:48:6: unsupported: a reflect.Type used with the method PkgPath (the model of reflect.Type has Kind, Name and String)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:48:6: reflect.Type.PkgPath has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Type.PkgPath, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Type.PkgPath
+input.go:49:6: unsupported: a reflect.Value used with the method Int (the model of reflect.Value has IsValid, Kind and Type)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:49:6: reflect.Value.Int has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Value.Int, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Value.Int
+input.go:50:6: unsupported: a reflect.Value used with the method Interface (the model of reflect.Value has IsValid, Kind and Type)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:50:6: reflect.Value.Interface has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Value.Interface, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Value.Interface
+input.go:51:6: unsupported: a reflect.Value used with the method Elem (the model of reflect.Value has IsValid, Kind and Type)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:51:6: reflect.Value.Elem has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Value.Elem, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Value.Elem
+input.go:52:6: unsupported: a reflect.Value used with the method CanSet (the model of reflect.Value has IsValid, Kind and Type)
+    The model of reflect (lean/Go2Lean/Reflect.lean) is read-only type metadata of values of a statically known predeclared type or an unnamed pointer, slice, array or map of one (issue #620)
+input.go:52:6: reflect.Value.CanSet has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=reflect.Value.CanSet, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+reflect.Value.CanSet

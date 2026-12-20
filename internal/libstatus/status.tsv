@@ -448,6 +448,18 @@ path/filepath.IsAbs	modelled	exact	Path.lean:pathIsAbs	Unix only, leading slash 
 path/filepath.Join	modelled	exact	Path.lean:filepathJoin	Unix only, own dispatch apart from path.Join, panics on strings.Join length overflow
 path/filepath.Split	modelled	exact	Path.lean:pathSplit	Unix only, splits after last slash, retaining directory separator
 path/filepath.ToSlash	modelled	exact	Path.lean:filepathSlash	Unix only, native separator is already slash
+reflect.Kind	modelled	exact	Reflect.lean:Ty.kind	A uint; the constants Invalid..UnsafePointer are numbers, and a Kind is not printed by fmt, which would use its String method (#620)
+reflect.Kind.String	modelled	exact	ReflectText.lean:reflectKindString	Names of the kinds and kindN for the numbers outside them (#620)
+reflect.Type	modelled	exact	Reflect.lean:Ty	Kind, Name and String, and == and != with another Type or nil; not as an interface, a field, a slice, a map or a function type (#620)
+reflect.Type.Kind	modelled	exact	Reflect.lean:reflectTypeKind	Of a Type from Statically known predeclared types and unnamed pointer, slice, array and map types of them (#620); the nil Type panics
+reflect.Type.Name	modelled	exact	ReflectText.lean:reflectTypeName	Builtin name for a predeclared type, empty for an unnamed composite; the nil Type panics (#620)
+reflect.Type.String	modelled	exact	ReflectText.lean:reflectTypeString	Go spelling of the type, byte and rune as uint8 and int32; the nil Type panics (#620)
+reflect.TypeOf	modelled	exact	Reflect.lean:reflectTypeOf	Of a constant, nil, a variable, a conversion or an empty literal of a type from Statically known predeclared types and unnamed pointer, slice, array and map types of them (#620); an interface-typed argument other than the untyped nil is rejected, and the argument is not evaluated
+reflect.Value	modelled	exact	Reflect.lean:Value	The type of the value only, no payload: IsValid, Kind and Type; not compared, not an interface, a field, a slice, a map or a function type (#620)
+reflect.Value.IsValid	modelled	exact	Reflect.lean:reflectValueIsValid	False only for the zero Value and ValueOf(nil); a typed nil is valid (#620)
+reflect.Value.Kind	modelled	exact	Reflect.lean:reflectValueKind	Invalid for the invalid Value (#620)
+reflect.Value.Type	modelled	exact	Reflect.lean:reflectValueType	Panics for the invalid Value (#620)
+reflect.ValueOf	modelled	exact	Reflect.lean:reflectValueOf	Of a constant, nil, a variable, a conversion or an empty literal of a type from Statically known predeclared types and unnamed pointer, slice, array and map types of them (#620); an interface-typed argument other than the untyped nil is rejected, and the argument is not evaluated
 regexp.Compile	modelled	assumption	Regexp.lean:regexpCompile	Supported syntax up to 1000 bytes, compile errors omit pattern fragment, Unicode 17 tables for classes and names (Go 1.24 differs)
 regexp.MatchString	modelled	assumption	Regexp.lean:regexpMatchStringPat	Supported syntax up to 1000 bytes, bounded matcher and abbreviated compile errors, Unicode 17 tables for classes and names (Go 1.24 differs)
 regexp.MustCompile	modelled	assumption	Regexp.lean:regexpMustCompile	Supported syntax up to 1000 bytes, additional patterns may be rejected, Unicode 17 tables for classes and names (Go 1.24 differs)

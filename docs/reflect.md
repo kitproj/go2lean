@@ -2,14 +2,19 @@
 
 The [metadata model](../lean/Go2Lean/Reflect.lean) and
 [text operations](../lean/Go2Lean/ReflectText.lean) cover a limited
-part of Go 1.24.11 reflection. Translator integration is tracked in
-[#620](https://github.com/kitproj/go2lean/issues/620). The standard library
-inventory counts only operations with translator dispatch.
+part of Go 1.24.11 reflection. The translator dispatches `ValueOf`,
+`TypeOf`, `Value.IsValid`, `Value.Kind`, `Value.Type`, `Type.Kind`,
+`Type.Name`, `Type.String`, `Kind.String` and `==` of two `Type`s
+([#620](https://github.com/kitproj/go2lean/issues/620); the rules are in
+[the subset](subset.md)). `Type.Elem`, `Key` and `Len` are in the library and
+not dispatched. The standard library inventory counts only operations with
+translator dispatch.
 
-## What the translator must preserve
+## What the translator preserves
 
-Evaluate the argument exactly once, including any side effects and panics,
-before projecting its type. Use the Go type after defaulting untyped
+The translator drops the argument and uses its type, so it accepts only an
+argument that has no side effect and cannot panic (a constant, nil, a
+variable, a conversion or an empty literal) and rejects the others. Use the Go type after defaulting untyped
 constants and resolving aliases. For example, `byte` and `uint8` share a
 tag, and `int` and `int64` have distinct tags even on a 64-bit target.
 Type equality is structural only for the supported builtins and unnamed
