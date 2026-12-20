@@ -50,6 +50,7 @@ theorem FirstRune.correct : FirstRune.spec := by
   go_verify [FirstRune]
 go_spec FirstRune.correct
 
+set_option maxRecDepth 8192 in
 theorem CountRunes.correct : CountRunes.spec := by
   intro s
   go_verify [CountRunes]
@@ -100,11 +101,13 @@ theorem Flush.correct : Flush.spec := by
   go_verify [Flush]
 go_spec Flush.correct
 
+set_option maxRecDepth 8192 in
 theorem ReplayReader.correct : ReplayReader.spec := by
   intro s ops
   go_verify [ReplayReader]
 go_spec ReplayReader.correct
 
+set_option maxRecDepth 8192 in
 theorem ReplayBytes.correct : ReplayBytes.spec := by
   intro s ops
   go_verify [ReplayBytes]
