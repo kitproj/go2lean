@@ -94,7 +94,7 @@ abbrev Save.spec : Prop :=
 
 /-- `func Everything(r io.Reader) (int, error)` (input.go:56) -/
 def Everything (r : Go2Lean.Reader) : GoIO (Int64 × (Option Go2Lean.Err)) := do
-  let r_1 ← Std.ioReadAll r
+  let r_1 ← Std.ioReadAllResult r
   let b : (Slice UInt8) := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2
   return (b.len, err)

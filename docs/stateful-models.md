@@ -38,7 +38,7 @@ call once its dispatch is implemented.
 | `bytes.Buffer` and `strings.Builder` | [State.lean](../lean/Go2Lean/State.lean) returns the updated value with the results of each write. Buffer reads consume bytes. | A view from `Bytes` cannot be used where an alias would observe a write. Buffer capacity and `ReadFrom` remain open. |
 | Time and duration | [Time.lean](../lean/Go2Lean/Time.lean) models instants and duration arithmetic. The clock reads a fresh input. | Zone and monotonic-clock details are restricted. |
 | Floating point | [Float.lean](../lean/Go2Lean/Float.lean) models both widths and selected math operations. | A proof cannot rely on the compiled stand-in for an opaque operation. |
-| Readers and writers | [Os.lean](../lean/Go2Lean/Os.lean) handles `Read` and `ReadFull` with a fresh input and a returned buffer. `Read` can overwrite all the bytes as scratch space. | An opaque sink has no observable identity. Counts and errors of writes, formatting and copies are tracked separately in [#455](https://github.com/kitproj/go2lean/issues/455). |
+| Readers and writers | [Os.lean](../lean/Go2Lean/Os.lean) models `Read`, `io.ReadFull` and `io.ReadAll` of an opaque reader as `GoIO` outcomes (`readerReadResult`, `readerReadFullResult`, `ioReadAllResult`), which can panic or exit and give a fresh count, error and buffer ([#623](https://github.com/kitproj/go2lean/pull/623)). `Read` can overwrite all the bytes as scratch space. | An opaque sink has no observable identity. Counts and errors of writes, formatting and copies are tracked separately in [#455](https://github.com/kitproj/go2lean/issues/455). |
 | Files and errors | [Errors.lean](../lean/Go2Lean/Errors.lean) keeps the identity of the common `io/fs` sentinels and their `os` aliases. | [NotExist.lean](../lean/Go2Lean/NotExist.lean) tests the sentinel or one recognized OS wrapper. Directory reads remain open. File metadata and process calls are tracked in [#249](https://github.com/kitproj/go2lean/issues/249). |
 | Buffered input | [Bufio.lean](../lean/Go2Lean/Bufio.lean) models direct split operations. | [Scanner.lean](../lean/Go2Lean/Scanner.lean) covers immutable known bytes with default ScanLines. Custom buffers and split functions, token aliases and general readers are excluded. |
 | Flags | [FlagSet.lean](../lean/Go2Lean/FlagSet.lean) handles read-only local flag sets. [LogInputs.lean](../lean/Go2Lean/LogInputs.lean) adds the package-level count. | Mutable sets need the ownership checks below. Callbacks such as `flag.Var` and `flag.Usage` need further work. |
@@ -64,7 +64,9 @@ conditions on inputs and observable state are part of the model.
 
 | File in `lean/Go2Lean` | Scope and prerequisites |
 |---|---|
-| [WriterResults.lean](../lean/Go2Lean/WriterResults.lean) | Opaque writer, formatting and copy results use fresh inputs. Calls may stop, return a partial count or report an error. The translator uses this model for opaque writes, copy and `Fprintf`. The `Fprint` and `Fprintln` helpers still need dispatch (#462, #583). A concrete buffer or reader needs its own state transitions. |
+| [Os.lean](../lean/Go2Lean/Os.lean) | For opaque readers, `readerReadResult`, `readerReadFullResult` and `ioReadAllResult` allow panic or exit. Empty `ReadFull` skips the reader. Direct `Read` still calls it. Dispatch is pending (#595). |
+| [Heap.lean](../lean/Go2Lean/Heap.lean) | `Heap.liftPackage` projects a callee's state and writes it back on return. All views share one world. The caller must keep one copy of each store and global across import paths. Generating these views is pending (#598). |
+| [WriterResults.lean](../lean/Go2Lean/WriterResults.lean) | Opaque writer, formatting and copy results use fresh inputs. Calls may stop, return a partial count or report an error. The translator uses this model for opaque writes, copy, `Fprintf`, `Fprint` and `Fprintln` (#589). A concrete buffer or reader needs its own state transitions. |
 | [Json.lean](../lean/Go2Lean/Json.lean) | Marshal a plain string with default HTML escaping, or unmarshal into a non-nil, uniquely owned string. Observe only whether the error is nil. Structs and custom codecs need separate dispatch. |
 | [FlagMutation.lean](../lean/Go2Lean/FlagMutation.lean) | Register distinct local destinations on a fresh `ContinueOnError` set. Parsing retains partial assignments on failure. Diagnostics must be unobservable and the caller must write back each value. |
 | [UrlValues.lean](../lean/Go2Lean/UrlValues.lean) | Query parsing, ordered values and encoding under Go 1.24.11 rules. Mutations require exclusive access to the map and nested slices. |
@@ -90,6 +92,32 @@ is below `2^63`.
 
 The package function `url.JoinPath` has different malformed-escape behavior
 across Go versions. The method model does not establish support for that call.
+
+## JSON text methods
+
+[JsonText.lean](../lean/Go2Lean/JsonText.lean) composes the string codec with
+a translated text method. For UUID the value passed to the JSON library
+must select the text method, with no higher-priority JSON method. A
+non-nil receiver is read-only for marshal. Unmarshal writes back the
+exclusively owned scalar, array or struct even when its callback returns
+an error. JSON null skips that callback and leaves such a value unchanged.
+The callback cannot modify or retain the input bytes. Proofs can observe
+whether the error is nil. Dispatch is tracked in #449 and #475.
+
+## Whole units in go-humanize
+
+[DecimalUnits.lean](../lean/Go2Lean/DecimalUnits.lean) proves that the first
+floating-point parse of a formatted uint64 succeeds, and that reading the
+same digits as a uint64 recovers the exact integer. A rounded float never
+enters the integer multiplication. [WholeUnits.lean](../lean/Go2Lean/WholeUnits.lean)
+proves the high and low words of the generated `bits.Mul64`.
+
+[BigInt.lean](../lean/Go2Lean/BigInt.lean) models the integer operations
+used in the package's separate large-number helpers (#615). Read the
+operands before replacing the owned destination. The remainder destination
+of `DivMod` must be separate. Division by zero panics and `Int64` requires
+a representable value. These lemmas cover arithmetic steps. A proof of
+the full `ParseBytes` function also needs its translated loop and unit table.
 
 ## Owned standard hashes
 

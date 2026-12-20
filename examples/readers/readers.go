@@ -10,8 +10,9 @@ import (
 )
 
 // Total reads all of r and gives the number of bytes. The model does not know what an
-// io.Reader gives, so the proof shows only that the function does not panic.
+// io.Reader gives, so the proof shows only the contract; a reader that panics makes Total panic.
 //
+//lean:may_panic
 //lean:ensures true
 func Total(r io.Reader) (int, error) {
 	data, err := io.ReadAll(r)

@@ -41,7 +41,7 @@ abbrev CallFile.spec : Prop :=
 /-- `func FillPart(r io.Reader, buf []byte) int` (input.go:26) -/
 def FillPart (r : Go2Lean.Reader) (buf : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) := do
   let mut buf_1 := buf
-  let r_1 ← Std.readerRead r (← buf_1.extract 1 buf_1.len)
+  let r_1 ← Std.readerReadResult r (← buf_1.extract 1 buf_1.len)
   buf_1 := (← buf_1.splice 1 buf_1.len r_1.2.2)
   let n : Int64 := r_1.1
   return (n, buf_1)
@@ -96,7 +96,7 @@ abbrev FillBuffer.spec : Prop :=
 /-- `func FillBox(r io.Reader, b *Box) int` (input.go:51) -/
 def FillBox (r : Go2Lean.Reader) (b : (Option Box)) : GoIO (Int64 × (Option Box)) := do
   let mut b_1 := b
-  let r_1 ← Std.readerRead r ((← Ptr.get b_1).buf)
+  let r_1 ← Std.readerReadResult r ((← Ptr.get b_1).buf)
   b_1 ← Ptr.modify b_1 (fun s0 => pure { s0 with buf := r_1.2.2 })
   let n : Int64 := r_1.1
   return (n, b_1)

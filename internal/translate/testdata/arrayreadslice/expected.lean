@@ -40,7 +40,7 @@ abbrev UUID.String.spec : Prop :=
 /-- `func Len(r io.Reader) (int, error)` (input.go:22) -/
 def Len (r : Go2Lean.Reader) : GoIO (Int64 × (Option Go2Lean.Err)) := do
   let mut a : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerReadFull r (← a.extract 0 2)
+  let r_1 ← Std.readerReadFullResult r (← a.extract 0 2)
   a := (← a.splice 0 2 r_1.2.2)
   let n : Int64 := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2.1

@@ -27,8 +27,11 @@ import Go2Lean.MapsSeq
 import Go2Lean.Unquote
 import Go2Lean.Quote
 import Go2Lean.Json
+import Go2Lean.JsonText
+import Go2Lean.BigInt
 import Go2Lean.StringsFunc
 import Go2Lean.Runes
+import Go2Lean.Utf16
 import Go2Lean.Binary
 import Go2Lean.Hex
 import Go2Lean.Errors
@@ -48,6 +51,7 @@ import Go2Lean.Regexp
 import Go2Lean.RegexpBytes
 import Go2Lean.RegexpFunc
 import Go2Lean.Float
+import Go2Lean.DecimalUnits
 import Go2Lean.Time
 import Go2Lean.Path
 import Go2Lean.StringBounds

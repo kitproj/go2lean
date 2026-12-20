@@ -204,7 +204,7 @@ abbrev Bytes2.spec : Prop :=
 
 /-- `func Total(r io.Reader) (int, error)` (input.go:87) -/
 def Total (r : Go2Lean.Reader) : GoIO (Int64 × (Option Go2Lean.Err)) := do
-  let r_1 ← Std.ioReadAll r
+  let r_1 ← Std.ioReadAllResult r
   let data : (Slice UInt8) := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2
   return (data.len, err)

@@ -18,7 +18,7 @@ instance : Inhabited Holder := ⟨{}⟩
 /-- `func Full(r io.Reader, buf []byte) (int, error)` (input.go:8) -/
 def Full (r : Go2Lean.Reader) (buf : (Slice UInt8)) : GoIO (Int64 × (Option Go2Lean.Err) × (Slice UInt8)) := do
   let mut buf_1 := buf
-  let r_1 ← Std.readerReadFull r buf_1
+  let r_1 ← Std.readerReadFullResult r buf_1
   buf_1 := r_1.2.2
   return (r_1.1, r_1.2.1, buf_1)
 
@@ -30,7 +30,7 @@ abbrev Full.spec : Prop :=
 /-- `func Part(r io.Reader, buf []byte) int` (input.go:12) -/
 def Part (r : Go2Lean.Reader) (buf : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) := do
   let mut buf_1 := buf
-  let r_1 ← Std.readerReadFull r (← buf_1.extract 2 buf_1.len)
+  let r_1 ← Std.readerReadFullResult r (← buf_1.extract 2 buf_1.len)
   buf_1 := (← buf_1.splice 2 buf_1.len r_1.2.2)
   let n : Int64 := r_1.1
   return (n, buf_1)
@@ -56,7 +56,7 @@ abbrev Fresh.spec : Prop :=
 /-- `func Named(r io.Reader) ([4]byte, int, error)` (input.go:25) -/
 def Named (r : Go2Lean.Reader) : GoIO ((Slice UInt8) × Int64 × (Option Go2Lean.Err)) := do
   let mut a : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerReadFull r (← a.extract 0 a.len)
+  let r_1 ← Std.readerReadFullResult r (← a.extract 0 a.len)
   a := (← a.splice 0 a.len r_1.2.2)
   let n : Int64 := r_1.1
   let err : (Option Go2Lean.Err) := r_1.2.1
@@ -70,7 +70,7 @@ abbrev Named.spec : Prop :=
 /-- `func NamedPart(r io.Reader) ([4]byte, error)` (input.go:31) -/
 def NamedPart (r : Go2Lean.Reader) : GoIO ((Slice UInt8) × (Option Go2Lean.Err)) := do
   let mut a : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerReadFull r (← a.extract 1 3)
+  let r_1 ← Std.readerReadFullResult r (← a.extract 1 3)
   a := (← a.splice 1 3 r_1.2.2)
   let err : (Option Go2Lean.Err) := r_1.2.1
   return (a, err)
@@ -83,7 +83,7 @@ abbrev NamedPart.spec : Prop :=
 /-- `func ReadInto(r io.Reader) ([4]byte, int)` (input.go:37) -/
 def ReadInto (r : Go2Lean.Reader) : GoIO ((Slice UInt8) × Int64) := do
   let mut a : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerRead r (← a.extract 0 a.len)
+  let r_1 ← Std.readerReadResult r (← a.extract 0 a.len)
   a := (← a.splice 0 a.len r_1.2.2)
   let n : Int64 := r_1.1
   return (a, n)
@@ -96,7 +96,7 @@ abbrev ReadInto.spec : Prop :=
 /-- `func Field(r io.Reader) (Holder, error)` (input.go:45) -/
 def Field (r : Go2Lean.Reader) : GoIO (Holder × (Option Go2Lean.Err)) := do
   let mut h : Holder := {}
-  let r_1 ← Std.readerReadFull r (← h.id.extract 0 h.id.len)
+  let r_1 ← Std.readerReadFullResult r (← h.id.extract 0 h.id.len)
   let v := (← h.id.splice 0 h.id.len r_1.2.2)
   h := { h with id := v }
   let err : (Option Go2Lean.Err) := r_1.2.1

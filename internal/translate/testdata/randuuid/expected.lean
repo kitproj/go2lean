@@ -18,7 +18,7 @@ def Nil : UUID := Slice.ofList (List.replicate 16 0)
 /-- `func NewRandomFromReader(r io.Reader) (UUID, error)` (input.go:9) -/
 def NewRandomFromReader (r : Go2Lean.Reader) : GoIO (UUID × (Option Go2Lean.Err)) := do
   let mut uuid : UUID := Slice.ofList (List.replicate 16 0)
-  let r_1 ← Std.readerReadFull r (← uuid.extract 0 uuid.len)
+  let r_1 ← Std.readerReadFullResult r (← uuid.extract 0 uuid.len)
   uuid := (← uuid.splice 0 uuid.len r_1.2.2)
   let err : (Option Go2Lean.Err) := r_1.2.1
   if err.isSome then

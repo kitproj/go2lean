@@ -34,7 +34,7 @@ abbrev Read.spec : Prop :=
 /-- `func FromReader(r io.Reader) ([4]byte, error)` (input.go:19) -/
 def FromReader (r : Go2Lean.Reader) : GoIO ((Slice UInt8) × (Option Go2Lean.Err)) := do
   let mut u : (Slice UInt8) := Slice.ofList (List.replicate 4 0)
-  let r_1 ← Std.readerReadFull r (← u.extract 0 u.len)
+  let r_1 ← Std.readerReadFullResult r (← u.extract 0 u.len)
   u := (← u.splice 0 u.len r_1.2.2)
   let err : (Option Go2Lean.Err) := r_1.2.1
   return (u, err)

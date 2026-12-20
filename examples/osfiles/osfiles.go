@@ -88,6 +88,7 @@ func Opens(name string) bool {
 
 // ReadLen gives the number of bytes that r gives, or -1 if it fails.
 //
+//lean:may_panic
 //lean:ensures result >= -1
 func ReadLen(r io.Reader) int {
 	data, err := io.ReadAll(r)
@@ -129,6 +130,7 @@ func Retry(name string) int {
 // ReadN reads r into buf up to n times, and gives the number of bytes. Each
 // Read gives a new count, at most len(buf).
 //
+//lean:may_panic
 //lean:requires 0 <= n && n <= 1000 && len(buf) <= 1000
 //lean:ensures 0 <= result && result <= 1000000
 func ReadN(r io.Reader, buf []byte, n int) int {
