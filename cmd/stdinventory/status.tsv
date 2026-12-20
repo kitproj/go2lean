@@ -12,7 +12,7 @@ bufio.Scanner.Scan	not yet	unreviewed	Scanner.lean:scannerScan	Library helper on
 bufio.Scanner.Text	not yet	unreviewed	Scanner.lean:scannerText	Library helper only, dispatch pending (#546)
 bytes.Buffer	modelled	assumption	State.lean:Buffer	Owned unread bytes and read history, no observable capacity or aliasing
 bytes.Buffer.Bytes	modelled	assumption	State.lean:bufferBytes	Copies the unread view, requires unobservable aliasing
-bytes.Buffer.Grow	havoc	havoc	State.lean:bufferGrow	Opaque movement decision affects later UnreadByte
+bytes.Buffer.Grow	havoc	havoc	State.lean:bufferGrowIO	Opaque movement decision per tick (translator lowers Grow to bufferGrowIO) affects later UnreadByte
 bytes.Buffer.Len	modelled	exact	State.lean:bufferLen	Number of unread bytes
 bytes.Buffer.Next	modelled	assumption	State.lean:bufferNext	Copies the unread view, requires unobservable aliasing
 bytes.Buffer.Read	modelled	exact	State.lean:bufferRead	Copies the available prefix and advances the buffer
