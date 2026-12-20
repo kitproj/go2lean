@@ -1272,7 +1272,7 @@ This updates the open items in sections 8.58 and 8.61. Check the open claims bef
 
 - Done. Direct calls to all four `bufio` split functions (#251, #281, #294), `flag.NewFlagSet`, read-only `FlagSet` methods and read-only `Lookup` metadata (#269, #273).
 - Left. Model the state of `bufio.Scanner` across calls. For flags, cover registration, mutation and parsing, including `Var`, `Set` and custom `flag.Value` methods. The current lookup model exposes only presence, name, usage and default text. Recheck `urfave/cli` with `go2lean needs -all` as these land. Also cover package-level `flag.Var`, `flag.NFlag` and `flag.Usage`.
-- Also open in #139. Model per-call counts and errors for `fmt.Fprintf`, `Write` and `io.Copy`, filesystem errors and operations (coordinate with #249), logger getters, `sync.OnceFunc` and `sync.OnceValue`. Check mutex misuse across function boundaries.
+- Also open in #139. Done (#462): per-call counts and errors for `fmt.Fprintf`, `Write`, `WriteString`, `io.WriteString` and `io.Copy` on an opaque writer, with a possible panic, and the logger and flag getters. Left: `fmt.Fprint`, `fmt.Fprintln` and `log` output (no outcome model), `Logger.Writer`, and filesystem errors and operations (coordinate with #249), logger getters, `sync.OnceFunc` and `sync.OnceValue`. Check mutex misuse across function boundaries.
 
 **URLs, regular expressions and shared state (#148)**
 

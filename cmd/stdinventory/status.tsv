@@ -149,14 +149,14 @@ flag.FlagSet.StringVar	not yet	unreviewed	FlagMutation.lean:register	Library hel
 flag.Int	havoc	havoc	Sys.lean:flagInt	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.IntVar	havoc	havoc	Os.lean:flagIntVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.NArg	havoc	havoc	Os.lean:flagNArg	Derived from an opaque positional argument list fixed for the run
-flag.NFlag	not yet	unreviewed	LogInputs.lean:flagNFlag	Library helper only, dispatch pending (#462)
+flag.NFlag	modelled	assumption	LogInputs.lean:flagNFlag	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 flag.NewFlagSet	modelled	exact	FlagSet.lean:flagNewFlagSet	Empty unparsed set with the given name for supported policies
 flag.Parse	modelled	assumption	Sys.lean:flagParse	Parsing effects and exits omitted, values supplied as inputs
 flag.String	havoc	havoc	Sys.lean:flagString	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.StringVar	havoc	havoc	Os.lean:flagStringVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 fmt.Errorf	havoc	havoc	Strings.lean:errorf	Exact known representable formats via errorfText, opaque text otherwise including %w
 fmt.Fprint	modelled	assumption	Sys.lean:fmtFprint	Output effects ignored for external sinks
-fmt.Fprintf	modelled	assumption	Sys.lean:fmtFprintf	Output effects ignored for external sinks
+fmt.Fprintf	modelled	assumption	WriterResults.lean:fmtFprintfResult	Count and error are a fresh outcome per call; the writer or a formatter can panic, so a function needs //lean:may_panic
 fmt.Fprintln	modelled	assumption	Sys.lean:fmtFprintln	Output effects ignored for external sinks
 fmt.Print	modelled	assumption	Sys.lean:fmtPrint	Output effects ignored for external sinks
 fmt.Printf	modelled	assumption	Sys.lean:fmtPrintf	Output effects ignored for external sinks
@@ -169,7 +169,7 @@ hash.Hash.BlockSize	not yet	unreviewed	HashState.lean:hashBlockSize	Owned standa
 hash.Hash.Reset	not yet	unreviewed	HashState.lean:hashReset	Owned standard hashes only, dispatch pending (#449)
 hash.Hash.Size	not yet	unreviewed	HashState.lean:hashSize	Owned standard hashes only, dispatch pending (#449)
 hash.Hash.Sum	not yet	unreviewed	HashState.lean:hashSum	Owned standard hashes only, dispatch pending (#449)
-io.Copy	modelled	assumption	Sys.lean:ioCopy	Statement form only, output ignored
+io.Copy	modelled	assumption	WriterResults.lean:ioCopyResult	Fresh outcome per call, full Int64 range; can panic (//lean:may_panic); a buffer or reader source has its own model
 io.EOF	modelled	exact	Errors.lean:eof	Package sentinel identity for the supported error tree
 io.ErrClosedPipe	modelled	exact	Errors.lean:errClosedPipe	Package sentinel identity for the supported error tree
 io.ErrNoProgress	modelled	exact	Errors.lean:errNoProgress	Package sentinel identity for the supported error tree
@@ -180,10 +180,10 @@ io.ReadAll	havoc	havoc	Os.lean:ioReadAll	External input
 io.ReadFull	havoc	havoc	Os.lean:readerReadFull	External input
 io.Reader	havoc	havoc	Sys.lean:Reader	Opaque source, each read supplies a fresh input
 io.Reader.Read	havoc	havoc	Os.lean:readerRead	External input
-io.StringWriter.WriteString	modelled	assumption	Os.lean:writerWriteString	Statement form only, output ignored
-io.WriteString	modelled	assumption	Os.lean:writerWriteString	Statement form only, output ignored
+io.StringWriter.WriteString	modelled	assumption	WriterResults.lean:writerWriteStringResult	Fresh outcome per call; can panic (//lean:may_panic)
+io.WriteString	modelled	assumption	WriterResults.lean:writerWriteStringResult	Fresh outcome per call; can panic (//lean:may_panic)
 io.Writer	modelled	assumption	Sys.lean:Writer	Sink identity and observable output omitted
-io.Writer.Write	modelled	assumption	Sys.lean:writerWrite	Statement form only, output ignored
+io.Writer.Write	modelled	assumption	WriterResults.lean:writerWriteResult	Fresh outcome per call under the writer count assumption; can panic (//lean:may_panic)
 io/fs.ErrClosed	modelled	exact	Errors.lean:errClosed	Package sentinel identity for the supported error tree
 io/fs.ErrExist	modelled	exact	Errors.lean:errExist	Package sentinel identity for the supported error tree
 io/fs.ErrInvalid	modelled	exact	Errors.lean:errInvalid	Package sentinel identity for the supported error tree
@@ -197,16 +197,16 @@ log.Default	modelled	assumption	Os.lean:logDefault	Non-nil logger handle without
 log.Fatal	modelled	assumption	Sys.lean:logFatal	External output effects ignored
 log.Fatalf	modelled	assumption	Sys.lean:logFatalf	External output effects ignored
 log.Fatalln	modelled	assumption	Sys.lean:logFatalln	External output effects ignored
-log.Flags	not yet	unreviewed	LogInputs.lean:logFlags	Library helper only, dispatch pending (#462)
+log.Flags	modelled	assumption	LogInputs.lean:logFlags	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 log.Logger	modelled	assumption	Os.lean:Logger	Non-nil logger handle without identity or mutable output settings
 log.Logger.Fatal	modelled	assumption	Os.lean:loggerFatal	External output effects ignored
 log.Logger.Fatalf	modelled	assumption	Os.lean:loggerFatalf	External output effects ignored
 log.Logger.Fatalln	modelled	assumption	Os.lean:loggerFatalln	External output effects ignored
-log.Logger.Flags	not yet	unreviewed	LogInputs.lean:loggerFlags	Library helper only, dispatch pending (#462)
+log.Logger.Flags	modelled	assumption	LogInputs.lean:loggerFlags	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 log.Logger.Panic	modelled	assumption	Os.lean:loggerPanic	External output effects ignored
 log.Logger.Panicf	modelled	assumption	Os.lean:loggerPanicf	External output effects ignored
 log.Logger.Panicln	modelled	assumption	Os.lean:loggerPanicln	External output effects ignored
-log.Logger.Prefix	not yet	unreviewed	LogInputs.lean:loggerPrefix	Library helper only, dispatch pending (#462)
+log.Logger.Prefix	modelled	assumption	LogInputs.lean:loggerPrefix	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 log.Logger.Print	modelled	assumption	Os.lean:loggerPrint	External output effects ignored
 log.Logger.Printf	modelled	assumption	Os.lean:loggerPrintf	External output effects ignored
 log.Logger.Println	modelled	assumption	Os.lean:loggerPrintln	External output effects ignored
@@ -218,7 +218,7 @@ log.New	modelled	assumption	Os.lean:logNew	Non-nil logger handle without identit
 log.Panic	modelled	assumption	Os.lean:logPanic	External output effects ignored
 log.Panicf	modelled	assumption	Os.lean:logPanicf	External output effects ignored
 log.Panicln	modelled	assumption	Os.lean:logPanicln	External output effects ignored
-log.Prefix	not yet	unreviewed	LogInputs.lean:logPrefix	Library helper only, dispatch pending (#462)
+log.Prefix	modelled	assumption	LogInputs.lean:logPrefix	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 log.Print	modelled	assumption	Sys.lean:logPrint	External output effects ignored
 log.Printf	modelled	assumption	Sys.lean:logPrintf	External output effects ignored
 log.Println	modelled	assumption	Sys.lean:logPrintln	External output effects ignored
@@ -383,8 +383,8 @@ os.Exit	modelled	exact	Sys.lean:osExit	Terminal exit carrying the signed code, b
 os.File	modelled	assumption	Sys.lean:File	Non-nil file handle carrying a name, including after failed Open
 os.File.Close	havoc	havoc	Os.lean:fileClose	External input
 os.File.Sync	havoc	havoc	Os.lean:fileSync	External input
-os.File.Write	modelled	assumption	Sys.lean:writerWrite	Statement form only, output ignored
-os.File.WriteString	modelled	assumption	Os.lean:writerWriteString	Statement form only, output ignored
+os.File.Write	modelled	assumption	WriterResults.lean:writerWriteResult	Fresh outcome per call under the writer count assumption; can panic (//lean:may_panic)
+os.File.WriteString	modelled	assumption	WriterResults.lean:writerWriteStringResult	Fresh outcome per call; can panic (//lean:may_panic)
 os.Getenv	havoc	havoc	Sys.lean:osGetenv	External input or effect
 os.Getgid	havoc	havoc	Os.lean:osGetgid	External input or effect
 os.Getuid	havoc	havoc	Os.lean:osGetuid	External input or effect

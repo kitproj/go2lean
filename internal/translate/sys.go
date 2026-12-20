@@ -298,7 +298,12 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	name := fn.Name()
 	if sig.Recv() == nil {
 		switch path + "." + name {
-		case "fmt.Print", "fmt.Println", "fmt.Printf", "fmt.Fprint", "fmt.Fprintln", "fmt.Fprintf",
+		case "fmt.Fprintf":
+			// The count and the error are the outcome of a fresh call, and the
+			// writer or a formatting method can panic or exit, even if the
+			// results are dropped (issue #462): an input, in GoIO.
+			return f.outputCall(c, path, "FprintfResult"), sysValue, true
+		case "fmt.Print", "fmt.Println", "fmt.Printf", "fmt.Fprint", "fmt.Fprintln",
 			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",
 			"log.Panic", "log.Panicln", "log.Panicf":
 			return f.outputCall(c, path, name), sysStmt, true
@@ -312,7 +317,7 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 		case "log.Default":
 			return "Std.logDefault", sysValue, true
 		case "io.WriteString":
-			return "Std.writerWriteString " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysStmt, true
+			return "Std.writerWriteStringResult " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysValue, true
 		case "io.ReadAll":
 			if t.freshReader(c.Args[0]) {
 				if _, typ, _, ok := t.concreteReader(c.Args[0]); ok {
@@ -370,7 +375,12 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			f.envRead(c)
 			return "Std.osGetenv " + atom(f.value(c.Args[0])), sysValue, true
 		case "io.Copy":
-			return "Std.ioCopy " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.asSink(c.Args[1], "Reader")), sysStmt, true
+			return "Std.ioCopyResult " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.asSink(c.Args[1], "Reader")), sysValue, true
+		case "log.Flags", "log.Prefix":
+			// Another goroutine can call SetFlags or SetPrefix: an input.
+			return "Std.log" + name, sysValue, true
+		case "flag.NFlag":
+			return "Std.flagNFlag", sysValue, true
 		case "flag.Parse":
 			return "Std.flagParse", sysStmt, true
 		case "flag.String", "flag.Int", "flag.Bool", "flag.Duration":
@@ -452,7 +462,7 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
 			return t.unsupported(c, "a promoted Write method"), sysStmt, true
 		}
-		return "Std.writerWrite " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+		return "Std.writerWriteResult " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysValue, true
 	case "os.File.Close", "os.File.Sync":
 		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
 			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
@@ -462,7 +472,7 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
 			return t.unsupported(c, "a promoted WriteString method"), sysStmt, true
 		}
-		return "Std.writerWriteString " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysStmt, true
+		return "Std.writerWriteStringResult " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 	case "io/fs.FileInfo.Name", "io/fs.FileInfo.Size", "io/fs.FileInfo.IsDir":
 		return "Std.fileInfo" + name + " " + atom(f.value(sel.X)), sysValue, true
 	case "log.Logger.Print", "log.Logger.Println", "log.Logger.Printf", "log.Logger.Fatal", "log.Logger.Fatalln",
@@ -471,6 +481,11 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return t.unsupported(c, "a promoted "+name+" method"), sysStmt, true
 		}
 		return f.loggerCall(c, sel, name), sysStmt, true
+	case "log.Logger.Flags", "log.Logger.Prefix":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		return "Std.logger" + name + " " + atom(f.value(sel.X)), sysValue, true
 	case "log.Logger.SetFlags", "log.Logger.SetPrefix":
 		return "Std.logger" + name + " " + atom(f.value(sel.X)) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
 	case "log.Logger.SetOutput":
@@ -673,7 +688,7 @@ func (f *funcCtx) outputCall(c *ast.CallExpr, path, name string) string {
 		s += " " + atom(f.asSink(args[0], "Writer"))
 		args = args[1:]
 	}
-	return f.outputTerm(c, s, name, args)
+	return f.outputTerm(c, s, strings.TrimSuffix(name, "Result"), args)
 }
 
 // outputTerm adds the format and the arguments of a call that writes to s.
