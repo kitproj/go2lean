@@ -60,7 +60,7 @@ theorem ToUpper.correct : ToUpper.spec := by
   intro s
   vcgen [ToUpper]
   all_goals first
-    | omega
+    | (simp only [Go2Lean.natCast_eq_cast] at *; omega)
     | (rename_i r h; exact h.1)
     | (rename_i r h hs; subst hs; rw [h.1]; decide)
 go_spec ToUpper.correct
