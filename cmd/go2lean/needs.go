@@ -449,11 +449,15 @@ func countReached(counts map[string]int, gen string) {
 	}
 }
 
+// statusRegistry is the registry that needs reads: the embedded one, and in a
+// test a small one, so that the output does not change with the library.
+var statusRegistry = libstatus.TSV
+
 // libraryRows are the rows of the registry, by the name of the Lean
 // declaration for the rows that are not copies of the standard library
 // (Gen/…), and by the Go declaration.
 func libraryRows() (bySymbol map[string][]libstatus.Row, byKey map[string]libstatus.Row) {
-	rows, err := libstatus.Rows()
+	rows, err := libstatus.Parse(statusRegistry)
 	if err != nil {
 		panic(err) // the file is embedded and checked by the tests
 	}

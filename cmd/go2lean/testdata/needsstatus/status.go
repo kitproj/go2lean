@@ -1,11 +1,10 @@
 // Package needsstatus uses library models of each fidelity: a havoc
 // (time.Now, os.Getwd), an assumption (a buffer), and a call that the
 // registry has a helper for and the translator does not dispatch to yet
-// (bufio.NewScanner).
+// (os.Getppid and os.Getpagesize have no model; the test gives them rows).
 package needsstatus
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"time"
@@ -29,8 +28,13 @@ func Fill() int {
 	return b.Len()
 }
 
-// Lines wants a scanner, which has a library helper and no dispatch yet.
-func Lines() bool {
-	s := bufio.NewScanner(os.Stdin)
-	return s.Scan()
+// Parent wants a call with no model that the registry lists as a helper with
+// no dispatch yet.
+func Parent() int {
+	return os.Getppid()
+}
+
+// Page wants a call with no model that the registry rejects.
+func Page() int {
+	return os.Getpagesize()
 }

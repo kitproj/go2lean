@@ -224,6 +224,13 @@ func TestNeedsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir("testdata/needsstatus")
+	defer func(r []byte) { statusRegistry = r }(statusRegistry)
+	statusRegistry = []byte("os.Getwd\thavoc\thavoc\tOs.lean:osGetwd\tExternal input or effect\n" +
+		"time.Now\thavoc\thavoc\tSys.lean:timeNow\tExternal clock\n" +
+		"bytes.Buffer\tmodelled\tassumption\tState.lean:Buffer\tNo observable capacity\n" +
+		"bytes.Buffer.WriteString\tmodelled\tassumption\tState.lean:bufferWriteString\tUnder the size limit\n" +
+		"os.Getppid\tnot yet\tunreviewed\tOs.lean:osGetppid\tLibrary helper only, dispatch pending\n" +
+		"os.Getpagesize\trejected\trejected\t\tNo stable value\n")
 	var out, errOut bytes.Buffer
 	if code := run([]string{"needs", "."}, &out, &errOut); code != 0 {
 		t.Fatalf("needs = %d\n%s", code, errOut.String())
@@ -270,7 +277,7 @@ func TestNeedsStatus(t *testing.T) {
 	for _, n := range rep.Models {
 		status[n.Name] = n.Status
 	}
-	if status["bufio.NewScanner"] != "not yet" {
-		t.Errorf("status of bufio.NewScanner = %q, want not yet (a helper with no dispatch)", status["bufio.NewScanner"])
+	if status["os.Getppid"] != "not yet" || status["os.Getpagesize"] != "rejected" {
+		t.Errorf("status of os.Getppid = %q, os.Getpagesize = %q; want not yet, rejected", status["os.Getppid"], status["os.Getpagesize"])
 	}
 }

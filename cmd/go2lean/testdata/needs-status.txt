@@ -1,19 +1,14 @@
-Library code with no model: 3, at 3 places
+Library code with no model: 2, at 2 places
 
-    1  bufio.NewScanner
-       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.NewScanner or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.NewScanner
-       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
-       at: status.go:34:7
+    1  os.Getpagesize
+       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getpagesize or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getpagesize
+       status: rejected: No stable value
+       at: status.go:39:9
 
-    1  bufio.Scanner
-       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.Scanner or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.Scanner
-       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
-       at: status.go:34:2
-
-    1  bufio.Scanner.Scan
-       no issue: search https://github.com/kitproj/go2lean/issues?q=bufio.Scanner.Scan or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+bufio.Scanner.Scan
-       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending (#546))
-       at: status.go:35:9
+    1  os.Getppid
+       no issue: search https://github.com/kitproj/go2lean/issues?q=os.Getppid or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getppid
+       status: not yet: a library helper exists that no translation uses, so this is not a supported call (Library helper only, dispatch pending)
+       at: status.go:34:9
 
 Library models that the translated code uses and that are not exact: 4
 A proof about the code holds under them (internal/libstatus/status.tsv; the axiom check lists the ones a proof reaches).
@@ -25,9 +20,9 @@ A proof about the code holds under them (internal/libstatus/status.tsv; the axio
        External clock
 
     1  assumption: bytes.Buffer (State.lean:Buffer)
-       Owned unread bytes and read history, no observable capacity or aliasing
+       No observable capacity
 
     1  assumption: bytes.Buffer.WriteString (State.lean:bufferWriteString)
-       Appends string bytes under the model size limit, excluding allocation failure
+       Under the size limit
 
 Unsupported constructs: 0, at 0 places
