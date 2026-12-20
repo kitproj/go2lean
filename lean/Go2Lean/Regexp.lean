@@ -11,9 +11,9 @@ trusted functions of the pattern and the input: a backtracking matcher that
 gives the match that Go gives (the leftmost match, and among the matches at
 that place, the first that a backtracking matcher finds, which is the rule of
 Go for the syntax of Perl). The differential test compares the model with Go
-on many patterns and inputs (`examples/regexps`). The proofs are shallow: a
-function does not panic, `Compile` gives a value or an error, and a
-submatch slice is empty or has `NumSubexp + 1` elements.
+on many patterns and inputs (`examples/regexps`). The result theorems specify the values
+computed from this parser and matcher. Their agreement with Go is tested,
+including capture offsets and zero-width matches in the regexpcaptures fixture.
 
 The syntax that the model knows: a literal, `.`, a class `[a-z]` (with a
 range, `^`, hex escapes `\x41` and `\x{1F600}`, and the escapes `\d \D \w \W \s \S` and a character), `^`, `$`,
@@ -86,7 +86,9 @@ inductive Re where
   | quest (greedy : Bool) (r : Re)
   deriving DecidableEq, Inhabited
 
-/-- A `*regexp.Regexp`: the pattern, its tree, the number of groups and their names. -/
+/-- A `*regexp.Regexp`: the pattern, its tree, the number of groups and their names.
+[Go 1.24.11, src/regexp/regexp.go:80–100](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L80-L100).
+Status: assumption (supported patterns up to 1000 bytes). -/
 structure Regexp where
   src : GoString
   prog : Re
@@ -911,7 +913,9 @@ def mkSlice {α : Type} (l : List α) : GoM (Slice α) :=
 def regexpError (m : List UInt8) : Err :=
   .new none (GoString.ofBytes (Re.msg "error parsing regexp: " ++ m))
 
-/-- Go `regexp.Compile(p)`. -/
+/-- Go `regexp.Compile(p)`.
+[Go 1.24.11, src/regexp/regexp.go:130–132](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L130-L132).
+Status: assumption (supported syntax and size, abbreviated errors). -/
 def regexpCompile (p : GoString) : GoM (Option Regexp × Option Err) :=
   match Re.compile p with
   | .ok r => pure (some r, none)
@@ -919,10 +923,18 @@ def regexpCompile (p : GoString) : GoM (Option Regexp × Option Err) :=
 
 @[spec] theorem regexpCompile_spec (p : GoString) :
     ⦃ True ⦄ regexpCompile p
-    ⦃ fun (r, e) => (r = none ↔ e ≠ none) ∧ (r ≠ none ↔ e = none) ∧ ∀ x, r = some x → x.src = p ⦄ := by
-  vcgen [regexpCompile]
-  case vc1 r hr => exact ⟨by simp, by simp, fun x hx => by cases hx; exact Re.compile_src p r hr⟩
-  case vc2 m hm => exact ⟨by simp, by simp, fun x hx => by cases hx⟩
+    ⦃ fun (r, e) => (r = none ↔ e ≠ none) ∧ (r ≠ none ↔ e = none) ∧
+        (∀ x, r = some x → x.src = p) ∧
+        (match Re.compile p with
+         | .ok x => r = some x ∧ e = none
+         | .error m => r = none ∧ e = some (regexpError m)) ⦄ := by
+  refine triple_of ?_
+  intro _
+  unfold regexpCompile
+  cases h : Re.compile p with
+  | ok r =>
+    exact ⟨_, rfl, by simp, by simp, (fun x hx => by cases hx; exact Re.compile_src p r h), rfl, rfl⟩
+  | error m => exact ⟨_, rfl, by simp, by simp, (fun x hx => by cases hx), rfl, rfl⟩
 
 /-- The `*Regexp` of a method: it panics if it is nil. -/
 def reOrPanic (re : Option Regexp) : GoM Regexp :=
@@ -930,20 +942,27 @@ def reOrPanic (re : Option Regexp) : GoM Regexp :=
   | some r => pure r
   | none => throw (.panic "invalid memory address or nil pointer dereference")
 
-/-- Go `regexp.MustCompile(p)`: it panics if `p` is not a regular expression. -/
+/-- Go `regexp.MustCompile(p)`: it panics if `p` is not a regular expression.
+[Go 1.24.11, src/regexp/regexp.go:310–316](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L310-L316).
+Status: assumption (supported syntax and size, abbreviated errors). -/
 def regexpMustCompile (p : GoString) : GoM (Option Regexp) :=
   match Re.compile p with
   | .ok r => pure (some r)
   | .error _ => throw (.panic "regexp: Compile error")
 
 @[spec] theorem regexpMustCompile_spec (p : GoString) :
-    ⦃ (Re.compile p).toBool = true ⦄ regexpMustCompile p ⦃ fun r => r ≠ none ∧ ∀ x, r = some x → x.src = p ⦄ := by
-  vcgen [regexpMustCompile]
-  case vc1 => simp
-  case vc2 _ r hr x hx => cases hx; exact Re.compile_src p r hr
-  case vc3 hpre m hm => simp [hm, Except.toBool] at hpre
+    ⦃ (Re.compile p).toBool = true ⦄ regexpMustCompile p ⦃ fun r => r ≠ none ∧
+        ∀ x, r = some x → x.src = p ∧ Re.compile p = .ok x ⦄ := by
+  apply triple_of
+  intro hpre
+  unfold regexpMustCompile
+  cases h : Re.compile p with
+  | ok r => exact ⟨_, rfl, by simp, fun x hx => by cases hx; exact ⟨Re.compile_src p r h, rfl⟩⟩
+  | error m => simp [h, Except.toBool] at hpre
 
-/-- Go `re.MatchString(s)`. -/
+/-- Go `re.MatchString(s)`.
+[Go 1.24.11, src/regexp/regexp.go:526–528](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L526-L528).
+Status: assumption (sufficient matcher fuel). -/
 def regexpMatchString (re : Option Regexp) (s : GoString) : GoM Bool := do
   let r ← reOrPanic re
   pure (Re.search r s.data 0).isSome
@@ -954,7 +973,9 @@ def regexpMatchString (re : Option Regexp) (s : GoString) : GoM Bool := do
   vcgen [regexpMatchString, reOrPanic]
   all_goals simp_all
 
-/-- Go `re.Match(b)` searches the original bytes, including invalid UTF-8. -/
+/-- Go `re.Match(b)` searches the original bytes, including invalid UTF-8.
+[Go 1.24.11, src/regexp/regexp.go:532–534](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L532-L534).
+Status: assumption (sufficient matcher fuel). -/
 def regexpMatch (re : Option Regexp) (b : Slice UInt8) : GoM Bool :=
   regexpMatchString re (GoString.ofSlice b)
 
@@ -963,18 +984,27 @@ def regexpMatch (re : Option Regexp) (b : Slice UInt8) : GoM Bool :=
     ⦃ fun ok => ∀ r, re = some r → ok = (Re.search r b.data 0).isSome ⦄ :=
   regexpMatchString_spec re (GoString.ofSlice b)
 
-/-- Go `regexp.MatchString(pattern, s)`. -/
+/-- Go `regexp.MatchString(pattern, s)`.
+[Go 1.24.11, src/regexp/regexp.go:550–556](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L550-L556).
+Status: assumption (supported patterns, abbreviated errors and sufficient matcher fuel). -/
 def regexpMatchStringPat (p s : GoString) : GoM (Bool × Option Err) :=
   match Re.compile p with
   | .ok r => pure ((Re.search r s.data 0).isSome, none)
   | .error m => pure (false, some (regexpError m))
 
 @[spec] theorem regexpMatchStringPat_spec (p s : GoString) :
-    ⦃ True ⦄ regexpMatchStringPat p s ⦃ fun (_, e) => (e = none ∨ e ≠ none) ⦄ := by
-  vcgen [regexpMatchStringPat]
-  all_goals simp
+    ⦃ True ⦄ regexpMatchStringPat p s ⦃ fun result =>
+      match Re.compile p with
+      | .ok r => result = ((Re.search r s.data 0).isSome, none)
+      | .error m => result = (false, some (regexpError m)) ⦄ := by
+  apply triple_of
+  intro _
+  unfold regexpMatchStringPat
+  cases Re.compile p <;> exact ⟨_, rfl, rfl⟩
 
-/-- Go `re.FindString(s)`: "" if there is no match. -/
+/-- Go `re.FindString(s)`: "" if there is no match.
+[Go 1.24.11, src/regexp/regexp.go:844–851](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L844-L851).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindString (re : Option Regexp) (s : GoString) : GoM GoString := do
   let r ← reOrPanic re
   match Re.search r s.data 0 with
@@ -982,9 +1012,13 @@ def regexpFindString (re : Option Regexp) (s : GoString) : GoM GoString := do
   | none => pure default
 
 @[spec] theorem regexpFindString_spec (re : Option Regexp) (s : GoString) :
-    ⦃ re ≠ none ⦄ regexpFindString re s ⦃ fun _ => True ⦄ := by
+    ⦃ re ≠ none ⦄ regexpFindString re s
+    ⦃ fun out => ∀ r, re = some r → out =
+        match (Re.search r s.data 0).bind (fun c => Re.span c 0) with
+        | some (a, b) => Re.sub s.data a b
+        | none => default ⦄ := by
   vcgen [regexpFindString, reOrPanic]
-  all_goals first | (simp; done) | (simp_all; done)
+  all_goals simp_all
 
 /-- The groups of a match as strings: "" for a group that did not match. -/
 def submatches (r : Regexp) (s : GoString) (c : Re.Caps) : List GoString :=
@@ -1003,7 +1037,9 @@ theorem numSubexp_lt (re : Option Regexp) : numSubexp re < 2 ^ 61 := by
   | none => simp [numSubexp]
   | some r => simpa [numSubexp] using r.ncap_lt
 
-/-- Go `re.FindStringSubmatch(s)`: nil (an empty slice) if there is no match. -/
+/-- Go `re.FindStringSubmatch(s)`: nil (an empty slice) if there is no match.
+[Go 1.24.11, src/regexp/regexp.go:1038–1051](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1038-L1051).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindStringSubmatch (re : Option Regexp) (s : GoString) : GoM (Slice GoString) := do
   let r ← reOrPanic re
   match Re.search r s.data 0 with
@@ -1033,7 +1069,9 @@ theorem length_submatches (r : Regexp) (s : GoString) (c : Re.Caps) :
 
 @[spec] theorem regexpFindStringSubmatch_spec (re : Option Regexp) (s : GoString) :
     ⦃ re ≠ none ⦄ regexpFindStringSubmatch re s
-    ⦃ fun r => r.size = 0 ∨ r.size = numSubexp re + 1 ⦄ := by
+    ⦃ fun xs => (xs.size = 0 ∨ xs.size = numSubexp re + 1) ∧
+        ∀ r, re = some r → xs.data.toList =
+          ((Re.search r s.data 0).map (submatches r s)).getD [] ⦄ := by
   vcgen [regexpFindStringSubmatch, reOrPanic]
   all_goals first
     | (simp_all; done)
@@ -1046,14 +1084,18 @@ theorem length_submatches (r : Regexp) (s : GoString) (c : Re.Caps) :
        simpa using h)
     | (left; rfl)
 
-/-- Go `re.FindStringSubmatchIndex(s)`: nil (an empty slice) if there is no match. -/
+/-- Go `re.FindStringSubmatchIndex(s)`: nil (an empty slice) if there is no match.
+[Go 1.24.11, src/regexp/regexp.go:1058–1060](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1058-L1060).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindStringSubmatchIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64) := do
   let r ← reOrPanic re
   match Re.search r s.data 0 with
   | some c => mkSlice (submatchIndex r c)
   | none => pure default
 
-/-- Go `re.FindStringIndex(s)`: nil (an empty slice) if there is no match. -/
+/-- Go `re.FindStringIndex(s)`: nil (an empty slice) if there is no match.
+[Go 1.24.11, src/regexp/regexp.go:857–863](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L857-L863).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindStringIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64) := do
   let r ← reOrPanic re
   match Re.search r s.data 0 with
@@ -1062,7 +1104,9 @@ def regexpFindStringIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64
 
 @[spec] theorem regexpFindStringSubmatchIndex_spec (re : Option Regexp) (s : GoString) :
     ⦃ re ≠ none ⦄ regexpFindStringSubmatchIndex re s
-    ⦃ fun xs => xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2 ⦄ := by
+    ⦃ fun xs => (xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2) ∧
+        ∀ r, re = some r → xs.data.toList =
+          ((Re.search r s.data 0).map (submatchIndex r)).getD [] ⦄ := by
   vcgen [regexpFindStringSubmatchIndex, reOrPanic]
   all_goals first
     | (simp; done)
@@ -1075,17 +1119,25 @@ def regexpFindStringIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64
        simpa [numSubexp, hr] using h)
     | (left; rfl)
 
-/-- Go `re.FindSubmatchIndex(b)` uses byte offsets and pads absent groups with (-1, -1). -/
+/-- Go `re.FindSubmatchIndex(b)` uses byte offsets and pads absent groups with (-1, -1).
+[Go 1.24.11, src/regexp/regexp.go:1029–1031](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1029-L1031).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindSubmatchIndex (re : Option Regexp) (b : Slice UInt8) : GoM (Slice Int64) :=
   regexpFindStringSubmatchIndex re (GoString.ofSlice b)
 
 @[spec] theorem regexpFindSubmatchIndex_spec (re : Option Regexp) (b : Slice UInt8) :
     ⦃ re ≠ none ⦄ regexpFindSubmatchIndex re b
-    ⦃ fun xs => xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2 ⦄ :=
+    ⦃ fun xs => (xs.size = 0 ∨ xs.size = (numSubexp re + 1) * 2) ∧
+        ∀ r, re = some r → xs.data.toList =
+          ((Re.search r b.data 0).map (submatchIndex r)).getD [] ⦄ :=
   regexpFindStringSubmatchIndex_spec re (GoString.ofSlice b)
 
 @[spec] theorem regexpFindStringIndex_spec (re : Option Regexp) (s : GoString) :
-    ⦃ re ≠ none ⦄ regexpFindStringIndex re s ⦃ fun xs => xs.size = 0 ∨ xs.size = 2 ⦄ := by
+    ⦃ re ≠ none ⦄ regexpFindStringIndex re s ⦃ fun xs => (xs.size = 0 ∨ xs.size = 2) ∧
+        ∀ r, re = some r → xs.data.toList =
+          match (Re.search r s.data 0).bind (fun c => Re.span c 0) with
+          | some (a, b) => [Int64.ofNat a, Int64.ofNat b]
+          | none => [] ⦄ := by
   vcgen [regexpFindStringIndex, reOrPanic]
   all_goals first
     | (simp; done)
@@ -1095,12 +1147,18 @@ def regexpFindSubmatchIndex (re : Option Regexp) (b : Slice UInt8) : GoM (Slice 
        have len := congrArg List.length h
        split at len <;> simp only [Array.length_toList, List.length_cons, List.length_nil] at len <;> omega)
 
-/-- Go `re.FindIndex(b)` returns byte offsets, even for invalid UTF-8. -/
+/-- Go `re.FindIndex(b)` returns byte offsets, even for invalid UTF-8.
+[Go 1.24.11, src/regexp/regexp.go:831–837](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L831-L837).
+Status: assumption (sufficient matcher fuel). -/
 def regexpFindIndex (re : Option Regexp) (b : Slice UInt8) : GoM (Slice Int64) :=
   regexpFindStringIndex re (GoString.ofSlice b)
 
 @[spec] theorem regexpFindIndex_spec (re : Option Regexp) (b : Slice UInt8) :
-    ⦃ re ≠ none ⦄ regexpFindIndex re b ⦃ fun xs => xs.size = 0 ∨ xs.size = 2 ⦄ :=
+    ⦃ re ≠ none ⦄ regexpFindIndex re b ⦃ fun xs => (xs.size = 0 ∨ xs.size = 2) ∧
+        ∀ r, re = some r → xs.data.toList =
+          match (Re.search r b.data 0).bind (fun c => Re.span c 0) with
+          | some (a, b) => [Int64.ofNat a, Int64.ofNat b]
+          | none => [] ⦄ :=
   regexpFindStringIndex_spec re (GoString.ofSlice b)
 
 /-- Shared sequence of matches for the string FindAll methods. A negative
@@ -1116,7 +1174,9 @@ private theorem matchResults_size {α : Type} (cs : List Re.Caps) (f : Re.Caps �
     (matchResults cs f).size = (cs.take (2 ^ 62)).length := by
   simp [matchResults, Slice.size, Slice.ofList]
 
-/-- Go `re.FindAllString(s, n)`. -/
+/-- Go `re.FindAllString(s, n)`.
+[Go 1.24.11, src/regexp/regexp.go:1113–1125](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1113-L1125).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllString (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoString) := do
   let r ← reOrPanic re
   pure (matchResults (stringMatches r s n) fun c =>
@@ -1124,9 +1184,12 @@ def regexpFindAllString (re : Option Regexp) (s : GoString) (n : Int64) : GoM (S
 
 @[spec] theorem regexpFindAllString_spec (re : Option Regexp) (s : GoString) (n : Int64) :
     ⦃ re ≠ none ⦄ regexpFindAllString re s n
-    ⦃ fun xs => ∀ r, re = some r → xs.size = ((stringMatches r s n).take (2 ^ 62)).length ⦄ := by
+    ⦃ fun xs => ∀ r, re = some r →
+        xs.size = ((stringMatches r s n).take (2 ^ 62)).length ∧
+        xs.data.toList = ((stringMatches r s n).take (2 ^ 62)).map (fun c =>
+          match Re.span c 0 with | some (a, b) => Re.sub s.data a b | none => default) ⦄ := by
   vcgen [regexpFindAllString, reOrPanic]
-  all_goals simp_all [matchResults_size]
+  all_goals simp_all [matchResults, Slice.ofList]
 
 /-- A row begins with the whole match, followed by one string per group. -/
 def submatchRow (r : Regexp) (s : GoString) (c : Re.Caps) : Slice GoString :=
@@ -1136,7 +1199,9 @@ theorem submatchRow_size (r : Regexp) (s : GoString) (c : Re.Caps) :
     (submatchRow r s c).size = r.ncap + 1 := by
   simp [submatchRow, Slice.size, Slice.ofList, length_submatches]
 
-/-- Go `re.FindAllStringSubmatch(s, n)` includes unmatched groups as empty strings. -/
+/-- Go `re.FindAllStringSubmatch(s, n)` includes unmatched groups as empty strings.
+[Go 1.24.11, src/regexp/regexp.go:1191–1209](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1191-L1209).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllStringSubmatch (re : Option Regexp) (s : GoString) (n : Int64) :
     GoM (Slice (Slice GoString)) := do
   let r ← reOrPanic re
@@ -1144,9 +1209,11 @@ def regexpFindAllStringSubmatch (re : Option Regexp) (s : GoString) (n : Int64) 
 
 @[spec] theorem regexpFindAllStringSubmatch_spec (re : Option Regexp) (s : GoString) (n : Int64) :
     ⦃ re ≠ none ⦄ regexpFindAllStringSubmatch re s n
-    ⦃ fun xs => ∀ r, re = some r → xs.size = ((stringMatches r s n).take (2 ^ 62)).length ⦄ := by
+    ⦃ fun xs => ∀ r, re = some r →
+        xs.size = ((stringMatches r s n).take (2 ^ 62)).length ∧
+        xs.data.toList = ((stringMatches r s n).take (2 ^ 62)).map (submatchRow r s) ⦄ := by
   vcgen [regexpFindAllStringSubmatch, reOrPanic]
-  all_goals simp_all [matchResults_size]
+  all_goals simp_all [matchResults, Slice.ofList]
 
 /-- A pair for the whole match, optionally followed by all the capture pairs. -/
 def offsetRow (r : Regexp) (groups : Bool) (c : Re.Caps) : Slice Int64 :=
@@ -1170,7 +1237,9 @@ theorem offsetRows_width (r : Regexp) (s : GoString) (n : Int64) (groups : Bool)
   obtain ⟨c, _, rfl⟩ := h
   cases groups <;> simp [offsetRow, Slice.size, Slice.ofList, length_submatchIndex]
 
-/-- Go `re.FindAllStringIndex(s, n)` returns byte offsets for successive matches. -/
+/-- Go `re.FindAllStringIndex(s, n)` returns byte offsets for successive matches.
+[Go 1.24.11, src/regexp/regexp.go:1131–1143](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1131-L1143).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllStringIndex (re : Option Regexp) (s : GoString) (n : Int64) :
     GoM (Slice (Slice Int64)) := do
   let r ← reOrPanic re
@@ -1182,7 +1251,9 @@ def regexpFindAllStringIndex (re : Option Regexp) (s : GoString) (n : Int64) :
   vcgen [regexpFindAllStringIndex, reOrPanic]
   all_goals simp_all
 
-/-- Go `re.FindAllIndex(b, n)` searches the same bytes as the string method. -/
+/-- Go `re.FindAllIndex(b, n)` searches the same bytes as the string method.
+[Go 1.24.11, src/regexp/regexp.go:1095–1107](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1095-L1107).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllIndex (re : Option Regexp) (b : Slice UInt8) (n : Int64) :
     GoM (Slice (Slice Int64)) :=
   regexpFindAllStringIndex re (GoString.ofSlice b) n
@@ -1192,7 +1263,9 @@ def regexpFindAllIndex (re : Option Regexp) (b : Slice UInt8) (n : Int64) :
     ⦃ fun xs => ∀ r, re = some r → xs = offsetRows r (GoString.ofSlice b) n false ⦄ :=
   regexpFindAllStringIndex_spec re (GoString.ofSlice b) n
 
-/-- Go `re.FindAllStringSubmatchIndex(s, n)` returns byte offsets for successive matches. -/
+/-- Go `re.FindAllStringSubmatchIndex(s, n)` returns byte offsets for successive matches.
+[Go 1.24.11, src/regexp/regexp.go:1216–1228](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1216-L1228).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllStringSubmatchIndex (re : Option Regexp) (s : GoString) (n : Int64) :
     GoM (Slice (Slice Int64)) := do
   let r ← reOrPanic re
@@ -1204,7 +1277,9 @@ def regexpFindAllStringSubmatchIndex (re : Option Regexp) (s : GoString) (n : In
   vcgen [regexpFindAllStringSubmatchIndex, reOrPanic]
   all_goals simp_all
 
-/-- Go `re.FindAllSubmatchIndex(b, n)` searches the same bytes as the string method. -/
+/-- Go `re.FindAllSubmatchIndex(b, n)` searches the same bytes as the string method.
+[Go 1.24.11, src/regexp/regexp.go:1173–1185](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1173-L1185).
+Status: assumption (sufficient matcher fuel and at most 2^62 results). -/
 def regexpFindAllSubmatchIndex (re : Option Regexp) (b : Slice UInt8) (n : Int64) :
     GoM (Slice (Slice Int64)) :=
   regexpFindAllStringSubmatchIndex re (GoString.ofSlice b) n
@@ -1214,7 +1289,9 @@ def regexpFindAllSubmatchIndex (re : Option Regexp) (b : Slice UInt8) (n : Int64
     ⦃ fun xs => ∀ r, re = some r → xs = offsetRows r (GoString.ofSlice b) n true ⦄ :=
   regexpFindAllStringSubmatchIndex_spec re (GoString.ofSlice b) n
 
-/-- Go `re.Split(s, n)` checks the zero limit before inspecting the receiver. -/
+/-- Go `re.Split(s, n)` checks the zero limit before inspecting the receiver.
+[Go 1.24.11, src/regexp/regexp.go:1246–1278](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L1246-L1278).
+Status: assumption (sufficient matcher fuel). -/
 def regexpSplit (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoString) := do
   if n = 0 then return default
   let r ← reOrPanic re
@@ -1229,6 +1306,17 @@ def regexpSplit (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoS
     | (simp_all; done)
     | (apply Nat.lt_of_le_of_lt (Re.split_length _ _ _); unfold Re.splitLimit; split <;> have := n.toInt_lt <;> omega)
     | (rename_i xs hx; have h := Re.split_length ‹Regexp› s n; rw [← hx, Array.length_toList] at h; exact h)
+
+/-- Exact fields, including the nil receiver with a zero limit. The registered
+bound above is used directly by the proof of examples.regexps.Split. -/
+theorem regexpSplit_exact (re : Option Regexp) (s : GoString) (n : Int64) :
+    ⦃ re ≠ none ∨ n = 0 ⦄ regexpSplit re s n
+    ⦃ fun xs => xs.data.toList = ((re.map fun r => Re.split r s n).getD []) ⦄ := by
+  vcgen [regexpSplit, reOrPanic]
+  all_goals first
+    | (simp_all; done)
+    | (cases re <;> simp_all [Re.split]; done)
+    | (apply Nat.lt_of_le_of_lt (Re.split_length _ _ _); unfold Re.splitLimit; split <;> have := n.toInt_lt <;> omega)
 
 /-- Unlike the pure byte projection used in specifications, the executable
 method must panic if the result does not fit a Go int (#459). -/
@@ -1284,12 +1372,16 @@ theorem literalBytes_fit (r : Regexp) (src repl : Array UInt8)
     (show src.size + repl.size ≤ 2 ^ 31 by omega)
   omega
 
-/-- Go `re.ReplaceAllString(src, repl)`: `$1` and `${name}` in `repl` are the groups. -/
+/-- Go `re.ReplaceAllString(src, repl)`: `$1` and `${name}` in `repl` are the groups.
+[Go 1.24.11, src/regexp/regexp.go:572–581](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L572-L581).
+Status: assumption (sufficient matcher fuel and Unicode 17 replacement names). -/
 def regexpReplaceAllString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
   let r ← reOrPanic re
   checkedReplacement (expandedBytes r src.data repl.data)
 
-/-- Go `re.ReplaceAllLiteralString(src, repl)`. -/
+/-- Go `re.ReplaceAllLiteralString(src, repl)`.
+[Go 1.24.11, src/regexp/regexp.go:586–590](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L586-L590).
+Status: assumption (sufficient matcher fuel). -/
 def regexpReplaceAllLiteralString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
   let r ← reOrPanic re
   checkedReplacement (Re.replaceAll r src.data (fun _ => repl.data.toList))
@@ -1318,7 +1410,9 @@ def regexpReplaceAllLiteralString (re : Option Regexp) (src repl : GoString) : G
   cases hr
   rfl
 
-/-- Go `re.ReplaceAll(src, repl)` expands group references in the replacement bytes. -/
+/-- Go `re.ReplaceAll(src, repl)` expands group references in the replacement bytes.
+[Go 1.24.11, src/regexp/regexp.go:671–684](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L671-L684).
+Status: assumption (sufficient matcher fuel and Unicode 17 replacement names). -/
 def regexpReplaceAll (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice UInt8) := do
   let out ← regexpReplaceAllString re (GoString.ofSlice src) (GoString.ofSlice repl)
   pure out.toSlice
@@ -1330,7 +1424,9 @@ def regexpReplaceAll (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice 
   vcgen [regexpReplaceAll]
   all_goals try solve | simp_all [GoString.ofSlice]
 
-/-- Go `re.ReplaceAllLiteral(src, repl)` copies the replacement bytes without expanding groups. -/
+/-- Go `re.ReplaceAllLiteral(src, repl)` copies the replacement bytes without expanding groups.
+[Go 1.24.11, src/regexp/regexp.go:689–693](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L689-L693).
+Status: assumption (sufficient matcher fuel). -/
 def regexpReplaceAllLiteral (re : Option Regexp) (src repl : Slice UInt8) : GoM (Slice UInt8) := do
   let out ← regexpReplaceAllLiteralString re (GoString.ofSlice src) (GoString.ofSlice repl)
   pure out.toSlice
@@ -1342,7 +1438,9 @@ def regexpReplaceAllLiteral (re : Option Regexp) (src repl : Slice UInt8) : GoM 
   vcgen [regexpReplaceAllLiteral]
   all_goals try solve | simp_all [GoString.ofSlice]
 
-/-- Go `re.NumSubexp()`. -/
+/-- Go `re.NumSubexp()`.
+[Go 1.24.11, src/regexp/regexp.go:337–339](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L337-L339).
+Status: exact. -/
 def regexpNumSubexp (re : Option Regexp) : GoM Int64 := do
   let r ← reOrPanic re
   pure (Int64.ofNat r.ncap)
@@ -1367,6 +1465,9 @@ def captureNames (r : Regexp) : List GoString :=
 @[simp] theorem captureNames_length (r : Regexp) :
     (captureNames r).length = r.ncap + 1 := by simp [captureNames]
 
+/-- Go `re.SubexpNames()` lists group names, starting with the unnamed whole match.
+[Go 1.24.11, src/regexp/regexp.go:346–348](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L346-L348).
+Status: exact. -/
 def regexpSubexpNames (re : Option Regexp) : GoM (Slice GoString) := do
   let r ← reOrPanic re
   pure (Slice.ofList (captureNames r) (by rw [captureNames_length]; have := r.ncap_lt; omega))
@@ -1393,7 +1494,9 @@ theorem captureIndex_bounds (r : Regexp) (name : GoString) :
     omega
   · simp
 
-/-- Go checks for an empty name before dereferencing the receiver. -/
+/-- Go checks for an empty name before dereferencing the receiver.
+[Go 1.24.11, src/regexp/regexp.go:357–366](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L357-L366).
+Status: exact. -/
 def regexpSubexpIndex (re : Option Regexp) (name : GoString) : GoM Int64 := do
   if name = default then return -1
   let r ← reOrPanic re
@@ -1406,7 +1509,9 @@ def regexpSubexpIndex (re : Option Regexp) (name : GoString) : GoM Int64 := do
   vcgen [regexpSubexpIndex, reOrPanic]
   all_goals simp_all [numSubexp, captureIndex_bounds]
 
-/-- Go `re.String()`: the pattern. -/
+/-- Go `re.String()`: the pattern.
+[Go 1.24.11, src/regexp/regexp.go:103–105](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L103-L105).
+Status: exact. -/
 def regexpString (re : Option Regexp) : GoM GoString := do
   let r ← reOrPanic re
   pure r.src
@@ -1418,10 +1523,16 @@ def regexpString (re : Option Regexp) : GoM GoString := do
     | (simp_all; done)
     | (rename_i hpre hr x hx; rw [hr] at hx; cases hx; rfl)
 
-/-- Go `regexp.QuoteMeta(s)`: a backslash before each special character. -/
+/-- Insert a backslash before each regexp metacharacter, byte by byte. -/
+def quoteMetaBytes (s : GoString) : List UInt8 :=
+  s.data.toList.flatMap fun b =>
+    if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]
+
+/-- Go `regexp.QuoteMeta(s)`: a backslash before each special character.
+[Go 1.24.11, src/regexp/regexp.go:722–747](https://github.com/golang/go/blob/go1.24.11/src/regexp/regexp.go#L722-L747).
+Status: exact. -/
 def regexpQuoteMeta (s : GoString) : GoM GoString :=
-  pure (GoString.ofBytes (s.data.toList.flatMap fun b =>
-    if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]))
+  pure (GoString.ofBytes (quoteMetaBytes s))
 
 theorem length_flatMap_le {α β : Type} (l : List α) (f : α → List β) (k : Nat)
     (h : ∀ x, (f x).length ≤ k) : (l.flatMap f).length ≤ l.length * k := by
@@ -1437,19 +1548,22 @@ theorem ofBytes_size {l : List UInt8} (h : l.length < 2 ^ 63) : (GoString.ofByte
   simpa using this
 
 @[spec] theorem regexpQuoteMeta_spec (s : GoString) :
-    ⦃ s.size < 2 ^ 62 ⦄ regexpQuoteMeta s ⦃ fun r => r.size ≤ 2 * s.size ⦄ := by
-  vcgen [regexpQuoteMeta]
-  rename_i hpre
+    ⦃ s.size < 2 ^ 62 ⦄ regexpQuoteMeta s ⦃ fun r => r.size ≤ 2 * s.size ∧
+      r.data.toList = quoteMetaBytes s ⦄ := by
+  apply triple_of
+  intro hpre
+  have hs : s.size = s.data.size := rfl
   have hl := length_flatMap_le s.data.toList
     (fun b => if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]) 2
     (fun b => by split <;> simp)
   simp only [Array.length_toList] at hl
-  have h2 : (s.data.toList.flatMap fun b =>
-      if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]).length < 2 ^ 63 := by
+  have h2 : (quoteMetaBytes s).length < 2 ^ 63 := by
+    unfold quoteMetaBytes
     omega
-  have e := ofBytes_size h2
-  simp only [GoString.size] at e
-  rw [e]
+  refine ⟨_, rfl, ?_, GoString.ofBytes_data h2⟩
+  change (GoString.ofBytes (quoteMetaBytes s)).size ≤ 2 * s.size
+  rw [ofBytes_size h2]
+  unfold quoteMetaBytes
   omega
 
 end Std

@@ -1108,15 +1108,31 @@ A `StrReader` holds the unread bytes and the total size (`Size()`). `strings.New
 and `bytes.NewReader(b)` give a pointer. Reading is as for a `Buffer`, except that a read
 at the end gives `io.EOF` even for an empty `p`. -/
 
+/-! Go 1.24.11 [strings.Reader](https://github.com/golang/go/blob/go1.24.11/src/strings/reader.go#L13-L160)
+and [bytes.Reader](https://github.com/golang/go/blob/go1.24.11/src/bytes/reader.go#L13-L159).
+The source ranges below include the pointer wrappers.
+
+| Lines in reader.go | Methods | Status |
+|---|---|---|
+| 13–36, 155–160 | Len, Size, Reset, NewReader | Exact for strings. Byte slices require no observable aliases. |
+| 38–74 | Read, ReadAt, ReadByte | Exact, including zero-length destinations and EOF. |
+| 76–113 | UnreadByte, ReadRune, UnreadRune | Exact for the reachable cursor and rune history. |
+| 115–134 | Seek | Exact, including signed overflow and positions past the end. |
+| 136–153 | WriteTo | Havoc for count and error from a conforming external writer. |
+
+[io.ReadAll](https://github.com/golang/go/blob/go1.24.11/src/io/io.go#L709-L725)
+on these readers returns the remaining bytes and nil. -/
+
 /-- Go `strings.NewReader(s)`. -/
 def stringsNewReader (s : GoString) : GoM (Option StrReader) :=
   pure (some { data := GoString.toSlice s, size := s.len })
 
 @[spec] theorem stringsNewReader_spec (s : GoString) :
     ⦃ True ⦄ stringsNewReader s
-    ⦃ fun r => ∃ x, r = some x ∧ x.data.data = s.data ∧ x.size.toInt = (s.size : Int) ∧ x.data.size = s.size ⦄ := by
+    ⦃ fun r => ∃ x, r = some x ∧ x.data.data = s.data ∧ x.size.toInt = (s.size : Int) ∧ x.data.size = s.size ∧
+        x = { data := GoString.toSlice s, size := s.len } ⦄ := by
   vcgen [stringsNewReader]
-  exact ⟨_, rfl, rfl, GoString.toInt_len s, rfl⟩
+  exact ⟨_, rfl, rfl, GoString.toInt_len s, rfl, rfl⟩
 
 /-- Go `bytes.NewReader(b)`. -/
 def bytesNewReader (b : Slice UInt8) : GoM (Option StrReader) :=
@@ -1124,9 +1140,10 @@ def bytesNewReader (b : Slice UInt8) : GoM (Option StrReader) :=
 
 @[spec] theorem bytesNewReader_spec (b : Slice UInt8) :
     ⦃ True ⦄ bytesNewReader b
-    ⦃ fun r => ∃ x, r = some x ∧ x.data = b ∧ x.size.toInt = (b.size : Int) ⦄ := by
+    ⦃ fun r => ∃ x, r = some x ∧ x.data = b ∧ x.size.toInt = (b.size : Int) ∧
+        x = { data := b, size := b.len, isBytes := true } ⦄ := by
   vcgen [bytesNewReader]
-  exact ⟨_, rfl, rfl, Slice.toInt_len b⟩
+  exact ⟨_, rfl, rfl, Slice.toInt_len b, rfl⟩
 
 /-- Go `r.Read(b)` of a `strings.Reader`: the count, the error, the new reader and the new `p`. -/
 def strReaderRead (r : StrReader) (p : Slice UInt8) : GoM (Int64 × Option Err × StrReader × Slice UInt8) :=
@@ -1201,18 +1218,20 @@ def strReaderReadRune (r : StrReader) : GoM (Int32 × Int64 × Option Err × Str
 
 @[spec] theorem strReaderReadRune_spec (r : StrReader) :
     ⦃ True ⦄ strReaderReadRune r
-    ⦃ fun (_, n, e, r') => (r.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ r'.data = r.data ∧ r'.size = r.size) ∧
+    ⦃ fun (c, n, e, r') => (r.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ r'.data = r.data ∧ r'.size = r.size ∧ c = 0 ∧ r'.prevRune = -1) ∧
         (0 < r.data.size → e = none ∧ 1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ n.toInt ≤ r.data.size ∧
           r'.data.size = r.data.size - n.toInt ∧ r'.size = r.size ∧
-          r'.data.data = r.data.data.extract (GoString.decodeAt r.data.data 0).2 r.data.size) ⦄ := by
+          r'.data.data = r.data.data.extract (GoString.decodeAt r.data.data 0).2 r.data.size ∧
+          c = (GoString.decodeAt r.data.data 0).1 ∧ n = Int64.ofNat (GoString.decodeAt r.data.data 0).2 ∧
+          r'.prevRune = Int64.ofNat r.back.size + r.past) ⦄ := by
   vcgen [strReaderReadRune]
   · rename_i h
-    exact ⟨fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun h' => by omega⟩
+    exact ⟨fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun h' => by omega⟩
   · rename_i h
     have hw := GoString.decodeAt_width r.data.data 0 (by omega)
     have hn : (Int64.ofNat (GoString.decodeAt r.data.data 0).2).toInt = ((GoString.decodeAt r.data.data 0).2 : Int) :=
       toInt_ofNat_lt _ (by omega)
-    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, ?_, ?_, ?_, rfl, ?_⟩⟩
+    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, ?_, ?_, ?_, rfl, ?_, rfl, rfl, rfl⟩⟩
     all_goals first
       | (rw [hn]; omega; done)
       | (simp [Slice.dropN]; done)
@@ -1228,6 +1247,8 @@ def strReaderLen (r : StrReader) : Int64 := r.data.len
 
 /-- Go `r.Size()` of a `strings.Reader`: the size of the whole text. -/
 def strReaderSize (r : StrReader) : Int64 := r.size
+
+@[simp, go_simp] theorem strReaderSize_eq (r : StrReader) : strReaderSize r = r.size := rfl
 
 /-- `io.ReadAll(strings.NewReader(s))`: all the unread bytes of a reader that nothing else has. -/
 def strReaderReadAllFresh (p : Option StrReader) : GoM (Slice UInt8 × Option Err) := do
@@ -1259,6 +1280,12 @@ def strReaderPos (r : StrReader) : Int64 := Int64.ofNat r.back.size + r.past
 def strReaderErr (r : StrReader) (msg : String) (what : Bool) : Option Err :=
   errorsNew (GoString.ofString ((if r.isBytes then "bytes.Reader." else "strings.Reader.") ++ msg ++
     (if what then (if r.isBytes then "slice" else "string") else "")))
+
+/-- At EOF an ordinary Read leaves the last ReadRune eligible for UnreadRune. -/
+theorem strReaderRead_eof (r : StrReader) (p : Slice UInt8) (h : r.data.size = 0) :
+    strReaderRead r p = .ok (0, Io.eof, r, p) := by
+  simp only [strReaderRead, h, ite_true]
+  rfl
 
 /-- Go `r.UnreadByte()` of a `strings.Reader`: at position 0 an error (a new one each call);
 otherwise the position goes back one byte, and `prevRune` becomes -1. -/
@@ -1297,6 +1324,24 @@ def strReaderUnreadRune (r : StrReader) : GoM (Option Err × StrReader) :=
     | (simp_all; done)
     | (simp_all [Slice.size]; omega)
 
+theorem strReaderUnreadByte_result (r : StrReader) :
+    ⦃ True ⦄ strReaderUnreadByte r
+    ⦃ fun (e, r') => if strReaderPos r ≤ 0 then
+        e = strReaderErr r "UnreadByte: at beginning of " true ∧ r' = r
+      else e = none ∧ r'.prevRune = -1 ⦄ := by
+  unfold strReaderUnreadByte
+  split <;> (repeat' split) <;> apply triple_pure <;> simp_all
+
+theorem strReaderUnreadRune_result (r : StrReader) :
+    ⦃ True ⦄ strReaderUnreadRune r
+    ⦃ fun (e, r') => if strReaderPos r ≤ 0 then
+        e = strReaderErr r "UnreadRune: at beginning of " true ∧ r' = r
+      else if r.prevRune < 0 then
+        e = strReaderErr r "UnreadRune: previous operation was not ReadRune" false ∧ r' = r
+      else e = none ∧ r'.prevRune = -1 ⦄ := by
+  simp only [strReaderUnreadRune]
+  split <;> (repeat' split) <;> apply triple_pure <;> simp_all
+
 /-- The reader at position `abs` (not negative): `back` and `data` split the text there, and a
 position past the end leaves no unread bytes. -/
 def strReaderAt (r : StrReader) (abs : Int64) : StrReader :=
@@ -1329,6 +1374,25 @@ def strReaderSeek (r : StrReader) (offset : Int64) (whence : Int64) : GoM (Int64
     | rfl
     | (simp only [strReaderAt]; split <;> rfl)
     | (split <;> first | rfl | (split <;> first | rfl | (simp only [strReaderAt]; split <;> rfl)))
+
+/-- Seek clears the previous rune even on failure. A failed Seek preserves
+the cursor, whereas a successful Seek splits the original text at the new position. -/
+theorem strReaderSeek_result (r : StrReader) (offset whence : Int64) :
+    let cleared := { r with prevRune := -1 }
+    let pos := if whence = 0 then offset else if whence = 1 then strReaderPos r + offset else r.size + offset
+    strReaderSeek r offset whence = .ok (
+      if whence ≠ 0 ∧ whence ≠ 1 ∧ whence ≠ 2 then
+        (0, strReaderErr r "Seek: invalid whence" false, cleared)
+      else if pos < 0 then (0, strReaderErr r "Seek: negative position" false, cleared)
+      else (pos, none, strReaderAt cleared pos)) := by
+  simp only [strReaderSeek, strReaderPos, strReaderErr]
+  by_cases h0 : whence = 0
+  · simp [h0]; split <;> rfl
+  by_cases h1 : whence = 1
+  · simp [h1]; split <;> rfl
+  by_cases h2 : whence = 2
+  · simp [h2]; split <;> rfl
+  simp [h0, h1, h2]; rfl
 
 /-- Go `r.ReadAt(p, off)` of a `strings.Reader`: the bytes of the text from `off` into `p`; the
 reader does not change (not even `prevRune`). A negative `off` is an error (a new one each
@@ -1363,6 +1427,18 @@ def strReaderReadAt (r : StrReader) (p : Slice UInt8) (off : Int64) :
     | (simp; done)
     | exact key _
 
+theorem strReaderReadAt_negative (r : StrReader) (p : Slice UInt8) (off : Int64) (h : off < 0) :
+    strReaderReadAt r p off = .ok (0, strReaderErr r "ReadAt: negative offset" false, r, p) := by
+  simp only [strReaderReadAt, h, ite_true]
+  rfl
+
+/-- Even a zero-length ReadAt at the end returns EOF. -/
+theorem strReaderReadAt_eof (r : StrReader) (p : Slice UInt8) (off : Int64)
+    (h : ¬ off < 0) (he : (r.back ++ r.data.data).size ≤ off.toInt.toNat) :
+    strReaderReadAt r p off = .ok (0, Io.eof, r, p) := by
+  simp only [strReaderReadAt, h, ite_false, Nat.not_lt.mpr he, false_and, dite_false]
+  rfl
+
 /-- Go `r.WriteTo(w)` of a `strings.Reader` (as `b.WriteTo(w)` of a buffer, issue #210): one
 write of the unread bytes, if there are any, to an opaque writer, so each call has a new tick
 and the model does not know the count `m` or the error. The reader moves `m` bytes on, and
@@ -1394,23 +1470,59 @@ def strReaderWriteTo (r : StrReader) (w : Writer) : GoIO (Int64 × Option Err ×
          | (simp_all; done)
          | exact ⟨Nat.min_le_right _ _, by rw [← Int.natCast_add, Nat.add_sub_cancel' (Nat.min_le_right _ _)]⟩)
 
+/-- An exhausted reader never calls the writer and consumes no input tick. -/
+theorem strReaderWriteTo_empty (r : StrReader) (w : Writer) (world : World) (h : r.data.size = 0) :
+    (strReaderWriteTo r w).run world = .ok ((0, none, { r with prevRune := -1 }), world) := by
+  simp only [strReaderWriteTo, h, ite_true]
+  rfl
+
 /-- Go `r.Reset(s)` of a `strings.Reader` (or `r.Reset(b)` of a `bytes.Reader`): a new reader of
 `d`, of the same kind. -/
 def strReaderReset (r : StrReader) (d : Slice UInt8) : GoM StrReader :=
   pure { data := d, size := d.len, isBytes := r.isBytes }
 
 @[spec] theorem strReaderReset_spec (r : StrReader) (d : Slice UInt8) :
-    ⦃ True ⦄ strReaderReset r d ⦃ fun r' => r'.data = d ∧ r'.size.toInt = (d.size : Int) ⦄ := by
+    ⦃ True ⦄ strReaderReset r d ⦃ fun r' => r'.data = d ∧ r'.size.toInt = (d.size : Int) ∧
+      r' = { data := d, size := d.len, isBytes := r.isBytes } ⦄ := by
   vcgen [strReaderReset]
   all_goals first
-    | exact ⟨rfl, Slice.toInt_len d⟩
+    | exact ⟨rfl, Slice.toInt_len d, rfl⟩
     | exact Slice.toInt_len d
 
-@[spec] def strReaderReadAtP (q : Option StrReader) (p : Slice UInt8) (off : Int64) :
+/-- Both Go implementations check the offset before accessing the receiver.
+A nil pointer has no isBytes field, so its error text needs the static type. -/
+@[spec] def readerReadAtPtr (isBytes : Bool) (q : Option StrReader) (p : Slice UInt8) (off : Int64) :
     GoM (Int64 × Option Err × Option StrReader × Slice UInt8) := do
-  let b ← Ptr.get q
-  let r ← strReaderReadAt b p off
-  return (r.1, r.2.1, some r.2.2.1, r.2.2.2)
+  match q with
+  | none =>
+    if off < 0 then
+      return (0, strReaderErr { isBytes } "ReadAt: negative offset" false, none, p)
+    throw (.panic "invalid memory address or nil pointer dereference")
+  | some b =>
+    let r ← strReaderReadAt b p off
+    return (r.1, r.2.1, some r.2.2.1, r.2.2.2)
+
+@[spec] def strReaderReadAtP (q : Option StrReader) (p : Slice UInt8) (off : Int64) :
+    GoM (Int64 × Option Err × Option StrReader × Slice UInt8) :=
+  readerReadAtPtr false q p off
+
+@[spec] def bytesReaderReadAtP (q : Option StrReader) (p : Slice UInt8) (off : Int64) :
+    GoM (Int64 × Option Err × Option StrReader × Slice UInt8) :=
+  readerReadAtPtr true q p off
+
+@[go_simp] theorem readerReadAtPtr_nil_negative (isBytes : Bool) (p : Slice UInt8) (off : Int64)
+    (h : off < 0) :
+    readerReadAtPtr isBytes none p off =
+      .ok (0, strReaderErr { isBytes } "ReadAt: negative offset" false, none, p) := by
+  simp [readerReadAtPtr, h]
+  rfl
+
+@[go_simp] theorem readerReadAtPtr_nil_nonnegative (isBytes : Bool) (p : Slice UInt8) (off : Int64)
+    (h : ¬ off < 0) :
+    readerReadAtPtr isBytes none p off =
+      .error (.panic "invalid memory address or nil pointer dereference") := by
+  simp [readerReadAtPtr, h]
+  rfl
 
 @[spec] def strReaderWriteToP (p : Option StrReader) (w : Writer) : GoIO (Int64 × Option Err × Option StrReader) := do
   let b ← Ptr.get p

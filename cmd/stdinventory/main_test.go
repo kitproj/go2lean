@@ -24,6 +24,12 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("%s should be %s, got %+v", key, kind, r)
 		}
 	}
+	// sys.go handles these directly, outside stdModels and libPackages.
+	for _, key := range []string{"time.UTC", "time.Local", "time.Sleep", "os.Args", "os.Stdin", "os.Stdout", "os.Stderr", "os.Exit"} {
+		if r := rows[key]; r == nil || r.Model == "" || r.Status == "not yet" {
+			t.Errorf("%s lacks a system mapping", key)
+		}
+	}
 	// Check the actual declarations, not mere mentions in comments or specifications.
 	decl := regexp.MustCompile(`(?m)^(?:@\[[^\n]*?\] )?(?:noncomputable )?(?:def|abbrev|opaque|structure|inductive) ([\w.]+)`)
 	symbols := map[string]map[string]bool{}

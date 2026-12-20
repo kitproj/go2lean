@@ -56,7 +56,7 @@ bytes.NewReader	modelled	assumption	State.lean:bytesNewReader	Requires input sto
 bytes.Reader	modelled	exact	State.lean:StrReader	Read position and previous rune retained for supported methods
 bytes.Reader.Len	modelled	exact	State.lean:strReaderLen	Remaining length, zero past the end
 bytes.Reader.Read	modelled	exact	State.lean:strReaderRead	Copies bytes and advances the cursor
-bytes.Reader.ReadAt	modelled	exact	State.lean:strReaderReadAt	Offset read leaves the cursor unchanged
+bytes.Reader.ReadAt	modelled	assumption	State.lean:strReaderReadAt	Requires correct receiver tag for negative-offset error text (#534)
 bytes.Reader.ReadByte	modelled	exact	State.lean:strReaderReadByte	Advances one byte or returns EOF
 bytes.Reader.ReadRune	modelled	exact	State.lean:strReaderReadRune	Decodes UTF-8 and records the rune start
 bytes.Reader.Reset	modelled	exact	State.lean:strReaderReset	Replaces input and clears read history
@@ -121,10 +121,10 @@ errors.New	modelled	exact	Str.lean:errorsNew	Non-nil error with given message, f
 errors.Unwrap	modelled	exact	Errors.lean:errorsUnwrap	Supported error targets and wrappers without custom matching methods
 flag.Arg	havoc	havoc	Os.lean:flagArg	Derived from an opaque positional argument list fixed for the run
 flag.Args	havoc	havoc	Os.lean:flagArgs	Derived from an opaque positional argument list fixed for the run
-flag.Bool	havoc	havoc	Sys.lean:flagBool	Opaque value keyed by flag name, without registration or parsing state
-flag.BoolVar	havoc	havoc	Os.lean:flagBoolVar	Opaque value keyed by flag name, without registration or parsing state
-flag.Duration	havoc	havoc	Os.lean:flagDuration	Opaque value keyed by flag name, without registration or parsing state
-flag.DurationVar	havoc	havoc	Os.lean:flagDurationVar	Opaque value keyed by flag name, without registration or parsing state
+flag.Bool	havoc	havoc	Sys.lean:flagBool	Requires fresh registration and successful parsing, opaque value by name (#527)
+flag.BoolVar	havoc	havoc	Os.lean:flagBoolVar	Requires fresh registration and successful parsing, opaque value by name (#527)
+flag.Duration	havoc	havoc	Os.lean:flagDuration	Requires fresh registration and successful parsing, opaque value by name (#527)
+flag.DurationVar	havoc	havoc	Os.lean:flagDurationVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.FlagSet	modelled	assumption	FlagSet.lean:FlagSet	Read-only snapshot without callback or parser state
 flag.FlagSet.Arg	modelled	exact	FlagSet.lean:flagSetArg	Positional lookup with empty string outside bounds
 flag.FlagSet.Args	modelled	exact	FlagSet.lean:flagSetArgs	Read-only positional arguments
@@ -137,14 +137,14 @@ flag.FlagSet.Name	modelled	exact	FlagSet.lean:flagSetName	Stored flag set name
 flag.FlagSet.Parse	not yet	unreviewed	FlagMutation.lean:parse	Library helper only, dispatch pending (#475)
 flag.FlagSet.Parsed	modelled	exact	FlagSet.lean:flagSetParsed	Stored parse status
 flag.FlagSet.StringVar	not yet	unreviewed	FlagMutation.lean:register	Library helper only, dispatch pending (#475)
-flag.Int	havoc	havoc	Sys.lean:flagInt	Opaque value keyed by flag name, without registration or parsing state
-flag.IntVar	havoc	havoc	Os.lean:flagIntVar	Opaque value keyed by flag name, without registration or parsing state
+flag.Int	havoc	havoc	Sys.lean:flagInt	Requires fresh registration and successful parsing, opaque value by name (#527)
+flag.IntVar	havoc	havoc	Os.lean:flagIntVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.NArg	havoc	havoc	Os.lean:flagNArg	Derived from an opaque positional argument list fixed for the run
 flag.NFlag	not yet	unreviewed	LogInputs.lean:flagNFlag	Library helper only, dispatch pending (#462)
 flag.NewFlagSet	modelled	exact	FlagSet.lean:flagNewFlagSet	Empty unparsed set with the given name for supported policies
 flag.Parse	modelled	assumption	Sys.lean:flagParse	Parsing effects and exits omitted, values supplied as inputs
-flag.String	havoc	havoc	Sys.lean:flagString	Opaque value keyed by flag name, without registration or parsing state
-flag.StringVar	havoc	havoc	Os.lean:flagStringVar	Opaque value keyed by flag name, without registration or parsing state
+flag.String	havoc	havoc	Sys.lean:flagString	Requires fresh registration and successful parsing, opaque value by name (#527)
+flag.StringVar	havoc	havoc	Os.lean:flagStringVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 fmt.Errorf	havoc	havoc	Strings.lean:errorf	Exact known representable formats via errorfText, opaque text otherwise including %w
 fmt.Fprint	modelled	assumption	Sys.lean:fmtFprint	Output effects ignored for external sinks
 fmt.Fprintf	modelled	assumption	Sys.lean:fmtFprintf	Output effects ignored for external sinks
@@ -175,7 +175,7 @@ io/fs.ErrExist	modelled	exact	Errors.lean:errExist	Package sentinel identity for
 io/fs.ErrInvalid	modelled	exact	Errors.lean:errInvalid	Package sentinel identity for the supported error tree
 io/fs.ErrNotExist	modelled	exact	Errors.lean:errNotExist	Package sentinel identity for the supported error tree
 io/fs.ErrPermission	modelled	exact	Errors.lean:errPermission	Package sentinel identity for the supported error tree
-io/fs.FileInfo	havoc	havoc	Os.lean:FileInfo	Opaque Stat snapshot of name, size and directory status
+io/fs.FileInfo	havoc	havoc	Os.lean:FileInfo	Stat snapshot of presence, name, size and directory status
 io/fs.FileInfo.IsDir	havoc	havoc	Os.lean:fileInfoIsDir	External input
 io/fs.FileInfo.Name	havoc	havoc	Os.lean:fileInfoName	External input
 io/fs.FileInfo.Size	havoc	havoc	Os.lean:fileInfoSize	External input
@@ -212,10 +212,10 @@ log.SetFlags	modelled	assumption	Os.lean:logSetFlags	External output effects ign
 log.SetOutput	modelled	assumption	Os.lean:logSetOutput	External output effects ignored
 log.SetPrefix	modelled	assumption	Os.lean:logSetPrefix	External output effects ignored
 log.Writer	not yet	unreviewed	LogInputs.lean:logWriter	Library helper only, dispatch pending (#462)
-maps.Clone	modelled	exact	Slices.lean:mapsClone	Map contents with supported key equality and no observable aliasing
-maps.Copy	modelled	exact	Slices.lean:mapsCopy	Map contents with supported key equality and no observable aliasing
+maps.Clone	modelled	assumption	Slices.lean:mapsClone	Requires value keys and no observable sharing of nested references after shallow copies
+maps.Copy	modelled	assumption	Slices.lean:mapsCopy	Requires value keys and no observable sharing of nested references after shallow copies
 maps.DeleteFunc	modelled	assumption	MapsFunc.lean:mapsDeleteFunc	Requires a total callback independent of the chosen map traversal order
-maps.Equal	modelled	exact	MapsFunc.lean:mapsEqual	Map contents with supported key equality and no observable aliasing
+maps.Equal	modelled	assumption	MapsFunc.lean:mapsEqual	Requires value equality to agree with Go, excludes untracked pointer identity (#517)
 maps.EqualFunc	modelled	assumption	MapsFunc.lean:mapsEqualFunc	Requires a total callback independent of the chosen map traversal order
 math.Abs	modelled	assumption	Float.lean:mathAbs	IEEE 754 result modulo NaN sign and payload, under the documented float restrictions
 math.Acos	havoc	havoc	Float.lean:mathAcos	Opaque result
@@ -357,6 +357,7 @@ net/url.Values.Encode	not yet	unreviewed	UrlValues.lean:urlValuesEncode	Library 
 net/url.Values.Get	not yet	unreviewed	UrlValues.lean:urlValuesGet	Library helper only, dispatch pending (#475)
 net/url.Values.Has	not yet	unreviewed	UrlValues.lean:urlValuesHas	Library helper only, dispatch pending (#475)
 net/url.Values.Set	not yet	unreviewed	UrlValues.lean:urlValuesSet	Library helper only, dispatch pending (#475)
+os.Args	havoc	havoc	Os.lean:osArgs	Opaque initial command line, mutation unsupported
 os.Create	havoc	havoc	Os.lean:osCreate	External input or effect
 os.Environ	havoc	havoc	Os.lean:osEnviron	External input or effect
 os.ErrClosed	modelled	exact	Errors.lean:errClosed	Package sentinel identity for the supported error tree
@@ -364,6 +365,7 @@ os.ErrExist	modelled	exact	Errors.lean:errExist	Package sentinel identity for th
 os.ErrInvalid	modelled	exact	Errors.lean:errInvalid	Package sentinel identity for the supported error tree
 os.ErrNotExist	modelled	exact	Errors.lean:errNotExist	Package sentinel identity for the supported error tree
 os.ErrPermission	modelled	exact	Errors.lean:errPermission	Package sentinel identity for the supported error tree
+os.Exit	modelled	exact	Sys.lean:osExit	Terminal exit carrying the signed code, before OS truncation
 os.File	modelled	assumption	Sys.lean:File	Non-nil file handle carrying a name, including after failed Open
 os.File.Close	havoc	havoc	Os.lean:fileClose	External input
 os.File.Sync	havoc	havoc	Os.lean:fileSync	External input
@@ -382,6 +384,9 @@ os.ReadFile	havoc	havoc	Os.lean:osReadFile	External input or effect
 os.Remove	havoc	havoc	Os.lean:osRemove	External input or effect
 os.Setenv	havoc	havoc	Os.lean:osSetenv	External input or effect
 os.Stat	havoc	havoc	Os.lean:osStat	External input or effect
+os.Stderr	modelled	assumption	Sys.lean:File	Fixed non-nil File.stderr handle
+os.Stdin	modelled	assumption	Sys.lean:File	Fixed non-nil File.stdin handle
+os.Stdout	modelled	assumption	Sys.lean:File	Fixed non-nil File.stdout handle
 os.Unsetenv	havoc	havoc	Os.lean:osUnsetenv	External input or effect
 os.WriteFile	havoc	havoc	Os.lean:osWriteFile	External input or effect
 path.Base	modelled	exact	Path.lean:pathBase	last nonempty slash component with dot and root defaults
@@ -389,7 +394,7 @@ path.Clean	modelled	exact	Path.lean:pathClean	lexical slash cleanup with rooted 
 path.Dir	modelled	exact	Path.lean:pathDir	cleaned directory from final slash split
 path.Ext	modelled	exact	Path.lean:pathExt	last dot suffix in final component
 path.IsAbs	modelled	exact	Path.lean:pathIsAbs	leading slash test
-path.Join	modelled	exact	Path.lean:pathJoin	joins and cleans slash paths, all-empty input stays empty
+path.Join	modelled	exact	Path.lean:pathJoin	Checks wrapped zero sum before reserving capacity, panic category only
 path.Split	modelled	exact	Path.lean:pathSplit	splits after last slash, retaining directory separator
 path/filepath.Abs	not yet	unreviewed	FilepathAbs.lean:filepathAbs	Library helper only, dispatch pending (#475)
 path/filepath.Base	modelled	exact	Path.lean:pathBase	Unix only, last nonempty slash component with dot and root defaults
@@ -398,7 +403,7 @@ path/filepath.Dir	modelled	exact	Path.lean:pathDir	Unix only, cleaned directory 
 path/filepath.Ext	modelled	exact	Path.lean:pathExt	Unix only, last dot suffix in final component
 path/filepath.FromSlash	modelled	exact	Path.lean:filepathSlash	Unix only, slash is already the native separator
 path/filepath.IsAbs	modelled	exact	Path.lean:pathIsAbs	Unix only, leading slash test
-path/filepath.Join	modelled	exact	Path.lean:pathJoin	Unix only, joins and cleans slash paths, all-empty input stays empty
+path/filepath.Join	modelled	assumption	Path.lean:pathJoin	Unix only, bounded length sum and count until distinct overflow dispatch (#498)
 path/filepath.Split	modelled	exact	Path.lean:pathSplit	Unix only, splits after last slash, retaining directory separator
 path/filepath.ToSlash	modelled	exact	Path.lean:filepathSlash	Unix only, native separator is already slash
 regexp.Compile	modelled	assumption	Regexp.lean:regexpCompile	Supported syntax up to 1000 bytes, compile errors omit pattern fragment
@@ -435,19 +440,19 @@ slices.BinarySearchFunc	modelled	assumption	SlicesFunc.lean:slicesBinarySearchFu
 slices.Clip	modelled	assumption	SlicesOrd.lean:slicesClip	Slice contents only, excluding capacity, nil identity and observable sharing
 slices.Clone	modelled	assumption	Slices.lean:slicesClone	Slice contents only, excluding capacity, nil identity and observable sharing
 slices.Collect	modelled	assumption	Slices.lean:slicesClone	Slice contents only, excluding capacity, nil identity and observable sharing
-slices.Compact	modelled	exact	SlicesOrd.lean:slicesCompact	Supported element types in the slice value model, subject to the alias checks
+slices.Compact	modelled	assumption	SlicesOrd.lean:slicesCompact	Requires value equality to agree with Go, excludes untracked pointer identity (#517)
 slices.CompactFunc	modelled	assumption	SlicesFunc.lean:slicesCompactFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Compare	modelled	exact	SlicesOrd.lean:slicesCompare	Supported element types in the slice value model, subject to the alias checks
 slices.CompareFunc	modelled	assumption	SlicesFunc.lean:slicesCompareFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Concat	modelled	exact	SlicesOrd.lean:slicesConcat	Supported element types in the slice value model, subject to the alias checks
-slices.Contains	modelled	exact	Slices.lean:slicesContains	Supported element types in the slice value model, subject to the alias checks
+slices.Contains	modelled	assumption	Slices.lean:slicesContains	Requires value equality to agree with Go, excludes untracked pointer identity (#517)
 slices.ContainsFunc	modelled	assumption	Funcs.lean:slicesContainsFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Delete	modelled	exact	Slices.lean:slicesDelete	Supported element types in the slice value model, subject to the alias checks
 slices.DeleteFunc	modelled	assumption	Funcs.lean:slicesDeleteFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
-slices.Equal	modelled	exact	Slices.lean:slicesEqual	Supported element types in the slice value model, subject to the alias checks
+slices.Equal	modelled	assumption	Slices.lean:slicesEqual	Requires value equality to agree with Go, excludes untracked pointer identity (#517)
 slices.EqualFunc	modelled	assumption	SlicesFunc.lean:slicesEqualFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Grow	modelled	assumption	SlicesOrd.lean:slicesGrow	Slice contents only, excluding capacity, nil identity and observable sharing
-slices.Index	modelled	exact	Slices.lean:slicesIndex	Supported element types in the slice value model, subject to the alias checks
+slices.Index	modelled	assumption	Slices.lean:slicesIndex	Requires value equality to agree with Go, excludes untracked pointer identity (#517)
 slices.IndexFunc	modelled	assumption	Funcs.lean:slicesIndexFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Insert	modelled	exact	Slices.lean:slicesInsert	Supported element types in the slice value model, subject to the alias checks
 slices.IsSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
@@ -460,11 +465,11 @@ slices.Repeat	modelled	exact	SlicesOrd.lean:slicesRepeat	Supported element types
 slices.Replace	modelled	exact	SlicesOrd.lean:slicesReplace	Supported element types in the slice value model, subject to the alias checks
 slices.Reverse	modelled	exact	Slices.lean:slicesReverse	Supported element types in the slice value model, subject to the alias checks
 slices.Sort	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
-slices.SortFunc	modelled	assumption	Funcs.lean:slicesSortFunc	One ordering of equivalent elements
+slices.SortFunc	havoc	havoc	Funcs.lean:slicesSortFunc	Sorted permutation under a total strict weak ordering, unknown tie order
 slices.SortStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
 slices.Sorted	modelled	assumption	Slices.lean:slicesSort	Slice contents only, excluding capacity, nil identity and observable sharing
-slices.SortedFunc	modelled	assumption	Funcs.lean:slicesSortFunc	Slice contents only, excluding capacity, nil identity and observable sharing
-slices.SortedStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Slice contents only, excluding capacity, nil identity and observable sharing
+slices.SortedFunc	havoc	havoc	Funcs.lean:slicesSortFunc	Sorted permutation under a total strict weak ordering, unknown tie order
+slices.SortedStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Stable on slice values, map iterators use a permutation with unknown tie order
 sort.Find	modelled	assumption	SlicesFunc.lean:sortFind	Total effect-free callback satisfying the operation’s ordering or predicate contract
 sort.Ints	modelled	exact	Std.lean:sortInts	In-place sorted permutation of 64-bit ints under slice sharing restrictions
 sort.IntsAreSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
@@ -472,10 +477,10 @@ sort.IsSorted	modelled	assumption	SlicesFunc.lean:sortSliceIsSorted	Total effect
 sort.Search	modelled	assumption	Funcs.lean:sortSearch	Total effect-free callback satisfying the operation’s ordering or predicate contract
 sort.SearchInts	modelled	exact	SlicesOrd.lean:sortSearchOrd	Supported element types in the slice value model, subject to the alias checks
 sort.SearchStrings	modelled	exact	SlicesOrd.lean:sortSearchOrd	Supported element types in the slice value model, subject to the alias checks
-sort.Slice	modelled	assumption	Funcs.lean:sortSlice	One ordering of equivalent elements
+sort.Slice	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
 sort.SliceIsSorted	modelled	assumption	SlicesFunc.lean:sortSliceIsSorted	Total effect-free callback satisfying the operation’s ordering or predicate contract
 sort.SliceStable	modelled	assumption	Funcs.lean:sortSliceStable	Total effect-free callback satisfying the operation’s ordering or predicate contract
-sort.Sort	modelled	assumption	Funcs.lean:sortSlice	One ordering of equivalent elements
+sort.Sort	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
 sort.Stable	modelled	assumption	Funcs.lean:sortSliceStable	Total effect-free callback satisfying the operation’s ordering or predicate contract
 sort.Strings	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
 sort.StringsAreSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
@@ -493,7 +498,7 @@ strconv.CanBackquote	modelled	exact	Unquote.lean:strconvCanBackquote	Rejects mal
 strconv.ErrRange	modelled	exact	Strings.lean:errRange	Distinct range error sentinel
 strconv.ErrSyntax	modelled	exact	Strings.lean:errSyntax	Distinct syntax error sentinel
 strconv.FormatBool	modelled	exact	StringsMore.lean:strconvFormatBool	Lowercase true or false
-strconv.FormatFloat	havoc	havoc	Float.lean:strconvFormatFloat	Opaque result
+strconv.FormatFloat	havoc	havoc	Float.lean:strconvFormatFloat	Opaque text, checks precision and bit size with 64-bit Go allocation bounds
 strconv.FormatInt	modelled	exact	StringsMore.lean:strconvFormatInt	Signed 64-bit digits in bases 2 through 36
 strconv.FormatUint	modelled	exact	StringsMore.lean:strconvFormatUint	Unsigned 64-bit digits in bases 2 through 36
 strconv.IsGraphic	translated	assumption	Gen/Unicode.lean:IsGraphic	Unicode 17 tables differ from Go 1.24.11 at U+088F
@@ -659,6 +664,7 @@ time.Duration.Round	modelled	exact	Time.lean:durationRound	Nearest multiple with
 time.Duration.Seconds	modelled	exact	Time.lean:durationSeconds	Float quotient and remainder combined in Go evaluation order
 time.Duration.String	modelled	exact	Time.lean:durationString	Signed duration text with fractional units
 time.Duration.Truncate	modelled	exact	Time.lean:durationTruncate	Rounds toward zero for positive multiples
+time.Local	modelled	assumption	Time.lean:Location.localZone	Local tag with UTC offset
 time.Location	modelled	assumption	Time.lean:Location	UTC and Local interpreted as UTC
 time.Month	modelled	exact	Time.lean:Month	Signed integer calendar enumeration
 time.Month.String	modelled	exact	Time.lean:monthString	English names and unsigned numeric formatting outside the enumeration
@@ -666,6 +672,7 @@ time.Now	havoc	havoc	Sys.lean:timeNow	External clock
 time.Parse	havoc	havoc	Time.lean:timeParse	Opaque parse components
 time.ParseDuration	havoc	havoc	Time.lean:timeParseDuration	Opaque parse components
 time.Since	havoc	havoc	Time.lean:timeSince	External clock
+time.Sleep	modelled	assumption	Time.lean:timeSleep	Returns without modelling elapsed time or scheduling
 time.Time	modelled	assumption	Sys.lean:Time	Unix nanoseconds without a location or monotonic reading
 time.Time.Add	modelled	assumption	Time.lean:timeAdd	Wall time with signed internal-second overflow rules, no monotonic reading
 time.Time.AddDate	havoc	havoc	Time.lean:timeAddDate	Normalizes UTC fields with opaque fallback for extreme dates and field values
@@ -697,6 +704,7 @@ time.Time.UnixNano	modelled	exact	Time.lean:timeUnixNano	Signed epoch count for 
 time.Time.Weekday	modelled	assumption	Time.lean:timeWeekday	Calendar fields computed in UTC regardless of location
 time.Time.Year	modelled	assumption	Time.lean:timeYear	Calendar fields computed in UTC regardless of location
 time.Time.YearDay	modelled	assumption	Time.lean:timeYearDay	Calendar fields computed in UTC regardless of location
+time.UTC	modelled	exact	Time.lean:Location.utc	UTC location tag
 time.Unix	modelled	assumption	Time.lean:timeFromUnix	Only instants strictly within 2^62 seconds of the epoch, UTC location
 time.UnixMicro	modelled	assumption	Time.lean:timeFromUnixMicro	Converts the epoch count to nanoseconds with Local interpreted as UTC
 time.UnixMilli	modelled	assumption	Time.lean:timeFromUnixMilli	Converts the epoch count to nanoseconds with Local interpreted as UTC
