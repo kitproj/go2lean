@@ -1254,6 +1254,10 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 		if t.depLeftOut(nil, fn) {
 			return "sorry"
 		}
+		if t.depModelOf(fn).heap[funcKey(fn.Origin())] {
+			t.depStateUse(fn)
+			return "sorry"
+		}
 		t.useDep(fn.Pkg())
 		prefix := t.depModule(fn.Pkg()) + "."
 		if sig.Recv() != nil {
