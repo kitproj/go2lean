@@ -9,13 +9,8 @@ Models of the quote functions of `strconv` (issue #231).
 | `strconv.QuotedPrefix(s)` | `Std.strconvQuotedPrefix` (`Strconv.quotedPrefix`) |
 | `strconv.IsPrint(r)`, `strconv.IsGraphic(r)` | the models of `unicode.IsPrint` and `unicode.IsGraphic`, which Go defines the same way |
 
-The models follow Go's code byte by byte. Which runes are printable comes
-from the translation of Go's `unicode` package (`Go2Lean.Gen.Unicode`), as
-for `unicode.IsPrint`: `strconv` has its own tables of the same Unicode
-version, and its `IsPrint` and `IsGraphic` are those of `unicode`.
-
-The error texts of `strconv` and `net/url` still use the opaque `quoteText`:
-`Go2Lean.Strings` comes before the `unicode` tables.
+The shared quoting functions are in QuoteCore.lean. Their Unicode tables
+come from std/unicode, including the tables used for error messages.
 -/
 import Go2Lean.Unquote
 import Go2Lean.Gen.Unicode
@@ -27,57 +22,6 @@ set_option linter.unusedSectionVars false
 namespace Go2Lean
 
 namespace Strconv
-
-/-- `unicode.IsPrint`, as a function. Its model always returns. -/
-def isPrintB (r : Int32) : Bool :=
-  match Unicode.IsPrint r with
-  | .ok b => b
-  | .error _ => false
-
-/-- `unicode.IsGraphic`, as a function. -/
-def isGraphicB (r : Int32) : Bool :=
-  match Unicode.IsGraphic r with
-  | .ok b => b
-  | .error _ => false
-
-/-- A lower-case hex digit. -/
-def hexDigit (n : Nat) : UInt8 := UInt8.ofNat (if n < 10 then 48 + n else 87 + n)
-
-/-- The `k` lower-case hex digits of `v`, the most significant first. -/
-def hexDigits (v : Nat) : Nat → List UInt8
-  | 0 => []
-  | k + 1 => hexDigit (v / 16 ^ k % 16) :: hexDigits v k
-
-/-- `\xNN` for the byte `b`. -/
-def hexEsc (b : Nat) : List UInt8 := [92, 120, hexDigit (b / 16 % 16), hexDigit (b % 16)]
-
-/-- Go's `appendEscapedRune`: the bytes for the rune `r` in a literal with
-the quote `quote`. -/
-def escapedRune (r : Int32) (quote : UInt8) (asciiOnly graphicOnly : Bool) : List UInt8 :=
-  if r = Int32.ofNat quote.toNat ∨ r = 92 then 92 :: GoString.encodeRune r
-  else if asciiOnly && decide (r.toInt < 128) && isPrintB r then [UInt8.ofNat r.toInt.toNat]
-  else if !asciiOnly && (isPrintB r || graphicOnly && isGraphicB r) then GoString.encodeRune r
-  else if r = 7 then [92, 97]
-  else if r = 8 then [92, 98]
-  else if r = 12 then [92, 102]
-  else if r = 10 then [92, 110]
-  else if r = 13 then [92, 114]
-  else if r = 9 then [92, 116]
-  else if r = 11 then [92, 118]
-  else if r.toInt < 32 ∨ r = 127 then hexEsc (r.toInt % 256).toNat
-  else
-    let v := if validRuneNat r.toInt.toNat then r.toInt.toNat else 0xFFFD
-    if v < 0x10000 then [92, 117] ++ hexDigits v 4 else [92, 85] ++ hexDigits v 8
-
-/-- The bytes for the rune at byte `i`: `\xNN` for a byte that is not UTF-8. -/
-def quotedAt (b : Array UInt8) (quote : UInt8) (asciiOnly graphicOnly : Bool) (p : Nat × Int32) :
-    List UInt8 :=
-  if (GoString.decodeAt b p.1).2 = 1 ∧ p.2 = 0xFFFD then hexEsc (b.getD p.1 0).toNat
-  else escapedRune p.2 quote asciiOnly graphicOnly
-
-/-- Go's `appendQuotedWith` with no `dst`: the quote, each rune, the quote. -/
-def quote (b : Array UInt8) (q : UInt8) (asciiOnly graphicOnly : Bool) : List UInt8 :=
-  q :: ((GoString.runesFrom b 0).flatMap (quotedAt b q asciiOnly graphicOnly) ++ [q])
 
 /-- Go's `appendQuotedRuneWith` with no `dst`. -/
 def quoteRune (r : Int32) (asciiOnly graphicOnly : Bool) : List UInt8 :=
