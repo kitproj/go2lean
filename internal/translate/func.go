@@ -669,6 +669,9 @@ func (f *funcCtx) findMutable() {
 				if op.also != nil {
 					mark(op.also) // b.Read(p[i:]) writes p
 				}
+				for _, e := range op.extra {
+					mark(e)
+				}
 			}
 			if callee := f.t.calledFunc(s); callee != nil {
 				args := s.Args
@@ -1453,10 +1456,11 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 		return []ast.Expr{place}
 	}
 	if op := t.stateWrite(call); op != nil {
+		out := []ast.Expr{op.recv}
 		if op.also != nil {
-			return []ast.Expr{op.recv, op.also}
+			out = append(out, op.also)
 		}
-		return []ast.Expr{op.recv}
+		return append(out, op.extra...)
 	}
 	callee := t.calledFunc(call)
 	if callee == nil {
