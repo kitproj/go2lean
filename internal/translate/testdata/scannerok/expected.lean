@@ -15,7 +15,7 @@ def Lines (s : GoString) : GoM (Int64 × Int64) := do
   while true
     invariant done =>
       sc ≠ none
-    decreasing ((sc.map (fun s => s.remaining.length)).getD 0)
+    decreasing ((sc.map (fun (s : Go2Lean.Scanner) => s.remaining.length)).getD 0)
   do
     let scan ← Std.scannerScanP sc
     sc := scan.2
@@ -37,7 +37,7 @@ def Bytes (s : GoString) : GoM Int64 := do
   while true
     invariant done =>
       sc ≠ none
-    decreasing ((sc.map (fun s => s.remaining.length)).getD 0)
+    decreasing ((sc.map (fun (s : Go2Lean.Scanner) => s.remaining.length)).getD 0)
   do
     let scan ← Std.scannerScanP sc
     sc := scan.2
@@ -73,7 +73,7 @@ def TooLong (s : GoString) : GoM Bool := do
   while true
     invariant done =>
       sc ≠ none
-    decreasing ((sc.map (fun s => s.remaining.length)).getD 0)
+    decreasing ((sc.map (fun (s : Go2Lean.Scanner) => s.remaining.length)).getD 0)
   do
     let scan ← Std.scannerScanP sc
     sc := scan.2
@@ -94,7 +94,7 @@ def Pairs (s : GoString) : GoM Int64 := do
   while true
     invariant done =>
       sc ≠ none
-    decreasing ((sc.map (fun s => s.remaining.length)).getD 0)
+    decreasing ((sc.map (fun (s : Go2Lean.Scanner) => s.remaining.length)).getD 0)
   do
     let scan ← Std.scannerScanP sc
     sc := scan.2
