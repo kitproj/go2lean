@@ -1,22 +1,20 @@
-// Package heapreader stores a replaceable reader as google/uuid does.
+// Package heapreader tests a fallible read in a package with shared state.
 package heapreader
 
-import (
-	"crypto/rand"
-	"io"
-)
+import "io"
 
-var source = rand.Reader
+var count int
 
-func Set(r io.Reader) { source = r }
+func Set(r int) { count = r }
 
-// A reader supplied through Set may panic. If the read returns, its
-// count is bounded and it cannot replace the package reader.
+// If the reader returns, the new count is bounded by the buffer size.
 //
 //lean:may_panic
 //lean:ensures 0 <= result && result <= 4
-func ReadCount() int {
+//lean:ensures count == result
+func ReadCount(source io.Reader) int {
 	var buf [4]byte
 	n, _ := io.ReadFull(source, buf[:])
-	return n
+	count = n
+	return count
 }

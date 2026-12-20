@@ -31,7 +31,7 @@ theorem Set.correct : Set.spec := by
 go_spec Set.correct
 
 theorem ReadCount.correct : ReadCount.spec := by
-  intro h0
+  intro source h0
   go_verify_heap [ReadCount]
 go_spec ReadCount.correct
 
