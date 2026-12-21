@@ -40,6 +40,11 @@ func (f *funcCtx) fmtCall(c *ast.CallExpr) (string, bool) {
 			}
 			return "(← Std.fmtSprint " + args + ")", true
 		}
+		if name == "Sprintf" {
+			if term, ok := f.fmtExactCall(c); ok {
+				return term, true
+			}
+		}
 		var verbs []fmtVerb
 		verbsOK := false
 		if v := t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
@@ -161,6 +166,9 @@ func (f *funcCtx) fmtArgs(c *ast.CallExpr, name string, args []ast.Expr, verbs [
 				continue
 			}
 		}
+		if p, ok := types.Unalias(at).(*types.Pointer); ok && isBigInt(p.Elem()) {
+			return t.unsupported(a, "a *big.Int argument of fmt."+name+" other than the only argument of fmt.Sprintf with a constant format of literal text (without %) around one plain %d (no flag, width or precision)"), false
+		}
 		b, ok := types.Unalias(at).(*types.Basic)
 		if !ok || (!isInteger(b) && !isString(b) && !isBool(b) && !isFloat(b)) {
 			return t.unsupported(a, "an argument of fmt."+name+" of type "+types.TypeString(at, t.qualifier)), false
@@ -259,4 +267,112 @@ func fmtVerbs(format string) (verbs []fmtVerb, ok bool) {
 		verbs = append(verbs, fmtVerb{verb: r, flags: flags})
 	}
 	return verbs, true
+}
+
+// fmtExactCall translates the calls of fmt.Sprintf whose text the library
+// has exactly (issues #640, #449), or gives ok false for any other call,
+// which goes on the opaque path of fmtCall. They are
+//
+//	fmt.Sprintf("%v", err)                  Std.fmtSprintfError
+//	fmt.Sprintf(pre+"%q"+sep+"%v"+post, key, err)
+//	                                        Std.fmtSprintfQuotedError
+//	fmt.Sprintf(pre+"%d"+post, x)           Std.bigIntFormatD, x a *big.Int
+//
+// with a constant format, literals pre, sep and post that have no other %, no
+// flag, width or precision, a key of the type string, and err an error (an
+// error value, or a value of an error type of the package, which toError
+// accepts only as &T{...}: a nil *T in an error is not a nil error). The
+// arguments that fmt prints with a user-defined Format, GoString, String or
+// Error that has an effect are rejected by checkFmtHooks before this: this
+// does not weaken it. A nil error prints <nil> with %v, and a nil *big.Int
+// prints <nil> with %d.
+func (f *funcCtx) fmtExactCall(c *ast.CallExpr) (string, bool) {
+	t := f.t
+	v := t.info.Types[c.Args[0]].Value
+	if v == nil || v.Kind() != constant.String || c.Ellipsis.IsValid() {
+		return "", false
+	}
+	format := constant.StringVal(v)
+	args := c.Args[1:]
+	if t.errorMethodRequires() {
+		// An Error method with //lean:requires is read with its default
+		// when the precondition fails (issue #657): not exact.
+		return "", false
+	}
+	errT := types.Universe.Lookup("error").Type()
+	isErrArg := func(a ast.Expr) bool {
+		at := types.Default(t.info.Types[a].Type)
+		return at != nil && (isError(at) || t.errTypeOf(at) != nil)
+	}
+	// cut splits s at its first %, which must start verb, and gives the text
+	// before and after it.
+	cut := func(s, verb string) (before, after string, ok bool) {
+		i := strings.IndexByte(s, '%')
+		if i < 0 || !strings.HasPrefix(s[i:], verb) {
+			return "", "", false
+		}
+		return s[:i], s[i+len(verb):], true
+	}
+	switch len(args) {
+	case 1:
+		if pre, post, ok := cut(format, "%v"); ok && pre == "" && post == "" && isErrArg(args[0]) {
+			return "(← Std.fmtSprintfError " + atom(f.valueAs(args[0], errT)) + ")", true
+		}
+		pre, post, ok := cut(format, "%d")
+		if !ok || strings.Contains(post, "%") {
+			return "", false
+		}
+		at := types.Unalias(t.info.Types[args[0]].Type)
+		p, isPtr := at.(*types.Pointer)
+		if !isPtr || !isBigInt(p.Elem()) {
+			return "", false
+		}
+		// The pointer itself, not what it points to: a nil one is <nil>.
+		term := "(← Std.bigIntFormatD " + atom(f.value(args[0])) + ")"
+		if pre != "" {
+			term = "(← GoString.concat " + stringLit(pre) + " " + term + ")"
+		}
+		if post != "" {
+			term = "(← GoString.concat " + term + " " + stringLit(post) + ")"
+		}
+		return term, true
+	case 2:
+		pre, rest, ok := cut(format, "%q")
+		if !ok {
+			return "", false
+		}
+		sep, post, ok := cut(rest, "%v")
+		if !ok || strings.Contains(post, "%") {
+			return "", false
+		}
+		kt, isBasic := types.Unalias(types.Default(t.info.Types[args[0]].Type)).(*types.Basic)
+		if !isBasic || kt.Kind() != types.String || !isErrArg(args[1]) {
+			return "", false
+		}
+		return "(← Std.fmtSprintfQuotedError " + stringLit(pre) + " " + atom(f.valueAs(args[0], types.Typ[types.String])) +
+			" " + stringLit(sep) + " " + atom(f.valueAs(args[1], errT)) + " " + stringLit(post) + ")", true
+	}
+	return "", false
+}
+
+// errorMethodRequires tells if a method Error() string of the package has a
+// //lean:requires line. The model of an error reads such a method with the
+// default result outside its precondition (issue #657), where Go panics, so
+// the exact models of the text of an error are not used in a package that
+// has one.
+func (t *translator) errorMethodRequires() bool {
+	for _, file := range t.files {
+		for _, d := range file.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || fd.Name.Name != "Error" || fd.Doc == nil {
+				continue
+			}
+			for _, cm := range fd.Doc.List {
+				if strings.HasPrefix(strings.TrimSpace(cm.Text), "//lean:requires") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
