@@ -31,6 +31,8 @@ func A(n int) string { return "" }
 
 func B(n int) string { return fmt.Sprintf("%d", n) }
 
+func U(n int) string { return fmt.Sprintf("%x", n) }
+
 func P(x float64) float64 { return math.Pow(x, 2) }
 
 func F(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
@@ -69,9 +71,12 @@ func R(name string) int {
 		{fn: fn["R"], args: arg(`"c"`)},    // 11: differs; read fileBytes
 		{fn: fn["R"], args: arg(`"d"`)},    // 12: agrees; read fileBytes
 		{fn: fn["R"], args: arg(`"e"`)},    // 13: Go panics, Lean returns; read fileBytes
+		{fn: fn["U"], args: arg("0")},      // 14: Go panics, Lean returns an unknown text
+		{fn: fn["B"], args: arg("5")},      // 15: Go 5, Lean 6: hidden by sprintfOther (#674)
+		{fn: fn["R"], args: arg(`"f"`)},    // 16: Lean panics, Go returns; the read is on a branch not taken
 	}
-	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25", 8: "/", 9: "3", 10: "panic", 11: "3", 12: "0", 13: "panic"}
-	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25", 8: "panic", 9: "panic", 10: "-1", 11: "-1", 12: "0", 13: "2"}
+	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25", 8: "/", 9: "3", 10: "panic", 11: "3", 12: "0", 13: "panic", 14: "panic", 15: "5", 16: "1"}
+	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25", 8: "panic", 9: "panic", 10: "-1", 11: "-1", 12: "0", 13: "2", 14: unknownText, 15: "6", 16: "panic"}
 	// The standard error of the Lean side: the placeholders that each call
 	// printed. fileBytes is printed at each call that reads a file
 	// (placeholderAt); only its first print counts for a call that agrees.
@@ -104,9 +109,14 @@ func R(name string) int {
 	}{
 		// With the library in the Lake directory, a call that agrees and
 		// can have reached a fixed placeholder is not a comparison (B(1)).
-		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)", `R("a")`, `R("c")`}},
+		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)", `R("a")`, `R("c")`, "B(5)"}},
 		// From a module, the library is read only for a call that differs.
-		{mod, []string{"P(3)", `F("x")`, "P(5)", `R("a")`, `R("c")`}},
+		// B(5): a wrong value in a function that uses Sprintf("%d") is still
+		// model unknown, by the fixed sprintfOther: the gap of issue #674.
+		{mod, []string{"P(3)", `F("x")`, "P(5)", `R("a")`, `R("c")`, "B(5)"}},
+		// The root of this repository (run-diff of an example: -lean .),
+		// which requires the library at lean/.
+		{filepath.Join("..", ".."), []string{"P(3)", `F("x")`, "P(5)", `R("a")`, `R("c")`, "B(5)"}},
 	} {
 		r := &Report{}
 		r.compare(tc.leanDir, res, calls, goOut, leanOut, nil, phs, inputs)
@@ -121,7 +131,11 @@ func R(name string) int {
 		// the call read a file, but Go panics and the model returns, which
 		// no input explains. E("HOME"): the environment has no tick, so no
 		// call can show that it read it.
-		wantDiffer := []string{"A(0)", "B(0)", "P(4)", `F("1")`, `E("HOME")`, `R("b")`, `R("e")`}
+		// R("f"): the function can read a file (the review of #670 found
+		// that a static lookup excused it), but this call printed no input.
+		// U(0): same matches unknownText with "panic", but a panic is not a
+		// result.
+		wantDiffer := []string{"A(0)", "B(0)", "P(4)", `F("1")`, `E("HOME")`, `R("b")`, `R("e")`, "U(0)", `R("f")`}
 		if !slices.Equal(differ, wantDiffer) {
 			t.Errorf("%s: differences %v, want %v", tc.leanDir, differ, wantDiffer)
 		}

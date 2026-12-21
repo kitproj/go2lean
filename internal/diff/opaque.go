@@ -261,7 +261,9 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		for _, f := range goFails[i] {
 			r.Failed = append(r.Failed, Mismatch{Call: name, Go: g, Lean: "//diff:holds " + f})
 		}
-		agree := gok && lok && same(g, l)
+		// A panic is never the same as a result, even one with an unknown
+		// text (same matches unknownText with any text, also "panic").
+		agree := gok && lok && !outcomeDiffers(g, l) && same(g, l)
 		in := inputs[i]
 		if len(in) == 0 {
 			// The same call as an earlier one, computed once.
