@@ -866,10 +866,16 @@ func bytesValue(t types.Type, s string) value {
 }
 
 func isAny(t types.Type) bool {
-	// The translator has already checked the static type. A translated
-	// driver.Value has the same GoAny cases as an unnamed empty interface.
-	it, ok := t.Underlying().(*types.Interface)
-	return ok && it.Empty()
+	// A type parameter constrained by any also has an empty underlying
+	// interface. It still needs instantiation before run-diff can call it.
+	switch t := types.Unalias(t).(type) {
+	case *types.Interface:
+		return t.Empty()
+	case *types.Named:
+		obj := t.Obj()
+		return obj.Pkg() != nil && obj.Pkg().Path() == "database/sql/driver" && obj.Name() == "Value"
+	}
+	return false
 }
 
 func isError(t types.Type) bool {
