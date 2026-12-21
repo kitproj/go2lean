@@ -21,6 +21,7 @@ func (e CodeError) Error() string { return "code " + strconv.Itoa(e.Code) + ": "
 
 type PtrError struct{ Msg string }
 
+//lean:requires e != nil
 func (e *PtrError) Error() string { return "ptr " + e.Msg }
 
 // WrapError wraps a sentinel: its text has the text of the error inside.

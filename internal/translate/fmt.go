@@ -294,15 +294,11 @@ func (f *funcCtx) fmtExactCall(c *ast.CallExpr) (string, bool) {
 	}
 	format := constant.StringVal(v)
 	args := c.Args[1:]
-	if t.errorMethodRequires() {
-		// An Error method with //lean:requires is read with its default
-		// when the precondition fails (issue #657): not exact.
-		return "", false
-	}
+
 	errT := types.Universe.Lookup("error").Type()
 	isErrArg := func(a ast.Expr) bool {
 		at := types.Default(t.info.Types[a].Type)
-		return at != nil && (isError(at) || t.errTypeOf(at) != nil)
+		return at != nil && (isError(at) || t.errTypeOf(at) != nil) && !t.hasUnsupportedErrorRequires()
 	}
 	// cut splits s at its first %, which must start verb, and gives the text
 	// before and after it.
@@ -337,6 +333,14 @@ func (f *funcCtx) fmtExactCall(c *ast.CallExpr) (string, bool) {
 		}
 		return term, true
 	case 2:
+		// ErrType reads Error with valueD. Its proof must cover every
+		// receiver, but the quoted model can panic if its result is too
+		// long. Keep the opaque formatting model in these methods.
+		if f.fd != nil && f.fd.Name.Name == "Error" {
+			if recv := f.sig.Recv(); recv != nil && t.errTypeOf(recv.Type()) != nil {
+				return "", false
+			}
+		}
 		pre, rest, ok := cut(format, "%q")
 		if !ok {
 			return "", false
@@ -355,22 +359,15 @@ func (f *funcCtx) fmtExactCall(c *ast.CallExpr) (string, bool) {
 	return "", false
 }
 
-// errorMethodRequires tells if a method Error() string of the package has a
-// //lean:requires line. The model of an error reads such a method with the
-// default result outside its precondition (issue #657), where Go panics, so
-// the exact models of the text of an error are not used in a package that
-// has one.
-func (t *translator) errorMethodRequires() bool {
+// hasUnsupportedErrorRequires reports whether an Error method has a
+// precondition the ErrType instance cannot satisfy for all represented
+// receivers. It uses the same precondition check as the instance (#657).
+func (t *translator) hasUnsupportedErrorRequires() bool {
 	for _, file := range t.files {
 		for _, d := range file.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Recv == nil || fd.Name.Name != "Error" || fd.Doc == nil {
-				continue
-			}
-			for _, cm := range fd.Doc.List {
-				if strings.HasPrefix(strings.TrimSpace(cm.Text), "//lean:requires") {
-					return true
-				}
+			if ok && fd.Recv != nil && fd.Name.Name == "Error" && errMethodRequires(t, fd) != "" {
+				return true
 			}
 		}
 	}

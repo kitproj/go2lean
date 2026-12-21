@@ -13,6 +13,17 @@ structure CodeError where
   Code : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type PtrError struct` -/
+structure PtrError where
+  Msg : GoString := default
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type KeyError struct` -/
+structure KeyError where
+  Key : GoString := default
+  Err : (Option Go2Lean.Err) := none
+  deriving Repr, Inhabited
+
 /-- `var ErrEmpty = errors.New(…)` (no function changes it): a sentinel error. -/
 @[go_simp] def ErrEmpty : Option Go2Lean.Err :=
   errorsSentinel "fmtexact.ErrEmpty" (GoString.ofList [101, 109, 112, 116, 121])
@@ -44,6 +55,64 @@ instance : ErrType CodeError where
     ErrType.error x = (CodeError.Error x).valueD default := rfl
 
 @[simp, go_simp] theorem CodeError.errType_unwrap (x : CodeError) :
+    ErrType.unwrap x = none := rfl
+
+/-- `func (e *PtrError) Error() string` (input.go:46) -/
+def PtrError.Error (e : (Option PtrError)) : GoM GoString := do
+  return (← Ptr.get e).Msg
+
+/-- The contract of `Error`. -/
+abbrev PtrError.Error.spec : Prop :=
+  ∀ (e : (Option PtrError)),
+    ⦃ e ≠ none ⦄ PtrError.Error e ⦃ fun _ => True ⦄
+
+/-- `PtrError` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
+instance : ErrType PtrError where
+  name := "fmtexact.PtrError"
+  fields x := [.str x.Msg]
+  errs x := []
+  ofFields fs es := match fs, es with
+    | [.str f0], [] => some { Msg := f0 }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := (PtrError.Error (some x)).valueD default
+  unwrap x := none
+
+@[simp, go_simp] theorem PtrError.errType_name : ErrType.name PtrError = "fmtexact.PtrError" := rfl
+
+@[simp, go_simp] theorem PtrError.errType_error (x : PtrError) :
+    ErrType.error x = (PtrError.Error (some x)).valueD default := rfl
+
+@[simp, go_simp] theorem PtrError.errType_unwrap (x : PtrError) :
+    ErrType.unwrap x = none := rfl
+
+/-- `func (e KeyError) Error() string` (input.go:69) -/
+def KeyError.Error (e : KeyError) : GoM GoString := do
+  return (← Std.fmtSprintf (GoString.ofList [107, 101, 121, 32, 37, 113, 58, 32, 37, 118]) [fmtArg "string" e.Key, fmtErrArg e.Err])
+
+/-- The contract of `Error`. -/
+abbrev KeyError.Error.spec : Prop :=
+  ∀ (e : KeyError),
+    ⦃ True ⦄ KeyError.Error e ⦃ fun _ => True ⦄
+
+/-- `KeyError` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
+instance : ErrType KeyError where
+  name := "fmtexact.KeyError"
+  fields x := [.str x.Key]
+  errs x := [x.Err]
+  ofFields fs es := match fs, es with
+    | [.str f0], [e0] => some { Key := f0, Err := e0 }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := (KeyError.Error x).valueD default
+  unwrap x := none
+
+@[simp, go_simp] theorem KeyError.errType_name : ErrType.name KeyError = "fmtexact.KeyError" := rfl
+
+@[simp, go_simp] theorem KeyError.errType_error (x : KeyError) :
+    ErrType.error x = (KeyError.Error x).valueD default := rfl
+
+@[simp, go_simp] theorem KeyError.errType_unwrap (x : KeyError) :
     ErrType.unwrap x = none := rfl
 
 /-- `func Plain(err error) string` (input.go:16) -/
@@ -134,5 +203,42 @@ def Sentinel : GoM GoString := do
 /-- The contract of `Sentinel`. -/
 abbrev Sentinel.spec : Prop :=
   ⦃ True ⦄ Sentinel ⦃ fun _ => True ⦄
+
+/-- `func PtrPlain(msg string) string` (input.go:48) -/
+def PtrPlain (msg : GoString) : GoM GoString := do
+  return (← Std.fmtSprintfError (toErrPtr ({ Msg := msg } : PtrError)))
+
+/-- The contract of `PtrPlain`. -/
+abbrev PtrPlain.spec : Prop :=
+  ∀ (msg : GoString),
+    ⦃ True ⦄ PtrPlain msg ⦃ fun _ => True ⦄
+
+/-- `func PtrQuoted(key string, msg string) string` (input.go:50) -/
+def PtrQuoted (key : GoString) (msg : GoString) : GoM GoString := do
+  return (← Std.fmtSprintfQuotedError (GoString.ofList [107, 101, 121, 32]) key (GoString.ofList [58, 32]) (toErrPtr ({ Msg := msg } : PtrError)) (default : GoString))
+
+/-- The contract of `PtrQuoted`. -/
+abbrev PtrQuoted.spec : Prop :=
+  ∀ (key : GoString) (msg : GoString),
+    ⦃ True ⦄ PtrQuoted key msg ⦃ fun _ => True ⦄
+
+/-- `func NilPlain() string` (input.go:54) -/
+def NilPlain : GoM GoString := do
+  let err : (Option Go2Lean.Err) := none
+  return (← Std.fmtSprintfError err)
+
+/-- The contract of `NilPlain`. -/
+abbrev NilPlain.spec : Prop :=
+  ⦃ True ⦄ NilPlain ⦃ fun _ => True ⦄
+
+/-- `func NilQuoted(key string) string` (input.go:59) -/
+def NilQuoted (key : GoString) : GoM GoString := do
+  let err : (Option Go2Lean.Err) := none
+  return (← Std.fmtSprintfQuotedError (GoString.ofList [107, 101, 121, 32]) key (GoString.ofList [58, 32]) err (default : GoString))
+
+/-- The contract of `NilQuoted`. -/
+abbrev NilQuoted.spec : Prop :=
+  ∀ (key : GoString),
+    ⦃ True ⦄ NilQuoted key ⦃ fun _ => True ⦄
 
 end fmtexact

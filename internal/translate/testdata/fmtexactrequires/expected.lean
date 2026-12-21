@@ -22,26 +22,6 @@ abbrev Bad.Error.spec : Prop :=
   ∀ (e : Bad),
     ⦃ (e.Msg.size : Int) > 0 ⦄ Bad.Error e ⦃ fun _ => True ⦄
 
-/-- `Bad` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
-instance : ErrType Bad where
-  name := "fmtexactrequires.Bad"
-  fields x := [.str x.Msg]
-  errs x := []
-  ofFields fs es := match fs, es with
-    | [.str f0], [] => some { Msg := f0 }
-    | _, _ => none
-  ofFields_fields _ := rfl
-  error x := (Bad.Error x).valueD default
-  unwrap x := none
-
-@[simp, go_simp] theorem Bad.errType_name : ErrType.name Bad = "fmtexactrequires.Bad" := rfl
-
-@[simp, go_simp] theorem Bad.errType_error (x : Bad) :
-    ErrType.error x = (Bad.Error x).valueD default := rfl
-
-@[simp, go_simp] theorem Bad.errType_unwrap (x : Bad) :
-    ErrType.unwrap x = none := rfl
-
 /-- `func Plain(err error) string` (input.go:12) -/
 def Plain (err : (Option Go2Lean.Err)) : GoM GoString := do
   return (← Std.fmtSprintf (GoString.ofList [37, 118]) [fmtErrArg err])

@@ -39,3 +39,33 @@ func Prefixed(err error) string { return fmt.Sprintf("error: %v", err) }
 func Swapped(key string, err error) string { return fmt.Sprintf("%v %q", err, key) }
 
 func Sentinel() string { return fmt.Sprintf("%v", ErrEmpty) }
+
+type PtrError struct{ Msg string }
+
+//lean:requires e != nil
+func (e *PtrError) Error() string { return e.Msg }
+
+func PtrPlain(msg string) string { return fmt.Sprintf("%v", &PtrError{Msg: msg}) }
+
+func PtrQuoted(key, msg string) string {
+	return fmt.Sprintf("key %q: %v", key, &PtrError{Msg: msg})
+}
+
+func NilPlain() string {
+	var err error
+	return fmt.Sprintf("%v", err)
+}
+
+func NilQuoted(key string) string {
+	var err error
+	return fmt.Sprintf("key %q: %v", key, err)
+}
+
+type KeyError struct {
+	Key string
+	Err error
+}
+
+func (e KeyError) Error() string {
+	return fmt.Sprintf("key %q: %v", e.Key, e.Err)
+}
