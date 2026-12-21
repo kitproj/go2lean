@@ -182,6 +182,10 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.NetInterface", true
 		}
+	case "net.Flags":
+		if !ptr {
+			return "UInt64", true
+		}
 	case "encoding/csv.Reader":
 		// The string that the first Read parses (csv.go).
 		if ptr {
@@ -203,6 +207,15 @@ func sysType(ty types.Type) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// isNetInterface reports whether ty is net.Interface or a pointer to it.
+func isNetInterface(ty types.Type) bool {
+	if p, ok := ty.Underlying().(*types.Pointer); ok {
+		ty = p.Elem()
+	}
+	path, name, ptr := sysNamed(ty)
+	return !ptr && path == "net" && name == "Interface"
 }
 
 // isSysPtr tells if a type is *os.File, which the model has as a value that
@@ -434,8 +447,8 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 				return "pure ()", sysValue, true
 			}
 		case "encoding/json.Marshal":
-			if t.json.marshal[c] {
-				return "Std.jsonMarshalString " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+			if shape := t.json.marshal[c]; shape != "" {
+				return "Std.jsonMarshal" + shape + " " + atom(f.value(c.Args[0])), sysValue, true
 			}
 		case "net.ParseIP":
 			return "Std.netParseIP " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true

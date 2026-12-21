@@ -229,6 +229,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.mut[p] = true
 	}
 	f.checkAliasing()
+	f.checkPackageResults()
 	f.checkNetInterfaceWrites()
 	f.checkReslice()
 	f.checkSortLess()
@@ -413,6 +414,11 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	fn := t.calledFunc(call)
 	if fn == nil {
 		t.unsupported(s, "defer of this call")
+		return
+	}
+	effect := t.heapEff[fn.Origin()]
+	if t.depHeap(fn) != nil || effect != nil && effect.imports {
+		t.unsupportedIn(s, "defer of a cross-package heap call", issuePackageHeap)
 		return
 	}
 	if t.isInputFunc(fn) {
@@ -1110,7 +1116,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			// part, and its element k is the element lo + k of a.
 			root, steps, ok := f.path(se.X, ind)
 			tn := f.tmp("i")
-			f.line(ind, fmt.Sprintf("let %s ← %s", tn, f.partIdx(se, x.Index)))
+			f.line(ind, fmt.Sprintf("let %s ← %s", tn, f.partIdx(se, atom(f.value(se.X)), x.Index)))
 			return root, append(steps, step{kind: 'i', index: tn}), ok
 		}
 		root, steps, ok := f.path(x.X, ind)
@@ -1615,7 +1621,7 @@ func (f *funcCtx) checkAliasing() {
 	isPtr := t.isPointerExpr
 	fresh, freshAt := f.fresh, f.freshAt
 	writes := f.writesPointer()
-	writesSlice := f.writesSliceMem()
+	writesSlice, writesArray := f.writesSliceOrArrayMem()
 
 	aliasCall := t.aliasCall
 	// returned: the calls of b.Bytes() that a return gives, where b is a
@@ -1799,7 +1805,10 @@ func (f *funcCtx) checkAliasing() {
 				// move (issue #87): the caller knows what the result
 				// shares (findResShares).
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					if f.paramView(se) {
+					if f.ownedArrayReturn(se) {
+						// A full slice of an owned value array is new storage
+						// for the caller and has no spare capacity.
+					} else if f.paramView(se) {
 						// A part of a parameter (issue #88): the callers
 						// know that the result shares its memory.
 					} else if rule := f.ruleOfReturned(f.rootVar(se.X)); rule != RuleMove || !f.localView(se) || !isIdent(se.X) || !f.ownsMemory(f.rootVar(se.X)) {
@@ -1827,7 +1836,12 @@ func (f *funcCtx) checkAliasing() {
 		case *ast.SliceExpr:
 			// A part of a slice that a call writes is a borrow (issue #85):
 			// checkBorrows checks it.
-			if !isString(t.info.Types[n.X].Type) && writesSlice && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) {
+			base := t.typeOf(n.X).Underlying()
+			if ptr, ok := base.(*types.Pointer); ok {
+				base = ptr.Elem().Underlying()
+			}
+			_, array := base.(*types.Array)
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2380,6 +2394,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	}
 	xt := t.info.Types[s.X].Type
 	var src, n string
+	backward := t.backwardRanges[s]
 	var elem types.Type
 	pairs := false // the source is a slice of (key, value) pairs
 	switch u := xt.Underlying().(type) {
@@ -2491,7 +2506,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		cty = t.leanType(xt, s)
 	}
 	var counter string
-	if keyObj != nil && !pairs {
+	if keyObj != nil && !pairs && !backward {
 		counter = f.declare(keyObj, keyObj.Name(), 0)
 	} else {
 		counter = f.tmp("i")
@@ -2534,17 +2549,27 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 				f.let(valObj, s.Value, e+".2", ind+1)
 			}
 		}
-	} else if valObj != nil {
-		f.let(valObj, s.Value, fmt.Sprintf("(← %s.get %s)", src, counter), ind+1)
-	}
-	if keyObj != nil && !pairs {
-		// The body sees the index of this iteration, in its own variable.
-		cur := f.declare(keyObj, keyObj.Name(), 0)
-		kw := "let"
-		if f.mut[keyObj] {
-			kw = "let mut"
+	} else {
+		index := counter
+		if backward && (keyObj != nil || valObj != nil) {
+			// The counter still measures completed iterations. The loop reads
+			// the current element before the body, so writes to later elements
+			// are visible on subsequent iterations.
+			index = f.tmp("idx")
+			f.line(ind+1, fmt.Sprintf("let %s := %s - 1 - %s", index, n, counter))
 		}
-		f.line(ind+1, fmt.Sprintf("%s %s : %s := %s", kw, cur, cty, counter))
+		if valObj != nil {
+			f.let(valObj, s.Value, fmt.Sprintf("(← %s.get %s)", src, index), ind+1)
+		}
+		if keyObj != nil {
+			// The body sees the index of this iteration, in its own variable.
+			cur := f.declare(keyObj, keyObj.Name(), 0)
+			kw := "let"
+			if f.mut[keyObj] {
+				kw = "let mut"
+			}
+			f.line(ind+1, fmt.Sprintf("%s %s : %s := %s", kw, cur, cty, index))
+		}
 	}
 	f.line(ind+1, fmt.Sprintf("%s := %s + 1", counter, counter))
 	f.block(s.Body.List, ind+1)
@@ -2908,7 +2933,7 @@ func (f *funcCtx) checkNetInterfaceWrites() {
 			switch x := ast.Unparen(e).(type) {
 			case *ast.SelectorExpr:
 				if sel, ok := t.info.Selections[x]; ok && sel.Kind() == types.FieldVal {
-					if l, ok := sysType(t.typeOf(x.X)); ok && l == "Go2Lean.NetInterface" {
+					if isNetInterface(sel.Recv()) {
 						return true
 					}
 				}

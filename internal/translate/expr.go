@@ -47,13 +47,10 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 		return f.nilOf(to, e)
 	}
 	from := f.t.info.Types[e].Type
-	if it := f.t.ifaceOf(to); it != nil && plainNamed(from) {
-		return f.t.unsupported(e, "a value of the type "+types.TypeString(from, f.t.qualifier)+" as the interface "+it.Name()+" (the interface has a case for each struct type, and no case for a named type that is not a struct)")
-	}
 	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
 		return f.toError(e, from)
 	}
-	return f.t.convert(f.value(e), from, to)
+	return f.t.convertInterface(e, f.value(e), from, to)
 }
 
 func (f *funcCtx) ident(id *ast.Ident) string {
@@ -187,11 +184,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				// p.f with a pointer p reads (*p).f.
 				x = f.deref(x)
 			}
-			if l, ok := sysType(t.info.Types[e.X].Type); ok && l == "Go2Lean.NetInterface" {
-				// The fields of Lean's NetInterface start with a lower case letter (Net.lean).
-				return val{s: atom(x) + "." + netInterfaceField(e.Sel.Name)}
-			}
-			return val{s: atom(x) + "." + leanField(e.Sel.Name)}
+			return val{s: atom(x) + "." + modelField(sel.Recv(), e.Sel.Name)}
 		}
 		if l, ok := t.sysVar(e); ok {
 			return val{s: l}
@@ -232,7 +225,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				lo, _ := f.partBounds(se, x)
 				return val{s: fmt.Sprintf("(%s.at! (%s.toInt + %s.toInt).toNat)", x, lo, atom(f.index(e.Index)))}
 			}
-			return val{s: fmt.Sprintf("(← %s.get (← %s))", x, f.partIdx(se, e.Index))}
+			return f.withSliceBase(x, func(base string) string {
+				return fmt.Sprintf("%s.get (← %s)", base, f.partIdx(se, base, e.Index))
+			})
 		}
 		xt := t.typeOf(e.X).Underlying()
 		switch xt.(type) {
@@ -258,24 +253,44 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		if f.pure {
 			return val{s: t.unsupported(e, "a slice expression in a loop condition")}
 		}
-		x := atom(f.value(e.X))
-		lo, hi := "0", x+".len"
-		if e.Low != nil {
-			lo = atom(f.intIndex(e.Low))
+		if f.fd != nil {
+			if call := f.callOfArg(e); call != nil {
+				if b, ok := f.ownedPointerArrayCopy(call, e); ok {
+					x := f.value(e.X)
+					if b.indirect {
+						x = f.deref(x)
+					}
+					return val{s: x}
+				}
+			}
 		}
-		if e.High != nil {
-			hi = atom(f.intIndex(e.High))
+		if _, ptr := t.typeOf(e.X).Underlying().(*types.Pointer); ptr {
+			// len(p[:]) still evaluates the implicit dereference and can
+			// panic. The view cannot outlive this immediate observation.
+			if f.fd != nil && e.Low == nil && e.High == nil && !e.Slice3 {
+				if c, ok := f.parentOf(e).(*ast.CallExpr); ok && isBuiltinCall(t.info, c, "len") {
+					return val{s: f.deref(f.value(e.X))}
+				}
+			}
+			return val{s: t.unsupported(e, "a slice of an array pointer outside len(p[:]) or an owned copy destination (#391)")}
 		}
-		if e.Slice3 {
-			// The model has no capacity: see Slice.slice3.
-			return val{s: fmt.Sprintf("(← %s.slice3 %s %s %s)", x, lo, hi, atom(f.intIndex(e.Max)))}
+		base := atom(f.value(e.X))
+		slice := func(x string) string {
+			lo, hi := f.partBounds(e, x)
+			if e.Slice3 {
+				return fmt.Sprintf("%s.slice3 %s %s %s", x, lo, hi, atom(f.intIndex(e.Max)))
+			}
+			if f.isBorrowArg(e) {
+				// Slice.splice puts a writable borrow back after the call.
+				return fmt.Sprintf("%s.extract %s %s", x, lo, hi)
+			}
+			return fmt.Sprintf("%s.slice %s %s", x, lo, hi)
 		}
-		if f.isBorrowArg(e) {
-			// A part of a slice as an argument that the call writes (issue
-			// #85): Slice.splice puts it back after the call.
-			return val{s: fmt.Sprintf("(← %s.extract %s %s)", x, lo, hi)}
+		if e.High == nil {
+			return f.withSliceBase(base, slice)
 		}
-		return val{s: fmt.Sprintf("(← %s.slice %s %s)", x, lo, hi)}
+		return val{s: "(← " + slice(base) + ")"}
+
 	case *ast.StarExpr:
 		if t.isHeapPtrExpr(e.X) {
 			// *p of a marked type: a copy of the node, which must have no
@@ -838,7 +853,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	t.checkCallTypeArgs(c)
 	t.checkLibElems(c, fn)
-	s := t.funcLeanName(fn)
+	s := t.callableLeanName(fn)
 	if it, m := t.ifaceCall(c); it != nil && m == fn {
 		// A method that the interface embeds (issue #342): the dispatcher
 		// is on the interface of x, not on the one that declares the method.
@@ -846,6 +861,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.
+		if t.depHeap(fn) != nil {
+			return t.unsupportedIn(c, "a cross-package heap call of a generic function", issuePackageHeap)
+		}
 		return f.instanceCall(s+"_"+suffix, c, fn)
 	}
 	if m, ok := t.stdModel(fn); ok {
@@ -902,7 +920,8 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
-	return f.dropPacked(s+f.callArgs(c, fn.Type().(*types.Signature), nil), c, fn)
+	term := f.liftPackage(c, fn, s+f.callArgs(c, fn.Type().(*types.Signature), nil))
+	return f.dropPacked(term, c, fn)
 }
 
 // dropPacked takes the final value of the ... parameter out of the results
@@ -1195,9 +1214,9 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			if v, ok := t.info.Uses[id].(*types.Var); ok {
 				ft = v.Type()
 			}
-			fields = append(fields, leanField(id.Name)+" := "+fieldValue(kv.Value, ft))
+			fields = append(fields, modelField(ty, id.Name)+" := "+fieldValue(kv.Value, ft))
 		} else {
-			fields = append(fields, leanField(st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
+			fields = append(fields, modelField(ty, st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
 		}
 	}
 	for _, fd := range fields[:len(fields)-1] {
@@ -1393,6 +1412,16 @@ func (t *translator) partOf(e ast.Expr) *ast.SliceExpr {
 	return se
 }
 
+// withSliceBase binds an effectful base once before using it for both
+// the data and its implicit upper bound, or for partIdx and get (#703).
+func (f *funcCtx) withSliceBase(x string, use func(string) string) val {
+	if !strings.Contains(x, "←") {
+		return val{s: "(← " + use(x) + ")"}
+	}
+	name := f.tmp("sliceBase")
+	return val{s: "(← do let " + name + " := " + x + "; pure (← " + use(name) + "))"}
+}
+
 // partBounds gives the bounds of the part se of the slice whose value is x.
 func (f *funcCtx) partBounds(se *ast.SliceExpr, x string) (lo, hi string) {
 	lo, hi = "0", x+".len"
@@ -1407,8 +1436,7 @@ func (f *funcCtx) partBounds(se *ast.SliceExpr, x string) (lo, hi string) {
 
 // partIdx gives the GoM term of the index in a of the element k of the part
 // se = a[lo:hi] (Slice.partIdx): it panics as Go does for a[lo:hi][k].
-func (f *funcCtx) partIdx(se *ast.SliceExpr, k ast.Expr) string {
-	x := atom(f.value(se.X))
+func (f *funcCtx) partIdx(se *ast.SliceExpr, x string, k ast.Expr) string {
 	lo, hi := f.partBounds(se, x)
 	return fmt.Sprintf("%s.partIdx %s %s %s", x, lo, hi, f.index(k))
 }
@@ -1441,14 +1469,6 @@ func (f *funcCtx) seqCall(name string, seq map[string]string, c *ast.CallExpr) s
 		}
 	}
 	return t.unsupported(c, name+" of a sequence that is not maps.Keys(m), maps.Values(m) or slices.Values(s): go2lean has no model of iter.Seq")
-}
-
-// netInterfaceField gives the Lean field of a field of net.Interface.
-func netInterfaceField(name string) string {
-	if name == "MTU" {
-		return "mtu"
-	}
-	return strings.ToLower(name[:1]) + name[1:]
 }
 
 // copyTerm translates copy(dst, src): Slice.copyInto gives the count and the new
