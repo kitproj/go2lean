@@ -47,13 +47,10 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 		return f.nilOf(to, e)
 	}
 	from := f.t.info.Types[e].Type
-	if it := f.t.ifaceOf(to); it != nil && plainNamed(from) {
-		return f.t.unsupported(e, "a value of the type "+types.TypeString(from, f.t.qualifier)+" as the interface "+it.Name()+" (the interface has a case for each struct type, and no case for a named type that is not a struct)")
-	}
 	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
 		return f.toError(e, from)
 	}
-	return f.t.convert(f.value(e), from, to)
+	return f.t.convertInterface(e, f.value(e), from, to)
 }
 
 func (f *funcCtx) ident(id *ast.Ident) string {
