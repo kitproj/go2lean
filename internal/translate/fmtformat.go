@@ -267,6 +267,7 @@ func (t *translator) checkFmtHooks(n ast.Node) {
 	if n == nil {
 		return
 	}
+	t.checkCrossHooks(n)
 	ast.Inspect(n, func(x ast.Node) bool {
 		c, ok := x.(*ast.CallExpr)
 		if !ok {
