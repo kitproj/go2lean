@@ -72,6 +72,8 @@ type Options struct {
 	// modules gives the module path of each dependency, by import path
 	// ("" for the standard library). go list fills it with exports.
 	modules map[string]string
+	// goPackages gives source directories and all imports, including blank imports.
+	goPackages map[string]listedPackage
 
 	// depFuncs gives the in-out parameters of the functions of the other
 	// packages, by import path and then by funcKey of the function (two
@@ -163,10 +165,9 @@ type Result struct {
 	// the cases that have a value, with the Go type of each. The differential
 	// test makes inputs of type any from them.
 	Any []AnyCase
-	// State: the package has package-level variables that change (issue
-	// #134), fields of the state Mem. The differential test runs the calls
-	// one after the other from one state, as Go does. MemName is the Lean
-	// name of the state.
+	// State reports persistent state across calls, such as mutable globals
+	// or imported package state. The differential test runs successive
+	// calls from one Mem, as Go does. MemName is its Lean name.
 	State   bool
 	MemName string
 	// Unicode are the models that the code uses whose results depend on the
@@ -520,6 +521,9 @@ type translator struct {
 
 	funcNames map[string]bool // package-level function names
 
+	// backwardRanges are direct ranges over slices.Backward after rewriting.
+	backwardRanges map[*ast.RangeStmt]bool
+
 	// shared are the facts about each function body that the rules of
 	// shared memory use (see shared.go).
 	shared map[*ast.FuncDecl]*sharedFacts
@@ -614,7 +618,10 @@ type translator struct {
 	// heapFuncs are the functions of the package that run in HeapM (see
 	// heap.go). heapValue is set while the translator makes the value of a
 	// new node, where a value of a marked type is permitted.
-	heapFuncs map[*types.Func]bool
+	heapFuncs    map[*types.Func]bool
+	packageViews map[string]packageView
+	packageSlots map[packageSlot]string
+	syncFuncs    map[*types.Func]ast.Node
 	// heapEff is the effect of each function of the heap (the default
 	// frame), and heapStores the marked types of the package, in the order
 	// of the stores of Mem.
@@ -657,8 +664,9 @@ func lean_returns(call any) bool { return true }
 // lean/Go2Lean/Std.lean, lean/Go2Lean/Strings.lean,
 // lean/Go2Lean/StringsMore.lean and lean/Go2Lean/Bytes.lean).
 type stdModel struct {
-	lean  string // the Lean function
-	inout []int  // the slice arguments that it writes
+	lean   string // the Lean function
+	inout  []int  // the slice arguments that it writes
+	noKeep bool   // the call does not retain any argument
 
 	// contract is the Lean function that a contract uses for a call, with
 	// string or []byte arguments and one result. Empty: contracts cannot
@@ -700,7 +708,10 @@ var stdModels = map[string]stdModel{
 	"unicode/utf16.DecodeRune":         {lean: "Std.utf16DecodeRune"},
 	"math/big.NewInt":                  {lean: "Std.bigNewInt"},
 	"math/big.Int.Set":                 {lean: "Std.bigIntSet", inout: []int{0}},
+	"math/big.Int.SetInt64":            {lean: "Std.bigIntSetInt64", inout: []int{0}},
 	"math/big.Int.Abs":                 {lean: "Std.bigIntAbs", inout: []int{0}},
+	"math/big.Int.Add":                 {lean: "Std.bigIntAdd", inout: []int{0}},
+	"math/big.Int.Sub":                 {lean: "Std.bigIntSub", inout: []int{0}},
 	"math/big.Int.Mul":                 {lean: "Std.bigIntMul", inout: []int{0}},
 	"math/big.Int.Div":                 {lean: "Std.bigIntDiv", inout: []int{0}},
 	"math/big.Int.DivMod":              {lean: "Std.bigIntDivMod", inout: []int{0, 3}},
@@ -708,6 +719,7 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.Cmp":                 {lean: "Std.bigIntCmp"},
 	"math/big.Int.IsInt64":             {lean: "Std.bigIntIsInt64"},
 	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
+	"math/big.Int.String":              {lean: "Std.bigIntString"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1000,7 +1012,7 @@ var stdModels = map[string]stdModel{
 	"encoding/hex.DecodeString":                 {lean: "Std.hexDecodeString"},
 	"encoding/hex.EncodedLen":                   {lean: "Std.hexEncodedLen"},
 	"encoding/hex.DecodedLen":                   {lean: "Std.hexDecodedLen"},
-	"encoding/hex.Encode":                       {lean: "Std.hexEncode", inout: []int{0}},
+	"encoding/hex.Encode":                       {lean: "Std.hexEncode", inout: []int{0}, noKeep: true},
 	"encoding/hex.Decode":                       {lean: "Std.hexDecode", inout: []int{0}},
 	// path/filepath where the separator is / (the platforms of go2lean):
 	// the path functions, and ToSlash and FromSlash give the path.
@@ -1261,8 +1273,21 @@ func (t *translator) methodName(named *types.Named, name string) string {
 	return leanName(name)
 }
 
-// funcLeanName gives the Lean name of a function or method: F or T.M.
+// funcLeanName gives a name outside a direct call. Only a direct call
+// can provide the view needed by an imported heap function.
 func (t *translator) funcLeanName(fn *types.Func) string {
+	if t.depHeap(fn) != nil {
+		at := t.cur
+		if at == nil {
+			at = t.files[0]
+		}
+		return t.unsupportedIn(at, "a cross-package heap function used outside a direct call", issuePackageHeap)
+	}
+	return t.callableLeanName(fn)
+}
+
+// callableLeanName gives the Lean name of a function or method: F or T.M.
+func (t *translator) callableLeanName(fn *types.Func) string {
 	sig := fn.Type().(*types.Signature)
 	if m, ok := t.stdModel(fn); ok {
 		if m.lib != "" {
@@ -1272,10 +1297,6 @@ func (t *translator) funcLeanName(fn *types.Func) string {
 	}
 	if t.isDep(fn.Pkg()) {
 		if t.depLeftOut(nil, fn) {
-			return "sorry"
-		}
-		if t.depModelOf(fn).heap[funcKey(fn.Origin())] {
-			t.depStateUse(fn)
 			return "sorry"
 		}
 		t.useDep(fn.Pkg())
@@ -1800,6 +1821,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStateSync(funcs)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
+	t.findPackageViews(funcs)
 
 	var b strings.Builder
 	b.WriteString(GenHeader)
@@ -1877,6 +1899,7 @@ func (t *translator) run() (*Result, error) {
 	if t.hasState() {
 		b.WriteString(t.memDecl(t.heapStores, t.stateFields()))
 	}
+	t.checkPackageStartup()
 	b.WriteString(t.leanDefsText())
 
 	t.dispatched = map[string]bool{}
@@ -1995,7 +2018,7 @@ func (t *translator) run() (*Result, error) {
 		imports += "import " + LibRoot + ".Proofs." + l + "\n"
 	}
 	res.Deps = deps
-	res.State = len(t.stateFields()) > 0
+	res.State = len(t.stateFields()) > 0 || len(t.packageViews) > 0
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	res.capTaint = t.capTaintNames()
