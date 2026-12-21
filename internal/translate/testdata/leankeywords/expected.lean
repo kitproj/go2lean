@@ -16,7 +16,7 @@ structure «extends» where
 
 /-- `type recs struct` -/
 structure recs where
-  «rec» : Int64 := 0
+  rec' : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- `func Local(s string) int` (input.go:14) -/
@@ -97,11 +97,11 @@ abbrev Collide.spec : Prop :=
 
 /-- `func Rec(rec int) int` (input.go:60) -/
 def Rec («rec» : Int64) : GoM Int64 := do
-  let r : recs := ({ «rec» := («rec» + (1 : Int64)) } : recs)
+  let r : recs := ({ rec' := («rec» + (1 : Int64)) } : recs)
   if «rec» > 0 then
-    let rec_1 : Int64 := r.«rec»
+    let rec_1 : Int64 := r.rec'
     return rec_1
-  return r.«rec»
+  return r.rec'
 
 /-- The contract of `Rec`. -/
 abbrev Rec.spec : Prop :=

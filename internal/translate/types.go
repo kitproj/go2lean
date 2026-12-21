@@ -413,6 +413,15 @@ func leanName(s string) string {
 	return s
 }
 
+// structDeclNames are the names that Lean declares in the namespace of every
+// structure (T.rec, T.recOn, T.casesOn, T.noConfusion, ...): a field of one of
+// them is a clash, so leanField writes it with a prime.
+var structDeclNames = map[string]bool{
+	"rec": true, "recOn": true, "casesOn": true, "noConfusion": true,
+	"noConfusionType": true, "below": true, "brecOn": true, "ibelow": true,
+	"binductionOn": true,
+}
+
 // leanField is the Lean name of a field of a struct. It is leanName, with the
 // prime of LeanReservedNames only for the names that a structure can read in
 // its own fields and defaults: the types (a field `Int64` hides the type of
@@ -423,6 +432,11 @@ func leanName(s string) string {
 // that its methods use are not read as the field, or are a type error if they
 // are. `Err` is written `Go2Lean.Err` in a structure.
 func leanField(s string) string {
+	if structDeclNames[s] {
+		// A field `rec` is the recursor T.rec that Lean declares for the
+		// structure (issue #631): "constant has already been declared".
+		return s + "'"
+	}
 	if leanKeywords[s] || !plainLeanIdent(s) {
 		return "«" + s + "»"
 	}
