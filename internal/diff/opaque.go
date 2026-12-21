@@ -30,7 +30,9 @@ import (
 //     which placeholders each call reached (placeholdersByCall).
 //   - A call that reached one, and whose results differ from Go's, is
 //     reported as "model unknown" and not as a mismatch (Report.Unknown).
-//     If its results are equal it is a comparison, as any other.
+//     If its results are equal it is a comparison, as any other. A call
+//     where one side panics (or exits) and the other returns is always a
+//     mismatch (issue #660).
 //   - What the spec promises is still checked. A function can have
 //     //diff:holds lines in its doc comment: a Go boolean expression of the
 //     parameters (by name) and of the results r0, r1, … It is evaluated on the
@@ -228,23 +230,27 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		} else {
 			earlier[key] = ph
 		}
-		ph = mergeNames(ph, opaqueOfModels(leanDir, reach[c.fn.Name]))
+		ph = mergeNames(ph, fixedOfModels(leanDir, reach[c.fn.Name]))
 		ph = mergeNames(ph, tieOrderOfModels(reach[c.fn.Name]))
 		for _, f := range goFails[i] {
 			r.Failed = append(r.Failed, Mismatch{Call: name, Go: g, Lean: "//diff:holds " + f})
 		}
 		agree := gok && lok && same(g, l)
+		if !agree && len(ph) == 0 {
+			// A module outside the repository: the fixed placeholders of
+			// the library that it requires (issue #647).
+			ph = fixedOfModels(libraryDir(leanDir), reach[c.fn.Name])
+		}
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || (len(ph) == 0 && len(opaqueOfModels(libraryDir(leanDir), reach[c.fn.Name])) == 0):
+		case !gok || !lok || len(ph) == 0 || abnormal(g) != abnormal(l) || (abnormal(g) && g != l):
+			// Go panics and the model returns, or the reverse: a
+			// difference whatever the model reached (issue #660).
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
 			kind = 2
-			if len(ph) == 0 {
-				ph = opaqueOfModels(libraryDir(leanDir), reach[c.fn.Name])
-			}
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
 		}
 		if len(ph) > 0 && agree {
@@ -474,13 +480,30 @@ func (r *Report) printUnknown(w io.Writer) {
 // (parseFloatError) once, so the lines of the Lean side do not say which
 // calls reached it. libOpaque finds them in the source of the library:
 // the models (Std.xxx) that use a placeholder directly or through the
-// definitions that they use, with the names of the placeholders. A call of a
-// function that uses one of them is unknown, if it reaches the value or not.
+// definitions that they use, with the names of the placeholders, and which
+// placeholders are fixed. A call of a function that uses a fixed one is
+// unknown, if it reaches the value or not. Any other placeholder counts only
+// if the call printed it (issue #660: Std.fmtSprintf has sprintfOther on a
+// branch that %d never takes, and the static lookup hid a real difference),
+// and a call where Go panics and the model returns, or the reverse, is a
+// difference whatever it reached.
 
 var (
 	libOpaqueMu    sync.Mutex
-	libOpaqueCache = map[string]map[string][]string{}
+	libOpaqueCache = map[string]libInfo{}
 )
+
+// libInfo is what libOpaque reads from the library: the placeholders that
+// each definition reaches, and the fixed placeholders.
+type libInfo struct {
+	reach map[string][]string
+	// fixed are the placeholders that do not depend on the arguments of
+	// the definition that has them (fun _ _ => placeholder "x" fun _ => c):
+	// the compiled model computes them once, and prints the name at the
+	// first call that reaches them only, so the lines of the Lean side do
+	// not say which other calls reached them (parseFloatError).
+	fixed map[string]bool
+}
 
 var declStart = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)*(?:private\s+|protected\s+|noncomputable\s+|partial\s+|unsafe\s+)*(def|opaque|abbrev|theorem|lemma|instance|structure|inductive|class|axiom|example|namespace|end|section)\b\s*([A-Za-z_«][^\s:({\[]*)?`)
 var simpleIdent = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*`)
@@ -488,7 +511,7 @@ var placeholderName = regexp.MustCompile(`placeholder\s+"([^"]+)"`)
 
 // libOpaque gives, by the last part of the name of a definition of the
 // library in leanDir, the placeholders that it reaches (not the exact ones).
-func libOpaque(leanDir string) map[string][]string {
+func libOpaque(leanDir string) libInfo {
 	libOpaqueMu.Lock()
 	defer libOpaqueMu.Unlock()
 	if m, ok := libOpaqueCache[leanDir]; ok {
@@ -542,17 +565,23 @@ func libraryDir(leanDir string) string {
 	return leanDir
 }
 
-func computeLibOpaque(leanDir string) map[string][]string {
+func computeLibOpaque(leanDir string) libInfo {
 	files, _ := filepath.Glob(filepath.Join(leanDir, "Go2Lean", "*.lean"))
 	sub, _ := filepath.Glob(filepath.Join(leanDir, "Go2Lean", "*", "*.lean"))
 	files = append(files, sub...)
 	uses := map[string]map[string]bool{}  // definition -> the names it mentions
 	seeds := map[string]map[string]bool{} // definition -> placeholders in its body
+	fixed := map[string]bool{}            // placeholder -> fixed in each definition so far
 	flush := func(name string, body []string) {
 		if name == "" {
 			return
 		}
 		text := strings.Join(body, "\n")
+		for _, m := range placeholderName.FindAllStringSubmatchIndex(text, -1) {
+			p := text[m[2]:m[3]]
+			f, seen := fixed[p]
+			fixed[p] = (f || !seen) && placeholderFixed(text, m[0], m[1])
+		}
 		// The names in the type are not uses of a value, and x.f is a field.
 		if i := strings.Index(text, ":="); i >= 0 {
 			text = text[i:]
@@ -637,16 +666,61 @@ func computeLibOpaque(leanDir string) map[string][]string {
 		}
 		sort.Strings(out[d])
 	}
-	return out
+	for p, f := range fixed {
+		if !f {
+			delete(fixed, p)
+		}
+	}
+	return libInfo{reach: out, fixed: fixed}
 }
 
-// opaqueOfModels gives the placeholders that the models (Std.xxx) reach.
-func opaqueOfModels(leanDir string, models []string) []string {
+var binderRe = regexp.MustCompile(`[({\[]\s*([A-Za-z_][A-Za-z0-9_']*(?:\s+[A-Za-z_][A-Za-z0-9_']*)*)\s*:`)
+var funBinderRe = regexp.MustCompile(`\bfun\b([^=]*)=>`)
+var letBinderRe = regexp.MustCompile(`\blet\s+([A-Za-z_][A-Za-z0-9_']*)`)
+var matchArmRe = regexp.MustCompile(`\|\s*([^=|]*)=>`)
+
+// placeholderFixed tells if the placeholder at text[start:end], in the
+// definition text, does not depend on the arguments: no name that the
+// definition binds (a parameter, a fun, a let or a match) is in the text
+// after it. A name that is not a variable (a type) makes it depend: the
+// placeholder is then known only from what a call printed, which is the
+// stricter rule (issue #660).
+func placeholderFixed(text string, start, end int) bool {
+	before := text[:start]
+	bound := map[string]bool{}
+	add := func(span string) {
+		for _, id := range simpleIdent.FindAllString(span, -1) {
+			if id != "_" && id != "fun" {
+				bound[id] = true
+			}
+		}
+	}
+	for _, m := range binderRe.FindAllStringSubmatch(before, -1) {
+		add(m[1])
+	}
+	for _, re := range []*regexp.Regexp{funBinderRe, letBinderRe, matchArmRe} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			add(m[1])
+		}
+	}
+	for _, id := range simpleIdent.FindAllString(text[end:], -1) {
+		if bound[id] || bound[id[:strings.IndexByte(id+".", '.')]] {
+			return false
+		}
+	}
+	return true
+}
+
+// fixedOfModels gives the fixed placeholders that the models (Std.xxx)
+// reach: those that the lines of the Lean side cannot attribute to a call.
+func fixedOfModels(leanDir string, models []string) []string {
 	lib := libOpaque(leanDir)
 	set := map[string]bool{}
 	for _, m := range models {
-		for _, p := range lib[strings.TrimPrefix(m, "Std.")] {
-			set[p] = true
+		for _, p := range lib.reach[strings.TrimPrefix(m, "Std.")] {
+			if lib.fixed[p] {
+				set[p] = true
+			}
 		}
 	}
 	var out []string
@@ -655,6 +729,12 @@ func opaqueOfModels(leanDir string, models []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// abnormal tells if a result is an end of the call other than a return: a
+// panic, an exit, a fatal error of the run time or a call that never ends.
+func abnormal(s string) bool {
+	return s == "panic" || s == "fatal" || s == "hang" || strings.HasPrefix(s, "exit ")
 }
 
 // mergeNames gives the sorted union of two lists of names.
