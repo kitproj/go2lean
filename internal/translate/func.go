@@ -2907,7 +2907,7 @@ func (f *funcCtx) checkNetInterfaceWrites() {
 			switch x := ast.Unparen(e).(type) {
 			case *ast.SelectorExpr:
 				if sel, ok := t.info.Selections[x]; ok && sel.Kind() == types.FieldVal {
-					if l, ok := sysType(t.typeOf(x.X)); ok && l == "Go2Lean.NetInterface" {
+					if isNetInterface(sel.Recv()) {
 						return true
 					}
 				}
