@@ -81,3 +81,8 @@ Seven library mappings remain in `needs -all`:
 
 Other functions need support for mutable package variables with mutexes,
 array comparison and recursion.
+
+The standard library models cover reads from `crypto/rand.Reader` and
+`net.Interfaces()`. `NewRandom` still depends on the mutable `rander` and
+pool state. `getHardwareInterface` needs the mutable `interfaces` cache
+and a comparison of that slice with `nil`.
