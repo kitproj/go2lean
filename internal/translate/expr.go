@@ -47,13 +47,10 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 		return f.nilOf(to, e)
 	}
 	from := f.t.info.Types[e].Type
-	if it := f.t.ifaceOf(to); it != nil && plainNamed(from) {
-		return f.t.unsupported(e, "a value of the type "+types.TypeString(from, f.t.qualifier)+" as the interface "+it.Name()+" (the interface has a case for each struct type, and no case for a named type that is not a struct)")
-	}
 	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
 		return f.toError(e, from)
 	}
-	return f.t.convert(f.value(e), from, to)
+	return f.t.convertInterface(e, f.value(e), from, to)
 }
 
 func (f *funcCtx) ident(id *ast.Ident) string {
@@ -187,11 +184,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				// p.f with a pointer p reads (*p).f.
 				x = f.deref(x)
 			}
-			if l, ok := sysType(t.info.Types[e.X].Type); ok && l == "Go2Lean.NetInterface" {
-				// The fields of Lean's NetInterface start with a lower case letter (Net.lean).
-				return val{s: atom(x) + "." + netInterfaceField(e.Sel.Name)}
-			}
-			return val{s: atom(x) + "." + leanField(e.Sel.Name)}
+			return val{s: atom(x) + "." + modelField(sel.Recv(), e.Sel.Name)}
 		}
 		if l, ok := t.sysVar(e); ok {
 			return val{s: l}
@@ -838,7 +831,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	t.checkCallTypeArgs(c)
 	t.checkLibElems(c, fn)
-	s := t.funcLeanName(fn)
+	s := t.callableLeanName(fn)
 	if it, m := t.ifaceCall(c); it != nil && m == fn {
 		// A method that the interface embeds (issue #342): the dispatcher
 		// is on the interface of x, not on the one that declares the method.
@@ -846,6 +839,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.
+		if t.depHeap(fn) != nil {
+			return t.unsupportedIn(c, "a cross-package heap call of a generic function", issuePackageHeap)
+		}
 		return f.instanceCall(s+"_"+suffix, c, fn)
 	}
 	if m, ok := t.stdModel(fn); ok {
@@ -902,7 +898,8 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
-	return f.dropPacked(s+f.callArgs(c, fn.Type().(*types.Signature), nil), c, fn)
+	term := f.liftPackage(c, fn, s+f.callArgs(c, fn.Type().(*types.Signature), nil))
+	return f.dropPacked(term, c, fn)
 }
 
 // dropPacked takes the final value of the ... parameter out of the results
@@ -1195,9 +1192,9 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			if v, ok := t.info.Uses[id].(*types.Var); ok {
 				ft = v.Type()
 			}
-			fields = append(fields, leanField(id.Name)+" := "+fieldValue(kv.Value, ft))
+			fields = append(fields, modelField(ty, id.Name)+" := "+fieldValue(kv.Value, ft))
 		} else {
-			fields = append(fields, leanField(st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
+			fields = append(fields, modelField(ty, st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
 		}
 	}
 	for _, fd := range fields[:len(fields)-1] {
@@ -1441,14 +1438,6 @@ func (f *funcCtx) seqCall(name string, seq map[string]string, c *ast.CallExpr) s
 		}
 	}
 	return t.unsupported(c, name+" of a sequence that is not maps.Keys(m), maps.Values(m) or slices.Values(s): go2lean has no model of iter.Seq")
-}
-
-// netInterfaceField gives the Lean field of a field of net.Interface.
-func netInterfaceField(name string) string {
-	if name == "MTU" {
-		return "mtu"
-	}
-	return strings.ToLower(name[:1]) + name[1:]
 }
 
 // copyTerm translates copy(dst, src): Slice.copyInto gives the count and the new

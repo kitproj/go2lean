@@ -10,6 +10,13 @@ import (
 // leanType gives the Lean type of a Go type. Go int and uint are 64 bits wide.
 func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	ty = types.Unalias(t.substType(ty))
+	if isAny(ty) {
+		if t.noAny {
+			return t.unsupported(at, "the type any in a struct or in a named type (GoAny has a case for each struct)")
+		}
+		t.usesAny = true
+		return "GoAny"
+	}
 	switch ty := ty.(type) {
 	case *types.Basic:
 		switch ty.Kind() {
@@ -157,13 +164,6 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	case *types.Signature:
 		return t.funcType(ty, at)
 	case *types.Interface:
-		if ty.Empty() {
-			if t.noAny {
-				return t.unsupported(at, "the type any in a struct or in a named type (GoAny has a case for each struct)")
-			}
-			t.usesAny = true
-			return "GoAny"
-		}
 		return t.unsupported(at, "interfaces")
 	case *types.Chan:
 		return t.unsupported(at, "channels")
@@ -450,6 +450,17 @@ func leanField(s string) string {
 		return s + "'"
 	}
 	return s
+}
+
+// modelField gives the Lean field name, including the names in Go2Lean.Net.
+func modelField(ty types.Type, name string) string {
+	if !isNetInterface(ty) {
+		return leanField(name)
+	}
+	if name == "MTU" {
+		return "mtu"
+	}
+	return strings.ToLower(name[:1]) + name[1:]
 }
 
 // LeanName is leanName, for the code that writes Lean about a Go package
