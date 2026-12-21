@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/kitproj/go2lean/internal/translate"
@@ -35,6 +36,14 @@ func P(x float64) float64 { return math.Pow(x, 2) }
 func F(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 
 func E(k string) string { return os.Getenv(k)[:1] }
+
+func R(name string) int {
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return -1
+	}
+	return len(b)
+}
 `
 	res, err := translate.Sources(map[string][]byte{"input.go": []byte(src)}, translate.Options{})
 	if err != nil {
@@ -54,13 +63,30 @@ func E(k string) string { return os.Getenv(k)[:1] }
 		{fn: fn["F"], args: arg(`"1"`)},    // 5: Lean panics, Go returns
 		{fn: fn["B"], args: arg("1")},      // 6: agrees, can have reached sprintfOther
 		{fn: fn["P"], args: arg("5")},      // 7: agrees, printed powValue
-		{fn: fn["E"], args: arg(`"HOME"`)}, // 8: Lean panics on an input it does not know
+		{fn: fn["E"], args: arg(`"HOME"`)}, // 8: Lean panics; envText has no tick
+		{fn: fn["R"], args: arg(`"a"`)},    // 9: Lean panics, Go returns; read fileBytes
+		{fn: fn["R"], args: arg(`"b"`)},    // 10: Go panics, Lean returns; read nothing
+		{fn: fn["R"], args: arg(`"c"`)},    // 11: differs; read fileBytes
+		{fn: fn["R"], args: arg(`"d"`)},    // 12: agrees; read fileBytes
+		{fn: fn["R"], args: arg(`"e"`)},    // 13: Go panics, Lean returns; read fileBytes
 	}
-	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25", 8: "/"}
-	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25", 8: "panic"}
-	phs := make([][]string, len(calls))
-	phs[2] = []string{"powValue"}
-	phs[7] = []string{"powValue"}
+	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25", 8: "/", 9: "3", 10: "panic", 11: "3", 12: "0", 13: "panic"}
+	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25", 8: "panic", 9: "panic", 10: "-1", 11: "-1", 12: "0", 13: "2"}
+	// The standard error of the Lean side: the placeholders that each call
+	// printed. fileBytes is printed at each call that reads a file
+	// (placeholderAt); only its first print counts for a call that agrees.
+	stderr := ""
+	printed := map[int][]string{2: {"powValue"}, 7: {"powValue"}, 9: {"fileBytes"}, 11: {"fileBytes"}, 12: {"fileBytes"}, 13: {"fileBytes"}}
+	for i := range calls {
+		stderr += callMarker + strconv.Itoa(i) + "\n"
+		for _, p := range printed[i] {
+			stderr += placeholderLine + p + "\n"
+		}
+	}
+	phs, inputs := placeholdersByCall(stderr, len(calls))
+	if !slices.Equal(inputs[12], []string{"fileBytes"}) || len(phs[12]) != 0 {
+		t.Fatalf("call 12: placeholders %v, inputs %v", phs[12], inputs[12])
+	}
 	// A module outside the repository: no Go2Lean in its Lake directory,
 	// and the library is the one that it requires (issue #647).
 	lib, err := filepath.Abs(filepath.Join("..", "..", "lean"))
@@ -78,12 +104,12 @@ func E(k string) string { return os.Getenv(k)[:1] }
 	}{
 		// With the library in the Lake directory, a call that agrees and
 		// can have reached a fixed placeholder is not a comparison (B(1)).
-		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)", `E("HOME")`}},
+		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)", `R("a")`, `R("c")`}},
 		// From a module, the library is read only for a call that differs.
-		{mod, []string{"P(3)", `F("x")`, "P(5)", `E("HOME")`}},
+		{mod, []string{"P(3)", `F("x")`, "P(5)", `R("a")`, `R("c")`}},
 	} {
 		r := &Report{}
-		r.compare(tc.leanDir, res, calls, goOut, leanOut, nil, phs)
+		r.compare(tc.leanDir, res, calls, goOut, leanOut, nil, phs, inputs)
 		var differ, unknown []string
 		for _, m := range r.Mismatches {
 			differ = append(differ, m.Call)
@@ -91,7 +117,11 @@ func E(k string) string { return os.Getenv(k)[:1] }
 		for _, u := range r.Unknown {
 			unknown = append(unknown, u.Call)
 		}
-		wantDiffer := []string{"A(0)", "B(0)", "P(4)", `F("1")`}
+		// R("b"): the function reads a file, but this call did not. R("e"):
+		// the call read a file, but Go panics and the model returns, which
+		// no input explains. E("HOME"): the environment has no tick, so no
+		// call can show that it read it.
+		wantDiffer := []string{"A(0)", "B(0)", "P(4)", `F("1")`, `E("HOME")`, `R("b")`, `R("e")`}
 		if !slices.Equal(differ, wantDiffer) {
 			t.Errorf("%s: differences %v, want %v", tc.leanDir, differ, wantDiffer)
 		}
@@ -106,19 +136,20 @@ func E(k string) string { return os.Getenv(k)[:1] }
 // reached them. The others are known only from what a call printed.
 func TestFixedPlaceholders(t *testing.T) {
 	lib := computeLibOpaque(filepath.Join("..", "..", "lean"))
-	for _, p := range []string{"parseFloatError", "parseFloatValue", "sprintfOther", "readerAbort", "nanBits64", "extremeDate", "errorfOther"} {
+	for _, p := range []string{"parseFloatError", "parseFloatValue", "sprintfOther", "envText", "nanBits64", "extremeDate", "errorfOther"} {
 		if !lib.fixed[p] {
 			t.Errorf("%s is not fixed", p)
 		}
 	}
-	for _, p := range []string{"powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest"} {
+	for _, p := range []string{"powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest", "readerAbort", "fileBytes"} {
 		if lib.fixed[p] {
 			t.Errorf("%s is fixed", p)
 		}
 	}
 }
 
-// Each input placeholder is a placeholder of the library.
+// Each input placeholder is a placeholder of the library, printed at each
+// call (not fixed).
 func TestInputPlaceholdersExist(t *testing.T) {
 	lib := computeLibOpaque(filepath.Join("..", "..", "lean"))
 	all := map[string]bool{}
@@ -130,6 +161,9 @@ func TestInputPlaceholdersExist(t *testing.T) {
 	for p := range inputPlaceholders {
 		if !all[p] {
 			t.Errorf("%s is not a placeholder of the library", p)
+		}
+		if lib.fixed[p] {
+			t.Errorf("%s is fixed: use placeholderAt with its tick", p)
 		}
 	}
 }

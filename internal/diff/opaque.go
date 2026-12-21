@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,7 +32,8 @@ import (
 //     reported as "model unknown" and not as a mismatch (Report.Unknown).
 //     If its results are equal it is a comparison, as any other. A call
 //     where one side panics (or exits) and the other returns is a mismatch,
-//     unless it reached an input placeholder (inputPlaceholders, issue #660).
+//     unless the model stopped where Go returned and the call read an
+//     input at run time (inputStop, issue #660).
 //   - What the spec promises is still checked. A function can have
 //     //diff:holds lines in its doc comment: a Go boolean expression of the
 //     parameters (by name) and of the results r0, r1, … It is evaluated on the
@@ -91,11 +91,20 @@ func exactPlaceholder(name string) bool {
 
 // placeholdersByCall gives, for each of the n calls, the unknown placeholders
 // (not exactPlaceholders) that it reached, from the standard error of the
-// Lean side.
-func placeholdersByCall(stderr string, n int) [][]string {
-	out := make([][]string, n)
+// Lean side, and the input placeholders (inputPlaceholders) that it printed.
+//
+// An input placeholder is printed at each call that reads the input
+// (placeholderAt). Before issue #660 it was computed once, so only the first
+// call that read it had it: the first list keeps that, so that the calls
+// whose results agree are classified as they were, and the second list has
+// each call that read an input.
+func placeholdersByCall(stderr string, n int) (phs, inputs [][]string) {
+	phs = make([][]string, n)
+	inputs = make([][]string, n)
 	cur := -1
 	seen := map[string]bool{}
+	seenInput := map[string]bool{}
+	firstInput := map[string]bool{}
 	sc := bufio.NewScanner(strings.NewReader(stderr))
 	sc.Buffer(nil, 1<<24)
 	for sc.Scan() {
@@ -103,14 +112,29 @@ func placeholdersByCall(stderr string, n int) [][]string {
 		if rest, ok := strings.CutPrefix(line, callMarker); ok {
 			fmt.Sscanf(rest, "%d", &cur)
 			seen = map[string]bool{}
+			seenInput = map[string]bool{}
 			continue
 		}
-		if name, ok := strings.CutPrefix(line, placeholderLine); ok && cur >= 0 && cur < n && !seen[name] && !exactPlaceholder(name) {
+		name, ok := strings.CutPrefix(line, placeholderLine)
+		if !ok || cur < 0 || cur >= n || exactPlaceholder(name) {
+			continue
+		}
+		if inputPlaceholders[name] {
+			if !seenInput[name] {
+				seenInput[name] = true
+				inputs[cur] = append(inputs[cur], name)
+			}
+			if firstInput[name] {
+				continue
+			}
+			firstInput[name] = true
+		}
+		if !seen[name] {
 			seen[name] = true
-			out[cur] = append(out[cur], name)
+			phs[cur] = append(phs[cur], name)
 		}
 	}
-	return out
+	return phs, inputs
 }
 
 // An Unknown is a call whose result the model does not know: the Lean model
@@ -205,7 +229,7 @@ func modelsReached(res *translate.Result) map[string][]string {
 }
 
 // compare fills the report from the results of Go and of Lean.
-func (r *Report) compare(leanDir string, res *translate.Result, calls []call, goOut, leanOut map[int]string, goFails map[int][]string, phs [][]string) {
+func (r *Report) compare(leanDir string, res *translate.Result, calls []call, goOut, leanOut map[int]string, goFails map[int][]string, phs, inputs [][]string) {
 	reach := modelsReached(res)
 	if r.Coverage == nil {
 		r.Coverage = map[string]*Coverage{}
@@ -237,6 +261,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 			r.Failed = append(r.Failed, Mismatch{Call: name, Go: g, Lean: "//diff:holds " + f})
 		}
 		agree := gok && lok && same(g, l)
+		in := inputs[i]
+		if !agree {
+			// The inputs that this call read: their stand-ins are not
+			// what Go read.
+			ph = mergeNames(ph, in)
+		}
 		if !agree && len(ph) == 0 {
 			// A module outside the repository: the fixed placeholders of
 			// the library that it requires (issue #647).
@@ -245,10 +275,10 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !slices.ContainsFunc(ph, inputPlaceholder)):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in)):
 			// Go panics and the model returns, or the reverse: a
-			// difference, unless the call can have read an input that
-			// the model does not know (issue #660).
+			// difference (issue #660), unless the model stopped where Go
+			// returned and this call read an input.
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
@@ -488,7 +518,8 @@ func (r *Report) printUnknown(w io.Writer) {
 // if the call printed it (issue #660: Std.fmtSprintf has sprintfOther on a
 // branch that %d never takes, and the static lookup hid a real difference),
 // and a call where Go panics and the model returns, or the reverse, is a
-// difference unless it can have reached an input (inputPlaceholders).
+// difference unless the model stopped where Go returned and the call read an
+// input at run time (inputStop).
 
 var (
 	libOpaqueMu    sync.Mutex
@@ -509,7 +540,7 @@ type libInfo struct {
 
 var declStart = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)*(?:private\s+|protected\s+|noncomputable\s+|partial\s+|unsafe\s+)*(def|opaque|abbrev|theorem|lemma|instance|structure|inductive|class|axiom|example|namespace|end|section)\b\s*([A-Za-z_«][^\s:({\[]*)?`)
 var simpleIdent = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*`)
-var placeholderName = regexp.MustCompile(`placeholder\s+"([^"]+)"`)
+var placeholderName = regexp.MustCompile(`placeholder(?:At\s+)?\s*"([^"]+)"`)
 
 // libOpaque gives, by the last part of the name of a definition of the
 // library in leanDir, the placeholders that it reaches (not the exact ones).
@@ -745,29 +776,35 @@ func outcomeDiffers(g, l string) bool {
 	return abnormal(g) != abnormal(l) || (abnormal(g) && g != l)
 }
 
-// inputPlaceholders are the placeholders of what a program reads from
-// outside or what the model lets stop it (a reader, a file, the
-// environment, the arguments and flags, the clock, a writer, the logger, the
-// network). The stand-in is not what Go read, so the model can panic or exit
-// where Go returns, or the reverse. The other placeholders stand for a value
-// that Go computes from the arguments (math.Pow, fmt, strconv): issue #660
-// does not let them explain a panic on one side only.
+// inputStop tells if a difference in how the call ended can come from an
+// input that the model does not know: the model panicked or exited, Go
+// returned, and this call read an input at run time (in). A model that
+// returns where Go panics is never excused: no stand-in explains it away,
+// and it is the difference that can make a proof unsound.
+func inputStop(g, l string, in []string) bool {
+	return len(in) > 0 && abnormal(l) && !abnormal(g)
+}
+
+// inputPlaceholders are the stand-ins of an input at a tick: what a program
+// reads from a reader, a file or the clock, what a writer or the logger does
+// (the count, the error, a stop of the program), and the network. They are
+// printed at each call that reads the input (Go2Lean.placeholderAt), so
+// run-diff knows which calls read one. The stand-in is not what Go read, so
+// the model of such a call can panic where Go returns: that call is model
+// unknown (inputStop). Any other call where one side panics and the other
+// returns is a difference (issue #660). The environment, the arguments and
+// the flags (envText, osArgs, flagText, …) are not here: their stand-ins
+// have no tick and are computed once, so a call cannot show that it read
+// one.
 var inputPlaceholders = map[string]bool{
-	"ioError": true, "envError": true, "fileBytes": true, "statInfo": true,
-	"getwdText": true, "uidAt": true, "gidAt": true,
+	"ioError": true, "fileBytes": true, "statInfo": true, "getwdText": true, "uidAt": true, "gidAt": true,
 	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
-	"envSet": true, "envText": true, "environList": true, "osArgs": true,
-	"flagArgList": true, "flagText": true, "flagNumber": true, "flagSwitch": true,
-	"flagParseExit": true, "flagNamesAt": true,
-	"nowTime": true, "sinceValue": true, "untilValue": true,
+	"flagNamesAt": true, "nowTime": true, "sinceValue": true, "untilValue": true,
 	"writerStop": true, "writerCount": true, "writerError": true,
 	"formattedBytes": true, "printedOperands": true, "copyOutcome": true, "writeStringOutcome": true,
 	"loggerFlagsAt": true, "loggerPrefixAt": true, "loggerWriterAt": true,
-	"logAbortAt": true, "logPanicAt": true,
-	"interfaceTable": true,
+	"logAbortAt": true, "logPanicAt": true, "interfaceTable": true,
 }
-
-func inputPlaceholder(name string) bool { return inputPlaceholders[name] }
 
 // mergeNames gives the sorted union of two lists of names.
 func mergeNames(a, b []string) []string {
