@@ -19,7 +19,9 @@ arrays, slices and maps. A concrete pointer can also point to a
 package-scope, non-generic named struct or interface of a library package.
 The package import path and declared name identify the pointed-to type.
 Its `String` uses the package name and declared name, so two types can
-have the same display text and different identities. Array lengths must
+have the same display text and different identities. A type declared in
+the current package requires a known Go import path from the package
+being translated. Array lengths must
 fit a Go int and map keys must be comparable.
 
 | Input | TypeOf | Value.IsValid | Value.Kind | Value.Type |

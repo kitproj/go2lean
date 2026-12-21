@@ -127,14 +127,23 @@ func reflectTag(ty types.Type) (string, string) {
 // reflectOperandTag allows a named struct or interface behind a concrete
 // pointer. The interface's methods and a struct's fields do not participate
 // in nominal type identity.
-func reflectOperandTag(ty types.Type) (string, string) {
+func (t *translator) reflectOperandTag(ty types.Type) (string, string) {
 	if n, ok := reflectmeta.NamedPointer(ty); ok {
 		obj := n.Obj()
+		path := obj.Pkg().Path()
+		if obj.Pkg() == t.pkg {
+			// checkTypes gives this package its short name as the go/types
+			// path. The nominal descriptor must use the Go build's path.
+			if t.opts.sourcePkgPath == "" || t.opts.Lib {
+				return "", "a pointer to a named type without a verified runtime package path"
+			}
+			path = t.opts.sourcePkgPath
+		}
 		constructor := "namedStruct"
 		if _, ok := n.Underlying().(*types.Interface); ok {
 			constructor = "namedInterface"
 		}
-		return "(.ptr (." + constructor + " " + stringLit(obj.Pkg().Path()) + " " +
+		return "(.ptr (." + constructor + " " + stringLit(path) + " " +
 			stringLit(obj.Name()) + " " + stringLit(obj.Pkg().Name()+"."+obj.Name()) + "))", ""
 	}
 	return reflectTag(ty)
@@ -199,7 +208,7 @@ func (f *funcCtx) reflectOperand(c *ast.CallExpr, a ast.Expr) string {
 	if b, ok := ty.(*types.Basic); ok && b.Info()&types.IsUntyped != 0 {
 		ty = types.Default(ty)
 	}
-	tag, why := reflectOperandTag(ty)
+	tag, why := t.reflectOperandTag(ty)
 	if why != "" {
 		return t.unsupported(a, "reflect."+t.callee(c).Name()+" of "+why)
 	}
@@ -231,7 +240,7 @@ func (t *translator) reflectInitializer(obj types.Object, e ast.Expr) (string, b
 	if isNil(t.info, a) {
 		return "none", true
 	}
-	tag, why := reflectOperandTag(types.Default(t.info.TypeOf(a)))
+	tag, why := t.reflectOperandTag(types.Default(t.info.TypeOf(a)))
 	if why != "" {
 		return "", false
 	}

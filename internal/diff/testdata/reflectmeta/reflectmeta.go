@@ -309,6 +309,13 @@ func NominalWrongElem() reflect.Kind {
 
 type Nominal struct{}
 
+var nominalType = reflect.TypeOf((*Nominal)(nil)).Elem()
+
+//lean:ensures true
+func LocalPkgPath() (string, string) {
+	return nominalType.PkgPath(), reflect.TypeOf(new(Nominal)).Elem().PkgPath()
+}
+
 func namedBump(n int) *Nominal {
 	bump(n)
 	return nil
