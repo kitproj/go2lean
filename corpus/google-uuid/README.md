@@ -38,7 +38,7 @@ The headline theorems, written in [#255](https://github.com/kitproj/go2lean/issu
   success. `FromBytes` returns a zero UUID on a length error.
 - With no contract but the default one (the function does not panic): `xtob`, `IsInvalidLengthError`, `invalidLengthError.Error`, `Domain.String`, `Variant.String`, `Time.UnixTime` and `EnableRandPool`; `UUID.Domain`, `UUID.Version` and `UUID.Variant` with `//lean:requires len(uuid) == 16`, which every `UUID` satisfies (in the model an array is a slice, so its length is a fact to state). `Must` and `MustParse` panic by design: they have `//lean:may_panic`, and their proofs only say that they return a value when they do not panic.
 
-Before the binary decoders were added, `run-diff` made 1,240 calls on Go 1.24.11. Go and Lean agreed on all 1,172
+`run-diff` made 1,280 calls on Go 1.24.11. Go and Lean agreed on all 1,212
 comparable results. The harness marked another 68 calls unknown because
 of reader inputs. Its random strings rarely have a length that `Parse`
 accepts. The 13 inputs in `probes.txt` exercise the accepted forms,
