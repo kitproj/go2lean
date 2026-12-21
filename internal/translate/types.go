@@ -219,6 +219,12 @@ func (t *translator) defaultIsZero(ty types.Type) bool {
 // finds for it is `default` (see defaultIsZero), and the body of the generic
 // code uses it for `var z T`, make([]T, n) and a missing key of a map.
 func (t *translator) checkTypeArg(ty types.Type, at ast.Node) {
+	if holdsReflect(ty, map[types.Type]bool{}) {
+		// == in the generic code would compare reflect.Values, and the model
+		// of a Value has only its type (#620).
+		t.unsupported(at, "the type argument "+types.TypeString(ty, t.qualifier)+" (it has a reflect.Type or a reflect.Value in it: the generic code can compare it with ==, and the model of a reflect.Value has only its type)")
+		return
+	}
 	if !t.defaultIsZero(ty) {
 		t.unsupported(at, "the type argument "+types.TypeString(ty, t.qualifier)+" (its zero value is not the default of its Lean type, which is what the generic code uses for var z T and make([]T, n); a fixed array has elements in its zero value)")
 	}
@@ -261,7 +267,7 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 		t.usesAny = true
 		return "GoAny.nil"
 	}
-	if isError(ty) {
+	if isError(ty) || reflectNamed(ty) == "Type" {
 		return "none"
 	}
 	if _, isStruct := ty.Underlying().(*types.Struct); isStruct && !isBytesReader(ty) && holdsBytesReader(ty) {
@@ -379,6 +385,9 @@ var leanKeywords = map[string]bool{
 	"noncomputable": true, "macro": true, "syntax": true, "notation": true,
 	"invariant": true, "decreasing": true, "while": true, "repeat": true,
 	"prefix": true, "infix": true, "infixl": true, "infixr": true, "postfix": true,
+	// rec is not a token, but `let rec x` is a recursive definition, so a
+	// variable `rec` needs «» (issue #631).
+	"rec":    true,
 	"result": false,
 }
 
@@ -410,6 +419,15 @@ func leanName(s string) string {
 	return s
 }
 
+// structDeclNames are the names that Lean declares in the namespace of every
+// structure (T.rec, T.recOn, T.casesOn, T.noConfusion, ...): a field of one of
+// them is a clash, so leanField writes it with a prime.
+var structDeclNames = map[string]bool{
+	"rec": true, "recOn": true, "casesOn": true, "noConfusion": true,
+	"noConfusionType": true, "below": true, "brecOn": true, "ibelow": true,
+	"binductionOn": true,
+}
+
 // leanField is the Lean name of a field of a struct. It is leanName, with the
 // prime of LeanReservedNames only for the names that a structure can read in
 // its own fields and defaults: the types (a field `Int64` hides the type of
@@ -420,6 +438,11 @@ func leanName(s string) string {
 // that its methods use are not read as the field, or are a type error if they
 // are. `Err` is written `Go2Lean.Err` in a structure.
 func leanField(s string) string {
+	if structDeclNames[s] {
+		// A field `rec` is the recursor T.rec that Lean declares for the
+		// structure (issue #631): "constant has already been declared".
+		return s + "'"
+	}
 	if leanKeywords[s] || !plainLeanIdent(s) {
 		return "«" + s + "»"
 	}
