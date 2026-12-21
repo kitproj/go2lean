@@ -30,7 +30,9 @@ of them are restricted: `ValueOf` or `TypeOf` of an operand of an
 interface, a type parameter or a defined type, or a method on a `Type` or
 a `Value` that the scan cannot trace to such a call. Without those, 3,796
 sites (61.89%) target a mapped declaration in a form that is not known
-to be rejected; the README uses this figure.
+to be rejected; the README uses this figure. Only the restricted `reflect`
+calls are subtracted: the 2 other restricted calls stay in it, and the scan
+does not detect most other argument shapes that the translator rejects.
 Measured on the head of #620's PR (main after #636, ba841ea) with the
 script below; before it, main had 3,777 (61.58%) and 1,421 (23.16%).
 These counts measure declarations and static uses, not runtime test

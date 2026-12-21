@@ -89,7 +89,7 @@ The bars are rough estimates of how much everyday Go code in each area go2lean h
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 4,525 of 6,133 calls target such a declaration; 729 of them are `reflect` calls in forms that the translator rejects (an operand of an interface or defined type, or a `Type` or `Value` that the scan cannot trace), and the bar leaves them out (3,796 calls). This includes opaque results and calls whose argument shapes may still be rejected. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
+The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 4,525 of 6,133 calls target such a declaration; 729 of them are `reflect` calls in forms that the translator rejects (an operand of an interface or defined type, or a `Type` or `Value` that the scan cannot trace), and the bar leaves them out (3,796 calls, 61.89%). Only these `reflect` calls are subtracted: restricted calls of other packages (2, `hash.Hash.Write`) stay in the bar, and other calls whose arguments the translator rejects are not detected by the scan, so the bar is still an upper bound. This includes opaque results and calls whose argument shapes may still be rejected. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
 
 ## Documentation
 

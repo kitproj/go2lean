@@ -186,6 +186,11 @@ func (f *funcCtx) reflectOperand(c *ast.CallExpr, a ast.Expr) string {
 		return t.unsupported(a, "reflect."+t.callee(c).Name()+" of "+why)
 	}
 	tag = "(some (" + tag + " : Go2Lean.Reflect.Ty))"
+	if tv.Value != nil || nilConversion(t.info, a) {
+		// A constant or T(nil) has no effect and cannot panic, and the
+		// model may have no value of it ((*int)(nil), a nil slice).
+		return tag
+	}
 	// The operand is still evaluated: it can panic, or call a function.
 	v := f.value(a)
 	if strings.Contains(v, "←") {
@@ -273,7 +278,7 @@ func holdsReflect(ty types.Type, seen map[types.Type]bool) bool {
 // cannot come from outside the code that go2lean translates: Go has Types of
 // structs, channels, functions and defined types, which Reflect.Ty does not
 // have, so a contract proved for every Reflect.Ty says nothing about them.
-const reflectInputReason = " (a caller can pass the Type of a struct, a channel, a function or a defined type, which the model of reflect does not have: make the Type or the Value in the function with reflect.TypeOf or reflect.ValueOf)"
+const reflectInputReason = " (a caller can pass a Type, or a Value that holds a value, of a struct, a channel, a function or a defined type, which the model of reflect does not have: make the Type or the Value in the function with reflect.TypeOf or reflect.ValueOf)"
 
 // checkReflectParams rejects a parameter or a receiver whose type has a
 // reflect.Type or a reflect.Value in it, of a function that another package
@@ -368,4 +373,10 @@ func (f *funcCtx) checkReflectSwitch(s *ast.SwitchStmt) {
 			}
 		}
 	}
+}
+
+// nilConversion tells if e is a conversion T(nil) of the untyped nil.
+func nilConversion(info *types.Info, e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	return ok && len(c.Args) == 1 && info.Types[c.Fun].IsType() && isNil(info, c.Args[0])
 }

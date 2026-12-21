@@ -34,6 +34,9 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 	if types.IsInterface(to) && !isNil(f.t.info, e) && isHeapPtr(f.t.info.Types[e].Type) {
 		return f.t.heapNeeds(e, "a pointer to a //lean:heap type as an interface value (the sum type of an interface has values of the value model)")
 	}
+	if _, isTP := types.Unalias(to).(*types.TypeParam); !isTP && types.IsInterface(to) && reflectNamed(to) != "Type" && !isNil(f.t.info, e) && holdsReflect(f.t.info.Types[e].Type, map[types.Type]bool{}) {
+		return f.t.unsupported(e, "a value of type "+types.TypeString(f.t.info.Types[e].Type, f.t.qualifier)+" as the interface "+types.TypeString(to, f.t.qualifier)+" (the sum type of an interface has no case for a reflect.Type or a reflect.Value)")
+	}
 	if isAny(to) {
 		return f.toAny(e)
 	}

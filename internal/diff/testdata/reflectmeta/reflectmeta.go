@@ -259,3 +259,13 @@ func TypeSwitch(n int) int {
 	}
 	return 3
 }
+
+// Typed nil conversions and constants are not evaluated: they have no
+// effect, and the model has no nil slice.
+//
+//lean:ensures true
+func NilConversions() (string, string, string, bool, string) {
+	return reflect.TypeOf((*int)(nil)).String(), reflect.TypeOf([]byte(nil)).String(),
+		reflect.TypeOf(map[string][]int(nil)).String(), reflect.ValueOf((*[2]bool)(nil)).IsValid(),
+		reflect.TypeOf(uint16(7)).Name()
+}
