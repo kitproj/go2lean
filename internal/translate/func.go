@@ -229,6 +229,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.mut[p] = true
 	}
 	f.checkAliasing()
+	f.checkPackageResults()
 	f.checkNetInterfaceWrites()
 	f.checkReslice()
 	f.checkSortLess()
