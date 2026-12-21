@@ -83,6 +83,17 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 	var types_, zeros, cur []string
 	for _, o := range objs {
 		types_ = append(types_, t.leanType(o.Type(), t.initSpecs[0]))
+		if isIOReader(o.Type()) {
+			// The zero value is only the value that a failed init leaves, and
+			// then no function runs. The model has no nil io.Reader, so a
+			// declaration with no value (a nil reader) is an error.
+			if !t.readerHasValue(o) {
+				zeros = append(zeros, t.unsupported(t.initSpecs[0], "a package-level io.Reader with no declared value (it is nil, and the model has no nil io.Reader)"))
+			} else {
+				zeros = append(zeros, "(default : Go2Lean.Reader)")
+			}
+			continue
+		}
 		zeros = append(zeros, t.zero(o.Type(), t.initSpecs[0]))
 	}
 	resultType := tuple(types_)
@@ -184,6 +195,9 @@ func (t *translator) initFunc(fd *ast.FuncDecl, name string, objs []types.Object
 	f.findMutable()
 	f.checkAliasing()
 	f.checkFlags()
+	if !f.trusted {
+		f.t.checkFmtHooks(f.fd.Body)
+	}
 	f.t.stateCopies(fd.Body)
 	f.checkBig(fd.Body)
 	f.checkAppendRet()
@@ -231,4 +245,16 @@ func (t *translator) initUses(fd *ast.FuncDecl) {
 		}
 		return true
 	})
+}
+
+// readerHasValue tells if the package-level variable o has a declared value.
+func (t *translator) readerHasValue(o types.Object) bool {
+	for _, vs := range t.initSpecs {
+		for i, n := range vs.Names {
+			if t.info.Defs[n] == o {
+				return i < len(vs.Values)
+			}
+		}
+	}
+	return false
 }
