@@ -866,7 +866,9 @@ func bytesValue(t types.Type, s string) value {
 }
 
 func isAny(t types.Type) bool {
-	it, ok := types.Unalias(t).(*types.Interface)
+	// The translator has already checked the static type. A translated
+	// driver.Value has the same GoAny cases as an unnamed empty interface.
+	it, ok := t.Underlying().(*types.Interface)
 	return ok && it.Empty()
 }
 
@@ -922,6 +924,9 @@ func leanType(t types.Type) string {
 	}
 	if isError(t) {
 		return "(Option Go2Lean.Err)"
+	}
+	if isAny(t) {
+		return "GoAny"
 	}
 	return leanTypeName(t)
 }
