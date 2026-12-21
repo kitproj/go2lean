@@ -523,7 +523,8 @@ func (r *Report) printUnknown(w io.Writer) {
 // the models (Std.xxx) that use a placeholder directly or through the
 // definitions that they use, with the names of the placeholders, and which
 // placeholders are fixed. A call of a function that uses a fixed one is
-// unknown, if it reaches the value or not. Any other placeholder counts only
+// unknown, if it reaches the value or not: a wrong value in a function that
+// uses fmt.Sprintf is still hidden by sprintfOther (issue #674). Any other placeholder counts only
 // if the call printed it (issue #660: Std.fmtSprintf has sprintfOther on a
 // branch that %d never takes, and the static lookup hid a real difference),
 // and a call where Go panics and the model returns, or the reverse, is a
@@ -804,7 +805,7 @@ func inputStop(g, l string, in []string) bool {
 // returns is a difference (issue #660). The environment, the arguments and
 // the flags (envText, osArgs, flagText, …) are not here: their stand-ins
 // have no tick and are computed once, so a call cannot show that it read
-// one.
+// one (issue #673).
 var inputPlaceholders = map[string]bool{
 	"ioError": true, "fileBytes": true, "statInfo": true, "getwdText": true, "uidAt": true, "gidAt": true,
 	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
