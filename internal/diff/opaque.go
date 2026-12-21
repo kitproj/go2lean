@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,8 +32,8 @@ import (
 //   - A call that reached one, and whose results differ from Go's, is
 //     reported as "model unknown" and not as a mismatch (Report.Unknown).
 //     If its results are equal it is a comparison, as any other. A call
-//     where one side panics (or exits) and the other returns is always a
-//     mismatch (issue #660).
+//     where one side panics (or exits) and the other returns is a mismatch,
+//     unless it reached an input placeholder (inputPlaceholders, issue #660).
 //   - What the spec promises is still checked. A function can have
 //     //diff:holds lines in its doc comment: a Go boolean expression of the
 //     parameters (by name) and of the results r0, r1, … It is evaluated on the
@@ -244,9 +245,10 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || len(ph) == 0 || abnormal(g) != abnormal(l) || (abnormal(g) && g != l):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !slices.ContainsFunc(ph, inputPlaceholder)):
 			// Go panics and the model returns, or the reverse: a
-			// difference whatever the model reached (issue #660).
+			// difference, unless the call can have read an input that
+			// the model does not know (issue #660).
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
@@ -486,7 +488,7 @@ func (r *Report) printUnknown(w io.Writer) {
 // if the call printed it (issue #660: Std.fmtSprintf has sprintfOther on a
 // branch that %d never takes, and the static lookup hid a real difference),
 // and a call where Go panics and the model returns, or the reverse, is a
-// difference whatever it reached.
+// difference unless it can have reached an input (inputPlaceholders).
 
 var (
 	libOpaqueMu    sync.Mutex
@@ -736,6 +738,36 @@ func fixedOfModels(leanDir string, models []string) []string {
 func abnormal(s string) bool {
 	return s == "panic" || s == "fatal" || s == "hang" || strings.HasPrefix(s, "exit ")
 }
+
+// outcomeDiffers tells if one result is a return and the other is not, or
+// if they end the call in different ways (a panic and an exit).
+func outcomeDiffers(g, l string) bool {
+	return abnormal(g) != abnormal(l) || (abnormal(g) && g != l)
+}
+
+// inputPlaceholders are the placeholders of what a program reads from
+// outside or what the model lets stop it (a reader, a file, the
+// environment, the arguments and flags, the clock, a writer, the logger, the
+// network). The stand-in is not what Go read, so the model can panic or exit
+// where Go returns, or the reverse. The other placeholders stand for a value
+// that Go computes from the arguments (math.Pow, fmt, strconv): issue #660
+// does not let them explain a panic on one side only.
+var inputPlaceholders = map[string]bool{
+	"ioError": true, "envError": true, "fileBytes": true, "statInfo": true,
+	"getwdText": true, "uidAt": true, "gidAt": true,
+	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
+	"envSet": true, "envText": true, "environList": true, "osArgs": true,
+	"flagArgList": true, "flagText": true, "flagNumber": true, "flagSwitch": true,
+	"flagParseExit": true, "flagNamesAt": true,
+	"nowTime": true, "sinceValue": true, "untilValue": true,
+	"writerStop": true, "writerCount": true, "writerError": true,
+	"formattedBytes": true, "printedOperands": true, "copyOutcome": true, "writeStringOutcome": true,
+	"loggerFlagsAt": true, "loggerPrefixAt": true, "loggerWriterAt": true,
+	"logAbortAt": true, "logPanicAt": true,
+	"interfaceTable": true,
+}
+
+func inputPlaceholder(name string) bool { return inputPlaceholders[name] }
 
 // mergeNames gives the sorted union of two lists of names.
 func mergeNames(a, b []string) []string {

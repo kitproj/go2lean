@@ -22,6 +22,7 @@ func TestModelUnknownNeedsReachedPlaceholder(t *testing.T) {
 import (
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 )
 
@@ -32,6 +33,8 @@ func B(n int) string { return fmt.Sprintf("%d", n) }
 func P(x float64) float64 { return math.Pow(x, 2) }
 
 func F(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+
+func E(k string) string { return os.Getenv(k)[:1] }
 `
 	res, err := translate.Sources(map[string][]byte{"input.go": []byte(src)}, translate.Options{})
 	if err != nil {
@@ -43,17 +46,18 @@ func F(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 	}
 	arg := func(s string) []value { return []value{{goLit: s, leanLit: s, show: s}} }
 	calls := []call{
-		{fn: fn["A"], args: arg("0")},   // 0: Go panics, Lean returns ""
-		{fn: fn["B"], args: arg("0")},   // 1: Go panics, Lean returns "0"
-		{fn: fn["P"], args: arg("3")},   // 2: differs, printed powValue
-		{fn: fn["P"], args: arg("4")},   // 3: differs, printed nothing
-		{fn: fn["F"], args: arg(`"x"`)}, // 4: differs, parseFloatValue is fixed
-		{fn: fn["F"], args: arg(`"1"`)}, // 5: Lean panics, Go returns
-		{fn: fn["B"], args: arg("1")},   // 6: agrees, can have reached sprintfOther
-		{fn: fn["P"], args: arg("5")},   // 7: agrees, printed powValue
+		{fn: fn["A"], args: arg("0")},      // 0: Go panics, Lean returns ""
+		{fn: fn["B"], args: arg("0")},      // 1: Go panics, Lean returns "0"
+		{fn: fn["P"], args: arg("3")},      // 2: differs, printed powValue
+		{fn: fn["P"], args: arg("4")},      // 3: differs, printed nothing
+		{fn: fn["F"], args: arg(`"x"`)},    // 4: differs, parseFloatValue is fixed
+		{fn: fn["F"], args: arg(`"1"`)},    // 5: Lean panics, Go returns
+		{fn: fn["B"], args: arg("1")},      // 6: agrees, can have reached sprintfOther
+		{fn: fn["P"], args: arg("5")},      // 7: agrees, printed powValue
+		{fn: fn["E"], args: arg(`"HOME"`)}, // 8: Lean panics on an input it does not know
 	}
-	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25"}
-	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25"}
+	goOut := map[int]string{0: "panic", 1: "panic", 2: "9.000000000000002", 3: "16.000000000000004", 4: "1", 5: "1", 6: "1", 7: "25", 8: "/"}
+	leanOut := map[int]string{0: "", 1: "0", 2: "9", 3: "16", 4: "0", 5: "panic", 6: "1", 7: "25", 8: "panic"}
 	phs := make([][]string, len(calls))
 	phs[2] = []string{"powValue"}
 	phs[7] = []string{"powValue"}
@@ -74,9 +78,9 @@ func F(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 	}{
 		// With the library in the Lake directory, a call that agrees and
 		// can have reached a fixed placeholder is not a comparison (B(1)).
-		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)"}},
+		{lib, []string{"P(3)", `F("x")`, "B(1)", "P(5)", `E("HOME")`}},
 		// From a module, the library is read only for a call that differs.
-		{mod, []string{"P(3)", `F("x")`, "P(5)"}},
+		{mod, []string{"P(3)", `F("x")`, "P(5)", `E("HOME")`}},
 	} {
 		r := &Report{}
 		r.compare(tc.leanDir, res, calls, goOut, leanOut, nil, phs)
@@ -110,6 +114,22 @@ func TestFixedPlaceholders(t *testing.T) {
 	for _, p := range []string{"powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest"} {
 		if lib.fixed[p] {
 			t.Errorf("%s is fixed", p)
+		}
+	}
+}
+
+// Each input placeholder is a placeholder of the library.
+func TestInputPlaceholdersExist(t *testing.T) {
+	lib := computeLibOpaque(filepath.Join("..", "..", "lean"))
+	all := map[string]bool{}
+	for _, ps := range lib.reach {
+		for _, p := range ps {
+			all[p] = true
+		}
+	}
+	for p := range inputPlaceholders {
+		if !all[p] {
+			t.Errorf("%s is not a placeholder of the library", p)
 		}
 	}
 }
