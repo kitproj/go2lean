@@ -234,7 +234,8 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 	if r.Coverage == nil {
 		r.Coverage = map[string]*Coverage{}
 	}
-	earlier := map[string][]string{} // the placeholders of an equal call
+	earlier := map[string][]string{}   // the placeholders of an equal call
+	earlierIn := map[string][]string{} // and the inputs that it read
 	for i, c := range calls {
 		r.Calls++
 		g, gok := goOut[i]
@@ -262,6 +263,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		}
 		agree := gok && lok && same(g, l)
 		in := inputs[i]
+		if len(in) == 0 {
+			// The same call as an earlier one, computed once.
+			in = earlierIn[key]
+		} else {
+			earlierIn[key] = in
+		}
 		if !agree {
 			// The inputs that this call read: their stand-ins are not
 			// what Go read.
