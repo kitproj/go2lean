@@ -8,13 +8,13 @@ import (
 	"strconv"
 )
 
-func directReflectTypeMethod(info *types.Info, c *ast.CallExpr) (ast.Expr, string) {
+func directReflectTypeMethod(pkg *types.Package, info *types.Info, c *ast.CallExpr) (ast.Expr, string) {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil, ""
 	}
 	s := info.Selections[sel]
-	if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || reflectNamed(s.Recv()) != "Type" {
+	if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || s.Obj().Pkg() == pkg || reflectNamed(s.Recv()) != "Type" {
 		return nil, ""
 	}
 	return sel.X, s.Obj().Name()
@@ -37,19 +37,19 @@ func staticStructMetadata(pkg *types.Package, info *types.Info, e ast.Expr, type
 	}
 	elem := false
 	if typeMethod {
-		if recv, name := directReflectTypeMethod(info, c); name == "Elem" && len(c.Args) == 0 {
+		if recv, name := directReflectTypeMethod(pkg, info, c); name == "Elem" && len(c.Args) == 0 {
 			c, ok = ast.Unparen(recv).(*ast.CallExpr)
 			if !ok {
 				return nil, nil
 			}
 			elem = true
 		}
-	} else if v, ok := reflectedPointerInput(info, c); ok {
+	} else if v, ok := reflectedPointerInput(pkg, info, c); ok {
 		c = v
 		elem = true
 	}
 
-	if !isPkgFunc(info, c, "reflect", constructor) || len(c.Args) != 1 {
+	if !isReflectPkgFunc(info, c, constructor) || len(c.Args) != 1 {
 		return nil, nil
 	}
 	fun := ast.Unparen(c.Fun).(*ast.SelectorExpr)
@@ -143,19 +143,19 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 				parent := stack[len(stack)-1]
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					recv, name := directReflectTypeMethod(info, x)
+					recv, name := directReflectTypeMethod(pkg, info, x)
 					typeMethod := name != ""
 					if !typeMethod {
-						recv, name = directReflectValueMethod(info, x)
+						recv, name = directReflectValueMethod(pkg, info, x)
 					}
 					if !typeMethod && (name == "IsNil" || name == "IsValid") && len(x.Args) == 0 && soleReflectReadPosition(stack) {
 						box, _ := ast.Unparen(recv).(*ast.CallExpr)
 						op := token.EQL
 						if name == "IsValid" && box != nil {
-							box, _ = reflectedPointerInput(info, box)
+							box, _ = reflectedPointerInput(pkg, info, box)
 							op = token.NEQ
 						}
-						if box != nil && isPkgFunc(info, box, "reflect", "ValueOf") && len(box.Args) == 1 {
+						if box != nil && isReflectPkgFunc(info, box, "ValueOf") && len(box.Args) == 1 {
 							if ty := info.TypeOf(box.Args[0]); ty != nil {
 								if _, ok := types.Unalias(ty).(*types.Pointer); ok {
 									if scope := pkg.Scope().Innermost(x.Pos()); scope != nil {
@@ -182,7 +182,7 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 					if !ok || len(field.Args) != 1 {
 						break
 					}
-					source, name := directReflectTypeMethod(info, field)
+					source, name := directReflectTypeMethod(pkg, info, field)
 					if name != "Field" {
 						break
 					}

@@ -113,7 +113,7 @@ func lowerLocalReflectFields(pkg *types.Package, info *types.Info, files []*ast.
 				return true
 			}
 			if call, ok := n.(*ast.CallExpr); ok && len(stack) >= 2 {
-				recv, name := directReflectValueMethod(info, call)
+				recv, name := directReflectValueMethod(pkg, info, call)
 				field, ty, addressable := localReflectField(pkg, info, recv)
 				var handle *reflectFieldHandle
 				var use *ast.Ident
@@ -348,27 +348,45 @@ func scalarFieldMethod(b *types.Basic) string {
 	return ""
 }
 
-func directReflectValueMethod(info *types.Info, c *ast.CallExpr) (ast.Expr, string) {
+func directReflectValueMethod(pkg *types.Package, info *types.Info, c *ast.CallExpr) (ast.Expr, string) {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil, ""
 	}
 	selection := info.Selections[sel]
-	if selection == nil || selection.Kind() != types.MethodVal || len(selection.Index()) != 1 || reflectNamed(selection.Recv()) != "Value" {
+	if selection == nil || selection.Kind() != types.MethodVal || len(selection.Index()) != 1 || selection.Obj().Pkg() == pkg || reflectNamed(selection.Recv()) != "Value" {
 		return nil, ""
 	}
 	return sel.X, selection.Obj().Name()
 }
 
+// isReflectPkgFunc requires the actual imported package qualifier.
+func isReflectPkgFunc(info *types.Info, c *ast.CallExpr, name string) bool {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok || info.Selections[sel] != nil {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	pkg, ok := info.Uses[id].(*types.PkgName)
+	if !ok || pkg.Imported().Path() != "reflect" {
+		return false
+	}
+	fn, ok := info.Uses[sel.Sel].(*types.Func)
+	return ok && fn.Pkg() == pkg.Imported() && fn.Name() == name
+}
+
 // reflectedPointerInput recognizes an immediate ValueOf followed by
 // Elem or Indirect. The caller checks that the ValueOf operand is actually
 // a pointer in the admitted domain.
-func reflectedPointerInput(info *types.Info, c *ast.CallExpr) (*ast.CallExpr, bool) {
-	if arg, name := directReflectValueMethod(info, c); name == "Elem" && len(c.Args) == 0 {
+func reflectedPointerInput(pkg *types.Package, info *types.Info, c *ast.CallExpr) (*ast.CallExpr, bool) {
+	if arg, name := directReflectValueMethod(pkg, info, c); name == "Elem" && len(c.Args) == 0 {
 		v, ok := ast.Unparen(arg).(*ast.CallExpr)
 		return v, ok
 	}
-	if isPkgFunc(info, c, "reflect", "Indirect") && len(c.Args) == 1 {
+	if isReflectPkgFunc(info, c, "Indirect") && len(c.Args) == 1 {
 		v, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
 		return v, ok
 	}
@@ -383,7 +401,7 @@ func localReflectField(pkg *types.Package, info *types.Info, e ast.Expr) (*ast.S
 	if !ok || len(selectField.Args) != 1 {
 		return nil, nil, false
 	}
-	source, name := directReflectValueMethod(info, selectField)
+	source, name := directReflectValueMethod(pkg, info, selectField)
 	if name != "Field" {
 		return nil, nil, false
 	}
@@ -400,12 +418,12 @@ func localReflectField(pkg *types.Package, info *types.Info, e ast.Expr) (*ast.S
 		return nil, nil, false
 	}
 	addressable := false
-	if v, ok := reflectedPointerInput(info, op); ok {
+	if v, ok := reflectedPointerInput(pkg, info, op); ok {
 		op = v
 		addressable = true
 	}
 
-	if !isPkgFunc(info, op, "reflect", "ValueOf") || len(op.Args) != 1 {
+	if !isReflectPkgFunc(info, op, "ValueOf") || len(op.Args) != 1 {
 		return nil, nil, false
 	}
 	root := ast.Unparen(op.Args[0])

@@ -1,6 +1,10 @@
 package translate
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +58,52 @@ func F(){var c private;reflect.ValueOf(&c).Elem().Field(0).SetInt(2)}`,
 				t.Fatalf("want reflection error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestReflectFieldRequiresStandardConstructors(t *testing.T) {
+	src := `package reflect
+import r "reflect"
+type probe struct{}
+var fake probe
+func (probe) Indirect(r.Value) r.Value { return r.Value{} }
+type record struct{ Count int64 }
+func F() int64 {
+	c := record{Count: 7}
+	return fake.Indirect(r.ValueOf(&c)).Field(0).Int()
+}
+func G() int64 {
+	c := record{Count: 7}
+	return r.Indirect(r.ValueOf(&c)).Field(0).Int()
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "input.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: newImporter(fset, &Options{})}
+	pkg, err := conf.Check("reflect", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range file.Decls {
+		f, ok := d.(*ast.FuncDecl)
+		if !ok || f.Name.Name == "Indirect" {
+			continue
+		}
+		result := f.Body.List[1].(*ast.ReturnStmt).Results[0].(*ast.CallExpr)
+		field := result.Fun.(*ast.SelectorExpr).X.(*ast.CallExpr)
+		indirect := field.Fun.(*ast.SelectorExpr).X.(*ast.CallExpr)
+		_, got := reflectedPointerInput(pkg, info, indirect)
+		if want := f.Name.Name == "G"; got != want {
+			t.Errorf("%s: recognized pointer input = %v, want %v", f.Name.Name, got, want)
+		}
 	}
 }
 
