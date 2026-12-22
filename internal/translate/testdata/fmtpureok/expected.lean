@@ -77,7 +77,7 @@ abbrev E.Error.spec : Prop :=
 
 /-- `E` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType E where
-  name := "fmtpureok.E"
+  name := "local:fmtpureok.E"
   fields x := [.str x.Msg]
   errs x := []
   ofFields fs es := match fs, es with
@@ -87,7 +87,7 @@ instance : ErrType E where
   error x := (E.Error x).valueD default
   unwrap x := none
 
-@[simp, go_simp] theorem E.errType_name : ErrType.name E = "fmtpureok.E" := rfl
+@[simp, go_simp] theorem E.errType_name : ErrType.name E = "local:fmtpureok.E" := rfl
 
 @[simp, go_simp] theorem E.errType_error (x : E) :
     ErrType.error x = (E.Error x).valueD default := rfl
@@ -106,7 +106,7 @@ abbrev KeyError.Error.spec : Prop :=
 
 /-- `KeyError` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType KeyError where
-  name := "fmtpureok.KeyError"
+  name := "local:fmtpureok.KeyError"
   fields x := [.str x.Key]
   errs x := [x.Err]
   ofFields fs es := match fs, es with
@@ -116,7 +116,7 @@ instance : ErrType KeyError where
   error x := (KeyError.Error x).valueD default
   unwrap x := none
 
-@[simp, go_simp] theorem KeyError.errType_name : ErrType.name KeyError = "fmtpureok.KeyError" := rfl
+@[simp, go_simp] theorem KeyError.errType_name : ErrType.name KeyError = "local:fmtpureok.KeyError" := rfl
 
 @[simp, go_simp] theorem KeyError.errType_error (x : KeyError) :
     ErrType.error x = (KeyError.Error x).valueD default := rfl
@@ -137,7 +137,7 @@ abbrev PtrError.Error.spec : Prop :=
 
 /-- `PtrError` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType PtrError where
-  name := "fmtpureok.PtrError"
+  name := "local:fmtpureok.PtrError"
   fields x := []
   errs x := [x.Err]
   ofFields fs es := match fs, es with
@@ -147,7 +147,7 @@ instance : ErrType PtrError where
   error x := (PtrError.Error (some x)).valueD default
   unwrap x := none
 
-@[simp, go_simp] theorem PtrError.errType_name : ErrType.name PtrError = "fmtpureok.PtrError" := rfl
+@[simp, go_simp] theorem PtrError.errType_name : ErrType.name PtrError = "local:fmtpureok.PtrError" := rfl
 
 @[simp, go_simp] theorem PtrError.errType_error (x : PtrError) :
     ErrType.error x = (PtrError.Error (some x)).valueD default := rfl
@@ -166,7 +166,7 @@ abbrev XE.Error.spec : Prop :=
 
 /-- `XE` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType XE where
-  name := "fmtpureok.XE"
+  name := "local:fmtpureok.XE"
   fields x := []
   errs x := [x.Err]
   ofFields fs es := match fs, es with
@@ -176,7 +176,7 @@ instance : ErrType XE where
   error x := (XE.Error x).valueD default
   unwrap x := none
 
-@[simp, go_simp] theorem XE.errType_name : ErrType.name XE = "fmtpureok.XE" := rfl
+@[simp, go_simp] theorem XE.errType_name : ErrType.name XE = "local:fmtpureok.XE" := rfl
 
 @[simp, go_simp] theorem XE.errType_error (x : XE) :
     ErrType.error x = (XE.Error x).valueD default := rfl
@@ -195,7 +195,7 @@ abbrev YE.Error.spec : Prop :=
 
 /-- `YE` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType YE where
-  name := "fmtpureok.YE"
+  name := "local:fmtpureok.YE"
   fields x := []
   errs x := [x.Err]
   ofFields fs es := match fs, es with
@@ -205,7 +205,7 @@ instance : ErrType YE where
   error x := (YE.Error x).valueD default
   unwrap x := none
 
-@[simp, go_simp] theorem YE.errType_name : ErrType.name YE = "fmtpureok.YE" := rfl
+@[simp, go_simp] theorem YE.errType_name : ErrType.name YE = "local:fmtpureok.YE" := rfl
 
 @[simp, go_simp] theorem YE.errType_error (x : YE) :
     ErrType.error x = (YE.Error x).valueD default := rfl

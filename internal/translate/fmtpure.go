@@ -332,6 +332,23 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 		}
 		return true
 	}
+	// &sb of a local strings.Builder only as the writer of fmt.Fprint*:
+	// anywhere else it can alias the builder (an io.Writer, a slice), and
+	// countingLoop does not follow aliases.
+	fprintDst := map[ast.Node]bool{}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && len(c.Args) > 0 {
+			if fn := t.callee(c); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "fmt" {
+				switch fn.Name() {
+				case "Fprint", "Fprintf", "Fprintln":
+					if u, ok := ast.Unparen(c.Args[0]).(*ast.UnaryExpr); ok && u.Op == token.AND {
+						fprintDst[u] = true
+					}
+				}
+			}
+		}
+		return true
+	})
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if reason != "" {
 			return false
@@ -346,10 +363,9 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 				return fail(n, "it receives from a channel")
 			}
 			if n.Op == token.AND {
-				// &T{…} is new memory; &sb of a local strings.Builder is for
-				// its methods and fmt.Fprint* (the methods of strings on
-				// anything else, and writes through a pointer, are not pure).
-				if _, ok := ast.Unparen(n.X).(*ast.CompositeLit); !ok && !t.localBuilder(n.X, isLocal) {
+				// &T{…} is new memory; &sb of a local strings.Builder only as
+				// the writer of fmt.Fprint* (fprintDst).
+				if _, ok := ast.Unparen(n.X).(*ast.CompositeLit); !ok && !(fprintDst[n] && t.localBuilder(n.X, isLocal)) {
 					return fail(n, "it takes an address")
 				}
 			}

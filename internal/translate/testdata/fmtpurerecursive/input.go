@@ -2,6 +2,7 @@ package fmtpurerecursive
 
 import (
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -228,6 +229,54 @@ func (g GrowF) String() string {
 
 //lean:ensures true
 func PrintGrowF(g GrowF) { fmt.Println(g) }
+
+// The body writes the builder of the bound through an alias: &sb is only
+// pure as the writer of fmt.Fprint*.
+type AliasP int
+
+func (a AliasP) String() string {
+	var sb strings.Builder
+	sb.WriteString("x")
+	p := &sb
+	var w io.Writer = p
+	for i := 0; i < sb.Len(); i++ {
+		w.Write([]byte("y"))
+	}
+	return sb.String()
+}
+
+//lean:ensures true
+func PrintAliasP(a AliasP) { fmt.Println(a) }
+
+type AliasS int
+
+func (a AliasS) String() string {
+	var sb strings.Builder
+	sb.WriteString("x")
+	ws := []io.Writer{&sb}
+	for i := 0; i < sb.Len(); i++ {
+		ws[0].Write([]byte("y"))
+	}
+	return sb.String()
+}
+
+//lean:ensures true
+func PrintAliasS(a AliasS) { fmt.Println(a) }
+
+type AliasA int
+
+func (a AliasA) String() string {
+	var sb strings.Builder
+	sb.WriteString("x")
+	var x any = &sb
+	for i := 0; i < sb.Len(); i++ {
+		x.(io.Writer).Write([]byte("y"))
+	}
+	return sb.String()
+}
+
+//lean:ensures true
+func PrintAliasA(a AliasA) { fmt.Println(a) }
 
 // The bound reads i.
 type Chase int
