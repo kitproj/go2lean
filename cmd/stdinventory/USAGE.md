@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 807 of 11,123 declarations have mappings.
-The table counts 77 translations, 625 hand models and 105 entries with
-unknown results. In the survey below, 4,638 of 6,133 direct call sites
-target a mapped declaration (75.62%). Of those same 6,133 calls, 1,503
+With the pinned toolchain, 808 of 11,123 declarations have mappings.
+The table counts 77 translations, 626 hand models and 105 entries with
+unknown results. In the survey below, 4,652 of 6,133 direct call sites
+target a mapped declaration (75.85%). Of those same 6,133 calls, 1,503
 target entries marked exact after excluding known restrictions (24.51%),
 including seven `html.EscapeString` calls and 20 `reflect.StructTag.Get` calls.
 The 22 `reflect` mappings account for 850 mapped sites, of which
@@ -33,8 +33,10 @@ It restricts unknown interface operands, unsupported defined or nested
 types and receivers it cannot trace.
 The four scalar getters contribute 82 restricted sites because the
 inventory cannot trace their receivers.
+The scan treats all 14 `flag.FlagSet.Var` sites as restricted because it
+cannot verify ownership or callback behavior.
 The README uses 3,859 sites (62.92%) after subtracting the restricted
-`reflect` sites. The two restricted `hash.Hash.Write` calls stay in the bar.
+`reflect` and `flag.FlagSet.Var` sites. The two restricted `hash.Hash.Write` calls stay in the bar.
 The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
 reflection metadata sites.
