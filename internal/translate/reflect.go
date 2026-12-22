@@ -39,6 +39,10 @@ var reflectMethods = map[string]string{
 	"Value.IsValid": "Std.reflectValueIsValid",
 	"Value.Kind":    "Std.reflectValueKind",
 	"Value.Type":    "Std.reflectValueType",
+	"Value.Bool":    "Std.reflectValueBool",
+	"Value.Int":     "Std.reflectValueInt",
+	"Value.Uint":    "Std.reflectValueUint",
+	"Value.String":  "Std.reflectValueString",
 	"Type.Kind":     "Std.reflectTypeKind",
 	"Type.Elem":     "Std.reflectTypeElem",
 	"Type.Key":      "Std.reflectTypeKey",
@@ -146,6 +150,22 @@ func (t *translator) reflectOperandTag(ty types.Type) (string, string) {
 		return "(.ptr (." + constructor + " " + stringLit(path) + " " +
 			stringLit(obj.Name()) + " " + stringLit(obj.Pkg().Name()+"."+obj.Name()) + "))", ""
 	}
+	if n, ok := types.Unalias(ty).(*types.Named); ok {
+		if b, ok := n.Underlying().(*types.Basic); ok && scalarSnapshotKind(b) != "" {
+			obj := n.Obj()
+			pkg := obj.Pkg()
+			if pkg != nil && pkg.Name() != "main" && pkg.Scope().Lookup(obj.Name()) == obj && n.TypeArgs().Len() == 0 && n.TypeParams().Len() == 0 {
+				path := pkg.Path()
+				if pkg == t.pkg {
+					if t.opts.sourcePkgPath == "" || t.opts.Lib {
+						return "", "a named scalar without a verified runtime package path"
+					}
+					path = t.opts.sourcePkgPath
+				}
+				return "(.namedScalar " + stringLit(path) + " " + stringLit(obj.Name()) + " " + stringLit(pkg.Name()+"."+obj.Name()) + " ." + reflectBasic[b.Kind()] + ")", ""
+			}
+		}
+	}
 	return reflectTag(ty)
 }
 
@@ -163,6 +183,11 @@ func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 		case "ValueOf", "TypeOf":
 			if len(c.Args) != 1 {
 				return t.unsupported(c, "reflect."+fn.Name()+" of a multi-value call"), true
+			}
+			if fn.Name() == "ValueOf" {
+				if term, ok := f.reflectScalarSnapshot(c.Args[0]); ok {
+					return term, true
+				}
 			}
 			return "Std.reflect" + fn.Name() + " " + atom(f.reflectOperand(c, c.Args[0])), true
 		}
@@ -185,10 +210,60 @@ func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 		return t.unsupported(c, "reflect."+key+" ("+why+")"), true
 	}
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-	if !ok {
+	if !ok || t.info.Selections[sel] == nil || t.info.Selections[sel].Kind() != types.MethodVal || len(t.info.Selections[sel].Index()) != 1 {
 		return t.unsupported(c, "reflect."+key+" called other than as x."+fn.Name()+"()"), true
 	}
 	return lean + " " + atom(f.value(sel.X)), true
+}
+
+// scalarSnapshotKind selects values that have a lossless representation
+// independent of their Go type identity. Float observations are separate.
+func scalarSnapshotKind(b *types.Basic) string {
+	if b.Info()&types.IsUntyped != 0 {
+		return ""
+	}
+	switch {
+	case b.Kind() == types.Bool:
+		return "Bool"
+	case b.Kind() == types.String:
+		return "String"
+	case b.Info()&types.IsUnsigned != 0:
+		return "Uint"
+	case b.Info()&types.IsInteger != 0:
+		return "Int"
+	}
+	return ""
+}
+
+// The constructor receives the entire evaluated scalar. Narrow signed and
+// unsigned integer kinds widen exactly as Go's Value.Int and Value.Uint do.
+func (f *funcCtx) reflectScalarSnapshot(a ast.Expr) (string, bool) {
+	t := f.t
+	a = reflectmeta.ConcreteOperand(t.info, a)
+	ty := types.Default(t.info.TypeOf(a))
+	if ty == nil {
+		return "", false
+	}
+	b, ok := ty.Underlying().(*types.Basic)
+	if !ok {
+		return "", false
+	}
+	kind := scalarSnapshotKind(b)
+	if kind == "" {
+		return "", false
+	}
+	tag, why := t.reflectOperandTag(ty)
+	if why != "" {
+		return "", false
+	}
+	v := atom(f.valueAs(a, ty))
+	switch b.Kind() {
+	case types.Int8, types.Int16, types.Int32:
+		v = "(" + v + ".toInt64)"
+	case types.Uint8, types.Uint16, types.Uint32:
+		v = "(" + v + ".toUInt64)"
+	}
+	return "Std.reflectValueOf" + kind + " (" + tag + " : Go2Lean.Reflect.Ty) " + v, true
 }
 
 // reflectOperand gives the Option Reflect.Ty of the operand of ValueOf or
