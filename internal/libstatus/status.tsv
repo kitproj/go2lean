@@ -375,6 +375,7 @@ net.IPv4Mask	modelled	exact	NetIPText.lean:netIPv4Mask	A fresh four byte mask (#
 net.Interfaces	havoc	havoc	Net.lean:netInterfaces	Fresh interface table or error for each call; dispatched as an input (#439)
 net.ParseCIDR	modelled	assumption	NetCIDR.lean:netParseCIDR	Exact bytes and nil results; the error is a *net.ParseError by text only: tested against nil, not by type or identity (#608)
 net.ParseIP	modelled	exact	NetIP.lean:netParseIP	IPv4 and IPv6 syntax of Go 1.24, nil for invalid text, 16 bytes otherwise (#608)
+net/http.CanonicalHeaderKey	modelled	exact	HttpHeader.lean:httpCanonicalHeaderKey	ASCII token canonicalization, preserving every byte if any is invalid; closed constant arguments in private immutable package initializers
 net/url.Parse	modelled	assumption	Url.lean:urlParse	Go 1.24 parser port, error text uses Unicode 17, no concrete *url.Error
 net/url.ParseQuery	modelled	unreviewed	UrlValues.lean:urlParseQuery	Dispatched (#475); the map is an in-out variable, no second name for it
 net/url.PathEscape	modelled	exact	Url.lean:urlPathEscape	Path segment byte escapes including slash, uppercase hex
@@ -470,7 +471,7 @@ reflect.Type.Name	modelled	exact	ReflectText.lean:reflectTypeName	The predeclare
 reflect.Type.NumField	modelled	exact	Reflect.lean:Ty	Direct count for a statically known local struct descriptor (#791)
 reflect.Type.PkgPath	modelled	exact	ReflectText.lean:reflectTypePkgPath	The import path for a named descriptor, empty for builtins and unnamed composites; a nil Type panics (#620, #688)
 reflect.Type.String	modelled	exact	ReflectText.lean:reflectTypeString	Go spelling of the supported types; a nil Type panics (#620)
-reflect.TypeOf	modelled	exact	Reflect.lean:reflectTypeOf	Of an operand whose static type is represented, or untyped nil (nil Type); operands are evaluated, including effects and panics; closed immutable initializers may use constant, nil or builtin new operands including known empty-interface boxes and direct Elem of a pointer (#620, #688)
+reflect.TypeOf	modelled	exact	Reflect.lean:reflectTypeOf	Of an operand whose static type is represented, or untyped nil (nil Type); operands are evaluated, including effects and panics; closed calls also describe named structs and scalars and composites with static interface components, including immutable initializers with empty composite literals or their addresses (#620, #688, #835)
 reflect.Value	modelled	exact	Reflect.lean:Value	Dynamic type and copied bool, integer and string payloads; equality, arbitrary addresses and mutation are excluded; external metadata parameters remain unsupported (#791)
 reflect.Value.Bool	modelled	exact	Reflect.lean:reflectValueBool	Copied boolean payload; panics on the zero Value or a different kind (#791)
 reflect.Value.CanAddr	modelled	exact	Reflect.lean:Value	Direct observation of an addressable tracked local field (#791)
@@ -490,7 +491,7 @@ reflect.Value.SetUint	modelled	exact	Reflect.lean:Value	Set an exported unsigned
 reflect.Value.String	modelled	exact	ReflectText.lean:reflectValueString	Copied string bytes, <invalid Value>, or Go display text for all other represented kinds (#791)
 reflect.Value.Type	modelled	exact	Reflect.lean:reflectValueType	Panics for the zero Value (#620)
 reflect.Value.Uint	modelled	exact	Reflect.lean:reflectValueUint	Copied unsigned integer, widened to uint64; panics on the zero Value or a different kind (#791)
-reflect.ValueOf	modelled	exact	Reflect.lean:reflectValueOf	Of an operand whose static type is represented (see reflect.TypeOf), or untyped nil (the zero Value); operands are evaluated, including effects and panics; copies bool, integer and string payloads for supported kinds (#791)
+reflect.ValueOf	modelled	exact	Reflect.lean:reflectValueOf	Of an operand with supported scalar, unnamed composite or concrete named-pointer metadata, or untyped nil (the zero Value); operands are evaluated, including effects and panics; copies bool, integer and string payloads for supported kinds (#791)
 regexp.Compile	modelled	assumption	Regexp.lean:regexpCompile	Supported syntax up to 1000 bytes, compile errors omit pattern fragment, Unicode 17 tables for classes and names (Go 1.24 differs)
 regexp.MatchString	modelled	assumption	Regexp.lean:regexpMatchStringPat	Supported syntax up to 1000 bytes, bounded matcher and abbreviated compile errors, Unicode 17 tables for classes and names (Go 1.24 differs)
 regexp.MustCompile	modelled	assumption	Regexp.lean:regexpMustCompile	Supported syntax up to 1000 bytes, additional patterns may be rejected, Unicode 17 tables for classes and names (Go 1.24 differs)
