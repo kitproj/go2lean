@@ -21,8 +21,9 @@ Closures, arbitrary pointer roots, retained handles outside the local region,
 and concurrent packages are excluded.
 
 Direct `NumField` calls and `Name`, `Tag` and `PkgPath` observations of a
-constant field can use the field declaration tokens and types already checked
-by Go. An executable's private field path and inherited foreign private field
+constant field use the declaration already checked by Go. A direct `Type`
+observation can also use a known scalar type when its exact Go type name
+is in scope. An executable's private field path and inherited foreign private field
 paths remain unsupported. An immediate `ValueOf` of a concrete pointer can
 test nilness using the Go pointer representation. Validity of the immediate
 `Elem` or `Indirect` of such a pointer is the same non-nil test. The rewrite never folds a
