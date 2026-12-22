@@ -120,13 +120,9 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
-	for _, s := range res.Structs {
-		// A struct with a pointer or a function field has no inputs and no
-		// instance.
-		if supported(s.Type()) {
-			lean.WriteString(leanShowInstance(s))
-		}
-	}
+	// A struct with a pointer or a function field has no inputs and no
+	// instance. The structs of other packages come first (issue #146).
+	lean.WriteString(leanShowInstances(res))
 	if len(res.Any) > 0 {
 		lean.WriteString(leanShowAny(res.Any))
 	}
@@ -238,7 +234,7 @@ type call struct {
 func makeCalls(res *translate.Result, opts Options, only string) (calls []call, skipped []string, reasons map[string]string) {
 	reasons = map[string]string{}
 	rng := rand.New(rand.NewSource(opts.Seed))
-	testPkg = res.Package
+	setTestPkg(res)
 	var anyCases []translate.AnyCase
 	for _, c := range res.Any {
 		// Only the types that the test can make: a struct with a pointer
@@ -312,6 +308,7 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 func goTestSource(res *translate.Result, calls []call, holds map[string][]string) string {
 	var goTest strings.Builder
 	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	goTest.WriteString(goDepImports(res.Funcs))
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
@@ -944,6 +941,11 @@ func leanTypeName(t types.Type) string {
 	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() == testPkg && n.TypeArgs().Len() == 0 {
 		return translate.LeanName(n.Obj().Name())
 	}
+	if n, ok := types.Unalias(t).(*types.Named); ok {
+		if name := depNamed(n); name != "" {
+			return name
+		}
+	}
 	return types.TypeString(t, qualifier)
 }
 
@@ -1326,6 +1328,11 @@ func leanShowAny(cases []translate.AnyCase) string {
 }
 
 func leanShowInstance(s *types.TypeName) string {
+	return leanShowInstanceAs(s, translate.LeanName(s.Name()))
+}
+
+// leanShowInstanceAs is leanShowInstance with the Lean name of the type.
+func leanShowInstanceAs(s *types.TypeName, name string) string {
 	st := s.Type().Underlying().(*types.Struct)
 	var parts []string
 	for i := 0; i < st.NumFields(); i++ {
@@ -1339,7 +1346,7 @@ func leanShowInstance(s *types.TypeName) string {
 		// fmt prints a value of an error type with its Error method.
 		body = "goShow (Err.textOf (toErr x))"
 	}
-	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", translate.LeanName(s.Name()), body)
+	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", name, body)
 }
 
 // runGo adds the test file to the package with -overlay and runs it. The

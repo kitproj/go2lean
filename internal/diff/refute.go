@@ -131,7 +131,7 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	// included.
 	testPkgMu.Lock()
 	defer testPkgMu.Unlock()
-	testPkg = res.Package
+	setTestPkg(res)
 	var fn *translate.Func
 	var names []string
 	for i := range res.Funcs {
@@ -214,6 +214,7 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	// Go.
 	var goTest strings.Builder
 	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	goTest.WriteString(goDepImports([]translate.Func{*fn}))
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goShowHelper)
 	goTest.WriteString(goHeapHelpers(res))
@@ -379,11 +380,7 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	var b strings.Builder
 	b.WriteString(leanHeader(res))
 	b.WriteString(leanStateShow)
-	for _, s := range res.Structs {
-		if supported(s.Type()) {
-			b.WriteString(leanShowInstance(s))
-		}
-	}
+	b.WriteString(leanShowInstances(res))
 	if len(res.Any) > 0 {
 		b.WriteString(leanShowAny(res.Any))
 	}
@@ -493,11 +490,7 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	var b strings.Builder
 	b.WriteString(leanHeader(res))
 	b.WriteString(leanStateShow)
-	for _, s := range res.Structs {
-		if supported(s.Type()) {
-			b.WriteString(leanShowInstance(s))
-		}
-	}
+	b.WriteString(leanShowInstances(res))
 	if len(res.Any) > 0 {
 		b.WriteString(leanShowAny(res.Any))
 	}

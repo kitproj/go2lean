@@ -18,7 +18,8 @@ import (
 // literal reads the Go literal src as a value of type t, for go2lean refute.
 // The literal is type-checked in the scope of the package pkg, so it can
 // name the types and constants of the package (Span{Lo: 1}, Kind(3),
-// MaxLen), but not those of the packages that it imports.
+// MaxLen), and then in the scope of each of its files, so it can name the
+// types of the packages that the file imports (inventory.Item).
 func literal(pkg *types.Package, src string, t types.Type) (value, error) {
 	return (&litConv{}).read(pkg, src, t)
 }
@@ -36,7 +37,20 @@ func (c *litConv) check(pkg *types.Package, src string) (ast.Expr, error) {
 		e = c.rewrite(e)
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
-	if err := types.CheckExpr(token.NewFileSet(), pkg, token.NoPos, e, info); err != nil {
+	err = types.CheckExpr(token.NewFileSet(), pkg, token.NoPos, e, info)
+	if err != nil {
+		// The types of another package of the program (inventory.Item,
+		// issue #146): the names of the imports of a file of the package.
+		for i := 0; i < pkg.Scope().NumChildren(); i++ {
+			fs := pkg.Scope().Child(i)
+			fi := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+			if types.CheckExpr(token.NewFileSet(), pkg, fs.Pos(), e, fi) == nil {
+				err, info = nil, fi
+				break
+			}
+		}
+	}
+	if err != nil {
 		if te, ok := err.(types.Error); ok {
 			err = errors.New(te.Msg)
 		}

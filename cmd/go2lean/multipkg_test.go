@@ -118,4 +118,22 @@ func TestMultiPkg(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Lean proved Next.refuted : ¬ Next.spec, by decide.") {
 		t.Errorf("refute ./d.Next 150 = %d:\n%s", code, out)
 	}
+
+	// refute and run-diff of a package whose struct has fields of a struct
+	// of another package, and whose function takes a named type of it
+	// (issue #146): the Lean side prints them, the Go side imports the
+	// package, and a literal can name its types.
+	// The contract holds, so refute fails (1) and says so.
+	out, code = go2lean("refute", "./usebox.Area", "Pair{A: shapes.Box{W: 2, H: 3}}")
+	if code != 1 || !strings.Contains(out, "it is not a counterexample") || !strings.Contains(out, "Lean: 6") || !strings.Contains(out, "Go:   6") {
+		t.Errorf("refute ./usebox.Area = %d:\n%s", code, out)
+	}
+	out, code = go2lean("refute", "./usebox.Sides", "shapes.Kind(3)")
+	if code != 0 || !strings.Contains(out, "Lean proved Sides.refuted : ¬ Sides.spec, by decide.") || !strings.Contains(out, "Go:   3") {
+		t.Errorf("refute ./usebox.Sides = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "./usebox")
+	if code != 0 || !strings.Contains(out, "0 with different results") {
+		t.Errorf("run-diff ./usebox = %d:\n%s", code, out)
+	}
 }
