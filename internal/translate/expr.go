@@ -899,6 +899,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 		}
 	}
+	s = f.recCall(s, fn)
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil && (fn.Pkg() == t.pkg || t.isDep(fn.Pkg())) {
 		recv := f.value(sel.X)
 		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)

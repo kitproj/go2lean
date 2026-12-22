@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -289,7 +290,7 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 		}
 		_, _, heap := heapPtrs(fn)
 		for k := 0; k < opts.Cases; k++ {
-			g := &gen{rng: rng, small: fn.HasLoop, edge: k, anyCases: anyCases}
+			g := &gen{rng: rng, small: fn.HasLoop || fn.Recurses, tiny: fn.Recurses, edge: k, anyCases: anyCases}
 			var args []value
 			for _, p := range params {
 				args = append(args, g.value(p.Type()))
@@ -319,7 +320,16 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 // prints the result of each.
 func goTestSource(res *translate.Result, calls []call, holds map[string][]string) string {
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	debug, maxStack := "", ""
+	if slices.ContainsFunc(res.Funcs, func(fn translate.Func) bool { return fn.Recurses }) {
+		// A recursion that does not end is a fatal stack overflow in Go: at
+		// 128 MB, not at the 1 GB of the default, which takes seconds. The
+		// inputs of a recursive function are small.
+		debug = "\t\"runtime/debug\"\n"
+		maxStack = "func init() { debug.SetMaxStack(1 << 27) }\n\n"
+	}
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n"+debug+"\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	goTest.WriteString(maxStack)
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
@@ -497,6 +507,7 @@ type value struct {
 type gen struct {
 	rng   *rand.Rand
 	small bool // the function has a loop: keep values small
+	tiny  bool // the function is recursive, and can take 2^n calls: up to 20
 	edge  int  // the case number; the first cases use edge values
 
 	// earlier gives the integer values of this call so far, by type. A new
@@ -526,7 +537,10 @@ func (g *gen) int(t *types.Basic) value {
 	}
 	var edges []string
 	if g.small {
-		edges = []string{"0", "1", "2", "3", "7", "10", "16", "100"}
+		edges = []string{"0", "1", "2", "3", "7", "10", "16"}
+		if !g.tiny {
+			edges = append(edges, "100")
+		}
 		if !unsigned {
 			edges = append(edges, "-1", "-2", "-7")
 		}
@@ -540,6 +554,10 @@ func (g *gen) int(t *types.Basic) value {
 	switch {
 	case g.rng.Intn(2) == 0:
 		s = edges[g.rng.Intn(len(edges))]
+	case g.tiny && unsigned:
+		s = strconv.Itoa(g.rng.Intn(21))
+	case g.tiny:
+		s = strconv.Itoa(g.rng.Intn(41) - 20)
 	case g.small && unsigned:
 		s = strconv.FormatUint(min(uint64(g.rng.Intn(1001)), hiU), 10)
 	case g.small:

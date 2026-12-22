@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -321,10 +322,11 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in)):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(l, ph)):
 			// Go panics and the model returns, or the reverse: a
 			// difference (issue #660), unless the model stopped where Go
-			// returned and this call read an input.
+			// returned and this call read an input, or at a recursive
+			// call whose measure does not get smaller.
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
@@ -839,6 +841,14 @@ func outcomeDiffers(g, l string) bool {
 // and it is the difference that can make a proof unsound.
 func inputStop(g, l string, in []string) bool {
 	return len(in) > 0 && abnormal(l) && !abnormal(g)
+}
+
+// recursionStop tells if the model stopped at a recursive call whose
+// //lean:decreases measure does not get smaller (issue #797). Go can return,
+// panic or never end there, and the model does not say: a proof must show
+// that there is no such call.
+func recursionStop(l string, ph []string) bool {
+	return abnormal(l) && slices.ContainsFunc(ph, translate.IsNotDecreasing)
 }
 
 // inputPlaceholders are the stand-ins of an input at a tick: what a program
