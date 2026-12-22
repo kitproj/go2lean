@@ -12,14 +12,22 @@ import (
 // Such a function can run in Go even when its translation (including its
 // alias checks) is dropped. Reject at the storage declaration, so only
 // proofs depending on that storage are affected (#723).
-func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.FuncDecl) {
+func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequential []*ast.FuncDecl) {
+	// The ordinary package state scan sees allFuncs, including system
+	// members. Only sequential functions have parameter write analysis.
+	stateScanned := map[*ast.FuncDecl]bool{}
+	for _, fd := range allFuncs {
+		stateScanned[fd] = true
+	}
 	analyzed := map[types.Object]bool{}
-	for _, fd := range funcs {
+	trusted := map[types.Object]bool{}
+	for _, fd := range sequential {
 		fn := t.funcObj(fd)
 		analyzed[fn] = true
 		for _, dir := range t.directives(fd.Doc) {
 			if dir.kind == "trusted" {
 				delete(analyzed, fn)
+				trusted[fn] = true
 			}
 		}
 	}
@@ -36,7 +44,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.Func
 	}
 	for _, d := range t.scope.decls {
 		fd, isFunc := d.node.(*ast.FuncDecl)
-		omitted := isFunc && !analyzed[d.obj] && (fd.Recv != nil || fd.Name.Name != "init")
+		omitted := isFunc && (!stateScanned[fd] || trusted[d.obj]) && (fd.Recv != nil || fd.Name.Name != "init")
 		if !omitted && !t.scope.skippable(d.obj) {
 			continue
 		}
