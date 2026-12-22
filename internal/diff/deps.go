@@ -52,8 +52,9 @@ func depNamed(n *types.Named) string {
 // leanNames tells if the Lean side can print a struct in t: each struct of
 // another package in it has a Lean name here (depNamed). It has none if its
 // package is not one that the package under test imports, or if it is an
-// instance of a generic type. A type with an Error method is printed with it,
-// whatever its fields are.
+// instance of a generic type. The Lean library prints the structs of the
+// standard library. A type with an Error method is printed with it, whatever
+// its fields are.
 func leanNames(t types.Type) bool {
 	t = types.Unalias(t)
 	if stateKind(t) != "" {
@@ -61,8 +62,8 @@ func leanNames(t types.Type) bool {
 	}
 	if n, ok := t.(*types.Named); ok {
 		if _, isStruct := n.Underlying().(*types.Struct); isStruct {
-			if n.Obj().Pkg() != testPkg && depNamed(n) == "" {
-				return false
+			if p := n.Obj().Pkg(); p != testPkg && depNamed(n) == "" {
+				return p != nil && translate.IsStdPath(p.Path())
 			}
 			if printsError(n) {
 				return true
@@ -86,6 +87,9 @@ func leanNames(t types.Type) bool {
 	return true
 }
 
+// leanPrints tells if the Lean side can print a value of type t.
+func leanPrints(t types.Type) bool { return supported(t) && leanNames(t) }
+
 // leanShowInstances gives the GoShow instances of the structs of other
 // packages that the structs of res and the functions fns (the ones that the
 // test calls) reach, each after the ones of its fields, and then the ones of
@@ -107,7 +111,7 @@ func leanShowInstances(res *translate.Result, fns []translate.Func) string {
 			for i := 0; i < u.NumFields(); i++ {
 				visit(u.Field(i).Type())
 			}
-			if n, ok := t.(*types.Named); ok && supported(n) && leanNames(n) {
+			if n, ok := t.(*types.Named); ok && leanPrints(n) {
 				if name := depNamed(n); name != "" {
 					b.WriteString(leanShowInstanceAs(n.Obj(), name))
 				}
@@ -138,7 +142,7 @@ func leanShowInstances(res *translate.Result, fns []translate.Func) string {
 	for _, s := range res.Structs {
 		// A struct with a pointer or a function field has no inputs and no
 		// instance.
-		if supported(s.Type()) && leanNames(s.Type()) {
+		if leanPrints(s.Type()) {
 			b.WriteString(leanShowInstance(s))
 		}
 	}

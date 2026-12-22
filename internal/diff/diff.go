@@ -244,8 +244,8 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 	var anyCases []translate.AnyCase
 	for _, c := range res.Any {
 		// Only the types that the test can make: a struct with a pointer
-		// field has no inputs.
-		if supported(c.Type) {
+		// field has no inputs, and one with no Lean name has no literal.
+		if leanPrints(c.Type) {
 			anyCases = append(anyCases, c)
 		}
 	}
@@ -1343,7 +1343,7 @@ func leanShowAny(cases []translate.AnyCase) string {
 	var b strings.Builder
 	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n")
 	for _, c := range cases {
-		if supported(c.Type) {
+		if leanPrints(c.Type) {
 			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
 		} else {
 			fmt.Fprintf(&b, "  | .%s _ => \"?\"\n", c.Ctor)

@@ -5,8 +5,11 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kitproj/go2lean/internal/translate"
 )
 
 // lockTestPkg sets testPkg and testDeps for a test.
@@ -123,5 +126,120 @@ func TestLiteralFiles(t *testing.T) {
 		if err != nil || v.leanLit != c.want {
 			t.Errorf("%s %s = %s, %v, want %s", c.fn, c.lit, v.leanLit, err, c.want)
 		}
+	}
+}
+
+// TestLeanNames checks which types the Lean side can print: not a struct of a
+// package of the program that the package under test does not import, nor an
+// instance of a generic struct of another package. A struct of the standard
+// library is one that the Lean library prints.
+func TestLeanNames(t *testing.T) {
+	m := importMap{}
+	check := func(path, src string) *types.Package {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path+".go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg, err := (&types.Config{Importer: m}).Check(path, fset, []*ast.File{f}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[path] = pkg
+		return pkg
+	}
+	check("example.com/far", "package far\ntype S struct{ N int }")
+	check("example.com/dep", "package dep\nimport \"example.com/far\"\ntype S struct{ N int }\ntype Far struct{ S far.S }\ntype G[T any] struct{ V T }")
+	check("bytes", "package bytes\ntype Buffer struct{ buf []byte }")
+	pkg := check("example.com/p", `package p
+
+import (
+	"bytes"
+
+	"example.com/dep"
+)
+
+type Err struct{ F dep.Far }
+
+func (Err) Error() string { return "" }
+
+type Own[T any] struct{ V T }
+
+var (
+	Yes1  int
+	Yes2  dep.S
+	Yes3  struct{ B bytes.Buffer }
+	Yes4  *bytes.Buffer
+	Yes5  Err
+	Yes6  []bytes.Buffer
+	Yes7  map[string][2]dep.S
+	No1   dep.Far
+	No2   []dep.Far
+	No3   [2]dep.Far
+	No4   map[string]dep.Far
+	No5   struct{ F []dep.Far }
+	No6   dep.G[int]
+	No7   []dep.G[int]
+)
+`)
+	lockTestPkg(t, pkg, map[string]string{"example.com/dep": "dep"})
+	n := 0
+	for _, name := range pkg.Scope().Names() {
+		v, ok := pkg.Scope().Lookup(name).(*types.Var)
+		if !ok {
+			continue
+		}
+		n++
+		if got, want := leanNames(v.Type()), strings.HasPrefix(name, "Yes"); got != want {
+			t.Errorf("leanNames(%s %s) = %v, want %v", name, v.Type(), got, want)
+		}
+	}
+	if n != 14 {
+		t.Errorf("%d variables, want 14", n)
+	}
+	// An any that holds a type with no instance prints "?", so that the file
+	// builds.
+	far, own := pkg.Scope().Lookup("No1").Type(), pkg.Scope().Lookup("Yes2").Type()
+	got := leanShowAny([]translate.AnyCase{{Ctor: "far", Type: far}, {Ctor: "own", Type: own}})
+	for _, w := range []string{"| .far _ => \"?\"", "| .own v => goShow v"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// TestGoHoldsNames checks that a //diff:holds function names a type of another
+// package by the alias of its import.
+func TestGoHoldsNames(t *testing.T) {
+	lockTestPkg(t, types.NewPackage("example.com/p", "p"), nil)
+	k := types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage("example.com/kind", "kind"), "K", nil), types.Typ[types.Int], nil)
+	v := func(name string) *types.Tuple { return types.NewTuple(types.NewVar(token.NoPos, testPkg, name, k)) }
+	got := goHolds(types.NewSignatureType(nil, nil, nil, v("k"), v(""), false), []string{"r0 == k"})
+	if want := "func(k go2leanDep0.K, r0 go2leanDep0.K) {"; !strings.Contains(got, want) {
+		t.Errorf("no %q in:\n%s", want, got)
+	}
+}
+
+// TestAnyBuffer runs packages with a struct that has a field of the standard
+// library: the Lean library prints the field, also in a package with any.
+func TestAnyBuffer(t *testing.T) {
+	t.Parallel()
+	const cases = 8
+	lean := needLean(t)
+	r, err := Run(filepath.Join("testdata", "anybuf"), Options{LeanDir: lean, Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Calls != 2*cases || len(r.Mismatches)+len(r.Failed)+len(r.Unknown) != 0 {
+		t.Errorf("anybuf: expected all calls to agree: %+v", r)
+	}
+	// Go prints the fields of the buffer in the result of Mk, and the model
+	// does not, so only H agrees.
+	r, err = Run(filepath.Join("testdata", "anybuf2"), Options{LeanDir: lean, Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Calls != 2*cases || len(r.Mismatches) != cases || len(r.Failed)+len(r.Unknown) != 0 {
+		t.Errorf("anybuf2: expected only the calls of Mk to differ: %+v", r)
 	}
 }
