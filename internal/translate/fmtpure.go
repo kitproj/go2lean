@@ -179,8 +179,8 @@ func isErrorMethod(fn *types.Func) bool {
 }
 
 // shrinkArg tells if e, in the body of the function that is being decided,
-// is a field of type error of its receiver, and that function is an Error
-// method (shrinkCycle).
+// is a field of type error of its receiver, that function is an Error
+// method, and its body does not assign the receiver (shrinkCycle).
 func (t *translator) shrinkArg(e ast.Expr) bool {
 	if len(t.fmtStack) == 0 {
 		return false
@@ -201,10 +201,51 @@ func (t *translator) shrinkArg(e ast.Expr) bool {
 	if !ok {
 		return false
 	}
-	if o := t.info.Uses[id]; o == nil || o != t.recvVar(fn) {
+	recv := t.recvVar(fn)
+	if o := t.info.Uses[id]; o == nil || o != recv {
+		return false
+	}
+	// A value receiver can be assigned (e = E{Err: e}): then e.Err is not
+	// inside the receiver that the method was called on.
+	if t.assignsVar(t.declOf(fn).Body, recv) {
 		return false
 	}
 	return types.Identical(s.Type(), types.Universe.Lookup("error").Type())
+}
+
+// assignsVar tells if body assigns v (=, op=, ++, --, a range with =, or
+// &v).
+func (t *translator) assignsVar(body ast.Node, v types.Object) bool {
+	found := false
+	is := func(e ast.Expr) {
+		if x, ok := ast.Unparen(e).(*ast.Ident); ok && t.info.Uses[x] == v {
+			found = true
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				is(l)
+			}
+		case *ast.IncDecStmt:
+			is(n.X)
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				for _, l := range []ast.Expr{n.Key, n.Value} {
+					if l != nil {
+						is(l)
+					}
+				}
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				is(n.X)
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // recvVar gives the receiver variable of the declaration of fn (the one
@@ -318,7 +359,7 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 			}
 		case *ast.ForStmt:
 			if !t.countingLoop(n) {
-				return fail(n, "it has a for loop that need not end (only a range, or for i := a; i < b; i++ where the body does not assign i or a variable of b)")
+				return fail(n, "it has a for loop that need not end (only a range, or for i := a; i < b; i++ where b does not read i and the body does not change i or a variable of b: no assignment, ++, -- or & of it, and no method call on it)")
 			}
 		case *ast.AssignStmt:
 			if n.Tok != token.DEFINE {
@@ -526,8 +567,10 @@ func finiteRange(ty types.Type) bool {
 }
 
 // countingLoop tells if a for loop ends by itself: for i := a; i < b; i++
-// (or i > b; i--) with an integer i, where the body does not assign i or a
-// variable that b reads, and b does not read i. i grows and is less than b
+// (or i > b; i--) with an integer i, where the body does not change i or a
+// variable that b reads (an assignment, ++, --, a range with =, &x, or a
+// method call x.M(…), which can write a local strings.Builder), and b does
+// not read i. i grows and is less than b
 // until the loop ends, so it does not overflow. A pure method writes no
 // memory, so b has the same value in each pass.
 func (t *translator) countingLoop(fs *ast.ForStmt) bool {
@@ -606,6 +649,16 @@ func (t *translator) countingLoop(fs *ast.ForStmt) bool {
 						assigned(l)
 					}
 				}
+			}
+		case *ast.UnaryExpr:
+			// &sb: fmt.Fprint* writes the builder.
+			if n.Op == token.AND {
+				assigned(n.X)
+			}
+		case *ast.CallExpr:
+			// sb.WriteString(…): a method can change the variable.
+			if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+				assigned(sel.X)
 			}
 		}
 		return !assigns

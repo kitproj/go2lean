@@ -121,3 +121,27 @@ func (g G) String() string { return fmt.Sprintf("g %v", F(g)) }
 
 //lean:ensures true
 func PrintG(g G) { fmt.Println(g) }
+
+// fmt.Fprint to a writer that is not a local strings.Builder calls its
+// Write method.
+var writes int
+
+type W struct{}
+
+func (w *W) Write(b []byte) (int, error) {
+	writes++
+	return len(b), nil
+}
+
+type Fw struct{}
+
+func (Fw) String() string {
+	fmt.Fprint(&W{}, "x")
+	return "fw"
+}
+
+//lean:ensures result == 0
+func PrintFw() int {
+	fmt.Println(Fw{})
+	return writes
+}

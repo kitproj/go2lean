@@ -200,6 +200,49 @@ func (g Grow) String() string {
 //lean:ensures true
 func PrintGrow(g Grow) { fmt.Println(g) }
 
+// The bound reads a builder that the body writes through a method or &.
+type GrowB int
+
+func (g GrowB) String() string {
+	var sb strings.Builder
+	sb.WriteString("x")
+	for i := 0; i < sb.Len(); i++ {
+		sb.WriteString("y")
+	}
+	return sb.String()
+}
+
+//lean:ensures true
+func PrintGrowB(g GrowB) { fmt.Println(g) }
+
+type GrowF int
+
+func (g GrowF) String() string {
+	var sb strings.Builder
+	sb.WriteString("x")
+	for i := 0; i < len(sb.String()); i++ {
+		fmt.Fprintf(&sb, "%d", i)
+	}
+	return sb.String()
+}
+
+//lean:ensures true
+func PrintGrowF(g GrowF) { fmt.Println(g) }
+
+// The bound reads i.
+type Chase int
+
+func (c Chase) String() string {
+	n := 0
+	for i := 0; i < i+1; i++ {
+		n++
+	}
+	return fmt.Sprint(n)
+}
+
+//lean:ensures true
+func PrintChase(c Chase) { fmt.Println(c) }
+
 type Jump int
 
 func (j Jump) String() string {
