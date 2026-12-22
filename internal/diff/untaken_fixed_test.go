@@ -14,7 +14,8 @@ import (
 // statically and a call that skipped strconv.ParseFloat or math.Erf, and
 // differed, was "model unknown". With placeholderOn it is printed at each
 // call that reaches it: a call that skips it differs, one that reaches it is
-// unknown.
+// unknown. Before the fix, CF and CE were model unknown (parseFloatValue,
+// erfValue) in both layouts.
 func TestUntakenArgumentFreeStandIn(t *testing.T) {
 	lib, err := filepath.Abs(needLean(t))
 	if err != nil {
@@ -28,11 +29,13 @@ import (
 	"strconv"
 )
 
+// With the defect lt-as-le the model returns 1, Go 2: a wrong value, not
+// a panic (a panic on one side is always a difference).
 func C(n int) int {
 	if n < n {
-		panic("comparison must fail")
+		return 1
 	}
-	return n + 2
+	return 2
 }
 
 func CF(n int) int {
@@ -79,7 +82,7 @@ func R(x float64) float64 { return math.Erf(x) }
 			byFunc := map[string]int{}
 			for _, m := range r.Mismatches {
 				fn, _, _ := strings.Cut(m.Call, "(")
-				if m.Lean != "panic" {
+				if m.Go != "2" || m.Lean != "1" {
 					t.Errorf("unexpected mismatch %+v", m)
 				}
 				byFunc[fn]++
