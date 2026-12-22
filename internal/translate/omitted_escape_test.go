@@ -140,6 +140,11 @@ func Read() (int, error) {
 		"read-only helper": {`
 func consume(r io.Reader) { var buf [1]byte; io.ReadFull((r), buf[:]) }
 func Omitted(){ consume((source)); select{} }`, false},
+		"checked forwarding helper": {`
+func leaf(r io.Reader) {}
+//lean:may_panic
+func stage(r io.Reader) { leaf(r) }
+func Omitted(){ stage(source); select{} }`, false},
 		"returned reader": {`func Omitted() io.Reader { return source }`, true},
 		"closure captures reader": {`
 func Omitted() func() ([]byte,error) { return func() ([]byte,error) { return io.ReadAll(source) } }`, true},

@@ -134,7 +134,12 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed, in
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(e).(*ast.Ident); ok {
 				if obj := t.stateIdent(id); obj != nil && isIOReader(obj.Type()) {
-					return capturesReader(stack[:i]) || !t.isModeledReaderUse(x, e)
+					if capturesReader(stack[:i]) {
+						return true
+					}
+					if t.isModeledReaderUse(x, e) {
+						return false
+					}
 				}
 			}
 			if t.stateRoot(e) != nil && len(x.Args) > 0 && x.Args[0] == e {
