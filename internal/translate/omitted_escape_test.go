@@ -10,6 +10,10 @@ func TestOmittedPackageStorageEscapes(t *testing.T) {
 		"trusted body with reason": `var data = []int{1}
    //lean:trusted external helper
    func Expose(out func([]int)) { out(data) }`,
+		"omitted call to def": `var data = []int{1}
+   //lean:def 0
+   func Spec(x []int) int { x[0]=2; return 0 }
+   func Leak() { Spec(data) }`,
 		"omitted def body": `var data = []int{1}
 			//lean:def 0
 			func Expose(out func([]int)) int { out(data); return 0 }`,

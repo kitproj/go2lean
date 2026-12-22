@@ -13,9 +13,15 @@ import (
 // alias checks) is dropped. Reject at the storage declaration, so only
 // proofs depending on that storage are affected (#723).
 func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.FuncDecl) {
-	analyzed := map[ast.Node]bool{}
+	analyzed := map[types.Object]bool{}
 	for _, fd := range funcs {
-		analyzed[fd] = true
+		fn := t.funcObj(fd)
+		analyzed[fn] = true
+		for _, dir := range t.directives(fd.Doc) {
+			if dir.kind == "trusted" {
+				delete(analyzed, fn)
+			}
+		}
 	}
 	vars := map[types.Object]*ast.ValueSpec{}
 	for _, d := range decls {
@@ -30,14 +36,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.Func
 	}
 	for _, d := range t.scope.decls {
 		fd, isFunc := d.node.(*ast.FuncDecl)
-		omitted := isFunc && !analyzed[fd] && (fd.Recv != nil || fd.Name.Name != "init")
-		if isFunc && analyzed[fd] {
-			for _, dir := range t.directives(fd.Doc) {
-				if dir.kind == "trusted" {
-					omitted = true
-				}
-			}
-		}
+		omitted := isFunc && !analyzed[d.obj] && (fd.Recv != nil || fd.Name.Name != "init")
 		if !omitted && !t.scope.skippable(d.obj) {
 			continue
 		}
@@ -53,7 +52,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.Func
 			}
 			if id, ok := n.(*ast.Ident); ok {
 				o := t.info.Uses[id]
-				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && (writes[o] || t.mayExposeStorage(id, stack)) {
+				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && (writes[o] || t.mayExposeStorage(id, stack, analyzed)) {
 					t.unsupportedIn(vs, fmt.Sprintf("package storage of %s may escape through %s at %s, even if left out of the model (issue #723)", id.Name, d.obj.Name(), t.fset.Position(id.Pos())), issuePkgState)
 					t.stateRejected[vs] = true
 				}
@@ -68,7 +67,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.Func
 // shares memory. Even a scalar can escape by address or a method value,
 // and slicing an array shares its backing storage. Fail closed on calls
 // and stores unless the operation itself guarantees a detached value.
-func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node) bool {
+func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed map[types.Object]bool) bool {
 	for i := len(stack) - 1; i >= 0; i-- {
 		switch x := stack[i].(type) {
 		case *ast.ParenExpr:
@@ -131,7 +130,7 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node) bool {
 			}
 			// A reachable, checked helper can read a table (e.g. Unicode).
 			// Require that it neither writes nor retains or returns the argument.
-			if fn := t.calledFunc(x); fn != nil && t.scope.reach[fn] && len(t.inoutOf(fn)) == 0 && t.summaryOf(fn) != nil && !t.callKeeps(x, e) {
+			if fn := t.calledFunc(x); analyzed[fn] && t.scope.reach[fn] && len(t.inoutOf(fn)) == 0 && t.summaryOf(fn) != nil && !t.callKeeps(x, e) {
 				return false
 			}
 			if isBuiltinCall(t.info, x, "len") || isBuiltinCall(t.info, x, "cap") {
