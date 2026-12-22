@@ -14,10 +14,10 @@ and [#754](https://github.com/kitproj/go2lean/issues/754).
 6,133 direct standard-library call sites in the 25 pinned modules. `reflect`
 accounts for 1,729 sites. Of those, 748 target a mapping, the inventory marks
 697 restricted, and 51 count toward the README bar. The other 981 target
-unmapped declarations. The bar is 3,832 of 6,133 (62.48%), which leaves 1,075
+unmapped declarations. The bar is 3,839 of 6,133 (62.59%), which leaves 1,068
 more sites to reach 4,907 and meet the 80% MVP bar. Keep that denominator and
 the existing counting rule. Even accepting every currently restricted mapped
-reflection call would bring the bar only to 4,529 of 6,133 (73.84%).
+reflection call would bring the bar only to 4,536 of 6,133 (73.96%).
 [Survey and reproduction commands](../cmd/stdinventory/USAGE.md) ·
 [MVP bar](https://github.com/kitproj/go2lean/issues/255)
 
