@@ -58,12 +58,13 @@ type depModel struct {
 }
 
 // localHook is a type local to a function of another package (or a pointer
-// to it), with the method that fmt calls on it and that the model drops.
+// to it), with the method that fmt calls on it, or on a value inside it
+// (issue #816), and that the model drops.
 type localHook struct {
-	ty      types.Type
+	ty      types.Type // the type that has the method hook
 	hook    string
 	why     string
-	methods map[string]bool // the names of the methods of ty
+	methods map[string]bool // the names of the methods of the local type
 }
 
 // findLocalHooks gives the types local to a function of the package of dt
@@ -87,7 +88,7 @@ func (dt *translator) findLocalHooks() (out []localHook) {
 			continue
 		}
 		for _, c := range []types.Type{n, types.NewPointer(n)} {
-			if h := dt.fmtHook(c); h != "" {
+			if h, holder := dt.fmtHookOf(c, map[types.Type]bool{}); h != "" {
 				why := "it has a Format or GoString method"
 				if h == "String" || h == "Error" {
 					why = dt.fmtWhy
@@ -97,8 +98,7 @@ func (dt *translator) findLocalHooks() (out []localHook) {
 				for i := 0; i < ms.Len(); i++ {
 					names[ms.At(i).Obj().Name()] = true
 				}
-				out = append(out, localHook{ty: c, hook: h, why: why, methods: names})
-				break
+				out = append(out, localHook{ty: holder, hook: h, why: why, methods: names})
 			}
 		}
 	}
