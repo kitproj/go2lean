@@ -14,24 +14,24 @@ func TestContractErrorPosition(t *testing.T) {
 // A is not related to the contract in b.go.
 func A() int { return 1 }
 `
-	const b = `package p
-
-type K [2]chan int
-
-// F has a contract that the translator rejects.
-//
-//lean:ensures r == 0 || m[k] == m[k]
-func F(m map[string]K, k string) (r int) { return 0 }
-`
-	_, err := Sources(map[string][]byte{"a.go": []byte(a), "b.go": []byte(b)}, Options{})
-	if err == nil {
-		t.Fatal("want an error")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "b.go:8") {
-		t.Errorf("the error does not name F in b.go:\n%s", msg)
-	}
-	if strings.Contains(msg, "a.go") {
-		t.Errorf("the error names a.go:\n%s", msg)
+	for name, fn := range map[string]string{
+		"map index": `//lean:ensures r == 0 || m[k] == m[k]
+func F(m map[string]K, k string) (r int) { return 0 }`,
+		"function value call": `//lean:ensures r == 0 || f(k) == f(k)
+func F(f func(string) K, k string) (r int) { return 0 }`,
+	} {
+		b := "package p\n\ntype K [2]chan int\n\n// F has a contract that the translator rejects.\n//\n" + fn + "\n"
+		_, err := Sources(map[string][]byte{"a.go": []byte(a), "b.go": []byte(b)}, Options{})
+		if err == nil {
+			t.Errorf("%s: want an error", name)
+			continue
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "b.go:8:1: unsupported: zero value of chan int") {
+			t.Errorf("%s: the error does not name F in b.go:\n%s", name, msg)
+		}
+		if strings.Contains(msg, "a.go") || strings.Contains(msg, "internal error") {
+			t.Errorf("%s: the error names a.go or is a crash:\n%s", name, msg)
+		}
 	}
 }
