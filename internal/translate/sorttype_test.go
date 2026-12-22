@@ -98,3 +98,52 @@ func TestSortCallbackExpansion(t *testing.T) {
 		t.Fatalf("nonrecursive repeated Sort and Stable: %v", err)
 	}
 }
+
+func TestLocalSortDoesNotReachLess(t *testing.T) {
+	const src = `package sort
+
+type order []int
+func (v order) Len() int      { return len(v) }
+func (v order) Swap(i, j int) { v[i], v[j] = v[j], v[i] }
+func (v order) Less(i, j int) bool { return unsupported(v[i]) }
+func unsupported(x int) bool {
+	for x < 4 { x++ }
+	return x == 4
+}
+func Sort(v order) int { return len(v) }
+//lean:ensures true
+func Local(v []int) int { return Sort(order(v)) }
+`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Gen, "def Local ") || strings.Contains(res.Gen, "def order.Less ") {
+		t.Fatalf("expected the ordinary local call with no comparator, got\n%s", res.Gen)
+	}
+}
+
+func TestSortCallbackRejectsLocalReverse(t *testing.T) {
+	const src = `package sort
+
+import stdsort "sort"
+
+type order []int
+func (v order) Len() int           { return len(v) }
+func (v order) Swap(i, j int)      { v[i], v[j] = v[j], v[i] }
+func (v order) Less(i, j int) bool { return v[i] < v[j] }
+
+type reverser struct{ marker int }
+func (r reverser) Reverse(v order) order { return order{3, 2, 1} }
+
+//lean:ensures true
+func Stable(v []int) {
+	r := reverser{}
+	stdsort.Stable(r.Reverse(order(v)))
+}
+`
+	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "sort.Stable of a value that is not T(x)") {
+		t.Fatalf("expected rejection of a local Reverse method in sort.Stable, got %v", err)
+	}
+}
