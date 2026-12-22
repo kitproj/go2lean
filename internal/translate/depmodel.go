@@ -127,12 +127,22 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 			m.heap[funcKey(fn)] = true
 		}
 	}
+	// Why a variable is not a constant, also if the package does not
+	// translate (its reason is then the one to give for the variable).
+	m.varWhy = map[string]string{}
+	for obj := range dt.stateVars {
+		m.varWhy[obj.Name()] = "a function of its package changes it (issue #134)"
+	}
+	for name := range dt.extWrites {
+		w := dt.extWrites[name]
+		m.varWhy[name] = "another package of the module can write it (" + w.what + " at " + w.pos.String() + ", issue #721)"
+	}
 	if err != nil {
 		m.err = err
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.sortTaint = res.kept, res.why, res.capTaint, res.sortTaint
-	m.consts, m.sentinels, m.varWhy = map[string]bool{}, map[string]string{}, map[string]string{}
+	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
 		if strings.Contains(res.Gen, "def "+l+" :") {
 			m.consts[obj.Name()] = true
@@ -140,13 +150,6 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 				m.sentinels[obj.Name()] = dt.sentinelID(obj)
 			}
 		}
-	}
-	for obj := range dt.stateVars {
-		m.varWhy[obj.Name()] = "a function of its package changes it (issue #134)"
-	}
-	for name := range dt.extWrites {
-		w := dt.extWrites[name]
-		m.varWhy[name] = "another package of the module can write it (" + w.what + " at " + w.pos.String() + ", issue #721)"
 	}
 	m.mem, m.slots = res.MemName, dt.packageSlots
 	return m
@@ -228,6 +231,23 @@ func (t *translator) depLeftOut(at ast.Node, obj types.Object) bool {
 // identity if it is a sentinel error. Else it records the error at at and
 // gives ok false.
 func (t *translator) depVar(at ast.Node, v *types.Var) (lean, id string, sentinel, ok bool) {
+	lean, id, why := t.depVarOf(v)
+	if why != "" {
+		t.unsupportedFix(at, "a variable of another package that is not a constant of its model", why, depVarFix(v))
+		return "", "", false, false
+	}
+	return lean, id, id != "", true
+}
+
+// depVarFix is the fix for a use of v, a variable of another package that
+// is not a constant of its model.
+func depVarFix(v *types.Var) string {
+	return "Read it through a function of package " + v.Pkg().Name() + ", or use it only in the bodies of functions with //lean:trusted"
+}
+
+// depVarOf is depVar without the error: why says why v is not a constant
+// of the model of its package, or is "".
+func (t *translator) depVarOf(v *types.Var) (lean, id, why string) {
 	p := v.Pkg()
 	m := t.depModelOf(v)
 	if m.err == nil && m.consts[v.Name()] {
@@ -235,23 +255,17 @@ func (t *translator) depVar(at ast.Node, v *types.Var) (lean, id string, sentine
 		lean = t.depModule(p) + "." + leanName(v.Name())
 		// The identity is the one of the model of the package, so both
 		// models agree (issue #776).
-		id = m.sentinels[v.Name()]
-		return lean, id, id != "", true
+		return lean, m.sentinels[v.Name()], ""
 	}
 	name := p.Name() + "." + v.Name()
-	var what string
 	switch {
+	case m.varWhy[v.Name()] != "":
+		return "", "", fmt.Sprintf("the variable %s is not a constant of the model of package %s: %s", name, p.Path(), m.varWhy[v.Name()])
 	case m.err != nil:
 		first, _, _ := strings.Cut(m.err.Error(), "\n")
-		what = fmt.Sprintf("%s is in package %s, which does not translate (%s)", name, p.Path(), first)
-	case m.varWhy[v.Name()] != "":
-		what = fmt.Sprintf("the variable %s is not a constant of the model of package %s: %s", name, p.Path(), m.varWhy[v.Name()])
+		return "", "", fmt.Sprintf("%s is in package %s, which does not translate (%s)", name, p.Path(), first)
 	case m.why[v.Name()] != "":
-		what = fmt.Sprintf("%s is left out of the model of package %s (%s)", name, p.Path(), m.why[v.Name()])
-	default:
-		what = fmt.Sprintf("the variable %s is not a constant of the model of package %s (its value is not one that go2lean translates)", name, p.Path())
+		return "", "", fmt.Sprintf("%s is left out of the model of package %s (%s)", name, p.Path(), m.why[v.Name()])
 	}
-	t.unsupportedFix(at, "a variable of another package that is not a constant of its model", what,
-		"Read it through a function of package "+p.Name()+", or use it only in the bodies of functions with //lean:trusted")
-	return "", "", false, false
+	return "", "", fmt.Sprintf("the variable %s is not a constant of the model of package %s (its value is not one that go2lean translates)", name, p.Path())
 }

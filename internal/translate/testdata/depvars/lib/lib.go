@@ -33,3 +33,11 @@ func Check(s string) error {
 	}
 	return nil
 }
+
+var ch = make(chan int, 1)
+
+// Cap is not a value that go2lean translates.
+var Cap = cap(ch)
+
+// ErrW is a sentinel that package w writes (issue #721).
+var ErrW = errors.New("lib: w")

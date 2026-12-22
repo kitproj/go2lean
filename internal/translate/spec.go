@@ -469,10 +469,11 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 			}
 			// A constant variable of another package of the program.
 			if v, ok := c.info.Uses[e.Sel].(*types.Var); ok && sel == nil && c.f.t.isDep(v.Pkg()) {
-				if l, _, _, ok := c.f.t.depVar(e, v); ok {
-					return c.typed(l, v.Type())
+				l, _, why := c.f.t.depVarOf(v)
+				if why != "" {
+					return c.errorf("%s. %s", why, depVarFix(v))
 				}
-				return specVal{kind: kOther}
+				return c.typed(l, v.Type())
 			}
 			return c.errorf("unsupported selector")
 		}
