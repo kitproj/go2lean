@@ -1,0 +1,101 @@
+package translate
+
+import (
+	"strings"
+	"testing"
+)
+
+const localReflectExample = `package fieldread
+import "reflect"
+type config struct { Count int8; Other string }
+func Change(x int64) (int64, int64, string) {
+ c := config{Count: 1, Other: "keep"}
+ p := reflect.ValueOf(&c).Elem().Field(0)
+ q := reflect.ValueOf(&c).Elem().Field(0)
+ p.SetInt(x)
+ before := q.Int()
+ c.Count = 5
+ after := p.Int()
+ return before, after, c.Other
+}
+`
+
+func TestReflectLocalFieldLowering(t *testing.T) {
+	r, err := Sources(map[string][]byte{"input.go": []byte(localReflectExample)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Gen, "with Count :=") ||
+		strings.Contains(r.Gen, "Std.reflect") {
+		t.Fatalf("expected ordinary field update and reads:\n%s", r.Gen)
+	}
+}
+
+func TestReflectLocalFieldRejectedUses(t *testing.T) {
+	tests := map[string]string{
+		"captured handle":           `func F() func() int64 {var c config; v:=reflect.ValueOf(&c).Elem().Field(0); return func() int64 {return v.Int()}}`,
+		"shadowed root":             `func F() int64 {var c config; v:=reflect.ValueOf(&c).Elem().Field(0); {c:=config{Count:7}; _ = c; return v.Int()}}`,
+		"replaced handle":           `func F() int64 {var c,d config; v:=reflect.ValueOf(&c).Elem().Field(0); v=reflect.ValueOf(&d).Elem().Field(0); return v.Int()}`,
+		"immediate struct snapshot": `func F() int64 {var c config; return reflect.ValueOf(c).Field(0).Int()}`,
+		"snapshot handle":           `func F() int64 {var c config; v:=reflect.ValueOf(c).Field(0); c.Count=9; return v.Int()}`,
+		"retained handle":           `func F() reflect.Value{var c config;return reflect.ValueOf(&c).Elem().Field(0)}`,
+		"unexported setter": `type private struct{count int64}
+func F(){var c private;reflect.ValueOf(&c).Elem().Field(0).SetInt(2)}`,
+		"copied receiver setter": `func F(){var c config;reflect.ValueOf(c).Field(0).SetInt(2)}`,
+		"runtime index":          `func F(i int) int64{var c config;return reflect.ValueOf(&c).Elem().Field(i).Int()}`,
+		"out of bounds":          `func F() int64{var c config;return reflect.ValueOf(&c).Elem().Field(4).Int()}`,
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := Sources(map[string][]byte{"input.go": []byte(localReflectExample + body)}, Options{})
+			if err == nil || !strings.Contains(err.Error(), "reflect.") {
+				t.Fatalf("want reflection error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestReflectFieldDoesNotRewriteSystems(t *testing.T) {
+	src := strings.Replace(localReflectExample, "func Change", "//lean:may_panic\nfunc Change", 1) + `
+//lean:system
+func System() {}
+`
+	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "reflect.") {
+		t.Fatalf("want the original rejection in a concurrent package, got %v", err)
+	}
+}
+
+func TestStaticReflectFieldMetadata(t *testing.T) {
+	src := `package fieldmeta
+import "reflect"
+type record struct{ First string; second int64; Small int8 }
+func Count() int { return reflect.TypeOf((*record)(nil)).Elem().NumField() }
+func Narrow() int8 {var x record; reflect.ValueOf(&x).Elem().Field(2).SetInt(128); return x.Small}
+func Nil(p *int) bool { return reflect.ValueOf(p).IsNil() }
+func Name() string { return reflect.TypeOf((*record)(nil)).Elem().Field(1).Name }
+func Path() string { return reflect.TypeOf((*record)(nil)).Elem().Field(0).PkgPath }
+func LiveCount() int {var x record; _ = x;return reflect.ValueOf(&x).Elem().NumField()}
+`
+	r, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.Gen, "Std.reflect") || !strings.Contains(r.Gen, "def LiveCount") {
+		t.Fatalf("metadata was not lowered:\n%s", r.Gen)
+	}
+}
+
+func TestReflectFieldMetadataDoesNotEraseSiblingEvaluation(t *testing.T) {
+	src := `package fieldmeta
+import "reflect"
+type record struct{ First string }
+func Count(i int,a [1]string) int {
+ return len([2]string{reflect.TypeOf((*record)(nil)).Elem().Field(0).Name,a[i]})
+}
+`
+	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil {
+		t.Fatal("reflection inside array len must not hide a potentially panicking index")
+	}
+}
