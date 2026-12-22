@@ -2073,7 +2073,7 @@ func (f *funcCtx) ifInOutCond(e ast.Expr, ind int) (string, bool) {
 	}
 	t := f.t
 	fn := t.calledFunc(call)
-	if fn == nil || fn.Pkg() != t.pkg || !types.Identical(t.typeOf(call).Underlying(), types.Typ[types.Bool]) {
+	if fn == nil || fn.Pkg() != t.pkg || t.rec[fn.Origin()] != nil || !types.Identical(t.typeOf(call).Underlying(), types.Typ[types.Bool]) {
 		return "", false
 	}
 	args := t.inoutArgs(call)
