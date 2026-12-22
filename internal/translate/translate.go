@@ -486,6 +486,10 @@ type translator struct {
 	fmtWhy   string
 	fmtDecls map[types.Object]*ast.FuncDecl
 	fmtPure  map[*types.Func]*purity
+	// fmtNoIface makes a call of an interface method impure: set when the
+	// purity is for another package, which can see types that this one does
+	// not (depPurity).
+	fmtNoIface bool
 	// genText is the Lean text of the declarations, for needs (needs.go).
 	genText string
 	// sortTaint is the set of the functions of the package that reach a

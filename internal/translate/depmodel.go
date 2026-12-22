@@ -38,6 +38,10 @@ type depModel struct {
 	mem   string
 	slots map[packageSlot]string
 	sync  map[string]bool
+	// impure gives, for each String and Error method of the package, why it
+	// is not pure, or "" (fmtpure.go), by funcKey; a method that is not in it
+	// is not known.
+	impure map[string]string
 }
 
 // keptNames gives the types and the functions of a translation, by name.
@@ -122,6 +126,7 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.sortTaint = res.kept, res.why, res.capTaint, res.sortTaint
+	m.impure = dt.depPurity()
 	m.mem, m.slots = res.MemName, dt.packageSlots
 	return m
 }

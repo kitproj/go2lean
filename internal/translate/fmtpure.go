@@ -95,6 +95,13 @@ func (t *translator) impurity(fn *types.Func) string {
 }
 
 func (t *translator) bodyImpurity(fn *types.Func) string {
+	if fn.Pkg() != nil && fn.Pkg() != t.pkg && t.isDep(fn.Pkg()) {
+		// A method of another package of the program: as its own
+		// translation decides it (issue #731).
+		if why, ok := t.depModelOf(fn).impure[funcKey(fn)]; ok {
+			return why
+		}
+	}
 	fd := t.declOf(fn)
 	if fd == nil || fd.Body == nil {
 		return "its body is not known (a method of another package)"
@@ -215,6 +222,9 @@ func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bo
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
 		if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal {
 			if iface, ok := s.Recv().Underlying().(*types.Interface); ok {
+				if t.fmtNoIface {
+					return "it calls the method " + sel.Sel.Name + " of an interface, in a package that does not see all the types that can implement it"
+				}
 				return t.interfaceImpurity(s.Recv(), iface, sel.Sel.Name)
 			}
 		}
@@ -296,4 +306,35 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 		}
 	}
 	return ""
+}
+
+// depPurity decides, for the translation of a package that another package
+// of the program imports, whether each String and Error method of its
+// named types is pure (issue #731), for the fmt guards of the importers.
+// The rule is the one above, with one change: a call of an interface
+// method is not pure, because an importer can give the package a value of
+// a type that this package does not see.
+func (t *translator) depPurity() map[string]string {
+	saved, savedNo := t.fmtPure, t.fmtNoIface
+	t.fmtPure, t.fmtNoIface = nil, true
+	defer func() { t.fmtPure, t.fmtNoIface = saved, savedNo }()
+	out := map[string]string{}
+	for _, name := range t.pkg.Scope().Names() {
+		tn, ok := t.pkg.Scope().Lookup(name).(*types.TypeName)
+		if !ok {
+			continue
+		}
+		n, ok := types.Unalias(tn.Type()).(*types.Named)
+		if !ok {
+			continue
+		}
+		for i := 0; i < n.NumMethods(); i++ {
+			fn := n.Method(i)
+			if fn.Name() != "String" && fn.Name() != "Error" {
+				continue
+			}
+			out[funcKey(fn)] = t.impurity(fn)
+		}
+	}
+	return out
 }
