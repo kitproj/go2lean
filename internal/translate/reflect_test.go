@@ -45,3 +45,35 @@ func TestReflectLocalPathIgnoresLayoutOverride(t *testing.T) {
 		t.Fatalf("generated descriptor did not use the Go package's import path:\n%s", res.Gen)
 	}
 }
+
+func TestReflectDispatchUsesImportedMethods(t *testing.T) {
+	src := `package reflect
+
+type StructTag string
+
+func (StructTag) Get(string) string { return "custom" }
+func F() string { return StructTag("").Get("absent") }
+`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Gen, "Std.reflectStructTag") || !strings.Contains(res.Gen, "StructTag.Get") {
+		t.Fatalf("expected the local Get method:\n%s", res.Gen)
+	}
+}
+
+func TestReflectInitializerUsesImportedConstructor(t *testing.T) {
+	src := `package reflect
+
+import r "reflect"
+
+func TypeOf(int) r.Type { return r.TypeOf("") }
+var typ = TypeOf(0)
+func Name() string { return typ.Name() }
+`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil {
+		t.Fatalf("folded a local TypeOf call in a package initializer:\n%s", res.Gen)
+	}
+}
