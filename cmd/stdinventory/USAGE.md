@@ -20,13 +20,15 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 823 of 11,123 declarations have mappings.
-The table counts 77 translations, 641 hand models and 105 entries with
-unknown results. In the survey below, 4,973 of 6,133 direct call sites
-target a mapped declaration (81.08%). Of those same 6,133 calls, 1,524
-target entries marked exact after excluding known restrictions (24.84%),
-including seven `html.EscapeString` calls,
-20 `reflect.StructTag.Get` calls, and two `reflect.StructTag.Lookup` calls.
+With the pinned toolchain, 824 of 11,123 declarations have mappings.
+The table counts 77 translations, 642 hand models and 105 entries with
+unknown results. In the survey below, 4,979 of 6,133 direct call sites
+target a mapped declaration (81.18%). Of those same 6,133 calls, 1,530
+target entries marked exact after excluding known restrictions (24.94%),
+including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
+calls, 20 `reflect.StructTag.Get` calls, and two `reflect.StructTag.Lookup`
+calls. Three of the header calls have dynamic arguments, and three are
+closed package initializers with constant string arguments.
 The 37 `reflect` mappings account for 1,171 mapped sites, of which
 1,079 are restricted. The scan accepts represented concrete operands,
 methods on their direct results, and closed immutable package initializers.
@@ -41,7 +43,7 @@ The scan treats all 14 `flag.FlagSet.Var` sites as restricted because it
 cannot verify ownership or callback behavior.
 Closed concrete metadata admits 18 more `reflect.TypeOf` calls and one
 `reflect.Type.Elem` call. These are shape checks at the call site.
-The README uses 3,880 sites (63.26%) after subtracting the restricted
+The README uses 3,886 sites (63.36%) after subtracting the restricted
 `reflect` and `flag.FlagSet.Var` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted

@@ -260,6 +260,35 @@ func (t *translator) inoutArg(e ast.Expr) ast.Expr {
 	return e
 }
 
+// inspectSortCallbacks visits the Go nodes and the Less bodies that lowering
+// inlines. Each body contributes its dependencies at most once per walk.
+func (t *translator) inspectSortCallbacks(root ast.Node, visit func(ast.Node) bool) {
+	seen := map[*sortType]bool{}
+	var inspect func(ast.Node) bool
+	inspect = func(n ast.Node) bool {
+		if !visit(n) {
+			return false
+		}
+		c, ok := n.(*ast.CallExpr)
+		if !ok || len(c.Args) != 1 {
+			return true
+		}
+		fn := t.callee(c)
+		if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "sort" {
+			return true
+		}
+		switch fn.Name() {
+		case "Sort", "Stable", "IsSorted":
+			if src := t.sortArg(c.Args[0]); src != nil && src.st != nil && !seen[src.st] {
+				seen[src.st] = true
+				ast.Inspect(src.st.less.Body, inspect)
+			}
+		}
+		return true
+	}
+	ast.Inspect(root, inspect)
+}
+
 // sortIfaceCall translates sort.Sort(T(x)) and sort.Stable(T(x)), where s is
 // the Lean model.
 func (f *funcCtx) sortIfaceCall(s string, c *ast.CallExpr) string {
@@ -277,6 +306,16 @@ func (f *funcCtx) sortIfaceCall(s string, c *ast.CallExpr) string {
 	}
 	if e := t.sortSrcSlice(name, src); e != "" {
 		return e
+	}
+	if src.st != nil {
+		if t.sortLessActive[src.st] {
+			return t.unsupported(c, "recursive expansion of the Less method of "+src.name+" through "+name)
+		}
+		if t.sortLessActive == nil {
+			t.sortLessActive = map[*sortType]bool{}
+		}
+		t.sortLessActive[src.st] = true
+		defer delete(t.sortLessActive, src.st)
 	}
 	lt := f.sortLess(src)
 	return s + " " + atom(f.value(src.x.(*ast.Ident))) + " " + atom(lt)
