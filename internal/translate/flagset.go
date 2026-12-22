@@ -92,8 +92,13 @@ func (t *translator) checkFlagMut() {
 		return
 	}
 	reject := func(n ast.Node, what string) {
-		t.unsupportedFix(n, "flag.FlagSet registration or Parse "+what, what,
-			"Use a local fs := flag.NewFlagSet(name, flag.ContinueOnError), fs.IntVar, fs.BoolVar or fs.StringVar with the address of a local variable and constant name and usage, then one fs.Parse(args) in the same block, and compare its error only with nil or flag.ErrHelp (issue #475)")
+		fix := "Use a local fs := flag.NewFlagSet(name, flag.ContinueOnError), fs.IntVar, fs.BoolVar or fs.StringVar with the address of a local variable and constant name and usage, then one fs.Parse(args) in the same block, and compare its error only with nil or flag.ErrHelp (issue #475)"
+		if c, ok := n.(*ast.CallExpr); ok {
+			if name, _, ok := t.flagMethod(c); ok && name == "Var" {
+				fix = "Use fs.Var(&x, name, usage) in the block of a local flag.NewFlagSet with flag.ContinueOnError, before its Parse. Give it constant name and usage strings and a distinct local x of a named string type T. Implement String as a conversion of the receiver contents to string, and Set(s) as *x = T(s) followed by return nil. Leave IsBoolFlag undefined."
+			}
+		}
+		t.unsupportedFix(n, "flag.FlagSet registration or Parse "+what, what, fix)
 	}
 	for _, file := range t.files {
 		for _, d := range file.Decls {
