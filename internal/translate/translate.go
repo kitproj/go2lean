@@ -178,6 +178,10 @@ type Result struct {
 	// Unicode are the models that the code uses whose results depend on the
 	// Unicode tables (TargetUnicode); see toolchain.go.
 	Unicode []string
+	// ExportedVars are the exported package-level variables that the model
+	// takes as constants: no package of the module writes them, and the
+	// model assumes that no package outside it does (issue #721).
+	ExportedVars []string
 
 	// kept and why are what the model has and why it leaves out the
 	// others (see depModel).
@@ -486,10 +490,16 @@ type translator struct {
 	fmtWhy   string
 	fmtDecls map[types.Object]*ast.FuncDecl
 	fmtPure  map[*types.Func]*purity
-	// fmtNoIface makes a call of an interface method impure: set when the
-	// purity is for another package, which can see types that this one does
-	// not (depPurity).
+	// fmtNoIface makes a call of a method of an interface, and a print of a
+	// value that can hold an interface, impure: set when the purity is for
+	// another package, which can see types that this one does not
+	// (depPurity).
 	fmtNoIface bool
+	// fmtStack is the functions whose purity is being decided, outermost
+	// first, and fmtShrink tells if the call that is being checked is an
+	// Error call on an error field of the receiver (fmtpure.go).
+	fmtStack  []*types.Func
+	fmtShrink bool
 	// genText is the Lean text of the declarations, for needs (needs.go).
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
@@ -562,6 +572,9 @@ type translator struct {
 	// pkgVarNames are the package-level variables that no function changes:
 	// constants in the model, with their Lean names.
 	pkgVarNames map[types.Object]string
+	// extWrites are the variables of the package that another package of
+	// the module can write, with the place (extwrites.go, issue #721).
+	extWrites map[string]extWrite
 
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
@@ -729,6 +742,7 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.IsInt64":             {lean: "Std.bigIntIsInt64"},
 	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
+	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1824,6 +1838,7 @@ func (t *translator) run() (*Result, error) {
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
 	t.findStateVars(varDecls, allFuncs)
+	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.findHeap(funcs)
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
@@ -2045,6 +2060,7 @@ func (t *translator) run() (*Result, error) {
 	if t.usesAny {
 		res.Any = t.anyCases(res.Structs, namedOK)
 	}
+	res.ExportedVars = t.exportedConstVars(res.Gen)
 	return res, nil
 }
 
@@ -2083,6 +2099,14 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 				}
 			}
 			if c, ok := n.(*ast.CallExpr); ok {
+				// encoding/json.Marshal calls the statically selected MarshalText.
+				if method := t.json.marshalText[c]; method != nil {
+					if callee := byObj[method]; callee != nil {
+						visit(callee)
+					} else {
+						t.rejectJSONMarshalText(c, "the selected MarshalText method has no translated body")
+					}
+				}
 				if fn := t.calledFunc(c); fn != nil {
 					if callee, ok := byObj[fn]; ok {
 						visit(callee)
