@@ -37,16 +37,17 @@ import (
 //   - the receiver of a method call (N.v.M(), N.v.f.M()): a method with a
 //     pointer receiver writes it, unless v is an interface value;
 //   - any use of a variable whose value holds memory (a slice, a map, a
-//     pointer, a channel, an interface other than error, or an error whose
-//     value is not errors.New with a constant): the importer can keep it and
-//     write the memory later.
+//     pointer, a channel, an interface, error included, or a struct or an
+//     array that holds one; a variable of type error whose value is
+//     errors.New with a constant is the one exception): the importer can
+//     keep it and write the memory later.
 //
 // The files of the module are the .go files under the directory of its
 // go.mod file, also in testdata and in directories whose names start with _
 // or . (go build ./... leaves them out, but a package there can be imported
 // by its path) and in symlinked directories, but not _test.go files (a test
-// is not a part of the program), vendor and nested modules (other modules). A package of another module that imports this
-// one, go:linkname, reflection and assembly can write a variable too: that
+// is not a part of the program), vendor and nested modules (other
+// modules). A package of another module that imports this one, go:linkname, reflection and assembly can write a variable too: that
 // is an assumption of the model (docs/trust.md), the same as for the
 // variables of the standard library (io.EOF).
 
@@ -82,6 +83,7 @@ func (t *translator) moduleFiles(root string) ([]*ast.File, *token.FileSet) {
 // file that does not parse is skipped: go build rejects it.
 func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 	var out []*ast.File
+	modPath := goModPath(root)
 	seen := map[string]bool{}
 	var walk func(dir string)
 	walk = func(dir string) {
@@ -120,7 +122,7 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 				walk(path)
 				continue
 			}
-			if f := parseModuleFile(fset, path, e.Name()); f != nil {
+			if f := parseModuleFile(fset, path, e.Name(), modPath); f != nil {
 				out = append(out, f)
 			}
 		}
@@ -130,8 +132,9 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 }
 
 // parseModuleFile parses the Go file path if go build reads it (not a test,
-// and not a name that starts with _ or .) and it imports a package.
-func parseModuleFile(fset *token.FileSet, path, name string) *ast.File {
+// and not a name that starts with _ or .) and it imports a package of the
+// module modPath (any package, if modPath is "").
+func parseModuleFile(fset *token.FileSet, path, name, modPath string) *ast.File {
 	if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 		return nil
 	}
@@ -142,7 +145,7 @@ func parseModuleFile(fset *token.FileSet, path, name string) *ast.File {
 	// Only the files that import a package are read in full; the imports
 	// are enough to skip the others.
 	f, err := parser.ParseFile(fset, path, src, parser.ImportsOnly)
-	if err != nil || len(f.Imports) == 0 {
+	if err != nil || !importsModule(f, modPath) {
 		return nil
 	}
 	f, err = parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
@@ -319,7 +322,9 @@ func (t *translator) scanWrites(f *ast.File, fset *token.FileSet, name string, v
 }
 
 // holdsMemory tells if a value of type ty holds memory that a copy shares:
-// a slice, a map, a pointer, a channel, or an interface other than error.
+// a slice, a map, a pointer, a channel, or an interface (error too: its
+// dynamic value can be a pointer, issue #741), or an array or a struct that
+// holds one.
 func holdsMemory(ty types.Type, seen map[types.Type]bool) bool {
 	ty = types.Unalias(ty)
 	if seen[ty] {
@@ -330,7 +335,9 @@ func holdsMemory(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Slice, *types.Map, *types.Pointer, *types.Chan:
 		return true
 	case *types.Interface:
-		return !isError(ty)
+		// error too: an error type of the package can be a pointer (issue
+		// #741); varHoldsMemory exempts a sentinel of errors.New.
+		return true
 	case *types.Array:
 		return holdsMemory(u.Elem(), seen)
 	case *types.Struct:
@@ -462,18 +469,16 @@ func fieldOrMethod(ty types.Type, pkg *types.Package, name string) types.Object 
 }
 
 // varHoldsMemory tells if the value of the package-level variable v can hold
-// memory that another package can write: its type does (holdsMemory), or
-// it is an error whose value is not errors.New with a constant (issue
-// #741): an error type of the package can be a pointer, which a type
-// assertion or errors.As gives to the importer. The dynamic type of
-// errors.New, *errors.errorString, has no field that another package can
-// write.
+// memory that another package can write: its type does (holdsMemory),
+// except for a variable of type error whose value is errors.New with a
+// constant (issue #741). An error type of the package can be a pointer,
+// which a type assertion or errors.As gives to the importer; the dynamic
+// type of errors.New, *errors.errorString, has no field that another
+// package can write. The exception is for the variable's own type only: an
+// error in a field or an element counts as memory.
 func (t *translator) varHoldsMemory(v *types.Var) bool {
-	if holdsMemory(v.Type(), map[types.Type]bool{}) {
-		return true
-	}
 	if !isError(v.Type()) {
-		return false
+		return holdsMemory(v.Type(), map[types.Type]bool{})
 	}
 	for _, f := range t.files {
 		for _, d := range f.Decls {
@@ -492,4 +497,40 @@ func (t *translator) varHoldsMemory(v *types.Var) bool {
 		}
 	}
 	return true
+}
+
+// importsModule tells if f imports a package of the module modPath (any
+// package, if modPath is ""). Only such a file can write a variable of a
+// package of the module, so the others are not kept.
+func importsModule(f *ast.File, modPath string) bool {
+	for _, imp := range f.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if modPath == "" || p == modPath || strings.HasPrefix(p, modPath+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// goModPath gives the module path in the go.mod file of root, or "" if it
+// cannot be read.
+func goModPath(root string) string {
+	src, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(src), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "module" {
+			p, err := strconv.Unquote(f[1])
+			if err != nil {
+				p = f[1]
+			}
+			return p
+		}
+	}
+	return ""
 }

@@ -50,6 +50,24 @@ func (e *E) Error() string { return "e" }
 // ErrP is an error whose value is a pointer: package w can reach it.
 var ErrP error = &E{N: 1}
 
+// Cfg holds an error that is a pointer in a field (issue #741).
+var Cfg = WithErr{Err: &E{N: 1}}
+
+// WithErr is a struct with an error field.
+type WithErr struct{ Err error }
+
+// Errs holds errors that are pointers in an array (issue #741).
+var Errs = [1]error{&E{N: 1}}
+
+// ErrNone is an error with no value: it is not errors.New.
+var ErrNone error
+
+// Dotdir is written by a package in a directory that starts with .
+var Dotdir = 1
+
+// Filed is written by a file that is a symlink.
+var Filed = 1
+
 // Hidden is written by a package in a testdata directory.
 var Hidden = 1
 
