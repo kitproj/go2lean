@@ -153,6 +153,7 @@ flag.FlagSet.Name	modelled	exact	FlagSet.lean:flagSetName	Stored flag set name
 flag.FlagSet.Parse	modelled	assumption	FlagMutation.lean:flagMutParse	Local set with ContinueOnError only: one registration of a distinct local int, bool or string and one Parse per block, error compared with nil or flag.ErrHelp (flagset.go). The text a failed Parse writes to os.Stderr is not modelled. run-diff: 1200 calls, 0 differ
 flag.FlagSet.Parsed	modelled	exact	FlagSet.lean:flagSetParsed	Stored parse status
 flag.FlagSet.StringVar	modelled	assumption	FlagMutation.lean:flagMutStringVar	Local set with ContinueOnError only: one registration of a distinct local int, bool or string and one Parse per block, error compared with nil or flag.ErrHelp (flagset.go). The text a failed Parse writes to os.Stderr is not modelled. run-diff: 1200 calls, 0 differ
+flag.FlagSet.Var	modelled	assumption	FlagMutation.lean:flagMutStringVar	A fresh local ContinueOnError set and an owned local named string with String and Set checked to match the built-in string flag callbacks
 flag.Int	havoc	havoc	Sys.lean:flagInt	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.IntVar	havoc	havoc	Os.lean:flagIntVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.NArg	havoc	havoc	Os.lean:flagNArg	Derived from an opaque positional argument list fixed for the run
@@ -456,6 +457,8 @@ path/filepath.ToSlash	modelled	exact	Path.lean:filepathSlash	Unix only, native s
 reflect.Indirect	modelled	exact	Reflect.lean:Value	Immediate local field selection or validity observation of a known concrete pointer; no retained arbitrary result (#791)
 reflect.Kind	modelled	exact	Reflect.lean:Ty.kind	A uint (UInt64) with the Go numbering; the constants, conversions, arithmetic, order and switch are those of uint; fmt of a Kind is rejected (#620)
 reflect.Kind.String	modelled	exact	ReflectText.lean:reflectKindString	Every value, unknown kinds as kindN (#620)
+reflect.StructTag	modelled	exact	Str.lean:GoString	A defined string type with byte semantics (#792)
+reflect.StructTag.Get	modelled	exact	ReflectTag.lean:reflectStructTagGet	Direct receiver calls; Go 1.24.11 scanning and unquoting, including malformed tags (#792)
 reflect.Type	modelled	exact	Reflect.lean:Ty	Option Ty: predeclared types other than complex, unnamed pointers, slices, arrays and maps of them, and package-scope non-generic named struct and interface descriptors reached through a concrete pointer; == and != (and switch) are type identity, with another Type or nil only; not a parameter of an exported function or a method, not an exported variable, not in an any or fmt (#620, #688)
 reflect.Type.Elem	modelled	exact	Reflect.lean:reflectTypeElem	Of a pointer, slice, array or map type; panics otherwise (#620)
 reflect.Type.Field	modelled	exact	Reflect.lean:Ty	Direct Name, Tag and PkgPath fields of a statically selected, known local struct descriptor only; no standalone StructField (#791)
