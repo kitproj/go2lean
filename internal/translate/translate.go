@@ -732,6 +732,7 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.IsInt64":             {lean: "Std.bigIntIsInt64"},
 	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
+	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1827,6 +1828,7 @@ func (t *translator) run() (*Result, error) {
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
 	t.findStateVars(varDecls, allFuncs)
+	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.findHeap(funcs)
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
@@ -2087,6 +2089,14 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 				}
 			}
 			if c, ok := n.(*ast.CallExpr); ok {
+				// encoding/json.Marshal calls the statically selected MarshalText.
+				if method := t.json.marshalText[c]; method != nil {
+					if callee := byObj[method]; callee != nil {
+						visit(callee)
+					} else {
+						t.rejectJSONMarshalText(c, "the selected MarshalText method has no translated body")
+					}
+				}
 				if fn := t.calledFunc(c); fn != nil {
 					if callee, ok := byObj[fn]; ok {
 						visit(callee)
