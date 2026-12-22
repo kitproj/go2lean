@@ -72,7 +72,7 @@ type localType struct {
 // pure, and can implement any interface.
 func unknownLocalTypes(p *types.Package, why string) []localType {
 	ty := types.NewNamed(types.NewTypeName(token.NoPos, p, "(a type that only its package sees)", nil), types.NewStruct(nil, nil), nil)
-	return []localType{{ty: ty, hook: "String", why: "go2lean does not know the types that only package " + p.Path() + " sees (" + why + ")", unknown: true}}
+	return []localType{{ty: ty, hook: "String", holder: ty, why: "go2lean does not know the types that only package " + p.Path() + " sees (" + why + ")", unknown: true}}
 }
 
 // implements tells if l has each method of u. The names decide, as the type

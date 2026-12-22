@@ -107,7 +107,7 @@ func f[T any]() any {
 // that can implement any interface, not an empty list (issue #816).
 func TestFindLocalTypesPanic(t *testing.T) {
 	dt := &translator{pkg: types.NewPackage("example.com/p", "p")} // no info: it panics
-	if got := dt.findLocalTypes(); len(got) != 1 || !got[0].unknown || got[0].hook == "" {
+	if got := dt.findLocalTypes(); len(got) != 1 || !got[0].unknown || got[0].hook == "" || got[0].holder == nil {
 		t.Errorf("findLocalTypes() = %v, want one unknown hook", got)
 	}
 }
