@@ -177,7 +177,7 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("refute ./regr.Next 4 = %d:\n%s", code, out)
 	}
 	// run-diff does not make or build the models of the other packages.
-	pkgs := []string{"regs", "nest", "v2", "same"}
+	pkgs := []string{"regs", "nest", "v2", "same", "anyq"}
 	build := []string{"build"}
 	for _, p := range pkgs {
 		if out, code := go2lean("gen", "./"+p); code != 0 {
@@ -190,6 +190,13 @@ func TestMultiPkg(t *testing.T) {
 	}
 	for _, p := range pkgs {
 		out, code := go2lean("run-diff", "-cases", "8", "./"+p)
+		if p == "anyq" {
+			// Each call of F gives a value that the model side cannot print.
+			if code != 1 || !strings.Contains(out, "16 calls, 8 with different results") || !strings.Contains(out, "«no instance»") {
+				t.Errorf("run-diff ./anyq = %d:\n%s", code, out)
+			}
+			continue
+		}
 		if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, ": 0 calls") {
 			t.Errorf("run-diff ./%s = %d:\n%s", p, code, out)
 		}

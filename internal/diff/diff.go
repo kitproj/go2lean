@@ -1338,6 +1338,11 @@ func callStringAs(fn translate.Func, args []value, plain bool) string {
 	return fn.Name + "(" + strings.Join(ss, ", ") + ")"
 }
 
+// noInstance is the text of a value in an any that the Lean side cannot print.
+// Go cannot give it, as go2leanEsc escapes each byte that is not ASCII. So
+// such a value always shows as a difference, never as an agreement.
+const noInstance = "«no instance»"
+
 // leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
 func leanShowAny(cases []translate.AnyCase) string {
 	var b strings.Builder
@@ -1346,7 +1351,7 @@ func leanShowAny(cases []translate.AnyCase) string {
 		if leanPrints(c.Type) {
 			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
 		} else {
-			fmt.Fprintf(&b, "  | .%s _ => \"?\"\n", c.Ctor)
+			fmt.Fprintf(&b, "  | .%s _ => %q\n", c.Ctor, noInstance)
 		}
 	}
 	b.WriteString("⟩\n")
