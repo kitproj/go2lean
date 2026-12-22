@@ -12,7 +12,7 @@ import (
 // Such a function can run in Go even when its translation (including its
 // alias checks) is dropped. Reject at the storage declaration, so only
 // proofs depending on that storage are affected (#723).
-func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequential []*ast.FuncDecl) {
+func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequential, inits []*ast.FuncDecl) {
 	// The ordinary package state scan sees allFuncs, including system
 	// members. Only sequential functions have parameter write analysis.
 	stateScanned := map[*ast.FuncDecl]bool{}
@@ -29,6 +29,12 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 				delete(analyzed, fn)
 				trusted[fn] = true
 			}
+		}
+	}
+	initialized := map[types.Object]bool{}
+	for _, fd := range inits {
+		for obj := range t.writtenVars(fd.Body) {
+			initialized[obj] = true
 		}
 	}
 	vars := map[types.Object]*ast.ValueSpec{}
@@ -60,7 +66,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 			}
 			if id, ok := n.(*ast.Ident); ok {
 				o := t.info.Uses[id]
-				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && (writes[o] || t.mayExposeStorage(id, stack, analyzed)) {
+				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && (writes[o] || t.mayExposeStorage(id, stack, analyzed, initialized)) {
 					t.unsupportedIn(vs, fmt.Sprintf("package storage of %s may escape through %s at %s, even if left out of the model (issue #723)", id.Name, d.obj.Name(), t.fset.Position(id.Pos())), issuePkgState)
 					t.stateRejected[vs] = true
 				}
@@ -75,7 +81,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 // shares memory. Even a scalar can escape by address or a method value,
 // and slicing an array shares its backing storage. Fail closed on calls
 // and stores unless the operation itself guarantees a detached value.
-func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed map[types.Object]bool) bool {
+func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed, initialized map[types.Object]bool) bool {
 	for i := len(stack) - 1; i >= 0; i-- {
 		switch x := stack[i].(type) {
 		case *ast.ParenExpr:
@@ -157,7 +163,7 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed map
 		}
 		break
 	}
-	if id, ok := e.(*ast.Ident); ok && isError(t.info.TypeOf(id)) && !t.isStateObj(t.info.Uses[id]) {
+	if id, ok := e.(*ast.Ident); ok && isError(t.info.TypeOf(id)) && !t.isStateObj(t.info.Uses[id]) && !initialized[t.info.Uses[id]] {
 		for _, d := range t.scope.decls {
 			if vs, ok := d.node.(*ast.ValueSpec); ok && d.obj == t.info.Uses[id] && len(vs.Names) == 1 && len(vs.Values) == 1 && isSentinelInit(t.info, vs.Values[0]) {
 				return false

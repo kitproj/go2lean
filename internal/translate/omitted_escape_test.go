@@ -97,16 +97,26 @@ func First() int { return data[0] }
 }
 
 func TestOmittedErrorStorage(t *testing.T) {
-	src := `package p
+	const declarations = `
 type Thing struct{ Text string }
 func (t *Thing) Error() string { return t.Text }
-var data error = &Thing{"one"}
 func Expose(out func(error)) { out(data); select{} }
 //lean:ensures result == "one"
 func First() string { return data.Error() }
 `
-	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
-	if err == nil || !strings.Contains(err.Error(), "package storage") {
-		t.Fatalf("want package storage diagnostic, got %v", err)
+	tests := map[string]string{
+		"pointer initializer": `var data error = &Thing{"one"}`,
+		"sentinel overwritten by init": `import "errors"
+var data error = errors.New("one")
+func init() { data = &Thing{"one"} }`,
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			src := "package p\n" + setup + "\n" + declarations
+			_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+			if err == nil || !strings.Contains(err.Error(), "package storage") {
+				t.Fatalf("want package storage diagnostic, got %v", err)
+			}
+		})
 	}
 }
