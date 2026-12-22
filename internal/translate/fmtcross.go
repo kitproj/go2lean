@@ -3,6 +3,7 @@ package translate
 import (
 	"go/ast"
 	"go/types"
+	"slices"
 )
 
 // Values that cross into code that another package translates (issue #667).
@@ -146,41 +147,92 @@ func (t *translator) checkCrossTypeArgs(id *ast.Ident) {
 
 // crossReject records the error if a value of type ty, given to code of
 // another package as what, can be printed with a method that the model
-// drops. A type that holds an interface, a type parameter or a function can
-// carry any type of the program. A type that pkg (the package of the
-// callee, nil if not known) sees is left to the fmt guard of pkg.
+// drops, and the fmt guard of pkg (the package of the callee, nil if not
+// known) does not find that. The guard of pkg follows an interface to the
+// types that pkg sees, so what it misses is a type that pkg does not see and
+// from which fmt reaches such a method (crossHookOf). A value that holds an
+// interface, a type parameter or a function can carry any type of the
+// program, and so can a value with a method that gives or takes one
+// (Unwrap() error); any other value has only the types that fmt reaches from
+// ty.
 func (t *translator) crossReject(at ast.Node, ty types.Type, callee, what string, pkg *types.Package) bool {
-	h, holder := "", types.Type(nil)
-	if !opensType(ty, map[types.Type]bool{}) {
-		h, holder = t.fmtHookOf(ty, map[types.Type]bool{})
-	}
-	if h == "" || holder == nil || t.seenBy(pkg, holder) {
-		if h == "" && !opensType(ty, map[types.Type]bool{}) {
+	var in types.Type
+	var h foundHook
+	visit := func(ty types.Type) bool {
+		if t.seenBy(pkg, ty) {
 			return false
 		}
-		// Any type that pkg does not see.
-		h, holder = "", nil
-		for _, m := range t.methodTypes() {
-			if t.seenBy(pkg, m.ty) {
-				continue
-			}
-			if h = t.fmtHook(m.ty); h != "" {
-				holder = m.ty
+		in, h = ty, t.found(t.crossHookOf(ty))
+		return h.name != ""
+	}
+	local := func(l *localType) bool {
+		if seesPackage(pkg, l.pkg) {
+			return false
+		}
+		in, h = l.ty, l.cross
+		return h.name != ""
+	}
+	open := opensType(ty, map[types.Type]bool{}) ||
+		t.fmtReach(ty, map[types.Type]bool{}, methodsOpen, func(*localType) bool { return true })
+	if !open {
+		t.fmtReach(ty, map[types.Type]bool{}, visit, local)
+	} else if !slices.ContainsFunc(t.methodTypes(), func(m methodType) bool { return visit(m.ty) }) {
+		ls := t.depLocalTypes()
+		for i := range ls {
+			if local(&ls[i]) {
 				break
 			}
 		}
-		if h == "" {
-			return false
+	}
+	if h.name == "" {
+		return false
+	}
+	inside := ""
+	if !types.Identical(in, h.holder) {
+		inside = ", inside a value of type " + types.TypeString(in, t.qualifier)
+	}
+	t.unsupportedFix(at, "a value with a user-defined "+h.name+" method given to code of another package",
+		what+" of "+callee+" has the type "+types.TypeString(ty, t.qualifier)+", which can be printed by the "+h.name+" method of "+types.TypeString(h.holder, t.qualifier)+inside+" ("+h.why+"). That code can print it with fmt, its fmt guard does not see this type, and the model of the print call does not run the method, so an effect of it (a write of a variable, a panic) is lost (issue #667)",
+		"Make the "+h.name+" method pure, or pass a value of a type that has no such method (a string, the fields), or call a function of this package")
+	return true
+}
+
+// crossHookOf is fmtHookOf for a type that the code that prints it does not
+// see: the guard of that code misses what fmt reaches from it. A type with no
+// methods gives "": it can only be in an empty interface, for which that
+// guard takes each type that it sees, and a type inside it that it does not
+// see counts by itself. If the type has a String or an Error, fmt calls that
+// one, and it prints what is inside only for a verb that does not (%#v, %d),
+// for which it calls GoString or Format alone.
+func (t *translator) crossHookOf(ty types.Type) (string, types.Type) {
+	ms := types.NewMethodSet(ty)
+	if ms.Len() == 0 {
+		return "", nil
+	}
+	if h := t.fmtHook(ty); h != "" {
+		return h, ty
+	}
+	text := false
+	for i := 0; i < ms.Len(); i++ {
+		fn, ok := ms.At(i).Obj().(*types.Func)
+		if ok && (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn) {
+			text = true
 		}
 	}
-	why := "it has a Format or GoString method"
-	if h == "String" || h == "Error" {
-		why = t.fmtWhy
+	return t.fmtHookIn(ty, text, map[types.Type]bool{})
+}
+
+// methodsOpen tells if a method of ty has a parameter or a result that can
+// hold a value of any type (opensType).
+func methodsOpen(ty types.Type) bool {
+	ms := types.NewMethodSet(ty)
+	for i := 0; i < ms.Len(); i++ {
+		sig, ok := ms.At(i).Type().(*types.Signature)
+		if ok && (opensType(sig.Params(), map[types.Type]bool{}) || opensType(sig.Results(), map[types.Type]bool{})) {
+			return true
+		}
 	}
-	t.unsupportedFix(at, "a value with a user-defined "+h+" method given to code of another package",
-		what+" of "+callee+" has the type "+types.TypeString(ty, t.qualifier)+", which can be printed by the "+h+" method of "+types.TypeString(holder, t.qualifier)+" ("+why+"). That code can print it with fmt, its fmt guard does not see this type, and the model of the print call does not run the method, so an effect of it (a write of a variable, a panic) is lost (issue #667)",
-		"Make the "+h+" method pure, or pass a value of a type that has no such method (a string, the fields), or call a function of this package")
-	return true
+	return false
 }
 
 // opensType tells if a value of type ty can hold a value of a type that the
@@ -242,7 +294,15 @@ func (t *translator) seenBy(pkg *types.Package, ty types.Type) bool {
 	if !ok || pkg == nil || n.Obj().Pkg() == nil {
 		return false
 	}
-	want := n.Obj().Pkg()
+	return seesPackage(pkg, n.Obj().Pkg())
+}
+
+// seesPackage tells if want is pkg or a package that pkg imports, directly or
+// not. pkg nil (not known) sees nothing.
+func seesPackage(pkg, want *types.Package) bool {
+	if pkg == nil {
+		return false
+	}
 	seen := map[*types.Package]bool{}
 	var visit func(p *types.Package) bool
 	visit = func(p *types.Package) bool {

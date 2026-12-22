@@ -89,6 +89,11 @@ func isTypeParam(ty types.Type) bool {
 // (its method set) and that the model drops: "Format", "GoString", or a
 // "String" or "Error" that is not pure (fmtpure.go), or "" if it has none.
 func (t *translator) fmtHook(ty types.Type) string {
+	return t.fmtHookKind(ty, false)
+}
+
+// fmtHookKind is fmtHook; with goOnly, only for Format and GoString.
+func (t *translator) fmtHookKind(ty types.Type, goOnly bool) string {
 	ms := types.NewMethodSet(ty)
 	for i := 0; i < ms.Len(); i++ {
 		fn, ok := ms.At(i).Obj().(*types.Func)
@@ -100,7 +105,7 @@ func (t *translator) fmtHook(ty types.Type) string {
 			return "Format"
 		case fn.Name() == "GoString" && isGoStringMethod(fn):
 			return "GoString"
-		case (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn):
+		case !goOnly && (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn):
 			// fmtpure.go: fmt calls them too, and the model drops their effects.
 			if why := t.impurity(fn); why != "" {
 				t.fmtWhy = fn.Name() + " method that is not pure: " + why
@@ -246,7 +251,10 @@ func (t *translator) depLocalTypes() []localType {
 				if names := q.Scope().Names(); len(names) > 0 {
 					at = q.Scope().Lookup(names[0]).Pos()
 				}
-				out = append(out, t.depModelOfPkg(q, at).localTypes...)
+				for _, l := range t.depModelOfPkg(q, at).localTypes {
+					l.pkg = q
+					out = append(out, l)
+				}
 			}
 			visit(q)
 		}
@@ -256,95 +264,126 @@ func (t *translator) depLocalTypes() []localType {
 	return out
 }
 
-// fmtHookOf tells if fmt can call Format or GoString of a user-defined type
-// when it prints a value of type ty, and gives the method and the type that
-// has it, or "" if not.
+// fmtHookOf tells if fmt can call Format or GoString of a user-defined type,
+// or a String or Error that is not pure, when it prints a value of type ty,
+// and gives the method and the type that has it, or "" if not.
 func (t *translator) fmtHookOf(ty types.Type, seen map[types.Type]bool) (hook string, holder types.Type) {
+	return t.fmtHookIn(ty, false, seen)
+}
+
+// fmtHookIn is fmtHookOf; with goOnly, only for Format and GoString.
+func (t *translator) fmtHookIn(ty types.Type, goOnly bool, seen map[types.Type]bool) (hook string, holder types.Type) {
+	t.fmtReach(ty, seen, func(ty types.Type) bool {
+		if hook = t.fmtHookKind(ty, goOnly); hook != "" {
+			holder = ty
+		}
+		return hook != ""
+	}, func(l *localType) bool {
+		h := l.hook
+		if goOnly {
+			h = l.goHook
+		}
+		if h.name == "" {
+			return false
+		}
+		hook, holder = h.name, h.holder
+		t.fmtWhy = h.why
+		return true
+	})
+	return hook, holder
+}
+
+// fmtReach is the one rule for which types fmt can reach when it prints a
+// value of type ty. It calls visit for each type that can have methods that
+// fmt calls: a type of the program with a name, or a pointer to one, and a
+// struct with no name, or a pointer to one; and local for each type that only
+// another package of the program sees (depLocalTypes). It stops, and gives
+// true, when one of them gives true. It follows
+//   - a pointer, also inside a value: fmt prints an address there, but it
+//     calls the methods of the pointer;
+//   - the elements of a slice and an array, and the keys and values of a map;
+//   - the fields of a struct (fmtReachFields), of a generic type with its type
+//     arguments;
+//   - an interface or a type parameter: each type that implements it
+//     (methodTypes, depLocalTypes);
+//   - each result of a tuple, f(g()).
+//
+// It does not follow a channel or a function: fmt prints an address. Nor does
+// it know what the String of a type of the standard library prints (issue
+// #826).
+func (t *translator) fmtReach(ty types.Type, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
 	ty = types.Unalias(ty)
 	if seen[ty] {
-		return "", nil
+		return false
 	}
 	seen[ty] = true
-	if n, ok := ty.(*types.Named); ok {
-		if t.userType(n) {
-			if h := t.fmtHook(n); h != "" {
-				return h, n
-			}
-		}
-	}
-	if t.unnamedStruct(ty) {
-		// An embedded field gives its methods to it (issue #819).
-		if h := t.fmtHook(ty); h != "" {
-			return h, ty
-		}
+	if t.canHaveMethods(ty) && visit(ty) {
+		return true
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Tuple:
 		// fmt.Println(f()) with an f that has several results (issue #808).
 		for i := 0; i < u.Len(); i++ {
-			if h, hv := t.fmtHookOf(u.At(i).Type(), seen); h != "" {
-				return h, hv
+			if t.fmtReach(u.At(i).Type(), seen, visit, local) {
+				return true
 			}
 		}
 	case *types.Pointer:
-		if _, isNamed := ty.(*types.Named); !isNamed {
-			if n, ok := types.Unalias(u.Elem()).(*types.Named); ok && t.userType(n) {
-				if h := t.fmtHook(u); h != "" {
-					return h, u
-				}
-			}
-		}
-		return t.fmtHookOf(u.Elem(), seen)
+		return t.fmtReach(u.Elem(), seen, visit, local)
 	case *types.Slice:
-		return t.fmtHookOf(u.Elem(), seen)
+		return t.fmtReach(u.Elem(), seen, visit, local)
 	case *types.Array:
-		return t.fmtHookOf(u.Elem(), seen)
+		return t.fmtReach(u.Elem(), seen, visit, local)
 	case *types.Map:
-		if h, hv := t.fmtHookOf(u.Key(), seen); h != "" {
-			return h, hv
-		}
-		return t.fmtHookOf(u.Elem(), seen)
+		return t.fmtReach(u.Key(), seen, visit, local) || t.fmtReach(u.Elem(), seen, visit, local)
 	case *types.Struct:
-		return t.fmtHookOfFields(u, seen)
+		return t.fmtReachFields(u, seen, visit, local)
 	case *types.Interface:
-		return t.fmtHookOfInterface(ty, u, seen)
+		return t.fmtReachInterface(u, seen, visit, local)
 	}
-	return "", nil
+	return false
 }
 
-// unnamedStruct tells if ty is a struct type with no name, or a pointer to one.
-func (t *translator) unnamedStruct(ty types.Type) bool {
+// canHaveMethods tells if ty is a type that fmtReach visits.
+func (t *translator) canHaveMethods(ty types.Type) bool {
+	if n, ok := ty.(*types.Named); ok {
+		return t.userType(n)
+	}
 	if p, ok := ty.(*types.Pointer); ok {
 		ty = types.Unalias(p.Elem())
+		if n, ok := ty.(*types.Named); ok {
+			return t.userType(n)
+		}
 	}
+	// An embedded field gives its methods to a struct with no name (issue #819).
 	_, ok := ty.(*types.Struct)
 	return ok
 }
 
-// fmtHookOfFields is fmtHookOf for the fields of a struct. fmt does not call
+// fmtReachFields is fmtReach for the fields of a struct. fmt does not call
 // a method of an unexported field, nor of a value inside it, except: package
 // reflect gives access to the exported fields of a struct that is embedded,
 // also if the embedded field is unexported. Only if it is a struct itself:
 // fmt does not follow a pointer inside a value, and the elements of an
 // embedded slice, array or map and the value of an embedded interface stay
 // without access.
-func (t *translator) fmtHookOfFields(u *types.Struct, seen map[types.Type]bool) (string, types.Type) {
+func (t *translator) fmtReachFields(u *types.Struct, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
 	for i := 0; i < u.NumFields(); i++ {
 		v := u.Field(i)
-		h, hv := "", types.Type(nil)
 		if v.Exported() {
-			h, hv = t.fmtHookOf(v.Type(), seen)
+			if t.fmtReach(v.Type(), seen, visit, local) {
+				return true
+			}
 		} else if st, ok := v.Type().Underlying().(*types.Struct); ok && v.Embedded() {
-			h, hv = t.fmtHookOfFields(st, seen)
-		}
-		if h != "" {
-			return h, hv
+			if t.fmtReachFields(st, seen, visit, local) {
+				return true
+			}
 		}
 	}
-	return "", nil
+	return false
 }
 
-// fmtHookOfInterface follows an interface: any type of the program that
+// fmtReachInterface follows an interface: any type of the program that
 // implements it, as a value or through a pointer, with a name or without
 // (methodTypes). For an empty interface, the named types are enough: what
 // fmt calls on a struct with no name is a method of a type in it.
@@ -352,28 +391,21 @@ func (t *translator) fmtHookOfFields(u *types.Struct, seen map[types.Type]bool) 
 // followed by its origin (issue #659): any instantiation of it can reach
 // the interface, through a type parameter, and the methods of the origin are
 // those of each instantiation.
-func (t *translator) fmtHookOfInterface(ty types.Type, u *types.Interface, seen map[types.Type]bool) (string, types.Type) {
+func (t *translator) fmtReachInterface(u *types.Interface, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
 	for _, m := range t.methodTypes() {
 		if u.NumMethods() == 0 && m.named != nil || u.NumMethods() > 0 && m.implements(u) {
-			if h, hv := t.fmtHookOf(m.ty, seen); h != "" {
-				return h, hv
+			if t.fmtReach(m.ty, seen, visit, local) {
+				return true
 			}
 		}
 	}
-	return t.depLocalHook(u)
-}
-
-// depLocalHook gives the hook of a type of depLocalTypes that implements u.
-func (t *translator) depLocalHook(u *types.Interface) (string, types.Type) {
-	for _, l := range t.depLocalTypes() {
-		if l.hook != "" && l.implements(u) {
-			if l.hook == "String" || l.hook == "Error" {
-				t.fmtWhy = l.why
-			}
-			return l.hook, l.holder
+	ls := t.depLocalTypes()
+	for i := range ls {
+		if ls[i].implements(u) && local(&ls[i]) {
+			return true
 		}
 	}
-	return "", nil
+	return false
 }
 
 // mayImplement tells if c (n or a pointer to n) implements u, or, if n is

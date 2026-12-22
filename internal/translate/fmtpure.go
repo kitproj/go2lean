@@ -291,7 +291,13 @@ func (t *translator) errorHook(errType *types.Interface) (string, types.Type) {
 			return h, m.ty
 		}
 	}
-	return t.depLocalHook(errType)
+	for _, l := range t.depLocalTypes() {
+		if l.hook.name != "" && l.implements(errType) {
+			t.fmtWhy = l.hook.why
+			return l.hook.name, l.hook.holder
+		}
+	}
+	return "", nil
 }
 
 // funcLabel names a function or a method of the package for a message:

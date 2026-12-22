@@ -14,7 +14,8 @@ import (
 // String or Error is not pure is rejected where it crosses into a, whose fmt
 // guard does not see its type. Run with -update to write the expected files.
 func TestFmtCross(t *testing.T) {
-	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "localfield", "embed", "localdepold", "localdepbool", "anon", "anoncross"} {
+	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "localfield", "embed", "localdepold", "localdepbool", "anon", "anoncross",
+		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -107,7 +108,7 @@ func f[T any]() any {
 // that can implement any interface, not an empty list (issue #816).
 func TestFindLocalTypesPanic(t *testing.T) {
 	dt := &translator{pkg: types.NewPackage("example.com/p", "p")} // no info: it panics
-	if got := dt.findLocalTypes(); len(got) != 1 || !got[0].unknown || got[0].hook == "" || got[0].holder == nil {
+	if got := dt.findLocalTypes(); len(got) != 1 || !got[0].unknown || got[0].hook.name == "" || got[0].goHook.name == "" || got[0].cross.name == "" {
 		t.Errorf("findLocalTypes() = %v, want one unknown hook", got)
 	}
 }
