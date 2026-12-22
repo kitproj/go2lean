@@ -1,5 +1,5 @@
 // Package anon prints structs with no name of another package (issue #819).
-// Hid and Pure are not in the errors.
+// Hid, Pure and EmbP are not in the errors.
 package anon
 
 import (
@@ -19,6 +19,7 @@ func Run() int {
 	fmt.Println(depanon.Range())
 	fmt.Println(depanon.Clos())
 	fmt.Println(depanon.Gen())
+	fmt.Println(depanon.Emb())
 	fmt.Println(depanon.Pair())
 	return depanon.Count() - before
 }
@@ -27,4 +28,5 @@ func Run() int {
 func OK() {
 	fmt.Println(depanon.Hid())
 	fmt.Println(depanon.Pure())
+	fmt.Println(depanon.EmbP())
 }

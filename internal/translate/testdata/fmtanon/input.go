@@ -1,6 +1,6 @@
 // Package fmtanon prints values of structs with no name that implement an
 // interface through an embedded field, and that fmt prints with a String that
-// writes a variable (issue #819). Hid and Pure are not in the errors.
+// writes a variable (issue #819). Hid, Pure and EmbP are not in the errors.
 package fmtanon
 
 import "fmt"
@@ -28,6 +28,8 @@ type (
 	IRange interface{ Range() int }
 	IClos  interface{ Clos() int }
 	IGen   interface{ Gen() int }
+	IEmb   interface{ Emb() int }
+	IEmbP  interface{ EmbP() int }
 	IHid   interface{ Hid() int }
 	IPure  interface{ Pure() int }
 )
@@ -41,6 +43,8 @@ type (
 	BRange struct{}
 	BClos  struct{}
 	BGen   struct{}
+	BEmb   struct{}
+	BEmbP  struct{}
 	BHid   struct{}
 	BPure  struct{}
 )
@@ -53,6 +57,8 @@ func (BPtrS) PtrS() int   { return 1 }
 func (BRange) Range() int { return 1 }
 func (BClos) Clos() int   { return 1 }
 func (BGen) Gen() int     { return 1 }
+func (BEmb) Emb() int     { return 1 }
+func (BEmbP) EmbP() int   { return 1 }
 func (BHid) Hid() int     { return 1 }
 func (BPure) Pure() int   { return 1 }
 
@@ -144,6 +150,29 @@ func Gen() IGen {
 	}{}
 }
 
+type inner struct{ V A }
+
+// Emb embeds a struct with an unexported name: fmt calls the methods of its
+// exported fields.
+//
+//lean:trusted
+func Emb() IEmb {
+	return struct {
+		BEmb
+		inner
+	}{}
+}
+
+// EmbP embeds a pointer to it: fmt does not follow it.
+//
+//lean:trusted
+func EmbP() IEmbP {
+	return struct {
+		BEmbP
+		*inner
+	}{inner: &inner{}}
+}
+
 // Pair gives the value of Field as the second of two results.
 //
 //lean:trusted
@@ -177,6 +206,7 @@ func Run() int {
 	fmt.Println(Range())
 	fmt.Println(Clos())
 	fmt.Println(Gen())
+	fmt.Println(Emb())
 	fmt.Println(Pair())
 	return N
 }
@@ -185,4 +215,5 @@ func Run() int {
 func OK() {
 	fmt.Println(Hid())
 	fmt.Println(Pure())
+	fmt.Println(EmbP())
 }

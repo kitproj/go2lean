@@ -64,12 +64,21 @@ type localType struct {
 	holder  types.Type      // the type that has the method hook
 	why     string          // why the model drops it
 	methods map[string]bool // the names of the methods of ty
+	unknown bool            // the types are not known: it can implement any interface
+}
+
+// unknownLocalTypes stands for the types of package p that its importers do
+// not see, if go2lean cannot find them: any of them can have a String that is not
+// pure, and can implement any interface.
+func unknownLocalTypes(p *types.Package, why string) []localType {
+	ty := types.NewNamed(types.NewTypeName(token.NoPos, p, "(a type that only its package sees)", nil), types.NewStruct(nil, nil), nil)
+	return []localType{{ty: ty, hook: "String", why: "go2lean does not know the types that only package " + p.Path() + " sees (" + why + ")", unknown: true}}
 }
 
 // implements tells if l has each method of u. The names decide, as the type
 // is of another type check.
 func (l localType) implements(u *types.Interface) bool {
-	for i := 0; i < u.NumMethods(); i++ {
+	for i := 0; i < u.NumMethods() && !l.unknown; i++ {
 		if !l.methods[u.Method(i).Name()] {
 			return false
 		}
@@ -82,7 +91,7 @@ func (l localType) implements(u *types.Interface) bool {
 func (dt *translator) findLocalTypes() (out []localType) {
 	defer func() {
 		if r := recover(); r != nil {
-			out = nil
+			out = unknownLocalTypes(dt.pkg, dt.internalError(r).Error())
 		}
 	}()
 	for _, m := range dt.methodTypes() {
@@ -155,26 +164,31 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	m := &depModel{}
 	// Set first, so that a cycle that go list would reject cannot loop.
 	t.opts.depModels[p.Path()] = m
+	// fail is for a package that go2lean cannot read or type-check. Go can
+	// compile it, so its types that this package does not see can still
+	// reach a print call.
+	fail := func(err error) *depModel {
+		m.err = err
+		m.localTypes = unknownLocalTypes(p, err.Error())
+		return m
+	}
 	dir := t.opts.goPackages[p.Path()].Dir
 	if dir == "" {
 		if !at.IsValid() {
-			m.err = fmt.Errorf("the directory of package %s is not known", p.Path())
-			return m
+			return fail(fmt.Errorf("the directory of package %s is not known", p.Path()))
 		}
 		dir = filepath.Dir(t.fset.Position(at).Filename)
 	}
 	srcs, err := readDir(dir)
 	if err != nil {
-		m.err = err
-		return m
+		return fail(err)
 	}
 	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs, depModels: t.opts.depModels}
 	dt, err := check(srcs, opts)
 	if err != nil {
-		m.err = err
-		return m
+		return fail(err)
 	}
 	res, err := func() (res *Result, err error) {
 		defer func() {

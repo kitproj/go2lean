@@ -305,13 +305,7 @@ func (t *translator) fmtHookOf(ty types.Type, seen map[types.Type]bool) (hook st
 		}
 		return t.fmtHookOf(u.Elem(), seen)
 	case *types.Struct:
-		for i := 0; i < u.NumFields(); i++ {
-			if v := u.Field(i); v.Exported() {
-				if h, hv := t.fmtHookOf(v.Type(), seen); h != "" {
-					return h, hv
-				}
-			}
-		}
+		return t.fmtHookOfFields(u, seen)
 	case *types.Interface:
 		return t.fmtHookOfInterface(ty, u, seen)
 	}
@@ -325,6 +319,29 @@ func (t *translator) unnamedStruct(ty types.Type) bool {
 	}
 	_, ok := ty.(*types.Struct)
 	return ok
+}
+
+// fmtHookOfFields is fmtHookOf for the fields of a struct. fmt does not call
+// a method of an unexported field, nor of a value inside it, except: package
+// reflect gives access to the exported fields of a struct that is embedded,
+// also if the embedded field is unexported. Only if it is a struct itself:
+// fmt does not follow a pointer inside a value, and the elements of an
+// embedded slice, array or map and the value of an embedded interface stay
+// without access.
+func (t *translator) fmtHookOfFields(u *types.Struct, seen map[types.Type]bool) (string, types.Type) {
+	for i := 0; i < u.NumFields(); i++ {
+		v := u.Field(i)
+		h, hv := "", types.Type(nil)
+		if v.Exported() {
+			h, hv = t.fmtHookOf(v.Type(), seen)
+		} else if st, ok := v.Type().Underlying().(*types.Struct); ok && v.Embedded() {
+			h, hv = t.fmtHookOfFields(st, seen)
+		}
+		if h != "" {
+			return h, hv
+		}
+	}
+	return "", nil
 }
 
 // fmtHookOfInterface follows an interface: any type of the program that
