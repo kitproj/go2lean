@@ -103,3 +103,23 @@ func Observe() string {
 		t.Fatalf("expected the ordinary Var method:\n%s", res.Gen)
 	}
 }
+
+func TestFlagFactoryKeepsLocalCall(t *testing.T) {
+	src := `package flag
+
+import stdflag "flag"
+
+func NewFlagSet(string, int) *stdflag.FlagSet {
+	return stdflag.NewFlagSet("local", stdflag.ContinueOnError)
+}
+
+func Observe() string { return NewFlagSet("argument", 0).Name() }
+`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Gen, "(← NewFlagSet ") {
+		t.Fatalf("expected Observe to call the local constructor:\n%s", res.Gen)
+	}
+}
