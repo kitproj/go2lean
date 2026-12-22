@@ -313,7 +313,9 @@ func (f *funcCtx) recPrelude(name string, binders, params []string, resultType s
 	fmt.Fprintf(&b, "/-- The `//lean:decreases` measure of `%s`. -/\n", goName)
 	fmt.Fprintf(&b, "@[go_simp] abbrev %s.measure %s : Nat := %s\n\n", name, bs, f.recMeasure)
 	fmt.Fprintf(&b, "/-- A recursive call of `%s` whose measure does not get smaller: the model does not know what it does. -/\n", goName)
-	fmt.Fprintf(&b, "opaque %s.notDecreasing %s : GoM %s :=\n  placeholderOn %q %s fun _ => default\n\n", name, bs, atom(resultType), name+notDecreasing, arg)
+	// The panic has the name too: go2lean run-diff reads it from the result
+	// of a call that Lean computed once, which prints the placeholder once.
+	fmt.Fprintf(&b, "opaque %s.notDecreasing %s : GoM %s :=\n  placeholderOn %q %s fun _ => .error (.panic %q)\n\n", name, bs, atom(resultType), name+notDecreasing, arg, StopPrefix+name+notDecreasing)
 	fmt.Fprintf(&b, "/-- A proof must show that `%s` makes no such call. -/\n", goName)
 	fmt.Fprintf(&b, "@[spec] theorem %s.notDecreasing_spec %s :\n    ⦃ False ⦄ %s.notDecreasing %s ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩\n", name, bs, name, ps)
 	return b.String()
@@ -322,6 +324,9 @@ func (f *funcCtx) recPrelude(name string, binders, params []string, resultType s
 // notDecreasing ends the name of the placeholder of a recursive call whose
 // measure does not get smaller.
 const notDecreasing = ".notDecreasing"
+
+// StopPrefix starts the message of the panic of that placeholder.
+const StopPrefix = "go2lean: "
 
 // IsNotDecreasing tells if a placeholder of the model is that of a recursive
 // call whose measure does not get smaller.

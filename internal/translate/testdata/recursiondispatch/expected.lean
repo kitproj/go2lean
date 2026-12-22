@@ -51,6 +51,15 @@ abbrev B.V.spec : Prop :=
   ∀ (b : B),
     ⦃ True ⦄ B.V b ⦃ fun _ => True ⦄
 
+/-- `func late(n int) int` (input.go:54) -/
+def late (n : Int64) : GoM Int64 := do
+  return n
+
+/-- The contract of `late`. -/
+abbrev late.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ late n ⦃ fun _ => True ⦄
+
 /-- The dispatch of `I.V` to the implementations. -/
 @[spec] def I.V (x : I) : GoM Int64 :=
   match x with
@@ -63,7 +72,7 @@ abbrev B.V.spec : Prop :=
 
 /-- A recursive call of `F` whose measure does not get smaller: the model does not know what it does. -/
 opaque F.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
-  placeholderOn "F.notDecreasing" (i, n) fun _ => default
+  placeholderOn "F.notDecreasing" (i, n) fun _ => .error (.panic "go2lean: F.notDecreasing")
 
 /-- A proof must show that `F` makes no such call. -/
 @[spec] theorem F.notDecreasing_spec (i : I) (n : Int64) :
@@ -74,7 +83,7 @@ opaque F.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
 
 /-- A recursive call of `G` whose measure does not get smaller: the model does not know what it does. -/
 opaque G.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
-  placeholderOn "G.notDecreasing" (i, n) fun _ => default
+  placeholderOn "G.notDecreasing" (i, n) fun _ => .error (.panic "go2lean: G.notDecreasing")
 
 /-- A proof must show that `G` makes no such call. -/
 @[spec] theorem G.notDecreasing_spec (i : I) (n : Int64) :
@@ -92,7 +101,7 @@ decreasing_by all_goals exact rec_lt
 
 /-- `func G(i I, n int) int` (input.go:22) -/
 def G (i : I) (n : Int64) : GoM Int64 := do
-  return (← (fun (a : I) (a_1 : Int64) => if rec_lt : F.measure a a_1 < G.measure i n then F a a_1 else F.notDecreasing a a_1) i (n - (1 : Int64))) + (← I.V i)
+  return ((← (fun (a : I) (a_1 : Int64) => if rec_lt : F.measure a a_1 < G.measure i n then F a a_1 else F.notDecreasing a a_1) i (n - (1 : Int64))) + (← I.V i)) + (← late n)
 termination_by G.measure i n
 decreasing_by all_goals exact rec_lt
 
@@ -132,7 +141,7 @@ abbrev Use.spec : Prop :=
 
 /-- A recursive call of `Error` whose measure does not get smaller: the model does not know what it does. -/
 opaque L.Error.notDecreasing (l : L) (n : Int64) : GoM Int64 :=
-  placeholderOn "L.Error.notDecreasing" (l, n) fun _ => default
+  placeholderOn "L.Error.notDecreasing" (l, n) fun _ => .error (.panic "go2lean: L.Error.notDecreasing")
 
 /-- A proof must show that `Error` makes no such call. -/
 @[spec] theorem L.Error.notDecreasing_spec (l : L) (n : Int64) :
@@ -161,7 +170,7 @@ abbrev L.Error.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Last` whose measure does not get smaller: the model does not know what it does. -/
 opaque Last.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Last.notDecreasing" n fun _ => default
+  placeholderOn "Last.notDecreasing" n fun _ => .error (.panic "go2lean: Last.notDecreasing")
 
 /-- A proof must show that `Last` makes no such call. -/
 @[spec] theorem Last.notDecreasing_spec (n : Int64) :

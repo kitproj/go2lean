@@ -1,7 +1,10 @@
 package diff
 
 import (
+	"fmt"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -101,19 +104,151 @@ func TestRecursionWrappers(t *testing.T) {
 	}
 }
 
-// The mark of a recursion in another package can come once, at the first
-// call: a later call where the model stops can have stopped there, and one
-// that returns did not.
-func TestOnceStopsOtherPackage(t *testing.T) {
-	o := newOnceStops(&translate.Result{}, map[string]string{"F": "def F (n : Int64) : GoM Int64 := lib.G"})
-	if got := o.of("F", "panic", []string{"G.notDecreasing", "readerBytes"}); len(got) != 0 {
-		t.Errorf("the first call: %v", got)
+// A function that can reach a recursion that stops, but does not in this
+// call, keeps its differences and its agreements. A call that stops at a value
+// that Lean computed before, here or in another package, is unknown.
+func TestRecursionHidesNoDifference(t *testing.T) {
+	t.Parallel()
+	lib, err := filepath.Abs(needLean(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := o.of("F", "panic", nil); !slices.Equal(got, []string{"G.notDecreasing"}) {
-		t.Errorf("a later call that stops: %v", got)
+	toolchain, err := os.ReadFile(filepath.Join(filepath.Dir(lib), "lean-toolchain"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := o.of("F", "7", nil); len(got) != 0 {
-		t.Errorf("a later call that returns: %v", got)
+	mod := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		file := filepath.Join(mod, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/hid\n\ngo 1.24\n")
+	write("lean-toolchain", string(toolchain))
+	write("dlib/dlib.go", `package dlib
+
+//lean:decreases n
+func Bad(n int) int {
+	if n >= 5 {
+		return 1
+	}
+	return Bad(n + 1)
+}
+
+//lean:decreases n
+func Good(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return Good(n - 1)
+}
+`)
+	// A slice past its length returns in Go and panics in the model (#400):
+	// each call of a function whose name starts with Diff differs.
+	write("app/app.go", `package app
+
+import "example.com/hid/dlib"
+
+func resl() int {
+	x := make([]int, 1, 9)
+	x = x[:4]
+	return len(x)
+}
+
+func DiffBefore(n int) int { return resl() + dlib.Good(n) }
+
+func Stop(n int) int { return dlib.Bad(n) }
+
+func OnceStop() int { return dlib.Bad(2) }
+
+func OnceStopTwin(n int) int { return OnceStop() + n }
+
+//lean:decreases n
+func At(n int) int {
+	if n >= 5 {
+		return 1
+	}
+	return At(n + 1)
+}
+
+func OnceAt() int { return At(2) }
+
+func OnceAtTwin(n int) int { return OnceAt() + n }
+
+// ZDiffBranch reaches OnceAt for one n that is not an input of the test.
+func ZDiffBranch(n int) int {
+	if n == 123456789 {
+		return OnceAt()
+	}
+	return resl()
+}
+
+func ZDiffDep(n int) int { return resl() + dlib.Good(n) }
+
+func ZSame(n int) int {
+	if n == 123456789 {
+		return OnceAt() + OnceStop()
+	}
+	return n
+}
+`)
+	dep, err := translate.Dir(filepath.Join(mod, "dlib"), translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("dlib/dlib_gen.lean", dep.Gen)
+	write("lakefile.toml", fmt.Sprintf("name = \"hid\"\n\n[[require]]\nname = \"go2lean\"\npath = %q\n\n[[lean_lib]]\nname = \"Verify\"\nsrcDir = \".\"\nroots = [%q]\n", filepath.ToSlash(lib), dep.GenModule))
+	build := exec.Command("lake", "build", dep.GenModule)
+	build.Dir = mod
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("lake build: %v\n%s", err, out)
+	}
+	r, err := Run(filepath.Join(mod, "app"), Options{LeanDir: mod, Cases: 20, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Skipped) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	differ, unknown := map[string]int{}, map[string]int{}
+	for _, m := range r.Mismatches {
+		name, _, _ := strings.Cut(m.Call, "(")
+		differ[name]++
+	}
+	for _, u := range r.Unknown {
+		name, _, _ := strings.Cut(u.Call, "(")
+		unknown[name]++
+	}
+	// resl is a function with no parameters: one call.
+	if want := map[string]int{"resl": differ["resl"], "DiffBefore": 20, "ZDiffBranch": 20, "ZDiffDep": 20}; differ["resl"] == 0 || !maps.Equal(differ, want) {
+		t.Errorf("differences %v, want %v", differ, want)
+	}
+	for _, name := range []string{"Stop", "OnceStop", "OnceStopTwin", "At", "OnceAt", "OnceAtTwin"} {
+		if unknown[name] == 0 {
+			t.Errorf("no unknown call of %s: %v", name, unknown)
+		}
+	}
+	if unknown["OnceStopTwin"] != 20 || unknown["OnceAtTwin"] != 20 || len(unknown) != 6 {
+		t.Errorf("unknown calls %v", unknown)
+	}
+}
+
+// The name of the recursion is cut from the result, and from no other panic.
+func TestCutStop(t *testing.T) {
+	for _, tc := range []struct{ in, out, name string }{
+		{"panic go2lean: F.notDecreasing", "panic", "F.notDecreasing"},
+		{"panic", "panic", ""},
+		{"7", "7", ""},
+	} {
+		out, names := cutStop(tc.in)
+		if out != tc.out || strings.Join(names, ",") != tc.name {
+			t.Errorf("cutStop(%q) = %q, %v", tc.in, out, names)
+		}
 	}
 }
 

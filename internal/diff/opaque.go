@@ -266,7 +266,6 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 	if r.Coverage == nil {
 		r.Coverage = map[string]*Coverage{}
 	}
-	once := newOnceStops(res, bodies)
 	earlier := map[string][]string{}   // the placeholders of an equal call
 	earlierIn := map[string][]string{} // and the inputs that it read
 	for i, c := range calls {
@@ -279,6 +278,7 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		if !lok {
 			l = "<no result>"
 		}
+		l, stop := cutStop(l)
 		name := callString(c.fn, c.args)
 		ph, in := phs[i], inputs[i]
 		// The compiler can reuse a pure call and print its placeholders
@@ -302,9 +302,7 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 				earlierIn[key] = in
 			}
 		}
-		if c.fn.Recurses {
-			ph = mergeNames(ph, once.of(c.fn.Name, l, ph))
-		}
+		ph = mergeNames(ph, stop)
 		ph = mergeNames(ph, fixedOfModels(leanDir, reach[c.fn.Name]))
 		ph = mergeNames(ph, tieOrderOfModels(reach[c.fn.Name]))
 		for _, f := range goFails[i] {
@@ -362,78 +360,22 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 	}
 }
 
-// onceStops finds the calls that lost the placeholder of a recursive call
-// whose measure does not get smaller. The compiled Lean computes a definition
-// with no parameters once, so its placeholders are printed at the first call
-// that reaches it (as for one that uses none of its parameters, see
-// ignoresParams), and so are those of a call with literal arguments in the
-// model of another package, which Lake builds with closed terms.
-type onceStops struct {
-	uses map[string]map[string]bool // the functions that each function reaches, itself too
-	once map[string]bool            // those that Lean computes once
-	// stops has the placeholders of the calls before.
-	stops map[string]bool
-}
-
-func newOnceStops(res *translate.Result, bodies map[string]string) *onceStops {
-	o := &onceStops{uses: map[string]map[string]bool{}, once: map[string]bool{}, stops: map[string]bool{}}
-	for _, fn := range res.Funcs {
-		if b, ok := bodies[fn.Name]; ok {
-			o.once[fn.Name] = ignoresParams(b, fn)
-		}
+// cutStop splits the result of the model that diffResult printed: a panic
+// of a recursive call whose measure does not get smaller has the name of its
+// placeholder. The panic is part of the value, so the name is there also in
+// a call that uses a value that Lean computed before (a function with no
+// parameters, or a closed term of another package), where the placeholder is
+// not printed again.
+//
+// It does not see such a value in a call that returns, which takes an Error
+// method that stops (see recursionStop). If Go does not return there, that
+// call is reported as a difference: run-diff does not guess that a call
+// reached the recursion, since that would hide a true difference.
+func cutStop(l string) (string, []string) {
+	if name, ok := strings.CutPrefix(l, "panic "+translate.StopPrefix); ok && translate.IsNotDecreasing(name) {
+		return "panic", []string{name}
 	}
-	calls := map[string][]string{}
-	for name, b := range bodies {
-		for _, id := range identRe.FindAllString(b, -1) {
-			if _, ok := bodies[id]; ok {
-				calls[name] = append(calls[name], id)
-			}
-		}
-	}
-	for name := range bodies {
-		set := map[string]bool{}
-		var walk func(string)
-		walk = func(f string) {
-			if !set[f] {
-				set[f] = true
-				for _, g := range calls[f] {
-					walk(g)
-				}
-			}
-		}
-		walk(name)
-		o.uses[name] = set
-	}
-	return o
-}
-
-// of gives the placeholders that a call of the function name can have lost,
-// and records its own, ph. l is the result of the model.
-func (o *onceStops) of(name, l string, ph []string) []string {
-	var out []string
-	for p := range o.stops {
-		f := strings.TrimSuffix(p, ".notDecreasing")
-		if o.uses[f] == nil {
-			// A function of another package: a model that stopped can have
-			// stopped there.
-			if abnormal(l) {
-				out = append(out, p)
-			}
-			continue
-		}
-		for g := range o.uses[name] {
-			if o.once[g] && o.uses[g][f] {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	for _, p := range ph {
-		if translate.IsNotDecreasing(p) {
-			o.stops[p] = true
-		}
-	}
-	return out
+	return l, nil
 }
 
 // Untested gives the models that the package reaches and that no call

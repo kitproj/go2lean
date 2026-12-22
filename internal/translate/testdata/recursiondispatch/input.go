@@ -19,7 +19,7 @@ func F(i I, n int) int {
 }
 
 //lean:decreases 2*n - 1
-func G(i I, n int) int { return F(i, n-1) + i.V() }
+func G(i I, n int) int { return F(i, n-1) + i.V() + late(n) }
 
 //lean:ensures true
 func Use(a, n int) int { return F(A{a}, min(n, 5)) + F(B{a}, min(n, 3)) }
@@ -48,3 +48,7 @@ func Last(n int) int {
 
 //lean:ensures true
 func (l L) Last(n int) int { return Last(n) }
+
+// late is after F and G, and only G, the second one, uses it: its model comes
+// before the two.
+func late(n int) int { return n }

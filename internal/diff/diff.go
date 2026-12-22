@@ -133,6 +133,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(model)
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
+	lean.WriteString(leanResult)
 	for _, s := range res.Structs {
 		// A struct with a pointer or a function field has no inputs and no
 		// instance.
@@ -170,7 +171,7 @@ func Run(dir string, opts Options) (*Report, error) {
 		case c.scn != nil && res.State:
 			fmt.Fprintf(&lean, "%s(mem : %s) := diffRunState (fun (s : String) => s) diffAct%d mem\n", def, res.MemName, i)
 		case c.scn != nil:
-			fmt.Fprintf(&lean, "%s(_ : Unit) := showResult (fun (s : String) => s) ((diffAct%d).run' {})\n", def, i)
+			fmt.Fprintf(&lean, "%s(_ : Unit) := diffResult (fun (s : String) => s) ((diffAct%d).run' {})\n", def, i)
 		case res.State:
 			fmt.Fprintf(&lean, "%s(mem : %s) := %s\n", def, res.MemName, leanStateCall(c.fn, c.args))
 		default:
@@ -1243,13 +1244,22 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 	return strings.Replace(b.String(), "\t\t_ = 0\n", "", 1)
 }
 
+// leanResult is showResult, which also gives the name of a recursive call
+// whose measure does not get smaller (see cutStop).
+const leanResult = `
+def diffResult {α : Type} (fmt : α → String) (x : GoM α) : String :=
+  match x with
+  | .error (.panic m) => if m.startsWith "` + translate.StopPrefix + `" then "panic " ++ m else "panic"
+  | x => showResult fmt x
+`
+
 func leanCall(fn translate.Func, args []value) string {
 	call := fn.Name
 	for _, a := range args {
 		call += " " + a.leanLit
 	}
 	call = runIO(fn, call)
-	return "showResult (" + leanShow(fn) + ") (" + call + ")"
+	return "diffResult (" + leanShow(fn) + ") (" + call + ")"
 }
 
 // leanShow gives the Lean function that prints the results of fn.
@@ -1279,12 +1289,12 @@ const leanStateRun = `
 def diffRunState {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
   match x.run m with
   | .ok (v, m') => (fmt v, m')
-  | .error e => (showResult fmt (.error e), {})
+  | .error e => (diffResult fmt (.error e), {})
 
 def diffRunPlain {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
   match x with
   | .ok v => (fmt v, m)
-  | .error e => (showResult fmt (.error e), {})
+  | .error e => (diffResult fmt (.error e), {})
 `
 
 // leanStateCall is leanCall in a package with a state: a function that

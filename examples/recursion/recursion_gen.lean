@@ -32,7 +32,7 @@ decreasing_by cases n; simp; omega
 
 /-- A recursive call of `Gcd` whose measure does not get smaller: the model does not know what it does. -/
 opaque Gcd.notDecreasing (a : Int64) (b : Int64) : GoM Int64 :=
-  placeholderOn "Gcd.notDecreasing" (a, b) fun _ => default
+  placeholderOn "Gcd.notDecreasing" (a, b) fun _ => .error (.panic "go2lean: Gcd.notDecreasing")
 
 /-- A proof must show that `Gcd` makes no such call. -/
 @[spec] theorem Gcd.notDecreasing_spec (a : Int64) (b : Int64) :
@@ -61,7 +61,7 @@ abbrev Gcd.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Sum` whose measure does not get smaller: the model does not know what it does. -/
 opaque Sum.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Sum.notDecreasing" n fun _ => default
+  placeholderOn "Sum.notDecreasing" n fun _ => .error (.panic "go2lean: Sum.notDecreasing")
 
 /-- A proof must show that `Sum` makes no such call. -/
 @[spec] theorem Sum.notDecreasing_spec (n : Int64) :
@@ -90,7 +90,7 @@ abbrev Sum.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `IsEven` whose measure does not get smaller: the model does not know what it does. -/
 opaque IsEven.notDecreasing (n : UInt64) : GoM Bool :=
-  placeholderOn "IsEven.notDecreasing" n fun _ => default
+  placeholderOn "IsEven.notDecreasing" n fun _ => .error (.panic "go2lean: IsEven.notDecreasing")
 
 /-- A proof must show that `IsEven` makes no such call. -/
 @[spec] theorem IsEven.notDecreasing_spec (n : UInt64) :
@@ -101,7 +101,7 @@ opaque IsEven.notDecreasing (n : UInt64) : GoM Bool :=
 
 /-- A recursive call of `IsOdd` whose measure does not get smaller: the model does not know what it does. -/
 opaque IsOdd.notDecreasing (n : UInt64) : GoM Bool :=
-  placeholderOn "IsOdd.notDecreasing" n fun _ => default
+  placeholderOn "IsOdd.notDecreasing" n fun _ => .error (.panic "go2lean: IsOdd.notDecreasing")
 
 /-- A proof must show that `IsOdd` makes no such call. -/
 @[spec] theorem IsOdd.notDecreasing_spec (n : UInt64) :
@@ -152,7 +152,7 @@ abbrev IsOdd.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Search` whose measure does not get smaller: the model does not know what it does. -/
 opaque Search.notDecreasing (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : Int64) : GoM Int64 :=
-  placeholderOn "Search.notDecreasing" (a, x, lo, hi) fun _ => default
+  placeholderOn "Search.notDecreasing" (a, x, lo, hi) fun _ => .error (.panic "go2lean: Search.notDecreasing")
 
 /-- A proof must show that `Search` makes no such call. -/
 @[spec] theorem Search.notDecreasing_spec (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : Int64) :
@@ -186,7 +186,7 @@ abbrev Search.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Fill` whose measure does not get smaller: the model does not know what it does. -/
 opaque Fill.notDecreasing (a : (Slice Int64)) (i : Int64) (v : Int64) : GoM (Slice Int64) :=
-  placeholderOn "Fill.notDecreasing" (a, i, v) fun _ => default
+  placeholderOn "Fill.notDecreasing" (a, i, v) fun _ => .error (.panic "go2lean: Fill.notDecreasing")
 
 /-- A proof must show that `Fill` makes no such call. -/
 @[spec] theorem Fill.notDecreasing_spec (a : (Slice Int64)) (i : Int64) (v : Int64) :
@@ -219,7 +219,7 @@ abbrev Fill.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Last` whose measure does not get smaller: the model does not know what it does. -/
 opaque Node.Last.notDecreasing (n : (Option Node)) : GoM Int64 :=
-  placeholderOn "Node.Last.notDecreasing" n fun _ => default
+  placeholderOn "Node.Last.notDecreasing" n fun _ => .error (.panic "go2lean: Node.Last.notDecreasing")
 
 /-- A proof must show that `Last` makes no such call. -/
 @[spec] theorem Node.Last.notDecreasing_spec (n : (Option Node)) :
@@ -250,7 +250,7 @@ abbrev Node.Last.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Depth` whose measure does not get smaller: the model does not know what it does. -/
 opaque Depth.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Depth.notDecreasing" n fun _ => default
+  placeholderOn "Depth.notDecreasing" n fun _ => .error (.panic "go2lean: Depth.notDecreasing")
 
 /-- A proof must show that `Depth` makes no such call. -/
 @[spec] theorem Depth.notDecreasing_spec (n : Int64) :
@@ -294,7 +294,7 @@ abbrev Depth.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Collatz` whose measure does not get smaller: the model does not know what it does. -/
 opaque Collatz.notDecreasing (n : UInt64) (steps : Int64) : GoM UInt64 :=
-  placeholderOn "Collatz.notDecreasing" (n, steps) fun _ => default
+  placeholderOn "Collatz.notDecreasing" (n, steps) fun _ => .error (.panic "go2lean: Collatz.notDecreasing")
 
 /-- A proof must show that `Collatz` makes no such call. -/
 @[spec] theorem Collatz.notDecreasing_spec (n : UInt64) (steps : Int64) :

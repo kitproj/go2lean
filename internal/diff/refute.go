@@ -387,6 +387,7 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	if len(res.Any) > 0 {
 		b.WriteString(leanShowAny(res.Any))
 	}
+	b.WriteString(leanResult)
 	b.WriteString("\ndef go2leanRefute : IO Unit := do\n")
 	vars := make([]value, len(vals))
 	for i, v := range vals {

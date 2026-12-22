@@ -12,13 +12,15 @@ import (
 // //lean:may_panic function calls a function of package lib that reaches a
 // recursive function (issue #797).
 func TestRecursionAcrossPackages(t *testing.T) {
-	dir := filepath.Join("testdata", "recursionpkg", "app")
-	var gen string
-	res, err := Dir(dir, Options{})
-	if err == nil {
-		gen = res.Gen
+	for _, name := range []string{"app", "deep"} {
+		dir := filepath.Join("testdata", "recursionpkg", name)
+		var gen string
+		res, err := Dir(dir, Options{})
+		if err == nil {
+			gen = res.Gen
+		}
+		golden.Check(t, dir, gen, err)
 	}
-	golden.Check(t, dir, gen, err)
 }
 
 // A missing //lean:decreases does not leave a name without a value: in the
