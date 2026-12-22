@@ -2025,9 +2025,13 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 		f.stmt(s.Init, ind)
 	}
 	f.hoistAcquire(ind, nil, s.Cond)
-	f.hoistAs(s.Cond, ind)
-	f.hoistScan(s.Cond, ind)
-	f.line(ind, "if "+f.ifCond(s.Cond, ind)+" then")
+	cond, inout := f.ifInOutCond(s.Cond, ind)
+	if !inout {
+		f.hoistAs(s.Cond, ind)
+		f.hoistScan(s.Cond, ind)
+		cond = f.cond(s.Cond)
+	}
+	f.line(ind, "if "+cond+" then")
 	f.block(s.Body.List, ind+1)
 	switch e := s.Else.(type) {
 	case nil:
@@ -2040,9 +2044,9 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	}
 }
 
-// ifCond writes back the arguments of a standalone boolean call before
-// either branch reads them. Other conditions use the expression translator.
-func (f *funcCtx) ifCond(e ast.Expr, ind int) string {
+// ifInOutCond writes back the arguments of a standalone boolean call before
+// either branch reads them. A matched call skips the library As and Scan hoists.
+func (f *funcCtx) ifInOutCond(e ast.Expr, ind int) (string, bool) {
 	x := ast.Unparen(e)
 	negated := false
 	if unary, ok := x.(*ast.UnaryExpr); ok && unary.Op == token.NOT {
@@ -2051,24 +2055,24 @@ func (f *funcCtx) ifCond(e ast.Expr, ind int) string {
 	}
 	call, ok := x.(*ast.CallExpr)
 	if !ok || f.lit != nil {
-		return f.cond(e)
+		return "", false
 	}
 	t := f.t
 	fn := t.calledFunc(call)
 	if fn == nil || fn.Pkg() != t.pkg || !types.Identical(t.typeOf(call).Underlying(), types.Typ[types.Bool]) {
-		return f.cond(e)
+		return "", false
 	}
 	args := t.inoutArgs(call)
 	if len(args) == 0 {
-		return f.cond(e)
+		return "", false
 	}
 	f.curInd = ind
 	f.callWithWriteBack(call, nil, ind)
 	result := f.lastCallResult + proj(0, 1+len(args))
 	if negated {
-		return "!" + result
+		result = "!" + result
 	}
-	return result
+	return result, true
 }
 
 // cond translates a condition of an if, a for or a switch case.
