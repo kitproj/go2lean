@@ -2027,7 +2027,7 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	f.hoistAcquire(ind, nil, s.Cond)
 	f.hoistAs(s.Cond, ind)
 	f.hoistScan(s.Cond, ind)
-	f.line(ind, "if "+f.cond(s.Cond)+" then")
+	f.line(ind, "if "+f.ifCond(s.Cond, ind)+" then")
 	f.block(s.Body.List, ind+1)
 	switch e := s.Else.(type) {
 	case nil:
@@ -2038,6 +2038,37 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 		f.line(ind, "else")
 		f.ifStmt(e, ind+1)
 	}
+}
+
+// ifCond writes back the arguments of a standalone boolean call before
+// either branch reads them. Other conditions use the expression translator.
+func (f *funcCtx) ifCond(e ast.Expr, ind int) string {
+	x := ast.Unparen(e)
+	negated := false
+	if unary, ok := x.(*ast.UnaryExpr); ok && unary.Op == token.NOT {
+		x = ast.Unparen(unary.X)
+		negated = true
+	}
+	call, ok := x.(*ast.CallExpr)
+	if !ok || f.lit != nil {
+		return f.cond(e)
+	}
+	t := f.t
+	fn := t.calledFunc(call)
+	if fn == nil || fn.Pkg() != t.pkg || !types.Identical(t.typeOf(call).Underlying(), types.Typ[types.Bool]) {
+		return f.cond(e)
+	}
+	args := t.inoutArgs(call)
+	if len(args) == 0 {
+		return f.cond(e)
+	}
+	f.curInd = ind
+	f.callWithWriteBack(call, nil, ind)
+	result := f.lastCallResult + proj(0, 1+len(args))
+	if negated {
+		return "!" + result
+	}
+	return result
 }
 
 // cond translates a condition of an if, a for or a switch case.
