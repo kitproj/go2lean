@@ -151,6 +151,13 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node) bool {
 		}
 		break
 	}
+	if id, ok := e.(*ast.Ident); ok && isError(t.info.TypeOf(id)) && !t.isStateObj(t.info.Uses[id]) {
+		for _, d := range t.scope.decls {
+			if vs, ok := d.node.(*ast.ValueSpec); ok && d.obj == t.info.Uses[id] && len(vs.Names) == 1 && len(vs.Values) == 1 && isSentinelInit(t.info, vs.Values[0]) {
+				return false
+			}
+		}
+	}
 	return storageCopyShares(t.info.TypeOf(e))
 }
 
