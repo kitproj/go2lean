@@ -26,7 +26,7 @@ func TestRecursion(t *testing.T) {
 	if len(r.Failed)+len(r.Mismatches) != 0 {
 		t.Fatalf("unexpected results: %+v", r)
 	}
-	if r.Calls != 14*cases || !slices.Equal(r.Skipped, []string{"tally.add"}) {
+	if r.Calls != 15*cases || !slices.Equal(r.Skipped, []string{"tally.add"}) {
 		t.Errorf("%d calls, skipped %v", r.Calls, r.Skipped)
 	}
 	unknown := map[string]int{}

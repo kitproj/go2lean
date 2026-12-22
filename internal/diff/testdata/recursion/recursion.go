@@ -179,3 +179,14 @@ func Never(n int) string {
 	}
 	return Never(n - 1)
 }
+
+// placeholderOn has the name of a function of the Lean library that the model
+// of a recursive call uses: the model must call this one.
+//
+//lean:decreases n
+func placeholderOn(s string, n int) string {
+	if n <= 0 {
+		return s
+	}
+	return placeholderOn(s+"x", n-1)
+}
