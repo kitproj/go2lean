@@ -27,8 +27,11 @@ func Sum(n int) int {
 	return n + Sum(n-1)
 }
 
-// IsEven reports whether n is even. It and IsOdd call each other.
+// IsEven reports whether n is even. It and IsOdd call each other. The bound
+// keeps the stack small: Go stops with a fatal error for a very large n, and
+// the model has no such limit.
 //
+//lean:requires n <= 1000000
 //lean:ensures result == (n%2 == 0)
 //lean:decreases n
 func IsEven(n uint) bool {
@@ -40,6 +43,7 @@ func IsEven(n uint) bool {
 
 // IsOdd reports whether n is odd.
 //
+//lean:requires n <= 1000000
 //lean:ensures result == (n%2 == 1)
 //lean:decreases n
 func IsOdd(n uint) bool {

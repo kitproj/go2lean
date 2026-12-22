@@ -16,3 +16,14 @@ func Wrap(n int) int { return Last(n) }
 
 // Plain does not.
 func Plain(n int) int { return n }
+
+// Err has an Error method that reaches Last.
+type Err struct{ N int }
+
+func (e Err) Error() string {
+	Last(e.N)
+	return "x"
+}
+
+// New gives an error whose text does not end.
+func New() error { return Err{3} }

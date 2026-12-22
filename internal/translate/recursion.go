@@ -281,6 +281,12 @@ func (f *funcCtx) recCall(name string, fn *types.Func) string {
 	if f.recOwn == "" {
 		return t.unsupported(f.fd, "a recursive call outside the body of its function")
 	}
+	if strings.HasPrefix(name, "_root_.") {
+		// The model of this method reads the short name as a member of its
+		// type (qualified), and Lean has no full name for a function that is
+		// not complete.
+		return t.unsupported(f.fd, "recursive functions where a method calls a function that has the name of a method or a field of its type")
+	}
 	var binders, args []string
 	for _, p := range allParams(fn.Type().(*types.Signature)) {
 		n := f.tmp("a")

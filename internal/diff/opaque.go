@@ -266,6 +266,7 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 	if r.Coverage == nil {
 		r.Coverage = map[string]*Coverage{}
 	}
+	once := newOnceStops(res, bodies)
 	earlier := map[string][]string{}   // the placeholders of an equal call
 	earlierIn := map[string][]string{} // and the inputs that it read
 	for i, c := range calls {
@@ -301,6 +302,9 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 				earlierIn[key] = in
 			}
 		}
+		if c.fn.Recurses {
+			ph = mergeNames(ph, once.of(c.fn.Name, l, ph))
+		}
 		ph = mergeNames(ph, fixedOfModels(leanDir, reach[c.fn.Name]))
 		ph = mergeNames(ph, tieOrderOfModels(reach[c.fn.Name]))
 		for _, f := range goFails[i] {
@@ -322,11 +326,11 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		var kind int // 0: compared and agrees, 1: differs, 2: unknown
 		switch {
 		case agree:
-		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(l, ph)):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(ph)):
 			// Go panics and the model returns, or the reverse: a
 			// difference (issue #660), unless the model stopped where Go
-			// returned and this call read an input, or at a recursive
-			// call whose measure does not get smaller.
+			// returned and this call read an input, or it reached a
+			// recursive call whose measure does not get smaller.
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
@@ -356,6 +360,80 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 			}
 		}
 	}
+}
+
+// onceStops finds the calls that lost the placeholder of a recursive call
+// whose measure does not get smaller. The compiled Lean computes a definition
+// with no parameters once, so its placeholders are printed at the first call
+// that reaches it (as for one that uses none of its parameters, see
+// ignoresParams), and so are those of a call with literal arguments in the
+// model of another package, which Lake builds with closed terms.
+type onceStops struct {
+	uses map[string]map[string]bool // the functions that each function reaches, itself too
+	once map[string]bool            // those that Lean computes once
+	// stops has the placeholders of the calls before.
+	stops map[string]bool
+}
+
+func newOnceStops(res *translate.Result, bodies map[string]string) *onceStops {
+	o := &onceStops{uses: map[string]map[string]bool{}, once: map[string]bool{}, stops: map[string]bool{}}
+	for _, fn := range res.Funcs {
+		if b, ok := bodies[fn.Name]; ok {
+			o.once[fn.Name] = ignoresParams(b, fn)
+		}
+	}
+	calls := map[string][]string{}
+	for name, b := range bodies {
+		for _, id := range identRe.FindAllString(b, -1) {
+			if _, ok := bodies[id]; ok {
+				calls[name] = append(calls[name], id)
+			}
+		}
+	}
+	for name := range bodies {
+		set := map[string]bool{}
+		var walk func(string)
+		walk = func(f string) {
+			if !set[f] {
+				set[f] = true
+				for _, g := range calls[f] {
+					walk(g)
+				}
+			}
+		}
+		walk(name)
+		o.uses[name] = set
+	}
+	return o
+}
+
+// of gives the placeholders that a call of the function name can have lost,
+// and records its own, ph. l is the result of the model.
+func (o *onceStops) of(name, l string, ph []string) []string {
+	var out []string
+	for p := range o.stops {
+		f := strings.TrimSuffix(p, ".notDecreasing")
+		if o.uses[f] == nil {
+			// A function of another package: a model that stopped can have
+			// stopped there.
+			if abnormal(l) {
+				out = append(out, p)
+			}
+			continue
+		}
+		for g := range o.uses[name] {
+			if o.once[g] && o.uses[g][f] {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	for _, p := range ph {
+		if translate.IsNotDecreasing(p) {
+			o.stops[p] = true
+		}
+	}
+	return out
 }
 
 // Untested gives the models that the package reaches and that no call
@@ -843,12 +921,13 @@ func inputStop(g, l string, in []string) bool {
 	return len(in) > 0 && abnormal(l) && !abnormal(g)
 }
 
-// recursionStop tells if the model stopped at a recursive call whose
+// recursionStop tells if the model reached a recursive call whose
 // //lean:decreases measure does not get smaller (issue #797). Go can return,
 // panic or never end there, and the model does not say: a proof must show
-// that there is no such call.
-func recursionStop(l string, ph []string) bool {
-	return abnormal(l) && slices.ContainsFunc(ph, translate.IsNotDecreasing)
+// that there is no such call. The model can also return after it: the text of
+// an error is a default value if its Error method stops (GoM.valueD).
+func recursionStop(ph []string) bool {
+	return slices.ContainsFunc(ph, translate.IsNotDecreasing)
 }
 
 // inputPlaceholders are the stand-ins of an input at a tick: what a program

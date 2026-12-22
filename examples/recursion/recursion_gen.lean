@@ -109,7 +109,7 @@ opaque IsOdd.notDecreasing (n : UInt64) : GoM Bool :=
 
 mutual
 
-/-- `func IsEven(n uint) bool` (recursion.go:34) -/
+/-- `func IsEven(n uint) bool` (recursion.go:37) -/
 def IsEven (n : UInt64) : GoM Bool := do
   if n = 0 then
     return true
@@ -117,7 +117,7 @@ def IsEven (n : UInt64) : GoM Bool := do
 termination_by IsEven.measure n
 decreasing_by all_goals exact rec_lt
 
-/-- `func IsOdd(n uint) bool` (recursion.go:45) -/
+/-- `func IsOdd(n uint) bool` (recursion.go:49) -/
 def IsOdd (n : UInt64) : GoM Bool := do
   if n = 0 then
     return false
@@ -130,22 +130,22 @@ end
 /-- The contract of `IsEven`. -/
 abbrev IsEven.spec : Prop :=
   ∀ (n : UInt64),
-    ⦃ True ⦄ IsEven n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 0) ⦄
+    ⦃ (n.toNat : Int) ≤ 1000000 ⦄ IsEven n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 0) ⦄
 
 /-- The contract of `IsEven` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
 abbrev IsEven.specBelow (bound : Nat) : Prop :=
   ∀ (n : UInt64), IsEven.measure n < bound →
-    ⦃ True ⦄ IsEven n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 0) ⦄
+    ⦃ (n.toNat : Int) ≤ 1000000 ⦄ IsEven n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 0) ⦄
 
 /-- The contract of `IsOdd`. -/
 abbrev IsOdd.spec : Prop :=
   ∀ (n : UInt64),
-    ⦃ True ⦄ IsOdd n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 1) ⦄
+    ⦃ (n.toNat : Int) ≤ 1000000 ⦄ IsOdd n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 1) ⦄
 
 /-- The contract of `IsOdd` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
 abbrev IsOdd.specBelow (bound : Nat) : Prop :=
   ∀ (n : UInt64), IsOdd.measure n < bound →
-    ⦃ True ⦄ IsOdd n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 1) ⦄
+    ⦃ (n.toNat : Int) ≤ 1000000 ⦄ IsOdd n ⦃ fun result => (result = true) ↔ ((Int.tmod (n.toNat : Int) 2) = 1) ⦄
 
 /-- The `//lean:decreases` measure of `Search`. -/
 @[go_simp] abbrev Search.measure (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : Int64) : Nat := (hi.toInt - lo.toInt).toNat
@@ -158,7 +158,7 @@ opaque Search.notDecreasing (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : I
 @[spec] theorem Search.notDecreasing_spec (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : Int64) :
     ⦃ False ⦄ Search.notDecreasing a x lo hi ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func Search(a []int, x int, lo int, hi int) int` (recursion.go:57) -/
+/-- `func Search(a []int, x int, lo int, hi int) int` (recursion.go:61) -/
 def Search (a : (Slice Int64)) (x : Int64) (lo : Int64) (hi : Int64) : GoM Int64 := do
   if lo = hi then
     return -1
@@ -192,7 +192,7 @@ opaque Fill.notDecreasing (a : (Slice Int64)) (i : Int64) (v : Int64) : GoM (Sli
 @[spec] theorem Fill.notDecreasing_spec (a : (Slice Int64)) (i : Int64) (v : Int64) :
     ⦃ False ⦄ Fill.notDecreasing a i v ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func Fill(a []int, i int, v int)` (recursion.go:79) -/
+/-- `func Fill(a []int, i int, v int)` (recursion.go:83) -/
 def Fill (a : (Slice Int64)) (i : Int64) (v : Int64) : GoM (Slice Int64) := do
   let mut a_1 := a
   if i = a_1.len then
@@ -225,7 +225,7 @@ opaque Node.Last.notDecreasing (n : (Option Node)) : GoM Int64 :=
 @[spec] theorem Node.Last.notDecreasing_spec (n : (Option Node)) :
     ⦃ False ⦄ Node.Last.notDecreasing n ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func (n *Node) Last() int` (recursion.go:96) -/
+/-- `func (n *Node) Last() int` (recursion.go:100) -/
 def Node.Last (n : (Option Node)) : GoM Int64 := do
   if n.isNone then
     return 0
@@ -256,7 +256,7 @@ opaque Depth.notDecreasing (n : Int64) : GoM Int64 :=
 @[spec] theorem Depth.notDecreasing_spec (n : Int64) :
     ⦃ False ⦄ Depth.notDecreasing n ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func Depth(n int) int` (recursion.go:111) -/
+/-- `func Depth(n int) int` (recursion.go:115) -/
 def Depth (n : Int64) : GoM Int64 := do
   if n ≤ 0 then
     return 0
@@ -300,7 +300,7 @@ opaque Collatz.notDecreasing (n : UInt64) (steps : Int64) : GoM UInt64 :=
 @[spec] theorem Collatz.notDecreasing_spec (n : UInt64) (steps : Int64) :
     ⦃ False ⦄ Collatz.notDecreasing n steps ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func Collatz(n uint, steps int) uint` (recursion.go:130) -/
+/-- `func Collatz(n uint, steps int) uint` (recursion.go:134) -/
 def Collatz (n : UInt64) (steps : Int64) : GoM UInt64 := do
   let mut steps_1 := steps
   if (steps_1 = 0) ∨ (n ≤ 1) then

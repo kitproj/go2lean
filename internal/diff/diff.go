@@ -160,7 +160,24 @@ func Run(dir string, opts Options) (*Report, error) {
 		// as in the Go process; an error starts again from {}.
 		lean.WriteString(strings.ReplaceAll(leanStateRun, "Mem", res.MemName))
 	}
+	// Each call is a definition that the compiler does not inline: in one
+	// body it would compute two equal calls once, also of a function and of a
+	// wrapper that only calls it, and the placeholders of the second would be
+	// lost (issue #797).
 	for i, c := range calls {
+		def := fmt.Sprintf("\n@[noinline] def diffCall%d ", i)
+		switch {
+		case c.scn != nil && res.State:
+			fmt.Fprintf(&lean, "%s(mem : %s) := diffRunState (fun (s : String) => s) diffAct%d mem\n", def, res.MemName, i)
+		case c.scn != nil:
+			fmt.Fprintf(&lean, "%s(_ : Unit) := showResult (fun (s : String) => s) ((diffAct%d).run' {})\n", def, i)
+		case res.State:
+			fmt.Fprintf(&lean, "%s(mem : %s) := %s\n", def, res.MemName, leanStateCall(c.fn, c.args))
+		default:
+			fmt.Fprintf(&lean, "%s(_ : Unit) := %s\n", def, leanCall(c.fn, c.args))
+		}
+	}
+	for i := range calls {
 		if i%partSize == 0 {
 			name := fmt.Sprintf("diffPart%d", i/partSize)
 			parts = append(parts, name)
@@ -170,19 +187,11 @@ func Run(dir string, opts Options) (*Report, error) {
 				fmt.Fprintf(&lean, "\ndef %s : IO Unit := do\n", name)
 			}
 		}
-		switch {
-		case c.scn != nil && res.State:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  let (out, mem') := diffRunState (fun (s : String) => s) diffAct%d mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
-		case c.scn != nil:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ showResult (fun (s : String) => s) ((diffAct%d).run' {}))\n", i, i)
-		case res.State:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  let (out, mem') := %s\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", leanStateCall(c.fn, c.args), i)
-		default:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ %s)\n", i, leanCall(c.fn, c.args))
+		fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
+		if res.State {
+			fmt.Fprintf(&lean, "  let (out, mem') := diffCall%d mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
+		} else {
+			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ diffCall%d ())\n", i, i)
 		}
 		if res.State && (i%partSize == partSize-1 || i == len(calls)-1) {
 			lean.WriteString("  return mem\n")

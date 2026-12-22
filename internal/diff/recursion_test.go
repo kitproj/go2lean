@@ -45,6 +45,78 @@ func TestRecursion(t *testing.T) {
 	}
 }
 
+// A call that reaches a recursive call whose measure does not get smaller is
+// unknown, also through a function that only calls the recursive one: it is
+// not a difference, and it does not count as an agreement.
+func TestRecursionWrappers(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join("testdata", "recursionwrap")
+	opts := Options{LeanDir: needLean(t), Cases: 40, Seed: 1}
+	r, err := Run(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Mismatches)+len(r.Skipped) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	got := map[string]int{}
+	for _, u := range r.Unknown {
+		got[u.Call]++
+	}
+	// The recursion stops for an argument below 5, and in each call of a
+	// function whose name starts with Once.
+	res, err := translate.Dir(dir, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testPkgMu.Lock()
+	calls, _, _ := makeCalls(res, opts, "")
+	testPkgMu.Unlock()
+	if len(calls) != r.Calls {
+		t.Fatalf("%d calls, want %d", r.Calls, len(calls))
+	}
+	want := map[string]int{}
+	for _, c := range calls {
+		stops := strings.HasPrefix(c.fn.Name, "Once")
+		if !stops {
+			n, err := strconv.Atoi(strings.Trim(c.args[0].show, "{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stops = n < 5
+		}
+		if stops {
+			want[callString(c.fn, c.args)]++
+		}
+	}
+	for call := range maps.Keys(want) {
+		if got[call] != want[call] {
+			t.Errorf("%s: %d unknown calls, want %d", call, got[call], want[call])
+		}
+	}
+	for call := range maps.Keys(got) {
+		if want[call] == 0 {
+			t.Errorf("%s is unknown, but its measure gets smaller", call)
+		}
+	}
+}
+
+// The mark of a recursion in another package can come once, at the first
+// call: a later call where the model stops can have stopped there, and one
+// that returns did not.
+func TestOnceStopsOtherPackage(t *testing.T) {
+	o := newOnceStops(&translate.Result{}, map[string]string{"F": "def F (n : Int64) : GoM Int64 := lib.G"})
+	if got := o.of("F", "panic", []string{"G.notDecreasing", "readerBytes"}); len(got) != 0 {
+		t.Errorf("the first call: %v", got)
+	}
+	if got := o.of("F", "panic", nil); !slices.Equal(got, []string{"G.notDecreasing"}) {
+		t.Errorf("a later call that stops: %v", got)
+	}
+	if got := o.of("F", "7", nil); len(got) != 0 {
+		t.Errorf("a later call that returns: %v", got)
+	}
+}
+
 // The default proof of a recursive function whose measure gets smaller
 // builds, and that of one whose measure does not fails: the measure is an
 // obligation of the proof (issue #797).

@@ -94,3 +94,15 @@ type myErr struct{ n int }
 
 //lean:decreases e.n
 func (e myErr) Error() string { return myErr{e.n - 1}.Error() }
+
+type box[T any] struct{ v T }
+
+//lean:decreases n
+func (b box[T]) Method(n int) int { return b.Method(n - 1) }
+
+type wrapErr struct{ n int }
+
+func (e wrapErr) Error() string { return "e" }
+
+//lean:decreases e.n
+func (e wrapErr) Unwrap() error { return wrapErr{e.n - 1}.Unwrap() }
