@@ -166,16 +166,22 @@ func (t *translator) crossReject(at ast.Node, ty types.Type, callee, what string
 		return h.name != ""
 	}
 	local := func(l *localType) bool {
-		if seesPackage(pkg, l.pkg) {
+		if t.seesPackage(pkg, l.pkg) {
 			return false
 		}
 		in, h = l.ty, l.cross
+		if h.name == "" && len(l.methods) > 0 {
+			var hook string
+			var holder types.Type
+			t.fmtReachInside(l, t.hookWalk(l.text, map[types.Type]bool{}, &hook, &holder))
+			h = t.found(hook, holder)
+		}
 		return h.name != ""
 	}
 	open := opensType(ty, map[types.Type]bool{}) ||
-		t.fmtReach(ty, map[types.Type]bool{}, methodsOpen, func(*localType) bool { return true })
+		t.fmtReach(ty, &fmtWalk{seen: map[types.Type]bool{}, visit: methodsOpen, local: func(*localType) bool { return true }})
 	if !open {
-		t.fmtReach(ty, map[types.Type]bool{}, visit, local)
+		t.fmtReach(ty, &fmtWalk{seen: map[types.Type]bool{}, visit: visit, local: local})
 	} else if !slices.ContainsFunc(t.methodTypes(), func(m methodType) bool { return visit(m.ty) }) {
 		ls := t.depLocalTypes()
 		for i := range ls {
@@ -212,14 +218,19 @@ func (t *translator) crossHookOf(ty types.Type) (string, types.Type) {
 	if h := t.fmtHook(ty); h != "" {
 		return h, ty
 	}
-	text := false
+	return t.fmtHookIn(ty, hasTextMethod(ty), map[types.Type]bool{})
+}
+
+// hasTextMethod tells if ty has a String or an Error method that fmt calls.
+func hasTextMethod(ty types.Type) bool {
+	ms := types.NewMethodSet(ty)
 	for i := 0; i < ms.Len(); i++ {
 		fn, ok := ms.At(i).Obj().(*types.Func)
 		if ok && (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn) {
-			text = true
+			return true
 		}
 	}
-	return t.fmtHookIn(ty, text, map[types.Type]bool{})
+	return false
 }
 
 // methodsOpen tells if a method of ty has a parameter or a result that can
@@ -294,31 +305,14 @@ func (t *translator) seenBy(pkg *types.Package, ty types.Type) bool {
 	if !ok || pkg == nil || n.Obj().Pkg() == nil {
 		return false
 	}
-	return seesPackage(pkg, n.Obj().Pkg())
+	return t.seesPackage(pkg, n.Obj().Pkg())
 }
 
 // seesPackage tells if want is pkg or a package that pkg imports, directly or
-// not. pkg nil (not known) sees nothing.
-func seesPackage(pkg, want *types.Package) bool {
+// not (importsOf). pkg nil (not known) sees nothing.
+func (t *translator) seesPackage(pkg, want *types.Package) bool {
 	if pkg == nil {
 		return false
 	}
-	seen := map[*types.Package]bool{}
-	var visit func(p *types.Package) bool
-	visit = func(p *types.Package) bool {
-		if p == want {
-			return true
-		}
-		if seen[p] {
-			return false
-		}
-		seen[p] = true
-		for _, q := range p.Imports() {
-			if visit(q) {
-				return true
-			}
-		}
-		return false
-	}
-	return visit(pkg)
+	return pkg.Path() == want.Path() || slices.ContainsFunc(t.importsOf(pkg), func(p *types.Package) bool { return p.Path() == want.Path() })
 }

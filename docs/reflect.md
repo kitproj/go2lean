@@ -1,4 +1,4 @@
-# Read-only reflection
+# Reflection metadata and copied scalars
 
 The [metadata model](../lean/Go2Lean/Reflect.lean) and
 [text operations](../lean/Go2Lean/ReflectText.lean) cover a limited
@@ -33,8 +33,9 @@ fit a Go int and map keys must be comparable.
 
 Calling a method of a nil Type panics. Type.Elem requires an array, map,
 pointer or slice in this subset. Type.Key requires a map and Type.Len
-requires an array. Type.Name returns the builtin name or an empty string
-for an unnamed composite. Type.PkgPath is empty for this domain.
+requires an array. Type.Name returns the declared or builtin name and is empty for an
+unnamed composite. Type.PkgPath carries the import path of a named
+declaration and is empty for builtins and unnamed composites.
 
 An unexported package variable that no code writes or takes the address of
 can have a closed `TypeOf` initializer. The operand can be a constant,
@@ -43,6 +44,24 @@ its metadata is represented. A direct `.Elem()` is also supported when
 `TypeOf` has a concrete pointer operand. These expressions have no
 observable effects or panics, so the translator emits a type descriptor
 directly. Ordinary local calls preserve the operand's effects and panics.
+
+
+## Copied scalars
+
+`Bool`, `Int` and `Uint` accept copied values of the matching Go kinds and
+panic on the invalid Value or the wrong kind. The integer getters sign-extend
+or zero-extend the original width. `String` returns the original bytes for
+string values, `<invalid Value>` for the zero Value and `<T Value>` for other
+represented types. Local package-scope named scalars preserve their declared
+name and runtime import path, with the kind of the underlying scalar. Float
+payloads and open-world boxing remain outside this stage. A known immutable
+package initializer can box an inert operand before calling `TypeOf`.
+
+## Local struct fields
+
+A restricted set of field metadata and live scalar operations lowers to
+ordinary Go field access. The permitted receiver, lifetime, index and
+evaluation rules are documented with [tracked local fields](reflect-fields.md).
 
 ## Rejection boundaries
 
@@ -57,8 +76,9 @@ boundary.
 
 The named interface descriptor is the static element of a concrete
 pointer and has no method or field metadata.
-A reflected Value stores only its type metadata. It must never escape to
-an observer that can compare values, inspect or change the payload, test
+A reflected Value stores its type identity and the payload of a represented
+boolean, integer or string copied by ValueOf. It cannot escape to
+an observer that can compare values, change the payload, test
 addressability or nilness, dereference a pointer, or recover the original
 interface. In particular, knowing the type of a pointer supports Type.Elem
 but gives no information about the result of Value.Elem. Panic text and
@@ -78,9 +98,10 @@ and the effects of evaluating concrete pointer operands.
 ## Tag strings
 
 The [tag scanner](../lean/Go2Lean/ReflectTag.lean) models direct calls to
-`reflect.StructTag.Get` on string values. It follows Go 1.24.11, including
+`reflect.StructTag.Get` and `Lookup` on string values. It follows Go 1.24.11, including
 byte-level key validation, escaped quote scanning and decoding only the
-first matched literal. Missing keys and malformed input that stops the
-scan return the empty string. Tests compare all possible single-byte
-key names, representative malformed and escaped literals, and translated
-calls. [Tag comparison tests](../internal/translate/leanmatrix/reflect_tag_test.go)
+first matched literal. `Lookup` reports a successful decode even for an
+empty value. A missing key or malformed input that stops the scan returns
+the empty string and `false`. `Get` returns the string component. Tests
+compare all possible single-byte key names, representative malformed and
+escaped literals, and translated calls. [Tag comparison tests](../internal/translate/leanmatrix/reflect_tag_test.go)

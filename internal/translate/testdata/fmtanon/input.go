@@ -196,6 +196,25 @@ func Pure() IPure {
 	}{}
 }
 
+type BIn struct{}
+
+func (BIn) In() int { return 1 }
+
+type IIn interface{ In() int }
+
+// In gives a field of a struct: the type of the field has no name.
+//
+//lean:trusted
+func In() IIn {
+	type z struct {
+		F struct {
+			BIn
+			V A
+		}
+	}
+	return z{}.F
+}
+
 //lean:ensures result == old(N)
 func Run() int {
 	fmt.Println(Field())
@@ -208,6 +227,7 @@ func Run() int {
 	fmt.Println(Gen())
 	fmt.Println(Emb())
 	fmt.Println(Pair())
+	fmt.Println(In())
 	return N
 }
 

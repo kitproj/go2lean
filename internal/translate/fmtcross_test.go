@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"go/token"
 	"go/types"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,8 @@ import (
 // guard does not see its type. Run with -update to write the expected files.
 func TestFmtCross(t *testing.T) {
 	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "localfield", "embed", "localdepold", "localdepbool", "anon", "anoncross",
-		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok"} {
+		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok",
+		"unexp", "unexperr", "bodyonly", "bodysees", "ifacefield", "crossfield"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -76,6 +78,8 @@ type Named struct{ B }
 
 type Alias = struct{ *B }
 
+type Z struct{ F struct{ B; X int } }
+
 var noMethods struct{ X int }
 
 func f[T any]() any {
@@ -91,11 +95,11 @@ func f[T any]() any {
 	for _, st := range tr.unnamedStructs() {
 		got = append(got, types.TypeString(st, tr.qualifier))
 	}
-	want := []string{"struct{*B}", "struct{G[T]}"}
+	want := []string{"struct{*B}", "struct{B; X int}", "struct{G[T]}"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("unnamedStructs = %v, want %v", got, want)
 	}
-	gen := methodType{ty: tr.unnamedStructs()[1]}
+	gen := methodType{ty: tr.unnamedStructs()[2]}
 	for name, want := range map[string]bool{"I": true, "J": false} {
 		iface := tr.pkg.Scope().Lookup(name).Type().Underlying().(*types.Interface)
 		if got := gen.implements(iface); got != want {
@@ -110,5 +114,22 @@ func TestFindLocalTypesPanic(t *testing.T) {
 	dt := &translator{pkg: types.NewPackage("example.com/p", "p")} // no info: it panics
 	if got := dt.findLocalTypes(); len(got) != 1 || !got[0].unknown || got[0].hook.name == "" || got[0].goHook.name == "" || got[0].cross.name == "" {
 		t.Errorf("findLocalTypes() = %v, want one unknown hook", got)
+	}
+}
+
+// TestDepModelNoSource checks that the types of a package that go2lean cannot
+// find or read are not known, so that each of them can implement any interface
+// (issue #816).
+func TestDepModelNoSource(t *testing.T) {
+	p := types.NewPackage("example.com/p", "p")
+	for name, pkgs := range map[string]map[string]listedPackage{
+		"no directory": {},
+		"not readable": {p.Path(): {Dir: filepath.Join(t.TempDir(), "missing")}},
+	} {
+		tr := &translator{opts: Options{goPackages: pkgs, depModels: map[string]*depModel{}}}
+		m := tr.depModelOfPkg(p, token.NoPos)
+		if m.err == nil || len(m.localTypes) != 1 || !m.localTypes[0].unknown || m.localTypes[0].hook.name == "" {
+			t.Errorf("%s: err = %v, localTypes = %v, want an error and one unknown type", name, m.err, m.localTypes)
+		}
 	}
 }

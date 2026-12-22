@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"sort"
+	"strings"
 )
 
 // Methods that fmt calls on its arguments (issue #642).
@@ -119,7 +120,8 @@ func (t *translator) fmtHookKind(ty types.Type, goOnly bool) string {
 // userNamedTypes gives the named types of the package and of the packages
 // that it imports, directly or not, that are not the standard library
 // (isStdPath: a module path need not have a dot, issue #658), in a fixed
-// order.
+// order. Export data does not have each type of an imported package: see
+// depLocalTypes.
 func (t *translator) userNamedTypes() []*types.Named {
 	if t.fmtTypes != nil {
 		return *t.fmtTypes
@@ -226,41 +228,81 @@ func (t *translator) unnamedStructs() (out []*types.Struct) {
 	return out
 }
 
-// depLocalTypes gives the types that are local to a function, and the
-// structs with no name (issue #819), of the packages that the package
-// imports, directly or not, that are not the standard library, with the
-// method that fmt can call and that the model drops (issue #809). The
-// importer reads export data, which does not have these types, so they
-// come from the model of each package (depModel).
+// depLocalTypes gives the types of the packages that the package imports,
+// directly or not (importsOf), that are not the standard library, with the
+// method that fmt can call and that the model drops (issues #809, #819, #843).
+// The importer reads export data, which does not have each of these types, so
+// they come from the model of each package (depModel).
 func (t *translator) depLocalTypes() []localType {
 	if t.localTypes != nil {
 		return *t.localTypes
 	}
 	out := []localType{}
 	t.localTypes = &out
-	seen := map[*types.Package]bool{t.pkg: true}
+	if t.opts.depModels != nil {
+		for _, q := range t.importsOf(t.pkg) {
+			at := token.NoPos
+			if names := q.Scope().Names(); len(names) > 0 {
+				at = q.Scope().Lookup(names[0]).Pos()
+			}
+			for _, l := range t.depModelOfPkg(q, at).localTypes {
+				l.pkg = q
+				out = append(out, l)
+			}
+		}
+	}
+	t.localTypes = &out
+	return out
+}
+
+// importsOf gives the packages that p imports, directly or not, that are not
+// the standard library. Export data lists only the packages that it refers
+// to, not one that only a body uses (issue #845), so go list gives the rest;
+// such a package has only a path and a name here.
+func (t *translator) importsOf(p *types.Package) []*types.Package {
+	if out, ok := t.pkgImports[p.Path()]; ok {
+		return out
+	}
+	var out []*types.Package
+	seen := map[string]bool{p.Path(): true}
 	var visit func(p *types.Package)
 	visit = func(p *types.Package) {
 		for _, q := range p.Imports() {
-			if seen[q] {
-				continue
+			if !isStdPath(q.Path()) && !seen[q.Path()] {
+				seen[q.Path()] = true
+				out = append(out, q)
+				visit(q)
 			}
-			seen[q] = true
-			if !isStdPath(q.Path()) && t.opts.depModels != nil {
-				at := token.NoPos
-				if names := q.Scope().Names(); len(names) > 0 {
-					at = q.Scope().Lookup(names[0]).Pos()
-				}
-				for _, l := range t.depModelOfPkg(q, at).localTypes {
-					l.pkg = q
-					out = append(out, l)
-				}
-			}
-			visit(q)
 		}
 	}
-	visit(t.pkg)
-	t.localTypes = &out
+	visit(p)
+	listed := map[string]bool{}
+	var list func(path string)
+	list = func(path string) {
+		if listed[path] {
+			return
+		}
+		listed[path] = true
+		for _, q := range t.opts.goPackages[path].Imports {
+			if isStdPath(q) {
+				continue
+			}
+			if !seen[q] {
+				seen[q] = true
+				out = append(out, types.NewPackage(q, t.opts.goPackages[q].Name))
+			}
+			list(q)
+		}
+	}
+	if p == t.pkg && t.opts.sourcePkgPath != "" {
+		list(t.opts.sourcePkgPath)
+	} else {
+		list(p.Path())
+	}
+	if t.pkgImports == nil {
+		t.pkgImports = map[string][]*types.Package{}
+	}
+	t.pkgImports[p.Path()] = out
 	return out
 }
 
@@ -273,12 +315,18 @@ func (t *translator) fmtHookOf(ty types.Type, seen map[types.Type]bool) (hook st
 
 // fmtHookIn is fmtHookOf; with goOnly, only for Format and GoString.
 func (t *translator) fmtHookIn(ty types.Type, goOnly bool, seen map[types.Type]bool) (hook string, holder types.Type) {
-	t.fmtReach(ty, seen, func(ty types.Type) bool {
-		if hook = t.fmtHookKind(ty, goOnly); hook != "" {
-			holder = ty
+	t.fmtReach(ty, t.hookWalk(goOnly, seen, &hook, &holder))
+	return hook, holder
+}
+
+// hookWalk is the walk of fmtHookIn, which sets hook and holder.
+func (t *translator) hookWalk(goOnly bool, seen map[types.Type]bool, hook *string, holder *types.Type) *fmtWalk {
+	return &fmtWalk{seen: seen, visit: func(ty types.Type) bool {
+		if *hook = t.fmtHookKind(ty, goOnly); *hook != "" {
+			*holder = ty
 		}
-		return hook != ""
-	}, func(l *localType) bool {
+		return *hook != ""
+	}, local: func(l *localType) bool {
 		h := l.hook
 		if goOnly {
 			h = l.goHook
@@ -286,62 +334,101 @@ func (t *translator) fmtHookIn(ty types.Type, goOnly bool, seen map[types.Type]b
 		if h.name == "" {
 			return false
 		}
-		hook, holder = h.name, h.holder
+		*hook, *holder = h.name, h.holder
 		t.fmtWhy = h.why
 		return true
-	})
-	return hook, holder
+	}}
+}
+
+// fmtWalk is a walk of fmtReach.
+type fmtWalk struct {
+	seen map[types.Type]bool
+	// visit gets each type that can have methods that fmt calls: a type of
+	// the program with a name, or a pointer to one, and a struct with no
+	// name, or a pointer to one. If it gives true, the walk stops.
+	visit func(types.Type) bool
+	// local is visit for each type of depLocalTypes.
+	local func(*localType) bool
+	// ifaces are the interfaces that the walk followed, by their method
+	// names (ifaceKey).
+	ifaces map[string]*types.Interface
+	// inside are the keys of the interfaces that fmtReachInside followed.
+	inside map[string]bool
+}
+
+// ifaceKey gives the method names of u.
+func ifaceKey(u *types.Interface) string {
+	var names []string
+	for i := 0; i < u.NumMethods(); i++ {
+		names = append(names, u.Method(i).Name())
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
 }
 
 // fmtReach is the one rule for which types fmt can reach when it prints a
-// value of type ty. It calls visit for each type that can have methods that
-// fmt calls: a type of the program with a name, or a pointer to one, and a
-// struct with no name, or a pointer to one; and local for each type that only
-// another package of the program sees (depLocalTypes). It stops, and gives
-// true, when one of them gives true. It follows
+// value of type ty. It gives true if visit or local of w gives true. It follows
 //   - a pointer, also inside a value: fmt prints an address there, but it
 //     calls the methods of the pointer;
 //   - the elements of a slice and an array, and the keys and values of a map;
 //   - the fields of a struct (fmtReachFields), of a generic type with its type
 //     arguments;
 //   - an interface or a type parameter: each type that implements it
-//     (methodTypes, depLocalTypes);
+//     (methodTypes, depLocalTypes). The package of a type of depLocalTypes
+//     does not see each type that an interface inside the type can hold, so
+//     the interfaces inside it are followed here too (issue #853);
 //   - each result of a tuple, f(g()).
 //
 // It does not follow a channel or a function: fmt prints an address. Nor does
 // it know what the String of a type of the standard library prints (issue
 // #826).
-func (t *translator) fmtReach(ty types.Type, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
+func (t *translator) fmtReach(ty types.Type, w *fmtWalk) bool {
 	ty = types.Unalias(ty)
-	if seen[ty] {
+	if w.seen[ty] {
 		return false
 	}
-	seen[ty] = true
-	if t.canHaveMethods(ty) && visit(ty) {
+	w.seen[ty] = true
+	if t.canHaveMethods(ty) && w.visit(ty) {
 		return true
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Tuple:
 		// fmt.Println(f()) with an f that has several results (issue #808).
 		for i := 0; i < u.Len(); i++ {
-			if t.fmtReach(u.At(i).Type(), seen, visit, local) {
+			if t.fmtReach(u.At(i).Type(), w) {
 				return true
 			}
 		}
 	case *types.Pointer:
-		return t.fmtReach(u.Elem(), seen, visit, local)
+		return t.fmtReach(u.Elem(), w)
 	case *types.Slice:
-		return t.fmtReach(u.Elem(), seen, visit, local)
+		return t.fmtReach(u.Elem(), w)
 	case *types.Array:
-		return t.fmtReach(u.Elem(), seen, visit, local)
+		return t.fmtReach(u.Elem(), w)
 	case *types.Map:
-		return t.fmtReach(u.Key(), seen, visit, local) || t.fmtReach(u.Elem(), seen, visit, local)
+		return t.fmtReach(u.Key(), w) || t.fmtReach(u.Elem(), w)
 	case *types.Struct:
-		return t.fmtReachFields(u, seen, visit, local)
+		return t.fmtReachFields(u, w)
 	case *types.Interface:
-		return t.fmtReachInterface(u, seen, visit, local)
+		return t.fmtReachInterface(u, false, w)
 	}
 	return false
+}
+
+// fmtInterfaces gives the interfaces that fmt reaches from ty, one for each
+// set of method names.
+func (t *translator) fmtInterfaces(ty types.Type) (out []*types.Interface) {
+	w := &fmtWalk{seen: map[types.Type]bool{}, visit: func(types.Type) bool { return false }, local: func(*localType) bool { return false }}
+	t.fmtReach(ty, w)
+	keys := make([]string, 0, len(w.ifaces))
+	for k := range w.ifaces {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		out = append(out, w.ifaces[k])
+	}
+	return out
 }
 
 // canHaveMethods tells if ty is a type that fmtReach visits.
@@ -367,15 +454,15 @@ func (t *translator) canHaveMethods(ty types.Type) bool {
 // fmt does not follow a pointer inside a value, and the elements of an
 // embedded slice, array or map and the value of an embedded interface stay
 // without access.
-func (t *translator) fmtReachFields(u *types.Struct, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
+func (t *translator) fmtReachFields(u *types.Struct, w *fmtWalk) bool {
 	for i := 0; i < u.NumFields(); i++ {
 		v := u.Field(i)
 		if v.Exported() {
-			if t.fmtReach(v.Type(), seen, visit, local) {
+			if t.fmtReach(v.Type(), w) {
 				return true
 			}
 		} else if st, ok := v.Type().Underlying().(*types.Struct); ok && v.Embedded() {
-			if t.fmtReachFields(st, seen, visit, local) {
+			if t.fmtReachFields(st, w) {
 				return true
 			}
 		}
@@ -390,19 +477,43 @@ func (t *translator) fmtReachFields(u *types.Struct, seen map[types.Type]bool, v
 // A type parameter is the interface of its constraint. A generic type is
 // followed by its origin (issue #659): any instantiation of it can reach
 // the interface, through a type parameter, and the methods of the origin are
-// those of each instantiation.
-func (t *translator) fmtReachInterface(u *types.Interface, seen map[types.Type]bool, visit func(types.Type) bool, local func(*localType) bool) bool {
+// those of each instantiation. With byName, the method names decide, as u is
+// of the type check of another package.
+func (t *translator) fmtReachInterface(u *types.Interface, byName bool, w *fmtWalk) bool {
+	if w.ifaces == nil {
+		w.ifaces = map[string]*types.Interface{}
+	}
+	key := ifaceKey(u)
+	if w.ifaces[key] == nil {
+		w.ifaces[key] = u
+	}
 	for _, m := range t.methodTypes() {
-		if u.NumMethods() == 0 && m.named != nil || u.NumMethods() > 0 && m.implements(u) {
-			if t.fmtReach(m.ty, seen, visit, local) {
+		if u.NumMethods() == 0 && m.named != nil || u.NumMethods() > 0 && (m.implements(u) || byName && hasMethodsOf(m.ty, u)) {
+			if t.fmtReach(m.ty, w) {
 				return true
 			}
 		}
 	}
 	ls := t.depLocalTypes()
 	for i := range ls {
-		if ls[i].implements(u) && local(&ls[i]) {
+		if ls[i].implements(u) && (w.local(&ls[i]) || t.fmtReachInside(&ls[i], w)) {
 			return true
+		}
+	}
+	return false
+}
+
+// fmtReachInside follows the interfaces that fmt reaches from l.
+func (t *translator) fmtReachInside(l *localType, w *fmtWalk) bool {
+	for _, u := range l.ifaces {
+		if w.inside == nil {
+			w.inside = map[string]bool{}
+		}
+		if key := ifaceKey(u); !w.inside[key] {
+			w.inside[key] = true
+			if t.fmtReachInterface(u, true, w) {
+				return true
+			}
 		}
 	}
 	return false
@@ -410,9 +521,11 @@ func (t *translator) fmtReachInterface(u *types.Interface, seen map[types.Type]b
 
 // mayImplement tells if c (n or a pointer to n) implements u, or, if n is
 // generic, if an instantiation of it can: it has a method of each name of u
-// (the types of a method of the origin can be type parameters).
+// (the types of a method of the origin can be type parameters). A type that
+// is local to a function can use the type parameters of the function (issue
+// #844), so its method names decide too.
 func mayImplement(c types.Type, n *types.Named, u *types.Interface) bool {
-	if n.TypeParams().Len() == 0 {
+	if o := n.Obj(); n.TypeParams().Len() == 0 && (o.Pkg() == nil || o.Parent() == o.Pkg().Scope()) {
 		return types.Implements(c, u)
 	}
 	return hasMethodsOf(c, u)
