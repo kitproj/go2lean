@@ -113,6 +113,15 @@ func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, 
 	if ss, ok := stdSentinels[key]; ok {
 		return ss.lean, ss.id, true
 	}
+	// A sentinel of another package of the program, which the model of
+	// that package has (issue #146).
+	if v, isV := obj.(*types.Var); isV && t.isDep(obj.Pkg()) {
+		if m := t.depModelOf(v); m.err == nil && m.sentinels[v.Name()] {
+			if l, id, _, ok := t.depVar(e, v); ok {
+				return l, id, true
+			}
+		}
+	}
 	return "", "", false
 }
 

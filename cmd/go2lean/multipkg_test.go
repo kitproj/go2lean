@@ -108,6 +108,13 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("lakefile.toml has no root a.a_gen:\n%s", lf)
 	}
 
+	// A sentinel of another package is the constant of its model, with
+	// the same identity (issue #146): the proofs of usesent go through.
+	out, code = go2lean("check", "-no-lock", "./usesent")
+	if code != 0 || !strings.Contains(out, "checked 3 contracts, 0 without a proof") {
+		t.Fatalf("check ./usesent = %d:\n%s", code, out)
+	}
+
 	// refute of d, with no model of a yet: it makes it too.
 	for _, f := range []string{"a/a_gen.lean", "a/a_proofs.lean"} {
 		if err := os.Remove(f); err != nil {
