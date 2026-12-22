@@ -334,7 +334,7 @@ func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
 		if len(c.Args) != 1 {
 			return false
 		}
-		tv := info.Types[c.Args[0]]
+		tv := info.Types[reflectmeta.ConcreteOperand(info, c.Args[0])]
 		if tv.IsNil() {
 			return true
 		}
