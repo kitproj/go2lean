@@ -211,13 +211,14 @@ type sortSrc struct {
 }
 
 // isSortReverse tells if e is the function sort.Reverse.
-func isSortReverse(info *types.Info, e ast.Expr) bool {
+func (t *translator) isSortReverse(e ast.Expr) bool {
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
-	fn, ok := info.Uses[sel.Sel].(*types.Func)
-	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "sort" && fn.Name() == "Reverse"
+	fn, ok := t.info.Uses[sel.Sel].(*types.Func)
+	return ok && fn.Pkg() != nil && fn.Pkg() != t.pkg && fn.Pkg().Path() == "sort" &&
+		fn.Name() == "Reverse" && fn.Type().(*types.Signature).Recv() == nil
 }
 
 // sortArg gives the argument of sort.Sort, or nil.
@@ -226,7 +227,7 @@ func (t *translator) sortArg(e ast.Expr) *sortSrc {
 	if !ok || len(c.Args) != 1 {
 		return nil
 	}
-	if isSortReverse(t.info, c.Fun) {
+	if t.isSortReverse(c.Fun) {
 		if s := t.sortArg(c.Args[0]); s != nil {
 			r := *s
 			r.reverse = !r.reverse
@@ -273,16 +274,17 @@ func (t *translator) inspectSortCallbacks(root ast.Node, visit func(ast.Node) bo
 		if !ok || len(c.Args) != 1 {
 			return true
 		}
-		fn := t.callee(c)
-		if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "sort" {
+		fn := t.calledFunc(c)
+		if fn == nil {
 			return true
 		}
-		switch fn.Name() {
-		case "Sort", "Stable", "IsSorted":
-			if src := t.sortArg(c.Args[0]); src != nil && src.st != nil && !seen[src.st] {
-				seen[src.st] = true
-				ast.Inspect(src.st.less.Body, inspect)
-			}
+		m, ok := t.stdModel(fn)
+		if !ok || !m.sortIface {
+			return true
+		}
+		if src := t.sortArg(c.Args[0]); src != nil && src.st != nil && !seen[src.st] {
+			seen[src.st] = true
+			ast.Inspect(src.st.less.Body, inspect)
 		}
 		return true
 	}
