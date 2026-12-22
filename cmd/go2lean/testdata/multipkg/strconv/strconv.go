@@ -10,8 +10,13 @@ import (
 // ErrSyntax is a sentinel of this package.
 var ErrSyntax = errors.New("my syntax")
 
-// NumError is an error type of this package.
-type NumError struct{ Func string }
+// NumError is an error type of this package, with the fields of
+// strconv.NumError: only its identity tells them apart.
+type NumError struct {
+	Func string
+	Num  string
+	Err  error
+}
 
 func (e *NumError) Error() string { return "my num" }
 
@@ -25,7 +30,7 @@ func Is() bool { return errors.Is(ErrSyntax, strconv.ErrSyntax) }
 //
 //lean:ensures result == false
 func As() bool {
-	var err error = &NumError{Func: "f"}
+	var err error = &NumError{Func: "f", Num: "1", Err: ErrSyntax}
 	var ne *strconv.NumError
 	return errors.As(err, &ne)
 }

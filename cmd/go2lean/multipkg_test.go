@@ -123,6 +123,9 @@ func TestMultiPkg(t *testing.T) {
 	if gen := readFile(t, "io/myio_gen.lean"); !strings.Contains(gen, `errorsSentinel "example.com/multipkg/io.EOF"`) {
 		t.Errorf("the identity of myio.EOF is not its import path:\n%s", gen)
 	}
+	if gen := readFile(t, "strconv/mystrconv_gen.lean"); !strings.Contains(gen, `name := "example.com/multipkg/strconv.NumError"`) {
+		t.Errorf("the identity of mystrconv.NumError is not its import path:\n%s", gen)
+	}
 
 	// refute of d, with no model of a yet: it makes it too.
 	for _, f := range []string{"a/a_gen.lean", "a/a_proofs.lean"} {

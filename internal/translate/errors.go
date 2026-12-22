@@ -15,7 +15,8 @@ import (
 // The model of an error value is in lean/Go2Lean/Errors.lean. It keeps the
 // errors that an error wraps, and the identity of a sentinel: a
 // package-level `var ErrX = errors.New("…")` that no function changes. Its
-// identity is its full Lean name. Each other call
+// identity is its Go import path and its name (sentinelID, issue #776).
+// Each other call
 // of errors.New makes an error with no identity, so the translator permits
 // only nil and sentinels as the target of errors.Is and as an operand of ==:
 // then the model is exact.
@@ -81,7 +82,11 @@ func isSentinelInit(info *types.Info, e ast.Expr) bool {
 // would have the identity of io.EOF (issue #776). Two packages of a
 // program have two import paths, and a package of a module cannot have the
 // path of a package of the standard library. If the import path is not
-// known, the identity starts with "local:", which no path has.
+// known, the identity starts with "local:", which no path has. With -lib
+// (a copy of a package in std/ translated into the library), the path is
+// the one of the copy (github.com/kitproj/go2lean/std/x), not x: a sentinel
+// that a library model gets that way would not be the one of the standard
+// library, whose identities are fixed in stdSentinels.
 func (t *translator) sentinelID(obj types.Object) string {
 	return pkgIdentity(t.opts.sourcePkgPath, t.names().Namespace) + "." + obj.Name()
 }
