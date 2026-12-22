@@ -118,9 +118,12 @@ var goTestImports = map[string]bool{"bufio": true, "bytes": true, "errors": true
 // goDepImports gives the imports of the other packages of the program whose
 // named types the parameters and the results of fns name, as Go qualifies
 // them (by the name of the package), each with a use of one of its types,
-// so that the import is used.
+// so that the import is used. A package whose name is taken in the test, by
+// another of these packages or by a declaration of the package under test
+// (which can import it by another name), is not imported.
 func goDepImports(fns []translate.Func) string {
 	found := map[string]*types.TypeName{}
+	names := map[string]bool{} // the names of the packages of found
 	seen := map[types.Type]bool{}
 	var visit func(t types.Type)
 	visit = func(t types.Type) {
@@ -132,7 +135,8 @@ func goDepImports(fns []translate.Func) string {
 		switch u := t.(type) {
 		case *types.Named:
 			if p := u.Obj().Pkg(); p != nil && p != testPkg && testDeps[p.Path()] != "" && !goTestImports[p.Name()] && u.Obj().Exported() && u.TypeArgs().Len() == 0 {
-				if _, ok := found[p.Path()]; !ok {
+				if found[p.Path()] == nil && !names[p.Name()] && testPkg.Scope().Lookup(p.Name()) == nil {
+					names[p.Name()] = true
 					found[p.Path()] = u.Obj()
 				}
 			}

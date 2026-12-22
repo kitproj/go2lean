@@ -117,7 +117,19 @@ func Run(dir string, opts Options) (*Report, error) {
 	gen := res.Gen
 	// The model, without its end, then the printing and main in the namespace.
 	end := "end " + res.Namespace
-	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
+	// A closed term (a call with literal arguments, in the harness or in the
+	// model, such as math.Erf(0.5)) is evaluated once and not at its call:
+	// its placeholders would not belong to the call (see opaque.go). The
+	// option comes before the model, so that the definitions of this
+	// package keep their stand-ins at each call too (#660). The packages
+	// that it imports are built by Lake with closed terms (#761), and a
+	// function that uses none of its parameters is still computed once
+	// (ignoresParams in opaque.go).
+	model, err := noClosedTerms(strings.TrimSuffix(strings.TrimSpace(gen), end))
+	if err != nil {
+		return nil, err
+	}
+	lean.WriteString(model)
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
 	// A struct with a pointer or a function field has no inputs and no
@@ -137,10 +149,6 @@ func Run(dir string, opts Options) (*Report, error) {
 	// A do block with hundreds of lines nests too deep for the elaborator,
 	// so main calls parts of 50 calls.
 	const partSize = 50
-	// A closed term (a call with literal arguments) is evaluated once, when
-	// the program starts, and not at its call: its placeholders would not
-	// belong to the call (see opaque.go).
-	lean.WriteString("\nset_option compiler.extract_closed false\n")
 	var parts []string
 	if res.State {
 		// The calls run one after the other from one state (issue #134),
@@ -1347,6 +1355,18 @@ func leanShowInstanceAs(s *types.TypeName, name string) string {
 		body = "goShow (Err.textOf (toErr x))"
 	}
 	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", name, body)
+}
+
+// noClosedTerms puts set_option compiler.extract_closed false before the
+// namespace of the model, after its imports (an option cannot come before an
+// import). A model with no namespace is an error, not a harness that does not
+// compile or that computes the stand-ins once.
+func noClosedTerms(model string) (string, error) {
+	i := strings.Index(model, "\nnamespace ")
+	if i < 0 {
+		return "", fmt.Errorf("run-diff: the model has no namespace, so the harness cannot turn off closed terms before it")
+	}
+	return model[:i] + "\nset_option compiler.extract_closed false\n" + model[i:], nil
 }
 
 // runGo adds the test file to the package with -overlay and runs it. The

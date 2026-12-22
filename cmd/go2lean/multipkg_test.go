@@ -108,6 +108,39 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("lakefile.toml has no root a.a_gen:\n%s", lf)
 	}
 
+	// An instance of a generic struct of another package (issue #146).
+	out, code = go2lean("check", "./usegens")
+	if code != 0 || !strings.Contains(out, "checked 2 contracts, 0 without a proof") {
+		t.Fatalf("check ./usegens = %d:\n%s", code, out)
+	}
+
+	// A sentinel or an error type of a package in a directory named as a
+	// package of the standard library is not that package's (issue #776).
+	out, code = go2lean("check", "-no-lock", "./io", "./flag", "./bufio", "./strconv", "./sub/sent")
+	if code != 0 || !strings.Contains(out, "checked 9 contracts, 0 without a proof") {
+		t.Fatalf("check of the std-named packages = %d:\n%s", code, out)
+	}
+	if gen := readFile(t, "io/myio_gen.lean"); !strings.Contains(gen, `errorsSentinel "example.com/multipkg/io.EOF"`) {
+		t.Errorf("the identity of myio.EOF is not its import path:\n%s", gen)
+	}
+	if gen := readFile(t, "strconv/mystrconv_gen.lean"); !strings.Contains(gen, `name := "example.com/multipkg/strconv.NumError"`) {
+		t.Errorf("the identity of mystrconv.NumError is not its import path:\n%s", gen)
+	}
+
+	// A sentinel of another package is the constant of its model, with
+	// the same identity (issue #146): the proofs of usesent go through.
+	out, code = go2lean("check", "-no-lock", "./usesent")
+	if code != 0 || !strings.Contains(out, "checked 4 contracts, 0 without a proof") {
+		t.Fatalf("check ./usesent = %d:\n%s", code, out)
+	}
+
+	// Across packages too, a sentinel of a package in a directory io is
+	// not io.EOF (issue #776).
+	out, code = go2lean("check", "-no-lock", "./useio")
+	if code != 0 || !strings.Contains(out, "checked 2 contracts, 0 without a proof") {
+		t.Fatalf("check ./useio = %d:\n%s", code, out)
+	}
+
 	// refute of d, with no model of a yet: it makes it too.
 	for _, f := range []string{"a/a_gen.lean", "a/a_proofs.lean"} {
 		if err := os.Remove(f); err != nil {
