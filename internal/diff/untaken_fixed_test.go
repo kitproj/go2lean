@@ -132,3 +132,72 @@ func TestNoClosedTermsBeforeNamespace(t *testing.T) {
 		t.Error("a model with no namespace: no error")
 	}
 }
+
+// A parameter whose Lean name is escaped («ñ») is a use of the parameter
+// (ignoresParams): the calls of U do not share the placeholders of the
+// first one, so the wrong values of its even calls stay differences (review
+// of #720).
+func TestEscapedParamIsUsed(t *testing.T) {
+	lib, err := filepath.Abs(needLean(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := newUntakenInputModule(t, `package untaken
+
+import (
+	"fmt"
+	"strconv"
+)
+
+func C(n int) int {
+	if n < n {
+		return 1
+	}
+	return 2
+}
+
+func U(ñ int) string {
+	if ñ%2 != 0 {
+		return fmt.Sprintf("%x", ñ)
+	}
+	return strconv.Itoa(C(ñ))
+}
+`)
+	toolchain, err := os.ReadFile(filepath.Join(filepath.Dir(lib), "lean-toolchain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"lakefile.toml":  fmt.Sprintf("name = \"untaken\"\n\n[[require]]\nname = \"go2lean\"\npath = %q\n", filepath.ToSlash(lib)),
+		"lean-toolchain": string(toolchain),
+	} {
+		if err := os.WriteFile(filepath.Join(mod, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Run(mod, Options{LeanDir: mod, Cases: 8, Seed: 1, Defect: "lt-as-le"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	odd, even := 0, 0
+	for _, u := range r.Unknown {
+		if !strings.HasPrefix(u.Call, "U(") {
+			t.Errorf("unexpected model unknown %+v", u)
+		}
+		odd++
+	}
+	for _, m := range r.Mismatches {
+		if strings.HasPrefix(m.Call, "U(") {
+			if m.Go != `"2"` && m.Go != "2" {
+				t.Errorf("unexpected mismatch %+v", m)
+			}
+			even++
+		}
+	}
+	if odd == 0 || even == 0 {
+		t.Errorf("U: %d calls model unknown (odd), %d differences (even); want both", odd, even)
+	}
+	if odd+even != 8 {
+		t.Errorf("U: %d of 8 calls are unknown or differ", odd+even)
+	}
+}
