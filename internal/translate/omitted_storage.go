@@ -225,7 +225,7 @@ func (t *translator) isModeledReaderUse(call *ast.CallExpr, e ast.Expr) bool {
 		return false
 	}
 	sig := fn.Type().(*types.Signature)
-	if sig.Recv() != nil || sig.Variadic() {
+	if fn != fn.Origin() || sig.Recv() != nil || sig.Variadic() || sig.TypeParams().Len() != 0 {
 		return false
 	}
 	fd := t.declOf(fn)
