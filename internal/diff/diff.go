@@ -132,9 +132,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(model)
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
-	// A struct with a pointer or a function field has no inputs and no
-	// instance. The structs of other packages come first (issue #146).
-	lean.WriteString(leanShowInstances(res))
+	lean.WriteString(leanShowInstances(res, calledFuncs(calls)))
 	if len(res.Any) > 0 {
 		lean.WriteString(leanShowAny(res.Any))
 	}
@@ -316,7 +314,15 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 func goTestSource(res *translate.Result, calls []call, holds map[string][]string) string {
 	var goTest strings.Builder
 	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
-	goTest.WriteString(goDepImports(res.Funcs))
+	body := goTestBody(res, calls, holds)
+	goTest.WriteString(goDepImports(body))
+	goTest.WriteString(body)
+	return goTest.String()
+}
+
+// goTestBody is goTestSource without the package clause and the imports.
+func goTestBody(res *translate.Result, calls []call, holds map[string][]string) string {
+	var goTest strings.Builder
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
@@ -895,7 +901,19 @@ var (
 	testPkg   *types.Package
 )
 
+// qualifier qualifies a type in the Go test.
 func qualifier(p *types.Package) string {
+	if p == testPkg {
+		return ""
+	}
+	if goTestImports[p.Path()] {
+		return p.Name()
+	}
+	return goDepAlias(p.Path())
+}
+
+// messageQualifier qualifies a type in a message, as Go does.
+func messageQualifier(p *types.Package) string {
 	if p == testPkg {
 		return ""
 	}
@@ -954,7 +972,7 @@ func leanTypeName(t types.Type) string {
 			return name
 		}
 	}
-	return types.TypeString(t, qualifier)
+	return types.TypeString(t, messageQualifier)
 }
 
 // The Go side prints each result with fmt.Sprint. A tuple is (a, b). The
@@ -1335,6 +1353,11 @@ func leanShowAny(cases []translate.AnyCase) string {
 	return b.String()
 }
 
+// printsError tells if fmt prints a value of type t with its Error method.
+func printsError(t types.Type) bool {
+	return types.Implements(t, types.Universe.Lookup("error").Type().Underlying().(*types.Interface))
+}
+
 func leanShowInstance(s *types.TypeName) string {
 	return leanShowInstanceAs(s, translate.LeanName(s.Name()))
 }
@@ -1350,7 +1373,7 @@ func leanShowInstanceAs(s *types.TypeName, name string) string {
 	if len(parts) > 0 {
 		body = `"{" ++ " ".intercalate [` + strings.Join(parts, ", ") + `] ++ "}"`
 	}
-	if types.Implements(s.Type(), types.Universe.Lookup("error").Type().Underlying().(*types.Interface)) {
+	if printsError(s.Type()) {
 		// fmt prints a value of an error type with its Error method.
 		body = "goShow (Err.textOf (toErr x))"
 	}

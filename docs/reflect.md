@@ -48,7 +48,14 @@ directly. Ordinary local calls preserve the operand's effects and panics.
 
 Unknown dynamic types and unsupported defined or nested type shapes are
 rejected. A static interface operand alone cannot determine its dynamic
-type. The named interface descriptor is the static element of a concrete
+type. An immediate conversion to an empty interface preserves the dynamic
+type of its operand. For example, `reflect.ValueOf(any(int8(3)))` keeps the
+`int8` type, and the operand runs once before reflection. Private, package-local
+helpers can take modeled Values or Types when every use of the helper is a
+direct call. Other entries and function values have an unchecked caller
+boundary.
+
+The named interface descriptor is the static element of a concrete
 pointer and has no method or field metadata.
 A reflected Value stores only its type metadata. It must never escape to
 an observer that can compare values, inspect or change the payload, test
@@ -67,3 +74,13 @@ value of a byte and large ones, type identity, switches, and the panics of
 Value.Type, the nil Type and Elem, Key and Len. They also check nominal
 identity across packages with equal display names, immutable initializers,
 and the effects of evaluating concrete pointer operands.
+
+## Tag strings
+
+The [tag scanner](../lean/Go2Lean/ReflectTag.lean) models direct calls to
+`reflect.StructTag.Get` on string values. It follows Go 1.24.11, including
+byte-level key validation, escaped quote scanning and decoding only the
+first matched literal. Missing keys and malformed input that stops the
+scan return the empty string. Tests compare all possible single-byte
+key names, representative malformed and escaped literals, and translated
+calls. [Tag comparison tests](../internal/translate/leanmatrix/reflect_tag_test.go)

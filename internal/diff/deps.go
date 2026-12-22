@@ -3,7 +3,6 @@ package diff
 import (
 	"fmt"
 	"go/types"
-	"sort"
 	"strings"
 
 	"github.com/kitproj/go2lean/internal/translate"
@@ -14,18 +13,23 @@ import (
 // package, and a function a parameter or a result of a named type of one.
 // The Lean side prints a value with GoShow, so each struct of another
 // package that the values reach needs an instance too, under its Lean name
-// (the namespace of its package, from the root). The Go side names the type
-// as Go qualifies it (token.Kind), so the test imports the package.
+// (the namespace of its package, from the root). The Go side imports the
+// package by a name of its own (goDepAlias), and names the type with it.
 
 // testDeps gives the Lean namespace of each other package of the program
 // that the package under test uses, by import path. Set it with testPkg
 // (setTestPkg), under testPkgMu.
 var testDeps map[string]string
 
-// setTestPkg sets testPkg and testDeps for the translation res.
+// testImports gives the import paths of the packages that the Go test has
+// named since setTestPkg, in the order of their numbers (goDepAlias).
+var testImports []string
+
+// setTestPkg sets testPkg, testDeps and testImports for the translation res.
 func setTestPkg(res *translate.Result) {
 	testPkg = res.Package
 	testDeps = map[string]string{}
+	testImports = nil
 	for _, d := range res.Deps {
 		testDeps[d.Path] = d.Namespace
 	}
@@ -45,10 +49,50 @@ func depNamed(n *types.Named) string {
 	return "_root_." + ns + "." + translate.LeanName(n.Obj().Name())
 }
 
+// leanNames tells if the Lean side can print a struct in t: each struct of
+// another package in it has a Lean name here (depNamed). It has none if its
+// package is not one that the package under test imports, or if it is an
+// instance of a generic type. A type with an Error method is printed with it,
+// whatever its fields are.
+func leanNames(t types.Type) bool {
+	t = types.Unalias(t)
+	if stateKind(t) != "" {
+		return true
+	}
+	if n, ok := t.(*types.Named); ok {
+		if _, isStruct := n.Underlying().(*types.Struct); isStruct {
+			if n.Obj().Pkg() != testPkg && depNamed(n) == "" {
+				return false
+			}
+			if printsError(n) {
+				return true
+			}
+		}
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if !leanNames(u.Field(i).Type()) {
+				return false
+			}
+		}
+	case *types.Slice:
+		return leanNames(u.Elem())
+	case *types.Array:
+		return leanNames(u.Elem())
+	case *types.Map:
+		return leanNames(u.Key()) && leanNames(u.Elem())
+	}
+	return true
+}
+
 // leanShowInstances gives the GoShow instances of the structs of other
-// packages that the structs and the functions of res reach, each after the
-// ones of its fields, and then the ones of the structs of the package.
-func leanShowInstances(res *translate.Result) string {
+// packages that the structs of res and the functions fns (the ones that the
+// test calls) reach, each after the ones of its fields, and then the ones of
+// the structs of the package. A struct that has no Lean name here, or that
+// holds one, gets none: a function that prints it cannot be tested, but the
+// others can.
+func leanShowInstances(res *translate.Result, fns []translate.Func) string {
 	var b strings.Builder
 	seen := map[types.Type]bool{}
 	var visit func(t types.Type)
@@ -58,23 +102,15 @@ func leanShowInstances(res *translate.Result) string {
 			return
 		}
 		seen[t] = true
-		switch u := t.(type) {
-		case *types.Named:
-			st, isStruct := u.Underlying().(*types.Struct)
-			name := depNamed(u)
-			if name == "" || !isStruct {
-				visit(u.Underlying())
-				return
-			}
-			for i := 0; i < st.NumFields(); i++ {
-				visit(st.Field(i).Type())
-			}
-			if supported(u) {
-				b.WriteString(leanShowInstanceAs(u.Obj(), name))
-			}
+		switch u := t.Underlying().(type) {
 		case *types.Struct:
 			for i := 0; i < u.NumFields(); i++ {
 				visit(u.Field(i).Type())
+			}
+			if n, ok := t.(*types.Named); ok && supported(n) && leanNames(n) {
+				if name := depNamed(n); name != "" {
+					b.WriteString(leanShowInstanceAs(n.Obj(), name))
+				}
 			}
 		case *types.Slice:
 			visit(u.Elem())
@@ -90,95 +126,67 @@ func leanShowInstances(res *translate.Result) string {
 	for _, s := range res.Structs {
 		visit(s.Type())
 	}
-	for _, fn := range res.Funcs {
+	for _, fn := range fns {
 		sig := fn.Obj.Type().(*types.Signature)
-		if r := sig.Recv(); r != nil {
-			visit(r.Type())
-		}
-		for i := 0; i < sig.Params().Len(); i++ {
-			visit(sig.Params().At(i).Type())
+		for _, p := range allParams(sig) {
+			visit(p.Type())
 		}
 		for i := 0; i < sig.Results().Len(); i++ {
 			visit(sig.Results().At(i).Type())
 		}
 	}
 	for _, s := range res.Structs {
-		if supported(s.Type()) {
+		// A struct with a pointer or a function field has no inputs and no
+		// instance.
+		if supported(s.Type()) && leanNames(s.Type()) {
 			b.WriteString(leanShowInstance(s))
 		}
 	}
 	return b.String()
 }
 
-// goTestImports are the names that the imports of the Go test files take:
-// a package of the program with one of them is not imported (its values
-// cannot be written).
-var goTestImports = map[string]bool{"bufio": true, "bytes": true, "errors": true, "fmt": true, "math": true, "os": true, "exec": true, "strconv": true, "strings": true, "testing": true, "time": true}
+// calledFuncs gives the functions of calls, each once.
+func calledFuncs(calls []call) []translate.Func {
+	var fns []translate.Func
+	seen := map[string]bool{}
+	for _, c := range calls {
+		if !seen[c.fn.Name] {
+			seen[c.fn.Name] = true
+			fns = append(fns, c.fn)
+		}
+	}
+	return fns
+}
 
-// goDepImports gives the imports of the other packages of the program whose
-// named types the parameters and the results of fns name, as Go qualifies
-// them (by the name of the package), each with a use of one of its types,
-// so that the import is used. A package whose name is taken in the test, by
-// another of these packages or by a declaration of the package under test
-// (which can import it by another name), is not imported.
-func goDepImports(fns []translate.Func) string {
-	found := map[string]*types.TypeName{}
-	names := map[string]bool{} // the names of the packages of found
-	seen := map[types.Type]bool{}
-	var visit func(t types.Type)
-	visit = func(t types.Type) {
-		t = types.Unalias(t)
-		if seen[t] {
-			return
-		}
-		seen[t] = true
-		switch u := t.(type) {
-		case *types.Named:
-			if p := u.Obj().Pkg(); p != nil && p != testPkg && testDeps[p.Path()] != "" && !goTestImports[p.Name()] && u.Obj().Exported() && u.TypeArgs().Len() == 0 {
-				if found[p.Path()] == nil && !names[p.Name()] && testPkg.Scope().Lookup(p.Name()) == nil {
-					names[p.Name()] = true
-					found[p.Path()] = u.Obj()
-				}
-			}
-			visit(u.Underlying())
-		case *types.Struct:
-			for i := 0; i < u.NumFields(); i++ {
-				visit(u.Field(i).Type())
-			}
-		case *types.Slice:
-			visit(u.Elem())
-		case *types.Array:
-			visit(u.Elem())
-		case *types.Map:
-			visit(u.Key())
-			visit(u.Elem())
-		case *types.Pointer:
-			visit(u.Elem())
+// goTestImports are the packages that every Go test file imports, by their
+// own names. The test names another package by goDepAlias.
+var goTestImports = map[string]bool{"bytes": true, "fmt": true, "math": true, "strings": true, "testing": true, "time": true}
+
+// goDepAlias gives the name by which the Go test imports the package path: a
+// name of its own, because the name of the package can be taken in the test
+// (a predeclared name such as len, a declaration of the package under test or
+// of its _test.go files, a helper, a variable, or another package of the same
+// name).
+func goDepAlias(path string) string {
+	for i, p := range testImports {
+		if p == path {
+			return fmt.Sprintf("go2leanDep%d", i)
 		}
 	}
-	for _, fn := range fns {
-		sig := fn.Obj.Type().(*types.Signature)
-		if r := sig.Recv(); r != nil {
-			visit(r.Type())
-		}
-		for i := 0; i < sig.Params().Len(); i++ {
-			visit(sig.Params().At(i).Type())
-		}
-		for i := 0; i < sig.Results().Len(); i++ {
-			visit(sig.Results().At(i).Type())
-		}
-	}
-	paths := make([]string, 0, len(found))
-	for p := range found {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
+	testImports = append(testImports, path)
+	return fmt.Sprintf("go2leanDep%d", len(testImports)-1)
+}
+
+// goDepImports gives the imports of the packages that body, the text of the
+// Go test, names by goDepAlias.
+func goDepImports(body string) string {
 	var b strings.Builder
-	for _, p := range paths {
-		fmt.Fprintf(&b, "import %s %q\n", found[p].Pkg().Name(), p)
-	}
-	for _, p := range paths {
-		fmt.Fprintf(&b, "\nvar _ %s.%s\n", found[p].Pkg().Name(), found[p].Name())
+	for i, p := range testImports {
+		// Not one that only a text that is not in the test names: Go rejects
+		// an import that is not used.
+		if name := fmt.Sprintf("go2leanDep%d", i); strings.Contains(body, name+".") {
+			fmt.Fprintf(&b, "import %s %q\n", name, p)
+		}
 	}
 	if b.Len() > 0 {
 		b.WriteString("\n")

@@ -169,4 +169,32 @@ func TestMultiPkg(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "0 with different results") {
 		t.Errorf("run-diff ./usebox = %d:\n%s", code, out)
 	}
+
+	// A function that the test does not call, with a struct that it cannot
+	// print, does not stop the others.
+	out, code = go2lean("refute", "./regr.Next", "4")
+	if code != 0 || !strings.Contains(out, "Lean proved Next.refuted : ¬ Next.spec, by decide.") {
+		t.Errorf("refute ./regr.Next 4 = %d:\n%s", code, out)
+	}
+	// run-diff does not make or build the models of the other packages.
+	pkgs := []string{"regs", "nest", "v2", "same"}
+	build := []string{"build"}
+	for _, p := range pkgs {
+		if out, code := go2lean("gen", "./"+p); code != 0 {
+			t.Fatalf("gen ./%s = %d:\n%s", p, code, out)
+		}
+		build = append(build, p+"."+p+"_gen")
+	}
+	if out, err := exec.Command("lake", build...).CombinedOutput(); err != nil {
+		t.Fatalf("lake %s: %v\n%s", strings.Join(build, " "), err, out)
+	}
+	for _, p := range pkgs {
+		out, code := go2lean("run-diff", "-cases", "8", "./"+p)
+		if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, ": 0 calls") {
+			t.Errorf("run-diff ./%s = %d:\n%s", p, code, out)
+		}
+		if skipped := strings.Contains(out, "skipped"); skipped != (p == "regs") {
+			t.Errorf("run-diff ./%s: skipped = %v:\n%s", p, skipped, out)
+		}
+	}
 }
