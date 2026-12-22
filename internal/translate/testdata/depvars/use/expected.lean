@@ -19,7 +19,7 @@ abbrev IsEmpty.spec : Prop :=
 
 /-- `func Empty(s string) bool` (use.go:19) -/
 def Empty (s : GoString) : GoM Bool := do
-  return Err.isSentinel (← _root_.lib.Check s) "lib.ErrEmpty"
+  return Err.isSentinel (← _root_.lib.Check s) "example.com/depvars/lib.ErrEmpty"
 
 /-- The contract of `Empty`. -/
 abbrev Empty.spec : Prop :=
@@ -32,7 +32,7 @@ def Wrap : GoM (Option Go2Lean.Err) := do
 
 /-- The contract of `Wrap`. -/
 abbrev Wrap.spec : Prop :=
-  ⦃ True ⦄ Wrap ⦃ fun result => Err.isSentinel result "lib.ErrEmpty" = true ⦄
+  ⦃ True ⦄ Wrap ⦃ fun result => Err.isSentinel result "example.com/depvars/lib.ErrEmpty" = true ⦄
 
 /-- `func Name() string` (use.go:29) -/
 def Name : GoM GoString := do

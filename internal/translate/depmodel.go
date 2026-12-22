@@ -40,8 +40,11 @@ type depModel struct {
 	sync  map[string]bool
 	// consts are the package-level variables that the model has as
 	// constants (no package of the module changes them, issue #721), and
-	// sentinels the ones of them that are sentinel errors.
-	consts, sentinels map[string]bool
+	// sentinels gives, for the ones of them that are sentinel errors, their
+	// identity, as the model of the package has it (sentinelID: the import
+	// path and the name, issue #776).
+	consts    map[string]bool
+	sentinels map[string]string
 	// varWhy gives the reason that a package-level variable is not a
 	// constant of the model, by name.
 	varWhy map[string]string
@@ -129,12 +132,12 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.sortTaint = res.kept, res.why, res.capTaint, res.sortTaint
-	m.consts, m.sentinels, m.varWhy = map[string]bool{}, map[string]bool{}, map[string]string{}
+	m.consts, m.sentinels, m.varWhy = map[string]bool{}, map[string]string{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
 		if strings.Contains(res.Gen, "def "+l+" :") {
 			m.consts[obj.Name()] = true
 			if dt.sentinels[obj] {
-				m.sentinels[obj.Name()] = true
+				m.sentinels[obj.Name()] = dt.sentinelID(obj)
 			}
 		}
 	}
@@ -230,9 +233,9 @@ func (t *translator) depVar(at ast.Node, v *types.Var) (lean, id string, sentine
 	if m.err == nil && m.consts[v.Name()] {
 		t.useDep(p)
 		lean = t.depModule(p) + "." + leanName(v.Name())
-		if m.sentinels[v.Name()] {
-			id = t.depNames(p).Namespace + "." + v.Name()
-		}
+		// The identity is the one of the model of the package, so both
+		// models agree (issue #776).
+		id = m.sentinels[v.Name()]
 		return lean, id, id != "", true
 	}
 	name := p.Name() + "." + v.Name()
