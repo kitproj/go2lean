@@ -108,6 +108,12 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("lakefile.toml has no root a.a_gen:\n%s", lf)
 	}
 
+	// An instance of a generic struct of another package (issue #146).
+	out, code = go2lean("check", "./usegens")
+	if code != 0 || !strings.Contains(out, "checked 2 contracts, 0 without a proof") {
+		t.Fatalf("check ./usegens = %d:\n%s", code, out)
+	}
+
 	// A sentinel of another package is the constant of its model, with
 	// the same identity (issue #146): the proofs of usesent go through.
 	out, code = go2lean("check", "-no-lock", "./usesent")
