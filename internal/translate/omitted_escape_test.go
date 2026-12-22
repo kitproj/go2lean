@@ -7,6 +7,9 @@ import (
 
 func TestOmittedPackageStorageEscapes(t *testing.T) {
 	tests := map[string]string{
+		"trusted body with reason": `var data = []int{1}
+   //lean:trusted external helper
+   func Expose(out func([]int)) { out(data) }`,
 		"omitted def body": `var data = []int{1}
 			//lean:def 0
 			func Expose(out func([]int)) int { out(data); return 0 }`,

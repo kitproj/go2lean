@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strings"
 )
 
 // checkOmittedStorage checks uses outside the proof's dependency graph.
@@ -31,10 +30,10 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, funcs []*ast.Func
 	}
 	for _, d := range t.scope.decls {
 		fd, isFunc := d.node.(*ast.FuncDecl)
-		omitted := isFunc && !analyzed[fd] && fd.Name.Name != "init"
-		if isFunc && fd.Doc != nil {
-			for _, c := range fd.Doc.List {
-				if strings.TrimSpace(c.Text) == "//lean:trusted" {
+		omitted := isFunc && !analyzed[fd] && (fd.Recv != nil || fd.Name.Name != "init")
+		if isFunc && analyzed[fd] {
+			for _, dir := range t.directives(fd.Doc) {
+				if dir.kind == "trusted" {
 					omitted = true
 				}
 			}
