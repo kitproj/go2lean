@@ -114,7 +114,8 @@ func (t *translator) fmtHook(ty types.Type) string {
 // userNamedTypes gives the named types of the package and of the packages
 // that it imports, directly or not, that are not the standard library
 // (isStdPath: a module path need not have a dot, issue #658), in a fixed
-// order.
+// order. Export data does not have each type of an imported package: see
+// depLocalTypes.
 func (t *translator) userNamedTypes() []*types.Named {
 	if t.fmtTypes != nil {
 		return *t.fmtTypes
@@ -221,12 +222,12 @@ func (t *translator) unnamedStructs() (out []*types.Struct) {
 	return out
 }
 
-// depLocalTypes gives the types that are local to a function, and the
-// structs with no name (issue #819), of the packages that the package
-// imports, directly or not, that are not the standard library, with the
-// method that fmt can call and that the model drops (issue #809). The
-// importer reads export data, which does not have these types, so they
-// come from the model of each package (depModel).
+// depLocalTypes gives the types of the packages that the package imports,
+// directly or not, that are not the standard library, with the method that
+// fmt can call and that the model drops (issues #809, #819, #843). The
+// importer reads export data, which does not have each of these types, so
+// they come from the model of each package (depModel). A package that only
+// the bodies of an imported package use can be missing (issue #845).
 func (t *translator) depLocalTypes() []localType {
 	if t.localTypes != nil {
 		return *t.localTypes
@@ -378,9 +379,11 @@ func (t *translator) depLocalHook(u *types.Interface) (string, types.Type) {
 
 // mayImplement tells if c (n or a pointer to n) implements u, or, if n is
 // generic, if an instantiation of it can: it has a method of each name of u
-// (the types of a method of the origin can be type parameters).
+// (the types of a method of the origin can be type parameters). A type that
+// is local to a function can use the type parameters of the function (issue
+// #844), so its method names decide too.
 func mayImplement(c types.Type, n *types.Named, u *types.Interface) bool {
-	if n.TypeParams().Len() == 0 {
+	if o := n.Obj(); n.TypeParams().Len() == 0 && (o.Pkg() == nil || o.Parent() == o.Pkg().Scope()) {
 		return types.Implements(c, u)
 	}
 	return hasMethodsOf(c, u)

@@ -194,4 +194,23 @@ func Pure() IPure {
 	}{}
 }
 
+type BIn struct{}
+
+func (BIn) In() int { return 1 }
+
+type IIn interface{ In() int }
+
+// In gives a field of a struct: the type of the field has no name.
+//
+//lean:trusted
+func In() IIn {
+	type z struct {
+		F struct {
+			BIn
+			V A
+		}
+	}
+	return z{}.F
+}
+
 func Count() int { return N }

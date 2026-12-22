@@ -21,6 +21,7 @@ func Run() int {
 	fmt.Println(depanon.Gen())
 	fmt.Println(depanon.Emb())
 	fmt.Println(depanon.Pair())
+	fmt.Println(depanon.In())
 	return depanon.Count() - before
 }
 

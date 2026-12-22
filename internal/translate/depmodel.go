@@ -49,15 +49,16 @@ type depModel struct {
 	// varWhy gives the reason that a package-level variable is not a
 	// constant of the model, by name.
 	varWhy map[string]string
-	// localTypes are the types local to a function of the package and its
-	// structs with no name (issues #809, #819). A value of such a type can
-	// leave its function in an interface, and the importer of the package
-	// does not see the type.
+	// localTypes are the named types of the package, also those local to a
+	// function, and its structs with no name (issues #809, #819, #843). A
+	// value of a type that the importer of the package does not see can
+	// reach it in an interface.
 	localTypes []localType
 }
 
-// localType is a type of another package that its importers do not see: a
-// type local to a function, a struct with no name, or a pointer to one.
+// localType is a type of another package, or a pointer to one. Its importers
+// may not see it: a type local to a function, a struct with no name, or an
+// unexported type.
 type localType struct {
 	ty      types.Type
 	hook    string          // the method that fmt calls on it, or on a value inside it (issue #816), and that the model drops, or ""
@@ -86,8 +87,11 @@ func (l localType) implements(u *types.Interface) bool {
 	return true
 }
 
-// findLocalTypes gives the types of the package of dt that its importers do
-// not see (issues #809, #819).
+// findLocalTypes gives the types of the package of dt, for its importers
+// (issues #809, #819). Export data has no type that is local to a function
+// and no struct with no name, and it has an unexported type only if something
+// exported, or a body that can be inlined, uses it (issue #843). So each type
+// is here, also one that an importer sees.
 func (dt *translator) findLocalTypes() (out []localType) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -95,11 +99,8 @@ func (dt *translator) findLocalTypes() (out []localType) {
 		}
 	}()
 	for _, m := range dt.methodTypes() {
-		if m.named != nil {
-			o := m.named.Obj()
-			if o.Pkg() != dt.pkg || o.Parent() == nil || o.Parent() == dt.pkg.Scope() {
-				continue
-			}
+		if m.named != nil && m.named.Obj().Pkg() != dt.pkg {
+			continue
 		}
 		l := localType{ty: m.ty, methods: map[string]bool{}}
 		if l.hook, l.holder = dt.fmtHookOf(m.ty, map[types.Type]bool{}); l.hook != "" {
