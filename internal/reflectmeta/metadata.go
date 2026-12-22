@@ -48,6 +48,28 @@ func InertOperand(info *types.Info, e ast.Expr) bool {
 	return info.Types[c.Fun].IsType() && info.Types[c.Args[0]].IsNil()
 }
 
+// ConcreteOperand removes explicit boxes whose only observed property is the
+// dynamic type of their value. An empty interface conversion preserves that
+// dynamic type and does not add side effects. An unknown interface variable
+// remains an interface and is rejected by the caller.
+func ConcreteOperand(info *types.Info, e ast.Expr) ast.Expr {
+	for {
+		call, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 || !info.Types[call.Fun].IsType() {
+			return e
+		}
+		ty := info.TypeOf(call)
+		if ty == nil {
+			return e
+		}
+		iface, ok := ty.Underlying().(*types.Interface)
+		if !ok || !iface.Empty() {
+			return e
+		}
+		e = call.Args[0]
+	}
+}
+
 // Initializer recognizes a closed TypeOf and optionally one Elem on a
 // concrete pointer. The caller also checks the operand's represented type
 // set and the variable's immutability and declared type.
