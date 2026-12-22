@@ -73,7 +73,7 @@ func ConcreteOperand(info *types.Info, e ast.Expr) ast.Expr {
 // Initializer recognizes a closed TypeOf and optionally one Elem on a
 // concrete pointer. The caller also checks the operand's represented type
 // set and the variable's immutability and declared type.
-func Initializer(info *types.Info, e ast.Expr) (from *ast.CallExpr, elem bool) {
+func Initializer(info *types.Info, pkg *types.Package, e ast.Expr) (from *ast.CallExpr, elem bool) {
 	c, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
 		return nil, false
@@ -99,7 +99,7 @@ func Initializer(info *types.Info, e ast.Expr) (from *ast.CallExpr, elem bool) {
 		obj = info.Uses[f]
 	}
 	f, ok := obj.(*types.Func)
-	if !ok || f.Pkg() == nil || f.Pkg().Path() != "reflect" || f.Name() != "TypeOf" || f.Type().(*types.Signature).Recv() != nil {
+	if !ok || f.Pkg() == nil || f.Pkg() == pkg || f.Pkg().Path() != "reflect" || f.Name() != "TypeOf" || f.Type().(*types.Signature).Recv() != nil {
 		return nil, false
 	}
 	if elem {

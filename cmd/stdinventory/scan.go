@@ -316,7 +316,7 @@ func reflectInitializerCalls(files []*ast.File, info *types.Info) map[*ast.CallE
 				if obj == nil || obj.Exported() || written[obj] || !reflectmeta.IsType(obj.Type()) {
 					continue
 				}
-				if from, _ := reflectmeta.Initializer(info, v.Values[0]); from != nil && reflectKnown(from, info) {
+				if from, _ := reflectmeta.Initializer(info, obj.Pkg(), v.Values[0]); from != nil && reflectKnown(from, info) {
 					known[from] = true
 					known[ast.Unparen(v.Values[0]).(*ast.CallExpr)] = true
 				}

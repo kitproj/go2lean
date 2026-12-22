@@ -83,3 +83,17 @@ func Call() bool {f:=observe;return f(reflect.ValueOf(0))}`, "reflection helper 
 		})
 	}
 }
+func TestReflectInitializerUsesImportedConstructor(t *testing.T) {
+	src := `package reflect
+
+import r "reflect"
+
+func TypeOf(int) r.Type { return r.TypeOf("") }
+var typ = TypeOf(0)
+func Name() string { return typ.Name() }
+`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil {
+		t.Fatalf("folded a local TypeOf call in a package initializer:\n%s", res.Gen)
+	}
+}

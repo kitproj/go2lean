@@ -154,7 +154,7 @@ func (t *translator) reflectOperandTag(ty types.Type) (string, string) {
 func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 	t := f.t
 	fn := t.callee(c)
-	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "reflect" {
+	if fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || fn.Pkg().Path() != "reflect" {
 		return "", false
 	}
 	sig := fn.Type().(*types.Signature)
@@ -233,7 +233,7 @@ func (t *translator) reflectInitializer(obj types.Object, e ast.Expr) (string, b
 	if obj.Exported() || !reflectmeta.IsType(obj.Type()) {
 		return "", false
 	}
-	c, elem := reflectmeta.Initializer(t.info, e)
+	c, elem := reflectmeta.Initializer(t.info, obj.Pkg(), e)
 	if c == nil {
 		return "", false
 	}
