@@ -120,3 +120,47 @@ func init() { data = &Thing{"one"} }`,
 		})
 	}
 }
+
+func TestOmittedPackageReaderUses(t *testing.T) {
+	const prefix = `package p
+import ("crypto/rand"; "io")
+var source = rand.Reader
+func Set(r io.Reader) { source = r }
+//lean:may_panic
+func Read() (int, error) {
+ var buf [1]byte
+ return io.ReadFull(source, buf[:])
+}
+`
+	tests := map[string]struct {
+		body   string
+		reject bool
+	}{
+		"direct read": {`func Omitted(){ io.ReadAll(source); select{} }`, false},
+		"read-only helper": {`
+func consume(r io.Reader) { var buf [1]byte; io.ReadFull((r), buf[:]) }
+func Omitted(){ consume((source)); select{} }`, false},
+		"returned reader": {`func Omitted() io.Reader { return source }`, true},
+		"helper stores reader": {`
+var other io.Reader
+func store(r io.Reader) { other = r }
+func Omitted(){ store(source) }`, true},
+		"helper forwards reader": {`
+func copyReader(r io.Reader) io.Reader { return r }
+func Omitted() io.Reader { return copyReader(source) }`, true},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := Sources(map[string][]byte{"input.go": []byte(prefix + test.body)}, Options{})
+			if test.reject {
+				if err == nil || !strings.Contains(err.Error(), "package storage") {
+					t.Fatalf("want package storage diagnostic, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else if !strings.Contains(res.Gen, "def Read ") {
+				t.Fatal("missing the checked Read definition")
+			}
+		})
+	}
+}
