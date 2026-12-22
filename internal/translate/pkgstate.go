@@ -121,6 +121,7 @@ func (t *translator) findStateVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl) 
 			}
 		}
 	}
+	t.checkOmittedStorage(decls, funcs)
 }
 
 // stateEligible tells if a variable of type ty can be a field of Mem: its
