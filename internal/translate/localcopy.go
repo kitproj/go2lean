@@ -454,10 +454,6 @@ func (lc *localCopies) findCopies() {
 		if ety == nil && e == ast.Expr(id) {
 			ety = t.substType(v.Type())
 		}
-		if ety == nil {
-			t.unsupported(e, "a use of a local whose type is not recorded")
-			return true
-		}
 		if !copyType(ety) {
 			return true
 		}
