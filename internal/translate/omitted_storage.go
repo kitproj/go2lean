@@ -122,9 +122,9 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed, in
 			if x.X == e {
 				switch ty := t.info.TypeOf(e).Underlying().(type) {
 				case *types.Slice:
-					return x.Value != nil && storageCopyShares(ty.Elem())
+					return x.Value != nil && holdsMemory(ty.Elem(), map[types.Type]bool{})
 				case *types.Map:
-					return x.Key != nil && storageCopyShares(ty.Key()) || x.Value != nil && storageCopyShares(ty.Elem())
+					return x.Key != nil && holdsMemory(ty.Key(), map[types.Type]bool{}) || x.Value != nil && holdsMemory(ty.Elem(), map[types.Type]bool{})
 				}
 			}
 		case *ast.AssignStmt:
@@ -153,29 +153,22 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed, in
 			switch ty := t.info.TypeOf(e).Underlying().(type) {
 			case *types.Slice:
 				if isPkgFunc(t.info, x, "slices", "Clone") || isBuiltinCall(t.info, x, "copy") && x.Args[1] == e {
-					return storageCopyShares(ty.Elem())
+					return holdsMemory(ty.Elem(), map[types.Type]bool{})
 				}
 			case *types.Map:
 				if isPkgFunc(t.info, x, "maps", "Clone") {
-					return storageCopyShares(ty.Key()) || storageCopyShares(ty.Elem())
+					return holdsMemory(ty.Key(), map[types.Type]bool{}) || holdsMemory(ty.Elem(), map[types.Type]bool{})
 				}
 			}
 		}
 		break
 	}
-	if id, ok := e.(*ast.Ident); ok && isError(t.info.TypeOf(id)) && !t.isStateObj(t.info.Uses[id]) && !initialized[t.info.Uses[id]] {
-		for _, d := range t.scope.decls {
-			if vs, ok := d.node.(*ast.ValueSpec); ok && d.obj == t.info.Uses[id] && len(vs.Names) == 1 && len(vs.Values) == 1 && isSentinelInit(t.info, vs.Values[0]) {
-				return false
-			}
+	if id, ok := e.(*ast.Ident); ok {
+		if v, ok := t.info.Uses[id].(*types.Var); ok && !t.isStateObj(v) && !initialized[v] {
+			return t.varHoldsMemory(v)
 		}
 	}
-	return storageCopyShares(t.info.TypeOf(e))
-}
-
-// Even an error can contain a pointer to mutable data (#741).
-func storageCopyShares(ty types.Type) bool {
-	return holdsMemory(ty, map[types.Type]bool{}) || containsError(types.Unalias(ty), map[types.Type]bool{})
+	return holdsMemory(t.info.TypeOf(e), map[types.Type]bool{})
 }
 
 // An immediately preceding assignment from errors.New gives a fresh
