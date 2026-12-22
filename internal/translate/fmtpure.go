@@ -4,43 +4,64 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"strconv"
 )
 
-// String and Error methods that fmt calls (issue #643).
+// String and Error methods that fmt calls (issues #643, #769).
 //
 // fmt calls the String method of an argument that has one, and the Error
 // method of an error. The model of a print call is an opaque function of
 // its arguments (output calls ignore the text; fmtOpaque), and the model of
 // an error reads its Error method on the default heap and drops the state
 // that it gives. So a String or Error method with an effect (a write of a
-// variable or of the receiver, a call that writes) loses the effect, and a
+// variable or of the receiver, a call that writes) loses the effect, a
 // method that reads a variable of the package or memory behind a pointer
-// reads the wrong value. fmtpure.go decides if the method has neither, and
+// reads the wrong value, and a method that does not return (a loop that
+// does not end, a recursion that ends in a stack overflow, which is a fatal
+// error that fmt does not recover) makes the model return where Go does
+// not. fmtpure.go decides if the method has none of these, and
 // checkFmtHooks (fmtformat.go) rejects an argument that has a method that
 // is not pure.
 //
-// A pure method (the conservative rule): its body, and the bodies of the
-// functions and methods of the package that it calls, have only
+// A pure method (the conservative rule, which fails closed): its body, and
+// the bodies of the functions and methods of the package that it calls,
+// have only
 //   - reads of the parameters, the receiver and its fields (also of a value
 //     inside it), constants and locals;
 //   - assignments to local variables (not to a field, an element or memory
-//     behind a pointer), if, for, range (not of a channel), switch;
-//   - conversions, len, cap, min, max, make, new, and calls of the
-//     functions of strings, strconv, unicode, unicode/utf8, math, errors,
-//     fmt.Sprint, Sprintf, Sprintln and Errorf, and of a local
-//     strings.Builder (and fmt.Fprint* to it);
+//     behind a pointer), if, switch, a range over a slice, an array, a
+//     string, a map or an integer, and a for loop that counts up to a fixed
+//     bound (countingLoop);
+//   - conversions, len, cap, min, max, make, new, the functions of the
+//     standard library in pureStdFuncs (by name: each only reads its
+//     arguments, calls no method or function value of them, and reads no
+//     variable that the program can change), methods of a local
+//     strings.Builder, fmt.Sprint, Sprintf, Sprintln, Errorf and Fprint*
+//     to a local strings.Builder whose arguments fmt prints with no
+//     user-defined method that is not pure (fmtCallHook, the same rule as
+//     for any print call);
 //   - a call of an interface method whose every implementation in the
 //     program is pure.
 //
 // Not pure: a variable of the package (its value is not in the default
 // heap of the model of an error), a pointer other than the receiver, a
-// function value, a closure, panic, go, defer, a channel, append and copy
-// (they write the memory of an argument), and a method of another package
-// that is not the standard library (its body is not known here).
+// function value, a closure, panic, go, defer, a channel, goto, append and
+// copy (they write the memory of an argument), a range over a function, a
+// loop that need not end, a method of another package that is not the
+// standard library (its body is not known here), and recursion: a call of a
+// function or method that is still being decided (purityRunning), directly,
+// through another function, through an interface method, or through a print
+// call whose argument fmt prints with that method (a String that prints its
+// receiver, a field, an element or a wrapped value of its own type). A
+// recursion can end on acyclic data, but a pointer, a slice, a map or an
+// interface can make the data a cycle, so the rule does not try.
 // fmt also recovers a panic of the method and prints text for it, which the
 // model does not have: a panic is not pure either, but an index or a nil
-// dereference that panics is not detected.
+// dereference that panics is not detected (fmt recovers it, and the text is
+// not in the model). A fatal error of the run time other than a stack
+// overflow (out of memory for a large make or strings.Repeat) is not
+// detected either, as anywhere in the model.
 
 const (
 	purityUnknown = iota
@@ -52,6 +73,13 @@ const (
 type purity struct {
 	state  int
 	reason string
+	// shrinks: the call that started deciding the function is an Error
+	// call on an error field of the receiver of the function before it on
+	// fmtStack (fmtShrink).
+	shrinks bool
+	// provisional: the function is pure if a function before it on fmtStack
+	// is; its result is not kept (shrinkCycle).
+	provisional bool
 }
 
 // declOf gives the declaration of a function or method of the package.
@@ -78,20 +106,155 @@ func (t *translator) impurity(fn *types.Func) string {
 		t.fmtPure = map[*types.Func]*purity{}
 	}
 	if p := t.fmtPure[fn]; p != nil {
-		if p.state == purityImpure {
+		switch p.state {
+		case purityImpure:
 			return p.reason
+		case purityRunning:
+			// A call of fn while fn is being decided: a recursion, which
+			// need not end (issue #769), unless it goes down an error
+			// (shrinkCycle). Not cached: fn is decided by its own body,
+			// which this makes impure.
+			if t.fmtShrink && t.shrinkCycle(fn) {
+				return ""
+			}
+			return "it can call " + t.funcLabel(fn) + " again before that returns (a recursion that does not end is a fatal stack overflow, which fmt does not recover)"
 		}
 		return ""
 	}
-	p := &purity{state: purityRunning}
+	p := &purity{state: purityRunning, shrinks: t.fmtShrink}
 	t.fmtPure[fn] = p
+	t.fmtStack = append(t.fmtStack, fn)
+	shrink := t.fmtShrink
+	t.fmtShrink = false
 	reason := t.bodyImpurity(fn)
-	if reason == "" {
-		p.state = purityPure
-	} else {
+	t.fmtShrink = shrink
+	t.fmtStack = t.fmtStack[:len(t.fmtStack)-1]
+	switch {
+	case reason != "":
 		p.state, p.reason = purityImpure, reason
+	case p.provisional:
+		// Pure if a function that is still being decided is: decide it
+		// again when it is asked for next.
+		delete(t.fmtPure, fn)
+	default:
+		p.state = purityPure
 	}
 	return reason
+}
+
+// shrinkCycle tells if a recursion back to fn, which is being decided,
+// ends: fn and each function after it on fmtStack is an Error method, and
+// each call in the cycle (fmtShrink, and shrinks of each one after fn) is
+// an Error call on an error field of the receiver of the caller. The
+// errors of the model are finite trees (Err in lean/Go2Lean/Str.lean; a
+// pointer as an error is only &T{…}, so a program in the subset cannot
+// make an error that wraps itself), and each call goes to a value inside
+// the one before it, so the cycle cannot go on forever. Each function after
+// fn is then pure only if fn is: it is marked provisional.
+func (t *translator) shrinkCycle(fn *types.Func) bool {
+	k := -1
+	for i, g := range t.fmtStack {
+		if g == fn {
+			k = i
+		}
+	}
+	if k < 0 || !isErrorMethod(fn) {
+		return false
+	}
+	for _, g := range t.fmtStack[k+1:] {
+		if p := t.fmtPure[g]; p == nil || !p.shrinks || !isErrorMethod(g) {
+			return false
+		}
+	}
+	for _, g := range t.fmtStack[k+1:] {
+		t.fmtPure[g].provisional = true
+	}
+	return true
+}
+
+// isErrorMethod tells if fn is a method Error() string.
+func isErrorMethod(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	return ok && sig.Recv() != nil && fn.Name() == "Error" && isGoStringMethod(fn)
+}
+
+// shrinkArg tells if e, in the body of the function that is being decided,
+// is a field of type error of its receiver, and that function is an Error
+// method (shrinkCycle).
+func (t *translator) shrinkArg(e ast.Expr) bool {
+	if len(t.fmtStack) == 0 {
+		return false
+	}
+	fn := t.fmtStack[len(t.fmtStack)-1]
+	if !isErrorMethod(fn) {
+		return false
+	}
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	s := t.info.Selections[sel]
+	if s == nil || s.Kind() != types.FieldVal || len(s.Index()) != 1 {
+		return false
+	}
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	if o := t.info.Uses[id]; o == nil || o != t.recvVar(fn) {
+		return false
+	}
+	return types.Identical(s.Type(), types.Universe.Lookup("error").Type())
+}
+
+// recvVar gives the receiver variable of the declaration of fn (the one
+// that its body uses), or nil.
+func (t *translator) recvVar(fn *types.Func) types.Object {
+	fd := t.declOf(fn)
+	if fd == nil || fd.Recv == nil || len(fd.Recv.List) != 1 || len(fd.Recv.List[0].Names) != 1 {
+		return nil
+	}
+	return t.info.Defs[fd.Recv.List[0].Names[0]]
+}
+
+// errorHook is fmtHook for a value of static type error that shrinkArg
+// gives: fmt calls Format, or GoString for %#v, or else Error, of the
+// dynamic value, which can be of each type of the program that implements
+// error (an error of the standard library calls the Error methods of the
+// errors that it wraps, which are among these). The calls go down the
+// error (fmtShrink).
+func (t *translator) errorHook(errType *types.Interface) (string, types.Type) {
+	for _, n := range t.userNamedTypes() {
+		if _, isIface := n.Underlying().(*types.Interface); isIface {
+			continue
+		}
+		for _, c := range []types.Type{n, types.NewPointer(n)} {
+			if !mayImplement(c, n, errType) {
+				continue
+			}
+			t.fmtShrink = true
+			h := t.fmtHook(c)
+			t.fmtShrink = false
+			if h != "" {
+				return h, c
+			}
+		}
+	}
+	return "", nil
+}
+
+// funcLabel names a function or a method of the package for a message:
+// f, T.M or (*T).M.
+func (t *translator) funcLabel(fn *types.Func) string {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return fn.Name()
+	}
+	r := types.TypeString(sig.Recv().Type(), t.qualifier)
+	if _, isPtr := sig.Recv().Type().(*types.Pointer); isPtr {
+		r = "(" + r + ")"
+	}
+	return r + "." + fn.Name()
 }
 
 func (t *translator) bodyImpurity(fn *types.Func) string {
@@ -107,7 +270,7 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 	fail := func(n ast.Node, why string) bool {
 		if reason == "" {
 			pos := t.fset.Position(n.Pos())
-			reason = why + " (line " + strconv.Itoa(pos.Line) + ")"
+			reason = why + " (" + filepath.Base(pos.Filename) + ":" + strconv.Itoa(pos.Line) + ")"
 		}
 		return false
 	}
@@ -142,9 +305,20 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 				return fail(n, "it receives from a channel")
 			}
 			if n.Op == token.AND {
-				if _, ok := ast.Unparen(n.X).(*ast.CompositeLit); !ok {
+				// &T{…} is new memory; &sb of a local strings.Builder is for
+				// its methods and fmt.Fprint* (the methods of strings on
+				// anything else, and writes through a pointer, are not pure).
+				if _, ok := ast.Unparen(n.X).(*ast.CompositeLit); !ok && !t.localBuilder(n.X, isLocal) {
 					return fail(n, "it takes an address")
 				}
+			}
+		case *ast.BranchStmt:
+			if n.Tok == token.GOTO {
+				return fail(n, "it has a goto, which can loop forever")
+			}
+		case *ast.ForStmt:
+			if !t.countingLoop(n) {
+				return fail(n, "it has a for loop that need not end (only a range, or for i := a; i < b; i++ where the body does not assign i or a variable of b)")
 			}
 		case *ast.AssignStmt:
 			if n.Tok != token.DEFINE {
@@ -157,10 +331,8 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 		case *ast.IncDecStmt:
 			return checkLhs(n.X)
 		case *ast.RangeStmt:
-			if tv, ok := t.info.Types[n.X]; ok {
-				if _, isChan := tv.Type.Underlying().(*types.Chan); isChan {
-					return fail(n, "it ranges over a channel")
-				}
+			if tv, ok := t.info.Types[n.X]; !ok || !finiteRange(tv.Type) {
+				return fail(n, "it ranges over a channel, a function or a type parameter (only a slice, an array, a string, a map or an integer)")
 			}
 			if n.Tok == token.ASSIGN {
 				for _, l := range []ast.Expr{n.Key, n.Value} {
@@ -195,8 +367,6 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 	return reason
 }
 
-var pureStdPkgs = map[string]bool{"strings": true, "strconv": true, "unicode": true, "unicode/utf8": true, "math": true, "errors": true}
-
 // callImpurity tells why a call is not allowed in a pure method, or "".
 func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bool) string {
 	if tv, ok := t.info.Types[c.Fun]; ok && tv.IsType() {
@@ -215,7 +385,11 @@ func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bo
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
 		if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal {
 			if iface, ok := s.Recv().Underlying().(*types.Interface); ok {
-				return t.interfaceImpurity(s.Recv(), iface, sel.Sel.Name)
+				shrink := sel.Sel.Name == "Error" && t.shrinkArg(sel.X)
+				t.fmtShrink = shrink
+				why := t.interfaceImpurity(s.Recv(), iface, sel.Sel.Name)
+				t.fmtShrink = false
+				return why
 			}
 		}
 	}
@@ -227,37 +401,216 @@ func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bo
 	sig := fn.Type().(*types.Signature)
 	if fn.Pkg() == t.pkg {
 		if why := t.impurity(fn); why != "" {
-			return "it calls " + fn.Name() + ", which is not pure: " + why
+			return "it calls " + t.funcLabel(fn) + ", which is not pure: " + why
 		}
 		return ""
 	}
 	if sig.Recv() == nil {
-		if pureStdPkgs[path] {
+		if pureStdFuncs[path+"."+fn.Name()] {
 			return ""
 		}
 		if path == "fmt" {
+			ok := false
 			switch fn.Name() {
 			case "Sprint", "Sprintf", "Sprintln", "Errorf":
-				return ""
+				ok = true
 			case "Fprint", "Fprintf", "Fprintln":
 				if len(c.Args) > 0 {
-					if u, ok := ast.Unparen(c.Args[0]).(*ast.UnaryExpr); ok && u.Op == token.AND && t.localBuilder(u.X, isLocal) {
-						return ""
+					if u, isAddr := ast.Unparen(c.Args[0]).(*ast.UnaryExpr); isAddr && u.Op == token.AND && t.localBuilder(u.X, isLocal) {
+						ok = true
 					}
 				}
 			}
+			if ok {
+				// fmt calls the methods of the arguments: the same rule as
+				// for any print call, and a method that is being decided
+				// is a recursion (impurity).
+				hookOf := func(a ast.Expr, at types.Type) (string, types.Type) {
+					if t.shrinkArg(a) {
+						return t.errorHook(at.Underlying().(*types.Interface))
+					}
+					return t.fmtHookOf(at, map[types.Type]bool{})
+				}
+				if _, at, h, holder := t.fmtCallHook(c, fn, hookOf); h != "" {
+					return "it calls fmt." + fn.Name() + " with an argument of type " + types.TypeString(at, t.qualifier) + ", which fmt can print with the " + h + " method of " + types.TypeString(holder, t.qualifier) + ": " + t.fmtHookWhat(h)
+				}
+				return ""
+			}
 		}
-		return "it calls " + path + "." + fn.Name()
+		return "it calls " + path + "." + fn.Name() + ", which is not in the list of functions of the standard library that are pure (pureStdFuncs)"
 	}
-	// A method of the standard library on a local strings.Builder.
+	// A method of a local strings.Builder: it writes only the builder
+	// (Write reads its argument).
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && path == "strings" && t.localBuilder(sel.X, isLocal) {
 		return ""
 	}
-	if pureStdPkgs[path] && path == "strings" {
+	if path == "strings" {
 		// strings.Reader and the like keep state.
 		return "it calls a method of " + path
 	}
 	return "it calls a method of " + path + " (or of a package whose body is not known)"
+}
+
+// pureStdFuncs is the functions of the standard library that a pure method
+// can call, by name (issue #769): each takes only strings, numbers, bools
+// and runes, so it cannot write memory of the caller, call a function value
+// or a method of an argument; it reads no variable that the program can
+// change; it ends; and a panic of it (strings.Repeat with a negative count)
+// is recovered by fmt. strings.Join, the []byte functions of unicode/utf8
+// that only read, and errors.Join (it copies its arguments and calls no
+// method of them) take a slice too. TestPureStdFuncs checks the signatures.
+// Not here: functions that take a function (strings.Map, FieldsFunc,
+// IndexFunc, TrimFunc, ...), that write a slice (utf8.EncodeRune,
+// AppendRune, strconv.Append*), that call methods of an error (errors.Is,
+// As, Unwrap; As also writes its target), that read a table that a pointer
+// gives (unicode.Is, In, IsOneOf, ToUpperSpecial) and those that give an
+// iterator or a type whose methods are not here (strings.Lines, SplitSeq,
+// FieldsSeq, NewReader, NewReplacer).
+var pureStdFuncs = map[string]bool{}
+
+// pureStdReads is the functions of pureStdFuncs that take a slice: they
+// only read it.
+var pureStdReads = map[string]bool{
+	"strings.Join": true, "errors.Join": true,
+	"unicode/utf8.DecodeLastRune": true, "unicode/utf8.DecodeRune": true, "unicode/utf8.FullRune": true,
+	"unicode/utf8.RuneCount": true, "unicode/utf8.Valid": true,
+}
+
+func init() {
+	for pkg, names := range map[string][]string{
+		"strings": {"Clone", "Compare", "Contains", "ContainsAny", "ContainsRune", "Count", "Cut", "CutPrefix", "CutSuffix",
+			"EqualFold", "Fields", "HasPrefix", "HasSuffix", "Index", "IndexAny", "IndexByte", "IndexRune", "Join",
+			"LastIndex", "LastIndexAny", "LastIndexByte", "Repeat", "Replace", "ReplaceAll", "Split", "SplitAfter",
+			"SplitAfterN", "SplitN", "Title", "ToLower", "ToTitle", "ToUpper", "ToValidUTF8", "Trim", "TrimLeft",
+			"TrimPrefix", "TrimRight", "TrimSpace", "TrimSuffix"},
+		"strconv": {"Atoi", "CanBackquote", "FormatBool", "FormatComplex", "FormatFloat", "FormatInt", "FormatUint",
+			"IsGraphic", "IsPrint", "Itoa", "ParseBool", "ParseComplex", "ParseFloat", "ParseInt", "ParseUint", "Quote",
+			"QuoteRune", "QuoteRuneToASCII", "QuoteRuneToGraphic", "QuoteToASCII", "QuoteToGraphic", "QuotedPrefix",
+			"Unquote", "UnquoteChar"},
+		"unicode": {"IsControl", "IsDigit", "IsGraphic", "IsLetter", "IsLower", "IsMark", "IsNumber", "IsPrint",
+			"IsPunct", "IsSpace", "IsSymbol", "IsTitle", "IsUpper", "SimpleFold", "To", "ToLower", "ToTitle", "ToUpper"},
+		"unicode/utf8": {"DecodeLastRune", "DecodeLastRuneInString", "DecodeRune", "DecodeRuneInString", "FullRune",
+			"FullRuneInString", "RuneCount", "RuneCountInString", "RuneLen", "RuneStart", "Valid", "ValidRune", "ValidString"},
+		"math": {"Abs", "Acos", "Acosh", "Asin", "Asinh", "Atan", "Atan2", "Atanh", "Cbrt", "Ceil", "Copysign", "Cos",
+			"Cosh", "Dim", "Erf", "Erfc", "Erfcinv", "Erfinv", "Exp", "Exp2", "Expm1", "FMA", "Float32bits",
+			"Float32frombits", "Float64bits", "Float64frombits", "Floor", "Frexp", "Gamma", "Hypot", "Ilogb", "Inf",
+			"IsInf", "IsNaN", "J0", "J1", "Jn", "Ldexp", "Lgamma", "Log", "Log10", "Log1p", "Log2", "Logb", "Max", "Min",
+			"Mod", "Modf", "NaN", "Nextafter", "Nextafter32", "Pow", "Pow10", "Remainder", "Round", "RoundToEven",
+			"Signbit", "Sin", "Sincos", "Sinh", "Sqrt", "Tan", "Tanh", "Trunc", "Y0", "Y1", "Yn"},
+		"errors": {"New", "Join"},
+	} {
+		for _, n := range names {
+			pureStdFuncs[pkg+"."+n] = true
+		}
+	}
+}
+
+// finiteRange tells if a range over a value of type ty ends by itself: a
+// slice, an array, a pointer to an array, a string, a map or an integer
+// (not a channel or a function, which can go on forever, and not a type
+// parameter, which can be either).
+func finiteRange(ty types.Type) bool {
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsInteger|types.IsString) != 0
+	case *types.Slice, *types.Array, *types.Map:
+		return true
+	case *types.Pointer:
+		_, ok := u.Elem().Underlying().(*types.Array)
+		return ok
+	}
+	return false
+}
+
+// countingLoop tells if a for loop ends by itself: for i := a; i < b; i++
+// (or i > b; i--) with an integer i, where the body does not assign i or a
+// variable that b reads, and b does not read i. i grows and is less than b
+// until the loop ends, so it does not overflow. A pure method writes no
+// memory, so b has the same value in each pass.
+func (t *translator) countingLoop(fs *ast.ForStmt) bool {
+	init, ok := fs.Init.(*ast.AssignStmt)
+	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return false
+	}
+	id, ok := init.Lhs[0].(*ast.Ident)
+	if !ok {
+		return false
+	}
+	iv := t.info.Defs[id]
+	if iv == nil {
+		return false
+	}
+	if b, ok := iv.Type().Underlying().(*types.Basic); !ok || b.Info()&types.IsInteger == 0 {
+		return false
+	}
+	cond, ok := ast.Unparen(fs.Cond).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	post, ok := fs.Post.(*ast.IncDecStmt)
+	if !ok {
+		return false
+	}
+	if !((cond.Op == token.LSS && post.Tok == token.INC) || (cond.Op == token.GTR && post.Tok == token.DEC)) {
+		return false
+	}
+	isI := func(e ast.Expr) bool {
+		x, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && t.info.Uses[x] == iv
+	}
+	if !isI(cond.X) || !isI(post.X) {
+		return false
+	}
+	// The variables that the bound reads; it must not read i.
+	bound := map[types.Object]bool{iv: true}
+	ast.Inspect(cond.Y, func(n ast.Node) bool {
+		if x, ok := n.(*ast.Ident); ok {
+			if v, ok := t.info.Uses[x].(*types.Var); ok {
+				bound[v] = true
+			}
+		}
+		return true
+	})
+	readsI := false
+	ast.Inspect(cond.Y, func(n ast.Node) bool {
+		if x, ok := n.(*ast.Ident); ok && t.info.Uses[x] == iv {
+			readsI = true
+		}
+		return true
+	})
+	if readsI {
+		return false
+	}
+	// The body assigns none of them.
+	assigns := false
+	assigned := func(e ast.Expr) {
+		if x, ok := ast.Unparen(e).(*ast.Ident); ok && bound[t.info.Uses[x]] {
+			assigns = true
+		}
+	}
+	ast.Inspect(fs.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				assigned(l) // a new variable of := is in Defs, not Uses
+			}
+		case *ast.IncDecStmt:
+			assigned(n.X)
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				for _, l := range []ast.Expr{n.Key, n.Value} {
+					if l != nil {
+						assigned(l)
+					}
+				}
+			}
+		}
+		return !assigns
+	})
+	return !assigns
 }
 
 // localBuilder tells if e is a local variable of type strings.Builder.
