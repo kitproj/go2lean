@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,5 +99,47 @@ func Count(i int,a [1]string) int {
 	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
 	if err == nil {
 		t.Fatal("reflection inside array len must not hide a potentially panicking index")
+	}
+}
+
+func TestReflectPrivateFieldPathOutsideDeclaringLibrary(t *testing.T) {
+	cases := []struct {
+		name  string
+		dir   string
+		files map[string]string
+	}{
+		{"command", "", map[string]string{"main.go": `package main
+import "reflect"
+type fields struct{ private int }
+func Path() string { return reflect.TypeOf((*fields)(nil)).Elem().Field(0).PkgPath }
+func main(){}
+`}},
+		{"inherited", "subject", map[string]string{
+			"origin/origin.go": `package origin
+type Record struct{ private int }
+`,
+			"subject/subject.go": `package subject
+import ("reflect"; "example.org/reflectfields/origin")
+type fields origin.Record
+func Path() string { return reflect.TypeOf((*fields)(nil)).Elem().Field(0).PkgPath }
+`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			tc.files["go.mod"] = "module example.org/reflectfields\n\ngo 1.24\n"
+			for p, src := range tc.files {
+				file := filepath.Join(root, p)
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := Dir(filepath.Join(root, tc.dir), Options{}); err == nil || !strings.Contains(err.Error(), "reflect.") {
+				t.Fatalf("want private field path rejection, got %v", err)
+			}
+		})
 	}
 }
