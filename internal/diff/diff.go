@@ -117,7 +117,18 @@ func Run(dir string, opts Options) (*Report, error) {
 	gen := res.Gen
 	// The model, without its end, then the printing and main in the namespace.
 	end := "end " + res.Namespace
-	lean.WriteString(strings.TrimSuffix(strings.TrimSpace(gen), end))
+	// A closed term (a call with literal arguments, in the harness or in the
+	// model, such as math.Erf(0.5)) is evaluated once and not at its call:
+	// its placeholders would not belong to the call (see opaque.go). The
+	// option comes before the model, so that its definitions keep their
+	// stand-ins at each call too (#660).
+	model := strings.TrimSuffix(strings.TrimSpace(gen), end)
+	if i := strings.Index(model, "\nnamespace "); i >= 0 {
+		model = model[:i] + "\nset_option compiler.extract_closed false\n" + model[i:]
+	} else {
+		model = "set_option compiler.extract_closed false\n" + model
+	}
+	lean.WriteString(model)
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
 	for _, s := range res.Structs {
@@ -141,10 +152,6 @@ func Run(dir string, opts Options) (*Report, error) {
 	// A do block with hundreds of lines nests too deep for the elaborator,
 	// so main calls parts of 50 calls.
 	const partSize = 50
-	// A closed term (a call with literal arguments) is evaluated once, when
-	// the program starts, and not at its call: its placeholders would not
-	// belong to the call (see opaque.go).
-	lean.WriteString("\nset_option compiler.extract_closed false\n")
 	var parts []string
 	if res.State {
 		// The calls run one after the other from one state (issue #134),

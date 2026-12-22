@@ -55,6 +55,10 @@ func CE(n int) int {
 
 // Reached: the stand-in is printed for each call.
 func R(x float64) float64 { return math.Erf(x) }
+
+// Reached with a literal argument: a closed term in the model, which the
+// harness must not compute once for all the calls.
+func K(n int) float64 { return math.Erf(0.5) + float64(n-n) }
 `)
 	toolchain, err := os.ReadFile(filepath.Join(root, "lean-toolchain"))
 	if err != nil {
@@ -94,13 +98,13 @@ func R(x float64) float64 { return math.Erf(x) }
 			}
 			unknown := 0
 			for _, u := range r.Unknown {
-				if !strings.HasPrefix(u.Call, "R(") || len(u.Placeholders) != 1 || u.Placeholders[0] != "erfValue" {
+				if !(strings.HasPrefix(u.Call, "R(") || strings.HasPrefix(u.Call, "K(")) || len(u.Placeholders) != 1 || u.Placeholders[0] != "erfValue" {
 					t.Errorf("unexpected model unknown %+v", u)
 				}
 				unknown++
 			}
-			if unknown != cases {
-				t.Errorf("R: %d calls model unknown, want %d (erfValue printed at each call)", unknown, cases)
+			if unknown != 2*cases {
+				t.Errorf("R and K: %d calls model unknown, want %d (erfValue printed at each call)", unknown, 2*cases)
 			}
 		})
 	}
