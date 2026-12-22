@@ -68,9 +68,14 @@ type localType struct {
 	text   bool           // it has a String or an Error (crossHookOf)
 	// ifaces are the interfaces that fmt reaches from it. A package that
 	// uses the type can put a value of a type of its own in one.
-	ifaces  []*types.Interface
-	methods map[string]bool // the names of the methods of ty
-	unknown bool            // the types are not known: it can implement any interface
+	ifaces []*types.Interface
+	// errWhy is why its method Error() string is not pure, or "" if it is or
+	// if it has none (errorPurity), and errDropped tells if the model does not
+	// have the method (errorDropped).
+	errWhy     string
+	errDropped bool
+	methods    map[string]bool // the names of the methods of ty
+	unknown    bool            // the types are not known: it can implement any interface
 }
 
 // foundHook is a method that fmt calls on a value, or on a value inside it
@@ -98,7 +103,7 @@ func (t *translator) found(name string, holder types.Type) foundHook {
 func unknownLocalTypes(p *types.Package, why string) []localType {
 	ty := types.NewNamed(types.NewTypeName(token.NoPos, p, "(a type that only its package sees)", nil), types.NewStruct(nil, nil), nil)
 	h := foundHook{"String", ty, "go2lean does not know the types that only package " + p.Path() + " sees (" + why + ")"}
-	return []localType{{ty: ty, hook: h, goHook: h, cross: h, unknown: true}}
+	return []localType{{ty: ty, hook: h, goHook: h, cross: h, errWhy: h.why, errDropped: true, unknown: true}}
 }
 
 // implements tells if l has each method of u. The names decide, as the type
@@ -116,8 +121,9 @@ func (l localType) implements(u *types.Interface) bool {
 // (issues #809, #819). Export data has no type that is local to a function
 // and no struct with no name, and it has an unexported type only if something
 // exported, or a body that can be inlined, uses it (issue #843). So each type
-// is here, also one that an importer sees.
-func (dt *translator) findLocalTypes() (out []localType) {
+// is here, also one that an importer sees. err is the error of the
+// translation of the package.
+func (dt *translator) findLocalTypes(err error) (out []localType) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = unknownLocalTypes(dt.pkg, dt.internalError(r).Error())
@@ -133,6 +139,9 @@ func (dt *translator) findLocalTypes() (out []localType) {
 		l.cross = dt.found(dt.crossHookOf(m.ty))
 		l.text = hasTextMethod(m.ty)
 		l.ifaces = dt.fmtInterfaces(m.ty)
+		if l.errWhy = dt.errorPurity(m.ty); l.errWhy != "" {
+			l.errDropped = err != nil || dt.errorDropped(m)
+		}
 		ms := types.NewMethodSet(m.ty)
 		for i := 0; i < ms.Len(); i++ {
 			l.methods[ms.At(i).Obj().Name()] = true
@@ -223,7 +232,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 		}()
 		return dt.run()
 	}()
-	m.localTypes = dt.findLocalTypes()
+	m.localTypes = dt.findLocalTypes(err)
 	m.sync = map[string]bool{}
 	for fn := range dt.syncFuncs {
 		m.sync[funcKey(fn)] = true
