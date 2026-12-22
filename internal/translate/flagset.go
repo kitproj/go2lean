@@ -61,6 +61,21 @@ func newFlagMutInfo() *flagMutInfo {
 
 var flagMutReaders = map[string]bool{"Args": true, "NArg": true, "Arg": true, "Parsed": true, "Name": true, "NFlag": true}
 
+// isImportedSelector checks the package object denoted by the qualifier.
+func isImportedSelector(info *types.Info, e ast.Expr, path, name string) bool {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	pkg, ok := info.Uses[id].(*types.PkgName)
+	obj := info.Uses[sel.Sel]
+	return ok && pkg.Imported().Path() == path && obj != nil && obj.Pkg() == pkg.Imported()
+}
+
 // flagMethod gives the method name if c is a call of a method of *flag.FlagSet
 // on a selector of the receiver.
 func (t *translator) flagMethod(c *ast.CallExpr) (string, *ast.SelectorExpr, bool) {
@@ -69,7 +84,7 @@ func (t *translator) flagMethod(c *ast.CallExpr) (string, *ast.SelectorExpr, boo
 		return "", nil, false
 	}
 	s := t.info.Selections[sel]
-	if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 {
+	if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || s.Obj().Pkg() == t.pkg {
 		return "", nil, false
 	}
 	if path, name, ptr := sysNamed(t.info.Types[sel.X].Type); path == "flag" && name == "FlagSet" && ptr {
@@ -148,7 +163,7 @@ func (t *translator) flagList(fd *ast.FuncDecl, list []ast.Stmt, reject func(ast
 			continue
 		}
 		c, ok := ast.Unparen(as.Rhs[0]).(*ast.CallExpr)
-		if !ok || !isPkgFunc(t.info, c, "flag", "NewFlagSet") || len(c.Args) != 2 {
+		if !ok || !isImportedSelector(t.info, c.Fun, "flag", "NewFlagSet") || len(c.Args) != 2 {
 			continue
 		}
 		id, ok := as.Lhs[0].(*ast.Ident)
@@ -446,12 +461,7 @@ func (t *translator) flagErrUse(parent ast.Node, id *ast.Ident) bool {
 		if isNil(t.info, e) {
 			return true
 		}
-		sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-		if !ok {
-			return false
-		}
-		o := t.info.Uses[sel.Sel]
-		return o != nil && o.Pkg() != nil && o.Pkg().Path() == "flag" && o.Name() == "ErrHelp"
+		return isImportedSelector(t.info, e, "flag", "ErrHelp")
 	}
 	switch p := parent.(type) {
 	case *ast.BinaryExpr:
@@ -463,7 +473,7 @@ func (t *translator) flagErrUse(parent ast.Node, id *ast.Ident) bool {
 		}
 		return help(p.X)
 	case *ast.CallExpr:
-		return isPkgFunc(t.info, p, "errors", "Is") && len(p.Args) == 2 && p.Args[0] == ast.Expr(id) && help(p.Args[1])
+		return isImportedSelector(t.info, p.Fun, "errors", "Is") && len(p.Args) == 2 && p.Args[0] == ast.Expr(id) && help(p.Args[1])
 	}
 	return false
 }
