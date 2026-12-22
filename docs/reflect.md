@@ -33,8 +33,9 @@ fit a Go int and map keys must be comparable.
 
 Calling a method of a nil Type panics. Type.Elem requires an array, map,
 pointer or slice in this subset. Type.Key requires a map and Type.Len
-requires an array. Type.Name returns the builtin name or an empty string
-for an unnamed composite. Type.PkgPath is empty for this domain.
+requires an array. Type.Name returns the declared or builtin name and is empty for an
+unnamed composite. Type.PkgPath carries the import path of a named
+declaration and is empty for builtins and unnamed composites.
 
 An unexported package variable that no code writes or takes the address of
 can have a closed `TypeOf` initializer. The operand can be a constant,

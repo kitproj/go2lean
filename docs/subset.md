@@ -517,7 +517,7 @@ payload has the same Lean representation as a predeclared type.
 These are errors, with the reason:
 
 - an operand whose dynamic type is not known: an interface (`any`, `error`) or a type parameter;
-- a defined type outside the supported pointer shape, such as `time.Duration`, `[]Celsius`, a bare struct operand or a pointer to a local or generic type. Channel, function, complex number and `unsafe.Pointer` operands are also unsupported;
+- a defined type outside the supported scalar and pointer shapes, such as `[]Celsius`, a bare struct operand or a pointer to a local or generic type. Channel, function, complex number and `unsafe.Pointer` operands are also unsupported;
 - `==`, `!=` or a `switch` on a `reflect.Value`, or on a struct or an array with one in it (Go compares what the `Value`s hold);
 - every other method of a `Value` (`Float`, `Elem`, `Interface`, `IsNil`, `IsZero`, `Set…`, `CanSet`, `Field`, …) and of a `Type` (`NumField`, `Field`, `Method`, `Size`, `Comparable`, `Implements`, …), and every other function of `reflect` (`DeepEqual`, `Zero`, `New`, `Indirect`, `PointerTo`, …);
 - a `Type` or a `Value`, or a value with one in it, as a type argument of a generic function or type (the generic code could compare it with `==`), or as a value of an interface other than `reflect.Type` (`any`, an interface of the package);

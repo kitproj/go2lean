@@ -206,7 +206,7 @@ func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 	if !ok || t.info.Selections[sel] == nil || t.info.Selections[sel].Kind() != types.MethodVal || len(t.info.Selections[sel].Index()) != 1 {
 		return t.unsupported(c, "reflect."+key+" called other than as x."+fn.Name()+"()"), true
 	}
-	return lean + " " + atom(f.value(sel.X)), true
+	return lean + " " + atom(f.valueRecv(sel)), true
 }
 
 // scalarSnapshotKind selects values that have a lossless representation
@@ -252,9 +252,9 @@ func (f *funcCtx) reflectScalarSnapshot(a ast.Expr) (string, bool) {
 	v := atom(f.valueAs(a, ty))
 	switch b.Kind() {
 	case types.Int8, types.Int16, types.Int32:
-		v = "(" + v + ".toInt64)"
+		v = "((" + v + " : " + t.leanType(b, a) + ").toInt64)"
 	case types.Uint8, types.Uint16, types.Uint32:
-		v = "(" + v + ".toUInt64)"
+		v = "((" + v + " : " + t.leanType(b, a) + ").toUInt64)"
 	}
 	return "Std.reflectValueOf" + kind + " (" + tag + " : Go2Lean.Reflect.Ty) " + v, true
 }
