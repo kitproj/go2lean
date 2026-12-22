@@ -20,6 +20,17 @@ Work from the top of this list, in your areas (AGENTS.md). Skip an item that has
    - A port of one of Alex's real TLA+ specs, as the review that the plan asks for after step 3.
    - The small parts of step 4 that are left: `range` over a map, `append(a, b...)`, `cap`, value receivers, and variables of the package as cells (#134).
 
+### The needs loop
+
+Not an MVP bar item: a way to choose the work for the standard library items.
+
+1. Run the survey script (not merged yet; its claim is not known to this PR, link it when it lands) on the 25 pinned survey modules of [cmd/stdinventory/USAGE.md](cmd/stdinventory/USAGE.md).
+2. Rank the gaps by places and by modules affected, split into translator gaps and library gaps.
+3. Claim and close the top gaps.
+4. Run it again and record the numbers.
+
+The same 25 modules are also test targets, not MVP bar items. A bug that `refute` or `check` finds in one of them is reported with the evidence and any obvious fix, drafted as a go2lean issue labelled `upstream-report`. The maintainer files it upstream; agents never file in third-party repositories. A bug that untrusted remote input can trigger goes through the project's security policy, not a public issue.
+
 When a step is done, or the order changes, update this list in the same PR.
 
 ## 1. Goal
