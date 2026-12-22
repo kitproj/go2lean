@@ -1,6 +1,9 @@
 package recursionreject
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 //lean:ensures result == 1
 func NoMeasure(n int) int { return NoMeasure(n - 1) }
@@ -106,3 +109,19 @@ func (e wrapErr) Error() string { return "e" }
 
 //lean:decreases e.n
 func (e wrapErr) Unwrap() error { return wrapErr{e.n - 1}.Unwrap() }
+
+type byDepth []int
+
+func (s byDepth) Len() int           { return len(s) }
+func (s byDepth) Less(i, j int) bool { return Depth(s[i]) < Depth(s[j]) }
+func (s byDepth) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
+
+//lean:decreases n
+func Depth(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	xs := []int{n - 1, n - 2}
+	sort.Sort(byDepth(xs))
+	return xs[0]
+}

@@ -51,14 +51,24 @@ type recCycle struct {
 
 // callEdges gives the functions of the package that fd uses, in the order
 // of the body: a call, a function or a method as a value, the MarshalText
-// method that encoding/json.Marshal calls, and each implementation of an
-// interface method.
+// method that encoding/json.Marshal calls, each implementation of an
+// interface method, and what the Less method uses that the model of a
+// sort.Sort in fd has inline (inspectSortCallbacks).
 func (t *translator) callEdges(fd *ast.FuncDecl, byObj map[types.Object]*ast.FuncDecl) []callEdge {
 	var out []callEdge
-	visit := func(callee *ast.FuncDecl, how string) { out = append(out, callEdge{callee, how}) }
+	inLess := false
+	visit := func(callee *ast.FuncDecl, how string) {
+		if inLess {
+			how = "the Less method that sort.Sort calls"
+		}
+		out = append(out, callEdge{callee, how})
+	}
 	direct := map[*ast.Ident]bool{}
 	started := map[*ast.CallExpr]string{}
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
+	t.inspectSortCallbacks(fd.Body, func(n ast.Node) bool {
+		if n != nil {
+			inLess = n.Pos() < fd.Body.Pos() || n.Pos() >= fd.Body.End()
+		}
 		switch n := n.(type) {
 		case *ast.DeferStmt:
 			started[n.Call] = "a deferred call"
