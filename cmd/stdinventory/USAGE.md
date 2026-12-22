@@ -24,7 +24,7 @@ With the pinned toolchain, 808 of 11,123 declarations have mappings.
 The table counts 77 translations, 626 hand models and 105 entries with
 unknown results. In the survey below, 4,652 of 6,133 direct call sites
 target a mapped declaration (75.85%). Of those same 6,133 calls, 1,503
-target entries marked exact after excluding known restrictions (24.51%),
+target entries marked exact after excluding known restrictions (24.50%),
 including seven `html.EscapeString` calls and 20 `reflect.StructTag.Get` calls.
 The 22 `reflect` mappings account for 850 mapped sites, of which
 779 are restricted. The scan accepts represented concrete operands,
@@ -36,8 +36,8 @@ inventory cannot trace their receivers.
 The scan treats all 14 `flag.FlagSet.Var` sites as restricted because it
 cannot verify ownership or callback behavior.
 The README uses 3,859 sites (62.92%) after subtracting the restricted
-`reflect` and `flag.FlagSet.Var` sites. The two restricted `hash.Hash.Write` calls stay in the bar.
-The scan checks selected argument shapes. The named pointer and closed
+`reflect` and `flag.FlagSet.Var` sites. Two restricted `hash.Hash.Write` calls
+stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
 reflection metadata sites.
 These counts measure declarations and static uses, not runtime test
