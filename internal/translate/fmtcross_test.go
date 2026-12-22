@@ -19,7 +19,7 @@ import (
 // method. iface.Code is pure for its own package only. Run with -update to
 // write the expected files.
 func TestFmtCross(t *testing.T) {
-	for _, pkg := range []string{"show", "more", "ok", "depok", "depbad", "depwrap", "deplocal"} {
+	for _, pkg := range []string{"show", "more", "ok", "depok", "depbad", "depwrap", "deplocal", "localtype", "localiface", "tupdep"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string

@@ -917,12 +917,10 @@ func isStringsBuilder(ty types.Type) bool {
 // depPurity decides, for the packages that import this one, whether each
 // String and Error method of its named types is pure (issue #731), by
 // funcKey: "" or the reason. An importer can put a value of a type that this
-// package does not see in an interface, so fmtNoIface is set, and the results
-// are not those of the guard of this package (fmtPure), which are kept apart.
+// package does not see in an interface, so the rule is that of
+// judgeForImporters.
 func (t *translator) depPurity() map[string]string {
-	pure, stack, shrink, noIface := t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface
-	t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = nil, nil, false, true
-	defer func() { t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = pure, stack, shrink, noIface }()
+	defer t.judgeForImporters()()
 	out := map[string]string{}
 	for _, name := range t.pkg.Scope().Names() {
 		// An alias is not a declaration of methods: its type can be one of
@@ -942,6 +940,15 @@ func (t *translator) depPurity() map[string]string {
 		}
 	}
 	return out
+}
+
+// judgeForImporters makes impurity decide for the packages that import this
+// one (fmtNoIface), without the results of the guard of this package, until
+// the function that it gives is called.
+func (t *translator) judgeForImporters() (restore func()) {
+	pure, stack, shrink, noIface := t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface
+	t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = nil, nil, false, true
+	return func() { t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = pure, stack, shrink, noIface }
 }
 
 // fmtImpurity gives why fn, a String or Error method of the package of m,
