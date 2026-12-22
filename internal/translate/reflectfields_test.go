@@ -13,7 +13,7 @@ type config struct { Count int8; Other string }
 func Change(x int64) (int64, int64, string) {
  c := config{Count: 1, Other: "keep"}
  p := reflect.ValueOf(&c).Elem().Field(0)
- q := reflect.ValueOf(&c).Elem().Field(0)
+ q := reflect.Indirect(reflect.ValueOf(&c)).Field(0)
  p.SetInt(x)
  before := q.Int()
  c.Count = 5
@@ -75,6 +75,7 @@ type record struct{ First string; second int64; Small int8 }
 func Count() int { return reflect.TypeOf((*record)(nil)).Elem().NumField() }
 func Narrow() int8 {var x record; reflect.ValueOf(&x).Elem().Field(2).SetInt(128); return x.Small}
 func Nil(p *int) bool { return reflect.ValueOf(p).IsNil() }
+func Valid(p *int) bool { return reflect.Indirect(reflect.ValueOf(p)).IsValid() }
 func Name() string { return reflect.TypeOf((*record)(nil)).Elem().Field(1).Name }
 func Path() string { return reflect.TypeOf((*record)(nil)).Elem().Field(0).PkgPath }
 func LiveCount() int {var x record; _ = x;return reflect.ValueOf(&x).Elem().NumField()}
@@ -141,5 +142,22 @@ func Path() string { return reflect.TypeOf((*fields)(nil)).Elem().Field(0).PkgPa
 				t.Fatalf("want private field path rejection, got %v", err)
 			}
 		})
+	}
+}
+
+func TestStaticReflectScalarFieldType(t *testing.T) {
+	src := `package fieldmeta
+import "reflect"
+type record struct { First int8 }
+func Kind() reflect.Kind {
+ return reflect.TypeOf((*record)(nil)).Elem().Field(0).Type.Kind()
+}
+`
+	r, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Gen, "Std.reflectTypeOf (some (.int8") {
+		t.Fatalf("lost field type:\n%s", r.Gen)
 	}
 }

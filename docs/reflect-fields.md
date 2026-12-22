@@ -5,7 +5,8 @@ fields for a closed local shape. The rules below keep the
 lowering within Go's ordinary field semantics.
 
 Use `reflect.ValueOf(&local).Elem().Field(i)` on a named package-scope struct
-declared in the current package, with a compile-time index for a direct field.
+declared in the current package, with a compile-time index for a direct field. The matching
+`reflect.Indirect(reflect.ValueOf(&local))` form selects the same root.
 A statement can set a Boolean, integer or string field with the corresponding
 setter. A complete assignment RHS or a single return value can read the field
 with its matching getter. Named fields must have supported predeclared scalar
@@ -23,7 +24,8 @@ Direct `NumField` calls and `Name`, `Tag` and `PkgPath` observations of a
 constant field can use the field declaration tokens and types already checked
 by Go. An executable's private field path and inherited foreign private field
 paths remain unsupported. An immediate `ValueOf` of a concrete pointer can
-test nilness using the Go pointer representation. The rewrite never folds a
+test nilness using the Go pointer representation. Validity of the immediate
+`Elem` or `Indirect` of such a pointer is the same non-nil test. The rewrite never folds a
 reflection operation inside an array `len` or `cap` operand, because folding
 could suppress another operation that Go evaluates.
 

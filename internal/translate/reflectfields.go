@@ -360,6 +360,21 @@ func directReflectValueMethod(info *types.Info, c *ast.CallExpr) (ast.Expr, stri
 	return sel.X, selection.Obj().Name()
 }
 
+// reflectedPointerInput recognizes an immediate ValueOf followed by
+// Elem or Indirect. The caller checks that the ValueOf operand is actually
+// a pointer in the admitted domain.
+func reflectedPointerInput(info *types.Info, c *ast.CallExpr) (*ast.CallExpr, bool) {
+	if arg, name := directReflectValueMethod(info, c); name == "Elem" && len(c.Args) == 0 {
+		v, ok := ast.Unparen(arg).(*ast.CallExpr)
+		return v, ok
+	}
+	if isPkgFunc(info, c, "reflect", "Indirect") && len(c.Args) == 1 {
+		v, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
+		return v, ok
+	}
+	return nil, false
+}
+
 func localReflectField(pkg *types.Package, info *types.Info, e ast.Expr) (*ast.SelectorExpr, *types.Var, bool) {
 	if e == nil {
 		return nil, nil, false
@@ -385,13 +400,11 @@ func localReflectField(pkg *types.Package, info *types.Info, e ast.Expr) (*ast.S
 		return nil, nil, false
 	}
 	addressable := false
-	if arg, name := directReflectValueMethod(info, op); name == "Elem" && len(op.Args) == 0 {
-		op, ok = ast.Unparen(arg).(*ast.CallExpr)
-		if !ok {
-			return nil, nil, false
-		}
+	if v, ok := reflectedPointerInput(info, op); ok {
+		op = v
 		addressable = true
 	}
+
 	if !isPkgFunc(info, op, "reflect", "ValueOf") || len(op.Args) != 1 {
 		return nil, nil, false
 	}

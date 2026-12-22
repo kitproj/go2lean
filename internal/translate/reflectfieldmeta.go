@@ -31,20 +31,24 @@ func staticStructMetadata(pkg *types.Package, info *types.Info, e ast.Expr, type
 	if !ok {
 		return nil, nil
 	}
-	method := directReflectValueMethod
 	constructor := "ValueOf"
 	if typeMethod {
-		method = directReflectTypeMethod
 		constructor = "TypeOf"
 	}
 	elem := false
-	if recv, name := method(info, c); name == "Elem" && len(c.Args) == 0 {
-		elem = true
-		c, ok = ast.Unparen(recv).(*ast.CallExpr)
-		if !ok {
-			return nil, nil
+	if typeMethod {
+		if recv, name := directReflectTypeMethod(info, c); name == "Elem" && len(c.Args) == 0 {
+			c, ok = ast.Unparen(recv).(*ast.CallExpr)
+			if !ok {
+				return nil, nil
+			}
+			elem = true
 		}
+	} else if v, ok := reflectedPointerInput(info, c); ok {
+		c = v
+		elem = true
 	}
+
 	if !isPkgFunc(info, c, "reflect", constructor) || len(c.Args) != 1 {
 		return nil, nil
 	}
@@ -144,28 +148,34 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 					if !typeMethod {
 						recv, name = directReflectValueMethod(info, x)
 					}
-					if !typeMethod && name == "IsNil" && len(x.Args) == 0 && soleReflectReadPosition(stack) {
-						if box, ok := ast.Unparen(recv).(*ast.CallExpr); ok && isPkgFunc(info, box, "reflect", "ValueOf") && len(box.Args) == 1 {
+					if !typeMethod && (name == "IsNil" || name == "IsValid") && len(x.Args) == 0 && soleReflectReadPosition(stack) {
+						box, _ := ast.Unparen(recv).(*ast.CallExpr)
+						op := token.EQL
+						if name == "IsValid" && box != nil {
+							box, _ = reflectedPointerInput(info, box)
+							op = token.NEQ
+						}
+						if box != nil && isPkgFunc(info, box, "reflect", "ValueOf") && len(box.Args) == 1 {
 							if ty := info.TypeOf(box.Args[0]); ty != nil {
 								if _, ok := types.Unalias(ty).(*types.Pointer); ok {
-									scope := pkg.Scope().Innermost(x.Pos())
-									if scope != nil {
+									if scope := pkg.Scope().Innermost(x.Pos()); scope != nil {
 										_, obj := scope.LookupParent("nil", x.Pos())
 										if obj == types.Universe.Lookup("nil") {
-											edits = append(edits, edit{parent, x, &ast.BinaryExpr{X: box.Args[0], Op: token.EQL, OpPos: x.Pos(), Y: &ast.Ident{Name: "nil", NamePos: x.End() - 3}}})
+											edits = append(edits, edit{parent, x, &ast.BinaryExpr{X: box.Args[0], Op: op, OpPos: x.Pos(), Y: &ast.Ident{Name: "nil", NamePos: x.End() - 3}}})
 										}
 									}
 								}
 							}
 						}
 					}
+
 					if name == "NumField" && len(x.Args) == 0 && soleReflectReadPosition(stack) && visibleBasic(pkg, x.Pos(), types.Typ[types.Int]) {
 						if s, _ := staticStructMetadata(pkg, info, recv, typeMethod); s != nil {
 							edits = append(edits, edit{parent, x, typedLiteral(&ast.Ident{Name: "int", NamePos: x.Pos()}, x, token.INT, strconv.Itoa(s.NumFields()))})
 						}
 					}
 				case *ast.SelectorExpr:
-					if x.Sel.Name != "Name" && x.Sel.Name != "Tag" && x.Sel.Name != "PkgPath" {
+					if x.Sel.Name != "Name" && x.Sel.Name != "Tag" && x.Sel.Name != "PkgPath" && x.Sel.Name != "Type" {
 						break
 					}
 					field, ok := ast.Unparen(x.X).(*ast.CallExpr)
@@ -189,6 +199,13 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 						break
 					}
 					f := s.Field(int(index))
+					if x.Sel.Name == "Type" {
+						if expr := staticScalarFieldType(pkg, x, qualifier, f.Type()); expr != nil {
+							edits = append(edits, edit{parent, x, expr})
+						}
+						break
+					}
+
 					text := f.Name()
 					if x.Sel.Name == "Tag" {
 						text = s.Tag(int(index))
@@ -225,4 +242,43 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 		undo = append(undo, func() { replaceExpr(e.parent, e.replacement, e.old) })
 	}
 	return undo
+}
+
+// A scalar field's Type is independent of any instance. Reconstruct its
+// TypeOf from a typed zero without loading the field. The lexical lookup
+// ensures that a generated type name unambiguously refers to the original.
+func staticScalarFieldType(pkg *types.Package, e ast.Expr, reflectPkg *ast.Ident, ty types.Type) ast.Expr {
+	original := types.Unalias(ty)
+	b, ok := original.Underlying().(*types.Basic)
+	if !ok {
+		return nil
+	}
+	if _, supported := reflectBasic[b.Kind()]; !supported {
+		return nil
+	}
+	p := e.Pos()
+	name := b.Name()
+	if n, ok := original.(*types.Named); ok {
+		scope := pkg.Scope().Innermost(p)
+		if scope == nil || n.Obj().Pkg() != pkg {
+			return nil
+		}
+		name = n.Obj().Name()
+		if _, obj := scope.LookupParent(name, p); obj != n.Obj() {
+			return nil
+		}
+	} else if !visibleBasic(pkg, p, b) {
+		return nil
+	}
+	literal := func(k token.Token, s string) *ast.BasicLit { return &ast.BasicLit{Kind: k, Value: s, ValuePos: p} }
+	var z ast.Expr = literal(token.INT, "0")
+	switch b.Kind() {
+	case types.Bool:
+		z = &ast.BinaryExpr{X: z, Op: token.NEQ, OpPos: p, Y: literal(token.INT, "0")}
+	case types.String:
+		z = literal(token.STRING, strconv.Quote(""))
+	}
+	typed := &ast.CallExpr{Fun: &ast.Ident{Name: name, NamePos: p}, Lparen: p, Rparen: e.End() - 1, Args: []ast.Expr{z}}
+	fn := &ast.SelectorExpr{X: &ast.Ident{Name: reflectPkg.Name, NamePos: p}, Sel: &ast.Ident{Name: "TypeOf", NamePos: p}}
+	return &ast.CallExpr{Fun: fn, Lparen: p, Rparen: e.End() - 1, Args: []ast.Expr{typed}}
 }
