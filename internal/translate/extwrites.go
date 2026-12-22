@@ -83,7 +83,6 @@ func (t *translator) moduleFiles(root string) ([]*ast.File, *token.FileSet) {
 // file that does not parse is skipped: go build rejects it.
 func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 	var out []*ast.File
-	modPath := goModPath(root)
 	seen := map[string]bool{}
 	var walk func(dir string)
 	walk = func(dir string) {
@@ -122,7 +121,7 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 				walk(path)
 				continue
 			}
-			if f := parseModuleFile(fset, path, e.Name(), modPath); f != nil {
+			if f := parseModuleFile(fset, path, e.Name()); f != nil {
 				out = append(out, f)
 			}
 		}
@@ -132,9 +131,8 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 }
 
 // parseModuleFile parses the Go file path if go build reads it (not a test,
-// and not a name that starts with _ or .) and it imports a package of the
-// module modPath (any package, if modPath is "").
-func parseModuleFile(fset *token.FileSet, path, name, modPath string) *ast.File {
+// and not a name that starts with _ or .) and it imports a package.
+func parseModuleFile(fset *token.FileSet, path, name string) *ast.File {
 	if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 		return nil
 	}
@@ -145,7 +143,7 @@ func parseModuleFile(fset *token.FileSet, path, name, modPath string) *ast.File 
 	// Only the files that import a package are read in full; the imports
 	// are enough to skip the others.
 	f, err := parser.ParseFile(fset, path, src, parser.ImportsOnly)
-	if err != nil || !importsModule(f, modPath) {
+	if err != nil || len(f.Imports) == 0 {
 		return nil
 	}
 	f, err = parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
@@ -497,40 +495,4 @@ func (t *translator) varHoldsMemory(v *types.Var) bool {
 		}
 	}
 	return true
-}
-
-// importsModule tells if f imports a package of the module modPath (any
-// package, if modPath is ""). Only such a file can write a variable of a
-// package of the module, so the others are not kept.
-func importsModule(f *ast.File, modPath string) bool {
-	for _, imp := range f.Imports {
-		p, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
-		}
-		if modPath == "" || p == modPath || strings.HasPrefix(p, modPath+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// goModPath gives the module path in the go.mod file of root, or "" if it
-// cannot be read.
-func goModPath(root string) string {
-	src, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(src), "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 && f[0] == "module" {
-			p, err := strconv.Unquote(f[1])
-			if err != nil {
-				p = f[1]
-			}
-			return p
-		}
-	}
-	return ""
 }
