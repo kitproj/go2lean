@@ -10,17 +10,10 @@ import (
 	"github.com/kitproj/go2lean/internal/reflectmeta"
 )
 
-// Read-only reflect metadata (issues #618, #620; docs/reflect.md).
-//
-// A reflect.Value is Go2Lean.Reflect.Value, a reflect.Type is
-// Option Go2Lean.Reflect.Ty (none is the nil Type) and a reflect.Kind is
-// UInt64. The model of a Value keeps only the dynamic type of what it holds,
-// so the translator dispatches only the operations that read that type:
-// ValueOf and TypeOf of an operand whose dynamic type the translator knows,
-// Value.IsValid, Kind and Type, the metadata methods of a Type, Kind.String,
-// and == and != of two Types. Everything else of reflect is rejected: the
-// payload (Int, Elem, Interface, IsNil, ...), mutation (Set*), equality of
-// Values, and the fields, methods and tags of a struct.
+// Read-only reflect observations (issues #618, #620 and #791).
+// A Value records type identity and carries snapshots of represented scalar
+// payloads. The Type and Kind operations also accept metadata-only values.
+// External metadata inputs and arbitrary reflection mutation stay closed.
 
 // reflectBasic are the Go basic types that Reflect.Ty has, by the name
 // of the Lean constructor. byte and rune are aliases of uint8 and int32 in
@@ -200,7 +193,7 @@ func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 	key := recv + "." + fn.Name()
 	lean, ok := reflectMethods[key]
 	if !ok {
-		why := "the model of a reflect.Value has only the type of what it holds, not the value"
+		why := "the model of a reflect.Value supports metadata and copied scalar getters"
 		switch recv {
 		case "Type":
 			why = "the model of a reflect.Type has only the kind, element, key, length, name, string and package path of supported types"
@@ -312,7 +305,7 @@ func (t *translator) reflectInitializer(obj types.Object, e ast.Expr) (string, b
 	if c == nil {
 		return "", false
 	}
-	a := c.Args[0]
+	a := reflectmeta.ConcreteOperand(t.info, c.Args[0])
 	if isNil(t.info, a) {
 		return "none", true
 	}
@@ -336,7 +329,7 @@ func (f *funcCtx) reflectCompare(e *ast.BinaryExpr) (val, bool) {
 	xt, yt := t.info.Types[e.X].Type, t.info.Types[e.Y].Type
 	xr, yr := reflectNamed(xt), reflectNamed(yt)
 	if holdsReflectValue(xt) || holdsReflectValue(yt) {
-		return val{s: t.unsupported(e, "comparison of reflect.Values (Go compares the values that they hold, and the model of a reflect.Value has only their type)")}, true
+		return val{s: t.unsupported(e, "comparison of reflect.Values (Go compares the values that they hold, and the model of a reflect.Value does not preserve its Go identity)")}, true
 	}
 	if xr != "Type" && yr != "Type" {
 		return val{}, false
@@ -517,7 +510,7 @@ func (f *funcCtx) checkReflectSwitch(s *ast.SwitchStmt) {
 	t := f.t
 	tt := t.info.Types[s.Tag].Type
 	if holdsReflectValue(tt) {
-		t.unsupported(s.Tag, "a switch on reflect.Values (Go compares the values that they hold, and the model of a reflect.Value has only their type)")
+		t.unsupported(s.Tag, "a switch on reflect.Values (Go compares the values that they hold, and the model of a reflect.Value does not preserve its Go identity)")
 		return
 	}
 	if reflectNamed(tt) != "Type" {
