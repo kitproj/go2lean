@@ -2,13 +2,16 @@
 // package depholder, which does not see them (issue #853).
 package depfill
 
-import "example.com/fmtcross/depholder"
+import (
+	"example.com/fmtcross/depholder"
+	"example.com/fmtcross/depkey"
+)
 
 var N int
 
 type A struct{}
 
-func (A) Loud() int { return 1 }
+func (A) Loud() depkey.Key { return 1 }
 
 func (A) String() string { N++; return "a" }
 

@@ -42,12 +42,13 @@ inductive GoAny where
   | .err e => some e
   | _ => none
 
-/-- `func Run() int` (bodysees.go:8) -/
-def Run : GoM Int64 := do
-  return (← _root_.depbody.Keep (GoAny.int 1))
+/-- `func Run(v any) int` (bodysees.go:8) -/
+def Run (v : GoAny) : GoM Int64 := do
+  return (← _root_.depbody.Keep v)
 
 /-- The contract of `Run`. -/
 abbrev Run.spec : Prop :=
-  ⦃ True ⦄ Run ⦃ fun result => result.toInt = 1 ⦄
+  ∀ (v : GoAny),
+    ⦃ True ⦄ Run v ⦃ fun result => result.toInt = 1 ⦄
 
 end bodysees

@@ -1,7 +1,9 @@
 // Package depholder has types with an interface field (issue #853).
 package depholder
 
-type Loud interface{ Loud() int }
+import "example.com/fmtcross/depkey"
+
+type Loud interface{ Loud() depkey.Key }
 
 type Quiet interface{ Quiet() int }
 

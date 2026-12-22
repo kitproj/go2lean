@@ -2,13 +2,17 @@
 // implements the interface (issue #853).
 package depshowfield
 
-import "fmt"
+import (
+	"fmt"
+
+	"example.com/fmtcross/depkey"
+)
 
 var N int
 
 type A struct{}
 
-func (A) Loud() int { return 1 }
+func (A) Loud() depkey.Key { return 1 }
 
 func (A) String() string { N++; return "a" }
 

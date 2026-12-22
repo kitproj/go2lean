@@ -5,4 +5,4 @@ package bodysees
 import "example.com/fmtcross/depbody"
 
 //lean:ensures result == 1
-func Run() int { return depbody.Keep(1) }
+func Run(v any) int { return depbody.Keep(v) }
