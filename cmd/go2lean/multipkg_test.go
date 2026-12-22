@@ -117,7 +117,7 @@ func TestMultiPkg(t *testing.T) {
 	// A sentinel of another package is the constant of its model, with
 	// the same identity (issue #146): the proofs of usesent go through.
 	out, code = go2lean("check", "-no-lock", "./usesent")
-	if code != 0 || !strings.Contains(out, "checked 3 contracts, 0 without a proof") {
+	if code != 0 || !strings.Contains(out, "checked 4 contracts, 0 without a proof") {
 		t.Fatalf("check ./usesent = %d:\n%s", code, out)
 	}
 

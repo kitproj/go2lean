@@ -6,6 +6,7 @@ package usesent
 import (
 	"errors"
 
+	"example.com/multipkg/deep/errdir"
 	"example.com/multipkg/sent"
 )
 
@@ -23,3 +24,9 @@ func Empty(s string) bool { return sent.Check(s) == sent.ErrEmpty }
 //
 //lean:ensures result == sent.ErrEmpty
 func Wrap() error { return sent.ErrEmpty }
+
+// Negative compares an error of a package in a nested directory, whose
+// name is not its directory's, with its sentinel.
+//
+//lean:ensures result == (n < 0)
+func Negative(n int) bool { return errlib.Check(n) == errlib.ErrDeep }
