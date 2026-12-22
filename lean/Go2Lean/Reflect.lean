@@ -104,20 +104,26 @@ theorem kind_invalid_iff (v : Value) :
       case namedScalar => simp [Ty.kind, ScalarKind.kind_ne_zero]
       all_goals simp [Ty.kind, ScalarKind.kind]
 
-def Value.bool? (v : Value) : Option Bool := do
-  guard (v.kind = 1)
-  let .bool x ← v.scalar | none
-  pure x
+def Value.bool? (v : Value) : Option Bool :=
+  if v.kind = 1 then
+    match v.scalar with
+    | some (.bool x) => some x
+    | _ => none
+  else none
 
-def Value.int? (v : Value) : Option Int64 := do
-  guard (2 ≤ v.kind ∧ v.kind ≤ 6)
-  let .int x ← v.scalar | none
-  pure x
+def Value.int? (v : Value) : Option Int64 :=
+  if 2 ≤ v.kind ∧ v.kind ≤ 6 then
+    match v.scalar with
+    | some (.int x) => some x
+    | _ => none
+  else none
 
-def Value.uint? (v : Value) : Option UInt64 := do
-  guard (7 ≤ v.kind ∧ v.kind ≤ 12)
-  let .uint x ← v.scalar | none
-  pure x
+def Value.uint? (v : Value) : Option UInt64 :=
+  if 7 ≤ v.kind ∧ v.kind ≤ 12 then
+    match v.scalar with
+    | some (.uint x) => some x
+    | _ => none
+  else none
 
 end Go2Lean.Reflect
 
