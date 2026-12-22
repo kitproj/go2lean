@@ -139,6 +139,11 @@ func PtrS() IPtrS {
 	return &LPtrS{}
 }
 
+// Pair gives the value of One as the second of two results.
+//
+//lean:trusted
+func Pair() (int, IOne) { return 1, One() }
+
 // Hid has the field unexported: fmt does not call its methods.
 //
 //lean:trusted

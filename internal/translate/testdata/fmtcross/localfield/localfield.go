@@ -20,6 +20,7 @@ func Run() int {
 	fmt.Println(depfield.Arr())
 	fmt.Println(depfield.Addr())
 	fmt.Println(depfield.PtrS())
+	fmt.Println(depfield.Pair())
 	return depfield.Count() - before
 }
 
