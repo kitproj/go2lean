@@ -241,7 +241,9 @@ func ZSame(n int) int {
 // The name of the recursion is cut from the result, and from no other panic.
 func TestCutStop(t *testing.T) {
 	for _, tc := range []struct{ in, out, name string }{
-		{"panic go2lean: F.notDecreasing", "panic", "F.notDecreasing"},
+		{"panic " + translate.StopPrefix + "F.notDecreasing", "panic", "F.notDecreasing"},
+		{"panic go2lean: F.notDecreasing", "panic go2lean: F.notDecreasing", ""},
+		{"panic go2lean: bad input", "panic go2lean: bad input", ""},
 		{"panic", "panic", ""},
 		{"7", "7", ""},
 	} {
@@ -249,6 +251,50 @@ func TestCutStop(t *testing.T) {
 		if out != tc.out || strings.Join(names, ",") != tc.name {
 			t.Errorf("cutStop(%q) = %q, %v", tc.in, out, names)
 		}
+	}
+}
+
+// A panic or a string of the program that looks like the mark of a recursion
+// is compared with Go, and the names of the harness are free for the program.
+func TestRecursionMark(t *testing.T) {
+	t.Parallel()
+	const cases = 5
+	r, err := Run(filepath.Join("testdata", "recursionmark"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Skipped)+len(r.Unknown) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	for _, m := range r.Mismatches {
+		if !strings.HasPrefix(m.Call, "Differs(") || m.Lean != "panic" {
+			t.Errorf("unexpected difference: %+v", m)
+		}
+	}
+	if len(r.Mismatches) != cases {
+		t.Errorf("%d differences, want %d", len(r.Mismatches), cases)
+	}
+}
+
+// In a package with state too, a call that stops at a value that Lean
+// computed before is unknown.
+func TestRecursionState(t *testing.T) {
+	t.Parallel()
+	const cases = 10
+	r, err := Run(filepath.Join("testdata", "recursionstate"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Skipped)+len(r.Mismatches) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	unknown := map[string]int{}
+	for _, u := range r.Unknown {
+		name, _, _ := strings.Cut(u.Call, "(")
+		unknown[name]++
+	}
+	if unknown["Plain"] != cases || unknown["Adds"] != cases {
+		t.Errorf("unknown calls %v, want each call of Plain and Adds", unknown)
 	}
 }
 

@@ -1073,12 +1073,16 @@ func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 	return s
 }
 
-// panicValue gives the GoError of a call of panic.
+// panicValue gives the GoError of a call of panic. Its message is the text of
+// a constant string, except one that starts as StopPrefix, which run-diff
+// reads as a recursion that the model does not know.
 func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 	msg := "panic"
 	if len(c.Args) == 1 {
 		if v := f.t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
-			msg = constant.StringVal(v)
+			if s := constant.StringVal(v); !strings.HasPrefix(s, StopPrefix) {
+				msg = s
+			}
 		}
 	}
 	return "(.panic " + strconv.Quote(msg) + ")"

@@ -149,7 +149,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(leanHeapHelpers(res))
 	for i, c := range calls {
 		if c.scn != nil {
-			lean.WriteString(leanHeapAct(res, fmt.Sprintf("diffAct%d", i), c))
+			lean.WriteString(leanHeapAct(res, fmt.Sprintf("diffAct%d'", i), c))
 		}
 	}
 	// A do block with hundreds of lines nests too deep for the elaborator,
@@ -166,12 +166,12 @@ func Run(dir string, opts Options) (*Report, error) {
 	// wrapper that only calls it, and the placeholders of the second would be
 	// lost (issue #797).
 	for i, c := range calls {
-		def := fmt.Sprintf("\n@[noinline] def diffCall%d ", i)
+		def := fmt.Sprintf("\n@[noinline] def diffCall%d' ", i)
 		switch {
 		case c.scn != nil && res.State:
-			fmt.Fprintf(&lean, "%s(mem : %s) := diffRunState (fun (s : String) => s) diffAct%d mem\n", def, res.MemName, i)
+			fmt.Fprintf(&lean, "%s(mem : %s) := diffRunState' (fun (s : String) => s) diffAct%d' mem\n", def, res.MemName, i)
 		case c.scn != nil:
-			fmt.Fprintf(&lean, "%s(_ : Unit) := diffResult (fun (s : String) => s) ((diffAct%d).run' {})\n", def, i)
+			fmt.Fprintf(&lean, "%s(_ : Unit) := diffResult' (fun (s : String) => s) ((diffAct%d').run' {})\n", def, i)
 		case res.State:
 			fmt.Fprintf(&lean, "%s(mem : %s) := %s\n", def, res.MemName, leanStateCall(c.fn, c.args))
 		default:
@@ -180,7 +180,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	}
 	for i := range calls {
 		if i%partSize == 0 {
-			name := fmt.Sprintf("diffPart%d", i/partSize)
+			name := fmt.Sprintf("diffPart%d'", i/partSize)
 			parts = append(parts, name)
 			if res.State {
 				fmt.Fprintf(&lean, "\ndef %s (mem0 : %s) : IO %s := do\n  let mut mem := mem0\n", name, res.MemName, res.MemName)
@@ -190,9 +190,9 @@ func Run(dir string, opts Options) (*Report, error) {
 		}
 		fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
 		if res.State {
-			fmt.Fprintf(&lean, "  let (out, mem') := diffCall%d mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
+			fmt.Fprintf(&lean, "  let (out, mem') := diffCall%d' mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
 		} else {
-			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ diffCall%d ())\n", i, i)
+			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ diffCall%d' ())\n", i, i)
 		}
 		if res.State && (i%partSize == partSize-1 || i == len(calls)-1) {
 			lean.WriteString("  return mem\n")
@@ -1245,11 +1245,13 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 }
 
 // leanResult is showResult, which also gives the name of a recursive call
-// whose measure does not get smaller (see cutStop).
-const leanResult = `
-def diffResult {α : Type} (fmt : α → String) (x : GoM α) : String :=
+// whose measure does not get smaller (see cutStop). The name of a definition
+// of the harness ends with ', which no Go name has, so that a function of the
+// package cannot have the same name.
+var leanResult = `
+def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
   match x with
-  | .error (.panic m) => if m.startsWith "` + translate.StopPrefix + `" then "panic " ++ m else "panic"
+  | .error (.panic m) => if m.startsWith ` + strconv.Quote(translate.StopPrefix) + ` then "panic " ++ m else "panic"
   | x => showResult fmt x
 `
 
@@ -1259,7 +1261,7 @@ func leanCall(fn translate.Func, args []value) string {
 		call += " " + a.leanLit
 	}
 	call = runIO(fn, call)
-	return "diffResult (" + leanShow(fn) + ") (" + call + ")"
+	return "diffResult' (" + leanShow(fn) + ") (" + call + ")"
 }
 
 // leanShow gives the Lean function that prints the results of fn.
@@ -1286,15 +1288,15 @@ func leanShow(fn translate.Func) string {
 // gives the text of the result and the next state: {} after an error, as
 // Go starts a new process after a panic (go2leanReset) or an exit.
 const leanStateRun = `
-def diffRunState {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
+def diffRunState' {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
   match x.run m with
   | .ok (v, m') => (fmt v, m')
-  | .error e => (diffResult fmt (.error e), {})
+  | .error e => (diffResult' fmt (.error e), {})
 
-def diffRunPlain {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
+def diffRunPlain' {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
   match x with
   | .ok v => (fmt v, m)
-  | .error e => (diffResult fmt (.error e), {})
+  | .error e => (diffResult' fmt (.error e), {})
 `
 
 // leanStateCall is leanCall in a package with a state: a function that
@@ -1309,9 +1311,9 @@ func leanStateCall(fn translate.Func, args []value) string {
 	}
 	show := leanShow(fn)
 	if fn.Heap {
-		return "diffRunState (" + show + ") (" + call + ") mem"
+		return "diffRunState' (" + show + ") (" + call + ") mem"
 	}
-	return "diffRunPlain (" + show + ") (" + call + ") mem"
+	return "diffRunPlain' (" + show + ") (" + call + ") mem"
 }
 
 // runIO gives the GoM term of a call: a function that reads an input runs

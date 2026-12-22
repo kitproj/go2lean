@@ -335,8 +335,9 @@ func (f *funcCtx) recPrelude(name string, binders, params []string, resultType s
 // measure does not get smaller.
 const notDecreasing = ".notDecreasing"
 
-// StopPrefix starts the message of the panic of that placeholder.
-const StopPrefix = "go2lean: "
+// StopPrefix starts the message of the panic of that placeholder. The model
+// of a panic of the program never has it (panicValue).
+const StopPrefix = "go2lean:\x01 "
 
 // IsNotDecreasing tells if a placeholder of the model is that of a recursive
 // call whose measure does not get smaller.

@@ -72,7 +72,7 @@ abbrev late.spec : Prop :=
 
 /-- A recursive call of `F` whose measure does not get smaller: the model does not know what it does. -/
 opaque F.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
-  placeholderOn "F.notDecreasing" (i, n) fun _ => .error (.panic "go2lean: F.notDecreasing")
+  placeholderOn "F.notDecreasing" (i, n) fun _ => .error (.panic "go2lean:\x01 F.notDecreasing")
 
 /-- A proof must show that `F` makes no such call. -/
 @[spec] theorem F.notDecreasing_spec (i : I) (n : Int64) :
@@ -83,7 +83,7 @@ opaque F.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
 
 /-- A recursive call of `G` whose measure does not get smaller: the model does not know what it does. -/
 opaque G.notDecreasing (i : I) (n : Int64) : GoM Int64 :=
-  placeholderOn "G.notDecreasing" (i, n) fun _ => .error (.panic "go2lean: G.notDecreasing")
+  placeholderOn "G.notDecreasing" (i, n) fun _ => .error (.panic "go2lean:\x01 G.notDecreasing")
 
 /-- A proof must show that `G` makes no such call. -/
 @[spec] theorem G.notDecreasing_spec (i : I) (n : Int64) :
@@ -141,7 +141,7 @@ abbrev Use.spec : Prop :=
 
 /-- A recursive call of `Error` whose measure does not get smaller: the model does not know what it does. -/
 opaque L.Error.notDecreasing (l : L) (n : Int64) : GoM Int64 :=
-  placeholderOn "L.Error.notDecreasing" (l, n) fun _ => .error (.panic "go2lean: L.Error.notDecreasing")
+  placeholderOn "L.Error.notDecreasing" (l, n) fun _ => .error (.panic "go2lean:\x01 L.Error.notDecreasing")
 
 /-- A proof must show that `Error` makes no such call. -/
 @[spec] theorem L.Error.notDecreasing_spec (l : L) (n : Int64) :
@@ -170,7 +170,7 @@ abbrev L.Error.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Last` whose measure does not get smaller: the model does not know what it does. -/
 opaque Last.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Last.notDecreasing" n fun _ => .error (.panic "go2lean: Last.notDecreasing")
+  placeholderOn "Last.notDecreasing" n fun _ => .error (.panic "go2lean:\x01 Last.notDecreasing")
 
 /-- A proof must show that `Last` makes no such call. -/
 @[spec] theorem Last.notDecreasing_spec (n : Int64) :

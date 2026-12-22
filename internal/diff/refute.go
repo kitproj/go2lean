@@ -203,7 +203,7 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		r.LeanPanic = true
 		r.Holds = fn.MayPanic
 		if m, ok := lines["PANIC"]; ok {
-			r.Lean = "panic: " + m
+			r.Lean = "panic: " + strings.Replace(m, translate.StopPrefix, "", 1)
 		} else {
 			r.Lean = "exit " + lines["EXIT"]
 		}

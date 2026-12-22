@@ -17,7 +17,7 @@ structure acc where
 
 /-- A recursive call of `Fact` whose measure does not get smaller: the model does not know what it does. -/
 opaque Fact.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Fact.notDecreasing" n fun _ => .error (.panic "go2lean: Fact.notDecreasing")
+  placeholderOn "Fact.notDecreasing" n fun _ => .error (.panic "go2lean:\x01 Fact.notDecreasing")
 
 /-- A proof must show that `Fact` makes no such call. -/
 @[spec] theorem Fact.notDecreasing_spec (n : Int64) :
@@ -46,7 +46,7 @@ abbrev Fact.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Ping` whose measure does not get smaller: the model does not know what it does. -/
 opaque Ping.notDecreasing (n : UInt8) : GoM Int64 :=
-  placeholderOn "Ping.notDecreasing" n fun _ => .error (.panic "go2lean: Ping.notDecreasing")
+  placeholderOn "Ping.notDecreasing" n fun _ => .error (.panic "go2lean:\x01 Ping.notDecreasing")
 
 /-- A proof must show that `Ping` makes no such call. -/
 @[spec] theorem Ping.notDecreasing_spec (n : UInt8) :
@@ -57,7 +57,7 @@ opaque Ping.notDecreasing (n : UInt8) : GoM Int64 :=
 
 /-- A recursive call of `Pong` whose measure does not get smaller: the model does not know what it does. -/
 opaque Pong.notDecreasing (n : UInt8) : GoM Int64 :=
-  placeholderOn "Pong.notDecreasing" n fun _ => .error (.panic "go2lean: Pong.notDecreasing")
+  placeholderOn "Pong.notDecreasing" n fun _ => .error (.panic "go2lean:\x01 Pong.notDecreasing")
 
 /-- A proof must show that `Pong` makes no such call. -/
 @[spec] theorem Pong.notDecreasing_spec (n : UInt8) :
@@ -106,7 +106,7 @@ abbrev Pong.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Add` whose measure does not get smaller: the model does not know what it does. -/
 opaque acc.Add.notDecreasing (a : (Option acc)) (n : Int64) (more : (Slice Int64)) : GoM (Option acc) :=
-  placeholderOn "acc.Add.notDecreasing" (a, n, more) fun _ => .error (.panic "go2lean: acc.Add.notDecreasing")
+  placeholderOn "acc.Add.notDecreasing" (a, n, more) fun _ => .error (.panic "go2lean:\x01 acc.Add.notDecreasing")
 
 /-- A proof must show that `Add` makes no such call. -/
 @[spec] theorem acc.Add.notDecreasing_spec (a : (Option acc)) (n : Int64) (more : (Slice Int64)) :
@@ -142,7 +142,7 @@ abbrev acc.Add.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Lit` whose measure does not get smaller: the model does not know what it does. -/
 opaque Lit.notDecreasing (n : Int64) : GoM Int64 :=
-  placeholderOn "Lit.notDecreasing" n fun _ => .error (.panic "go2lean: Lit.notDecreasing")
+  placeholderOn "Lit.notDecreasing" n fun _ => .error (.panic "go2lean:\x01 Lit.notDecreasing")
 
 /-- A proof must show that `Lit` makes no such call. -/
 @[spec] theorem Lit.notDecreasing_spec (n : Int64) :

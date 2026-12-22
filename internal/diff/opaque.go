@@ -360,9 +360,10 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 	}
 }
 
-// cutStop splits the result of the model that diffResult printed: a panic
+// cutStop splits the result of the model that diffResult' printed: a panic
 // of a recursive call whose measure does not get smaller has the name of its
-// placeholder. The panic is part of the value, so the name is there also in
+// placeholder after translate.StopPrefix, which no panic of the program has,
+// and no string: the harness escapes its control characters. The panic is part of the value, so the name is there also in
 // a call that uses a value that Lean computed before (a function with no
 // parameters, or a closed term of another package), where the placeholder is
 // not printed again.
@@ -372,7 +373,7 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 // call is reported as a difference: run-diff does not guess that a call
 // reached the recursion, since that would hide a true difference.
 func cutStop(l string) (string, []string) {
-	if name, ok := strings.CutPrefix(l, "panic "+translate.StopPrefix); ok && translate.IsNotDecreasing(name) {
+	if name, ok := strings.CutPrefix(l, "panic "+translate.StopPrefix); ok {
 		return "panic", []string{name}
 	}
 	return l, nil

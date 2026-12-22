@@ -12,7 +12,7 @@ namespace recursionname
 
 /-- A recursive call of `placeholderOn` whose measure does not get smaller: the model does not know what it does. -/
 opaque placeholderOn'.notDecreasing (s : GoString) (n : Int64) : GoM GoString :=
-  placeholderOn "placeholderOn'.notDecreasing" (s, n) fun _ => .error (.panic "go2lean: placeholderOn'.notDecreasing")
+  placeholderOn "placeholderOn'.notDecreasing" (s, n) fun _ => .error (.panic "go2lean:\x01 placeholderOn'.notDecreasing")
 
 /-- A proof must show that `placeholderOn` makes no such call. -/
 @[spec] theorem placeholderOn'.notDecreasing_spec (s : GoString) (n : Int64) :
@@ -41,7 +41,7 @@ abbrev placeholderOn'.specBelow (bound : Nat) : Prop :=
 
 /-- A recursive call of `Use` whose measure does not get smaller: the model does not know what it does. -/
 opaque Use.notDecreasing (rec_lt : Int64) (a : Int64) (bound : Int64) : GoM GoString :=
-  placeholderOn "Use.notDecreasing" (rec_lt, a, bound) fun _ => .error (.panic "go2lean: Use.notDecreasing")
+  placeholderOn "Use.notDecreasing" (rec_lt, a, bound) fun _ => .error (.panic "go2lean:\x01 Use.notDecreasing")
 
 /-- A proof must show that `Use` makes no such call. -/
 @[spec] theorem Use.notDecreasing_spec (rec_lt : Int64) (a : Int64) (bound : Int64) :
