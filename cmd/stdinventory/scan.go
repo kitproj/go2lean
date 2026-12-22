@@ -241,14 +241,17 @@ func calls(dir string, rows map[string]*row, survey bool) error {
 	return nil
 }
 
-// The system translator rejects promoted calls and non-io.Writer sinks
-// (internal/translate/sys.go). An embedded io.Writer in hash.Hash is a
-// common example. This diagnostic is not a complete translation check.
+// restrictedCall approximates restrictions on mapped calls using syntax and
+// types. Examples include promoted writer calls and receiver ownership.
 func restrictedCall(key string, c *ast.CallExpr, info *types.Info) bool {
 	if strings.HasPrefix(key, "reflect.") {
 		return !reflectKnown(c, info)
 	}
 	switch key {
+	case "flag.FlagSet.Var":
+		// The scan cannot establish ownership of the set and destination or
+		// validate the String and Set method bodies.
+		return true
 	case "io.Writer.Write", "os.File.Write", "io.StringWriter.WriteString", "os.File.WriteString":
 		sel, _ := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 		if s := info.Selections[sel]; s != nil {
@@ -326,8 +329,8 @@ func reflectInitializerCalls(files []*ast.File, info *types.Info) map[*ast.CallE
 	return known
 }
 
-// reflectKnown covers constructors with represented operands and methods
-// on their direct results. It does not follow variables into other calls.
+// reflectKnown checks direct StructTag.Get calls, metadata constructors with
+// represented operands, and metadata methods on the constructors' results.
 func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
 	switch callKey(c.Fun, info) {
 	case "reflect.ValueOf", "reflect.TypeOf":
@@ -344,6 +347,13 @@ func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
 		ty := types.Default(tv.Type)
 		_, namedPointer := reflectmeta.NamedPointer(ty)
 		return namedPointer || reflectSupported(ty)
+	case "reflect.StructTag.Get":
+		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		s := info.Selections[sel]
+		return s != nil && s.Kind() == types.MethodVal && len(s.Index()) == 1
 	case "reflect.Value.IsValid", "reflect.Value.Kind", "reflect.Value.Type",
 		"reflect.Type.Kind", "reflect.Type.Elem", "reflect.Type.Key", "reflect.Type.Len",
 		"reflect.Type.Name", "reflect.Type.String", "reflect.Type.PkgPath", "reflect.Kind.String":

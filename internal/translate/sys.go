@@ -101,6 +101,10 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "UInt64", true
 		}
+	case "reflect.StructTag":
+		if !ptr {
+			return "GoString", true
+		}
 	case "math/big.Int":
 		if !ptr {
 			return "Go2Lean.BigInt", true
@@ -327,8 +331,9 @@ func sinkType(ty types.Type) string {
 	return ""
 }
 
-// sysOutArgs translates the arguments of a function that writes. The text is
-// not in the model, so an argument of any type that the translator knows is
+// sysOutArgs translates the arguments of a function that writes to the
+// system or to an opaque writer (for a buffer, whose text the program can
+// read, see fmtArgs and issue #790). The text is not in the model, so an argument of any type that the translator knows is
 // permitted; it is still evaluated, because it can panic.
 func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
 	t := f.t
@@ -377,6 +382,10 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	}
 	sig := fn.Type().(*types.Signature)
 	path := fn.Pkg().Path()
+	// The type checker uses the current package's short name as its path.
+	if path == "flag" && fn.Pkg() == t.pkg {
+		return "", 0, false
+	}
 	name := fn.Name()
 	if s, ok := f.bigCall(c); ok {
 		return s, sysValue, true
