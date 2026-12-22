@@ -375,7 +375,7 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 			}
 		case *ast.ForStmt:
 			if !t.countingLoop(n) {
-				return fail(n, "it has a for loop that need not end (only a range, or for i := a; i < b; i++ where b does not read i and the body does not change i or a variable of b: no assignment, ++, -- or & of it, and no method call on it)")
+				return fail(n, "it has a for loop that need not end (only a range, or for i := a; i < b; i++ where b reads only variables of plain value types and not i, and the body does not change i or a variable of b: no assignment, ++, -- or & of it, and no method call on it)")
 			}
 		case *ast.AssignStmt:
 			if n.Tok != token.DEFINE {
@@ -583,8 +583,10 @@ func finiteRange(ty types.Type) bool {
 }
 
 // countingLoop tells if a for loop ends by itself: for i := a; i < b; i++
-// (or i > b; i--) with an integer i, where the body does not change i or a
-// variable that b reads (an assignment, ++, --, a range with =, &x, or a
+// (or i > b; i--) with an integer i, where b reads only variables of plain
+// value types (plainBoundVar: no other name can change them, since a pure
+// method writes no element, field or memory behind a pointer), the body
+// does not change i or a variable that b reads (an assignment, ++, --, a range with =, &x, or a
 // method call x.M(…), which can write a local strings.Builder), and b does
 // not read i. i grows and is less than b
 // until the loop ends, so it does not overflow. A pure method writes no
@@ -625,10 +627,14 @@ func (t *translator) countingLoop(fs *ast.ForStmt) bool {
 	}
 	// The variables that the bound reads; it must not read i.
 	bound := map[types.Object]bool{iv: true}
+	aliased := false
 	ast.Inspect(cond.Y, func(n ast.Node) bool {
 		if x, ok := n.(*ast.Ident); ok {
 			if v, ok := t.info.Uses[x].(*types.Var); ok {
 				bound[v] = true
+				if !plainBoundVar(v.Type()) {
+					aliased = true
+				}
 			}
 		}
 		return true
@@ -641,6 +647,11 @@ func (t *translator) countingLoop(fs *ast.ForStmt) bool {
 		return true
 	})
 	if readsI {
+		return false
+	}
+	// A variable of the bound that another name can change (an interface,
+	// a pointer, a strings.Builder that an io.Writer holds): no.
+	if aliased {
 		return false
 	}
 	// The body assigns none of them.
@@ -718,4 +729,33 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 		}
 	}
 	return ""
+}
+
+// plainBoundVar tells if a variable of type ty can change only by an
+// assignment to its name in a pure method: no interface, pointer, chan,
+// func or strings.Builder (whose methods write it), also inside
+// a struct or an array.
+func plainBoundVar(ty types.Type) bool {
+	if n, ok := types.Unalias(ty).(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "strings" && n.Obj().Name() == "Builder" {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer
+	case *types.Array:
+		return plainBoundVar(u.Elem())
+	case *types.Slice:
+		// Its length changes only by an assignment (append is not pure).
+		return plainBoundVar(u.Elem())
+	case *types.Map:
+		return plainBoundVar(u.Key()) && plainBoundVar(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if !plainBoundVar(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

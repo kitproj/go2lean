@@ -278,6 +278,83 @@ func (a AliasA) String() string {
 //lean:ensures true
 func PrintAliasA(a AliasA) { fmt.Println(a) }
 
+// The bound reads a builder in an interface that the body writes through
+// another name: the bound may read only variables of plain value types.
+type AliasI int
+
+func (a AliasI) String() string {
+	var x io.Writer = &strings.Builder{}
+	y := x
+	x.Write([]byte("x"))
+	for i := 0; i < y.(interface{ Len() int }).Len(); i++ {
+		x.Write([]byte("y"))
+	}
+	return "a"
+}
+
+//lean:ensures true
+func PrintAliasI(a AliasI) { fmt.Println(a) }
+
+type AliasN int
+
+func (a AliasN) String() string {
+	var x io.Writer = new(strings.Builder)
+	y := x
+	x.Write([]byte("x"))
+	for i := 0; i < y.(interface{ Len() int }).Len(); i++ {
+		x.Write([]byte("y"))
+	}
+	return "a"
+}
+
+//lean:ensures true
+func PrintAliasN(a AliasN) { fmt.Println(a) }
+
+// A map and a slice share memory with a copy: a write of an element through
+// the copy is not pure (as everywhere in a pure method).
+type AliasM int
+
+func (a AliasM) String() string {
+	m := map[string]int{"k": 1}
+	m2 := m
+	for i := 0; i < m["k"]; i++ {
+		m2["k"]++
+	}
+	return "m"
+}
+
+//lean:ensures true
+func PrintAliasM(a AliasM) { fmt.Println(a) }
+
+type AliasL int
+
+func (a AliasL) String() string {
+	s := [][]int{{1}, {}}
+	s2 := s
+	for i := 0; i < len(s[0]); i++ {
+		s2[0] = []int{1, 2, 3, 4, i}
+	}
+	return "l"
+}
+
+//lean:ensures true
+func PrintAliasL(a AliasL) { fmt.Println(a) }
+
+// A bound that reads a pointer: rejected, though a pure method cannot
+// write through it (the rule does not look further).
+type PtrB struct{ Items []int }
+
+func (p *PtrB) String() string {
+	n := 0
+	for i := 0; i < len(p.Items); i++ {
+		n++
+	}
+	return fmt.Sprint(n)
+}
+
+//lean:ensures true
+func PrintPtrB(p *PtrB) { fmt.Println(p) }
+
 // The bound reads i.
 type Chase int
 
