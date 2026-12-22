@@ -56,6 +56,12 @@ name and runtime import path, with the kind of the underlying scalar. Float
 payloads and open-world boxing remain outside this stage. A known immutable
 package initializer can box an inert operand before calling `TypeOf`.
 
+## Local struct fields
+
+A restricted set of field metadata and live scalar operations lowers to
+ordinary Go field access. The permitted receiver, lifetime, index and
+evaluation rules are documented with [tracked local fields](reflect-fields.md).
+
 ## Rejection boundaries
 
 Unknown dynamic types and unsupported defined or nested type shapes are

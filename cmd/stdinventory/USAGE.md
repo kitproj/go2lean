@@ -20,14 +20,16 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 805 of 11,123 declarations have mappings.
-The table counts 77 translations, 623 hand models and 105 entries with
-unknown results. In the survey below, 4,618 of 6,133 direct call sites
-target a mapped declaration (75.29%). Of those same 6,133 calls, 1,483
+With the pinned toolchain, 818 of 11,123 declarations have mappings.
+The table counts 77 translations, 636 hand models and 105 entries with
+unknown results. In the survey below, 4,913 of 6,133 direct call sites
+target a mapped declaration (80.10%). Of those same 6,133 calls, 1,483
 target entries marked exact after excluding known restrictions (24.18%),
 including seven `html.EscapeString` calls.
-The 20 read-only `reflect` mappings account for 830 mapped sites, of which
-779 are restricted. The four newly mapped scalar getters add 82 mapped
+The 33 `reflect` mappings account for 1,125 mapped sites, of which
+1,074 are restricted. The static inventory also restricts all 295 sites for
+the newly admitted local field operations because it cannot trace the
+whole receiver and storage path. The four newly mapped scalar getters add 82 mapped
 sites, all restricted because their receivers cannot be traced by the
 static inventory. The scan accepts represented concrete operands,
 methods on their direct results, and closed immutable package initializers.
