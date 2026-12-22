@@ -20,25 +20,24 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 805 of 11,123 declarations have mappings.
-The table counts 77 translations, 623 hand models and 105 entries with
-unknown results. In the survey below, 4,618 of 6,133 direct call sites
-target a mapped declaration (75.29%). Of those same 6,133 calls, 1,483
-target entries marked exact after excluding known restrictions (24.18%),
-including seven `html.EscapeString` calls.
-The 20 read-only `reflect` mappings account for 830 mapped sites, of which
-779 are restricted. The four newly mapped scalar getters add 82 mapped
-sites, all restricted because their receivers cannot be traced by the
-static inventory. The scan accepts represented concrete operands,
+With the pinned toolchain, 807 of 11,123 declarations have mappings.
+The table counts 77 translations, 625 hand models and 105 entries with
+unknown results. In the survey below, 4,638 of 6,133 direct call sites
+target a mapped declaration (75.62%). Of those same 6,133 calls, 1,503
+target entries marked exact after excluding known restrictions (24.51%),
+including seven `html.EscapeString` calls and 20 `reflect.StructTag.Get` calls.
+The 22 `reflect` mappings account for 850 mapped sites, of which
+779 are restricted. The scan accepts represented concrete operands,
 methods on their direct results, and closed immutable package initializers.
 It restricts unknown interface operands, unsupported defined or nested
-types and receivers it cannot trace. This leaves 3,839 sites (62.59%)
-targeting a mapped declaration after subtracting the restricted
-`reflect` sites. The README uses this figure. The two other restricted
-calls stay in the bar, and the scan does not detect most other argument
-shapes that the translator rejects. The named pointer and closed
+types and receivers it cannot trace.
+The four scalar getters contribute 82 restricted sites because the
+inventory cannot trace their receivers.
+The README uses 3,859 sites (62.92%) after subtracting the restricted
+`reflect` sites. The two restricted `hash.Hash.Write` calls stay in the bar.
+The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
-`reflect` sites.
+reflection metadata sites.
 These counts measure declarations and static uses, not runtime test
 coverage. The UUID module is also in the survey, so its separate corpus
 count must not be added to the survey.

@@ -13,7 +13,7 @@ import (
 // Read-only reflect observations (issues #618, #620 and #791).
 // A Value records type identity and carries snapshots of represented scalar
 // payloads. The Type and Kind operations also accept metadata-only values.
-// External metadata inputs and arbitrary reflection mutation stay closed.
+// StructTag.Get operates on tag strings independently of these models.
 
 // reflectBasic are the Go basic types that Reflect.Ty has, by the name
 // of the Lean constructor. byte and rune are aliases of uint8 and int32 in
@@ -26,8 +26,7 @@ var reflectBasic = map[types.BasicKind]string{
 	types.String: "string",
 }
 
-// reflectMethods are the methods of reflect.Value, reflect.Type and
-// reflect.Kind that have a model, with the Lean name of the model.
+// reflectMethods maps supported reflect methods to their Lean models.
 var reflectMethods = map[string]string{
 	"Value.IsValid": "Std.reflectValueIsValid",
 	"Value.Kind":    "Std.reflectValueKind",
@@ -44,10 +43,10 @@ var reflectMethods = map[string]string{
 	"Type.String":   "Std.reflectTypeString",
 	"Type.PkgPath":  "Std.reflectTypePkgPath",
 	"Kind.String":   "Std.reflectKindString",
+	"StructTag.Get": "Std.reflectStructTagGet",
 }
 
-// reflectNamed gives the name of reflect.Value, reflect.Type or
-// reflect.Kind, or "".
+// reflectNamed gives the name of a supported named reflect type, or "".
 func reflectNamed(ty types.Type) string {
 	if ty == nil {
 		return ""
@@ -57,7 +56,7 @@ func reflectNamed(ty types.Type) string {
 		return ""
 	}
 	switch name {
-	case "Value", "Type", "Kind":
+	case "Value", "Type", "Kind", "StructTag":
 		return name
 	}
 	return ""
@@ -199,12 +198,17 @@ func (f *funcCtx) reflectCall(c *ast.CallExpr) (string, bool) {
 			why = "the model of a reflect.Type has only the kind, element, key, length, name, string and package path of supported types"
 		case "Kind":
 			why = "the model of a reflect.Kind has only String"
+		case "StructTag":
+			why = "the model of a reflect.StructTag has only Get"
 		}
 		return t.unsupported(c, "reflect."+key+" ("+why+")"), true
 	}
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok || t.info.Selections[sel] == nil || t.info.Selections[sel].Kind() != types.MethodVal || len(t.info.Selections[sel].Index()) != 1 {
 		return t.unsupported(c, "reflect."+key+" called other than as x."+fn.Name()+"()"), true
+	}
+	if key == "StructTag.Get" {
+		return lean + " " + atom(f.valueRecv(sel)) + f.callArgs(c, sig, nil), true
 	}
 	return lean + " " + atom(f.valueRecv(sel)), true
 }
@@ -364,7 +368,7 @@ func holdsReflect(ty types.Type, seen map[types.Type]bool) bool {
 		return true
 	}
 	if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "reflect" {
-		return false // reflect.Kind, or a type that has no model anyway
+		return false // reflect.Kind, reflect.StructTag or an unmodelled type
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Pointer:
