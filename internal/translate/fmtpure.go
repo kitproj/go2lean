@@ -44,14 +44,20 @@ import (
 //   - a call of Error() of an interface whose every implementation in the
 //     program is pure (issue #787: any other interface method can be one of
 //     a value of the standard library, whose body is not checked).
-// It makes no value of a type of the standard library with methods (only a
-// strings.Builder variable: holdsStdTypeWithMethods) and uses no function as
+// It makes no value of a type of the standard library with methods by a
+// composite literal, new, a conversion or var (only var sb strings.Builder:
+// holdsStdTypeWithMethods; make([]time.Time, 1) and a literal of a struct
+// of the program with such a field give zero values or copies, whose
+// methods it cannot call) and uses no function as
 // a value, so its interface values hold types of the program or the errors
 // that pureStdFuncs give (TestPureStdFuncs: only basic types, slices of
 // them and error).
 //
 // Not pure: a variable of the package (its value is not in the default
-// heap of the model of an error), a pointer other than the receiver, a
+// heap of the model of an error), *p and a field through a pointer other
+// than the receiver (an element of a pointer to an array, t.P[0], and the
+// receiver of a method of the program that it calls, t.P.Get(), are reads
+// that are accepted), an unsafe.Pointer (a read through it can fault), a
 // function value, a closure, panic, go, defer, a channel, goto, append and
 // copy (they write the memory of an argument), a range over a function, a
 // loop that need not end, a method of another package that is not the
@@ -65,9 +71,11 @@ import (
 // fmt also recovers a panic of the method and prints text for it, which the
 // model does not have: a panic is not pure either, but an index or a nil
 // dereference that panics is not detected (fmt recovers it, and the text is
-// not in the model). A fatal error of the run time other than a stack
-// overflow (out of memory for a large make or strings.Repeat) is not
-// detected either, as anywhere in the model.
+// not in the model). A fatal error of the run time that comes from the
+// size of the data is not detected either, as anywhere in the model: out of
+// memory for a large make or strings.Repeat, and a stack overflow when an
+// Error method prints a very deep error (shrinkCycle: the recursion ends,
+// but it is as deep as the error).
 
 const (
 	purityUnknown = iota
@@ -155,7 +163,8 @@ func (t *translator) impurity(fn *types.Func) string {
 // errors of the model are finite trees (Err in lean/Go2Lean/Str.lean; a
 // pointer as an error is only &T{…}, so a program in the subset cannot
 // make an error that wraps itself), and each call goes to a value inside
-// the one before it, so the cycle cannot go on forever. Each function after
+// the one before it, so the cycle cannot go on forever (it can go as deep as
+// the error, which can overflow the stack: not detected). Each function after
 // fn is then pure only if fn is: it is marked provisional.
 func (t *translator) shrinkCycle(fn *types.Func) bool {
 	k := -1
@@ -379,6 +388,15 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 		if reason != "" {
 			return false
 		}
+		// An unsafe.Pointer can point anywhere: a read through it can be a
+		// fault, a fatal error that fmt does not recover.
+		if e, ok := n.(ast.Expr); ok {
+			if tv, ok := t.info.Types[e]; ok && tv.Type != nil {
+				if b, ok := tv.Type.Underlying().(*types.Basic); ok && b.Kind() == types.UnsafePointer {
+					return fail(n, "it uses an unsafe.Pointer, which can point to memory that a read faults on (a fatal error that fmt does not recover)")
+				}
+			}
+		}
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return fail(n, "it has a function literal")
@@ -446,18 +464,18 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 		case *ast.ValueSpec:
 			if n.Type != nil {
 				if tv, ok := t.info.Types[n.Type]; ok && !isStringsBuilder(tv.Type) && holdsStdTypeWithMethods(tv.Type) {
-					return fail(n, "it declares a variable of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+					return fail(n, "it declares a variable of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a variable declared as var sb strings.Builder)")
 				}
 			}
 		case *ast.CompositeLit:
 			if tv, ok := t.info.Types[n]; ok && holdsStdTypeWithMethods(tv.Type) {
-				return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+				return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a variable declared as var sb strings.Builder)")
 			}
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) == 1 {
 				if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "new" {
 					if tv, ok := t.info.Types[n.Args[0]]; ok && holdsStdTypeWithMethods(tv.Type) {
-						return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+						return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a variable declared as var sb strings.Builder)")
 					}
 				}
 			}
