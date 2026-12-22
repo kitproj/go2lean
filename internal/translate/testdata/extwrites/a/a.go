@@ -33,6 +33,32 @@ var Rec Counter
 // Arr is an array that package w slices.
 var Arr [3]int
 
+// Ranged is written by a range with = in package w.
+var Ranged int
+
+// Bag is a struct with a slice, which package w reads.
+var Bag = Holder{Items: []int{1}}
+
+// Holder holds items.
+type Holder struct{ Items []int }
+
+// E is an error type with a pointer receiver.
+type E struct{ N int }
+
+func (e *E) Error() string { return "e" }
+
+// ErrP is an error whose value is a pointer: package w can reach it.
+var ErrP error = &E{N: 1}
+
+// Hidden is written by a package in a testdata directory.
+var Hidden = 1
+
+// Under is written by a package in a directory that starts with _.
+var Under = 1
+
+// Linked is written by a package in a symlinked directory.
+var Linked = 1
+
 // Counter counts.
 type Counter struct{ N int }
 
