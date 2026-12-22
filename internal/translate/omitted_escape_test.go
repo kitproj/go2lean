@@ -141,6 +141,13 @@ func Read() (int, error) {
 func consume(r io.Reader) { var buf [1]byte; io.ReadFull((r), buf[:]) }
 func Omitted(){ consume((source)); select{} }`, false},
 		"returned reader": {`func Omitted() io.Reader { return source }`, true},
+		"closure captures reader": {`
+func Omitted() func() ([]byte,error) { return func() ([]byte,error) { return io.ReadAll(source) } }`, true},
+		"helper returns closure": {`
+func capture(r io.Reader) func() ([]byte,error) {
+ return func() ([]byte,error) { return io.ReadAll(r) }
+}
+func Omitted() func() ([]byte,error) { return capture(source) }`, true},
 		"helper stores reader": {`
 var other io.Reader
 func store(r io.Reader) { other = r }

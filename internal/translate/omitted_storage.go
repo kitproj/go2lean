@@ -132,8 +132,10 @@ func (t *translator) mayExposeStorage(e ast.Expr, stack []ast.Node, analyzed, in
 				return false
 			}
 		case *ast.CallExpr:
-			if t.isModeledReaderUse(x, e) {
-				return false
+			if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+				if obj := t.stateIdent(id); obj != nil && isIOReader(obj.Type()) {
+					return capturesReader(stack[:i]) || !t.isModeledReaderUse(x, e)
+				}
 			}
 			if t.stateRoot(e) != nil && len(x.Args) > 0 && x.Args[0] == e {
 				if isBuiltinCall(t.info, x, "delete") {
@@ -263,10 +265,22 @@ func (t *translator) onlyReadsReader(body *ast.BlockStmt, param *types.Var) bool
 				}
 				break
 			}
-			ok = ok && read
+			ok = ok && read && !capturesReader(stack)
 		}
 		stack = append(stack, n)
 		return true
 	})
 	return ok
+}
+
+// A reader used in a closure, goroutine or deferred call can be retained
+// for a later read. The exception is only for synchronous use.
+func capturesReader(stack []ast.Node) bool {
+	for _, n := range stack {
+		switch n.(type) {
+		case *ast.FuncLit, *ast.GoStmt, *ast.DeferStmt:
+			return true
+		}
+	}
+	return false
 }
