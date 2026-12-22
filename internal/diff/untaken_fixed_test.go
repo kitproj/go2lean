@@ -59,6 +59,15 @@ func R(x float64) float64 { return math.Erf(x) }
 // Reached with a literal argument: a closed term in the model, which the
 // harness must not compute once for all the calls.
 func K(n int) float64 { return math.Erf(0.5) + float64(n-n) }
+
+// The parameter is not used: the compiled model is computed once for all
+// the calls, and prints erfValue at the first call only (review of #720).
+func K2(n int) float64 { return math.Erf(0.5) }
+
+type T struct{ X int }
+
+// The receiver and the parameter are not used.
+func (t T) M(n int) float64 { return math.Erf(0.5) }
 `)
 	toolchain, err := os.ReadFile(filepath.Join(root, "lean-toolchain"))
 	if err != nil {
@@ -98,14 +107,28 @@ func K(n int) float64 { return math.Erf(0.5) + float64(n-n) }
 			}
 			unknown := 0
 			for _, u := range r.Unknown {
-				if !(strings.HasPrefix(u.Call, "R(") || strings.HasPrefix(u.Call, "K(")) || len(u.Placeholders) != 1 || u.Placeholders[0] != "erfValue" {
+				if !(strings.HasPrefix(u.Call, "R(") || strings.HasPrefix(u.Call, "K(") || strings.HasPrefix(u.Call, "K2(") || strings.HasPrefix(u.Call, "T.M(")) || len(u.Placeholders) != 1 || u.Placeholders[0] != "erfValue" {
 					t.Errorf("unexpected model unknown %+v", u)
 				}
 				unknown++
 			}
-			if unknown != 2*cases {
-				t.Errorf("R and K: %d calls model unknown, want %d (erfValue printed at each call)", unknown, 2*cases)
+			if unknown != 4*cases {
+				t.Errorf("R, K, K2 and T.M: %d calls model unknown, want %d (erfValue printed at each call)", unknown, 4*cases)
 			}
 		})
+	}
+}
+
+func TestNoClosedTermsBeforeNamespace(t *testing.T) {
+	got, err := noClosedTerms("import Go2Lean\nopen Go2Lean Std.WP\n\nnamespace p\n\ndef F : Nat := 1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "import Go2Lean\nopen Go2Lean Std.WP\n\nset_option compiler.extract_closed false\n\nnamespace p\n\ndef F : Nat := 1\n"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if _, err := noClosedTerms("import Go2Lean\ndef F : Nat := 1\n"); err == nil {
+		t.Error("a model with no namespace: no error")
 	}
 }

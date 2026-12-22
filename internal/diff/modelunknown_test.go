@@ -169,6 +169,20 @@ func TestFixedPlaceholders(t *testing.T) {
 			t.Errorf("%s is fixed", p)
 		}
 	}
+	// libOpaque reads the stand-ins of placeholderOn too: otherwise one
+	// whose argument is a constant (placeholderOn "x" ()) would be computed
+	// once and missing from the fixed list above, with no test failing.
+	seen := map[string]bool{}
+	for _, ps := range lib.reach {
+		for _, p := range ps {
+			seen[p] = true
+		}
+	}
+	for _, p := range []string{"parseFloatValue", "erfValue", "nanBits64", "envText", "bytes.Buffer.Grow", "jsonDecodeError", "extremeJoinPath"} {
+		if !seen[p] {
+			t.Errorf("libOpaque does not read the placeholderOn stand-in %s", p)
+		}
+	}
 }
 
 // Each input placeholder is a placeholder of the library, printed at each
