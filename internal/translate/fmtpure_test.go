@@ -44,6 +44,16 @@ func TestPureStdFuncs(t *testing.T) {
 			}
 		}
 	}
+	for key := range pureStdFuncs {
+		i := strings.LastIndex(key, ".")
+		fn := pkgs[key[:i]].Scope().Lookup(key[i+1:]).(*types.Func)
+		res := fn.Type().(*types.Signature).Results()
+		for j := 0; j < res.Len(); j++ {
+			if !pureStdResult(res.At(j).Type()) {
+				t.Errorf("%s gives %s: a pure method could call its methods through an interface (issue #787); only basic types, slices of them and error", key, res.At(j).Type())
+			}
+		}
+	}
 	for key := range pureStdReads {
 		if !pureStdFuncs[key] {
 			t.Errorf("%s is in pureStdReads but not in pureStdFuncs", key)
@@ -55,4 +65,18 @@ func TestPureStdFuncs(t *testing.T) {
 			t.Errorf("%s is in pureStdFuncs: it writes memory of the caller or calls code of an argument (issue #769)", key)
 		}
 	}
+}
+
+// pureStdResult tells if a value of type ty has no method that a pure method
+// could call: a basic type, a slice of one, or error (whose dynamic value of
+// the standard library has a read-only Error method).
+func pureStdResult(ty types.Type) bool {
+	if types.Identical(ty, types.Universe.Lookup("error").Type()) {
+		return true
+	}
+	if sl, ok := ty.(*types.Slice); ok {
+		ty = sl.Elem()
+	}
+	b, ok := ty.(*types.Basic)
+	return ok && b.Kind() != types.UnsafePointer
 }

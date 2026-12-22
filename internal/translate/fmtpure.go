@@ -33,7 +33,7 @@ import (
 //     behind a pointer), if, switch, a range over a slice, an array, a
 //     string, a map or an integer, and a for loop that counts up to a fixed
 //     bound (countingLoop);
-//   - conversions, len, cap, min, max, make, new, the functions of the
+//   - conversions (not to such a type), len, cap, min, max, make, new, the functions of the
 //     standard library in pureStdFuncs (by name: each only reads its
 //     arguments, calls no method or function value of them, and reads no
 //     variable that the program can change), methods of a local
@@ -41,8 +41,14 @@ import (
 //     to a local strings.Builder whose arguments fmt prints with no
 //     user-defined method that is not pure (fmtCallHook, the same rule as
 //     for any print call);
-//   - a call of an interface method whose every implementation in the
-//     program is pure.
+//   - a call of Error() of an interface whose every implementation in the
+//     program is pure (issue #787: any other interface method can be one of
+//     a value of the standard library, whose body is not checked).
+// It makes no value of a type of the standard library with methods (only a
+// strings.Builder variable: holdsStdTypeWithMethods) and uses no function as
+// a value, so its interface values hold types of the program or the errors
+// that pureStdFuncs give (TestPureStdFuncs: only basic types, slices of
+// them and error).
 //
 // Not pure: a variable of the package (its value is not in the default
 // heap of the model of an error), a pointer other than the receiver, a
@@ -336,7 +342,27 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 	// anywhere else it can alias the builder (an io.Writer, a slice), and
 	// countingLoop does not follow aliases.
 	fprintDst := map[ast.Node]bool{}
+	// The names of the functions that are called: a function anywhere else
+	// is a value, which a conversion can make a method of a type of the
+	// standard library (http.HandlerFunc, expvar.Func) that fmt or an
+	// interface calls (issue #787).
+	called := map[*ast.Ident]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			f := ast.Unparen(c.Fun)
+			switch x := f.(type) {
+			case *ast.IndexExpr:
+				f = ast.Unparen(x.X)
+			case *ast.IndexListExpr:
+				f = ast.Unparen(x.X)
+			}
+			switch x := f.(type) {
+			case *ast.Ident:
+				called[x] = true
+			case *ast.SelectorExpr:
+				called[x.Sel] = true
+			}
+		}
 		if c, ok := n.(*ast.CallExpr); ok && len(c.Args) > 0 {
 			if fn := t.callee(c); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "fmt" {
 				switch fn.Name() {
@@ -402,6 +428,9 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 			if v, ok := t.info.Uses[n].(*types.Var); ok && !v.IsField() && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
 				return fail(n, "it reads the variable "+n.Name+" of a package")
 			}
+			if _, ok := t.info.Uses[n].(*types.Func); ok && !called[n] {
+				return fail(n, "it uses the function "+n.Name+" as a value")
+			}
 		case *ast.StarExpr:
 			if id, ok := ast.Unparen(n.X).(*ast.Ident); !ok || recv == nil || t.info.Uses[id] != recv {
 				if tv, ok := t.info.Types[n]; !ok || !tv.IsType() {
@@ -414,7 +443,24 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 					return fail(n, "it reads memory behind a pointer that is not the receiver")
 				}
 			}
+		case *ast.ValueSpec:
+			if n.Type != nil {
+				if tv, ok := t.info.Types[n.Type]; ok && !isStringsBuilder(tv.Type) && holdsStdTypeWithMethods(tv.Type) {
+					return fail(n, "it declares a variable of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+				}
+			}
+		case *ast.CompositeLit:
+			if tv, ok := t.info.Types[n]; ok && holdsStdTypeWithMethods(tv.Type) {
+				return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+			}
 		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) == 1 {
+				if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "new" {
+					if tv, ok := t.info.Types[n.Args[0]]; ok && holdsStdTypeWithMethods(tv.Type) {
+						return fail(n, "it makes a value of "+types.TypeString(tv.Type, t.qualifier)+", a type of the standard library whose methods an interface can call (only a strings.Builder variable)")
+					}
+				}
+			}
 			if why := t.callImpurity(n, isLocal); why != "" {
 				return fail(n, why)
 			}
@@ -424,10 +470,61 @@ func (t *translator) bodyImpurity(fn *types.Func) string {
 	return reason
 }
 
+// holdsStdTypeWithMethods tells if ty is, or is an unnamed array, slice,
+// map, channel, pointer or struct type that holds, a type of
+// stdTypeWithMethods ([]http.HandlerFunc{…}, struct{ W io.Writer }{…} is
+// an interface, not such a type). A named type of the program is not
+// followed: a field of it is reached by a selector, and a method of the
+// standard library or of an interface other than Error is not pure.
+func holdsStdTypeWithMethods(ty types.Type) bool {
+	if stdTypeWithMethods(ty) {
+		return true
+	}
+	if _, named := types.Unalias(ty).(*types.Named); named {
+		return false
+	}
+	switch u := types.Unalias(ty).(type) {
+	case *types.Array:
+		return holdsStdTypeWithMethods(u.Elem())
+	case *types.Slice:
+		return holdsStdTypeWithMethods(u.Elem())
+	case *types.Map:
+		return holdsStdTypeWithMethods(u.Key()) || holdsStdTypeWithMethods(u.Elem())
+	case *types.Chan:
+		return holdsStdTypeWithMethods(u.Elem())
+	case *types.Pointer:
+		return holdsStdTypeWithMethods(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if holdsStdTypeWithMethods(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stdTypeWithMethods tells if ty is a named type of a package that is not
+// of the program, whose value or pointer has methods: an interface method
+// call in a pure method could run them (interfaceImpurity checks only the
+// types of the program).
+func stdTypeWithMethods(ty types.Type) bool {
+	n, ok := types.Unalias(ty).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || !isStdPath(n.Obj().Pkg().Path()) {
+		return false
+	}
+	return types.NewMethodSet(types.NewPointer(n)).Len() > 0
+}
+
 // callImpurity tells why a call is not allowed in a pure method, or "".
 func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bool) string {
 	if tv, ok := t.info.Types[c.Fun]; ok && tv.IsType() {
-		return "" // a conversion
+		// A conversion; to a type of the standard library with methods
+		// (http.HandlerFunc(f)), an interface call can run its methods.
+		if stdTypeWithMethods(tv.Type) && !isStringsBuilder(tv.Type) {
+			return "it converts a value to " + types.TypeString(tv.Type, t.qualifier) + ", a type of the standard library whose methods an interface can call"
+		}
+		return ""
 	}
 	if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
 		if b, ok := t.info.Uses[id].(*types.Builtin); ok {
@@ -442,6 +539,14 @@ func (t *translator) callImpurity(c *ast.CallExpr, isLocal func(types.Object) bo
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
 		if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal {
 			if iface, ok := s.Recv().Underlying().(*types.Interface); ok {
+				// A value of the standard library can implement the
+				// interface, and interfaceImpurity sees only the types of
+				// the program (issue #787): only Error() string, whose
+				// implementations in the standard library read their
+				// error and call Error of the errors that it wraps.
+				if m, ok := s.Obj().(*types.Func); !ok || !isErrorMethod(m) {
+					return "it calls the method " + sel.Sel.Name + " of an interface, which a value of the standard library can implement (only Error() of an interface is pure)"
+				}
 				shrink := sel.Sel.Name == "Error" && t.shrinkArg(sel.X)
 				t.fmtShrink = shrink
 				why := t.interfaceImpurity(s.Recv(), iface, sel.Sel.Name)
@@ -758,4 +863,9 @@ func plainBoundVar(ty types.Type) bool {
 		return true
 	}
 	return false
+}
+
+func isStringsBuilder(ty types.Type) bool {
+	n, ok := types.Unalias(ty).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "strings" && n.Obj().Name() == "Builder"
 }

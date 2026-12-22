@@ -310,6 +310,38 @@ func (a AliasN) String() string {
 //lean:ensures true
 func PrintAliasN(a AliasN) { fmt.Println(a) }
 
+// The bound reads a struct or a slice that holds the builder, which the body
+// writes through another name.
+type AliasT int
+
+func (a AliasT) String() string {
+	s := struct{ W io.Writer }{W: &strings.Builder{}}
+	w := s.W
+	w.Write([]byte("x"))
+	for i := 0; i < s.W.(interface{ Len() int }).Len(); i++ {
+		w.Write([]byte("y"))
+	}
+	return "a"
+}
+
+//lean:ensures true
+func PrintAliasT(a AliasT) { fmt.Println(a) }
+
+type AliasW int
+
+func (a AliasW) String() string {
+	s := []io.Writer{&strings.Builder{}}
+	w := s[0]
+	w.Write([]byte("x"))
+	for i := 0; i < s[0].(interface{ Len() int }).Len(); i++ {
+		w.Write([]byte("y"))
+	}
+	return "a"
+}
+
+//lean:ensures true
+func PrintAliasW(a AliasW) { fmt.Println(a) }
+
 // A map and a slice share memory with a copy: a write of an element through
 // the copy is not pure (as everywhere in a pure method).
 type AliasM int
