@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -50,57 +49,61 @@ type depModel struct {
 	// varWhy gives the reason that a package-level variable is not a
 	// constant of the model, by name.
 	varWhy map[string]string
-	// localHooks are the types local to a function of the package that fmt
-	// can print with a method that the model drops (issue #809). A value
-	// of such a type can leave its function in an interface, and the
-	// importer of the package does not see the type.
-	localHooks []localHook
+	// localTypes are the types local to a function of the package and its
+	// structs with no name (issues #809, #819). A value of such a type can
+	// leave its function in an interface, and the importer of the package
+	// does not see the type.
+	localTypes []localType
 }
 
-// localHook is a type local to a function of another package (or a pointer
-// to it), with the method that fmt calls on it, or on a value inside it
-// (issue #816), and that the model drops.
-type localHook struct {
-	ty      types.Type // the type that has the method hook
-	hook    string
-	why     string
-	methods map[string]bool // the names of the methods of the local type
+// localType is a type of another package that its importers do not see: a
+// type local to a function, a struct with no name, or a pointer to one.
+type localType struct {
+	ty      types.Type
+	hook    string          // the method that fmt calls on it, or on a value inside it (issue #816), and that the model drops, or ""
+	holder  types.Type      // the type that has the method hook
+	why     string          // why the model drops it
+	methods map[string]bool // the names of the methods of ty
 }
 
-// findLocalHooks gives the types local to a function of the package of dt
-// that fmt can print with a method that the model drops (issue #809).
-func (dt *translator) findLocalHooks() (out []localHook) {
+// implements tells if l has each method of u. The names decide, as the type
+// is of another type check.
+func (l localType) implements(u *types.Interface) bool {
+	for i := 0; i < u.NumMethods(); i++ {
+		if !l.methods[u.Method(i).Name()] {
+			return false
+		}
+	}
+	return true
+}
+
+// findLocalTypes gives the types of the package of dt that its importers do
+// not see (issues #809, #819).
+func (dt *translator) findLocalTypes() (out []localType) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = nil
 		}
 	}()
-	var objs []types.Object
-	for _, o := range dt.info.Defs {
-		if tn, ok := o.(*types.TypeName); ok && !tn.IsAlias() && tn.Parent() != nil && tn.Parent() != dt.pkg.Scope() {
-			objs = append(objs, o)
-		}
-	}
-	sort.Slice(objs, func(i, j int) bool { return objs[i].Pos() < objs[j].Pos() })
-	for _, o := range objs {
-		n, ok := o.Type().(*types.Named)
-		if !ok || types.IsInterface(n) {
-			continue
-		}
-		for _, c := range []types.Type{n, types.NewPointer(n)} {
-			if h, holder := dt.fmtHookOf(c, map[types.Type]bool{}); h != "" {
-				why := "it has a Format or GoString method"
-				if h == "String" || h == "Error" {
-					why = dt.fmtWhy
-				}
-				ms := types.NewMethodSet(c)
-				names := map[string]bool{}
-				for i := 0; i < ms.Len(); i++ {
-					names[ms.At(i).Obj().Name()] = true
-				}
-				out = append(out, localHook{ty: holder, hook: h, why: why, methods: names})
+	for _, m := range dt.methodTypes() {
+		if m.named != nil {
+			o := m.named.Obj()
+			if o.Pkg() != dt.pkg || o.Parent() == nil || o.Parent() == dt.pkg.Scope() {
+				continue
 			}
 		}
+		l := localType{ty: m.ty, methods: map[string]bool{}}
+		if l.hook, l.holder = dt.fmtHookOf(m.ty, map[types.Type]bool{}); l.hook != "" {
+			l.why = "it has a Format or GoString method"
+			if l.hook == "String" || l.hook == "Error" {
+				l.why = dt.fmtWhy
+			}
+		}
+		ms := types.NewMethodSet(m.ty)
+		for i := 0; i < ms.Len(); i++ {
+			l.methods[ms.At(i).Obj().Name()] = true
+		}
+		out = append(out, l)
 	}
 	return out
 }
@@ -181,7 +184,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 		}()
 		return dt.run()
 	}()
-	m.localHooks = dt.findLocalHooks()
+	m.localTypes = dt.findLocalTypes()
 	m.sync = map[string]bool{}
 	for fn := range dt.syncFuncs {
 		m.sync[funcKey(fn)] = true

@@ -3,6 +3,7 @@ package translate
 import (
 	"go/types"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kitproj/go2lean/internal/golden"
@@ -13,7 +14,7 @@ import (
 // String or Error is not pure is rejected where it crosses into a, whose fmt
 // guard does not see its type. Run with -update to write the expected files.
 func TestFmtCross(t *testing.T) {
-	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "localfield"} {
+	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "localfield", "anon", "anoncross"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -47,6 +48,57 @@ func TestOpensTypeTuple(t *testing.T) {
 	} {
 		if got := opensType(c.ty, map[types.Type]bool{}); got != c.want {
 			t.Errorf("opensType(%s) = %v, want %v", c.ty, got, c.want)
+		}
+	}
+}
+
+// TestUnnamedStructs checks which structs with no name the fmt guard follows
+// (issue #819): not the type of a type declaration, whose methods are those
+// of its name, and not one with no methods. The method Get of the generic one
+// has a type parameter as its result, and an instance of it implements I.
+func TestUnnamedStructs(t *testing.T) {
+	src := `package p
+
+type I interface{ Get() int }
+
+type J interface{ Other() int }
+
+type B struct{}
+
+func (B) M() {}
+
+type G[T any] struct{ V T }
+
+func (g G[T]) Get() T { return g.V }
+
+type Named struct{ B }
+
+type Alias = struct{ *B }
+
+var noMethods struct{ X int }
+
+func f[T any]() any {
+	type Local struct{ B }
+	return func() any { return struct{ G[T] }{} }
+}
+`
+	tr, err := check(map[string][]byte{"p.go": []byte(src)}, Options{Dir: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, st := range tr.unnamedStructs() {
+		got = append(got, types.TypeString(st, tr.qualifier))
+	}
+	want := []string{"struct{*B}", "struct{G[T]}"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unnamedStructs = %v, want %v", got, want)
+	}
+	gen := methodType{ty: tr.unnamedStructs()[1]}
+	for name, want := range map[string]bool{"I": true, "J": false} {
+		iface := tr.pkg.Scope().Lookup(name).Type().Underlying().(*types.Interface)
+		if got := gen.implements(iface); got != want {
+			t.Errorf("implements(%s) = %v, want %v", name, got, want)
 		}
 	}
 }
