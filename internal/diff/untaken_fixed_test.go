@@ -1,0 +1,104 @@
+package diff
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestUntakenArgumentFreeStandIn is the rest of #660 in the compiled model: a
+// stand-in that ignores its arguments (parseFloatValue, erfValue) was a
+// closed term, computed when the program starts, so run-diff looked it up
+// statically and a call that skipped strconv.ParseFloat or math.Erf, and
+// differed, was "model unknown". With placeholderOn it is printed at each
+// call that reaches it: a call that skips it differs, one that reaches it is
+// unknown.
+func TestUntakenArgumentFreeStandIn(t *testing.T) {
+	lib, err := filepath.Abs(needLean(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(lib)
+	mod := newUntakenInputModule(t, `package untaken
+
+import (
+	"math"
+	"strconv"
+)
+
+func C(n int) int {
+	if n < n {
+		panic("comparison must fail")
+	}
+	return n + 2
+}
+
+func CF(n int) int {
+	if n == 123456789 {
+		v, _ := strconv.ParseFloat("1.5", 64)
+		return int(v)
+	}
+	return C(n)
+}
+
+func CE(n int) int {
+	if n == 123456789 {
+		return int(math.Erf(0.5))
+	}
+	return C(n)
+}
+
+// Reached: the stand-in is printed for each call.
+func R(x float64) float64 { return math.Erf(x) }
+`)
+	toolchain, err := os.ReadFile(filepath.Join(root, "lean-toolchain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"lakefile.toml":  fmt.Sprintf("name = \"untaken\"\n\n[[require]]\nname = \"go2lean\"\npath = %q\n", filepath.ToSlash(lib)),
+		"lean-toolchain": string(toolchain),
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(mod, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ name, leanDir string }{
+		{"root", root},
+		{"downstream", mod},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const cases = 4
+			r, err := Run(mod, Options{LeanDir: tc.leanDir, Cases: cases, Seed: 1, Defect: "lt-as-le"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			byFunc := map[string]int{}
+			for _, m := range r.Mismatches {
+				fn, _, _ := strings.Cut(m.Call, "(")
+				if m.Lean != "panic" {
+					t.Errorf("unexpected mismatch %+v", m)
+				}
+				byFunc[fn]++
+			}
+			for _, fn := range []string{"C", "CF", "CE"} {
+				if byFunc[fn] != cases {
+					t.Errorf("%s had %d mismatches, want %d", fn, byFunc[fn], cases)
+				}
+			}
+			unknown := 0
+			for _, u := range r.Unknown {
+				if !strings.HasPrefix(u.Call, "R(") || len(u.Placeholders) != 1 || u.Placeholders[0] != "erfValue" {
+					t.Errorf("unexpected model unknown %+v", u)
+				}
+				unknown++
+			}
+			if unknown != cases {
+				t.Errorf("R: %d calls model unknown, want %d (erfValue printed at each call)", unknown, cases)
+			}
+		})
+	}
+}
