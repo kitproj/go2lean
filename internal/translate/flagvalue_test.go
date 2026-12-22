@@ -41,3 +41,65 @@ func observe(args []string) string {
 		})
 	}
 }
+
+func TestFlagVarRequiresImportedFactory(t *testing.T) {
+	src := `package flag
+
+import stdflag "flag"
+
+type factory struct{}
+
+func (factory) NewFlagSet(name string, _ int) *stdflag.FlagSet {
+	return stdflag.NewFlagSet(name, stdflag.PanicOnError)
+}
+
+type word string
+
+func (w word) String() string { return string(w) }
+func (w *word) Set(s string) error {
+	*w = word(s)
+	return nil
+}
+
+func Observe() bool {
+	fs := factory{}.NewFlagSet("x", 0)
+	var value word
+	fs.Var(&value, "name", "usage")
+	err := fs.Parse([]string{"-other"})
+	return err != nil
+}`
+	_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "of Var that is not a statement of the block of a local flag.NewFlagSet") {
+		t.Fatalf("expected a diagnostic for the user-defined factory, got %v", err)
+	}
+}
+
+func TestFlagVarLeavesLocalMethodDispatch(t *testing.T) {
+	src := `package flag
+
+import stdflag "flag"
+
+type FlagSet struct{}
+type factory struct{}
+
+func (factory) NewFlagSet(_ string, _ int) *FlagSet { return nil }
+func (*FlagSet) Var(w *word, _, _ string) { *w = word("local method") }
+
+type word string
+func (w word) String() string { return string(w) }
+func (w *word) Set(s string) error { *w = word(s); return nil }
+
+func Observe() string {
+	fs := factory{}.NewFlagSet("x", int(stdflag.ContinueOnError))
+	var value word
+	fs.Var(&value, "name", "usage")
+	return string(value)
+}`
+	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Gen, "Std.flagMutStringVar") || !strings.Contains(res.Gen, "FlagSet.Var") {
+		t.Fatalf("expected the ordinary Var method:\n%s", res.Gen)
+	}
+}

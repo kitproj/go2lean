@@ -360,24 +360,6 @@ func directReflectValueMethod(pkg *types.Package, info *types.Info, c *ast.CallE
 	return sel.X, selection.Obj().Name()
 }
 
-// isReflectPkgFunc requires the actual imported package qualifier.
-func isReflectPkgFunc(info *types.Info, c *ast.CallExpr, name string) bool {
-	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-	if !ok || info.Selections[sel] != nil {
-		return false
-	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	pkg, ok := info.Uses[id].(*types.PkgName)
-	if !ok || pkg.Imported().Path() != "reflect" {
-		return false
-	}
-	fn, ok := info.Uses[sel.Sel].(*types.Func)
-	return ok && fn.Pkg() == pkg.Imported() && fn.Name() == name
-}
-
 // reflectedPointerInput recognizes an immediate ValueOf followed by
 // Elem or Indirect. The caller checks that the ValueOf operand is actually
 // a pointer in the admitted domain.
@@ -386,7 +368,7 @@ func reflectedPointerInput(pkg *types.Package, info *types.Info, c *ast.CallExpr
 		v, ok := ast.Unparen(arg).(*ast.CallExpr)
 		return v, ok
 	}
-	if isReflectPkgFunc(info, c, "Indirect") && len(c.Args) == 1 {
+	if isImportedSelector(info, c.Fun, "reflect", "Indirect") && len(c.Args) == 1 {
 		v, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
 		return v, ok
 	}
@@ -423,7 +405,7 @@ func localReflectField(pkg *types.Package, info *types.Info, e ast.Expr) (*ast.S
 		addressable = true
 	}
 
-	if !isReflectPkgFunc(info, op, "ValueOf") || len(op.Args) != 1 {
+	if !isImportedSelector(info, op.Fun, "reflect", "ValueOf") || len(op.Args) != 1 {
 		return nil, nil, false
 	}
 	root := ast.Unparen(op.Args[0])

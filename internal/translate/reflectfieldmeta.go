@@ -49,7 +49,7 @@ func staticStructMetadata(pkg *types.Package, info *types.Info, e ast.Expr, type
 		elem = true
 	}
 
-	if !isReflectPkgFunc(info, c, constructor) || len(c.Args) != 1 {
+	if !isImportedSelector(info, c.Fun, "reflect", constructor) || len(c.Args) != 1 {
 		return nil, nil
 	}
 	fun := ast.Unparen(c.Fun).(*ast.SelectorExpr)
@@ -155,7 +155,7 @@ func lowerStaticReflectMetadata(pkg *types.Package, info *types.Info, files []*a
 							box, _ = reflectedPointerInput(pkg, info, box)
 							op = token.NEQ
 						}
-						if box != nil && isReflectPkgFunc(info, box, "ValueOf") && len(box.Args) == 1 {
+						if box != nil && isImportedSelector(info, box.Fun, "reflect", "ValueOf") && len(box.Args) == 1 {
 							if ty := info.TypeOf(box.Args[0]); ty != nil {
 								if _, ok := types.Unalias(ty).(*types.Pointer); ok {
 									if scope := pkg.Scope().Innermost(x.Pos()); scope != nil {
