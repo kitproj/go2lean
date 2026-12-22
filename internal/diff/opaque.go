@@ -518,15 +518,20 @@ func (r *Report) printUnknown(w io.Writer) {
 }
 
 // The compiled model prints a placeholder when it computes it, but the
-// compiler computes a placeholder that does not depend on the arguments
-// (parseFloatError) once, so the lines of the Lean side do not say which
-// calls reached it. libOpaque finds them in the source of the library:
-// the models (Std.xxx) that use a placeholder directly or through the
-// definitions that they use, with the names of the placeholders, and which
-// placeholders are fixed. A call of a function that uses a fixed one is
-// unknown even if it skips the branch. Argument-dependent placeholders
-// count only when printed for the call. For example, exact %d formatting
-// does not print the sprintfOther marker (#660, #674).
+// compiler computes a closed term once, when the program starts, before the
+// first call, so the lines of the Lean side do not say which calls reached
+// it. A stand-in that ignores the arguments of its definition uses
+// placeholderOn, whose compiled code reads them, so it is printed at each
+// call that reaches it (#660). What is left closed are the constants of the
+// library (osArgs, environList, flagArgList, flagParseExit), which have no
+// arguments: the fixed placeholders. libOpaque finds them in the source of
+// the library: the models (Std.xxx) that use a placeholder directly or
+// through the definitions that they use, with the names of the
+// placeholders, and which placeholders are fixed. A call of a function that
+// uses a fixed one is unknown even if it skips the branch. The other
+// placeholders count only when printed for the call. For example, exact %d
+// formatting does not print the sprintfOther marker (#660, #674), and a call
+// that skips strconv.ParseFloat does not print parseFloatValue.
 // A call where Go panics and the model returns, or the reverse, is a
 // difference unless the model stopped where Go returned and the call read an
 // input at run time (inputStop).
@@ -541,16 +546,17 @@ var (
 type libInfo struct {
 	reach map[string][]string
 	// fixed are the placeholders that do not depend on the arguments of
-	// the definition that has them (fun _ _ => placeholder "x" fun _ => c):
-	// the compiled model computes them once, and prints the name at the
-	// first call that reaches them only, so the lines of the Lean side do
-	// not say which other calls reached them (parseFloatError).
+	// the definition that has them (opaque c : T := placeholder "x" ...):
+	// the compiled model computes them once, when the program starts, so
+	// the lines of the Lean side do not say which calls reached them
+	// (osArgs). TestFixedPlaceholders lists them: a stand-in of a function
+	// uses placeholderOn instead (#660).
 	fixed map[string]bool
 }
 
 var declStart = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)*(?:private\s+|protected\s+|noncomputable\s+|partial\s+|unsafe\s+)*(def|opaque|abbrev|theorem|lemma|instance|structure|inductive|class|axiom|example|namespace|end|section)\b\s*([A-Za-z_«][^\s:({\[]*)?`)
 var simpleIdent = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*`)
-var placeholderName = regexp.MustCompile(`placeholder(?:At\s+)?\s*"([^"]+)"`)
+var placeholderName = regexp.MustCompile(`placeholder(?:At|On)?\s*"([^"]+)"`)
 
 // libOpaque gives, by the last part of the name of a definition of the
 // library in leanDir, the placeholders that it reaches (not the exact ones).
