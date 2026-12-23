@@ -478,9 +478,8 @@ func (t *translator) findURLLimit() string {
 	return found
 }
 
-// changesGODEBUG gives a directory of the module whose files, without the tests,
-// can change GODEBUG while the program runs, or "": the files name Setenv or
-// Unsetenv and have the string "GODEBUG", or they name Clearenv.
+// changesGODEBUG gives a place of the module, without the tests, that can change
+// GODEBUG while the program runs, or "" (setsGODEBUG).
 func (t *translator) changesGODEBUG() string {
 	if t.setGODEBUG == nil {
 		where := t.findSetGODEBUG()
@@ -498,9 +497,8 @@ func (t *translator) findSetGODEBUG() string {
 	if gomod == "" {
 		return ""
 	}
-	sets, has := map[string]bool{}, map[string]bool{}
-	found := ""
-	walkModule(filepath.Dir(gomod), func(path, name string) {
+	root, found := filepath.Dir(gomod), ""
+	walkModule(root, func(path, name string) {
 		if found != "" || !isProgramFile(name) {
 			return
 		}
@@ -508,26 +506,54 @@ func (t *translator) findSetGODEBUG() string {
 		if err != nil {
 			return
 		}
-		d := filepath.Dir(path)
-		var sc scanner.Scanner
-		sc.Init(token.NewFileSet().AddFile(path, -1, len(src)), src, nil, 0)
-		for _, tok, lit := sc.Scan(); tok != token.EOF; _, tok, lit = sc.Scan() {
-			switch {
-			case tok == token.IDENT && lit == "Clearenv":
-				sets[d], has[d] = true, true
-			case tok == token.IDENT && (lit == "Setenv" || lit == "Unsetenv"):
-				sets[d] = true
-			case tok == token.STRING:
-				if s, err := strconv.Unquote(lit); err == nil && s == "GODEBUG" {
-					has[d] = true
-				}
+		if line := setsGODEBUG(src); line > 0 {
+			if rel, err := filepath.Rel(root, path); err == nil {
+				path = rel
 			}
-		}
-		if sets[d] && has[d] {
-			found = d
+			found = fmt.Sprintf("%s:%d", filepath.ToSlash(path), line)
 		}
 	})
 	return found
+}
+
+// setsGODEBUG gives the first line of a Go file that can change GODEBUG while
+// the program runs, or 0: the name Clearenv; the name Setenv or Unsetenv, unless
+// it is a call whose first argument is a string literal other than "GODEBUG"; or a
+// //go:linkname line that names one of them. Another key can be GODEBUG: a
+// constant, a parameter that gets the name in another package, or data that the
+// program reads. The names can be of any package (os, syscall, a testing.T, a
+// function of the module), as this reads only the tokens.
+func setsGODEBUG(src []byte) int {
+	var sc scanner.Scanner
+	file := token.NewFileSet().AddFile("", -1, len(src))
+	sc.Init(file, src, nil, scanner.ScanComments)
+	next := func() (token.Pos, token.Token, string) {
+		for {
+			pos, tok, lit := sc.Scan()
+			if tok != token.COMMENT || strings.HasPrefix(lit, "//go:linkname") {
+				return pos, tok, lit
+			}
+		}
+	}
+	for pos, tok, lit := next(); tok != token.EOF; pos, tok, lit = next() {
+		switch {
+		case tok == token.COMMENT:
+			l := strings.ToLower(lit)
+			if strings.Contains(l, "setenv") || strings.Contains(l, "clearenv") {
+				return file.Line(pos)
+			}
+		case tok == token.IDENT && lit == "Clearenv":
+			return file.Line(pos)
+		case tok == token.IDENT && (lit == "Setenv" || lit == "Unsetenv"):
+			_, paren, _ := next()
+			_, str, key := next()
+			_, end, _ := next()
+			if s, err := strconv.Unquote(key); paren != token.LPAREN || str != token.STRING || end != token.COMMA && end != token.RPAREN || err != nil || s == "GODEBUG" {
+				return file.Line(pos)
+			}
+		}
+	}
+	return 0
 }
 
 // checkStdBuild rejects the functions of the standard library that the code
@@ -568,9 +594,10 @@ func (t *translator) checkStdUses(uses map[*ast.Ident]types.Object, at token.Pos
 
 // checkStdUse records an error if obj is a function whose model is not for the
 // build, and tells if it is: a function of a package of stdBuilds, a query of
-// net/url with another limit of the parameters, or url.Parse in a program that
-// can change GODEBUG while it runs (issue #903). In the model, two calls of
-// url.Parse with one string have the same result, also where it is not known.
+// net/url with another limit of the parameters, or url.Parse or a query in a
+// program that can change GODEBUG while it runs (issue #903). In the model, two
+// calls of url.Parse with one string have the same result, also where it is not
+// known.
 func (t *translator) checkStdUse(obj types.Object, at ast.Node) bool {
 	fn, ok := obj.(*types.Func)
 	if !ok || fn.Pkg() == nil {
@@ -579,16 +606,21 @@ func (t *translator) checkStdUse(obj types.Object, at ast.Node) bool {
 	path := fn.Pkg().Path()
 	name := path + "." + funcKey(fn)
 	b, ok := t.stdBuilds()[path]
-	if !ok && (name == "net/url.ParseQuery" || name == "net/url.URL.Query") {
+	query, setting := name == "net/url.ParseQuery" || name == "net/url.URL.Query", "urlstrictcolons"
+	if query {
+		setting = urlLimit
+	}
+	if !ok && query {
 		if where := t.urlLimitIn(); where != "" {
 			b, ok = stdBuild{fmt.Sprintf("a query of net/url with %s, which %s names: the model is for the limit of Go, 10000 parameters (issue #903)", urlLimit, where),
 				"Remove the setting."}, true
 		}
 	}
-	if !ok && name == "net/url.Parse" {
+	if !ok && (name == "net/url.Parse" || query) {
 		if where := t.changesGODEBUG(); where != "" {
-			b, ok = stdBuild{fmt.Sprintf("url.Parse in a program that can change GODEBUG while it runs (see the calls of Setenv or Clearenv in %s): the setting urlstrictcolons changes the result (issue #903)", where),
-				"Set GODEBUG outside the program, or with a //go:debug line."}, true
+			b, ok = stdBuild{fmt.Sprintf("%s in a program that can change GODEBUG while it runs (%s: Clearenv, or a Setenv or Unsetenv whose key is \"GODEBUG\" or not a string literal): the setting %s changes the result (issue #903)",
+				strings.TrimPrefix(name, "net/"), where, setting),
+				"Set GODEBUG outside the program, or with a //go:debug line, and write the key of each Setenv and Unsetenv as a string literal."}, true
 		}
 	}
 	if !ok {

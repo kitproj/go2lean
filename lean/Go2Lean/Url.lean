@@ -8,12 +8,16 @@ bytes of the strings. Later versions of Go, the `go` line of `go.mod` and
 `GODEBUG=urlstrictcolons` give another result for some inputs (issue #903). For
 those inputs the result is `opaque` (`versionHost`, `versionAuthority`,
 `versionDots`, `versionSlashes`, and `UrlValues.versionLimit`), so a proof holds
-for each version of Go from 1.24 to 1.28; the translator rejects the others. The
-specs determine the results of the port. Agreement
-with Go still depends on the port, checked by differential tests in
-`examples/urls` and `internal/diff`. Parse errors preserve a single cause.
-The concrete Go error types remain outside the model. Error messages use
-the Unicode tables of `strconv.Quote` (see `docs/trust.md`).
+for each version of Go from 1.24 to 1.28, except the quoting of runes in error
+texts; the translator rejects the other versions. Error texts use the Unicode 17
+tables of `strconv.Quote` (see `docs/trust.md`), and Go 1.24 to 1.26 have Unicode 15,
+so they quote a newer rune in another way.
+
+The specs determine the results of the port. Agreement with Go still depends on
+the port, checked by differential tests in `examples/urls` and `internal/diff`.
+The error of `Parse` wraps the error of the part that failed. That one wraps no
+other error, except for the hosts of `versionHost`, where a proof does not know
+what it is or what it wraps. The concrete Go error types remain outside the model.
 
 | Go | Model |
 |---|---|
@@ -235,18 +239,29 @@ def portHost (host : B) : Except B B :=
       else unescape .host host
     | none => unescape .host host
 
+/-- An error with this text that wraps no other error, as `errors.New` and
+`EscapeError` make. -/
+def fail {α : Type} (e : B) : Except Err α := .error (.new none (GoString.ofBytes e))
+
+/-- `r`, with its error as an error value (`fail`). -/
+def leaf {α : Type} : Except B α → Except Err α
+  | .ok a => .ok a
+  | .error e => fail e
+
 /-- The result of Go `parseHost` for a scheme and a host that the versions of Go
-do not agree on (`sameHost`). A proof does not know it. The compiled stand-in is
-the port of Go 1.24.7. -/
-opaque versionHost : B → B → Except B B := fun _ host => placeholder "urlVersionHost" fun _ => portHost host
+do not agree on (`sameHost`). A proof does not know it, also not the errors that the
+error wraps: for `http://[a]/`, Go 1.24.8 and later wrap the error of
+`netip.ParseAddr`, and Go 1.24.7 has no error. The compiled stand-in is the port of
+Go 1.24.7. -/
+opaque versionHost : B → B → Except Err B := fun _ host => placeholder "urlVersionHost" fun _ => leaf (portHost host)
 
 /-- Go `parseHost`, for each version of Go (issue #903). -/
-def parseHost (scheme host : B) : Except B B :=
-  if sameHost host then portHost host else versionHost scheme host
+def parseHost (scheme host : B) : Except Err B :=
+  if sameHost host then leaf (portHost host) else versionHost scheme host
 
 /-- Go `parseAuthority`.
 [Go 1.24.11, net/url/url.go:589–622](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L589-L622) -/
-def parseAuthority (scheme authority : B) : Except B (Option Userinfo × B) :=
+def parseAuthority (scheme authority : B) : Except Err (Option Userinfo × B) :=
   match lastIndexOf (byte '@') authority with
   | none =>
     match parseHost scheme authority with
@@ -255,7 +270,7 @@ def parseAuthority (scheme authority : B) : Except B (Option Userinfo × B) :=
   | some i =>
     match parseHost scheme (authority.drop (i + 1)) with
     | .error e => .error e
-    | .ok h =>
+    | .ok h => leaf <|
       let ui := authority.take i
       if !validUserinfo ui then .error (msg "net/url: invalid userinfo")
       else if !(ui.contains (byte ':')) then
@@ -284,12 +299,12 @@ opaque versionAuthority : B → Bool := fun raw => placeholderOn "urlVersionAuth
 
 /-- Go `parse(rawURL, false)`.
 [Go 1.24.11, net/url/url.go:509–587](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L509-L587) -/
-def parse (raw : B) : Except B URL :=
-  if raw.any (fun c => c < 32 || c == 127) then .error (msg "net/url: invalid control character in URL")
+def parse (raw : B) : Except Err URL :=
+  if raw.any (fun c => c < 32 || c == 127) then fail (msg "net/url: invalid control character in URL")
   else if raw == [byte '*'] then .ok { Path := GoString.ofBytes [byte '*'] }
   else
     match getScheme raw with
-    | .error e => .error e
+    | .error e => fail e
     | .ok (scheme, rest0) =>
       let scheme := scheme.map lower
       let (rest1, rawQuery, forceQuery) :=
@@ -302,9 +317,9 @@ def parse (raw : B) : Except B URL :=
       if !hasPrefix [byte '/'] rest1 && scheme != [] then
         .ok { u with Opaque := GoString.ofBytes rest1 }
       else if !hasPrefix [byte '/'] rest1 && (cut (byte '/') rest1).1.contains (byte ':') then
-        .error (msg "first path segment in URL cannot contain colon")
+        fail (msg "first path segment in URL cannot contain colon")
       else
-        let auth : Except B (URL × B) :=
+        let auth : Except Err (URL × B) :=
           if (scheme != [] || !hasPrefix (msg "///") rest1 || versionAuthority raw) && hasPrefix (msg "//") rest1 then
             let a := rest1.drop 2
             let (authority, rest2) :=
@@ -320,20 +335,16 @@ def parse (raw : B) : Except B URL :=
         | .error e => .error e
         | .ok (u, rest) =>
           match setPath rest with
-          | .error e => .error e
+          | .error e => fail e
           | .ok (path, rawPath) => .ok { u with Path := GoString.ofBytes path, RawPath := GoString.ofBytes rawPath }
 
 /-- [Go 1.24.11, net/url/url.go:32–33](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L32-L33).
-A parse failure wraps one non-nil leaf error. Keep its own message
-separately from the operation and the quoted input. -/
-def urlError (u : B) (e : B) : Err :=
-  .wrap (GoString.ofBytes (msg "parse " ++ quoted u ++ msg ": " ++ e))
-    (some (.new none (GoString.ofBytes e)))
+A parse failure wraps the error of the part that failed, whose text is a
+part of the message. -/
+def urlError (u : B) (e : Err) : Err :=
+  .wrap (GoString.ofBytes (msg "parse " ++ quoted u ++ msg ": " ++ e.text.data.toList)) (some e)
 
-theorem urlError_unwrap (u e : B) :
-    errorsUnwrap (some (urlError u e)) = some (.new none (GoString.ofBytes e)) ∧
-    errorsUnwrap (errorsUnwrap (some (urlError u e))) = none :=
-  ⟨rfl, rfl⟩
+theorem urlError_unwrap (u : B) (e : Err) : errorsUnwrap (some (urlError u e)) = some e := rfl
 
 /-- Go `url.Parse(rawURL)`. -/
 def parseURL (raw : GoString) : Except Err URL :=
@@ -344,18 +355,18 @@ def parseURL (raw : GoString) : Except Err URL :=
     if frag == [] then .ok url
     else
       match unescape .fragment frag with
-      | .error e => .error (urlError raw.data.toList e)
+      | .error e => .error (urlError raw.data.toList (.new none (GoString.ofBytes e)))
       | .ok f =>
         .ok { url with Fragment := GoString.ofBytes f,
                        RawFragment := if frag == escape f .fragment then default else GoString.ofBytes frag }
 
 /-- Failure before the fragment quotes the prefix. A fragment failure
-quotes the entire input. Either way the cause can be unwrapped once. -/
+quotes the entire input. Either way the first `Unwrap` gives the cause. The cause
+can wrap an error too: it does for some hosts (`versionHost`), and the theorem says
+nothing about it. -/
 theorem parseURL_failure (s : GoString) (e : Err) (h : parseURL s = .error e) :
     ∃ u cause, (u = (cut (byte '#') s.data.toList).1 ∨ u = s.data.toList) ∧
-      e = urlError u cause ∧
-      errorsUnwrap (some e) = some (.new none (GoString.ofBytes cause)) ∧
-      errorsUnwrap (errorsUnwrap (some e)) = none := by
+      e = urlError u cause ∧ errorsUnwrap (some e) = some cause := by
   unfold parseURL at h
   generalize cut (byte '#') s.data.toList = c at *
   rcases c with ⟨u, frag, b⟩
@@ -363,13 +374,12 @@ theorem parseURL_failure (s : GoString) (e : Err) (h : parseURL s = .error e) :
   split at h
   · rename_i cause _
     cases h
-    exact ⟨u, cause, Or.inl rfl, rfl, urlError_unwrap _ _⟩
+    exact ⟨u, cause, Or.inl rfl, rfl, rfl⟩
   · split at h
     · cases h
     · split at h
-      · rename_i cause _
-        cases h
-        exact ⟨s.data.toList, cause, Or.inr rfl, rfl, urlError_unwrap _ _⟩
+      · cases h
+        exact ⟨s.data.toList, _, Or.inr rfl, rfl, rfl⟩
       · cases h
 
 def validEncoded (s : B) (m : Mode) : Bool :=
