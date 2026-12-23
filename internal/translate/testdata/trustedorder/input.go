@@ -252,3 +252,18 @@ func PointerToInt() string { return fmt.Sprint(new(int)) }
 
 //lean:trusted
 func Channel() string { return fmt.Sprint(make(chan int)) }
+
+//lean:trusted
+func UnsafeAddress() string { return fmt.Sprint(unsafe.Pointer(new(int))) }
+
+//lean:trusted
+func Reassigned(x any) string {
+	x = new(int)
+	return fmt.Sprint(x)
+}
+
+//lean:trusted
+func Local() string {
+	x := struct{ a any }{new(int)}
+	return fmt.Sprint(x)
+}

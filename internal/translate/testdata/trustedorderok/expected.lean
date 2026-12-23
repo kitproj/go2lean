@@ -7,7 +7,13 @@ set_option linter.unusedVariables false
 
 namespace trustedorderok
 
-/-- `func Copy(m map[int]int) int` (input.go:13), trusted: go2lean did not translate its body. -/
+/-- `type pair struct` -/
+structure pair where
+  a : Int64 := 0
+  b : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `func Copy(m map[int]int) int` (input.go:15), trusted: go2lean did not translate its body. -/
 opaque Copy (m : (GoMap Int64 Int64)) : GoM Int64 :=
   placeholder "Copy" fun _ => default
 
@@ -20,7 +26,7 @@ abbrev Copy.spec : Prop :=
 axiom Copy.trusted : Copy.spec
 go_spec Copy.trusted
 
-/-- `func Lengths(m map[int]string) int` (input.go:22), trusted: go2lean did not translate its body. -/
+/-- `func Lengths(m map[int]string) int` (input.go:24), trusted: go2lean did not translate its body. -/
 opaque Lengths (m : (GoMap Int64 GoString)) : GoM Int64 :=
   placeholder "Lengths" fun _ => default
 
@@ -33,7 +39,7 @@ abbrev Lengths.spec : Prop :=
 axiom Lengths.trusted : Lengths.spec
 go_spec Lengths.trusted
 
-/-- `func Sorted(m map[int]string) []string` (input.go:39), trusted: go2lean did not translate its body. -/
+/-- `func Sorted(m map[int]string) []string` (input.go:41), trusted: go2lean did not translate its body. -/
 opaque Sorted (m : (GoMap Int64 GoString)) : GoM (Slice GoString) :=
   placeholder "Sorted" fun _ => default
 
@@ -46,7 +52,7 @@ abbrev Sorted.spec : Prop :=
 axiom Sorted.trusted : Sorted.spec
 go_spec Sorted.trusted
 
-/-- `func Ints(m map[int]int) []int` (input.go:51), trusted: go2lean did not translate its body. -/
+/-- `func Ints(m map[int]int) []int` (input.go:53), trusted: go2lean did not translate its body. -/
 opaque Ints (m : (GoMap Int64 Int64)) : GoM (Slice Int64) :=
   placeholder "Ints" fun _ => default
 
@@ -59,7 +65,7 @@ abbrev Ints.spec : Prop :=
 axiom Ints.trusted : Ints.spec
 go_spec Ints.trusted
 
-/-- `func Percent(n int) string` (input.go:61), trusted: go2lean did not translate its body. -/
+/-- `func Percent(n int) string` (input.go:63), trusted: go2lean did not translate its body. -/
 opaque Percent (n : Int64) : GoM GoString :=
   placeholder "Percent" fun _ => default
 
@@ -71,5 +77,43 @@ abbrev Percent.spec : Prop :=
 /-- The contract of `Percent` is trusted (//lean:trusted). -/
 axiom Percent.trusted : Percent.spec
 go_spec Percent.trusted
+
+/-- `func Struct() string` (input.go:68), trusted: go2lean did not translate its body. -/
+opaque Struct : GoM GoString :=
+  placeholder "Struct" fun _ => default
+
+/-- The contract of `Struct`. -/
+abbrev Struct.spec : Prop :=
+  ⦃ True ⦄ Struct ⦃ fun _ => True ⦄
+
+/-- The contract of `Struct` is trusted (//lean:trusted). -/
+axiom Struct.trusted : Struct.spec
+go_spec Struct.trusted
+
+/-- `func Text(n int64) string` (input.go:71), trusted: go2lean did not translate its body. -/
+opaque Text (n : Int64) : GoM GoString :=
+  placeholder "Text" fun _ => default
+
+/-- The contract of `Text`. -/
+abbrev Text.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Text n ⦃ fun _ => True ⦄
+
+/-- The contract of `Text` is trusted (//lean:trusted). -/
+axiom Text.trusted : Text.spec
+go_spec Text.trusted
+
+/-- `func Error(err error) string` (input.go:74), trusted: go2lean did not translate its body. -/
+opaque Error (err : (Option Go2Lean.Err)) : GoM GoString :=
+  placeholder "Error" fun _ => default
+
+/-- The contract of `Error`. -/
+abbrev Error.spec : Prop :=
+  ∀ (err : (Option Go2Lean.Err)),
+    ⦃ True ⦄ Error err ⦃ fun _ => True ⦄
+
+/-- The contract of `Error` is trusted (//lean:trusted). -/
+axiom Error.trusted : Error.spec
+go_spec Error.trusted
 
 end trustedorderok

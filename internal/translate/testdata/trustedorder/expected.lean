@@ -12,6 +12,41 @@ structure box where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
+the named types of the package, and an error. -/
+inductive GoAny where
+  | nil
+  | bool (v : Bool)
+  | int (v : Int64)
+  | int8 (v : Int8)
+  | int16 (v : Int16)
+  | int32 (v : Int32)
+  | int64 (v : Int64)
+  | uint (v : UInt64)
+  | uint8 (v : UInt8)
+  | uint16 (v : UInt16)
+  | uint32 (v : UInt32)
+  | uint64 (v : UInt64)
+  | uintptr (v : UInt64)
+  | string (v : GoString)
+  | box (v : box)
+  | err (v : Go2Lean.Err)
+  deriving Inhabited
+
+@[simp, go_simp] def GoAny.isNil : GoAny → Bool
+  | .nil => true
+  | _ => false
+
+/-- An `error` as an `any`: a nil error is a nil `any`. -/
+@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
+  | none => .nil
+  | some e => .err e
+
+/-- The error that an `any` holds, if its dynamic type implements `error`. -/
+@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
+  | .err e => some e
+  | _ => none
+
 /-- `func Pointer(m map[int]int) int` (input.go:16), trusted: go2lean did not translate its body. -/
 opaque Pointer (m : (GoMap Int64 Int64)) : GoIO Int64 :=
   placeholder "Pointer" fun _ => default
@@ -359,5 +394,42 @@ abbrev Channel.spec : Prop :=
 /-- The contract of `Channel` is trusted (//lean:trusted). -/
 axiom Channel.trusted : Channel.spec
 go_spec Channel.trusted
+
+/-- `func UnsafeAddress() string` (input.go:257), trusted: go2lean did not translate its body. -/
+opaque UnsafeAddress : GoIO GoString :=
+  placeholder "UnsafeAddress" fun _ => default
+
+/-- The contract of `UnsafeAddress`. -/
+abbrev UnsafeAddress.spec : Prop :=
+  ⦃ fun _ => True ⦄ UnsafeAddress ⦃ fun _ _ => True ⦄
+
+/-- The contract of `UnsafeAddress` is trusted (//lean:trusted). -/
+axiom UnsafeAddress.trusted : UnsafeAddress.spec
+go_spec UnsafeAddress.trusted
+
+/-- `func Reassigned(x any) string` (input.go:260), trusted: go2lean did not translate its body. -/
+opaque Reassigned (x : GoAny) : GoIO GoString :=
+  placeholder "Reassigned" fun _ => default
+
+/-- The contract of `Reassigned`. -/
+abbrev Reassigned.spec : Prop :=
+  ∀ (x : GoAny),
+    ⦃ fun _ => True ⦄ Reassigned x ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Reassigned` is trusted (//lean:trusted). -/
+axiom Reassigned.trusted : Reassigned.spec
+go_spec Reassigned.trusted
+
+/-- `func Local() string` (input.go:266), trusted: go2lean did not translate its body. -/
+opaque Local : GoIO GoString :=
+  placeholder "Local" fun _ => default
+
+/-- The contract of `Local`. -/
+abbrev Local.spec : Prop :=
+  ⦃ fun _ => True ⦄ Local ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Local` is trusted (//lean:trusted). -/
+axiom Local.trusted : Local.spec
+go_spec Local.trusted
 
 end trustedorder

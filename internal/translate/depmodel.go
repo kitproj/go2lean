@@ -48,7 +48,8 @@ type depModel struct {
 	// does not have it (trustedstate.go).
 	stateUses map[string]*stateUse
 	// inputs are the functions that run in GoIO, by funcKey, and embeds are the
-	// types of embedded fields and the types that have one (translator.embeds).
+	// types of embedded fields and the types that have one, by typeKey
+	// (translator.embeds).
 	inputs, embeds map[string]bool
 	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
@@ -263,8 +264,11 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	})
 	for _, fn := range dt.allMethods() {
 		if n := recvNamed(fn.Type().(*types.Signature)); n != nil && dt.embeds(n) {
-			m.embeds[n.Obj().Name()] = true
+			m.embeds[typeKey(n.Obj())] = true
 		}
+	}
+	for obj := range dt.embeddedTypes() {
+		m.embeds[typeKey(obj)] = true
 	}
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {

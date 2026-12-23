@@ -5,8 +5,10 @@ package trustedorderok
 
 import (
 	"fmt"
+	"math/big"
 	"slices"
 	"sort"
+	"time"
 )
 
 //lean:trusted
@@ -59,3 +61,14 @@ func Ints(m map[int]int) []int {
 
 //lean:trusted
 func Percent(n int) string { return fmt.Sprintf("%d%% p, %+d pages", n, n) }
+
+type pair struct{ a, b int }
+
+//lean:trusted
+func Struct() string { return fmt.Sprint(&pair{1, 2}, []pair{{1, 2}}) }
+
+//lean:trusted
+func Text(n int64) string { return fmt.Sprint(big.NewInt(n), time.Unix(n, 0).UTC()) }
+
+//lean:trusted
+func Error(err error) string { return fmt.Sprint(err) }

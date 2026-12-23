@@ -3,6 +3,7 @@ package translate
 import (
 	"go/ast"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -120,6 +121,14 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string) string {
 			return funcKey(m) + " " + w
 		}
 	}
+	// A type of one package can be embedded in a type of another one.
+	embeds := map[string]bool{}
+	for obj := range t.embeddedTypes() {
+		embeds[typeKey(obj)] = true
+	}
+	for _, p := range t.programImports() {
+		maps.Copy(embeds, t.depModelOfPkg(p, posIn(p)).embeds)
+	}
 	for _, p := range t.programImports() {
 		m := t.depModelOfPkg(p, posIn(p))
 		methods := map[string]map[string]bool{}
@@ -133,7 +142,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string) string {
 		}
 		for key, u := range m.stateUses {
 			recv, name, ok := strings.Cut(key, ".")
-			if !ok || !slices.Contains(calls, name) || !m.embeds[recv] && !has(methods[recv]) {
+			if !ok || !slices.Contains(calls, name) || !embeds[p.Path()+"."+recv] && !has(methods[recv]) {
 				continue
 			}
 			if w := why(u, u.recv); w != "" {
@@ -148,6 +157,28 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string) string {
 // it, in an embedded field, or if n has an embedded field: then a value
 // can have methods that the declarations of n do not show.
 func (t *translator) embeds(n *types.Named) bool {
+	if t.embeddedTypes()[n.Origin().Obj()] {
+		return true
+	}
+	st, ok := n.Underlying().(*types.Struct)
+	for i := 0; ok && i < st.NumFields(); i++ {
+		if st.Field(i).Embedded() {
+			return true
+		}
+	}
+	return false
+}
+
+// typeKey is the name of the type obj with the path of its package.
+func typeKey(obj types.Object) string {
+	if obj.Pkg() == nil {
+		return obj.Name()
+	}
+	return obj.Pkg().Path() + "." + obj.Name()
+}
+
+// embeddedTypes gives the types of the embedded fields of the package.
+func (t *translator) embeddedTypes() map[types.Object]bool {
 	if t.embedFields == nil {
 		t.embedFields = map[types.Object]bool{}
 		for _, f := range t.files {
@@ -173,14 +204,5 @@ func (t *translator) embeds(n *types.Named) bool {
 			})
 		}
 	}
-	if t.embedFields[n.Origin().Obj()] {
-		return true
-	}
-	st, ok := n.Underlying().(*types.Struct)
-	for i := 0; ok && i < st.NumFields(); i++ {
-		if st.Field(i).Embedded() {
-			return true
-		}
-	}
-	return false
+	return t.embedFields
 }

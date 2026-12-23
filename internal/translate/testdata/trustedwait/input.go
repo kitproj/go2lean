@@ -331,3 +331,45 @@ func Nil(s []int) {
 
 //lean:trusted
 func write(s []int) { s[0] = 1 }
+
+// After a panic these do not wait, and the program goes on.
+
+var n int
+
+//lean:trusted
+func RecoverCall(s []int) {
+	defer func() { recover() }()
+	c := make(chan int)
+	go func() { defer close(c); write(s) }()
+	_ = s[1]
+	<-c
+}
+
+//lean:trusted
+func RecoverState(s []int) {
+	defer func() { recover() }()
+	c := make(chan int)
+	go func() { defer close(c); n++ }()
+	_ = s[1]
+	<-c
+}
+
+//lean:trusted
+func RecoverValue(s []int) {
+	defer func() { recover() }()
+	f := func() { s[0] = 1 }
+	c := make(chan int)
+	go func() { defer close(c); f() }()
+	_ = s[1]
+	<-c
+}
+
+//lean:trusted
+func RecoverLocal(s []int) {
+	defer func() { recover() }()
+	x := s
+	c := make(chan int)
+	go func() { defer close(c); x[0]++ }()
+	_ = s[1]
+	<-c
+}
