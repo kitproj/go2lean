@@ -39,6 +39,9 @@ type Node struct{ X int }
 //lean:trusted
 func Set(p *Node) { deptrust.Set(p) }
 
+//lean:trusted
+func Clear(p *Node) { deptrust.Box[Node]{P: p}.Clear() }
+
 //lean:ensures true
 func Run() int {
 	s := []int{1}

@@ -42,6 +42,11 @@ func Show(x any) { json.Marshal(x) }
 // Set writes the first field of *x.
 func Set(x any) { reflect.ValueOf(x).Elem().Field(0).SetInt(7) }
 
+// Box has a pointer to its type argument.
+type Box[T any] struct{ P *T }
+
+func (b Box[T]) Clear() { var z T; *b.P = z }
+
 // D writes the slice.
 type D struct{ X int }
 

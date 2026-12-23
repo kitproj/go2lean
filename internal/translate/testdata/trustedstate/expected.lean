@@ -214,7 +214,22 @@ abbrev text.MarshalText.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapNode = h0.heapNode) ⦄
 
-/-- `func Gob()` (input.go:54), trusted: go2lean did not translate its body. -/
+/-- `func New()` (input.go:54), trusted: go2lean did not translate its body. -/
+opaque New : (HeapM Mem) Unit :=
+  placeholder "New" fun _ => default
+
+/-- The contract of `New`. -/
+abbrev New.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ New
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- The contract of `New` is trusted (//lean:trusted). -/
+axiom New.trusted : New.spec
+go_spec New.trusted
+
+/-- `func Gob()` (input.go:57), trusted: go2lean did not translate its body. -/
 opaque Gob : (HeapM Mem) Unit :=
   placeholder "Gob" fun _ => default
 
@@ -229,7 +244,7 @@ abbrev Gob.spec : Prop :=
 axiom Gob.trusted : Gob.spec
 go_spec Gob.trusted
 
-/-- `func GobAny()` (input.go:57), trusted: go2lean did not translate its body. -/
+/-- `func GobAny()` (input.go:60), trusted: go2lean did not translate its body. -/
 opaque GobAny : (HeapM Mem) Unit :=
   placeholder "GobAny" fun _ => default
 
@@ -244,7 +259,7 @@ abbrev GobAny.spec : Prop :=
 axiom GobAny.trusted : GobAny.spec
 go_spec GobAny.trusted
 
-/-- `func JSON()` (input.go:60), trusted: go2lean did not translate its body. -/
+/-- `func JSON()` (input.go:63), trusted: go2lean did not translate its body. -/
 opaque JSON : (HeapM Mem) Unit :=
   placeholder "JSON" fun _ => default
 
@@ -260,7 +275,7 @@ abbrev JSON.spec : Prop :=
 axiom JSON.trusted : JSON.spec
 go_spec JSON.trusted
 
-/-- `func Scan(n *Node)` (input.go:71), trusted: go2lean did not translate its body. -/
+/-- `func Scan(n *Node)` (input.go:74), trusted: go2lean did not translate its body. -/
 opaque Scan (n : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Scan" fun _ => default
 
@@ -278,7 +293,7 @@ abbrev Scan.spec : Prop :=
 axiom Scan.trusted : Scan.spec
 go_spec Scan.trusted
 
-/-- `func Decode(n *Node)` (input.go:74), trusted: go2lean did not translate its body. -/
+/-- `func Decode(n *Node)` (input.go:77), trusted: go2lean did not translate its body. -/
 opaque Decode (n : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Decode" fun _ => default
 
@@ -294,7 +309,7 @@ abbrev Decode.spec : Prop :=
 axiom Decode.trusted : Decode.spec
 go_spec Decode.trusted
 
-/-- `func Run() int` (input.go:77) -/
+/-- `func Run() int` (input.go:80) -/
 def Run : (HeapM Mem) Int64 := do
   let _ ← Dynamic
   return (← get).N
@@ -307,7 +322,7 @@ abbrev Run.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapNode = h0.heapNode) ⦄
 
-/-- `func Upper(s string) string` (input.go:83), trusted: go2lean did not translate its body. -/
+/-- `func Upper(s string) string` (input.go:86), trusted: go2lean did not translate its body. -/
 opaque Upper (s : GoString) : GoM GoString :=
   placeholder "Upper" fun _ => default
 
@@ -320,7 +335,7 @@ abbrev Upper.spec : Prop :=
 axiom Upper.trusted : Upper.spec
 go_spec Upper.trusted
 
-/-- `func Fail(s string) error` (input.go:86), trusted: go2lean did not translate its body. -/
+/-- `func Fail(s string) error` (input.go:89), trusted: go2lean did not translate its body. -/
 opaque Fail (s : GoString) : GoM (Option Go2Lean.Err) :=
   placeholder "Fail" fun _ => default
 
@@ -333,7 +348,7 @@ abbrev Fail.spec : Prop :=
 axiom Fail.trusted : Fail.spec
 go_spec Fail.trusted
 
-/-- `func Pair()` (input.go:91), trusted: go2lean did not translate its body. -/
+/-- `func Pair()` (input.go:94), trusted: go2lean did not translate its body. -/
 opaque Pair : GoM Unit :=
   placeholder "Pair" fun _ => default
 

@@ -51,6 +51,9 @@ type text struct{ X int }
 func (text) MarshalText() ([]byte, error) { N++; return nil, nil }
 
 //lean:trusted
+func New() { reflect.New(reflect.TypeOf(w[int]{})).MethodByName("Foo").Call(nil) }
+
+//lean:trusted
 func Gob() { gob.NewEncoder(io.Discard).Encode([]text{{1}}) }
 
 //lean:trusted

@@ -181,7 +181,22 @@ abbrev Set.spec : Prop :=
 axiom Set.trusted : Set.spec
 go_spec Set.trusted
 
-/-- `func Run() int` (trustdyn.go:43) -/
+/-- `func Clear(p *Node)` (trustdyn.go:43), trusted: go2lean did not translate its body. -/
+opaque Clear (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
+  placeholder "Clear" fun _ => default
+
+/-- The contract of `Clear`. -/
+abbrev Clear.spec : Prop :=
+  ∀ (p : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Clear p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- The contract of `Clear` is trusted (//lean:trusted). -/
+axiom Clear.trusted : Clear.spec
+go_spec Clear.trusted
+
+/-- `func Run() int` (trustdyn.go:46) -/
 def Run : GoM Int64 := do
   let mut s : (Slice Int64) := (Slice.ofList [1] : (Slice Int64))
   let r ← Call (J.A ({ N := 1 } : A)) s
