@@ -201,9 +201,6 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 				u.calls[f] = true
 			}
 		case *ast.CallExpr:
-			if t.callsReflect(n) {
-				u.dynamic[anyMethod] = true
-			}
 			t.argsState(u, n)
 		}
 		if e, ok := n.(ast.Expr); ok {
@@ -285,14 +282,6 @@ func (t *translator) onlyReads(fn *types.Func, c *ast.CallExpr) bool {
 		return false // the result can call each method, and write through a pointer
 	}
 	return ok || fn.Pkg().Path() == "errors" || !t.otherModule(fn.Pkg()) && t.modelsCall(c)
-}
-
-// callsReflect tells if c calls a function of reflect that can call a method
-// of a value. A write through a reflect.Value is one of the call of
-// reflect.ValueOf that made it (onlyReads).
-func (t *translator) callsReflect(c *ast.CallExpr) bool {
-	fn := t.callee(c)
-	return fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && !t.onlyReads(fn, c)
 }
 
 // otherNodePlaces gives the marked types whose nodes the code can write at n
