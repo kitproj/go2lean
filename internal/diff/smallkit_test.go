@@ -14,7 +14,7 @@ func TestNilStructDefer(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		funcs int // that the test calls
-	}{{"slicenil", 1}, {"emptystruct", 1}, {"defernested", 1}, {"randomsmall", 1}} {
+	}{{"slicenil", 37}, {"emptystruct", 11}, {"defernested", 10}, {"randomsmall", 42}} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, err := Run(filepath.Join("testdata", tt.name), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
 			if err != nil {
