@@ -620,6 +620,11 @@ type translator struct {
 	// stateUses is what each function can do to the state (trustedstate.go),
 	// for the trusted functions and for the packages that import this one.
 	stateUses map[*types.Func]*stateUse
+	// embedFields are the types of the embedded fields of the package (embeds).
+	embedFields map[types.Object]bool
+	// callsOnly tells for each function which of its parameters it only calls
+	// before it returns (onlyCalls).
+	callsOnly map[*types.Func][]bool
 
 	// deepOut gives, for each function of the package, the parameters
 	// through whose own slices, maps or pointers the function can write.
@@ -1181,7 +1186,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 					sum.uses = dt.paramUses[fn]
 					sums[funcKey(fn)] = sum
 				}
-				dt.findInputs(dt.funcDecls())
+				dt.findInputs(dt.funcDecls(), nil)
 				for fn := range dt.inputs {
 					ins[funcKey(fn)] = true
 				}
@@ -1864,7 +1869,7 @@ func (t *translator) run() (*Result, error) {
 		t.checkHandOut(g)
 	}
 	t.findAppendRet(funcs)
-	t.findInputs(funcs)
+	t.findInputs(funcs, nil)
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.findHeap(funcs)

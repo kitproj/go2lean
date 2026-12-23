@@ -47,6 +47,10 @@ type depModel struct {
 	// stateUses is what each function can do to the state, also if the model
 	// does not have it (trustedstate.go).
 	stateUses map[string]*stateUse
+	// inputs are the functions that run in GoIO, by funcKey, and embeds are the
+	// types of embedded fields and the types that have one (translator.embeds).
+	inputs, embeds map[string]bool
+	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// consts are the package-level variables that the model has as
@@ -247,6 +251,20 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	m.stateUses = map[string]*stateUse{}
 	for fn, u := range dt.stateUses {
 		m.stateUses[funcKey(fn)] = u
+	}
+	m.inputs, m.embeds = map[string]bool{}, map[string]bool{}
+	for fn := range dt.inputs {
+		m.inputs[funcKey(fn)] = true
+	}
+	m.onlyCalls = map[string][]bool{}
+	dt.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
+		dt.onlyCalls(fn, 0)
+		m.onlyCalls[funcKey(fn)] = dt.callsOnly[fn]
+	})
+	for _, fn := range dt.allMethods() {
+		if n := recvNamed(fn.Type().(*types.Signature)); n != nil && dt.embeds(n) {
+			m.embeds[n.Obj().Name()] = true
+		}
 	}
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {
