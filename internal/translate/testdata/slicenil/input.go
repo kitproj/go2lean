@@ -90,3 +90,14 @@ func Converted() bool {
 	x := []string(nil)
 	return x == nil
 }
+
+// inLit has a return of a function literal, which is not one of its own.
+func inLit(a []int) []int {
+	f := func() []int { return []int{} }
+	if len(f()) == len(a) {
+		return nil
+	}
+	return []int{1}
+}
+
+func InLit(a []int) bool { return inLit(a) == nil }

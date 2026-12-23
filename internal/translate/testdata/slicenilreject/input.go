@@ -88,3 +88,15 @@ func Param(a []int) int { return len(a) }
 
 //lean:ensures result == nil
 func Unknown(a []int) []int { return a }
+
+// afterLit returns another empty slice after a function literal.
+func afterLit(a []int) []int {
+	one := func() int { return 1 }
+	if len(a) > one() {
+		return nil
+	}
+	return []int{}
+}
+
+//lean:ensures true
+func AfterLit(a []int) bool { return afterLit(a) == nil }

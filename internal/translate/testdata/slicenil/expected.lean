@@ -235,4 +235,26 @@ def Converted : GoM Bool := do
 abbrev Converted.spec : Prop :=
   ⦃ True ⦄ Converted ⦃ fun _ => True ⦄
 
+/-- `func inLit(a []int) []int` (input.go:95) -/
+def inLit (a : (Slice Int64)) : GoM (Slice Int64) := do
+  let f : (Option (Unit → GoM (Slice Int64))) := some (fun (_ : Unit) => do
+      return (Slice.ofList [] : (Slice Int64)))
+  if ((← GoFunc.call0 f).len) = a.len then
+    return (default : (Slice Int64))
+  return (Slice.ofList [1] : (Slice Int64))
+
+/-- The contract of `inLit`. -/
+abbrev inLit.spec : Prop :=
+  ∀ (a : (Slice Int64)),
+    ⦃ True ⦄ inLit a ⦃ fun _ => True ⦄
+
+/-- `func InLit(a []int) bool` (input.go:103) -/
+def InLit (a : (Slice Int64)) : GoM Bool := do
+  return (← inLit a).size == 0
+
+/-- The contract of `InLit`. -/
+abbrev InLit.spec : Prop :=
+  ∀ (a : (Slice Int64)),
+    ⦃ True ⦄ InLit a ⦃ fun _ => True ⦄
+
 end slicenil
