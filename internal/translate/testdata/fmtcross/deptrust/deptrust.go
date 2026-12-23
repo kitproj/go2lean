@@ -47,14 +47,6 @@ type Box[T any] struct{ P *T }
 
 func (b Box[T]) Clear() { var z T; *b.P = z }
 
-// Failed is an error with memory in it.
-type Failed []int
-
-func (Failed) Error() string { return "" }
-
-//lean:trusted
-func Wrap(s []int) Failed { return Failed(s) }
-
 // D writes the slice.
 type D struct{ X int }
 

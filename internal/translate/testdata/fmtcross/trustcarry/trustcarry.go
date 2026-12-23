@@ -2,7 +2,7 @@
 // memory of its parameter in an error type of another package (issue #909).
 package trustcarry
 
-import "example.com/fmtcross/deptrust"
+import "example.com/fmtcross/depcarry"
 
 //lean:trusted
-func Err(s []int) error { return deptrust.Wrap(s) }
+func Err(s []int) error { return depcarry.Wrap(s) }
