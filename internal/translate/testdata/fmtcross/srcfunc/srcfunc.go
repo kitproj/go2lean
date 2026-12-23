@@ -572,3 +572,14 @@ func RunOkFnParam() int {
 	callOkFnParam(func(v any) {})
 	return N
 }
+
+// fn_param_exported2
+
+func CallFnParamExported2(f func(any)) { f(BadS{1}) }
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunFnParamExported2() int {
+	CallFnParamExported2(func(v any) {})
+	return N
+}

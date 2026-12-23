@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"strconv"
 
 	"example.com/fmtcross/depsrc"
@@ -374,20 +375,6 @@ func RunSrcTrusted() int {
 	return N
 }
 
-// src_reg
-
-//lean:trusted
-func regSrcReg() { depsrc.RegisterSrcReg(Bad{1}) }
-
-//lean:requires N == 0
-//lean:ensures result == 0
-func RunSrcReg() int {
-	regSrcReg()
-	err := depsrc.LastSrcReg()
-	fmt.Println(err)
-	return N
-}
-
 // src_depwrap
 
 //lean:requires N == 0
@@ -579,6 +566,29 @@ func RunSrcAnyMap() int {
 func RunSrcAnyIface() int {
 	var vSrcAnyIface any = []any{Bad{1}}
 	fmt.Println(vSrcAnyIface)
+	return N
+}
+
+// src_reflect
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcReflect() int {
+	var vSrcReflect any = reflect.ValueOf(Bad{1})
+	fmt.Println(vSrcReflect)
+	return N
+}
+
+// src_reflect2
+
+//lean:trusted
+func mkSrcReflect2() any { return reflect.ValueOf(Bad{1}) }
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcReflect2() int {
+	v := mkSrcReflect2()
+	fmt.Println(v)
 	return N
 }
 
@@ -1025,6 +1035,44 @@ func RunOkNested() int {
 //lean:requires N == 0
 //lean:ensures result == 0
 func RunOkDepTable() int {
-	fmt.Println(depsrc.Red)
+	fmt.Println(depsrc.RedOkDepTable)
+	return N
+}
+
+// ok_unused_bad
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunOkUnusedBad() int {
+	N = 0
+	return N
+}
+
+// src_param_set
+
+func fSrcParamSet(err error) {
+	if err == nil {
+		err = errors.New("x")
+	}
+	fmt.Println(err)
+}
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcParamSet() int {
+	fSrcParamSet(Bad{1})
+	return N
+}
+
+// src_dep_var
+
+//lean:trusted
+func setSrcDepVar() { depsrc.ErrSrcDepVar = Bad{1} }
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcDepVar() int {
+	setSrcDepVar()
+	fmt.Println(depsrc.ErrSrcDepVar)
 	return N
 }

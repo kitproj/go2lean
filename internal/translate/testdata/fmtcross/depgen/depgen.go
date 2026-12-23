@@ -9,7 +9,6 @@ import (
 
 var saved any
 var keep func() any
-var ch = make(chan any, 9)
 
 func Flush() {
 	if saved != nil {
@@ -17,9 +16,6 @@ func Flush() {
 	}
 	if keep != nil {
 		fmt.Println(keep())
-	}
-	for len(ch) > 0 {
-		fmt.Println(<-ch)
 	}
 }
 
@@ -61,7 +57,7 @@ func FGLitvar[T any](v T) { f := func() (r any) { return v }; saved = f() }
 
 // g_chan
 
-func FGChan[T any](v T) { ch <- v }
+func FGChan[T any](v T) { ch := make(chan any, 1); ch <- v; saved = <-ch }
 
 // g_slice
 

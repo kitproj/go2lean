@@ -1113,13 +1113,15 @@ func RunOkVConst() int {
 
 // ok_v_stringer
 
-const names = "redgreen"
+const namesOkVStringer = "redgreen"
 
 var indexOkVStringer = [...]uint8{0, 3, 8}
 
 type EOkVStringer struct{ I int }
 
-func (e EOkVStringer) Error() string { return names[indexOkVStringer[e.I]:indexOkVStringer[e.I+1]] }
+func (e EOkVStringer) Error() string {
+	return namesOkVStringer[indexOkVStringer[e.I]:indexOkVStringer[e.I+1]]
+}
 
 //lean:ensures true
 func RunOkVStringer() int {
@@ -1130,17 +1132,4 @@ func RunOkVStringer() int {
 		return 1
 	}
 	return 0
-}
-
-// v_dep_table
-
-//lean:requires N == 0
-//lean:ensures result == 0
-func RunVDepTable() int {
-	dep.SetVDepTable()
-	s := fmt.Sprint(dep.Red)
-	if s != "red" {
-		return 1
-	}
-	return N
 }

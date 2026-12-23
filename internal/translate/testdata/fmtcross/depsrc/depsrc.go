@@ -2,17 +2,11 @@
 package depsrc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 )
-
-// src_reg
-
-var lastSrcReg error
-
-func RegisterSrcReg(e error) { lastSrcReg = e }
-func LastSrcReg() error      { return lastSrcReg }
 
 // src_depwrap
 
@@ -96,19 +90,23 @@ func (a AOkNested) String() string { return "a" }
 type BOkNested struct{ X int }
 
 type TOkNested struct {
-	AOkNested AOkNested
-	BOkNested BOkNested
-	L         []AOkNested
+	FA AOkNested
+	FB BOkNested
+	L  []AOkNested
 }
 
-func (t TOkNested) String() string { return fmt.Sprintf("%v %v %v", t.A, t.B, t.L) }
+func (t TOkNested) String() string { return fmt.Sprintf("%v %v %v", t.FA, t.FB, t.L) }
 
 // ok_dep_table
 
 type COkDepTable int
 
-const Red COkDepTable = 0
+const RedOkDepTable COkDepTable = 0
 
-var namesOkDepTable = map[COkDepTable]string{Red: "red"}
+var namesOkDepTable = map[COkDepTable]string{RedOkDepTable: "red"}
 
 func (c COkDepTable) String() string { return namesOkDepTable[c] }
+
+// src_dep_var
+
+var ErrSrcDepVar = errors.New("x")
