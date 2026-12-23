@@ -521,10 +521,10 @@ func (sf *sysFunc) plain(obj types.Object, at ast.Node, what string) int {
 
 // assign translates l = r and l := r for one variable.
 func (sf *sysFunc) assign(l, r ast.Expr, at ast.Node) {
-	if sf.rwMutexValue(sf.t.info.TypeOf(l)) {
+	if name := sf.lockValue(sf.t.info.TypeOf(l)); name != "" {
 		id, ok := ast.Unparen(l).(*ast.Ident)
 		if !ok || sf.t.info.Defs[id] == nil {
-			sf.errorf(l, "an assignment to an existing RWMutex")
+			sf.errorf(l, "an assignment to "+name+" that exists")
 			return
 		}
 	}
