@@ -479,11 +479,11 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
-	comp    map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
-	lifted  map[string]*liftedFunc // the functions made from function literals (closurelift.go)
-	json    *jsonInfo              // the calls of encoding/json that the model has (json.go)
-	flagMut *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
-	csv     *csvInfo               // the idioms of encoding/csv (csv.go)
+	comp     map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
+	lifted   map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	json     *jsonInfo              // the calls of encoding/json that the model has (json.go)
+	flagMut  *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
+	csv      *csvInfo               // the idioms of encoding/csv (csv.go)
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
@@ -2505,7 +2505,7 @@ func (t *translator) checkUnusedDirectives() {
 			}
 			for _, c := range g.List {
 				if strings.HasPrefix(c.Text, "//lean:") {
-					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop")
+					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop, or before a function literal that the code only calls by the one name of its variable")
 				}
 			}
 		}

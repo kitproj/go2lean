@@ -1368,7 +1368,11 @@ func (l *lifter) render(w *liftText, n ast.Node, cur *liftedLit) {
 				return true
 			}
 			if l.pointer(n, cur) {
-				replace(n.Pos(), n.End(), "(*"+n.Name+")")
+				if l.whole(n) {
+					replace(n.Pos(), n.End(), "*"+n.Name)
+				} else {
+					replace(n.Pos(), n.End(), "(*"+n.Name+")")
+				}
 			} else if c, ok := info.Uses[n].(*types.Const); ok && l.isLocal(c) && !cur.owns(c) {
 				replace(n.Pos(), n.End(), constText(c))
 			}
@@ -1397,6 +1401,19 @@ func (l *lifter) render(w *liftText, n ast.Node, cur *liftedLit) {
 		pos = e.to
 	}
 	w.copy(pos, n.End())
+}
+
+// whole tells if id is all of an operand of a statement or an argument of a
+// call, where *id needs no parentheses: the checks of the shared memory know
+// *s = append(*s, x).
+func (l *lifter) whole(id *ast.Ident) bool {
+	switch p := l.parent[id].(type) {
+	case *ast.AssignStmt, *ast.IncDecStmt, *ast.ReturnStmt, *ast.RangeStmt, *ast.KeyValueExpr:
+		return true
+	case *ast.CallExpr:
+		return p.Fun != id
+	}
+	return false
 }
 
 func lit(c *liftedLit) *ast.FuncLit {
