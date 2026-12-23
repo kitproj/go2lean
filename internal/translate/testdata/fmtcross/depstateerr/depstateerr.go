@@ -11,4 +11,3 @@ type E[T any] struct{ X T }
 func (E[T]) Error() string { return "" }
 
 func (E[T]) Is(error) bool { N++; return false }
-
