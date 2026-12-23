@@ -9,6 +9,7 @@ import (
 	"go/types"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kitproj/go2lean/internal/golden"
@@ -31,7 +32,8 @@ func TestFmtCross(t *testing.T) {
 		"ptrarg", "ptrargok", "errinside", "errinsideown", "errhidden", "errinsideok", "errbroken", "twoifaces",
 		"held", "signature", "signatureok", "errhook", "errwrapok", "crossinside", "crossinsideok",
 		"crossinsideptr", "crossinsidetwo", "crossinsidego", "errstatic", "errstaticelem", "errstaticptr", "errstaticdeep", "errstaticok",
-		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry"} {
+		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
+		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcpanic"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -44,29 +46,70 @@ func TestFmtCross(t *testing.T) {
 	}
 }
 
-// TestFmtImpurity checks that a method that the model of its package does not
-// decide is not pure (issue #731): only a method that is kept and has the
-// reason "" is pure.
+// TestFmtExt translates package a of testdata/fmtext, which prints errors of
+// another module (issue #930).
+func TestFmtExt(t *testing.T) {
+	dir := filepath.Join("testdata", "fmtext", "a")
+	var gen string
+	res, err := Dir(dir, Options{})
+	if err == nil {
+		gen = res.Gen
+	}
+	golden.Check(t, dir, gen, err)
+}
+
+// TestCleanStd checks that each function of cleanStd is one of the standard
+// library, takes only basic types and slices of them, and gives an error.
+func TestCleanStd(t *testing.T) {
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	for name := range cleanStd {
+		i := strings.LastIndex(name, ".")
+		pkg, err := imp.Import(name[:i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn, ok := pkg.Scope().Lookup(name[i+1:]).(*types.Func)
+		if !ok {
+			t.Errorf("%s is not a function", name)
+			continue
+		}
+		sig := fn.Type().(*types.Signature)
+		for j := 0; j < sig.Params().Len(); j++ {
+			if ty := sig.Params().At(j).Type(); !plainBoundVar(ty) {
+				t.Errorf("%s takes a %s", name, ty)
+			}
+		}
+		if n := sig.Results().Len(); n == 0 || !isError(sig.Results().At(n-1).Type()) {
+			t.Errorf("%s gives no error", name)
+		}
+	}
+}
+
+// TestFmtImpurity checks that a method that its package does not decide is not
+// pure (issue #731), and that the source decides, also if the package has no
+// model (issue #930).
 func TestFmtImpurity(t *testing.T) {
 	pkg := types.NewPackage("example.com/p", "p")
 	n := types.NewNamed(types.NewTypeName(0, pkg, "T", nil), types.Typ[types.Int], nil)
 	res := types.NewTuple(types.NewVar(0, pkg, "", types.Typ[types.String]))
 	fn := types.NewFunc(0, pkg, "String", types.NewSignatureType(types.NewVar(0, pkg, "x", n), nil, nil, nil, res, false))
-	kept := map[string]bool{"T.String": true}
 	for _, c := range []struct {
 		name string
 		m    depModel
 		want string
 	}{
-		{"pure", depModel{kept: kept, impure: map[string]string{"T.String": ""}}, ""},
-		{"not pure", depModel{kept: kept, impure: map[string]string{"T.String": "it writes"}}, "it writes"},
-		{"not decided", depModel{kept: kept, impure: map[string]string{"U.String": ""}}, "package example.com/p does not say if it is pure"},
-		{"left out", depModel{why: map[string]string{"T.String": "why"}, impure: map[string]string{"T.String": ""}}, "the model of package example.com/p leaves it out (why)"},
-		{"not in the model", depModel{impure: map[string]string{"T.String": ""}}, "the model of package example.com/p leaves it out"},
-		{"no model", depModel{err: errors.New("no"), kept: kept, impure: map[string]string{"T.String": ""}}, "its package example.com/p does not translate"},
+		{"pure", depModel{impure: map[string]string{"T.String": ""}}, ""},
+		{"not pure", depModel{impure: map[string]string{"T.String": "it writes"}}, "it writes"},
+		{"not decided", depModel{impure: map[string]string{"U.String": ""}}, "package example.com/p does not say if it is pure"},
+		{"not read", depModel{err: errors.New("no\nmore")}, "package example.com/p does not say if it is pure (no)"},
+		{"no model", depModel{err: errors.New("no"), impure: map[string]string{"T.String": ""}}, ""},
+		{"other module", depModel{err: errOtherModule}, "package example.com/p does not say if it is pure"},
 	} {
 		if got := c.m.fmtImpurity(fn); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+		if got := c.m.panicOf(fn); got == "" {
+			t.Errorf("%s: a method that no package decides can panic", c.name)
 		}
 	}
 }

@@ -804,7 +804,13 @@ func (t *translator) fmtCallHook(c *ast.CallExpr, fn *types.Func, hookOf func(as
 		} else if hookOf != nil {
 			h, holder = hookOf(a, at)
 		} else {
-			h, holder = t.fmtHookOf(at, map[types.Type]bool{})
+			known := false
+			if !c.Ellipsis.IsValid() {
+				h, holder, known = t.knownHook(a)
+			}
+			if !known {
+				h, holder = t.fmtHookOf(at, map[types.Type]bool{})
+			}
 		}
 		if h != "" {
 			return a, at, h, holder
