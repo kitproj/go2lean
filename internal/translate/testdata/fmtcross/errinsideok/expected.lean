@@ -11,7 +11,7 @@ namespace errinsideok
 structure A where
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func ( A) Foo() int` (errinsideok.go:8) -/
+/-- `func ( A) Foo() int` (errinsideok.go:9) -/
 def A.Foo (arg0 : A) : GoM Int64 := do
   return 1
 
@@ -20,7 +20,7 @@ abbrev A.Foo.spec : Prop :=
   ∀ (arg0 : A),
     ⦃ True ⦄ A.Foo arg0 ⦃ fun _ => True ⦄
 
-/-- `func ( A) String() string` (errinsideok.go:9) -/
+/-- `func ( A) String() string` (errinsideok.go:10) -/
 def A.String (arg0 : A) : GoM GoString := do
   return GoString.ofList [97]
 
@@ -29,7 +29,7 @@ abbrev A.String.spec : Prop :=
   ∀ (arg0 : A),
     ⦃ True ⦄ A.String arg0 ⦃ fun _ => True ⦄
 
-/-- `func New() error` (errinsideok.go:12), trusted: go2lean did not translate its body. -/
+/-- `func New() error` (errinsideok.go:13), trusted: go2lean did not translate its body. -/
 opaque New : GoM (Option Go2Lean.Err) :=
   placeholder "New" fun _ => default
 
@@ -41,7 +41,7 @@ abbrev New.spec : Prop :=
 axiom New.trusted : New.spec
 go_spec New.trusted
 
-/-- `func Text(e error) string` (errinsideok.go:16) -/
+/-- `func Text(e error) string` (errinsideok.go:17) -/
 def Text (e : (Option Go2Lean.Err)) : GoM GoString := do
   return (← Err.error e)
 

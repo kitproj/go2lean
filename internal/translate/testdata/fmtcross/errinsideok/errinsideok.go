@@ -1,4 +1,5 @@
-// Package errinsideok is errinside with a pure String: it is accepted.
+// Package errinsideok is errinside with a pure String: it is accepted. The
+// String of depinside.D is pure too, which only the package depinside knows.
 package errinsideok
 
 import "example.com/fmtcross/depinside"

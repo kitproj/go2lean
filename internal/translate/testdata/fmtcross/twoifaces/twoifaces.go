@@ -1,23 +1,12 @@
-// Package twoifaces puts a value in the second interface of a type of deptwo.
+// Package twoifaces prints a value of a type with two interface fields: both
+// count.
 package twoifaces
 
 import (
 	"fmt"
 
-	"example.com/fmtcross/deptwo"
+	"example.com/fmtcross/deptwofill"
 )
 
-var N int
-
-type I interface{ Foo() int }
-
-type A struct{}
-
-func (A) Get() int       { return 1 }
-func (A) String() string { N++; return "a" }
-
-//lean:trusted
-func New() I { return deptwo.W{E: A{}} }
-
 //lean:ensures true
-func Run() { fmt.Println(New()) }
+func Run() { fmt.Println(deptwofill.New()) }
