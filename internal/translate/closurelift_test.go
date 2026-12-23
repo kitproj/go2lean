@@ -46,16 +46,16 @@ func liftSource(t *testing.T, name string, src []byte) string {
 }
 
 // The rewrite of liftClosures is in the trust base, so this test runs each
-// program of testdata/liftrun.go and its rewritten text in Go, on the same
+// program of testdata/liftrun/programs.go and its rewritten text in Go, on the same
 // inputs: the results, the panics and the memory of the slice argument are the
 // same.
 func TestLiftedProgramsRun(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile(filepath.Join("testdata", "liftrun.go"))
+	src, err := os.ReadFile(filepath.Join("testdata", "liftrun", "programs.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifted := liftSource(t, "liftrun.go", src)
+	lifted := liftSource(t, "programs.go", src)
 	fn := regexp.MustCompile(`(?m)^func (C\d+)\(`)
 	made := regexp.MustCompile(`(?m)^func (?:\(.*\) )?(C\d+)_\w+[\[(]`)
 	rewritten := map[string]bool{}

@@ -15,6 +15,11 @@ structure T where
   items : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Tool struct` -/
+structure Tool where
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func (s *Stack) Set(x int)` (input.go:7) -/
 def Stack.Set (s : (Option Stack)) (x : Int64) : GoM (Option Stack) := do
   let mut s_1 := s
@@ -153,5 +158,85 @@ def Field (t : (Option T)) : GoM (Option T) := do
 abbrev Field.spec : Prop :=
   ∀ (t : (Option T)),
     ⦃ True ⦄ Field t ⦃ fun _ => True ⦄
+
+/-- The `//lean:decreases` measure of `fill`. -/
+@[go_simp] abbrev fill.measure (s : (Option (Slice Int64))) (n : Int64) : Nat := n.toInt.toNat
+
+/-- A recursive call of `fill` whose measure does not get smaller: the model does not know what it does. -/
+opaque fill.notDecreasing (s : (Option (Slice Int64))) (n : Int64) : GoM (Option (Slice Int64)) :=
+  placeholderOn "fill.notDecreasing" (s, n) fun _ => .error (.panic "go2lean:\x01 fill.notDecreasing")
+
+/-- A proof must show that `fill` makes no such call. -/
+@[spec] theorem fill.notDecreasing_spec (s : (Option (Slice Int64))) (n : Int64) :
+    ⦃ False ⦄ fill.notDecreasing s n ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
+
+/-- `func fill(s *[]int, n int)` (input.go:41) -/
+def fill (s : (Option (Slice Int64))) (n : Int64) : GoM (Option (Slice Int64)) := do
+  let mut s_1 := s
+  if (← if (n ≤ 0) then pure true else (do return decide (n > ((← Ptr.get s_1).len)))) then
+    return s_1
+  s_1 ← Ptr.modify s_1 (fun s0 => s0.set (n - (1 : Int64)) n)
+  let r ← (fun (a : (Option (Slice Int64))) (a_1 : Int64) => if rec_lt : fill.measure a a_1 < fill.measure s n then fill a a_1 else fill.notDecreasing a a_1) s_1 (n - (1 : Int64))
+  s_1 := r
+  return s_1
+termination_by fill.measure s n
+decreasing_by all_goals exact rec_lt
+
+/-- The contract of `fill`. -/
+abbrev fill.spec : Prop :=
+  ∀ (s : (Option (Slice Int64))) (n : Int64),
+    ⦃ True ⦄ fill s n ⦃ fun _ => True ⦄
+
+/-- The contract of `fill` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
+abbrev fill.specBelow (bound : Nat) : Prop :=
+  ∀ (s : (Option (Slice Int64))) (n : Int64), fill.measure s n < bound →
+    ⦃ True ⦄ fill s n ⦃ fun _ => True ⦄
+
+/-- `func Recursive(s []int)` (input.go:49) -/
+def Recursive (s : (Slice Int64)) : GoM (Slice Int64) := do
+  let mut s_1 := s
+  let r ← fill (some s_1) s_1.len
+  s_1 := r.getD default
+  return s_1
+
+/-- The contract of `Recursive`. -/
+abbrev Recursive.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Recursive s ⦃ fun _ => True ⦄
+
+/-- `func (t Tool) First(s *[]int)` (input.go:53) -/
+def Tool.First (t : Tool) (s : (Option (Slice Int64))) : GoM (Option (Slice Int64)) := do
+  let mut s_1 := s
+  let xs := (← Ptr.get s_1)
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let i_1 : Int64 := i
+    i := i + 1
+    s_1 ← Ptr.modify s_1 (fun s0 => s0.set i_1 t.n)
+  return s_1
+
+/-- The contract of `First`. -/
+abbrev Tool.First.spec : Prop :=
+  ∀ (t : Tool) (s : (Option (Slice Int64))),
+    ⦃ True ⦄ Tool.First t s ⦃ fun _ => True ⦄
+
+/-- `func Argument(s []int)` (input.go:59) -/
+def Argument (s : (Slice Int64)) : GoM (Slice Int64) := do
+  let mut s_1 := s
+  let r ← Tool.First ({ n := 1 } : Tool) (some s_1)
+  s_1 := r.getD default
+  return s_1
+
+/-- The contract of `Argument`. -/
+abbrev Argument.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Argument s ⦃ fun _ => True ⦄
 
 end paramaddr
