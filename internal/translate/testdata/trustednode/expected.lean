@@ -19,6 +19,11 @@ structure P where
   X : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type code struct` -/
+structure code where
+  N : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -37,6 +42,35 @@ instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode :=
 @[simp, go_simp, heap_simp] theorem Mem.store_Node (h : Mem) : HasStore.store (α := Node) h = h.heapNode := rfl
 @[simp, go_simp, heap_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
     HasStore.setStore h s = { h with heapNode := s } := rfl
+
+/-- `func ( code) Error() string` (input.go:63) -/
+def code.Error (arg0 : code) : GoM GoString := do
+  return (default : GoString)
+
+/-- The contract of `Error`. -/
+abbrev code.Error.spec : Prop :=
+  ∀ (arg0 : code),
+    ⦃ True ⦄ code.Error arg0 ⦃ fun _ => True ⦄
+
+/-- `code` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
+instance : ErrType code where
+  name := "local:trustednode.code"
+  fields x := [.int64 x.N]
+  errs x := []
+  ofFields fs es := match fs, es with
+    | [.int64 f0], [] => some { N := f0 }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := (code.Error x).valueD default
+  unwrap x := none
+
+@[simp, go_simp] theorem code.errType_name : ErrType.name code = "local:trustednode.code" := rfl
+
+@[simp, go_simp] theorem code.errType_error (x : code) :
+    ErrType.error x = (code.Error x).valueD default := rfl
+
+@[simp, go_simp] theorem code.errType_unwrap (x : code) :
+    ErrType.unwrap x = none := rfl
 
 /-- `func Convert(p *Node)` (input.go:21), trusted: go2lean did not translate its body. -/
 opaque Convert (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
@@ -232,7 +266,7 @@ abbrev Joins.spec : Prop :=
 axiom Joins.trusted : Joins.spec
 go_spec Joins.trusted
 
-/-- `func Load(b []byte, p *P) error` (input.go:63), trusted: go2lean did not translate its body. -/
+/-- `func Load(b []byte, p *P) error` (input.go:68), trusted: go2lean did not translate its body. -/
 opaque Load (b : (Slice UInt8)) (p : (Option P)) : GoM ((Option Go2Lean.Err) × (Option P)) :=
   placeholder "Load" fun _ => default
 
@@ -245,7 +279,7 @@ abbrev Load.spec : Prop :=
 axiom Load.trusted : Load.spec
 go_spec Load.trusted
 
-/-- `func Run(p *Node) int` (input.go:67) -/
+/-- `func Run(p *Node) int` (input.go:72) -/
 def Run (p : (Option (Ref Node))) : (HeapM Mem) Int64 := do
   let _ ← Convert p
   return (← Heap.load p).X

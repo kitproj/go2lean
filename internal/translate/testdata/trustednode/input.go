@@ -57,7 +57,12 @@ func Joins(s []error) error { return errors.Join(s...) }
 
 type P struct{ X int }
 
-// Load writes p. The package has no error type that can hold p.
+// code is an error with no memory.
+type code struct{ N int }
+
+func (code) Error() string { return "" }
+
+// Load writes p. No error type of the package can hold p.
 //
 //lean:trusted
 func Load(b []byte, p *P) error { return json.Unmarshal(b, p) }

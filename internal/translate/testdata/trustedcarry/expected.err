@@ -12,9 +12,11 @@ input.go:34:37: unsupported: a slice, a map or a pointer that shares memory with
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:37:1: unsupported: the //lean:trusted function Writer can put the memory of its parameter s in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
     Copy the parameter in the code that calls the function, or do not give this value back.
-input.go:44:1: unsupported: the //lean:trusted function Pointer can put the memory of its parameter p in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
+input.go:40:1: unsupported: the //lean:trusted function Func can put the memory of its parameter s in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
     Copy the parameter in the code that calls the function, or do not give this value back.
-input.go:44:37: unsupported: return of a pointer that is not new shares memory with the caller
+input.go:47:1: unsupported: the //lean:trusted function Pointer can put the memory of its parameter p in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
+    Copy the parameter in the code that calls the function, or do not give this value back.
+input.go:47:37: unsupported: return of a pointer that is not new shares memory with the caller
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:47:1: unsupported: the //lean:trusted function Any can put the memory of its parameter x in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
+input.go:50:1: unsupported: the //lean:trusted function Any can put the memory of its parameter x in its result: the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)
     Copy the parameter in the code that calls the function, or do not give this value back.

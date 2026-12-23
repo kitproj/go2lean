@@ -36,6 +36,9 @@ func Param(b *box, s []int) { b.E = my(s) }
 //lean:trusted
 func Writer(s []byte) io.Writer { return bytes.NewBuffer(s[:0]) }
 
+//lean:trusted
+func Func(s []int) func() { return func() { s[0] = 2 } }
+
 type ptr struct{ X int }
 
 func (*ptr) Error() string { return "" }

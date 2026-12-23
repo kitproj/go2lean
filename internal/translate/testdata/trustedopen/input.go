@@ -55,6 +55,20 @@ func (A) Get(s []int) int { return s[0] }
 //lean:trusted
 func Assign(x L, s []int) { x = A{1}; x.Get(s) }
 
+// Any gives an error that x has (issue #909).
+//
+//lean:trusted
+func Any(x any) error { return x.(error) }
+
+type code struct{ N int }
+
+func (*code) Error() string { return "" }
+
+// Code gives p back as an error (issue #909).
+//
+//lean:trusted
+func Code(p *code) error { return p }
+
 //lean:ensures true
 func Run(s []byte) int {
 	G(s)
