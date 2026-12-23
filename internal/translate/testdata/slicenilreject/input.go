@@ -100,3 +100,15 @@ func afterLit(a []int) []int {
 
 //lean:ensures true
 func AfterLit(a []int) bool { return afterLit(a) == nil }
+
+//lean:ensures true
+func CalledInPlace() bool { return func() []int { return []int{} }() == nil }
+
+//lean:ensures true
+func AppendNothing(a []int) bool {
+	x := append(a)
+	return x == nil
+}
+
+//lean:ensures true
+func OfField(f struct{ get func() []int }) bool { return f.get() == nil }

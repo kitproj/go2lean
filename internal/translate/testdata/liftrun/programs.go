@@ -574,3 +574,27 @@ func C50(a, b int, s []int) (int, []int) { // the value of a call and the variab
 	n = f() + 2
 	return n*10 + len(m), nil
 }
+
+func C51(a, b int, s []int) (int, []int) { // a call before the second literal is set: a panic
+	n := 0
+	var even, odd func(int) bool
+	even = func(k int) bool { n++; return k <= 0 || odd(k-1) }
+	var first = even(a)
+	odd = func(k int) bool { n++; return k > 0 && even(k-1) }
+	if first && odd(b) {
+		n += 100
+	}
+	return n, nil
+}
+
+func C52(a, b int, s []int) (int, []int) { // the same, with both set before the call
+	n := 0
+	var even, odd func(int) bool
+	even = func(k int) bool { n++; return k <= 0 || odd(k-1) }
+	odd = func(k int) bool { n++; return k > 0 && even(k-1) }
+	var first = even(a)
+	if first && odd(b) {
+		n += 100
+	}
+	return n, nil
+}
