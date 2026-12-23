@@ -904,6 +904,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 			}
 		}
 	}
+	s = f.recCall(s, fn)
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil && (fn.Pkg() == t.pkg || t.isDep(fn.Pkg())) {
 		recv := f.value(sel.X)
 		_, wantPtr := fn.Type().(*types.Signature).Recv().Type().(*types.Pointer)
@@ -1077,12 +1078,16 @@ func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 	return s
 }
 
-// panicValue gives the GoError of a call of panic.
+// panicValue gives the GoError of a call of panic. Its message is the text of
+// a constant string, except one that starts as StopPrefix, which run-diff
+// reads as a recursion that the model does not know.
 func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 	msg := "panic"
 	if len(c.Args) == 1 {
 		if v := f.t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
-			msg = constant.StringVal(v)
+			if s := constant.StringVal(v); !strings.HasPrefix(s, StopPrefix) {
+				msg = s
+			}
 		}
 	}
 	return "(.panic " + strconv.Quote(msg) + ")"
@@ -1263,14 +1268,16 @@ func isErrorsNew(info *types.Info, c *ast.CallExpr) bool {
 	return isPkgFunc(info, c, "errors", "New")
 }
 
-// isPkgFunc tells if c is a call of the function name of the package path.
+// isPkgFunc tells if c is a call of the function name of the package path: not
+// of a method of a type of the package that has the same name.
 func isPkgFunc(info *types.Info, c *ast.CallExpr, path, name string) bool {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	fn, ok := info.Uses[sel.Sel].(*types.Func)
-	return ok && fn.Pkg() != nil && fn.Pkg().Path() == path && fn.Name() == name
+	return ok && fn.Pkg() != nil && fn.Pkg().Path() == path && fn.Name() == name &&
+		fn.Type().(*types.Signature).Recv() == nil
 }
 
 // instanceCall translates a call of an instance of a generic function with

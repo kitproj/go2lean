@@ -149,6 +149,12 @@ type Func struct {
 	HeapContract bool
 	// Defs: the //lean:def functions that the contract calls (Lean names).
 	Defs []string
+	// Cycle has the functions that call each other with this one, for a
+	// recursive function (itself too), by their Lean names (recursion.go).
+	Cycle []string
+	// Recurses: the function is recursive, or it reaches a function of the
+	// program that is.
+	Recurses bool
 }
 
 // Result is the translation of one Go package.
@@ -193,6 +199,9 @@ type Result struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// recTaint gives the functions that can reach a recursive function
+	// (recursion.go).
+	recTaint map[string]bool
 }
 
 // A Dep is another package of the program that a package calls.
@@ -345,10 +354,28 @@ func (t *translator) internalError(r any) error {
 	return fmt.Errorf("internal error%s: %v (a bug of go2lean: please open an issue)", where, r)
 }
 
+// typesPath gives the path that the type checker gives the package. The
+// package's own functions and types have it, and the translator tells the
+// ones of the standard library by their path: with the name of the package
+// as its path, a method As of a local package errors was errors.As (issue
+// #841). So it is the import path. The go command does not build a package of
+// a module that has the path of a package of the standard library. If the
+// import path is not known, it is the name of the package, or, for a name
+// that is a path of the standard library, a path that no package has.
+func typesPath(sourcePath, pkgName string) string {
+	switch {
+	case sourcePath != "":
+		return sourcePath
+	case isStdPath(pkgName):
+		return "local.invalid/" + pkgName
+	}
+	return pkgName
+}
+
 // checkTypes type-checks the package. The reader of export data panics on
 // the export data of a newer Go; that panic is an error that says how to
 // fix it.
-func checkTypes(conf *types.Config, pkgName string, fset *token.FileSet, files []*ast.File, info *types.Info, dir string) (pkg *types.Package, err error) {
+func checkTypes(conf *types.Config, pkgPath string, fset *token.FileSet, files []*ast.File, info *types.Info, dir string) (pkg *types.Package, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if !strings.Contains(fmt.Sprint(r), "export data") {
@@ -357,7 +384,7 @@ func checkTypes(conf *types.Config, pkgName string, fset *token.FileSet, files [
 			pkg, err = nil, exportDataError(r, dir)
 		}
 	}()
-	return conf.Check(pkgName, fset, files, info)
+	return conf.Check(pkgPath, fset, files, info)
 }
 
 // check parses and type-checks one package and makes a translator for it.
@@ -406,8 +433,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		}
 	}
 	info := newInfo()
+	pkgPath := typesPath(opts.sourcePkgPath, pkgName)
 	conf := types.Config{Importer: newImporter(fset, &opts)}
-	pkg, err := checkTypes(&conf, pkgName, fset, files, info, opts.Dir)
+	pkg, err := checkTypes(&conf, pkgPath, fset, files, info, opts.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +446,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		loweredInfo := newInfo()
 		loweredConf := conf
 		loweredConf.DisableUnusedImportCheck = true
-		if loweredPkg, err := checkTypes(&loweredConf, pkgName, fset, files, loweredInfo, opts.Dir); err == nil {
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
 			pkg, info = loweredPkg, loweredInfo
 		} else {
 			undo()
@@ -531,6 +559,10 @@ type translator struct {
 	declNodes   map[types.Object]ast.Node
 	declUsers   map[types.Object][]types.Object
 	declDepUses map[types.Object][]types.Object
+	// rec gives the cycle of each recursive function of the package, and
+	// recTaint the functions that reach one, once computed (recursion.go).
+	rec      map[*types.Func]*recCycle
+	recTaint map[types.Object]bool
 	// capTaint is the set of the functions of the package that reach a
 	// reslice (reslice.go), once it is computed.
 	capTaint map[types.Object]bool
@@ -765,6 +797,7 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
 	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
+	"net/http.CanonicalHeaderKey":      {lean: "Std.httpCanonicalHeaderKey"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1956,8 +1989,36 @@ func (t *translator) run() (*Result, error) {
 			delete(pendingErr, tn)
 		}
 	}
+	written := func(fobj *types.Func) {
+		for _, tn := range sortedTypeNames(pendingErr) {
+			ms := pendingErr[tn]
+			for i, m := range ms {
+				if m == fobj {
+					ms = append(ms[:i:i], ms[i+1:]...)
+					break
+				}
+			}
+			pendingErr[tn] = ms
+			if len(ms) == 0 {
+				b.WriteString(t.errTypeInstance(tn))
+				delete(pendingErr, tn)
+			}
+		}
+	}
 	for _, fd := range funcs {
 		fobj := t.funcObj(fd)
+		if c := t.rec[fobj]; c != nil {
+			// The functions that call each other are one definition.
+			if fd == c.funcs[0] {
+				text, made := t.cycleDecls(c)
+				b.WriteString(text)
+				res.Funcs = append(res.Funcs, made...)
+				for _, fn := range made {
+					written(fn.Obj)
+				}
+			}
+			continue
+		}
 		if t.scope.dropped[fobj] {
 			continue
 		}
@@ -1979,17 +2040,7 @@ func (t *translator) run() (*Result, error) {
 				t.typeSubst, t.monoSuffix = nil, ""
 				text.WriteString("\n")
 				text.WriteString(fn.text)
-				hasLoop := false
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					switch n.(type) {
-					case *ast.ForStmt, *ast.RangeStmt:
-						hasLoop = true
-					}
-					return !hasLoop
-				})
-				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
-					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType})
+				made = append(made, t.madeFunc(fd, fn))
 			}
 		}) {
 			t.dispatched = dispatched
@@ -1997,20 +2048,7 @@ func (t *translator) run() (*Result, error) {
 		}
 		b.WriteString(text.String())
 		res.Funcs = append(res.Funcs, made...)
-		for _, tn := range sortedTypeNames(pendingErr) {
-			ms := pendingErr[tn]
-			for i, m := range ms {
-				if m == fobj {
-					ms = append(ms[:i:i], ms[i+1:]...)
-					break
-				}
-			}
-			pendingErr[tn] = ms
-			if len(ms) == 0 {
-				b.WriteString(t.errTypeInstance(tn))
-				delete(pendingErr, tn)
-			}
-		}
+		written(fobj)
 	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
@@ -2069,6 +2107,7 @@ func (t *translator) run() (*Result, error) {
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	res.capTaint = t.capTaintNames()
 	res.sortTaint = t.sortTaintNames()
+	res.recTaint = t.recTaintNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
 	if !t.opts.Lib {
@@ -2086,65 +2125,49 @@ func (t *translator) run() (*Result, error) {
 	return res, nil
 }
 
+// madeFunc gives the translated function fn of fd for the result.
+func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
+	fobj := t.funcObj(fd)
+	hasLoop := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			hasLoop = true
+		}
+		return !hasLoop
+	})
+	t.recTainted()
+	return Func{Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
+		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
+		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
+}
+
 // order sorts the functions so that each function comes after the functions
-// that it calls, because Lean requires a definition before its use. A
-// recursive function is an error: Lean requires a termination proof.
+// that it calls, because Lean requires a definition before its use. The
+// functions that call each other are together (recursion.go).
 func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
-	byObj := map[types.Object]*ast.FuncDecl{}
-	for _, fd := range funcs {
-		byObj[t.info.Defs[fd.Name]] = fd
-	}
-	const (
-		unseen = iota
-		active
-		done
-	)
-	state := map[*ast.FuncDecl]int{}
+	edges := t.findCycles(funcs)
+	done := map[*ast.FuncDecl]bool{}
 	var out []*ast.FuncDecl
 	var visit func(fd *ast.FuncDecl)
 	visit = func(fd *ast.FuncDecl) {
-		switch state[fd] {
-		case done:
-			return
-		case active:
-			t.unsupported(fd, "recursive functions")
+		if done[fd] {
 			return
 		}
-		state[fd] = active
-		t.inspectSortCallbacks(fd.Body, func(n ast.Node) bool {
-			// A function or a method as a value (issue #91).
-			if id, ok := n.(*ast.Ident); ok {
-				if fn, ok := t.info.Uses[id].(*types.Func); ok {
-					if callee, ok := byObj[fn]; ok && callee != fd {
-						visit(callee)
-					}
-				}
+		// The functions of a cycle come together, after what they use.
+		group := []*ast.FuncDecl{fd}
+		if c := t.rec[t.funcObj(fd)]; c != nil {
+			group = c.funcs
+		}
+		for _, g := range group {
+			done[g] = true
+		}
+		for _, g := range group {
+			for _, e := range edges[g] {
+				visit(e.to)
 			}
-			if c, ok := n.(*ast.CallExpr); ok {
-				// encoding/json.Marshal calls the statically selected MarshalText.
-				if method := t.json.marshalText[c]; method != nil {
-					if callee := byObj[method]; callee != nil {
-						visit(callee)
-					} else {
-						t.rejectJSONMarshalText(c, "the selected MarshalText method has no translated body")
-					}
-				}
-				if fn := t.calledFunc(c); fn != nil {
-					if callee, ok := byObj[fn]; ok {
-						visit(callee)
-					}
-				}
-				// A call of an interface method calls each implementation.
-				for _, m := range t.implMethods(c) {
-					if callee, ok := byObj[m]; ok {
-						visit(callee)
-					}
-				}
-			}
-			return true
-		})
-		state[fd] = done
-		out = append(out, fd)
+		}
+		out = append(out, group...)
 	}
 	// The Error and Unwrap methods of the error types come first, because
 	// the ErrType instance of a type comes after them, and a function that
