@@ -223,7 +223,6 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 // functions of the package of dt. The source decides, so it does not matter if
 // the model has them.
 func (m *depModel) forFmt(dt *translator) {
-	dt.noProofs = m.err != nil
 	m.impure = dt.depPurity()
 	m.panics = dt.depPanics()
 	m.clean = dt.cleanResults()
