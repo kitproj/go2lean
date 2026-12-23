@@ -73,3 +73,34 @@ func Literal(s []int) int {
 	f()
 	return len(s)
 }
+
+type Tool struct{ n int }
+
+func (t Tool) Clear(s *[]int, n int) { *s = nil }
+
+func byMethod(s *[]int) { Tool{}.Clear(s, 1) }
+
+//lean:ensures true
+func ByMethod(s []int) { byMethod(&s) }
+
+//lean:ensures true
+func Argument(s []int) { Tool{}.Clear(&s, 1) }
+
+func down(s *[]int, n int) {
+	if n > 0 {
+		down(s, n-1)
+		return
+	}
+	*s = nil
+}
+
+//lean:ensures true
+func Recursive(s []int) { down(&s, 3) }
+
+func other(s *[]int) {
+	p := s
+	*p = nil
+}
+
+//lean:ensures true
+func Renamed(s []int) { other(&s) }

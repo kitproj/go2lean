@@ -36,3 +36,24 @@ func cut(s *[]int) { *s = nil }
 
 // Field sets a field of the memory of the caller.
 func Field(t *T) { cut(&t.items) }
+
+//lean:decreases n
+func fill(s *[]int, n int) {
+	if n <= 0 || n > len(*s) {
+		return
+	}
+	(*s)[n-1] = n
+	fill(s, n-1)
+}
+
+func Recursive(s []int) { fill(&s, len(s)) }
+
+type Tool struct{ n int }
+
+func (t Tool) First(s *[]int) {
+	for i := range *s {
+		(*s)[i] = t.n
+	}
+}
+
+func Argument(s []int) { Tool{1}.First(&s) }
