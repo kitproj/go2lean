@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -33,14 +34,20 @@ func cgoOff() []string { return append(os.Environ(), "CGO_ENABLED=0") }
 
 // goSettings are the settings of go env that the model depends on.
 type goSettings struct {
-	GOARCH, GOFLAGS, CGO_ENABLED string
+	GOARCH, GOAMD64, GOFLAGS, GOVERSION, CGO_ENABLED string
 }
 
-// checkBuild gives an error if the model is not for the build that the go
-// command makes in dir. It gives its settings.
+// CheckBuild gives an error if the model is not for the build that the go
+// command makes in dir. Run CheckGoVersion before it.
+func CheckBuild(dir string) error {
+	_, err := checkBuild(dir)
+	return err
+}
+
+// checkBuild is CheckBuild, and gives the settings.
 func checkBuild(dir string) (goSettings, error) {
 	var s goSettings
-	cmd := exec.Command("go", "env", "-json", "GOARCH", "GOFLAGS", "CGO_ENABLED")
+	cmd := exec.Command("go", "env", "-json", "GOARCH", "GOAMD64", "GOFLAGS", "GOVERSION", "CGO_ENABLED")
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -57,34 +64,49 @@ func checkBuild(dir string) (goSettings, error) {
 	return s, checkGoFlags(s.GOFLAGS)
 }
 
-// checkPlatform rejects an architecture whose int is not 64 bits: int is
-// Int64 in the model.
+// checkPlatform rejects an architecture whose int is not 64 bits (int is
+// Int64 in the model), and amd64 with a Go that fuses x*y + z there into one
+// operation with one rounding, which the model does not (issue #898). The
+// compiler does so for GOAMD64=v3 in Go 1.26 and not in Go 1.24: the rule
+// `ADDS(S|D) (MULS(S|D) x y) z` of cmd/compile/internal/ssa/_gen/AMD64.rules.
+// Go 1.25 was not read, so it counts as one that does.
 func checkPlatform(s goSettings) error {
 	sizes := types.SizesFor("gc", s.GOARCH)
 	if sizes == nil || sizes.Sizeof(types.Typ[types.Int]) != 8 {
 		return fmt.Errorf("GOARCH=%s: the model is for an int of 64 bits, and a proof would not hold for this architecture. Set GOARCH to one with an int of 64 bits, such as amd64 or arm64", s.GOARCH)
+	}
+	// GOVERSION can have more words: go1.26.0 X:jsonv2.
+	v, _, _ := strings.Cut(s.GOVERSION, " ")
+	if s.GOARCH == "amd64" && (s.GOAMD64 == "v3" || s.GOAMD64 == "v4") && (!version.IsValid(v) || version.Compare(v, "go1.25") >= 0) {
+		return fmt.Errorf("GOAMD64=%s with %s: the compiler can fuse x*y + z of floats into one operation with one rounding, which the model does not, so a proof would not hold (issue #898). Build the program with GOAMD64=v2 or v1, and set it for go2lean too", s.GOAMD64, s.GOVERSION)
 	}
 	return nil
 }
 
 // buildFlags are the flags of GOFLAGS that do not change what the code
 // does, or that only select files, which go list sees too. GOFLAGS can have
-// flags of each go command.
+// flags of each go command, and a command ignores those of the others.
 var buildFlags = map[string]bool{
 	// These select the files and the modules.
-	"tags": true, "mod": true, "modfile": true, "race": true, "msan": true, "asan": true,
+	"tags": true, "mod": true, "modfile": true,
 	// These do not change what the program does.
 	"a": true, "buildmode": true, "buildvcs": true, "count": true, "cover": true, "covermode": true, "coverpkg": true,
 	"coverprofile": true, "exec": true, "failfast": true, "installsuffix": true, "ldflags": true,
 	"linkshared": true, "modcacherw": true, "p": true, "parallel": true, "pgo": true, "pkgdir": true, "short": true,
 	"timeout": true, "trimpath": true, "v": true, "vet": true, "work": true, "x": true,
+	// These are of go test and go vet, or change only what is printed.
+	"bench": true, "benchmem": true, "benchtime": true, "blockprofile": true, "blockprofilerate": true, "cpu": true,
+	"cpuprofile": true, "e": true, "fullpath": true, "fuzz": true, "fuzzminimizetime": true, "fuzztime": true, "json": true,
+	"list": true, "memprofile": true, "memprofilerate": true, "mutexprofile": true, "mutexprofilefraction": true,
+	"outputdir": true, "run": true, "shuffle": true, "skip": true, "trace": true,
 	// With the values of checkGoFlags.
-	"gcflags": true,
+	"asmflags": true, "gcflags": true,
 }
 
 // checkGoFlags rejects a flag of GOFLAGS that can change the code or what it
 // does, such as -overlay, -gcflags=-B (no bounds checks), -gcflags=-lang and
-// -ldflags=-X, which gives a string variable another value.
+// -ldflags=-X, which gives a string variable another value. An unknown flag
+// can be one of a newer Go that does the same.
 func checkGoFlags(goflags string) error {
 	reject := func(flag string) error {
 		return fmt.Errorf("GOFLAGS has %s: the program can then do something else than its source files say, which are what the model is made from (issue #858). Remove it from GOFLAGS (go env GOFLAGS)", flag)
@@ -92,16 +114,26 @@ func checkGoFlags(goflags string) error {
 	for _, flag := range splitFlags(goflags) {
 		name, value, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(flag, "-"), "-"), "=")
 		if !buildFlags[name] {
-			return reject(flag)
+			switch name {
+			case "race", "msan", "asan":
+				return fmt.Errorf("GOFLAGS has %s: go2lean reads the files that Go builds with cgo off, and %s needs cgo on most platforms and can select other files (the build tag %s). Run go2lean without it", flag, flag, name)
+			case "overlay", "toolexec", "compiler", "gccgoflags":
+				return reject(flag)
+			}
+			return fmt.Errorf("GOFLAGS has %s: go2lean does not know this flag, and it could change what the program does. Run go2lean without it if it does not", flag)
 		}
 		switch name {
-		case "gcflags":
+		case "gcflags", "asmflags":
+			ok := gcFlag
+			if name == "asmflags" {
+				ok = asmFlag
+			}
 			// The value can start with a package pattern: all=-N -l.
 			if pattern, rest, ok := strings.Cut(value, "="); ok && !strings.HasPrefix(pattern, "-") {
 				value = rest
 			}
 			for _, w := range strings.Fields(value) {
-				if !slices.Contains([]string{"-N", "-l", "-m", "-m=1", "-m=2"}, w) {
+				if !ok.MatchString(w) {
 					return reject(flag)
 				}
 			}
@@ -113,6 +145,14 @@ func checkGoFlags(goflags string) error {
 	}
 	return nil
 }
+
+// gcFlag and asmFlag match the flags of the compiler and of the assembler that
+// do not change what the code does: no optimizations, no inlining, and text
+// to print.
+var (
+	gcFlag  = regexp.MustCompile(`^-(N|l|S|m|m=\d+)$`)
+	asmFlag = regexp.MustCompile(`^-(S|trimpath(=.*)?)$`)
+)
 
 // splitFlags splits GOFLAGS as the go command does: at spaces, and a flag can
 // be in single or double quotes, with no escapes.
@@ -185,7 +225,7 @@ var ErrNoGoFiles = errors.New("no Go files")
 // file name) excludes for the current settings, with the tags of GOFLAGS.
 // Files that import "C" are excluded, as when cgo is off.
 func GoFiles(dir string) ([]string, error) {
-	pkgs, err := runGoList(dir, cgoOff(), "-e", "-json=GoFiles,IgnoredGoFiles,Error", ".")
+	pkgs, err := runGoList(dir, cgoOff(), "-e", "-json=GoFiles,Error", ".")
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +258,10 @@ func readDir(dir string) (map[string][]byte, error) {
 	}
 	names, err := GoFiles(dir)
 	if err != nil {
+		// go list can fail for a flag that CheckBuild gives a reason for.
+		if err := CheckBuild(dir); err != nil {
+			return nil, err
+		}
 		return nil, err
 	}
 	return readFiles(names)
@@ -314,4 +358,44 @@ func (t *translator) embedded() map[*ast.ValueSpec]bool {
 		}
 	}
 	return out
+}
+
+// checkStdBuild rejects the functions of the standard library whose models are
+// not for the files that Go builds:
+//   - encoding/json made with encoding/json/v2, the default of Go 1.27 and
+//     GOEXPERIMENT=jsonv2 in Go 1.26: Marshal encodes an invalid byte of a
+//     string in another way (issue #899);
+//   - path/filepath for Windows, where the separator is not /.
+//
+// The files are not known in the golden tests.
+func (t *translator) checkStdBuild() {
+	why := map[string][2]string{}
+	if p, ok := t.opts.goPackages["encoding/json"]; ok && slices.Contains(p.Imports, "encoding/json/v2") {
+		why["encoding/json"] = [2]string{"encoding/json made with encoding/json/v2 (the default of Go 1.27, or GOEXPERIMENT=jsonv2): the model is for the first version, and the two do not give the same result for each input (issue #899)",
+			"Build the program with GOEXPERIMENT=nojsonv2, and set it for go2lean too."}
+	}
+	if p, ok := t.opts.goPackages["path/filepath"]; ok && slices.Contains(p.GoFiles, "path_windows.go") {
+		why["path/filepath"] = [2]string{"path/filepath for Windows: the model is for the separator / (the other platforms)",
+			"Use package path if the paths have the separator /, or set GOOS to the platform that the program is for."}
+	}
+	if len(why) == 0 {
+		return
+	}
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && docHas(fd.Doc, "//lean:trusted") {
+				continue
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if fn, ok := t.info.Uses[id].(*types.Func); ok && fn.Pkg() != nil {
+						if w, ok := why[fn.Pkg().Path()]; ok {
+							t.unsupportedFix(id, fn.Pkg().Path()+"."+fn.Name()+" for this build", w[0], w[1])
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
 }

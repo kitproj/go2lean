@@ -1751,6 +1751,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkNetValues()
 	t.checkCsv()
 	t.checkJson()
+	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
 

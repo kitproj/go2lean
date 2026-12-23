@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ func TestBuildContext(t *testing.T) {
 		str   = "package app\n\nvar s = \"a\"\n\n//lean:ensures true\nfunc Run() int { return len(s) }\n"
 		loops = "package app\n\n//lean:ensures true\nfunc Run() int {\n\ta := []int{0, 0}\n\tf := func() int { return 0 }\n\t//lean:decreases len(a) - i\n\tfor i := 0; i < len(a); i++ {\n\t\tif i == 0 {\n\t\t\tf = func() int { return i }\n\t\t}\n\t}\n\treturn f()\n}\n"
 	)
+	const slash = "package app\n\nimport \"path/filepath\"\n\n//lean:ensures true\nfunc Run() string { return filepath.Base(\"a/b\") }\n"
 	one, two := strings.Replace(get, "%d", "1", 1), strings.Replace(get, "%d", "2", 1)
 	// tagged is a program with a file of dep for the constraint tag, and
 	// another one with no tag.
@@ -36,7 +38,7 @@ func TestBuildContext(t *testing.T) {
 		{name: "plus build", env: map[string]string{"GOFLAGS": "-tags=foo"}, files: map[string]string{
 			"app/app.go": app, "dep/a.go": "// +build !foo\n\n" + one, "dep/b.go": "// +build foo\n\n" + two}},
 		{name: "go env -w", files: tagged("foo"), env: map[string]string{"GOENV": "DIR/goenv", "goenv": "GOFLAGS=-tags=foo\n"}},
-		{name: "GOAMD64", files: tagged("amd64.v3"), env: map[string]string{"GOARCH": "amd64", "GOAMD64": "v3"}},
+		{name: "GOAMD64", files: tagged("amd64.v2"), env: map[string]string{"GOARCH": "amd64", "GOAMD64": "v2"}},
 		{name: "GOEXPERIMENT", files: tagged("goexperiment.arenas"), env: map[string]string{"GOEXPERIMENT": "arenas"}},
 		{name: "GOOS", files: map[string]string{"app/app.go": app, "dep/a_linux.go": one, "dep/a_darwin.go": two}, env: map[string]string{"GOOS": "darwin"}},
 		{name: "GOARCH", files: map[string]string{"app/app.go": app, "dep/a_amd64.go": one, "dep/a_arm64.go": two}, env: map[string]string{"GOARCH": "arm64"}},
@@ -49,18 +51,29 @@ func TestBuildContext(t *testing.T) {
 		{name: "not cgo", files: map[string]string{"app/app.go": app, "dep/a.go": two, "dep/b.go": "//go:build !cgo\n\npackage dep\n"},
 			err: "package example.com/m/dep has the file b.go not with cgo on"},
 		{name: "32 bits", files: map[string]string{"app/app.go": app, "dep/a.go": two}, env: map[string]string{"GOARCH": "386"}, err: "GOARCH=386: the model is for an int of 64 bits"},
+		{name: "filepath on Windows", files: map[string]string{"app/app.go": slash}, env: map[string]string{"GOOS": "windows"}, err: "app.go:6:37: unsupported: path/filepath for Windows"},
+		{name: "filepath", files: map[string]string{"app/app.go": slash}},
+		{name: "trusted filepath on Windows", files: map[string]string{"app/app.go": strings.Replace(slash, "//lean:ensures true", "//lean:trusted", 1)}, env: map[string]string{"GOOS": "windows"}},
+		{name: "race", files: map[string]string{"app/app.go": app, "dep/a.go": two}, env: map[string]string{"GOFLAGS": "-race"}, err: "GOFLAGS has -race: go2lean reads the files that Go builds with cgo off"},
+		{name: "go test flags", files: tagged("foo"), env: map[string]string{"GOFLAGS": "-tags=foo -e -json -shuffle=on -run=X"}},
 		{name: "overlay", files: map[string]string{"app/app.go": app, "dep/a.go": one, "b": two}, env: map[string]string{"GOFLAGS": "-overlay=DIR/ov.json", "ov.json": `{"Replace": {"DIR/dep/a.go": "DIR/b"}}`},
 			err: "GOFLAGS has -overlay="},
 		{name: "ldflags", files: map[string]string{"app/app.go": str}, env: map[string]string{"GOFLAGS": "-ldflags=-X=example.com/m/app.s=ab"}, err: "GOFLAGS has -ldflags=-X"},
 
 		{name: "file version", files: map[string]string{"app/app.go": "//go:build go1.21\n\n" + loops}, err: oldLoops},
 		{name: "file version 1.22", files: map[string]string{"app/app.go": "//go:build go1.22\n\n" + strings.Replace(loops, "return i }", "return 2 }", 1), "go.mod": "module example.com/m\n\ngo 1.24\n"}},
+		{name: "file version 1.22 in an older module", files: map[string]string{"app/app.go": "//go:build go1.22\n\n" + loops, "go.mod": "module example.com/m\n\ngo 1.21\n"}},
+		{name: "error of a dependency with -e", files: map[string]string{"app/app.go": app, "dep/a.go": "package dep\n\nfunc Get() int { return x }\n"}, env: map[string]string{"GOFLAGS": "-e"}, err: "undefined: x"},
 		{name: "modfile", files: map[string]string{"app/app.go": loops, "alt.mod": "module example.com/m\n\ngo 1.21\n"}, env: map[string]string{"GOFLAGS": "-modfile=DIR/alt.mod"}, err: oldLoops},
 		{name: "comment in go.mod", files: map[string]string{"app/app.go": loops, "go.mod": "module example.com/m\n\ngo 1.21 // old\n"}, err: oldLoops},
 		{name: "no go line", files: map[string]string{"app/app.go": loops, "go.mod": "module example.com/m\n"}, err: oldLoops},
 
 		{name: "embed", files: map[string]string{"app/a.txt": "ab", "app/app.go": "package app\n\nimport _ \"embed\"\n\n//go:embed a.txt\n\n// s is a file.\nvar s string\n\n//lean:ensures true\nfunc Run() int { return len(s) }\n"},
 			err: "a package-level variable with a //go:embed line"},
+		{name: "embed of a variable that a function writes", files: map[string]string{"app/a.txt": "ab", "app/app.go": "package app\n\nimport _ \"embed\"\n\n//go:embed a.txt\nvar s string\n\n//lean:ensures true\nfunc Run() int { return len(s) }\n\n//lean:ensures true\nfunc Set() { s = \"\" }\n"},
+			err: "app.go:6:5: unsupported: a package-level variable with a //go:embed line"},
+		{name: "embed after another comment", files: map[string]string{"app/a.txt": "ab", "app/app.go": "// Package app has a file.\npackage app\n\nimport _ \"embed\"\n\n// A comment.\n\n//go:embed a.txt\nvar s string\n\n//lean:ensures true\nfunc Run() int { return len(s) }\n"},
+			err: "app.go:9:5: unsupported: a package-level variable with a //go:embed line"},
 		{name: "embed in a group", files: map[string]string{"app/a.txt": "ab", "app/app.go": "package app\n\nimport _ \"embed\"\n\nvar (\n\tn = 0\n\t//go:embed a.txt\n\ts string\n)\n\n//lean:ensures true\nfunc Run() int { return len(s) + n }\n"},
 			err: "app.go:8:2: unsupported: a package-level variable with a //go:embed line"},
 		{name: "embed of another variable", files: map[string]string{"app/a.txt": "ab", "app/app.go": "package app\n\nimport _ \"embed\"\n\nvar (\n\tn = 2\n\t//go:embed a.txt\n\ts string\n\tm = 0\n)\n\n//lean:ensures true\nfunc Run() int { return n + m }\n\nfunc S() string { return s }\n"}},
@@ -191,12 +204,16 @@ func TestTrimpath(t *testing.T) {
 
 func TestCheckGoFlags(t *testing.T) {
 	for flags, want := range map[string]string{
-		"":                               "",
-		"-mod=mod -trimpath --tags=a,b":  "",
-		"'-gcflags=all=-N -l' -v":        "",
-		"-gcflags=-m=2":                  "",
-		"-ldflags=-s":                    "",
-		"\"-ldflags=-s -w\" -race":       "",
+		"":                              "",
+		"-mod=mod -trimpath --tags=a,b": "",
+		"'-gcflags=all=-N -l' -v":       "",
+		"-gcflags=-m=2":                 "",
+		"-ldflags=-s":                   "",
+		"\"-ldflags=-s -w\" -v":         "",
+		"'-gcflags=-S -m=3 -m'":         "",
+		"-asmflags=-trimpath":           "",
+		"-asmflags=all=-trimpath=/a":    "",
+		"-shuffle=on -fullpath -json -run=X -skip=Y -bench=. -benchmem -cpu=1,2 -e": "",
 		"-gcflags=-B":                    "-gcflags=-B",
 		"'-gcflags=all=-N -B'":           "-gcflags=all=-N -B",
 		"-gcflags=example.com/a=-lang=x": "-gcflags=example.com/a=-lang=x",
@@ -207,6 +224,10 @@ func TestCheckGoFlags(t *testing.T) {
 		"-toolexec=x":                    "-toolexec=x",
 		"-asmflags=-D=x":                 "-asmflags=-D=x",
 		"-compiler=gccgo":                "-compiler=gccgo",
+		"-race":                          "-race",
+		"-msan":                          "-msan",
+		"-asan":                          "-asan",
+		"-newflag=x":                     "-newflag=x",
 	} {
 		err := checkGoFlags(flags)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), "GOFLAGS has "+want+":")) {
@@ -215,5 +236,75 @@ func TestCheckGoFlags(t *testing.T) {
 	}
 	if got, want := splitFlags(" a  'b c'\t\"d'e\" f"), []string{"a", "b c", "d'e", "f"}; !slices.Equal(got, want) {
 		t.Errorf("splitFlags = %q, want %q", got, want)
+	}
+}
+
+// TestCheckPlatform checks the settings for which the model is not (issues
+// #858, #898).
+func TestCheckPlatform(t *testing.T) {
+	for _, c := range []struct {
+		s  goSettings
+		ok bool
+	}{
+		{goSettings{GOARCH: "amd64", GOAMD64: "v1", GOVERSION: "go1.27.4"}, true},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v2", GOVERSION: "go1.27.4"}, true},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.24.11"}, true},
+		{goSettings{GOARCH: "arm64", GOAMD64: "v3", GOVERSION: "go1.27.4"}, true},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.26.0"}, false},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v4", GOVERSION: "go1.27.4"}, false},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.26.0 X:jsonv2"}, false},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "devel go1.28-1234"}, false},
+		{goSettings{GOARCH: "arm", GOVERSION: "go1.24.11"}, false},
+	} {
+		if err := checkPlatform(c.s); (err == nil) != c.ok {
+			t.Errorf("checkPlatform(%v) = %v", c.s, err)
+		}
+	}
+}
+
+// TestJSONV2 checks that a call of encoding/json is an error if Go makes the
+// package with version 2 (issue #899), and only then. go list gives the
+// imports, so the test does not need Go 1.26.
+func TestJSONV2(t *testing.T) {
+	for _, c := range []struct {
+		doc     string
+		imports []string
+		err     string
+	}{
+		{"//lean:ensures true", []string{"bytes"}, ""},
+		{"//lean:ensures true", []string{"bytes", "encoding/json/v2"}, "p.go:7:17: unsupported: encoding/json made with encoding/json/v2"},
+		{"//lean:trusted", []string{"encoding/json/v2"}, ""},
+	} {
+		src := "package p\n\nimport \"encoding/json\"\n\n" + c.doc + "\nfunc F(s string) int {\n\tb, err := json.Marshal(s)\n\tif err != nil {\n\t\treturn 0\n\t}\n\treturn len(b)\n}\n"
+		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{goPackages: map[string]listedPackage{"encoding/json": {Imports: c.imports}}})
+		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%s %v: error = %v, want %q", c.doc, c.imports, err, c.err)
+		}
+	}
+}
+
+// TestGoFilesError checks that an error of go list is not lost.
+func TestGoFilesError(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "a.go": "//go:build (\n\npackage p\n"})
+	if files, err := GoFiles(dir); err == nil || errors.Is(err, ErrNoGoFiles) || !strings.Contains(err.Error(), "missing close paren") {
+		t.Errorf("GoFiles = %q, %v, want the error of the constraint", files, err)
+	}
+}
+
+// TestWriteThroughTwoPackages checks that go2lean finds the write of a
+// function of a package that only a dependency imports: Run gives 2 in Go.
+func TestWriteThroughTwoPackages(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"go.mod":    "module example.com/m\n\ngo 1.24\n",
+		"dep2/a.go": "package dep2\n\n//lean:ensures true\nfunc Set(s []int) {\n\tif len(s) > 0 {\n\t\ts[0] = 2\n\t}\n}\n",
+		"dep/a.go":  "package dep\n\nimport \"example.com/m/dep2\"\n\n//lean:ensures true\nfunc Set(s []int) { dep2.Set(s) }\n",
+		"app/a.go":  "package app\n\nimport \"example.com/m/dep\"\n\n//lean:ensures result == 1\nfunc Run() int {\n\ts := []int{1}\n\tdep.Set(s)\n\tif len(s) == 0 {\n\t\treturn 1\n\t}\n\treturn s[0]\n}\n",
+	})
+	res, err := Dir(filepath.Join(dir, "app"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Gen, "s := r") {
+		t.Errorf("the write of dep2.Set is lost:\n%s", res.Gen)
 	}
 }

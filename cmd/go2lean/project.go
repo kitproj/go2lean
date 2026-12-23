@@ -35,9 +35,13 @@ func listPackageDirs(args []string, all bool) ([]string, error) {
 			out = append(out, a)
 			continue
 		}
+		// go list fails for -race in GOFLAGS, and does not say why.
+		if err := translate.CheckBuild("."); err != nil {
+			return nil, err
+		}
 		var stderr bytes.Buffer
 		// A directory with only test files is not a package to translate.
-		cmd := exec.Command("go", "list", "-e", "-f", `{{if .GoFiles}}{{.Dir}}{{range .GoFiles}}{{"\t"}}{{.}}{{end}}{{end}}`, a)
+		cmd := exec.Command("go", "list", "-e", "-json=false", "-f", `{{if .GoFiles}}{{.Dir}}{{range .GoFiles}}{{"\t"}}{{.}}{{end}}{{end}}`, a)
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0") // as translate.GoFiles does
 		cmd.Stderr = &stderr
 		b, err := cmd.Output()
