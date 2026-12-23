@@ -251,6 +251,8 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 	sc.checkRanges(writes, seen)
 	// Stores of values that share memory with a place (issue #104).
 	sc.checkStores(writes, seen)
+	// Two names for memory that comes from a third place (issue #913).
+	f.checkPairs(lc, writes, seen)
 }
 
 // checkStores checks the stores of a body (issue #104): a slice, a map, a

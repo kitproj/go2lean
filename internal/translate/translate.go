@@ -103,6 +103,11 @@ type Options struct {
 	// depFuncs.
 	depSum map[string]map[string]*funcSummary
 
+	// depPairs gives, by import path and then by funcKey of the function,
+	// the parts of the results of the functions of the other packages that
+	// share memory (pairflow.go).
+	depPairs map[string]map[string]shareState
+
 	// depInputs gives, by import path and then by funcKey of the function,
 	// whether the function reads an input (see findInputs). It is filled
 	// with depFuncs.
@@ -420,6 +425,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depSum == nil {
 		opts.depSum = map[string]map[string]*funcSummary{}
 	}
+	if opts.depPairs == nil {
+		opts.depPairs = map[string]map[string]shareState{}
+	}
 	if opts.depInputs == nil {
 		opts.depInputs = map[string]map[string]bool{}
 	}
@@ -552,6 +560,12 @@ type translator struct {
 	// aliasRule gives, for an alias that rewriteAliases does not rewrite,
 	// the rule of shared memory that would accept it.
 	aliasRule map[*types.Var]string
+	// shareSums are the parts of the results of each function of the package
+	// that share memory, pkgPairs the pairs of the variables of the package,
+	// and ifaceNames the methods of the interfaces (pairflow.go).
+	shareSums  map[*types.Func]shareState
+	pkgPairs   shareState
+	ifaceNames map[string]bool
 	// aliasPlace gives the place of each alias that rewriteAliases
 	// rewrote, as text, for the error of a contract that names the alias.
 	aliasPlace map[types.Object]string
@@ -1090,7 +1104,7 @@ func (t *translator) inoutOf(fn *types.Func) []int {
 	if t.isDep(fn.Pkg()) {
 		return t.depInOut(fn)
 	}
-	return t.inout[fn]
+	return t.inout[fn.Origin()] // fn can be a method of S[int]
 }
 
 // packedParam gives the index of the ... parameter of callee, counting the
@@ -1158,10 +1172,12 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		t.opts.depRes[path] = res
 		sums := map[string]*funcSummary{}
 		t.opts.depSum[path] = sums
+		pairs := map[string]shareState{}
+		t.opts.depPairs[path] = pairs
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs}
+			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -1174,6 +1190,10 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findResShares()
 				for fn, rs := range dt.resShares {
 					res[funcKey(fn)] = rs
+				}
+				dt.findShareSums()
+				for fn, sum := range dt.shareSums {
+					pairs[funcKey(fn)] = sum
 				}
 				dt.findSummaries()
 				dt.findParamUses()

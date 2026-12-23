@@ -214,7 +214,7 @@ func (f *funcCtx) jsonMarshalTextTerm(c *ast.CallExpr, fn *types.Func) string {
 	if why := t.jsonTextCallbackReason(fn, map[*types.Func]bool{}); why != "" {
 		return t.rejectJSONMarshalText(c, "MarshalText cannot be used here: "+why)
 	}
-	if len(t.inout[fn]) != 0 {
+	if len(t.inout[fn.Origin()]) != 0 {
 		return t.rejectJSONMarshalText(c, "MarshalText writes its receiver")
 	}
 	name := "_root_." + t.names().Namespace + "." + t.funcLeanName(fn)
