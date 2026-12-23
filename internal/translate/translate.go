@@ -130,6 +130,10 @@ type Func struct {
 	InOut   []int       // the slice parameters that it writes (see findInOut)
 	HasLoop bool        // the body has a loop
 	Trusted bool        // //lean:trusted: no Lean body, and the contract is an axiom
+	// Lifted is the name of the Go function that has the function literal that
+	// this function is made from, or "" (closurelift.go). The Go package has
+	// no function with this name.
+	Lifted string
 	// Input: the function reads an input and runs in GoIO (see inputs.go):
 	// a run of the model is (F args).run' {}.
 	Input bool
@@ -154,6 +158,9 @@ type Func struct {
 	// Cycle has the functions that call each other with this one, for a
 	// recursive function (itself too), by their Lean names (recursion.go).
 	Cycle []string
+	// TypeBinders are the Lean binders of the type parameters of a recursive
+	// function, and TypeParams their names ("_" for an instance).
+	TypeBinders, TypeParams []string
 	// Recurses: the function is recursive, or it reaches a function of the
 	// program that is.
 	Recurses bool
@@ -394,6 +401,17 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Function literals that change the variables around them, and that the
+	// code only calls, become functions (closurelift.go).
+	var lifted map[string]*liftedFunc
+	if l := liftClosures(fset, pkg, info, files, srcs); l != nil {
+		liftedInfo := newInfo()
+		liftedConf := conf
+		liftedConf.DisableUnusedImportCheck = true
+		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && sameLifted(liftedPkg, l.funcs) {
+			pkg, info, files, lifted = liftedPkg, liftedInfo, l.files, l.funcs
+		}
+	}
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -407,7 +425,6 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
-
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
 	}
@@ -436,6 +453,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		info:    info,
 		opts:    opts,
 		used:    map[*ast.CommentGroup]bool{},
+		lifted:  lifted,
 
 		goVersion: opts.goVersion(),
 	}
@@ -461,9 +479,11 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
-	json    *jsonInfo    // the calls of encoding/json that the model has (json.go)
-	flagMut *flagMutInfo // the registrations and Parse of local flag sets that the model has (flagset.go)
-	csv     *csvInfo     // the idioms of encoding/csv (csv.go)
+	comp    map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
+	lifted  map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	json    *jsonInfo              // the calls of encoding/json that the model has (json.go)
+	flagMut *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
+	csv     *csvInfo               // the idioms of encoding/csv (csv.go)
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
@@ -2110,7 +2130,11 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 		return !hasLoop
 	})
 	t.recTainted()
-	return Func{Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
+	outer := ""
+	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
+		outer = l.outer
+	}
+	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
 }

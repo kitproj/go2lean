@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -132,7 +133,16 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		default:
 			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures, decreases, trusted, may_panic or weak", d.kind)
 		}
+	} // A captured variable that a lifted function literal gets by its address
+	// (closurelift.go) is never nil: each call shows it.
+	if l := t.lifted[f.fd.Name.Name]; l != nil && f.sig.Recv() == nil {
+		for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
+			if slices.Contains(l.ptrs, p.Name()) {
+				requires = append(requires, f.paramNames[p]+" ≠ none")
+			}
+		}
 	}
+
 	return requires, ensures
 }
 
