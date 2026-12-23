@@ -298,9 +298,12 @@ func (t *translator) errorHook(errType *types.Interface) (string, types.Type) {
 			return l.hook.name, l.hook.holder
 		}
 		// Its Error can print a value that its package does not see (issue
-		// #878).
+		// #878). The calls still go down the error.
 		if l.implements(errType) {
-			if why := inside(&l); why != "" {
+			t.fmtShrink = true
+			why := inside(&l)
+			t.fmtShrink = false
+			if why != "" {
 				t.fmtWhy = "Error method that is not pure: " + why
 				return "Error", l.ty
 			}
