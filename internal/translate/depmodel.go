@@ -69,7 +69,7 @@ type localType struct {
 	goHook foundHook      // fmtHookIn, only Format and GoString
 	cross  foundHook      // crossHookOf
 	text   bool           // it has a String or an Error (crossHookOf)
-	// ifaces are the interfaces that fmt reaches from it. A package that
+	// ifaces are the interfaces inside it (fmtInterfaces). A package that
 	// uses the type can put a value of a type of its own in one.
 	ifaces []*types.Interface
 	// errWhy is why its method Error() string is not pure, or "" if it is or

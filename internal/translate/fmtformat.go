@@ -417,9 +417,16 @@ func (t *translator) fmtReach(ty types.Type, w *fmtWalk) bool {
 
 // fmtInterfaces gives the interfaces that fmt reaches from ty, one for each
 // set of method names.
+//
+// The String or Error method of a type can also print or call what fmt does
+// not reach, such as an unexported field, so for a type that has one these are
+// the interfaces of all its fields (issue #870).
 func (t *translator) fmtInterfaces(ty types.Type) (out []*types.Interface) {
 	w := &fmtWalk{seen: map[types.Type]bool{}, visit: func(types.Type) bool { return false }, local: func(*localType) bool { return false }}
 	t.fmtReach(ty, w)
+	if hasTextMethod(ty) {
+		heldInterfaces(ty, map[types.Type]bool{}, func(u *types.Interface) { t.fmtReachInterface(u, false, w) })
+	}
 	keys := make([]string, 0, len(w.ifaces))
 	for k := range w.ifaces {
 		keys = append(keys, k)
@@ -429,6 +436,35 @@ func (t *translator) fmtInterfaces(ty types.Type) (out []*types.Interface) {
 		out = append(out, w.ifaces[k])
 	}
 	return out
+}
+
+// heldInterfaces calls f for each interface and type parameter that a value of
+// type ty can hold, in any field and through pointers.
+func heldInterfaces(ty types.Type, seen map[types.Type]bool, f func(*types.Interface)) {
+	ty = types.Unalias(ty)
+	if seen[ty] {
+		return
+	}
+	seen[ty] = true
+	switch u := ty.Underlying().(type) {
+	case *types.Interface:
+		f(u)
+	case *types.Pointer:
+		heldInterfaces(u.Elem(), seen, f)
+	case *types.Slice:
+		heldInterfaces(u.Elem(), seen, f)
+	case *types.Array:
+		heldInterfaces(u.Elem(), seen, f)
+	case *types.Chan:
+		heldInterfaces(u.Elem(), seen, f)
+	case *types.Map:
+		heldInterfaces(u.Key(), seen, f)
+		heldInterfaces(u.Elem(), seen, f)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			heldInterfaces(u.Field(i).Type(), seen, f)
+		}
+	}
 }
 
 // canHaveMethods tells if ty is a type that fmtReach visits.
@@ -523,12 +559,79 @@ func (t *translator) fmtReachInside(l *localType, w *fmtWalk) bool {
 // generic, if an instantiation of it can: it has a method of each name of u
 // (the types of a method of the origin can be type parameters). A type that
 // is local to a function can use the type parameters of the function (issue
-// #844), so its method names decide too.
+// #844), so its method names decide too. So can a method of u, if u is the
+// constraint of a type parameter or is written in a generic function (issue
+// #871): interface{ Get() T }.
 func mayImplement(c types.Type, n *types.Named, u *types.Interface) bool {
-	if o := n.Obj(); n.TypeParams().Len() == 0 && (o.Pkg() == nil || o.Parent() == o.Pkg().Scope()) {
+	if o := n.Obj(); n.TypeParams().Len() == 0 && (o.Pkg() == nil || o.Parent() == o.Pkg().Scope()) && !hasTypeParam(u, map[types.Type]bool{}) {
 		return types.Implements(c, u)
 	}
 	return hasMethodsOf(c, u)
+}
+
+// hasTypeParam tells if ty can depend on a type parameter. A type that is
+// local to a function counts, as it can use those of the function.
+func hasTypeParam(ty types.Type, seen map[types.Type]bool) bool {
+	ty = types.Unalias(ty)
+	if seen[ty] {
+		return false
+	}
+	seen[ty] = true
+	has := func(ty types.Type) bool { return hasTypeParam(ty, seen) }
+	switch u := ty.(type) {
+	case *types.TypeParam:
+		return true
+	case *types.Named:
+		for i := 0; i < u.TypeArgs().Len(); i++ {
+			if has(u.TypeArgs().At(i)) {
+				return true
+			}
+		}
+		o := u.Obj()
+		return o.Pkg() != nil && o.Parent() != o.Pkg().Scope()
+	case *types.Pointer:
+		return has(u.Elem())
+	case *types.Slice:
+		return has(u.Elem())
+	case *types.Array:
+		return has(u.Elem())
+	case *types.Chan:
+		return has(u.Elem())
+	case *types.Map:
+		return has(u.Key()) || has(u.Elem())
+	case *types.Signature:
+		return has(u.Params()) || has(u.Results())
+	case *types.Tuple:
+		for i := 0; i < u.Len(); i++ {
+			if has(u.At(i).Type()) {
+				return true
+			}
+		}
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if has(u.Field(i).Type()) {
+				return true
+			}
+		}
+	case *types.Union:
+		for i := 0; i < u.Len(); i++ {
+			if has(u.Term(i).Type()) {
+				return true
+			}
+		}
+	case *types.Interface:
+		for i := 0; i < u.NumMethods(); i++ {
+			if has(u.Method(i).Type()) {
+				return true
+			}
+		}
+		for i := 0; i < u.NumEmbeddeds(); i++ {
+			if has(u.EmbeddedType(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hasMethodsOf tells if c has a method of each name of u.

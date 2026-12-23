@@ -24,7 +24,8 @@ import (
 //     interface, a type parameter or a function (a callback can give the
 //     value back to the callee);
 //   - the receiver of a method of another package whose type holds one;
-//   - a type argument of a function or type of another package.
+//   - a type argument of a function or type of another package, and a pointer
+//     to it.
 //
 // The callee is code of another package of the program, a function value,
 // or an interface method; not a function of this package (its body is
@@ -138,8 +139,13 @@ func (t *translator) checkCrossTypeArgs(id *ast.Ident) {
 	if obj == nil || obj.Pkg() == nil || obj.Pkg() == t.pkg || isStdPath(obj.Pkg().Path()) {
 		return
 	}
+	callee := obj.Pkg().Name() + "." + obj.Name() + " of another package"
 	for i := 0; i < inst.TypeArgs.Len(); i++ {
-		if t.crossReject(id, inst.TypeArgs.At(i), obj.Pkg().Name()+"."+obj.Name()+" of another package", "a type argument", obj.Pkg()) {
+		// The callee can also make a *T, with new(T) or &x, and *T can have
+		// methods that T does not have (issue #869).
+		arg := inst.TypeArgs.At(i)
+		if t.crossReject(id, arg, callee, "a type argument", obj.Pkg()) ||
+			t.crossReject(id, types.NewPointer(arg), callee, "a pointer to a type argument", obj.Pkg()) {
 			return
 		}
 	}

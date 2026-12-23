@@ -850,11 +850,48 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 	// The types that this package does not see (issue #856). Only Error()
 	// string of an interface gets here.
 	for _, l := range t.depLocalTypes() {
-		if l.errWhy != "" && l.implements(iface) {
-			return "it calls " + name + " of an interface, and " + types.TypeString(l.ty, t.qualifier) + " has one that is not pure: " + l.errWhy
+		if !l.implements(iface) {
+			continue
+		}
+		why := l.errWhy
+		if why == "" {
+			why = t.errorInside(&l)
+		}
+		if why != "" {
+			return "it calls " + name + " of an interface, and " + types.TypeString(l.ty, t.qualifier) + " has one that is not pure: " + why
 		}
 	}
 	return ""
+}
+
+// errorInside gives why the method Error() string of l, a type of a
+// dependency, is not pure for a value with a type of this package in one of
+// its interfaces, or "" if it is, or if l has none. The rule in the package of
+// l does not see such a type (issue #870). The types of the dependencies are in
+// depLocalTypes, with what their package knows of their methods.
+func (t *translator) errorInside(l *localType) string {
+	if !l.methods["Error"] {
+		return ""
+	}
+	var hook string
+	var holder types.Type
+	w := t.hookWalk(false, map[types.Type]bool{}, &hook, &holder)
+	visit := w.visit
+	w.visit = func(ty types.Type) bool { return !t.ofDependency(ty) && visit(ty) }
+	if !t.fmtReachInside(l, w) {
+		return ""
+	}
+	return "it can hold a value of type " + types.TypeString(holder, t.qualifier) + ", which can have an effect: " + t.found(hook, holder).why
+}
+
+// ofDependency tells if ty is a named type of another package, or a pointer to
+// one.
+func (t *translator) ofDependency(ty types.Type) bool {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
+		ty = p.Elem()
+	}
+	n, ok := types.Unalias(ty).(*types.Named)
+	return ok && n.Obj().Pkg() != t.pkg
 }
 
 // errorPurity gives why the method Error() string of ty is not pure, or "" if
@@ -901,6 +938,10 @@ func (t *translator) errorCallEffect() string {
 		for _, l := range t.depLocalTypes() {
 			if l.errWhy != "" && l.errDropped {
 				return types.TypeString(l.ty, t.qualifier) + ": " + l.errWhy
+			}
+			// Also if the model has l: it does not know the type inside.
+			if why := t.errorInside(&l); why != "" {
+				return types.TypeString(l.ty, t.qualifier) + ": " + why
 			}
 		}
 		return ""
