@@ -3,8 +3,13 @@ Models of `net/url` (issue #70): `url.Parse`, `URL.String`, `URL.Redacted`, `URL
 `URL.Port`, `URL.EscapedPath`, `Userinfo`, `url.QueryEscape`,
 `url.QueryUnescape`, `url.PathEscape` and `url.PathUnescape`.
 
-The models are a port of the algorithms of Go 1.24 (`net/url/url.go`) on the
-bytes of the strings. The specs determine the results of the port. Agreement
+The models are a port of the algorithms of Go 1.24.7 (`net/url/url.go`) on the
+bytes of the strings. Later versions of Go, the `go` line of `go.mod` and
+`GODEBUG=urlstrictcolons` give another result for some inputs (issue #903). For
+those inputs the result is `opaque` (`versionHost`, `versionAuthority`,
+`versionDots`, `versionSlashes`, and `UrlValues.versionLimit`), so a proof holds
+for each version of Go from 1.24 to 1.28; the translator rejects the others. The
+specs determine the results of the port. Agreement
 with Go still depends on the port, checked by differential tests in
 `examples/urls` and `internal/diff`. Parse errors preserve a single cause.
 The concrete Go error types remain outside the model. Error messages use
@@ -33,6 +38,7 @@ import Go2Lean.Errors
 import Go2Lean.Ptr
 import Go2Lean.Path
 import Go2Lean.Funcs
+import Go2Lean.NetIP
 
 open Std.WP
 
@@ -181,9 +187,26 @@ def getScheme (s : B) : Except B (B × B) :=
       else .ok ([], s)
   go 0 s
 
-/-- Go `parseHost`.
-[Go 1.24.11, net/url/url.go:626–694](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L626-L694) -/
-def parseHost (host : B) : Except B B :=
+/-- Tells if each version of Go gives the result of `portHost` for the host
+(issue #903). Without a `[`, Go 1.26 and later can reject a second colon: it
+depends on the scheme, the version, the `go` line of `go.mod` and
+`GODEBUG=urlstrictcolons`. With a `[`, Go 1.24.8, 1.25.2 and later need one IPv6
+address in the brackets, and differ in what they do with a `[` that is not the
+first byte. An address with a zone (a `%`) is not one of these, as `NetIP.parse`
+has no zones. -/
+def sameHost (host : B) : Bool :=
+  if host.contains (byte '[') then
+    match host with
+    | [] => false
+    | _ :: rest =>
+      let (addr, port, closed) := cut (byte ']') rest
+      host.head? == some (byte '[') && closed && !port.contains (byte '[') && !port.contains (byte ']') &&
+        addr.contains (byte ':') && (NetIP.parse (GoString.ofBytes addr)).isSome
+  else host.count (byte ':') ≤ 1
+
+/-- Go `parseHost` of Go 1.24.7.
+[Go 1.24.7, net/url/url.go:625–663](https://github.com/golang/go/blob/go1.24.7/src/net/url/url.go#L625-L663) -/
+def portHost (host : B) : Except B B :=
   let checked : Except B B → Except B B := id
   if hasPrefix [byte '['] host then
     match lastIndexOf (byte ']') host with
@@ -212,16 +235,25 @@ def parseHost (host : B) : Except B B :=
       else unescape .host host
     | none => unescape .host host
 
+/-- The result of Go `parseHost` for a scheme and a host that the versions of Go
+do not agree on (`sameHost`). A proof does not know it. The compiled stand-in is
+the port of Go 1.24.7. -/
+opaque versionHost : B → B → Except B B := fun _ host => placeholder "urlVersionHost" fun _ => portHost host
+
+/-- Go `parseHost`, for each version of Go (issue #903). -/
+def parseHost (scheme host : B) : Except B B :=
+  if sameHost host then portHost host else versionHost scheme host
+
 /-- Go `parseAuthority`.
 [Go 1.24.11, net/url/url.go:589–622](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L589-L622) -/
-def parseAuthority (authority : B) : Except B (Option Userinfo × B) :=
+def parseAuthority (scheme authority : B) : Except B (Option Userinfo × B) :=
   match lastIndexOf (byte '@') authority with
   | none =>
-    match parseHost authority with
+    match parseHost scheme authority with
     | .ok h => .ok (none, h)
     | .error e => .error e
   | some i =>
-    match parseHost (authority.drop (i + 1)) with
+    match parseHost scheme (authority.drop (i + 1)) with
     | .error e => .error e
     | .ok h =>
       let ui := authority.take i
@@ -244,6 +276,11 @@ def setPath (p : B) : Except B (B × B) :=
   | .ok path => .ok (path, if p == escape path .path then [] else p)
 
 def lower (b : UInt8) : UInt8 := if 65 ≤ b && b ≤ 90 then b + 32 else b
+
+/-- Tells if Go reads an authority after the `//` of a URL that starts with `///`.
+Go 1.28 does (`///x` has the path `/x`), and earlier versions do not (the path is
+`///x`; issue #903). A proof does not know which. -/
+opaque versionAuthority : B → Bool := fun raw => placeholderOn "urlVersionAuthority" raw fun _ => false
 
 /-- Go `parse(rawURL, false)`.
 [Go 1.24.11, net/url/url.go:509–587](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L509-L587) -/
@@ -268,13 +305,13 @@ def parse (raw : B) : Except B URL :=
         .error (msg "first path segment in URL cannot contain colon")
       else
         let auth : Except B (URL × B) :=
-          if (scheme != [] || !hasPrefix (msg "///") rest1) && hasPrefix (msg "//") rest1 then
+          if (scheme != [] || !hasPrefix (msg "///") rest1 || versionAuthority raw) && hasPrefix (msg "//") rest1 then
             let a := rest1.drop 2
             let (authority, rest2) :=
               match indexOf (byte '/') a with
               | some i => (a.take i, a.drop i)
               | none => (a, [])
-            match parseAuthority authority with
+            match parseAuthority scheme authority with
             | .error e => .error e
             | .ok (user, host) => .ok ({ u with User := user, Host := GoString.ofBytes host }, rest2)
           else if scheme != [] && hasPrefix [byte '/'] rest1 then .ok ({ u with OmitHost := true }, rest1)
@@ -357,6 +394,11 @@ def userinfoString (ui : Userinfo) : B :=
   escape ui.username.data.toList .userPassword ++
     (if ui.passwordSet then byte ':' :: escape ui.password.data.toList .userPassword else [])
 
+/-- Tells if `String` writes the first slash of this path as `%2F`. Go 1.27 does for
+each path that starts with `//` in a URL with `OmitHost` and no host and no user;
+earlier versions do not (issue #903). A proof does not know which. -/
+opaque versionSlashes : B → Bool := fun p => placeholderOn "urlVersionSlashes" p fun _ => false
+
 /-- Go `u.String()`. -/
 def toBytes (u : URL) : B :=
   let scheme := u.Scheme.data.toList
@@ -374,6 +416,8 @@ def toBytes (u : URL) : B :=
             (if host != [] then escape host .host else [])
         else []
       let path := escapedPath u
+      let path := if u.OmitHost && host == [] && u.User.isNone && hasPrefix (msg "//") path && versionSlashes path
+        then msg "%2F" ++ path.drop 1 else path
       let slash : B := if path != [] && path.head? != some (byte '/') && host != [] then [byte '/'] else []
       let dot : B := if a ++ auth ++ slash == [] && (cut (byte '/') path).1.contains (byte ':') then msg "./" else []
       auth ++ slash ++ dot ++ path
@@ -400,22 +444,35 @@ def redacted (u : URL) : URL :=
     else u
   | none => u
 
+/-- Tells if a `..` that leaves only an empty first segment (`/x/..`) removes that
+segment too, for the path `full`. Go 1.26.6 does, and Go 1.26.5 does not (issue
+#903): `/x/..//y` gives `/y` or `//y`. A proof does not know which. -/
+opaque versionDots : B → Bool := fun p => placeholderOn "urlVersionDots" p fun _ => false
+
 /-- Remove dot segments on escaped bytes. Keep empty segments because
-`ResolveReference` preserves repeated slashes, unlike `JoinPath`.
+`ResolveReference` preserves repeated slashes, unlike `JoinPath`. `dots` is the
+version (`versionDots`).
 [Go 1.24.11, net/url/url.go:1047–1109](https://github.com/golang/go/blob/go1.24.11/src/net/url/url.go#L1047-L1109) -/
-def resolvePath (base ref : B) : B :=
-  let full := if ref.isEmpty then base else if ref.head? == some Path.slash then ref
-    else base.take (((lastIndexOf Path.slash base).map (· + 1)).getD 0) ++ ref
+def removeDots (dots : Bool) (full : B) : B :=
   if full.isEmpty then [] else
   let parts := Path.segs full
   let rev := parts.foldl (fun (acc : List B) part =>
     if part == [Path.dot] then (if acc.isEmpty then [[]] else acc)
-    else if part == [Path.dot, Path.dot] then acc.drop 1
+    else if part == [Path.dot, Path.dot] then
+      if dots && acc.drop 1 == [[]] then [] else acc.drop 1
     else part :: acc) []
   let last := parts.getLast?.getD []
   let body := List.intercalate [Path.slash] rev.reverse ++
     (if last == [Path.dot] || last == [Path.dot, Path.dot] then [Path.slash] else [])
   if body.head? == some Path.slash then body else Path.slash :: body
+
+/-- Go `resolvePath`, for each version of Go: most paths have one result. -/
+def resolvePath (base ref : B) : B :=
+  let full := if ref.isEmpty then base else if ref.head? == some Path.slash then ref
+    else base.take (((lastIndexOf Path.slash base).map (· + 1)).getD 0) ++ ref
+  let old := removeDots false full
+  let new := removeDots true full
+  if new != old && versionDots full then new else old
 
 /-- Both methods ignore a setPath error, leaving the original path intact. -/
 def withPath (u : URL) (p : B) : URL :=
