@@ -67,9 +67,8 @@ func checkBuild(dir string) (goSettings, error) {
 // checkPlatform rejects an architecture whose int is not 64 bits (int is
 // Int64 in the model), and amd64 with a Go that fuses x*y + z there into one
 // operation with one rounding, which the model does not (issue #898). The
-// compiler does so for GOAMD64=v3 in Go 1.26 and not in Go 1.24: the rule
+// compiler does so for GOAMD64=v3 from Go 1.25 on, and not in Go 1.24: the rule
 // `ADDS(S|D) (MULS(S|D) x y) z` of cmd/compile/internal/ssa/_gen/AMD64.rules.
-// Go 1.25 was not read, so it counts as one that does.
 func checkPlatform(s goSettings) error {
 	sizes := types.SizesFor("gc", s.GOARCH)
 	if sizes == nil || sizes.Sizeof(types.Typ[types.Int]) != 8 {

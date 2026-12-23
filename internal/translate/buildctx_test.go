@@ -3,6 +3,7 @@ package translate
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -250,6 +251,8 @@ func TestCheckPlatform(t *testing.T) {
 		{goSettings{GOARCH: "amd64", GOAMD64: "v2", GOVERSION: "go1.27.4"}, true},
 		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.24.11"}, true},
 		{goSettings{GOARCH: "arm64", GOAMD64: "v3", GOVERSION: "go1.27.4"}, true},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.24.11 X:arenas"}, true},
+		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.25.0"}, false},
 		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.26.0"}, false},
 		{goSettings{GOARCH: "amd64", GOAMD64: "v4", GOVERSION: "go1.27.4"}, false},
 		{goSettings{GOARCH: "amd64", GOAMD64: "v3", GOVERSION: "go1.26.0 X:jsonv2"}, false},
@@ -259,6 +262,24 @@ func TestCheckPlatform(t *testing.T) {
 		if err := checkPlatform(c.s); (err == nil) != c.ok {
 			t.Errorf("checkPlatform(%v) = %v", c.s, err)
 		}
+	}
+}
+
+// TestCheckBuildSettings checks that checkBuild gets each setting from the go
+// command: checkPlatform accepts a setting that is missing.
+func TestCheckBuildSettings(t *testing.T) {
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("GOAMD64", "v2")
+	t.Setenv("GOFLAGS", "-tags=foo")
+	t.Setenv("CGO_ENABLED", "0")
+	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkBuild(".")
+	want := goSettings{GOARCH: "amd64", GOAMD64: "v2", GOFLAGS: "-tags=foo", GOVERSION: strings.TrimSpace(string(out)), CGO_ENABLED: "0"}
+	if err != nil || got != want {
+		t.Errorf("checkBuild = %+v, %v, want %+v", got, err, want)
 	}
 }
 

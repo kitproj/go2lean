@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,25 @@ func TestPackageDirsCgo(t *testing.T) {
 	}
 	if want := []string{"./a"}; !slices.Equal(got, want) {
 		t.Errorf("packageDirs = %q, want %q", got, want)
+	}
+}
+
+// TestPackageDirsFlags checks a pattern with GOFLAGS: go list takes -json from
+// it too, and the error for -race is the one of go2lean, not of go list.
+func TestPackageDirsFlags(t *testing.T) {
+	dir := t.TempDir()
+	for f, s := range map[string]string{"go.mod": "module m\n\ngo 1.24\n", "p.go": "package p\n\n//lean:ensures true\nfunc F() {}\n"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	t.Setenv("GOFLAGS", "-json")
+	if got, err := packageDirs([]string{"./..."}); err != nil || !slices.Equal(got, []string{"./."}) {
+		t.Errorf("packageDirs = %q, %v", got, err)
+	}
+	t.Setenv("GOFLAGS", "-race")
+	if _, err := packageDirs([]string{"./..."}); err == nil || !strings.Contains(err.Error(), "GOFLAGS has -race: go2lean reads") {
+		t.Errorf("error = %v, want the reason for -race", err)
 	}
 }
