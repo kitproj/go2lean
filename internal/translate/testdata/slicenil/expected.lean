@@ -226,4 +226,13 @@ abbrev C26.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ C26 a ⦃ fun _ => True ⦄
 
+/-- `func Converted() bool` (input.go:89) -/
+def Converted : GoM Bool := do
+  let x : (Slice GoString) := (default : (Slice GoString))
+  return x.size == 0
+
+/-- The contract of `Converted`. -/
+abbrev Converted.spec : Prop :=
+  ⦃ True ⦄ Converted ⦃ fun _ => True ⦄
+
 end slicenil

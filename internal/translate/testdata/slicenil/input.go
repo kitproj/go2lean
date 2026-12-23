@@ -85,3 +85,8 @@ func C25(n int) bool {
 }
 
 func C26(a []int) bool { x := pos(a); x, y := first(a), 1; return x == nil && y == 1 }
+
+func Converted() bool {
+	x := []string(nil)
+	return x == nil
+}

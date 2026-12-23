@@ -79,9 +79,6 @@ func C29(a []int) bool { x := []int{}; p := &x; *p = nil; return x == nil }
 func C30(a []int) bool { s := struct{ v []int }{}; return s.v == nil }
 
 //lean:ensures true
-func C31(a []int) bool { x := []string(nil); return x == nil }
-
-//lean:ensures true
 func C32(a []int) bool { x := [3]int{}; y := x[:0]; return y == nil }
 
 // Param cannot say it in a contract.
