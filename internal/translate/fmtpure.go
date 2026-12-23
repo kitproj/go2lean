@@ -290,19 +290,32 @@ func (t *translator) recvVar(fn *types.Func) types.Object {
 // errors that it wraps, which are among these). The calls go down the
 // error (fmtShrink).
 func (t *translator) errorHook(errType *types.Interface) (string, types.Type) {
-	for _, n := range t.userNamedTypes() {
-		if _, isIface := n.Underlying().(*types.Interface); isIface {
+	for _, m := range t.methodTypes() {
+		if !m.implements(errType) {
 			continue
 		}
-		for _, c := range []types.Type{n, types.NewPointer(n)} {
-			if !mayImplement(c, n, errType) {
-				continue
-			}
+		t.fmtShrink = true
+		h := t.fmtHook(m.ty)
+		t.fmtShrink = false
+		if h != "" {
+			return h, m.ty
+		}
+	}
+	inside := t.errorInside()
+	for _, l := range t.depLocalTypes() {
+		if l.hook.name != "" && l.implements(errType) {
+			t.fmtWhy = l.hook.why
+			return l.hook.name, l.hook.holder
+		}
+		// Its Error can print a value that its package does not see (issue
+		// #878). The calls still go down the error.
+		if l.implements(errType) {
 			t.fmtShrink = true
-			h := t.fmtHook(c)
+			why := inside(&l)
 			t.fmtShrink = false
-			if h != "" {
-				return h, c
+			if why != "" {
+				t.fmtWhy = "Error method that is not pure: " + why
+				return "Error", l.ty
 			}
 		}
 	}
@@ -859,25 +872,167 @@ func (t *translator) localBuilder(e ast.Expr, isLocal func(types.Object) bool) b
 // interfaceImpurity: a call of method name of an interface is pure if the
 // method of each type of the program that implements it is pure.
 func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, name string) string {
-	for _, n := range t.userNamedTypes() {
-		if _, isIface := n.Underlying().(*types.Interface); isIface {
-			continue
-		}
+	for _, m := range t.methodTypes() {
 		// A generic type by its origin (issue #659): impurity is of the
 		// origin of a method.
-		for _, c := range []types.Type{n, types.NewPointer(n)} {
-			if !mayImplement(c, n, iface) {
-				continue
-			}
-			obj, _, _ := types.LookupFieldOrMethod(c, true, n.Obj().Pkg(), name)
-			if fn, ok := obj.(*types.Func); ok {
-				if why := t.impurity(fn); why != "" {
-					return "it calls " + name + " of an interface, and " + types.TypeString(c, t.qualifier) + " has one that is not pure: " + why
-				}
+		if !m.implements(iface) {
+			continue
+		}
+		obj, _, _ := types.LookupFieldOrMethod(m.ty, true, t.pkg, name)
+		if fn, ok := obj.(*types.Func); ok {
+			if why := t.impurity(fn); why != "" {
+				return "it calls " + name + " of an interface, and " + types.TypeString(m.ty, t.qualifier) + " has one that is not pure: " + why
 			}
 		}
 	}
+	// The types that this package does not see (issue #856). Only Error()
+	// string of an interface gets here.
+	inside := t.errorInside()
+	for _, l := range t.depLocalTypes() {
+		if !l.implements(iface) {
+			continue
+		}
+		why := l.errWhy
+		if why == "" {
+			why = inside(&l)
+		}
+		if why != "" {
+			return "it calls " + name + " of an interface, and " + types.TypeString(l.ty, t.qualifier) + " has one that is not pure: " + why
+		}
+	}
 	return ""
+}
+
+// errorInside gives a function that tells why the method Error() string of l, a type of a
+// dependency, is not pure for a value with a type of this package in one of
+// its interfaces, or "" if it is, or if l has none. The rule in the package of
+// l does not see such a type (issue #870). The types of the dependencies are in
+// depLocalTypes, with what their package knows of their methods. The calls of
+// the function share one walk: what one of them passed has no such type, so the
+// next ones need not follow it again. A caller stops at the first reason.
+func (t *translator) errorInside() func(l *localType) string {
+	var hook string
+	var holder types.Type
+	w := t.insideWalk(&hook, &holder)
+	return func(l *localType) string {
+		if !l.methods["Error"] || !t.fmtReachInside(l, w) {
+			return ""
+		}
+		return "it can hold a value of type " + types.TypeString(holder, t.qualifier) + ", which can have an effect: " + t.found(hook, holder).why
+	}
+}
+
+// insideWalk is hookWalk for the values inside a type of a dependency. The
+// bodies of the methods of a dependency are not known here, so what its own
+// package knows of a type (depLocalTypes) decides for it, also where the walk
+// gets to it with no interface: a field or an element of a type of this
+// package (issue #887).
+func (t *translator) insideWalk(hook *string, holder *types.Type) *fmtWalk {
+	w := t.hookWalk(false, map[types.Type]bool{}, hook, holder)
+	visit := w.visit
+	w.visit = func(ty types.Type) bool {
+		if t.ofDependency(ty) {
+			if l := t.depLocalType(ty); l != nil {
+				return w.local(l) || t.fmtReachInside(l, w)
+			}
+		}
+		return visit(ty)
+	}
+	return w
+}
+
+// depLocalType gives the type of depLocalTypes for ty, a named type of a
+// dependency or a pointer to one: that of its origin for an instance of a
+// generic type. It gives nil if its package is not known.
+func (t *translator) depLocalType(ty types.Type) *localType {
+	named := func(ty types.Type) (o *types.TypeName, isPtr bool) {
+		p, isPtr := types.Unalias(ty).(*types.Pointer)
+		if isPtr {
+			ty = types.Unalias(p.Elem())
+		}
+		if n, ok := types.Unalias(ty).(*types.Named); ok {
+			o = n.Obj()
+		}
+		return o, isPtr
+	}
+	o, isPtr := named(ty)
+	ls := t.depLocalTypes()
+	for i := range ls {
+		// The types are of two type checks: the names decide. The type of
+		// unknownLocalTypes has no scope, so it is not the type.
+		q, ptr := named(ls[i].ty)
+		if q != nil && ptr == isPtr && q.Name() == o.Name() && q.Pkg().Path() == o.Pkg().Path() && q.Parent() == q.Pkg().Scope() {
+			return &ls[i]
+		}
+	}
+	return nil
+}
+
+// ofDependency tells if ty is a named type of another package, or a pointer to
+// one.
+func (t *translator) ofDependency(ty types.Type) bool {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
+		ty = p.Elem()
+	}
+	n, ok := types.Unalias(ty).(*types.Named)
+	return ok && n.Obj().Pkg() != t.pkg
+}
+
+// errorPurity gives why the method Error() string of ty is not pure, or "" if
+// it is, or if ty has none.
+func (t *translator) errorPurity(ty types.Type) string {
+	ms := types.NewMethodSet(ty)
+	for i := 0; i < ms.Len(); i++ {
+		if fn, ok := ms.At(i).Obj().(*types.Func); ok && isErrorMethod(fn) {
+			return t.impurity(fn)
+		}
+	}
+	return ""
+}
+
+// errorDropped tells if the model does not have m as an error type: it is
+// generic, local to a function or has no name, or the model leaves it out. A
+// value of such a type can come from a function with //lean:trusted.
+func (t *translator) errorDropped(m methodType) bool {
+	if m.named == nil || t.scope == nil {
+		return true
+	}
+	tn := t.errTypeOf(m.ty)
+	return tn == nil || tn.Parent() != t.pkg.Scope() || t.scope.why[tn] != "" || t.errTypeProblem(tn) != ""
+}
+
+// errorCallEffect gives why a call of Error() of an error can have an effect
+// that the model drops (issue #859), or "" if it cannot. The model reads the
+// text of the error (Err.error). For an error type that it has, it runs the
+// Error method, and an effect of that one does not translate; it knows
+// nothing of the other error types of the program (errorDropped).
+func (t *translator) errorCallEffect() string {
+	if t.errCallEffect != nil {
+		return *t.errCallEffect
+	}
+	effect := func() string {
+		for _, m := range t.methodTypes() {
+			if m.named != nil && m.named.Obj().Pkg() != t.pkg || !m.implements(errorIface()) {
+				continue // of another package: depLocalTypes has it
+			}
+			if why := t.errorPurity(m.ty); why != "" && t.errorDropped(m) {
+				return types.TypeString(m.ty, t.qualifier) + ": " + why
+			}
+		}
+		inside := t.errorInside()
+		for _, l := range t.depLocalTypes() {
+			if l.errWhy != "" && l.errDropped {
+				return types.TypeString(l.ty, t.qualifier) + ": " + l.errWhy
+			}
+			// Also if the model has l: it does not know the type inside.
+			if why := inside(&l); why != "" {
+				return types.TypeString(l.ty, t.qualifier) + ": " + why
+			}
+		}
+		return ""
+	}()
+	t.errCallEffect = &effect
+	return effect
 }
 
 // plainBoundVar tells if a variable of type ty can change only by an
@@ -917,10 +1072,14 @@ func isStringsBuilder(ty types.Type) bool {
 // depPurity decides, for the packages that import this one, whether each
 // String and Error method of its named types is pure (issue #731), by
 // funcKey: "" or the reason. An importer can put a value of a type that this
-// package does not see in an interface, so the rule is that of
-// judgeForImporters.
+// package does not see in an interface, so the rule is the stricter one of
+// fmtNoIface. The types of findLocalTypes keep the rule of this package: the
+// importer itself follows the interfaces inside them (fmtReachInside).
 func (t *translator) depPurity() map[string]string {
-	defer t.judgeForImporters()()
+	// Without the results of the guard of this package.
+	pure, stack, shrink, noIface := t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface
+	defer func() { t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = pure, stack, shrink, noIface }()
+	t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = nil, nil, false, true
 	out := map[string]string{}
 	for _, name := range t.pkg.Scope().Names() {
 		// An alias is not a declaration of methods: its type can be one of
@@ -940,15 +1099,6 @@ func (t *translator) depPurity() map[string]string {
 		}
 	}
 	return out
-}
-
-// judgeForImporters makes impurity decide for the packages that import this
-// one (fmtNoIface), without the results of the guard of this package, until
-// the function that it gives is called.
-func (t *translator) judgeForImporters() (restore func()) {
-	pure, stack, shrink, noIface := t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface
-	t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = nil, nil, false, true
-	return func() { t.fmtPure, t.fmtStack, t.fmtShrink, t.fmtNoIface = pure, stack, shrink, noIface }
 }
 
 // fmtImpurity gives why fn, a String or Error method of the package of m,

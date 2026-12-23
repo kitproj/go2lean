@@ -329,15 +329,20 @@ func reflectInitializerCalls(files []*ast.File, info *types.Info) map[*ast.CallE
 	return known
 }
 
-// reflectKnown checks direct StructTag.Get calls, metadata constructors with
+// reflectKnown checks direct StructTag method calls, metadata constructors with
 // represented operands, and metadata methods on the constructors' results.
 func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
-	switch callKey(c.Fun, info) {
+	key := callKey(c.Fun, info)
+	switch key {
 	case "reflect.ValueOf", "reflect.TypeOf":
 		if len(c.Args) != 1 {
 			return false
 		}
-		tv := info.Types[reflectmeta.ConcreteOperand(info, c.Args[0])]
+		operand := reflectmeta.ConcreteOperand(info, c.Args[0])
+		if key == "reflect.TypeOf" && reflectmeta.ClosedTypeOf(info, operand) != nil {
+			return true
+		}
+		tv := info.Types[operand]
 		if tv.IsNil() {
 			return true
 		}
@@ -347,7 +352,7 @@ func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
 		ty := types.Default(tv.Type)
 		_, namedPointer := reflectmeta.NamedPointer(ty)
 		return namedPointer || reflectSupported(ty)
-	case "reflect.StructTag.Get":
+	case "reflect.StructTag.Get", "reflect.StructTag.Lookup":
 		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return false
@@ -355,6 +360,7 @@ func reflectKnown(c *ast.CallExpr, info *types.Info) bool {
 		s := info.Selections[sel]
 		return s != nil && s.Kind() == types.MethodVal && len(s.Index()) == 1
 	case "reflect.Value.IsValid", "reflect.Value.Kind", "reflect.Value.Type",
+		"reflect.Value.Bool", "reflect.Value.Int", "reflect.Value.Uint", "reflect.Value.String",
 		"reflect.Type.Kind", "reflect.Type.Elem", "reflect.Type.Key", "reflect.Type.Len",
 		"reflect.Type.Name", "reflect.Type.String", "reflect.Type.PkgPath", "reflect.Kind.String":
 		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)

@@ -5,8 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -34,6 +32,9 @@ type depModel struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// recTaint gives the functions that can reach a recursive function
+	// (recursion.go).
+	recTaint map[string]bool
 	// heap gives the functions that run in the state of their package
 	// (HeapM Mem: package-level variables that change, or a marked type).
 	heap  map[string]bool
@@ -43,6 +44,11 @@ type depModel struct {
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
+	// stateUses is what each function can do to the state, also if the model
+	// does not have it (trustedstate.go).
+	stateUses map[string]*stateUse
+	// handOut gives the functions of findHandOut (trustediface.go).
+	handOut map[string]flow
 	// consts are the package-level variables that the model has as
 	// constants (no package of the module changes them, issue #721), and
 	// sentinels gives, for the ones of them that are sentinel errors, their
@@ -53,59 +59,108 @@ type depModel struct {
 	// varWhy gives the reason that a package-level variable is not a
 	// constant of the model, by name.
 	varWhy map[string]string
-	// localHooks are the types local to a function of the package that fmt
-	// can print with a method that the model drops (issue #809). A value
-	// of such a type can leave its function in an interface, and the
-	// importer of the package does not see the type.
-	localHooks []localHook
+	// localTypes are the named types of the package, also those local to a
+	// function, and its structs with no name (issues #809, #819, #843). A
+	// value of a type that the importer of the package does not see can
+	// reach it in an interface.
+	localTypes []localType
 }
 
-// localHook is a type local to a function of another package (or a pointer
-// to it), with the method that fmt calls on it and that the model drops.
-type localHook struct {
-	ty      types.Type
-	hook    string
-	why     string
-	methods map[string]bool // the names of the methods of ty
+// localType is a type of another package, or a pointer to one. Its importers
+// may not see it: a type local to a function, a struct with no name, or an
+// unexported type.
+type localType struct {
+	ty     types.Type
+	pkg    *types.Package // its package, as the importer has it
+	hook   foundHook      // fmtHookOf
+	goHook foundHook      // fmtHookIn, only Format and GoString
+	cross  foundHook      // crossHookOf
+	text   bool           // it has a String or an Error (crossHookOf)
+	// ifaces are the interfaces inside it (fmtInterfaces). A package that
+	// uses the type can put a value of a type of its own in one.
+	ifaces []*types.Interface
+	// textIfaces are the ones that its String or Error can print
+	// (textInterfaces).
+	textIfaces []*types.Interface
+	// errWhy is why its method Error() string is not pure, or "" if it is or
+	// if it has none (errorPurity), and errDropped tells if the model does not
+	// have the method (errorDropped).
+	errWhy     string
+	errDropped bool
+	methods    map[string]bool // the names of the methods of ty
+	unknown    bool            // the types are not known: it can implement any interface
 }
 
-// findLocalHooks gives the types local to a function of the package of dt
-// that fmt can print with a method that the model drops (issue #809).
-func (dt *translator) findLocalHooks() (out []localHook) {
-	defer func() {
-		if r := recover(); r != nil {
-			out = nil
-		}
-	}()
-	// An importer prints the values: the rule is the one of depPurity.
-	defer dt.judgeForImporters()()
-	var objs []types.Object
-	for _, o := range dt.info.Defs {
-		if tn, ok := o.(*types.TypeName); ok && !tn.IsAlias() && tn.Parent() != nil && tn.Parent() != dt.pkg.Scope() {
-			objs = append(objs, o)
+// foundHook is a method that fmt calls on a value, or on a value inside it
+// (issue #816), and that the model drops, or has the name "" if none.
+type foundHook struct {
+	name   string
+	holder types.Type // the type that has the method
+	why    string     // why the model drops it
+}
+
+// found gives the foundHook of a method that fmtHookOf or the like gave.
+func (t *translator) found(name string, holder types.Type) foundHook {
+	switch name {
+	case "":
+		return foundHook{}
+	case "String", "Error":
+		return foundHook{name, holder, t.fmtWhy}
+	}
+	return foundHook{name, holder, "it has a Format or GoString method"}
+}
+
+// unknownLocalTypes stands for the types of package p that its importers do
+// not see, if go2lean cannot find them: any of them can have a String that is not
+// pure, and can implement any interface.
+func unknownLocalTypes(p *types.Package, why string) []localType {
+	ty := types.NewNamed(types.NewTypeName(token.NoPos, p, "(a type that only its package sees)", nil), types.NewStruct(nil, nil), nil)
+	h := foundHook{"String", ty, "go2lean does not know the types that only package " + p.Path() + " sees (" + why + ")"}
+	return []localType{{ty: ty, hook: h, goHook: h, cross: h, errWhy: h.why, errDropped: true, unknown: true}}
+}
+
+// implements tells if l has each method of u. The names decide, as the type
+// is of another type check.
+func (l localType) implements(u *types.Interface) bool {
+	for i := 0; i < u.NumMethods() && !l.unknown; i++ {
+		if !l.methods[u.Method(i).Name()] {
+			return false
 		}
 	}
-	sort.Slice(objs, func(i, j int) bool { return objs[i].Pos() < objs[j].Pos() })
-	for _, o := range objs {
-		n, ok := o.Type().(*types.Named)
-		if !ok || types.IsInterface(n) {
+	return true
+}
+
+// findLocalTypes gives the types of the package of dt, for its importers
+// (issues #809, #819). Export data has no type that is local to a function
+// and no struct with no name, and it has an unexported type only if something
+// exported, or a body that can be inlined, uses it (issue #843). So each type
+// is here, also one that an importer sees. err is the error of the
+// translation of the package.
+func (dt *translator) findLocalTypes(err error) (out []localType) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = unknownLocalTypes(dt.pkg, dt.internalError(r).Error())
+		}
+	}()
+	for _, m := range dt.methodTypes() {
+		if m.named != nil && m.named.Obj().Pkg() != dt.pkg {
 			continue
 		}
-		for _, c := range []types.Type{n, types.NewPointer(n)} {
-			if h := dt.fmtHook(c); h != "" {
-				why := "it has a Format or GoString method"
-				if h == "String" || h == "Error" {
-					why = dt.fmtWhy
-				}
-				ms := types.NewMethodSet(c)
-				names := map[string]bool{}
-				for i := 0; i < ms.Len(); i++ {
-					names[ms.At(i).Obj().Name()] = true
-				}
-				out = append(out, localHook{ty: c, hook: h, why: why, methods: names})
-				break
-			}
+		l := localType{ty: m.ty, methods: map[string]bool{}}
+		l.hook = dt.found(dt.fmtHookOf(m.ty, map[types.Type]bool{}))
+		l.goHook = dt.found(dt.fmtHookIn(m.ty, true, map[types.Type]bool{}))
+		l.cross = dt.found(dt.crossHookOf(m.ty))
+		l.text = hasTextMethod(m.ty)
+		l.ifaces = dt.fmtInterfaces(m.ty)
+		l.textIfaces = dt.textInterfaces(m.ty)
+		if l.errWhy = dt.errorPurity(m.ty); l.errWhy != "" {
+			l.errDropped = err != nil || dt.errorDropped(m)
 		}
+		ms := types.NewMethodSet(m.ty)
+		for i := 0; i < ms.Len(); i++ {
+			l.methods[ms.At(i).Obj().Name()] = true
+		}
+		out = append(out, l)
 	}
 	return out
 }
@@ -157,26 +212,24 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	m := &depModel{}
 	// Set first, so that a cycle that go list would reject cannot loop.
 	t.opts.depModels[p.Path()] = m
-	dir := t.opts.goPackages[p.Path()].Dir
-	if dir == "" {
-		if !at.IsValid() {
-			m.err = fmt.Errorf("the directory of package %s is not known", p.Path())
-			return m
-		}
-		dir = filepath.Dir(t.fset.Position(at).Filename)
-	}
-	srcs, err := readDir(dir)
-	if err != nil {
+	// fail is for a package that go2lean cannot read or type-check. Go can
+	// compile it, so its types that this package does not see can still
+	// reach a print call.
+	fail := func(err error) *depModel {
 		m.err = err
+		m.localTypes = unknownLocalTypes(p, err.Error())
 		return m
 	}
-	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
+	srcs, err := t.opts.readPackage(p.Path())
+	if err != nil {
+		return fail(err)
+	}
+	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs, depModels: t.opts.depModels}
 	dt, err := check(srcs, opts)
 	if err != nil {
-		m.err = err
-		return m
+		return fail(err)
 	}
 	res, err := func() (res *Result, err error) {
 		defer func() {
@@ -186,10 +239,18 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 		}()
 		return dt.run()
 	}()
-	m.localHooks = dt.findLocalHooks()
+	m.localTypes = dt.findLocalTypes(err)
 	m.sync = map[string]bool{}
 	for fn := range dt.syncFuncs {
 		m.sync[funcKey(fn)] = true
+	}
+	m.stateUses = map[string]*stateUse{}
+	for fn, u := range dt.stateUses {
+		m.stateUses[funcKey(fn)] = u
+	}
+	m.handOut = map[string]flow{}
+	for fn, fl := range dt.handOut {
+		m.handOut[funcKey(fn)] = fl
 	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {
@@ -211,7 +272,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 		m.err = err
 		return m
 	}
-	m.kept, m.why, m.capTaint, m.sortTaint = res.kept, res.why, res.capTaint, res.sortTaint
+	m.kept, m.why, m.capTaint, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.sortTaint, res.recTaint
 	m.impure = dt.depPurity()
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {

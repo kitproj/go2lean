@@ -84,6 +84,12 @@ type funcCtx struct {
 	// defs: the //lean:def functions that the contract calls, for the
 	// default proof (ProofStub unfolds them).
 	defs []string
+	// recMeasure is the //lean:decreases measure of a recursive function, a
+	// Nat, or "" (recursion.go).
+	recMeasure string
+	// recOwn is the measure of a recursive function at its call, as the
+	// Lean term F.measure args.
+	recOwn string
 	// curLoop is the loop whose contracts are read now.
 	curLoop ast.Node
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -132,6 +138,9 @@ type funcOut struct {
 	// The binders of the parameters and the type of the result, so that
 	// go2lean check can state that one contract implies another (Func).
 	binders, resultType string
+	// rec has the parts of the text of a recursive function, which text
+	// does not have (recursion.go).
+	rec recParts
 }
 
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
@@ -233,9 +242,16 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkNetInterfaceWrites()
 	f.checkReslice()
 	f.checkSortLess()
+	f.checkRecursionPanic()
 	f.checkFlags()
 	if !f.trusted {
 		f.t.checkFmtHooks(f.fd.Body)
+	}
+	if docHas(fd.Doc, "//lean:trusted") {
+		f.checkTrustedResult()
+		f.checkTrustedWrites()
+	} else {
+		t.checkHandOut(fd.Body)
 	}
 	f.checkParamWrites(fd.Body, allPs)
 	f.t.stateCopies(f.fd.Body)
@@ -253,6 +269,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Contracts. They must be read before the body, because the results
 	// are added to the function scope.
 	requires, ensures := f.contracts()
+	f.checkRecursive()
 	if f.trusted {
 		return f.trustedDecl(name, tbinders, binders, tparams, params, resultType, requires, ensures)
 	}
@@ -320,6 +337,9 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		b.WriteString("  let old_h ← get\n")
 	}
 	b.WriteString(f.b.String())
+	if t.rec[obj] != nil {
+		return f.withContract(funcOut{name: name, params: params, rec: f.recText(name, b.String(), binders, params, resultType, requires, ensures)}, requires, ensures)
+	}
 
 	b.WriteString(f.specText(name, tbinders, binders, tparams, params, requires, ensures))
 	return f.withContract(funcOut{name: name, params: append(tparams, params...), text: b.String()}, requires, ensures)
@@ -1021,6 +1041,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		}
 		r := f.tmp("r")
 		f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
+		res, _ := t.info.Types[call].Type.(*types.Tuple)
 		for i, l := range s.Lhs {
 			v := r + proj(i, len(s.Lhs))
 			switch {
@@ -1028,6 +1049,14 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			case isNew(l) != nil:
 				f.let(isNew(l), l, v, ind)
 			default:
+				// A result for a variable of an interface type (issue #805).
+				if lt := t.lhsType(l); lt != nil && res != nil && i < res.Len() && types.IsInterface(lt) && !types.Identical(t.substType(res.At(i).Type()), lt) {
+					if t.ifaceOf(lt) == nil {
+						t.unsupported(l, "a result of type "+types.TypeString(res.At(i).Type(), t.qualifier)+" for a variable of type "+types.TypeString(lt, t.qualifier)+" in a multi-value assignment")
+						return
+					}
+					v = t.convertInterface(l, v, res.At(i).Type(), lt)
+				}
 				f.assign(l, v, ind)
 			}
 		}
@@ -1067,10 +1096,18 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 
 	// a, b = b, a: Go evaluates all the right-hand sides first.
+	// A value for a variable that is not new has the type of the variable:
+	// an interface variable takes a value of a concrete type (issue #805).
 	vals := make([]string, len(s.Rhs))
 	for i, r := range s.Rhs {
 		tn := f.tmp("t")
-		f.line(ind, fmt.Sprintf("let %s := %s", tn, f.value(r)))
+		v := f.value(r)
+		if l := s.Lhs[i]; !isBlank(l) && isNew(l) == nil {
+			if lt := t.lhsType(l); lt != nil {
+				v = f.valueAs(r, lt)
+			}
+		}
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
 		vals[i] = tn
 	}
 	for i, l := range s.Lhs {
@@ -2008,9 +2045,13 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 		f.stmt(s.Init, ind)
 	}
 	f.hoistAcquire(ind, nil, s.Cond)
-	f.hoistAs(s.Cond, ind)
-	f.hoistScan(s.Cond, ind)
-	f.line(ind, "if "+f.cond(s.Cond)+" then")
+	cond, inout := f.ifInOutCond(s.Cond, ind)
+	if !inout {
+		f.hoistAs(s.Cond, ind)
+		f.hoistScan(s.Cond, ind)
+		cond = f.cond(s.Cond)
+	}
+	f.line(ind, "if "+cond+" then")
 	f.block(s.Body.List, ind+1)
 	switch e := s.Else.(type) {
 	case nil:
@@ -2021,6 +2062,37 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 		f.line(ind, "else")
 		f.ifStmt(e, ind+1)
 	}
+}
+
+// ifInOutCond writes back the arguments of a standalone boolean call before
+// either branch reads them. A matched call skips the library As and Scan hoists.
+func (f *funcCtx) ifInOutCond(e ast.Expr, ind int) (string, bool) {
+	x := ast.Unparen(e)
+	negated := false
+	if unary, ok := x.(*ast.UnaryExpr); ok && unary.Op == token.NOT {
+		x = ast.Unparen(unary.X)
+		negated = true
+	}
+	call, ok := x.(*ast.CallExpr)
+	if !ok || f.lit != nil {
+		return "", false
+	}
+	t := f.t
+	fn := t.calledFunc(call)
+	if fn == nil || fn.Pkg() != t.pkg || t.rec[fn.Origin()] != nil || !types.Identical(t.typeOf(call).Underlying(), types.Typ[types.Bool]) {
+		return "", false
+	}
+	args := t.inoutArgs(call)
+	if len(args) == 0 {
+		return "", false
+	}
+	f.curInd = ind
+	f.callWithWriteBack(call, nil, ind)
+	result := f.lastCallResult + proj(0, 1+len(args))
+	if negated {
+		result = "!" + result
+	}
+	return result, true
 }
 
 // cond translates a condition of an if, a for or a switch case.
@@ -2983,4 +3055,20 @@ func (f *funcCtx) checkNetInterfaceWrites() {
 		}
 		return true
 	})
+}
+
+// lhsType gives the type of the variable or the place that l, the left side
+// of an assignment, names, or nil if it is not known. The left side of :=
+// that names a variable that is not new has no type in info.Types.
+func (t *translator) lhsType(l ast.Expr) types.Type {
+	lt := t.info.Types[l].Type
+	if id, ok := ast.Unparen(l).(*ast.Ident); ok && lt == nil {
+		if obj := t.info.ObjectOf(id); obj != nil {
+			lt = obj.Type()
+		}
+	}
+	if lt == nil {
+		return nil
+	}
+	return t.substType(lt)
 }

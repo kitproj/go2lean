@@ -16,12 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"maps"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -56,6 +54,10 @@ type Options struct {
 	// All makes all the code of the package reachable, as if it had no
 	// contracts: each unsupported construct is an error. For go2lean needs -all.
 	All bool
+
+	// survey says that no proof rests on the result (Needs), so a package
+	// with other files with cgo on is accepted.
+	survey bool
 
 	// Imported says that another package of the program imports this one.
 	// If it has no contracts, it is not strict: it is translated for what
@@ -149,6 +151,12 @@ type Func struct {
 	HeapContract bool
 	// Defs: the //lean:def functions that the contract calls (Lean names).
 	Defs []string
+	// Cycle has the functions that call each other with this one, for a
+	// recursive function (itself too), by their Lean names (recursion.go).
+	Cycle []string
+	// Recurses: the function is recursive, or it reaches a function of the
+	// program that is.
+	Recurses bool
 }
 
 // Result is the translation of one Go package.
@@ -193,6 +201,9 @@ type Result struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// recTaint gives the functions that can reach a recursive function
+	// (recursion.go).
+	recTaint map[string]bool
 }
 
 // A Dep is another package of the program that a package calls.
@@ -251,11 +262,10 @@ func (e *Error) Error() string {
 
 // Dir translates the Go package in dir. Test files are not read.
 func Dir(dir string, opts Options) (*Result, error) {
-	srcs, err := readDir(dir)
+	srcs, opts, err := Load(dir, opts)
 	if err != nil {
 		return nil, err
 	}
-	opts.Dir = dir
 	return Sources(srcs, opts)
 }
 
@@ -273,52 +283,6 @@ func Load(dir string, opts Options) (map[string][]byte, Options, error) {
 		return nil, opts, err
 	}
 	return srcs, opts, nil
-}
-
-// ErrNoGoFiles is the error when a directory has no Go files to build.
-var ErrNoGoFiles = errors.New("no Go files")
-
-// GoFiles gives the paths of the Go files of the package in dir that
-// `go build` uses: not the test files, and not the files that a build
-// constraint (a //go:build line or a _GOOS or _GOARCH file name) excludes
-// for the current GOOS, GOARCH and build tags. Files that import "C" are
-// excluded, as when cgo is off.
-func GoFiles(dir string) ([]string, error) {
-	ctx := build.Default
-	ctx.CgoEnabled = false
-	p, err := ctx.ImportDir(dir, 0)
-	if err != nil {
-		var noGo *build.NoGoError
-		if errors.As(err, &noGo) {
-			return nil, fmt.Errorf("%s: %w", dir, ErrNoGoFiles)
-		}
-		return nil, err
-	}
-	names := make([]string, 0, len(p.GoFiles))
-	for _, n := range p.GoFiles {
-		names = append(names, filepath.Join(dir, n))
-	}
-	if len(names) == 0 {
-		return nil, fmt.Errorf("%s: %w", dir, ErrNoGoFiles)
-	}
-	return names, nil
-}
-
-// readDir reads the Go files of the package in dir that GoFiles gives.
-func readDir(dir string) (map[string][]byte, error) {
-	names, err := GoFiles(dir)
-	if err != nil {
-		return nil, err
-	}
-	srcs := map[string][]byte{}
-	for _, n := range names {
-		b, err := os.ReadFile(n)
-		if err != nil {
-			return nil, err
-		}
-		srcs[n] = b
-	}
-	return srcs, nil
 }
 
 // Sources translates one package, given as a map from file name to source.
@@ -345,10 +309,28 @@ func (t *translator) internalError(r any) error {
 	return fmt.Errorf("internal error%s: %v (a bug of go2lean: please open an issue)", where, r)
 }
 
+// typesPath gives the path that the type checker gives the package. The
+// package's own functions and types have it, and the translator tells the
+// ones of the standard library by their path: with the name of the package
+// as its path, a method As of a local package errors was errors.As (issue
+// #841). So it is the import path. The go command does not build a package of
+// a module that has the path of a package of the standard library. If the
+// import path is not known, it is the name of the package, or, for a name
+// that is a path of the standard library, a path that no package has.
+func typesPath(sourcePath, pkgName string) string {
+	switch {
+	case sourcePath != "":
+		return sourcePath
+	case isStdPath(pkgName):
+		return "local.invalid/" + pkgName
+	}
+	return pkgName
+}
+
 // checkTypes type-checks the package. The reader of export data panics on
 // the export data of a newer Go; that panic is an error that says how to
 // fix it.
-func checkTypes(conf *types.Config, pkgName string, fset *token.FileSet, files []*ast.File, info *types.Info, dir string) (pkg *types.Package, err error) {
+func checkTypes(conf *types.Config, pkgPath string, fset *token.FileSet, files []*ast.File, info *types.Info, dir string) (pkg *types.Package, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if !strings.Contains(fmt.Sprint(r), "export data") {
@@ -357,7 +339,7 @@ func checkTypes(conf *types.Config, pkgName string, fset *token.FileSet, files [
 			pkg, err = nil, exportDataError(r, dir)
 		}
 	}()
-	return conf.Check(pkgName, fset, files, info)
+	return conf.Check(pkgPath, fset, files, info)
 }
 
 // check parses and type-checks one package and makes a translator for it.
@@ -393,21 +375,39 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		return nil, err
 	}
 	files = append(files, bf)
-	info := &types.Info{
-		Types:  map[ast.Expr]types.TypeAndValue{},
-		Defs:   map[*ast.Ident]types.Object{},
-		Uses:   map[*ast.Ident]types.Object{},
-		Scopes: map[ast.Node]*types.Scope{},
+	newInfo := func() *types.Info {
+		return &types.Info{
+			Types:  map[ast.Expr]types.TypeAndValue{},
+			Defs:   map[*ast.Ident]types.Object{},
+			Uses:   map[*ast.Ident]types.Object{},
+			Scopes: map[ast.Node]*types.Scope{},
 
-		Selections: map[*ast.SelectorExpr]*types.Selection{},
-		Instances:  map[*ast.Ident]types.Instance{},
-		Implicits:  map[ast.Node]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+			Implicits:  map[ast.Node]types.Object{},
+		}
 	}
+	info := newInfo()
+	pkgPath := typesPath(opts.sourcePkgPath, pkgName)
 	conf := types.Config{Importer: newImporter(fset, &opts)}
-	pkg, err := checkTypes(&conf, pkgName, fset, files, info, opts.Dir)
+	pkg, err := checkTypes(&conf, pkgPath, fset, files, info, opts.Dir)
 	if err != nil {
 		return nil, err
 	}
+	// Lower immediate field access before any reflection handles or alias
+	// information are observed. A second Go type check validates the exact
+	// field selection and scalar conversions introduced by the lowering.
+	if undo := lowerLocalReflectFields(pkg, info, files, opts.sourcePkgPath); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
+	}
+
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
 	}
@@ -437,7 +437,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts:    opts,
 		used:    map[*ast.CommentGroup]bool{},
 
-		goVersion: moduleGoVersion(opts.Dir),
+		goVersion: opts.goVersion(),
 	}
 	// The types marked //lean:heap (issue #90): a pointer to one is an
 	// address, which no rule of the value model follows.
@@ -450,32 +450,14 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	return t, nil
 }
 
-// moduleGoVersion gives the Go version of the module of dir ("go1.21"), from
-// the go line of its go.mod file, or "" if there is none.
-func moduleGoVersion(dir string) string {
-	if dir == "" {
+// goVersion gives the Go version of the module of the package ("go1.21"), or
+// "" if it is not known. go list gives 1.16 for a module with no go line.
+func (o *Options) goVersion() string {
+	m := o.goPackages[o.sourcePkgPath].Module
+	if m == nil {
 		return ""
 	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return ""
-	}
-	for {
-		if b, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
-			for _, line := range strings.Split(string(b), "\n") {
-				f := strings.Fields(line)
-				if len(f) == 2 && f[0] == "go" {
-					return "go" + f[1]
-				}
-			}
-			return ""
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return ""
-		}
-		dir = parent
-	}
+	return "go" + m.GoVersion
 }
 
 type translator struct {
@@ -487,9 +469,19 @@ type translator struct {
 	flagUseMap   map[types.Object][]flagUse
 	// fmtTypes are the named types of the program that fmt can print (fmtformat.go).
 	fmtTypes *[]*types.Named
-	// localHooks are the types local to a function of another package that
-	// fmt can print with a method that the model drops (depLocalHooks).
-	localHooks *[]localHook
+	// fmtMethodTypes are the types of methodTypes, once computed.
+	fmtMethodTypes *[]methodType
+	// handOut are the functions of findHandOut.
+	handOut map[*types.Func]flow
+	// implementersOf are the results of implementers.
+	implementersOf map[implementersKey][]methodType
+	// localTypes are the types of other packages that this one does not see
+	// (depLocalTypes), once computed.
+	localTypes *[]localType
+	// errCallEffect is the result of errorCallEffect, once computed.
+	errCallEffect *string
+	// pkgImports are the results of importsOf, by import path.
+	pkgImports map[string][]*types.Package
 	fmtWhy     string
 	fmtDecls   map[types.Object]*ast.FuncDecl
 	fmtPure    map[*types.Func]*purity
@@ -513,6 +505,10 @@ type translator struct {
 	declNodes   map[types.Object]ast.Node
 	declUsers   map[types.Object][]types.Object
 	declDepUses map[types.Object][]types.Object
+	// rec gives the cycle of each recursive function of the package, and
+	// recTaint the functions that reach one, once computed (recursion.go).
+	rec      map[*types.Func]*recCycle
+	recTaint map[types.Object]bool
 	// capTaint is the set of the functions of the package that reach a
 	// reslice (reslice.go), once it is computed.
 	capTaint map[types.Object]bool
@@ -562,7 +558,8 @@ type translator struct {
 
 	// sortTypes are the named slice types with Len, Less and Swap in the
 	// standard form, for sort.Sort and sort.Stable (see sorttype.go).
-	sortTypes map[*types.TypeName]*sortType
+	sortTypes      map[*types.TypeName]*sortType
+	sortLessActive map[*sortType]bool
 
 	// goVersion is the Go version of the module ("go1.24"), or "".
 	goVersion string
@@ -614,6 +611,15 @@ type translator struct {
 	// that it writes. The Lean function returns their final values after
 	// its results. See findInOut.
 	inout map[*types.Func][]int
+	// paramUses is what each function can do with the memory of its
+	// parameters (trustedbody.go), if the package has a trusted function.
+	paramUses map[*types.Func][]memUse
+	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
+	// openMethods is of opensMethod.
+	openMethods map[string][]types.Type
+	// stateUses is what each function can do to the state (trustedstate.go),
+	// for the trusted functions and for the packages that import this one.
+	stateUses map[*types.Func]*stateUse
 
 	// deepOut gives, for each function of the package, the parameters
 	// through whose own slices, maps or pointers the function can write.
@@ -746,6 +752,7 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.Int64":               {lean: "Std.bigIntInt64"},
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
 	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
+	"net/http.CanonicalHeaderKey":      {lean: "Std.httpCanonicalHeaderKey"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -1153,9 +1160,8 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		t.opts.depSum[path] = sums
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
-		dir := filepath.Dir(t.fset.Position(fn.Pos()).Filename)
-		if srcs, err := readDir(dir); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs}
+		if srcs, err := t.opts.readPackage(path); err == nil {
+			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depInputs: t.opts.depInputs}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -1170,7 +1176,9 @@ func (t *translator) depInOut(fn *types.Func) []int {
 					res[funcKey(fn)] = rs
 				}
 				dt.findSummaries()
+				dt.findParamUses()
 				for fn, sum := range dt.sums {
+					sum.uses = dt.paramUses[fn]
 					sums[funcKey(fn)] = sum
 				}
 				dt.findInputs(dt.funcDecls())
@@ -1478,12 +1486,22 @@ func allParams(sig *types.Signature) []*types.Var {
 // the memory, which the translator checks (see checkAliasing).
 func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 	t.inout = map[*types.Func][]int{}
+	t.paramUses = nil
+	if t.hasTrusted() {
+		t.findParamUses()
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, fd := range funcs {
 			fn := t.funcObj(fd)
 			params := allParams(fn.Type().(*types.Signature))
 			written := map[types.Object]bool{}
+			if docHas(fd.Doc, "//lean:trusted") {
+				// No rule rejects the writes that this function misses.
+				for i, use := range t.paramUses[fn] {
+					written[params[i]] = use&usedWrite != 0
+				}
+			}
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.AssignStmt:
@@ -1744,18 +1762,22 @@ func (t *translator) record(e *Error) string {
 func (t *translator) run() (*Result, error) {
 	names := t.names()
 	ns := names.Namespace
+	t.findSortTypes()
 	t.scope = t.newScope()
 	t.checkImportedFlagInits()
 	for _, file := range t.files {
 		for _, d := range file.Decls {
 			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
 				t.checkFmtHooks(g)
+			} else {
+				t.checkDeclTypeArgs(d)
 			}
 		}
 	}
 	t.checkNetValues()
 	t.checkCsv()
 	t.checkJson()
+	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
 
@@ -1764,7 +1786,6 @@ func (t *translator) run() (*Result, error) {
 	var varDecls []*ast.GenDecl
 	var inits []*ast.FuncDecl
 	t.funcNames = map[string]bool{}
-	t.findSortTypes()
 	for _, f := range t.files {
 		if t.fset.Position(f.Pos()).Filename == builtinsFile {
 			continue
@@ -1838,6 +1859,10 @@ func (t *translator) run() (*Result, error) {
 	allFuncs := funcs
 	funcs = t.order(seq)
 	t.findInOut(funcs)
+	t.findHandOut(funcs)
+	for _, g := range varDecls {
+		t.checkHandOut(g)
+	}
 	t.findAppendRet(funcs)
 	t.findInputs(funcs)
 	t.findStateVars(varDecls, allFuncs)
@@ -1937,8 +1962,36 @@ func (t *translator) run() (*Result, error) {
 			delete(pendingErr, tn)
 		}
 	}
+	written := func(fobj *types.Func) {
+		for _, tn := range sortedTypeNames(pendingErr) {
+			ms := pendingErr[tn]
+			for i, m := range ms {
+				if m == fobj {
+					ms = append(ms[:i:i], ms[i+1:]...)
+					break
+				}
+			}
+			pendingErr[tn] = ms
+			if len(ms) == 0 {
+				b.WriteString(t.errTypeInstance(tn))
+				delete(pendingErr, tn)
+			}
+		}
+	}
 	for _, fd := range funcs {
 		fobj := t.funcObj(fd)
+		if c := t.rec[fobj]; c != nil {
+			// The functions that call each other are one definition.
+			if fd == c.funcs[0] {
+				text, made := t.cycleDecls(c)
+				b.WriteString(text)
+				res.Funcs = append(res.Funcs, made...)
+				for _, fn := range made {
+					written(fn.Obj)
+				}
+			}
+			continue
+		}
 		if t.scope.dropped[fobj] {
 			continue
 		}
@@ -1960,17 +2013,7 @@ func (t *translator) run() (*Result, error) {
 				t.typeSubst, t.monoSuffix = nil, ""
 				text.WriteString("\n")
 				text.WriteString(fn.text)
-				hasLoop := false
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					switch n.(type) {
-					case *ast.ForStmt, *ast.RangeStmt:
-						hasLoop = true
-					}
-					return !hasLoop
-				})
-				made = append(made, Func{Name: fn.name, Params: fn.params, Obj: fobj,
-					InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-					Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType})
+				made = append(made, t.madeFunc(fd, fn))
 			}
 		}) {
 			t.dispatched = dispatched
@@ -1978,20 +2021,7 @@ func (t *translator) run() (*Result, error) {
 		}
 		b.WriteString(text.String())
 		res.Funcs = append(res.Funcs, made...)
-		for _, tn := range sortedTypeNames(pendingErr) {
-			ms := pendingErr[tn]
-			for i, m := range ms {
-				if m == fobj {
-					ms = append(ms[:i:i], ms[i+1:]...)
-					break
-				}
-			}
-			pendingErr[tn] = ms
-			if len(ms) == 0 {
-				b.WriteString(t.errTypeInstance(tn))
-				delete(pendingErr, tn)
-			}
-		}
+		written(fobj)
 	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
@@ -2050,6 +2080,7 @@ func (t *translator) run() (*Result, error) {
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	res.capTaint = t.capTaintNames()
 	res.sortTaint = t.sortTaintNames()
+	res.recTaint = t.recTaintNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
 	if !t.opts.Lib {
@@ -2067,65 +2098,49 @@ func (t *translator) run() (*Result, error) {
 	return res, nil
 }
 
+// madeFunc gives the translated function fn of fd for the result.
+func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
+	fobj := t.funcObj(fd)
+	hasLoop := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			hasLoop = true
+		}
+		return !hasLoop
+	})
+	t.recTainted()
+	return Func{Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
+		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
+		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
+}
+
 // order sorts the functions so that each function comes after the functions
-// that it calls, because Lean requires a definition before its use. A
-// recursive function is an error: Lean requires a termination proof.
+// that it calls, because Lean requires a definition before its use. The
+// functions that call each other are together (recursion.go).
 func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
-	byObj := map[types.Object]*ast.FuncDecl{}
-	for _, fd := range funcs {
-		byObj[t.info.Defs[fd.Name]] = fd
-	}
-	const (
-		unseen = iota
-		active
-		done
-	)
-	state := map[*ast.FuncDecl]int{}
+	edges := t.findCycles(funcs)
+	done := map[*ast.FuncDecl]bool{}
 	var out []*ast.FuncDecl
 	var visit func(fd *ast.FuncDecl)
 	visit = func(fd *ast.FuncDecl) {
-		switch state[fd] {
-		case done:
-			return
-		case active:
-			t.unsupported(fd, "recursive functions")
+		if done[fd] {
 			return
 		}
-		state[fd] = active
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			// A function or a method as a value (issue #91).
-			if id, ok := n.(*ast.Ident); ok {
-				if fn, ok := t.info.Uses[id].(*types.Func); ok {
-					if callee, ok := byObj[fn]; ok && callee != fd {
-						visit(callee)
-					}
-				}
+		// The functions of a cycle come together, after what they use.
+		group := []*ast.FuncDecl{fd}
+		if c := t.rec[t.funcObj(fd)]; c != nil {
+			group = c.funcs
+		}
+		for _, g := range group {
+			done[g] = true
+		}
+		for _, g := range group {
+			for _, e := range edges[g] {
+				visit(e.to)
 			}
-			if c, ok := n.(*ast.CallExpr); ok {
-				// encoding/json.Marshal calls the statically selected MarshalText.
-				if method := t.json.marshalText[c]; method != nil {
-					if callee := byObj[method]; callee != nil {
-						visit(callee)
-					} else {
-						t.rejectJSONMarshalText(c, "the selected MarshalText method has no translated body")
-					}
-				}
-				if fn := t.calledFunc(c); fn != nil {
-					if callee, ok := byObj[fn]; ok {
-						visit(callee)
-					}
-				}
-				// A call of an interface method calls each implementation.
-				for _, m := range t.implMethods(c) {
-					if callee, ok := byObj[m]; ok {
-						visit(callee)
-					}
-				}
-			}
-			return true
-		})
-		state[fd] = done
-		out = append(out, fd)
+		}
+		out = append(out, group...)
 	}
 	// The Error and Unwrap methods of the error types come first, because
 	// the ErrType instance of a type comes after them, and a function that

@@ -52,6 +52,9 @@ func (t *translator) findPackageViews(funcs []*ast.FuncDecl) {
 		if t.scope.dropped[t.funcObj(fd)] || !t.heapFuncs[t.funcObj(fd)] {
 			continue
 		}
+		if u := t.trustedState(fd); u != nil {
+			maps.Copy(pkgs, u.deps)
+		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.FuncLit:
@@ -234,7 +237,7 @@ func (t *translator) checkPackageStartup() {
 
 func (t *translator) checkStartupCode(path string, related map[string]string) {
 	fset := token.NewFileSet()
-	srcs, err := readDir(t.opts.goPackages[path].Dir)
+	srcs, err := t.opts.readPackage(path)
 	if err != nil {
 		t.unsupportedIn(t.files[0], "cross-package heap state with unexamined initializers in "+path, issuePackageHeap)
 		return

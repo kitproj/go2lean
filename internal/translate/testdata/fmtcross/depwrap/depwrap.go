@@ -1,16 +1,12 @@
-// Package depwrap gives package a a value of wraps.Wrap alone: no type of the
-// program that is an error has a method that is not pure, so the error is
-// the one of the String method of Wrap itself, which calls Error of an
-// interface (issue #731).
+// Package depwrap puts a value of package depshowfield in a type of package
+// depholder (issue #853).
 package depwrap
 
 import (
-	"example.com/fmtcross/a"
-	"example.com/fmtcross/wraps"
+	"example.com/fmtcross/depholder"
+	"example.com/fmtcross/depshowfield"
 )
 
-//lean:ensures result == 4
-func Run(w wraps.Wrap) int {
-	a.Show(w)
-	return a.Twice(2)
-}
+//lean:trusted
+//go:noinline
+func Field() depshowfield.IField { return depholder.Field{E: depshowfield.A{}} }

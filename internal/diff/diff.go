@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -132,13 +133,8 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(model)
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
-	for _, s := range res.Structs {
-		// A struct with a pointer or a function field has no inputs and no
-		// instance.
-		if supported(s.Type()) {
-			lean.WriteString(leanShowInstance(s))
-		}
-	}
+	lean.WriteString(leanResult)
+	lean.WriteString(leanShowInstances(res, calledFuncs(calls)))
 	if len(res.Any) > 0 {
 		lean.WriteString(leanShowAny(res.Any))
 	}
@@ -147,7 +143,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(leanHeapHelpers(res))
 	for i, c := range calls {
 		if c.scn != nil {
-			lean.WriteString(leanHeapAct(res, fmt.Sprintf("diffAct%d", i), c))
+			lean.WriteString(leanHeapAct(res, fmt.Sprintf("diffAct%d'", i), c))
 		}
 	}
 	// A do block with hundreds of lines nests too deep for the elaborator,
@@ -159,9 +155,26 @@ func Run(dir string, opts Options) (*Report, error) {
 		// as in the Go process; an error starts again from {}.
 		lean.WriteString(strings.ReplaceAll(leanStateRun, "Mem", res.MemName))
 	}
+	// Each call is a definition that the compiler does not inline: in one
+	// body it would compute two equal calls once, also of a function and of a
+	// wrapper that only calls it, and the placeholders of the second would be
+	// lost (issue #797).
 	for i, c := range calls {
+		def := fmt.Sprintf("\n@[noinline] def diffCall%d' ", i)
+		switch {
+		case c.scn != nil && res.State:
+			fmt.Fprintf(&lean, "%s(mem : %s) := diffRunState' (fun (s : String) => s) diffAct%d' mem\n", def, res.MemName, i)
+		case c.scn != nil:
+			fmt.Fprintf(&lean, "%s(_ : Unit) := diffResult' (fun (s : String) => s) ((diffAct%d').run' {})\n", def, i)
+		case res.State:
+			fmt.Fprintf(&lean, "%s(mem : %s) := %s\n", def, res.MemName, leanStateCall(c.fn, c.args))
+		default:
+			fmt.Fprintf(&lean, "%s(_ : Unit) := %s\n", def, leanCall(c.fn, c.args))
+		}
+	}
+	for i := range calls {
 		if i%partSize == 0 {
-			name := fmt.Sprintf("diffPart%d", i/partSize)
+			name := fmt.Sprintf("diffPart%d'", i/partSize)
 			parts = append(parts, name)
 			if res.State {
 				fmt.Fprintf(&lean, "\ndef %s (mem0 : %s) : IO %s := do\n  let mut mem := mem0\n", name, res.MemName, res.MemName)
@@ -169,19 +182,11 @@ func Run(dir string, opts Options) (*Report, error) {
 				fmt.Fprintf(&lean, "\ndef %s : IO Unit := do\n", name)
 			}
 		}
-		switch {
-		case c.scn != nil && res.State:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  let (out, mem') := diffRunState (fun (s : String) => s) diffAct%d mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
-		case c.scn != nil:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ showResult (fun (s : String) => s) ((diffAct%d).run' {}))\n", i, i)
-		case res.State:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  let (out, mem') := %s\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", leanStateCall(c.fn, c.args), i)
-		default:
-			fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
-			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ %s)\n", i, leanCall(c.fn, c.args))
+		fmt.Fprintf(&lean, "  IO.eprintln \"%s%d\"\n", callMarker, i)
+		if res.State {
+			fmt.Fprintf(&lean, "  let (out, mem') := diffCall%d' mem\n  mem := mem'\n  IO.println (\"RESULT %d \" ++ out)\n", i, i)
+		} else {
+			fmt.Fprintf(&lean, "  IO.println (\"RESULT %d \" ++ diffCall%d' ())\n", i, i)
 		}
 		if res.State && (i%partSize == partSize-1 || i == len(calls)-1) {
 			lean.WriteString("  return mem\n")
@@ -246,12 +251,12 @@ type call struct {
 func makeCalls(res *translate.Result, opts Options, only string) (calls []call, skipped []string, reasons map[string]string) {
 	reasons = map[string]string{}
 	rng := rand.New(rand.NewSource(opts.Seed))
-	testPkg = res.Package
+	setTestPkg(res)
 	var anyCases []translate.AnyCase
 	for _, c := range res.Any {
 		// Only the types that the test can make: a struct with a pointer
-		// field has no inputs.
-		if supported(c.Type) {
+		// field has no inputs, and one with no Lean name has no literal.
+		if leanPrints(c.Type) {
 			anyCases = append(anyCases, c)
 		}
 	}
@@ -289,7 +294,7 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 		}
 		_, _, heap := heapPtrs(fn)
 		for k := 0; k < opts.Cases; k++ {
-			g := &gen{rng: rng, small: fn.HasLoop, edge: k, anyCases: anyCases}
+			g := &gen{rng: rng, small: fn.HasLoop || fn.Recurses, tiny: fn.Recurses, edge: k, anyCases: anyCases}
 			var args []value
 			for _, p := range params {
 				args = append(args, g.value(p.Type()))
@@ -319,7 +324,25 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 // prints the result of each.
 func goTestSource(res *translate.Result, calls []call, holds map[string][]string) string {
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	debug, maxStack := "", ""
+	if slices.ContainsFunc(res.Funcs, func(fn translate.Func) bool { return fn.Recurses }) {
+		// A recursion that does not end is a fatal stack overflow in Go: at
+		// 128 MB, not at the 1 GB of the default, which takes seconds. The
+		// inputs of a recursive function are small.
+		debug = "\t\"runtime/debug\"\n"
+		maxStack = "func init() { debug.SetMaxStack(1 << 27) }\n\n"
+	}
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n"+debug+"\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	body := goTestBody(res, calls, holds)
+	goTest.WriteString(goDepImports(body))
+	goTest.WriteString(maxStack)
+	goTest.WriteString(body)
+	return goTest.String()
+}
+
+// goTestBody is goTestSource without the package clause and the imports.
+func goTestBody(res *translate.Result, calls []call, holds map[string][]string) string {
+	var goTest strings.Builder
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
@@ -497,6 +520,7 @@ type value struct {
 type gen struct {
 	rng   *rand.Rand
 	small bool // the function has a loop: keep values small
+	tiny  bool // the function is recursive, and can take 2^n calls: up to 20
 	edge  int  // the case number; the first cases use edge values
 
 	// earlier gives the integer values of this call so far, by type. A new
@@ -526,7 +550,10 @@ func (g *gen) int(t *types.Basic) value {
 	}
 	var edges []string
 	if g.small {
-		edges = []string{"0", "1", "2", "3", "7", "10", "16", "100"}
+		edges = []string{"0", "1", "2", "3", "7", "10", "16"}
+		if !g.tiny {
+			edges = append(edges, "100")
+		}
 		if !unsigned {
 			edges = append(edges, "-1", "-2", "-7")
 		}
@@ -540,6 +567,10 @@ func (g *gen) int(t *types.Basic) value {
 	switch {
 	case g.rng.Intn(2) == 0:
 		s = edges[g.rng.Intn(len(edges))]
+	case g.tiny && unsigned:
+		s = strconv.Itoa(g.rng.Intn(21))
+	case g.tiny:
+		s = strconv.Itoa(g.rng.Intn(41) - 20)
 	case g.small && unsigned:
 		s = strconv.FormatUint(min(uint64(g.rng.Intn(1001)), hiU), 10)
 	case g.small:
@@ -898,7 +929,19 @@ var (
 	testPkg   *types.Package
 )
 
+// qualifier qualifies a type in the Go test.
 func qualifier(p *types.Package) string {
+	if p == testPkg {
+		return ""
+	}
+	if goTestImports[p.Path()] {
+		return p.Name()
+	}
+	return goDepAlias(p.Path())
+}
+
+// messageQualifier qualifies a type in a message, as Go does.
+func messageQualifier(p *types.Package) string {
 	if p == testPkg {
 		return ""
 	}
@@ -952,7 +995,12 @@ func leanTypeName(t types.Type) string {
 	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() == testPkg && n.TypeArgs().Len() == 0 {
 		return translate.LeanName(n.Obj().Name())
 	}
-	return types.TypeString(t, qualifier)
+	if n, ok := types.Unalias(t).(*types.Named); ok {
+		if name := depNamed(n); name != "" {
+			return name
+		}
+	}
+	return types.TypeString(t, messageQualifier)
 }
 
 // The Go side prints each result with fmt.Sprint. A tuple is (a, b). The
@@ -1216,13 +1264,24 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 	return strings.Replace(b.String(), "\t\t_ = 0\n", "", 1)
 }
 
+// leanResult is showResult, which also gives the name of a recursive call
+// whose measure does not get smaller (see cutStop). The name of a definition
+// of the harness ends with ', which no Go name has, so that a function of the
+// package cannot have the same name.
+var leanResult = `
+def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
+  match x with
+  | .error (.panic m) => if m.startsWith ` + strconv.Quote(translate.StopPrefix) + ` then "panic " ++ m else "panic"
+  | x => showResult fmt x
+`
+
 func leanCall(fn translate.Func, args []value) string {
 	call := fn.Name
 	for _, a := range args {
 		call += " " + a.leanLit
 	}
 	call = runIO(fn, call)
-	return "showResult (" + leanShow(fn) + ") (" + call + ")"
+	return "diffResult' (" + leanShow(fn) + ") (" + call + ")"
 }
 
 // leanShow gives the Lean function that prints the results of fn.
@@ -1249,15 +1308,15 @@ func leanShow(fn translate.Func) string {
 // gives the text of the result and the next state: {} after an error, as
 // Go starts a new process after a panic (go2leanReset) or an exit.
 const leanStateRun = `
-def diffRunState {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
+def diffRunState' {α : Type} (fmt : α → String) (x : HeapM Mem α) (m : Mem) : String × Mem :=
   match x.run m with
   | .ok (v, m') => (fmt v, m')
-  | .error e => (showResult fmt (.error e), {})
+  | .error e => (diffResult' fmt (.error e), {})
 
-def diffRunPlain {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
+def diffRunPlain' {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : String × Mem :=
   match x with
   | .ok v => (fmt v, m)
-  | .error e => (showResult fmt (.error e), {})
+  | .error e => (diffResult' fmt (.error e), {})
 `
 
 // leanStateCall is leanCall in a package with a state: a function that
@@ -1272,9 +1331,9 @@ func leanStateCall(fn translate.Func, args []value) string {
 	}
 	show := leanShow(fn)
 	if fn.Heap {
-		return "diffRunState (" + show + ") (" + call + ") mem"
+		return "diffRunState' (" + show + ") (" + call + ") mem"
 	}
-	return "diffRunPlain (" + show + ") (" + call + ") mem"
+	return "diffRunPlain' (" + show + ") (" + call + ") mem"
 }
 
 // runIO gives the GoM term of a call: a function that reads an input runs
@@ -1318,22 +1377,37 @@ func callStringAs(fn translate.Func, args []value, plain bool) string {
 	return fn.Name + "(" + strings.Join(ss, ", ") + ")"
 }
 
+// noInstance is the text of a value in an any that the Lean side cannot print.
+// Go cannot give it, as go2leanEsc escapes each byte that is not ASCII. So
+// such a value always shows as a difference, never as an agreement.
+const noInstance = "«no instance»"
+
 // leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
 func leanShowAny(cases []translate.AnyCase) string {
 	var b strings.Builder
 	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n")
 	for _, c := range cases {
-		if supported(c.Type) {
+		if leanPrints(c.Type) {
 			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
 		} else {
-			fmt.Fprintf(&b, "  | .%s _ => \"?\"\n", c.Ctor)
+			fmt.Fprintf(&b, "  | .%s _ => %q\n", c.Ctor, noInstance)
 		}
 	}
 	b.WriteString("⟩\n")
 	return b.String()
 }
 
+// printsError tells if fmt prints a value of type t with its Error method.
+func printsError(t types.Type) bool {
+	return types.Implements(t, types.Universe.Lookup("error").Type().Underlying().(*types.Interface))
+}
+
 func leanShowInstance(s *types.TypeName) string {
+	return leanShowInstanceAs(s, translate.LeanName(s.Name()))
+}
+
+// leanShowInstanceAs is leanShowInstance with the Lean name of the type.
+func leanShowInstanceAs(s *types.TypeName, name string) string {
 	st := s.Type().Underlying().(*types.Struct)
 	var parts []string
 	for i := 0; i < st.NumFields(); i++ {
@@ -1343,11 +1417,11 @@ func leanShowInstance(s *types.TypeName) string {
 	if len(parts) > 0 {
 		body = `"{" ++ " ".intercalate [` + strings.Join(parts, ", ") + `] ++ "}"`
 	}
-	if types.Implements(s.Type(), types.Universe.Lookup("error").Type().Underlying().(*types.Interface)) {
+	if printsError(s.Type()) {
 		// fmt prints a value of an error type with its Error method.
 		body = "goShow (Err.textOf (toErr x))"
 	}
-	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", translate.LeanName(s.Name()), body)
+	return fmt.Sprintf("\ninstance : GoShow %s := ⟨fun x => %s⟩\n", name, body)
 }
 
 // noClosedTerms puts set_option compiler.extract_closed false before the

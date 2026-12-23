@@ -63,7 +63,7 @@ func Kind() int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(r.Gen, "Std.reflectValueOf (some (.int8") || !strings.Contains(r.Gen, "Std.reflectTypeOf (some (.int8") {
+	if !strings.Contains(r.Gen, "Std.reflectValueOfInt (.int8") || !strings.Contains(r.Gen, "Std.reflectTypeOf (some (.int8") {
 		t.Errorf("lost the dynamic int8 type in a known box:\n%s", r.Gen)
 	}
 }
@@ -71,6 +71,15 @@ func Kind() int {
 func TestReflectUnknownBoundaries(t *testing.T) {
 	for _, test := range []struct{ name, body, want string }{
 		{"opaque box", `func Read(x any) reflect.Kind {return reflect.ValueOf(any(x)).Kind()}`, "dynamic type is not known"},
+		{"opaque TypeOf", `func Read(x any) reflect.Kind {return reflect.TypeOf(any(x)).Kind()}`, "dynamic type is not known"},
+		{"effectful new shape", `type S struct{ N int }
+func Count() int {return 1}
+func Read() reflect.Kind {return reflect.TypeOf(S{N: Count()}).Kind()}`, "the defined type"},
+		{"runtime map size", `func Read(n int) reflect.Kind {
+ return reflect.TypeOf(make(map[string]any, n)).Kind()
+}`, "dynamic type is not known"},
+		{"ValueOf struct literal", `type S struct{}
+func Read() reflect.Kind {return reflect.ValueOf(S{}).Kind()}`, "the defined type"},
 		{"function value", `func observe(v reflect.Value) bool {return v.IsValid()}
 func Call() bool {f:=observe;return f(reflect.ValueOf(0))}`, "reflection helper used as a function value"},
 		{"exported metadata parameter", `func Read(t reflect.Type) reflect.Kind {return t.Kind()}`, "outside the represented metadata"},
@@ -103,13 +112,15 @@ func TestReflectDispatchUsesImportedMethods(t *testing.T) {
 type StructTag string
 
 func (StructTag) Get(string) string { return "custom" }
+func (StructTag) Lookup(string) (string, bool) { return "custom", true }
 func F() string { return StructTag("").Get("absent") }
+func G() (string, bool) { return StructTag("").Lookup("absent") }
 `
 	res, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(res.Gen, "Std.reflectStructTag") || !strings.Contains(res.Gen, "StructTag.Get") {
-		t.Fatalf("expected the local Get method:\n%s", res.Gen)
+		t.Fatalf("expected the local StructTag methods:\n%s", res.Gen)
 	}
 }

@@ -59,7 +59,7 @@ func NeedsPackage(dir string, opts Options) (res *NeedsResult, err error) {
 	if err != nil {
 		return nil, err
 	}
-	opts.Dir = dir
+	opts.Dir, opts.survey = dir, true
 	t, err := check(srcs, opts)
 	if err != nil {
 		return nil, err
@@ -121,7 +121,8 @@ func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 					e.Cause = cause
 					continue
 				}
-				if cause == nil {
+				// A measure that is missing leaves no name without a value.
+				if cause == nil && e.Msg != noMeasure {
 					cause = e
 				}
 				fs.Blockers = append(fs.Blockers, e)

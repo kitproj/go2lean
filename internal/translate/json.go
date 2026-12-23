@@ -128,15 +128,7 @@ func (t *translator) jsonMarshalTextHasBody(fd *ast.FuncDecl) bool {
 	if fd == nil || fd.Body == nil || t.defDirective(fd) != nil {
 		return false
 	}
-	if fd.Doc != nil {
-		for _, comment := range fd.Doc.List {
-			kind, _, _ := strings.Cut(comment.Text, " ")
-			if kind == "//lean:trusted" {
-				return false
-			}
-		}
-	}
-	return true
+	return !docHas(fd.Doc, "//lean:trusted")
 }
 
 // jsonMarshalTextErrorOnlyNil checks the wrapper's error result before it
@@ -235,7 +227,7 @@ func (f *funcCtx) jsonMarshalTextTerm(c *ast.CallExpr, fn *types.Func) string {
 func (t *translator) jsonTextCallbackReason(fn *types.Func, seen map[*types.Func]bool) string {
 	fn = fn.Origin()
 	if seen[fn] {
-		return "" // order rejects cycles
+		return "" // a recursive helper: its own translation checks the cycle
 	}
 	seen[fn] = true
 	fd := t.declOf(fn)
@@ -247,7 +239,7 @@ func (t *translator) jsonTextCallbackReason(fn *types.Func, seen map[*types.Func
 	case t.inputs[fn] || t.heapFuncs[fn]:
 		return fn.Name() + " does not run in GoM (it uses an input or shared state)"
 	case len(t.badReslices(fd.Body)) != 0:
-		// The normal may_panic taint walk does not see this implicit call.
+		// Go can return where the model panics, and the callback has no error.
 		return fn.Name() + " reslices beyond a statically known length (Go can use spare capacity)"
 	}
 	start, end := t.fset.Position(fd.Pos()), t.fset.Position(fd.End())
