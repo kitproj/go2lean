@@ -125,7 +125,7 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 		var tail []func()
 		for _, d := range file.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || system[info.Defs[fd.Name]] {
+			if !ok || fd.Body == nil || system[info.Defs[fd.Name]] || docHas(fd.Doc, "//lean:trusted") {
 				continue
 			}
 			l := &lifter{pkg: pkg, info: info, fset: fset, file: file, src: src, fd: fd, names: names, writers: writers}
