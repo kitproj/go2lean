@@ -135,10 +135,10 @@ abbrev Zero.spec : Prop :=
 
 /-- `func Named(n noop) bool` (input.go:70) -/
 def Named (n : noop) : GoM Bool := do
-  let m : noop := Function.const _ ({} : noop) Unit.unit
-  let mut s : Unit := Function.const _ (Unit.unit : Unit) n
-  s := Function.const _ (Unit.unit : Unit) m
-  return decide ((((Function.const _ ({} : noop) s) = n) ∧ (s = (Function.const _ (Unit.unit : Unit) n))) ∧ (n = (Function.const _ ({} : noop) Unit.unit)))
+  let m : noop := (fun _ => ({} : noop)) Unit.unit
+  let mut s : Unit := (fun _ => (Unit.unit : Unit)) n
+  s := (fun _ => (Unit.unit : Unit)) m
+  return decide (((((fun _ => ({} : noop)) s) = n) ∧ (s = ((fun _ => (Unit.unit : Unit)) n))) ∧ (n = ((fun _ => ({} : noop)) Unit.unit)))
 
 /-- The contract of `Named`. -/
 abbrev Named.spec : Prop :=

@@ -191,7 +191,7 @@ func (t *translator) convertInterface(at ast.Node, v string, from, to types.Type
 		// struct{} and a named type with no fields: the value has no part
 		// to keep, but Go evaluates it.
 		if _, ok := to.Underlying().(*types.Struct); ok {
-			return "(Function.const _ (" + t.zero(to, at) + " : " + t.leanType(to, at) + ") " + atom(v) + ")"
+			return "((fun _ => (" + t.zero(to, at) + " : " + t.leanType(to, at) + ")) " + atom(v) + ")"
 		}
 	}
 	if it == nil || types.Identical(from, to) {
