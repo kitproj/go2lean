@@ -150,9 +150,6 @@ func Command(s []string) error { return exec.Command(s[0], s[1:]...).Run() }
 func Log(s []int) { slog.Info("a", "b", s) }
 
 //lean:trusted
-func Joins(s []error) error { return errors.Join(s...) }
-
-//lean:trusted
 func Kind(x any) string { return reflect.ValueOf(x).Kind().String() }
 
 //lean:trusted

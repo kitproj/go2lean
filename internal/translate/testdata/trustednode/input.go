@@ -1,10 +1,12 @@
 // Package trustednode has //lean:trusted functions that write a node of the
 // heap through a pointer whose type is not *Node: the frame does not say that
-// the node is the same (issue #891). Read is the only one that keeps it.
+// the node is the same (issue #891). Read keeps it. The last
+// functions give an error back: it has no memory of a parameter (issue #909).
 package trustednode
 
 import (
 	"encoding/json"
+	"errors"
 	"unsafe"
 )
 
@@ -49,6 +51,16 @@ func Elem(p *Node) { *(*int)(unsafe.Pointer(uintptr(unsafe.Pointer(&p.Y[0])))) =
 
 //lean:trusted
 func Read(p *Node) int { q := p.Next; return p.X + q.X }
+
+//lean:trusted
+func Joins(s []error) error { return errors.Join(s...) }
+
+type P struct{ X int }
+
+// Load writes p. The package has no error type that can hold p.
+//
+//lean:trusted
+func Load(b []byte, p *P) error { return json.Unmarshal(b, p) }
 
 //lean:requires p != nil
 //lean:ensures result == old(p.X)

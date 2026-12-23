@@ -14,6 +14,11 @@ structure Node where
   Next : (Option (Ref Node)) := none
   deriving Repr, Inhabited
 
+/-- `type P struct` -/
+structure P where
+  X : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -33,7 +38,7 @@ instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode :=
 @[simp, go_simp, heap_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
     HasStore.setStore h s = { h with heapNode := s } := rfl
 
-/-- `func Convert(p *Node)` (input.go:19), trusted: go2lean did not translate its body. -/
+/-- `func Convert(p *Node)` (input.go:21), trusted: go2lean did not translate its body. -/
 opaque Convert (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Convert" fun _ => default
 
@@ -48,7 +53,7 @@ abbrev Convert.spec : Prop :=
 axiom Convert.trusted : Convert.spec
 go_spec Convert.trusted
 
-/-- `func Named(p *Node)` (input.go:22), trusted: go2lean did not translate its body. -/
+/-- `func Named(p *Node)` (input.go:24), trusted: go2lean did not translate its body. -/
 opaque Named (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Named" fun _ => default
 
@@ -63,7 +68,7 @@ abbrev Named.spec : Prop :=
 axiom Named.trusted : Named.spec
 go_spec Named.trusted
 
-/-- `func Embedded(p *Node)` (input.go:25), trusted: go2lean did not translate its body. -/
+/-- `func Embedded(p *Node)` (input.go:27), trusted: go2lean did not translate its body. -/
 opaque Embedded (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Embedded" fun _ => default
 
@@ -78,7 +83,7 @@ abbrev Embedded.spec : Prop :=
 axiom Embedded.trusted : Embedded.spec
 go_spec Embedded.trusted
 
-/-- `func Slice(p *Node)` (input.go:28), trusted: go2lean did not translate its body. -/
+/-- `func Slice(p *Node)` (input.go:30), trusted: go2lean did not translate its body. -/
 opaque Slice' (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Slice'" fun _ => default
 
@@ -93,7 +98,7 @@ abbrev Slice'.spec : Prop :=
 axiom Slice'.trusted : Slice'.spec
 go_spec Slice'.trusted
 
-/-- `func Clear(p *Node)` (input.go:31), trusted: go2lean did not translate its body. -/
+/-- `func Clear(p *Node)` (input.go:33), trusted: go2lean did not translate its body. -/
 opaque Clear (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Clear" fun _ => default
 
@@ -108,7 +113,7 @@ abbrev Clear.spec : Prop :=
 axiom Clear.trusted : Clear.spec
 go_spec Clear.trusted
 
-/-- `func Pointer(p *Node)` (input.go:34), trusted: go2lean did not translate its body. -/
+/-- `func Pointer(p *Node)` (input.go:36), trusted: go2lean did not translate its body. -/
 opaque Pointer (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Pointer" fun _ => default
 
@@ -123,7 +128,7 @@ abbrev Pointer.spec : Prop :=
 axiom Pointer.trusted : Pointer.spec
 go_spec Pointer.trusted
 
-/-- `func Near(p *Node)` (input.go:37), trusted: go2lean did not translate its body. -/
+/-- `func Near(p *Node)` (input.go:39), trusted: go2lean did not translate its body. -/
 opaque Near (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Near" fun _ => default
 
@@ -138,7 +143,7 @@ abbrev Near.spec : Prop :=
 axiom Near.trusted : Near.spec
 go_spec Near.trusted
 
-/-- `func set[T any](p *T)` (input.go:39) -/
+/-- `func set[T any](p *T)` (input.go:41) -/
 def set' {T : Type} [Inhabited T] (p : (Option T)) : GoM (Option T) := do
   let mut p_1 := p
   let z : T := default
@@ -150,7 +155,7 @@ abbrev set'.spec : Prop :=
   ∀ {T : Type} [Inhabited T] (p : (Option T)),
     ⦃ True ⦄ set' (T := T) p ⦃ fun _ => True ⦄
 
-/-- `func Generic(p *Node)` (input.go:42), trusted: go2lean did not translate its body. -/
+/-- `func Generic(p *Node)` (input.go:44), trusted: go2lean did not translate its body. -/
 opaque Generic (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Generic" fun _ => default
 
@@ -165,7 +170,7 @@ abbrev Generic.spec : Prop :=
 axiom Generic.trusted : Generic.spec
 go_spec Generic.trusted
 
-/-- `func Decode(p *Node)` (input.go:45), trusted: go2lean did not translate its body. -/
+/-- `func Decode(p *Node)` (input.go:47), trusted: go2lean did not translate its body. -/
 opaque Decode (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Decode" fun _ => default
 
@@ -180,7 +185,7 @@ abbrev Decode.spec : Prop :=
 axiom Decode.trusted : Decode.spec
 go_spec Decode.trusted
 
-/-- `func Elem(p *Node)` (input.go:48), trusted: go2lean did not translate its body. -/
+/-- `func Elem(p *Node)` (input.go:50), trusted: go2lean did not translate its body. -/
 opaque Elem (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Elem" fun _ => default
 
@@ -195,7 +200,7 @@ abbrev Elem.spec : Prop :=
 axiom Elem.trusted : Elem.spec
 go_spec Elem.trusted
 
-/-- `func Read(p *Node) int` (input.go:51), trusted: go2lean did not translate its body. -/
+/-- `func Read(p *Node) int` (input.go:53), trusted: go2lean did not translate its body. -/
 opaque Read (p : (Option (Ref Node))) : (HeapM Mem) Int64 :=
   placeholder "Read" fun _ => default
 
@@ -211,7 +216,36 @@ abbrev Read.spec : Prop :=
 axiom Read.trusted : Read.spec
 go_spec Read.trusted
 
-/-- `func Run(p *Node) int` (input.go:55) -/
+/-- `func Joins(s []error) error` (input.go:56), trusted: go2lean did not translate its body. -/
+opaque Joins (s : (Slice (Option Go2Lean.Err))) : (HeapM Mem) (Option Go2Lean.Err) :=
+  placeholder "Joins" fun _ => default
+
+/-- The contract of `Joins`. -/
+abbrev Joins.spec : Prop :=
+  ∀ (s : (Slice (Option Go2Lean.Err))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Joins s
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode = h0.heapNode) ⦄
+
+/-- The contract of `Joins` is trusted (//lean:trusted). -/
+axiom Joins.trusted : Joins.spec
+go_spec Joins.trusted
+
+/-- `func Load(b []byte, p *P) error` (input.go:63), trusted: go2lean did not translate its body. -/
+opaque Load (b : (Slice UInt8)) (p : (Option P)) : GoM ((Option Go2Lean.Err) × (Option P)) :=
+  placeholder "Load" fun _ => default
+
+/-- The contract of `Load`. -/
+abbrev Load.spec : Prop :=
+  ∀ (b : (Slice UInt8)) (p : (Option P)),
+    ⦃ True ⦄ Load b p ⦃ fun _ => True ⦄
+
+/-- The contract of `Load` is trusted (//lean:trusted). -/
+axiom Load.trusted : Load.spec
+go_spec Load.trusted
+
+/-- `func Run(p *Node) int` (input.go:67) -/
 def Run (p : (Option (Ref Node))) : (HeapM Mem) Int64 := do
   let _ ← Convert p
   return (← Heap.load p).X

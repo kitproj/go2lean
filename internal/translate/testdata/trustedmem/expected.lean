@@ -473,20 +473,7 @@ abbrev Log.spec : Prop :=
 axiom Log.trusted : Log.spec
 go_spec Log.trusted
 
-/-- `func Joins(s []error) error` (input.go:153), trusted: go2lean did not translate its body. -/
-opaque Joins (s : (Slice (Option Go2Lean.Err))) : GoM (Option Go2Lean.Err) :=
-  placeholder "Joins" fun _ => default
-
-/-- The contract of `Joins`. -/
-abbrev Joins.spec : Prop :=
-  ∀ (s : (Slice (Option Go2Lean.Err))),
-    ⦃ True ⦄ Joins s ⦃ fun _ => True ⦄
-
-/-- The contract of `Joins` is trusted (//lean:trusted). -/
-axiom Joins.trusted : Joins.spec
-go_spec Joins.trusted
-
-/-- `func Kind(x any) string` (input.go:156), trusted: go2lean did not translate its body. -/
+/-- `func Kind(x any) string` (input.go:153), trusted: go2lean did not translate its body. -/
 opaque Kind (x : GoAny) : GoM GoString :=
   placeholder "Kind" fun _ => default
 
@@ -499,7 +486,7 @@ abbrev Kind.spec : Prop :=
 axiom Kind.trusted : Kind.spec
 go_spec Kind.trusted
 
-/-- `func Size[T any](x T) int` (input.go:159), trusted: go2lean did not translate its body. -/
+/-- `func Size[T any](x T) int` (input.go:156), trusted: go2lean did not translate its body. -/
 opaque Size {T : Type} [Inhabited T] (x : T) : GoM Int64 :=
   placeholder "Size" fun _ => default
 
@@ -512,7 +499,7 @@ abbrev Size.spec : Prop :=
 axiom Size.trusted : Size.spec
 go_spec Size.trusted
 
-/-- `func Say(w io.Writer, e error)` (input.go:162), trusted: go2lean did not translate its body. -/
+/-- `func Say(w io.Writer, e error)` (input.go:159), trusted: go2lean did not translate its body. -/
 opaque Say (w : Go2Lean.Writer) (e : (Option Go2Lean.Err)) : GoIO Unit :=
   placeholder "Say" fun _ => default
 
@@ -525,7 +512,7 @@ abbrev Say.spec : Prop :=
 axiom Say.trusted : Say.spec
 go_spec Say.trusted
 
-/-- `func Run(s []int, b []byte) int` (input.go:165) -/
+/-- `func Run(s []int, b []byte) int` (input.go:162) -/
 def Run (s : (Slice Int64)) (b : (Slice UInt8)) : GoM (Int64 × (Slice Int64) × (Slice UInt8)) := do
   let mut s_1 := s
   let mut b_1 := b

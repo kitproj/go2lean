@@ -142,6 +142,13 @@ func (f *funcCtx) checkTrustedWrites() {
 	fn := t.funcObj(f.fd)
 	for i, p := range allParams(f.sig) {
 		use := t.paramUses[fn][i]
+		if where := t.carries(f.sig, p); where != "" && use&(usedWrite|usedResult) != 0 {
+			what := "the //lean:trusted function " + f.fd.Name.Name + " can put the memory of its parameter " + p.Name() + " in " + where
+			t.unsupportedFix(f.fd, what,
+				what+": the model of an error, a function or an interface of the standard library has no memory, so it does not see that another function writes the parameter through it (issue #909)",
+				"Copy the parameter in the code that calls the function, or do not give this value back.")
+			return
+		}
 		if _, ok := p.Type().Underlying().(*types.Slice); ok && use&usedAppend != 0 {
 			what := "the //lean:trusted function " + f.fd.Name.Name + " can append to its parameter " + p.Name()
 			t.unsupportedFix(f.fd, what,
@@ -158,6 +165,74 @@ func (f *funcCtx) checkTrustedWrites() {
 			"Give the function the slice, the map or a pointer, or the parts that it needs (numbers and strings).")
 		return
 	}
+}
+
+// carries tells where a function with the signature sig can give the memory of
+// its parameter p back in a value whose model has no memory: "its result", or
+// another parameter that it can write. It is "" if there is no such place.
+func (t *translator) carries(sig *types.Signature, p *types.Var) string {
+	for i := 0; i < sig.Results().Len(); i++ {
+		if t.hides(sig.Results().At(i).Type(), p.Type()) {
+			return "its result"
+		}
+	}
+	for _, q := range allParams(sig) {
+		switch q.Type().Underlying().(type) {
+		case *types.Slice, *types.Map, *types.Pointer:
+			if q != p && holdsVisible(q.Type()) && t.hides(q.Type(), p.Type()) {
+				return "its parameter " + q.Name()
+			}
+		}
+	}
+	return ""
+}
+
+// hides tells if a value of type ty can have an opaque value that holds
+// memory of a value of the type param.
+func (t *translator) hides(ty, param types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) {
+		switch _, isFunc := ty.Underlying().(*types.Signature); {
+		case isError(ty):
+			found = found || t.errorHolds(param)
+		case isFunc, types.IsInterface(ty) && opaque(ty):
+			found = true
+		}
+	})
+	return found
+}
+
+// errorHolds tells if an error can hold memory of a value of the type param:
+// the program has a type of an error with memory in it, or the value can
+// have an error or a pointer that is one.
+func (t *translator) errorHolds(param types.Type) (found bool) {
+	isErr := func(ty types.Type) bool {
+		m, _, _ := types.LookupFieldOrMethod(types.NewPointer(ty), true, t.pkg, "Error")
+		return m != nil
+	}
+	typesIn(param, func(ty types.Type) {
+		found = found || isTypeParam(ty) || types.IsInterface(ty) && !opaque(ty) || !types.IsInterface(ty) && isErr(ty)
+	})
+	if found {
+		return true
+	}
+	check := func(o types.Object) {
+		tn, ok := o.(*types.TypeName)
+		if !ok || types.IsInterface(tn.Type()) || isTypeParam(tn.Type()) {
+			return
+		}
+		if ty := types.Unalias(tn.Type()); isErr(ty) {
+			found = found || !opaque(ty)
+		}
+	}
+	for _, o := range t.info.Defs {
+		check(o)
+	}
+	for _, p := range t.programImports() {
+		for _, n := range p.Scope().Names() {
+			check(p.Scope().Lookup(n))
+		}
+	}
+	return found
 }
 
 // paramUse gives what the function fn does with the memory of its argument
@@ -441,6 +516,18 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		case *ast.ReturnStmt:
 			if b.inLit(p) {
 				return usedWrite // the caller of the function literal gets it
+			}
+			// A deferred function literal can use a named result after this.
+			res := t.funcObj(b.fd).Type().(*types.Signature).Results()
+			to := flowState{opaque: st.opaque, whole: st.whole}
+			if i := slices.Index(p.Results, e); len(p.Results) == res.Len() {
+				flow(res.At(i), to)
+			} else {
+				for i := 0; i < res.Len(); i++ {
+					if holdsVisible(res.At(i).Type()) {
+						flow(res.At(i), to)
+					}
+				}
 			}
 			return use | usedResult
 		case *ast.RangeStmt:
