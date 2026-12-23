@@ -33,26 +33,62 @@ func (f *funcCtx) checkPairs(lc *localCopies, writes []writeAt, seen map[token.P
 		c.writes[w.at] = append(c.writes[w.at], w)
 	}
 	fd := f.fd
-	sig, ft, fn := f.sig, fd.Type, (*types.Func)(nil)
+	var sig *types.Signature
+	var ft *ast.FuncType
+	var fn *types.Func
 	var inout []int
-	if body != fd.Body {
-		c.lit = true
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.FuncLit); ok && lit.Body == body {
-				sig, _ = t.info.Types[lit].Type.(*types.Signature)
-				ft = lit.Type
-			}
-			return true
-		})
-	} else {
-		fn = t.funcObj(fd)
+	if fd != nil && body == fd.Body {
+		sig, ft, fn = f.sig, fd.Type, t.funcObj(fd)
 		inout = t.inout[fn]
+	} else {
+		c.lit = true
+		find := func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				if n.Body == body {
+					sig, _ = t.typeOf(n).(*types.Signature)
+					ft = n.Type
+				}
+			case *ast.FuncDecl:
+				// The Less method of a sort type, as a function literal.
+				if n.Body == body {
+					sig, _ = t.info.Defs[n.Name].Type().(*types.Signature)
+					ft = n.Type
+				}
+			}
+			return sig == nil
+		}
+		for _, file := range t.files {
+			ast.Inspect(file, find)
+		}
+		if sig == nil {
+			t.unsupportedShared(body, "a function body that the check of shared memory does not find", RuleHeap)
+			return
+		}
 	}
 	fl := t.newPairFlow(body, sig, ft, inout)
+	// The body of a trusted function has no model: only its summary counts.
+	// Nor is there a second error for a body that has one.
+	if fd != nil && docHas(fd.Doc, "//lean:trusted") || f.hasError(body) {
+		fl.run(t.globalPairs())
+		f.checkFuncPairs(fl, fn, c)
+		return
+	}
 	fl.check = c
 	fl.run(t.globalPairs())
-	f.checkFuncPairs(fl, fn)
+	f.checkFuncPairs(fl, fn, c)
 	fl.checkPacked()
+}
+
+// hasError tells whether the translation has an error in the body.
+func (f *funcCtx) hasError(body *ast.BlockStmt) bool {
+	from, to := f.t.fset.Position(body.Pos()), f.t.fset.Position(body.End())
+	for _, e := range f.t.errs {
+		if e.Pos.Filename == from.Filename && e.Pos.Offset >= from.Offset && e.Pos.Offset < to.Offset {
+			return true
+		}
+	}
+	return false
 }
 
 // checkPacked rejects a call of a variadic function that writes the memory
@@ -229,8 +265,8 @@ func (fl *pairFlow) checkGlobals(s shareState, dests map[int]pairDest, at ast.No
 	}
 	pos := fl.t.fset.Position(at.Pos())
 	for _, d := range dests {
-		if !isGlobalVar(d.at.v) || c.seen[pos] {
-			continue
+		if !isGlobalVar(d.at.v) || c.seen[pos] || isIOReader(fl.typeAt(d.at)) {
+			continue // the model of an io.Reader has no memory (checkReaderState)
 		}
 		for _, r := range s.sorted() {
 			for _, r := range []sharePair{r, r.flip()} {
@@ -276,13 +312,22 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 			if !ghost && !fl.inout[u] && !isGlobalVar(u) {
 				continue
 			}
-			if !isGlobalVar(u) && fl.onlyParam(r) {
-				continue // only for some types T: the caller knows (stores)
+			if !isGlobalVar(u) && (fl.onlyParam(r) || fl.isFunc(r.a) || fl.isFunc(r.b)) {
+				continue // only for some types T, or the variables that a function value reads: the caller checks its writes (stores)
 			}
 			c.seen[pos] = true
 			fl.t.unsupportedShared(at, "the parameter "+fl.name(r.a)+", which the caller gets back, holds memory that has a second name, "+fl.name(r.b)+": in Go a write through one name is seen through the other, and the model gives the caller two copies (store a new value)", RuleHeap)
 		}
 	}
+}
+
+func (fl *pairFlow) isFunc(p sharePlace) bool {
+	ty := fl.typeAt(p)
+	if ty == nil {
+		return false
+	}
+	_, ok := ty.Underlying().(*types.Signature)
+	return ok
 }
 
 // onlyParam tells whether the memory of the pair r is in values whose type is
@@ -306,9 +351,8 @@ func (fl *pairFlow) holdsNow(p sharePlace) bool {
 // other where the caller does not know the function: a function literal, a
 // function or a method used as a value, and a method that an interface can
 // call.
-func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func) {
+func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 	t := f.t
-	c := fl.check
 	const what = " whose results share memory with each other: the caller cannot know it, and the model gives it two copies (return a copy of the memory)"
 	reject := func(at ast.Node, s string) {
 		if pos := t.fset.Position(at.Pos()); !c.seen[pos] {
@@ -356,7 +400,6 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func) {
 		})
 	}
 	scan(f.fd.Body)
-	f.checkDepPairs(reject)
 	if fn == nil {
 		return
 	}
@@ -382,68 +425,6 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func) {
 			}
 		}
 	}
-}
-
-// checkDepPairs rejects a call through an interface that a method of another
-// package can implement, if the results of the method share memory with each
-// other: that package does not know the interface.
-func (f *funcCtx) checkDepPairs(reject func(ast.Node, string)) {
-	t := f.t
-	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
-		c, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		s, ok := t.info.Selections[sel]
-		if !ok || s.Kind() != types.MethodVal || !types.IsInterface(s.Recv()) || !t.depSelfMethod(sel.Sel.Name) {
-			return true
-		}
-		reject(c, "a call through an interface that can call a method "+sel.Sel.Name+" of another package")
-		return true
-	})
-}
-
-// depSelfMethod tells whether a type of another package of the program has a
-// method with this name whose results share memory with each other.
-func (t *translator) depSelfMethod(name string) bool {
-	seen := map[*types.Package]bool{}
-	found := false
-	var scan func(p *types.Package)
-	scan = func(p *types.Package) {
-		if seen[p] || found || p != t.pkg && !t.isDep(p) {
-			return
-		}
-		seen[p] = true
-		if p != t.pkg {
-			for _, n := range p.Scope().Names() {
-				tn, ok := p.Scope().Lookup(n).(*types.TypeName)
-				if !ok {
-					continue
-				}
-				named, ok := types.Unalias(tn.Type()).(*types.Named)
-				if !ok {
-					continue
-				}
-				for i := 0; i < named.NumMethods(); i++ {
-					if m := named.Method(i); m.Name() == name {
-						if sum, ok := t.shareSumOf(m); ok {
-							_, _, self := selfShares(sum)
-							found = found || self
-						}
-					}
-				}
-			}
-		}
-		for _, q := range p.Imports() {
-			scan(q)
-		}
-	}
-	scan(t.pkg)
-	return found
 }
 
 // interfaceMethod tells whether an interface that the package can see has a

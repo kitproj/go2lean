@@ -321,7 +321,7 @@ func (fl *pairFlow) value(e ast.Expr) shareVal {
 		}
 		if sel.Kind() != types.FieldVal {
 			// A method value holds its receiver.
-			return fl.inside(fl.value(x.X), 0)
+			return fl.inside(fl.receiver(x, sel), 0)
 		}
 		if steps, ok := fl.fieldSteps(x); ok {
 			return fl.value(x.X).part(steps...).copied()
@@ -520,32 +520,7 @@ func (fl *pairFlow) args(c *ast.CallExpr, sig *types.Signature) []shareVal {
 	var out []shareVal
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
 		if s, ok := t.info.Selections[sel]; ok && s.Kind() == types.MethodVal {
-			ptr := false
-			if sig != nil && sig.Recv() != nil {
-				_, ptr = sig.Recv().Type().Underlying().(*types.Pointer)
-			}
-			// The embedded fields of a promoted method.
-			steps, xt, ok := stepsOf(t.typeOf(sel.X), s.Index()[:len(s.Index())-1])
-			if !ok {
-				steps, xt = nil, t.typeOf(sel.X)
-			}
-			_, xptr := xt.Underlying().(*types.Pointer)
-			recv := fl.value(sel.X)
-			if p, ok := fl.place(sel.X); ok {
-				recv = shareVal{leaves: []shareLeaf{{src: p.at(steps...), exact: true}}}
-			} else {
-				recv = recv.part(steps...)
-			}
-			switch {
-			case ptr && !xptr:
-				recv = recv.under("*")
-				for i := range recv.leaves {
-					recv.leaves[i].cell = true
-				}
-			case !ptr && xptr && !types.IsInterface(xt):
-				recv = recv.part("*").copied()
-			}
-			out = append(out, recv)
+			out = append(out, fl.receiver(sel, s))
 		}
 	}
 	n := -1
@@ -564,6 +539,37 @@ func (fl *pairFlow) args(c *ast.CallExpr, sig *types.Signature) []shareVal {
 		out = append(out, rest)
 	}
 	return out
+}
+
+// receiver gives the value that the receiver of the method sel gets: s is
+// the selection of sel.
+func (fl *pairFlow) receiver(sel *ast.SelectorExpr, s *types.Selection) shareVal {
+	ptr := false
+	if sig, ok := s.Obj().Type().(*types.Signature); ok && sig.Recv() != nil {
+		_, ptr = sig.Recv().Type().Underlying().(*types.Pointer)
+	}
+	// The embedded fields of a promoted method.
+	steps, xt, ok := stepsOf(fl.t.typeOf(sel.X), s.Index()[:len(s.Index())-1])
+	if !ok {
+		steps, xt = nil, fl.t.typeOf(sel.X)
+	}
+	_, xptr := xt.Underlying().(*types.Pointer)
+	recv := shareVal{}
+	if p, ok := fl.place(sel.X); ok {
+		recv.leaves = []shareLeaf{{src: p.at(steps...), exact: true}}
+	} else {
+		recv = fl.value(sel.X).part(steps...)
+	}
+	switch {
+	case ptr && !xptr:
+		recv = recv.under("*")
+		for i := range recv.leaves {
+			recv.leaves[i].cell = true
+		}
+	case !ptr && xptr && !types.IsInterface(xt):
+		recv = recv.part("*").copied()
+	}
+	return recv
 }
 
 // call gives the results of a call.
@@ -621,18 +627,28 @@ func (fl *pairFlow) call(c *ast.CallExpr) shareVal {
 	var out shareVal
 	if sum, ok := fl.summary(c, fn, sig); ok {
 		out = fl.instance(c, sum, args)
+	} else if sums, ok := fl.implSummaries(c); ok {
+		// A method of an interface: one of its implementations.
+		for _, sum := range sums {
+			out.add(fl.instance(c, sum, args))
+		}
 	} else if fn != nil && !t.isProgramFunc(fn) {
 		out = fl.library(c, fn, args, held, tys)
 	} else {
 		// A function that is not known: each result can hold any part of
 		// each argument. No two parts of the results share memory with
-		// each other because of the function (checkFuncPairs).
-		if fn == nil {
-			args = append(args, fl.value(c.Fun))
-		}
-		for _, i := range held {
+		// each other because of the function (checkFuncPairs), and a
+		// function literal cannot return memory that it captures. A
+		// function with no body can do anything.
+		for n, i := range held {
 			for k, a := range args {
 				out.add(fl.inside(a, fl.group+k).under(sumRes + strconv.Itoa(i)))
+			}
+			for _, j := range held[:n] {
+				if fn != nil && fn.Type().(*types.Signature).Recv() == nil {
+					out.rels = append(out.rels, sharePair{a: sharePlace{nil, []string{sumRes + strconv.Itoa(i)}},
+						b: sharePlace{nil, []string{sumRes + strconv.Itoa(j)}}, aLong: true, bLong: true})
+				}
 			}
 		}
 	}
@@ -662,6 +678,26 @@ func (fl *pairFlow) summary(c *ast.CallExpr, fn *types.Func, sig *types.Signatur
 		fl.used[fn] = true
 	}
 	return t.shareSumOf(fn)
+}
+
+// implSummaries gives the summaries of the methods that a call through an
+// interface can call, if they are all known.
+func (fl *pairFlow) implSummaries(c *ast.CallExpr) ([]shareState, bool) {
+	if it, _ := fl.t.ifaceCall(c); it == nil {
+		return nil, false
+	}
+	var out []shareState
+	for _, m := range fl.t.implMethods(c) {
+		if m.Pkg() == fl.t.pkg {
+			fl.used[m.Origin()] = true
+		}
+		sum, ok := fl.t.shareSumOf(m)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, sum)
+	}
+	return out, true
 }
 
 // shareSumOf gives the summary of a function of the program.
@@ -835,6 +871,8 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 		return all(true) // bytes.Cut
 	}
 	switch fn.Pkg().Path() + "." + funcKey(fn) {
+	case "encoding/csv.NewReader", "encoding/csv.NewWriter":
+		return shareVal{} // csv.go accepts only the uses that the model has
 	case "cmp.Or":
 		return all(false) // one of the arguments
 	case "fmt.Errorf", "errors.Join", "errors.Unwrap":
@@ -1626,13 +1664,6 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 		c, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
-		}
-		if isPkgFunc(fl.t.info, c, "errors", "As") && len(c.Args) == 2 {
-			// errors.As(err, &e): e is one of the errors in err.
-			if p, ok := fl.writePlace(c.Args[1]); ok {
-				d := map[int]pairDest{0: {at: p}}
-				s = fl.assign(s, d, fl.inside(fl.value(c.Args[0]), 0).under(sumRes+"0"))
-			}
 		}
 		for _, a := range fl.t.inoutArgs(c) {
 			p, ok := fl.writePlace(a)
