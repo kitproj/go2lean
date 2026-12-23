@@ -170,7 +170,7 @@ func (b *bodyFlow) sortedKeys(id *ast.Ident) bool {
 func (b *bodyFlow) anyOrder(n *ast.RangeStmt) bool {
 	t := b.t
 	key, _ := n.Key.(*ast.Ident)
-	fine := true
+	fine, memory := true, false
 	ops := map[types.Object]token.Token{}
 	// adds records x op= …: with two operators the order can change x.
 	adds := func(x ast.Expr, op token.Token) {
@@ -211,11 +211,13 @@ func (b *bodyFlow) anyOrder(n *ast.RangeStmt) bool {
 			case token.ADD_ASSIGN, token.OR_ASSIGN, token.AND_ASSIGN, token.XOR_ASSIGN:
 				adds(s.Lhs[0], s.Tok)
 			case token.ASSIGN:
+				memory = true
 				switch l := s.Lhs[0].(type) {
 				case *ast.IndexExpr:
 					_, isMap := t.typeOf(l.X).Underlying().(*types.Map)
 					id, _ := l.Index.(*ast.Ident)
-					fine = fine && isMap && isIdent(l.X) && id != nil && key != nil && t.info.Uses[id] == t.info.Defs[key] && t.info.Defs[key] != nil
+					fine = fine && isMap && isIdent(l.X) && id != nil && key != nil && t.info.Uses[id] == t.info.Defs[key] && t.info.Defs[key] != nil &&
+						!slices.ContainsFunc(b.uses[t.info.ObjectOf(id).(*types.Var)], b.isTarget)
 				case *ast.Ident:
 					c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
 					fine = fine && ok && isBuiltinCall(t.info, c, "append") && types.ExprString(c.Args[0]) == l.Name && b.sortsNext(n, t.info.Uses[l])
@@ -230,7 +232,35 @@ func (b *bodyFlow) anyOrder(n *ast.RangeStmt) bool {
 		}
 	}
 	stmt(n.Body)
-	return fine
+	return fine && !b.readsAlias(n, memory)
+}
+
+// readsAlias tells if the loop n over a map can read, with another name, what
+// it writes: a variable through a pointer, or with memory (the loop writes
+// elements) an element or the length of a slice or a map.
+func (b *bodyFlow) readsAlias(n *ast.RangeStmt, memory bool) (reads bool) {
+	t := b.t
+	ast.Inspect(n.Body, func(x ast.Node) bool {
+		switch x := x.(type) {
+		case *ast.StarExpr:
+			reads = true
+		case *ast.SelectorExpr:
+			s := t.info.Selections[x]
+			reads = reads || s != nil && s.Indirect()
+		case *ast.IndexExpr:
+			reads = reads || memory && !b.isTargetExpr(x)
+		case *ast.CallExpr:
+			reads = reads || memory && isBuiltinCall(t.info, x, "len") && !isString(t.typeOf(x.Args[0]))
+		}
+		return true
+	})
+	return reads
+}
+
+// isTargetExpr tells if the code gives the place e a value.
+func (b *bodyFlow) isTargetExpr(e ast.Expr) bool {
+	as, ok := b.parent[e].(*ast.AssignStmt)
+	return ok && slices.Contains(as.Lhs, e)
 }
 
 // readsOuterWrites tells if e reads a variable that the loop n writes, other

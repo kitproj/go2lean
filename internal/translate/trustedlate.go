@@ -158,7 +158,7 @@ func (b *bodyFlow) joined(n ast.Node, c *ast.CallExpr) bool {
 			return false
 		}
 		v := b.localVar(sel.X)
-		return v != nil && b.groupUses(v, false) && b.waits(n, v)
+		return v != nil && b.ownGroup(v) && b.groupUses(v, false) && b.waits(n, v)
 	}
 	lit, ok := ast.Unparen(c.Fun).(*ast.FuncLit)
 	if !ok || len(lit.Body.List) == 0 {
@@ -180,7 +180,25 @@ func (b *bodyFlow) joined(n ast.Node, c *ast.CallExpr) bool {
 		return false
 	}
 	v := b.localVar(sel.X)
-	return v != nil && b.groupUses(v, true) && b.waits(n, v)
+	return v != nil && b.ownGroup(v) && b.groupUses(v, true) && b.waits(n, v)
+}
+
+// ownGroup tells if no other code has the group v, if it is a sync.WaitGroup:
+// v is not a pointer, or its declaration makes the group. Else the other code
+// can call Done, and Wait returns too early.
+func (b *bodyFlow) ownGroup(v *types.Var) (own bool) {
+	if _, ok := v.Type().Underlying().(*types.Pointer); !ok || !isWaitGroup(v.Type()) {
+		return true
+	}
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				own = own || b.isVar(l, v) && b.newValue(as.Rhs[i], v)
+			}
+		}
+		return true
+	})
+	return own
 }
 
 func isWaitGroup(ty types.Type) bool {
@@ -281,7 +299,7 @@ func (b *bodyFlow) countsGo(c *ast.CallExpr, v *types.Var) bool {
 	}
 	n := types.ExprString(ast.Unparen(c.Args[0]))
 	switch b.t.typeOf(r.X).Underlying().(type) {
-	case *types.Slice, *types.Array, *types.Map:
+	case *types.Slice: // not a map, which the loop can make longer
 		n = types.ExprString(c.Args[0])
 		if n != "len("+types.ExprString(r.X)+")" {
 			return false
