@@ -23,7 +23,7 @@ func TestFmtCross(t *testing.T) {
 		"unexp", "unexperr", "bodyonly", "bodysees", "ifacefield", "crossfield",
 		"generr", "generrok", "generrfmt", "callmodelerr", "crosserr", "crossquiet",
 		"ptrarg", "ptrargok", "errinside", "errinsideown", "errhidden", "errinsideok", "errbroken", "twoifaces",
-		"held", "signature", "signatureok", "errhook", "errwrapok"} {
+		"held", "signature", "signatureok", "errhook", "errwrapok", "crossinside", "crossinsideok"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string

@@ -887,15 +887,23 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 func (t *translator) errorInside() func(l *localType) string {
 	var hook string
 	var holder types.Type
-	w := t.hookWalk(false, map[types.Type]bool{}, &hook, &holder)
-	visit := w.visit
-	w.visit = func(ty types.Type) bool { return !t.ofDependency(ty) && visit(ty) }
+	w := t.insideWalk(&hook, &holder)
 	return func(l *localType) string {
 		if !l.methods["Error"] || !t.fmtReachInside(l, w) {
 			return ""
 		}
 		return "it can hold a value of type " + types.TypeString(holder, t.qualifier) + ", which can have an effect: " + t.found(hook, holder).why
 	}
+}
+
+// insideWalk is hookWalk for the values inside a type of a dependency. It leaves
+// the methods of the types of the dependencies to depLocalTypes: from here,
+// their bodies are not known.
+func (t *translator) insideWalk(hook *string, holder *types.Type) *fmtWalk {
+	w := t.hookWalk(false, map[types.Type]bool{}, hook, holder)
+	visit := w.visit
+	w.visit = func(ty types.Type) bool { return !t.ofDependency(ty) && visit(ty) }
+	return w
 }
 
 // ofDependency tells if ty is a named type of another package, or a pointer to
