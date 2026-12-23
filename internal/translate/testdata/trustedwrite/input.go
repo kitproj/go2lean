@@ -61,7 +61,10 @@ func Closure(p P) { f := func() []int { return p.S }; f()[0] = 2 }
 type cell struct{ s []int }
 
 //lean:trusted
-func Pointer(p P) { x := &cell{}; y := x; x.s = p.S; y.s[0] = 2 }
+func Pointer(p P) { y := &cell{}; x := y; x.s = p.S; y.s[0] = 2 }
 
 //lean:trusted
 func Copy(p P) { a := make([][]int, 1); copy(a, [][]int{p.S}); a[0][0] = 2 }
+
+//lean:trusted
+func CopyTo(p P) { copy(p.S, []int{2}) }
