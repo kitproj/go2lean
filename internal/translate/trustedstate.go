@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -176,6 +177,14 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 			return true
 		}
 		u.uses = u.uses || t.heapDirect(n)
+		for _, tn := range t.otherNodePlaces(n) {
+			u.uses = true
+			u.eff.write(tn, "*")
+			u.eff.allocs[tn] = true
+			if tn.Pkg() != t.pkg {
+				u.deps[tn.Pkg().Path()] = tn.Pkg()
+			}
+		}
 		switch n := n.(type) {
 		case *ast.Ident:
 			if v, ok := t.info.Uses[n].(*types.Var); ok && isGlobalVar(v) && holdsCode(v.Type()) && (v.Pkg() == t.pkg || t.isDep(v.Pkg())) {
@@ -192,10 +201,13 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 				u.calls[f] = true
 			}
 		case *ast.CallExpr:
+			if t.callsReflect(n) {
+				u.dynamic[anyMethod] = true
+			}
 			t.argsState(u, n)
 		}
 		if e, ok := n.(ast.Expr); ok {
-			if tn, f := t.nodePlace(e); tn != nil && b.memory(e, true, nil) != 0 {
+			if tn, f := t.nodePlace(e); tn != nil && b.memory(e, flowState{shared: true}) != 0 {
 				u.eff.write(tn, f) // &p.f, or the slice p.f, in a call
 			}
 		}
@@ -239,7 +251,7 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 			u.given[fn.Origin()] = append(u.given[fn.Origin()], stores...)
 			continue
 		}
-		known := fn != nil && t.onlyReads(fn, c)
+		known := fn != nil && t.onlyReads(fn, c) && !t.writesArg(fn, c, a)
 		if len(stores) > 0 {
 			u.uses = true
 		}
@@ -269,7 +281,143 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 // them other than the ones of libraryCalls.
 func (t *translator) onlyReads(fn *types.Func, c *ast.CallExpr) bool {
 	_, ok := stdReadsOf(fn)
+	if fn.Pkg().Path() == "reflect" && fn.Name() == "ValueOf" {
+		return false // the result can call each method, and write through a pointer
+	}
 	return ok || fn.Pkg().Path() == "errors" || !t.otherModule(fn.Pkg()) && t.modelsCall(c)
+}
+
+// callsReflect tells if c calls a function of reflect that can call a method
+// of a value. A write through a reflect.Value is one of the call of
+// reflect.ValueOf that made it (onlyReads).
+func (t *translator) callsReflect(c *ast.CallExpr) bool {
+	fn := t.callee(c)
+	return fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && !t.onlyReads(fn, c)
+}
+
+// otherNodePlaces gives the marked types whose nodes the code can write at n
+// without a place that nodePlace sees: the type of the pointer is not *T.
+//
+//   - a pointer to another type with the same underlying type, a named pointer
+//     type, or a type parameter that can be one;
+//   - a pointer in an embedded field;
+//   - a generic function or type of the program with the type argument T, which
+//     has *T as a pointer to its type parameter;
+//   - unsafe, which gives each address.
+func (t *translator) otherNodePlaces(n ast.Node) []*types.TypeName {
+	var out []*types.TypeName
+	if e, ok := n.(ast.Expr); ok {
+		if tv := t.info.Types[e]; tv.IsValue() {
+			out = t.otherPointers(tv.Type)
+		}
+	}
+	switch n := n.(type) {
+	case *ast.SelectorExpr:
+		if s := t.info.Selections[n]; s != nil {
+			ty := s.Recv()
+			for _, i := range s.Index()[:len(s.Index())-1] {
+				if p, ok := ty.Underlying().(*types.Pointer); ok {
+					ty = p.Elem()
+				}
+				st, ok := ty.Underlying().(*types.Struct)
+				if !ok {
+					break
+				}
+				ty = st.Field(i).Type()
+				if tn := heapPtrElem(ty); tn != nil {
+					out = append(out, tn.Obj())
+				}
+			}
+		}
+	case *ast.Ident:
+		if fn, ok := t.info.Uses[n].(*types.Func); ok && (fn.Pkg() == t.pkg || t.isDep(fn.Pkg())) {
+			out = append(out, t.markedArgs(t.info.Instances[n].TypeArgs)...)
+		}
+		if o := t.info.Uses[n]; o != nil && o.Pkg() == types.Unsafe && !slices.Contains([]string{"Sizeof", "Alignof", "Offsetof"}, o.Name()) {
+			out = append(out, t.markedTypes()...)
+		}
+	}
+	return out
+}
+
+// markedArgs gives the marked types T that are type arguments, and those that
+// a type argument has another pointer to.
+func (t *translator) markedArgs(args *types.TypeList) (out []*types.TypeName) {
+	for i := 0; i < args.Len(); i++ {
+		if n := heapNamed(args.At(i)); n != nil {
+			out = append(out, n.Obj())
+		}
+		out = append(out, t.otherPointers(args.At(i))...)
+	}
+	return out
+}
+
+// otherPointers gives the marked types T for which a value of type ty can
+// have an address of a node with a type that is not *T.
+func (t *translator) otherPointers(ty types.Type) []*types.TypeName {
+	if out, ok := t.otherPtrs[ty]; ok {
+		return out
+	}
+	if t.otherPtrs == nil {
+		t.otherPtrs = map[types.Type][]*types.TypeName{}
+	}
+	t.otherPtrs[ty] = nil // a type that contains itself
+	var out []*types.TypeName
+	add := func(ty types.Type) {
+		p, ok := ty.Underlying().(*types.Pointer)
+		if !ok || isHeapPtr(ty) {
+			return
+		}
+		if n := heapNamed(p.Elem()); n != nil {
+			out = append(out, n.Obj())
+			return
+		}
+		if isTypeParam(p.Elem()) {
+			return
+		}
+		for _, tn := range t.markedTypes() {
+			if types.IdenticalIgnoreTags(p.Elem().Underlying(), tn.Type().Underlying()) {
+				out = append(out, tn)
+			}
+		}
+	}
+	typesIn(ty, func(ty types.Type) {
+		if tp, ok := ty.(*types.TypeParam); ok {
+			i, _ := tp.Constraint().Underlying().(*types.Interface)
+			for k := 0; i != nil && k < i.NumEmbeddeds(); k++ {
+				terms := []types.Type{i.EmbeddedType(k)}
+				if u, ok := terms[0].(*types.Union); ok {
+					terms = nil
+					for j := 0; j < u.Len(); j++ {
+						terms = append(terms, u.Term(j).Type())
+					}
+				}
+				for _, term := range terms {
+					if n := heapPtrElem(term); n != nil {
+						out = append(out, n.Obj())
+					} else {
+						add(term)
+					}
+				}
+			}
+			return
+		}
+		if n, ok := ty.(*types.Named); ok && n.TypeArgs().Len() > 0 && (n.Obj().Pkg() == t.pkg || t.isDep(n.Obj().Pkg())) {
+			out = append(out, t.markedArgs(n.TypeArgs())...)
+		}
+		add(ty)
+	})
+	t.otherPtrs[ty] = out
+	return out
+}
+
+// writesArg tells if go2lean knows that the function fn of the standard
+// library writes the argument a of the call c.
+func (t *translator) writesArg(fn *types.Func, c *ast.CallExpr, a ast.Expr) bool {
+	if r, ok := stdReadsOf(fn); ok {
+		return r.to > 0 && slices.Index(c.Args, a) >= r.to // a function
+	}
+	return slices.ContainsFunc(t.inoutArgs(c), func(w ast.Expr) bool { return a.Pos() <= w.Pos() && w.End() <= a.End() })
 }
 
 // nodePlace gives the marked type and the field, or "*", if e is a field of a
@@ -281,6 +429,9 @@ func (t *translator) nodePlace(e ast.Expr) (*types.TypeName, string) {
 			return nil, ""
 		}
 		if n := heapPtrElem(t.typeOf(x.X)); n != nil {
+			if len(t.info.Selections[x].Index()) > 1 {
+				return n.Obj(), "*" // a field of an embedded struct
+			}
 			return n.Obj(), x.Sel.Name
 		}
 	case *ast.StarExpr:

@@ -609,8 +609,9 @@ type translator struct {
 	// paramUses is what each function can do with the memory of its
 	// parameters (trustedbody.go), if the package has a trusted function.
 	paramUses map[*types.Func][]memUse
+	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
 	// openMethods is of opensMethod.
-	openMethods map[string]bool
+	openMethods map[string][]types.Type
 	// stateUses is what each function can do to the state (trustedstate.go),
 	// for the trusted functions and for the packages that import this one.
 	stateUses map[*types.Func]*stateUse

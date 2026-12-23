@@ -1,0 +1,4 @@
+input.go:25:1: unsupported: the //lean:trusted function F can write the memory in its parameter x of type J: go2lean does not know that each use of the parameter in the body only reads it, and the model gives back the final value only of a slice, a map or a pointer (issue #892)
+    Give the function the slice, the map or a pointer, or the parts that it needs (numbers and strings).
+input.go:46:1: unsupported: the //lean:trusted function Assign can write the memory in its parameter x of type L: go2lean does not know that each use of the parameter in the body only reads it, and the model gives back the final value only of a slice, a map or a pointer (issue #892)
+    Give the function the slice, the map or a pointer, or the parts that it needs (numbers and strings).

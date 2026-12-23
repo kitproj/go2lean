@@ -30,3 +30,8 @@ func (B) Put(s []int) {}
 //
 //lean:trusted
 func Call(j J, s []int) { j.Put(s) }
+
+// D writes the slice.
+type D struct{ X int }
+
+func (D) Fill(s []int) { s[0] = 2 }

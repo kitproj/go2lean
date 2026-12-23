@@ -22,6 +22,9 @@ structure fill where
   X : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type raw []byte` -/
+abbrev raw := (Slice UInt8)
+
 /-- `type list []int` -/
 abbrev list := (Slice Int64)
 
@@ -45,7 +48,7 @@ inductive L where
   | .nil => true
   | _ => false
 
-/-- `func Closure(s []int)` (input.go:23), trusted: go2lean did not translate its body. -/
+/-- `func Closure(s []int)` (input.go:24), trusted: go2lean did not translate its body. -/
 opaque Closure (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Closure" fun _ => default
 
@@ -58,7 +61,7 @@ abbrev Closure.spec : Prop :=
 axiom Closure.trusted : Closure.spec
 go_spec Closure.trusted
 
-/-- `func Var(s []int)` (input.go:26), trusted: go2lean did not translate its body. -/
+/-- `func Var(s []int)` (input.go:27), trusted: go2lean did not translate its body. -/
 opaque Var (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Var" fun _ => default
 
@@ -71,7 +74,7 @@ abbrev Var.spec : Prop :=
 axiom Var.trusted : Var.spec
 go_spec Var.trusted
 
-/-- `func Reflect(s []int)` (input.go:29), trusted: go2lean did not translate its body. -/
+/-- `func Reflect(s []int)` (input.go:30), trusted: go2lean did not translate its body. -/
 opaque Reflect (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Reflect" fun _ => default
 
@@ -84,7 +87,7 @@ abbrev Reflect.spec : Prop :=
 axiom Reflect.trusted : Reflect.spec
 go_spec Reflect.trusted
 
-/-- `func Swap(s []int)` (input.go:32), trusted: go2lean did not translate its body. -/
+/-- `func Swap(s []int)` (input.go:33), trusted: go2lean did not translate its body. -/
 opaque Swap (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Swap" fun _ => default
 
@@ -97,7 +100,7 @@ abbrev Swap.spec : Prop :=
 axiom Swap.trusted : Swap.spec
 go_spec Swap.trusted
 
-/-- `func Clear(m map[int]int)` (input.go:35), trusted: go2lean did not translate its body. -/
+/-- `func Clear(m map[int]int)` (input.go:36), trusted: go2lean did not translate its body. -/
 opaque Clear (m : (GoMap Int64 Int64)) : GoM (GoMap Int64 Int64) :=
   placeholder "Clear" fun _ => default
 
@@ -110,7 +113,7 @@ abbrev Clear.spec : Prop :=
 axiom Clear.trusted : Clear.spec
 go_spec Clear.trusted
 
-/-- `func Scan(p *P)` (input.go:38), trusted: go2lean did not translate its body. -/
+/-- `func Scan(p *P)` (input.go:39), trusted: go2lean did not translate its body. -/
 opaque Scan (p : (Option P)) : GoM (Option P) :=
   placeholder "Scan" fun _ => default
 
@@ -123,7 +126,7 @@ abbrev Scan.spec : Prop :=
 axiom Scan.trusted : Scan.spec
 go_spec Scan.trusted
 
-/-- `func Pointers(s []int)` (input.go:41), trusted: go2lean did not translate its body. -/
+/-- `func Pointers(s []int)` (input.go:42), trusted: go2lean did not translate its body. -/
 opaque Pointers (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Pointers" fun _ => default
 
@@ -136,7 +139,7 @@ abbrev Pointers.spec : Prop :=
 axiom Pointers.trusted : Pointers.spec
 go_spec Pointers.trusted
 
-/-- `func helper(s []int) []int` (input.go:50) -/
+/-- `func helper(s []int) []int` (input.go:51) -/
 def helper (s : (Slice Int64)) : GoM (Slice Int64) := do
   return (← s.slice 0 1)
 
@@ -145,7 +148,7 @@ abbrev helper.spec : Prop :=
   ∀ (s : (Slice Int64)),
     ⦃ True ⦄ helper s ⦃ fun _ => True ⦄
 
-/-- `func Helper(s []int)` (input.go:48), trusted: go2lean did not translate its body. -/
+/-- `func Helper(s []int)` (input.go:49), trusted: go2lean did not translate its body. -/
 opaque Helper (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Helper" fun _ => default
 
@@ -158,7 +161,7 @@ abbrev Helper.spec : Prop :=
 axiom Helper.trusted : Helper.spec
 go_spec Helper.trusted
 
-/-- `func Defer(s []int)` (input.go:53), trusted: go2lean did not translate its body. -/
+/-- `func Defer(s []int)` (input.go:54), trusted: go2lean did not translate its body. -/
 opaque Defer (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Defer" fun _ => default
 
@@ -171,7 +174,7 @@ abbrev Defer.spec : Prop :=
 axiom Defer.trusted : Defer.spec
 go_spec Defer.trusted
 
-/-- `func ( T) Same(s []int) []int` (input.go:59) -/
+/-- `func ( T) Same(s []int) []int` (input.go:60) -/
 def T.Same (arg0 : T) (s : (Slice Int64)) : GoM (Slice Int64) := do
   return s
 
@@ -186,7 +189,7 @@ abbrev T.Same.spec : Prop :=
   | .nil => throw (.panic "invalid memory address or nil pointer dereference")
   | .T v => T.Same v a0
 
-/-- `func Dynamic(i I, s []int)` (input.go:62), trusted: go2lean did not translate its body. -/
+/-- `func Dynamic(i I, s []int)` (input.go:63), trusted: go2lean did not translate its body. -/
 opaque Dynamic (i : I) (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Dynamic" fun _ => default
 
@@ -199,7 +202,7 @@ abbrev Dynamic.spec : Prop :=
 axiom Dynamic.trusted : Dynamic.spec
 go_spec Dynamic.trusted
 
-/-- `func Inc(s []int)` (input.go:65), trusted: go2lean did not translate its body. -/
+/-- `func Inc(s []int)` (input.go:66), trusted: go2lean did not translate its body. -/
 opaque Inc (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Inc" fun _ => default
 
@@ -212,7 +215,7 @@ abbrev Inc.spec : Prop :=
 axiom Inc.trusted : Inc.spec
 go_spec Inc.trusted
 
-/-- `func Range(s []int)` (input.go:68), trusted: go2lean did not translate its body. -/
+/-- `func Range(s []int)` (input.go:69), trusted: go2lean did not translate its body. -/
 opaque Range (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Range" fun _ => default
 
@@ -225,7 +228,7 @@ abbrev Range.spec : Prop :=
 axiom Range.trusted : Range.spec
 go_spec Range.trusted
 
-/-- `func named(s []int) (r []int)` (input.go:77), trusted: go2lean did not translate its body. -/
+/-- `func named(s []int) (r []int)` (input.go:78), trusted: go2lean did not translate its body. -/
 opaque named (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "named" fun _ => default
 
@@ -238,7 +241,7 @@ abbrev named.spec : Prop :=
 axiom named.trusted : named.spec
 go_spec named.trusted
 
-/-- `func Named(s []int)` (input.go:74), trusted: go2lean did not translate its body. -/
+/-- `func Named(s []int)` (input.go:75), trusted: go2lean did not translate its body. -/
 opaque Named (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Named" fun _ => default
 
@@ -251,7 +254,7 @@ abbrev Named.spec : Prop :=
 axiom Named.trusted : Named.spec
 go_spec Named.trusted
 
-/-- `func ( fill) Write(p []byte) (int, error)` (input.go:81) -/
+/-- `func ( fill) Write(p []byte) (int, error)` (input.go:82) -/
 def fill.Write (arg0 : fill) (p : (Slice UInt8)) : GoM (Int64 × (Option Go2Lean.Err) × (Slice UInt8)) := do
   let mut p_1 := p
   p_1 ← p_1.set 0 2
@@ -262,7 +265,7 @@ abbrev fill.Write.spec : Prop :=
   ∀ (arg0 : fill) (p : (Slice UInt8)),
     ⦃ True ⦄ fill.Write arg0 p ⦃ fun _ => True ⦄
 
-/-- `func Writer(p []byte)` (input.go:84), trusted: go2lean did not translate its body. -/
+/-- `func Writer(p []byte)` (input.go:85), trusted: go2lean did not translate its body. -/
 opaque Writer (p : (Slice UInt8)) : GoIO (Slice UInt8) :=
   placeholder "Writer" fun _ => default
 
@@ -275,7 +278,44 @@ abbrev Writer.spec : Prop :=
 axiom Writer.trusted : Writer.spec
 go_spec Writer.trusted
 
-/-- `func MarshalText() ([]byte, error)` (input.go:89), trusted: go2lean did not translate its body. -/
+/-- `func ( raw) UnmarshalJSON(b []byte) error` (input.go:89) -/
+def raw.UnmarshalJSON (arg0 : raw) (b : (Slice UInt8)) : GoM ((Option Go2Lean.Err) × (Slice UInt8)) := do
+  let mut b_1 := b
+  b_1 ← b_1.set 0 2
+  return ((none : Option Go2Lean.Err), b_1)
+
+/-- The contract of `UnmarshalJSON`. -/
+abbrev raw.UnmarshalJSON.spec : Prop :=
+  ∀ (arg0 : raw) (b : (Slice UInt8)),
+    ⦃ True ⦄ raw.UnmarshalJSON arg0 b ⦃ fun _ => True ⦄
+
+/-- `func Unmarshal(s []byte)` (input.go:92), trusted: go2lean did not translate its body. -/
+opaque Unmarshal (s : (Slice UInt8)) : GoM (Slice UInt8) :=
+  placeholder "Unmarshal" fun _ => default
+
+/-- The contract of `Unmarshal`. -/
+abbrev Unmarshal.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ True ⦄ Unmarshal s ⦃ fun _ => True ⦄
+
+/-- The contract of `Unmarshal` is trusted (//lean:trusted). -/
+axiom Unmarshal.trusted : Unmarshal.spec
+go_spec Unmarshal.trusted
+
+/-- `func WriteTo(s []byte)` (input.go:97), trusted: go2lean did not translate its body. -/
+opaque WriteTo (s : (Slice UInt8)) : GoIO (Slice UInt8) :=
+  placeholder "WriteTo" fun _ => default
+
+/-- The contract of `WriteTo`. -/
+abbrev WriteTo.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ WriteTo s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `WriteTo` is trusted (//lean:trusted). -/
+axiom WriteTo.trusted : WriteTo.spec
+go_spec WriteTo.trusted
+
+/-- `func MarshalText() ([]byte, error)` (input.go:102), trusted: go2lean did not translate its body. -/
 opaque list.MarshalText (l : list) : GoM ((Slice UInt8) × (Option Go2Lean.Err) × list) :=
   placeholder "list.MarshalText" fun _ => default
 
@@ -288,7 +328,7 @@ abbrev list.MarshalText.spec : Prop :=
 axiom list.MarshalText.trusted : list.MarshalText.spec
 go_spec list.MarshalText.trusted
 
-/-- `func Print(l list)` (input.go:92), trusted: go2lean did not translate its body. -/
+/-- `func Print(l list)` (input.go:105), trusted: go2lean did not translate its body. -/
 opaque Print (l : list) : GoM list :=
   placeholder "Print" fun _ => default
 
@@ -301,7 +341,7 @@ abbrev Print.spec : Prop :=
 axiom Print.trusted : Print.spec
 go_spec Print.trusted
 
-/-- `func Sum(b []byte) int` (input.go:97), trusted: go2lean did not translate its body. -/
+/-- `func Sum(b []byte) int` (input.go:110), trusted: go2lean did not translate its body. -/
 opaque Sum (b : (Slice UInt8)) : GoM Int64 :=
   placeholder "Sum" fun _ => default
 
@@ -314,7 +354,7 @@ abbrev Sum.spec : Prop :=
 axiom Sum.trusted : Sum.spec
 go_spec Sum.trusted
 
-/-- `func Text(s []int, m map[string]int) string` (input.go:100), trusted: go2lean did not translate its body. -/
+/-- `func Text(s []int, m map[string]int) string` (input.go:113), trusted: go2lean did not translate its body. -/
 opaque Text (s : (Slice Int64)) (m : (GoMap GoString Int64)) : GoM GoString :=
   placeholder "Text" fun _ => default
 
@@ -327,7 +367,7 @@ abbrev Text.spec : Prop :=
 axiom Text.trusted : Text.spec
 go_spec Text.trusted
 
-/-- `func JSON(p *P) string` (input.go:103), trusted: go2lean did not translate its body. -/
+/-- `func JSON(p *P) string` (input.go:116), trusted: go2lean did not translate its body. -/
 opaque JSON (p : (Option P)) : GoM GoString :=
   placeholder "JSON" fun _ => default
 
@@ -340,7 +380,7 @@ abbrev JSON.spec : Prop :=
 axiom JSON.trusted : JSON.spec
 go_spec JSON.trusted
 
-/-- `func Sorted(s []int) []int` (input.go:106), trusted: go2lean did not translate its body. -/
+/-- `func Sorted(s []int) []int` (input.go:119), trusted: go2lean did not translate its body. -/
 opaque Sorted (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Sorted" fun _ => default
 
@@ -353,7 +393,7 @@ abbrev Sorted.spec : Prop :=
 axiom Sorted.trusted : Sorted.spec
 go_spec Sorted.trusted
 
-/-- `func Save(b []byte)` (input.go:109), trusted: go2lean did not translate its body. -/
+/-- `func Save(b []byte)` (input.go:122), trusted: go2lean did not translate its body. -/
 opaque Save (b : (Slice UInt8)) : GoIO Unit :=
   placeholder "Save" fun _ => default
 
@@ -366,7 +406,7 @@ abbrev Save.spec : Prop :=
 axiom Save.trusted : Save.spec
 go_spec Save.trusted
 
-/-- `func ( T) Len(s []int) int` (input.go:113) -/
+/-- `func ( T) Len(s []int) int` (input.go:126) -/
 def T.Len (arg0 : T) (s : (Slice Int64)) : GoM Int64 := do
   return s.len
 
@@ -381,7 +421,7 @@ abbrev T.Len.spec : Prop :=
   | .nil => throw (.panic "invalid memory address or nil pointer dereference")
   | .T v => T.Len v a0
 
-/-- `func Length(l L, s []int) int` (input.go:116), trusted: go2lean did not translate its body. -/
+/-- `func Length(l L, s []int) int` (input.go:129), trusted: go2lean did not translate its body. -/
 opaque Length (l : L) (s : (Slice Int64)) : GoM Int64 :=
   placeholder "Length" fun _ => default
 
@@ -394,7 +434,7 @@ abbrev Length.spec : Prop :=
 axiom Length.trusted : Length.spec
 go_spec Length.trusted
 
-/-- `func Run(s []int, i I) int` (input.go:119) -/
+/-- `func Run(s []int, i I) int` (input.go:132) -/
 def Run (s : (Slice Int64)) (i : I) : GoM (Int64 × (Slice Int64)) := do
   let mut s_1 := s
   if s_1.len < 2 then

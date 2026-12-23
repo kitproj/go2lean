@@ -5,6 +5,7 @@
 package trustedwriteok
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -82,6 +83,18 @@ func (fill) Write(p []byte) (int, error) { p[0] = 2; return 1, nil }
 
 //lean:trusted
 func Writer(p []byte) { var w io.Writer = fill{}; w.Write(p) }
+
+type raw []byte
+
+func (raw) UnmarshalJSON(b []byte) error { b[0] = 2; return nil }
+
+//lean:trusted
+func Unmarshal(s []byte) { var r raw; json.Unmarshal(s, &r) }
+
+// WriteTo gives the bytes to the Write of fill.
+//
+//lean:trusted
+func WriteTo(s []byte) { bytes.NewReader(s).WriteTo(fill{}) }
 
 type list []int
 
