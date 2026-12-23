@@ -291,10 +291,19 @@ func (t *translator) errorHook(errType *types.Interface) (string, types.Type) {
 			return h, m.ty
 		}
 	}
+	inside := t.errorInside()
 	for _, l := range t.depLocalTypes() {
 		if l.hook.name != "" && l.implements(errType) {
 			t.fmtWhy = l.hook.why
 			return l.hook.name, l.hook.holder
+		}
+		// Its Error can print a value that its package does not see (issue
+		// #878).
+		if l.implements(errType) {
+			if why := inside(&l); why != "" {
+				t.fmtWhy = "Error method that is not pure: " + why
+				return "Error", l.ty
+			}
 		}
 	}
 	return "", nil
@@ -849,13 +858,14 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 	}
 	// The types that this package does not see (issue #856). Only Error()
 	// string of an interface gets here.
+	inside := t.errorInside()
 	for _, l := range t.depLocalTypes() {
 		if !l.implements(iface) {
 			continue
 		}
 		why := l.errWhy
 		if why == "" {
-			why = t.errorInside(&l)
+			why = inside(&l)
 		}
 		if why != "" {
 			return "it calls " + name + " of an interface, and " + types.TypeString(l.ty, t.qualifier) + " has one that is not pure: " + why
@@ -864,24 +874,25 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 	return ""
 }
 
-// errorInside gives why the method Error() string of l, a type of a
+// errorInside gives a function that tells why the method Error() string of l, a type of a
 // dependency, is not pure for a value with a type of this package in one of
 // its interfaces, or "" if it is, or if l has none. The rule in the package of
 // l does not see such a type (issue #870). The types of the dependencies are in
-// depLocalTypes, with what their package knows of their methods.
-func (t *translator) errorInside(l *localType) string {
-	if !l.methods["Error"] {
-		return ""
-	}
+// depLocalTypes, with what their package knows of their methods. The calls of
+// the function share one walk: what one of them passed has no such type, so the
+// next ones need not follow it again. A caller stops at the first reason.
+func (t *translator) errorInside() func(l *localType) string {
 	var hook string
 	var holder types.Type
 	w := t.hookWalk(false, map[types.Type]bool{}, &hook, &holder)
 	visit := w.visit
 	w.visit = func(ty types.Type) bool { return !t.ofDependency(ty) && visit(ty) }
-	if !t.fmtReachInside(l, w) {
-		return ""
+	return func(l *localType) string {
+		if !l.methods["Error"] || !t.fmtReachInside(l, w) {
+			return ""
+		}
+		return "it can hold a value of type " + types.TypeString(holder, t.qualifier) + ", which can have an effect: " + t.found(hook, holder).why
 	}
-	return "it can hold a value of type " + types.TypeString(holder, t.qualifier) + ", which can have an effect: " + t.found(hook, holder).why
 }
 
 // ofDependency tells if ty is a named type of another package, or a pointer to
@@ -935,12 +946,13 @@ func (t *translator) errorCallEffect() string {
 				return types.TypeString(m.ty, t.qualifier) + ": " + why
 			}
 		}
+		inside := t.errorInside()
 		for _, l := range t.depLocalTypes() {
 			if l.errWhy != "" && l.errDropped {
 				return types.TypeString(l.ty, t.qualifier) + ": " + l.errWhy
 			}
 			// Also if the model has l: it does not know the type inside.
-			if why := t.errorInside(&l); why != "" {
+			if why := inside(&l); why != "" {
 				return types.TypeString(l.ty, t.qualifier) + ": " + why
 			}
 		}

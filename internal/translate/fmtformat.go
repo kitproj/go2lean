@@ -419,14 +419,27 @@ func (t *translator) fmtReach(ty types.Type, w *fmtWalk) bool {
 // set of method names.
 //
 // The String or Error method of a type can also print or call what fmt does
-// not reach, such as an unexported field, so for a type that has one these are
-// the interfaces of all its fields (issue #870).
+// not reach, such as an unexported field, so for each type that has one, ty or
+// a type that fmt reaches from it, these are the interfaces of all its fields
+// (issues #870, #877). It can also get such a field of a type of its package
+// with a type assertion of an interface that it holds.
 func (t *translator) fmtInterfaces(ty types.Type) (out []*types.Interface) {
-	w := &fmtWalk{seen: map[types.Type]bool{}, visit: func(types.Type) bool { return false }, local: func(*localType) bool { return false }}
-	t.fmtReach(ty, w)
-	if hasTextMethod(ty) {
-		heldInterfaces(ty, map[types.Type]bool{}, func(u *types.Interface) { t.fmtReachInterface(u, false, w) })
+	held := map[types.Type]bool{}
+	w := &fmtWalk{seen: map[types.Type]bool{}, local: func(*localType) bool { return false }}
+	var follow func(*types.Interface)
+	follow = func(u *types.Interface) {
+		t.fmtReachInterface(u, false, w)
+		for _, m := range t.implementers(u, false) {
+			heldInterfaces(m.ty, held, follow)
+		}
 	}
+	w.visit = func(ty types.Type) bool {
+		if hasTextMethod(ty) {
+			heldInterfaces(ty, held, follow)
+		}
+		return false
+	}
+	t.fmtReach(ty, w)
 	keys := make([]string, 0, len(w.ifaces))
 	for k := range w.ifaces {
 		keys = append(keys, k)
@@ -523,11 +536,9 @@ func (t *translator) fmtReachInterface(u *types.Interface, byName bool, w *fmtWa
 	if w.ifaces[key] == nil {
 		w.ifaces[key] = u
 	}
-	for _, m := range t.methodTypes() {
-		if u.NumMethods() == 0 && m.named != nil || u.NumMethods() > 0 && (m.implements(u) || byName && hasMethodsOf(m.ty, u)) {
-			if t.fmtReach(m.ty, w) {
-				return true
-			}
+	for _, m := range t.implementers(u, byName) {
+		if t.fmtReach(m.ty, w) {
+			return true
 		}
 	}
 	ls := t.depLocalTypes()
@@ -537,6 +548,32 @@ func (t *translator) fmtReachInterface(u *types.Interface, byName bool, w *fmtWa
 		}
 	}
 	return false
+}
+
+// implementersKey is a key of translator.implementersOf.
+type implementersKey struct {
+	u      *types.Interface
+	byName bool
+}
+
+// implementers gives the types of methodTypes that fmtReachInterface follows
+// for u.
+func (t *translator) implementers(u *types.Interface, byName bool) []methodType {
+	key := implementersKey{u, byName}
+	if out, ok := t.implementersOf[key]; ok {
+		return out
+	}
+	var out []methodType
+	for _, m := range t.methodTypes() {
+		if u.NumMethods() == 0 && m.named != nil || u.NumMethods() > 0 && (m.implements(u) || byName && hasMethodsOf(m.ty, u)) {
+			out = append(out, m)
+		}
+	}
+	if t.implementersOf == nil {
+		t.implementersOf = map[implementersKey][]methodType{}
+	}
+	t.implementersOf[key] = out
+	return out
 }
 
 // fmtReachInside follows the interfaces that fmt reaches from l.

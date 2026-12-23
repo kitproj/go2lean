@@ -22,7 +22,8 @@ func TestFmtCross(t *testing.T) {
 		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok",
 		"unexp", "unexperr", "bodyonly", "bodysees", "ifacefield", "crossfield",
 		"generr", "generrok", "generrfmt", "callmodelerr", "crosserr", "crossquiet",
-		"ptrarg", "ptrargok", "errinside", "errinsideown", "errhidden", "errinsideok", "errbroken", "twoifaces"} {
+		"ptrarg", "ptrargok", "errinside", "errinsideown", "errhidden", "errinsideok", "errbroken", "twoifaces",
+		"held", "signature", "signatureok", "errhook"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string

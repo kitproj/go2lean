@@ -25,7 +25,7 @@ import (
 //     value back to the callee);
 //   - the receiver of a method of another package whose type holds one;
 //   - a type argument of a function or type of another package, and a pointer
-//     to it.
+//     to it, also in a signature or a type declaration.
 //
 // The callee is code of another package of the program, a function value,
 // or an interface method; not a function of this package (its body is
@@ -126,6 +126,20 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 			}
 		}
 	}
+}
+
+// checkDeclTypeArgs is checkCrossTypeArgs for d without the bodies of its
+// functions: the signature of a function, or a type declaration. A value of an
+// instance of a generic type can come from there alone (issue #876):
+// func Go(b dep.Box[A]) { b.Show() }.
+func (t *translator) checkDeclTypeArgs(d ast.Decl) {
+	ast.Inspect(d, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			t.checkCrossTypeArgs(id)
+		}
+		_, body := n.(*ast.BlockStmt)
+		return !body
+	})
 }
 
 // checkCrossTypeArgs checks the type arguments of an instance of a generic
