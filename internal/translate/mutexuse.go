@@ -25,8 +25,9 @@ import (
 //   - an Unlock or an RUnlock of a mutex that the function unlocked
 //     (Unlock), an Unlock of a mutex that it read-locked, and an RUnlock of
 //     a mutex that it locked: a fatal error;
-//   - a return where a deferred Unlock (or RUnlock) runs on a mutex that the
-//     function unlocked: a fatal error.
+//   - a return where a deferred Unlock (or RUnlock) runs, or can run, on a
+//     mutex that the function unlocked, and a second deferred Unlock: a fatal
+//     error.
 //
 // The state is followed through blocks and both branches of an if; after a
 // loop, a switch or a select, a mutex that it uses is not known, and so is a
@@ -67,7 +68,12 @@ func (s mutexState) clone() mutexState {
 	return mutexState{locks: maps.Clone(s.locks), deferred: maps.Clone(s.deferred)}
 }
 
-// merge gives the state after two paths: what both know.
+// eitherUnlock is the method of a deferred call that is Unlock on one path and
+// RUnlock on another.
+const eitherUnlock = "Unlock or RUnlock"
+
+// merge gives the state after two paths: the locks that both know, and each
+// deferred call of one of them, which can run.
 func merge(a, b mutexState) mutexState {
 	if !a.live() {
 		return b
@@ -81,10 +87,12 @@ func merge(a, b mutexState) mutexState {
 			out.locks[k] = v
 		}
 	}
-	for k, v := range a.deferred {
-		if b.deferred[k] == v {
-			out.deferred[k] = v
+	maps.Copy(out.deferred, a.deferred)
+	for k, v := range b.deferred {
+		if w, ok := out.deferred[k]; ok && w != v {
+			v = eitherUnlock
 		}
+		out.deferred[k] = v
 	}
 	return out
 }
@@ -163,6 +171,9 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 		}
 	case *ast.DeferStmt:
 		if key, m, ok := w.mutexOp(s.Call); ok && (m == "Unlock" || m == "RUnlock") {
+			if d := st.deferred[key]; m == "Unlock" && (d == m || d == eitherUnlock) {
+				w.f.t.errorf(s.Pos(), "a second deferred Unlock of %s (in Go the two run at the return, and the second is a fatal error that ends the program: unlock of unlocked mutex; the model of a mutex has no state)", key)
+			}
 			st.deferred[key] = m
 		}
 	case *ast.ReturnStmt:
@@ -207,6 +218,21 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 		for k := range used {
 			delete(st.locks, k)
 		}
+		// A deferred call of a case can run at the return.
+		ast.Inspect(s, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.DeferStmt:
+				if key, m, ok := w.mutexOp(n.Call); ok && (m == "Unlock" || m == "RUnlock") {
+					if d, ok := st.deferred[key]; ok && d != m {
+						m = eitherUnlock
+					}
+					st.deferred[key] = m
+				}
+			}
+			return true
+		})
 	}
 	return st
 }
@@ -275,6 +301,8 @@ func (w *mutexWalk) atReturn(st mutexState, at token.Pos) {
 			why = "this function unlocked it"
 		case m == "Unlock" && s == lockRHeld:
 			why = "this function read-locked it, and did not lock it"
+		case m == eitherUnlock && s != lockUnknown:
+			why = "only one of the two fits"
 		case m == "RUnlock" && s == lockHeld:
 			why = "this function locked it, and did not read-lock it"
 		default:

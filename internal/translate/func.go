@@ -99,6 +99,9 @@ type funcCtx struct {
 	// deferred are the calls of the defer statements so far, as Lean
 	// statements. They run before each return, the last one first.
 	deferred []string
+	// nestedDefers has the variables of the defer statements in a nested
+	// block (declareDefers).
+	nestedDefers map[*ast.DeferStmt]string
 
 	// lastCallResult is the name of the result of the last callWithWriteBack.
 	lastCallResult string
@@ -289,6 +292,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for i, r := range f.results {
 		f.line(1, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
 	}
+	f.declareDefers(fd.Body)
 	if returnInLoop(fd.Body) && len(f.inout) == 0 && !hasDefer(fd.Body) {
 		f.retVar = f.tmp("ret")
 		f.line(1, fmt.Sprintf("let mut %s : Option %s := none", f.retVar, atom(resultType)))
@@ -401,12 +405,76 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 // arguments at the defer statement, and runs the call when the function
 // returns. The model runs it before each return; it does not run it on a
 // panic, which ends the program in the model (recover is not supported).
+//
+// A defer in a nested block that is not in a loop runs at most once, so its
+// call goes to a variable of its own, which does nothing until then
+// (declareDefers). The order of the code is the order of the defer
+// statements that ran, as no loop and no goto goes back.
 func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	t := f.t
 	if ind != 1 {
-		t.unsupported(s, "defer in a nested block or a loop")
+		v, ok := f.nestedDefers[s]
+		if !ok {
+			t.unsupported(s, "defer in a loop, in a function with goto or in a function literal (the number of calls at the return is known only when the program runs: put the body of the loop in a function of its own)")
+			return
+		}
+		n := len(f.deferred)
+		f.deferStmtAt(s, ind)
+		if len(f.deferred) > n {
+			f.line(ind, fmt.Sprintf("%s := (do %s; pure ())", v, f.deferred[n]))
+			f.deferred = append(f.deferred[:n], "let _ ← "+v)
+		}
 		return
 	}
+	f.deferStmtAt(s, ind)
+}
+
+// declareDefers declares a variable for each defer statement of the body in
+// a nested block: the call that it defers, or nothing.
+func (f *funcCtx) declareDefers(body *ast.BlockStmt) {
+	f.nestedDefers = map[*ast.DeferStmt]string{}
+	top := map[ast.Stmt]bool{}
+	for _, s := range body.List {
+		top[s] = true
+	}
+	var nested []*ast.DeferStmt
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
+			return false
+		case *ast.DeferStmt:
+			if !top[n] {
+				nested = append(nested, n)
+			}
+		}
+		return true
+	})
+	if hasGoto(body) {
+		return
+	}
+	for _, s := range nested {
+		v := f.tmp("df")
+		f.line(1, fmt.Sprintf("let mut %s : %s Unit := pure ()", v, f.monad()))
+		f.nestedDefers[s] = v
+	}
+}
+
+// hasGoto tells if there is a goto in the body, a loop included.
+func hasGoto(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if b, ok := n.(*ast.BranchStmt); ok && b.Tok == token.GOTO {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// deferStmtAt evaluates the arguments of a defer statement and adds its call
+// to f.deferred.
+func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
+	t := f.t
 	call := s.Call
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
 		if place, _ := t.lockHavoc(call); place != nil {

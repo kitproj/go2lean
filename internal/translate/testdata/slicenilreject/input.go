@@ -1,0 +1,93 @@
+// Package slicenilreject compares slices with nil where an empty slice can be
+// nil or not nil (issue #928).
+package slicenilreject
+
+type Stack []int
+
+func (s *Stack) Push(x int) { *s = append(*s, x) }
+
+func pos(a []int) []int {
+	var out []int
+	for _, x := range a {
+		if x > 0 {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+//lean:ensures true
+func C09(a []int) bool { x := pos(a); x = x[:0]; return x == nil }
+
+//lean:ensures true
+func C10(a []int) bool { return a == nil }
+
+//lean:ensures true
+func C11(a []int) bool {
+	var x []int
+	if len(a) > 1 {
+		x = []int{}
+	}
+	return x == nil
+}
+
+//lean:ensures true
+func C15(a []int) bool { var s Stack; s.Push(1); return s == nil }
+
+//lean:ensures true
+func C16(a []int) bool {
+	var x []int
+	for _, x = range [][]int{{}, nil} {
+	}
+	return x == nil
+}
+
+//lean:ensures true
+func C17(a []int) bool { m := map[int][]int{}; x, ok := m[1]; return x == nil && !ok }
+
+//lean:ensures true
+func C18(a []int) bool { x := []byte(""); return x == nil }
+
+//lean:ensures true
+func C20(a []int) bool { var x []int; f := func() { x = []int{} }; f(); return x == nil }
+
+func bad(a []int) []int {
+	if len(a) > 0 {
+		return a[:0]
+	}
+	return nil
+}
+
+//lean:ensures true
+func C23(a []int) bool { return bad(a) == nil }
+
+func named(a []int) (r []int, ok bool) {
+	if len(a) > 0 {
+		r = []int{}
+		return
+	}
+	return nil, true
+}
+
+//lean:ensures true
+func C27(a []int) bool { r, _ := named(a); return r == nil }
+
+//lean:ensures true
+func C29(a []int) bool { x := []int{}; p := &x; *p = nil; return x == nil }
+
+//lean:ensures true
+func C30(a []int) bool { s := struct{ v []int }{}; return s.v == nil }
+
+//lean:ensures true
+func C31(a []int) bool { x := []string(nil); return x == nil }
+
+//lean:ensures true
+func C32(a []int) bool { x := [3]int{}; y := x[:0]; return y == nil }
+
+// Param cannot say it in a contract.
+//
+//lean:requires a != nil
+func Param(a []int) int { return len(a) }
+
+//lean:ensures result == nil
+func Unknown(a []int) []int { return a }
