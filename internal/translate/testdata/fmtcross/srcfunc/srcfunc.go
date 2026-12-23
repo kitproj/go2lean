@@ -583,3 +583,14 @@ func RunFnParamExported2() int {
 	CallFnParamExported2(func(v any) {})
 	return N
 }
+
+// fn_global_exported
+
+var F0FnGlobalExported = func(v any) {}
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunFnGlobalExported() int {
+	F0FnGlobalExported(BadS{1})
+	return N
+}

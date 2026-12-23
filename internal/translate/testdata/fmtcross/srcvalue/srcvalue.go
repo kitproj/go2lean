@@ -1076,3 +1076,26 @@ func RunSrcDepVar() int {
 	fmt.Println(depsrc.ErrSrcDepVar)
 	return N
 }
+
+// src_depany
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcDepany() int {
+	v := depsrc.FSrcDepany(Bad{1})
+	fmt.Println(v)
+	return N
+}
+
+// src_depunwrap
+
+//lean:trusted
+func regSrcDepunwrap() { depsrc.RegSrcDepunwrap(Bad{1}) }
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunSrcDepunwrap() int {
+	regSrcDepunwrap()
+	_ = depsrc.UnwSrcDepunwrap(depsrc.GetSrcDepunwrap())
+	return N
+}

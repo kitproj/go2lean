@@ -164,3 +164,10 @@ type EPPrint struct {
 }
 
 func (e EPPrint) Error() string { return e.T[e.I] }
+
+// x_varread2
+var TXVarread2 = "r"
+
+type EXVarread2 struct{}
+
+func (EXVarread2) String() string { return TXVarread2 }

@@ -290,3 +290,19 @@ func RunPPrint() int {
 	fmt.Println(err)
 	return N
 }
+
+// x_varread2
+//
+//lean:trusted
+func setXVarread2() { x.TXVarread2 = "xx" }
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunXVarread2() int {
+	s := fmt.Sprint(x.EXVarread2{})
+	setXVarread2()
+	if s != fmt.Sprint(x.EXVarread2{}) {
+		return 1
+	}
+	return N
+}

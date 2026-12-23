@@ -317,3 +317,12 @@ func RunGEmbedlit() int {
 	depgen.Flush()
 	return N
 }
+
+// g_panic2
+
+//lean:requires N == 0
+//lean:ensures result == 0
+func RunGPanic2() int {
+	depgen.FGPanic2(BadS{1})
+	return N
+}

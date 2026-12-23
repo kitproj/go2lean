@@ -169,3 +169,7 @@ func FGDefer[T any](v T) { defer hold(v) }
 type AGEmbedlit struct{ any }
 
 func FGEmbedlit[T any](v T) { hold(AGEmbedlit{v}) }
+
+// g_panic2
+
+func FGPanic2[T any](v T) { panic(v) }

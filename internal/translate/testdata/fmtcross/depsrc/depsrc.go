@@ -110,3 +110,22 @@ func (c COkDepTable) String() string { return namesOkDepTable[c] }
 // src_dep_var
 
 var ErrSrcDepVar = errors.New("x")
+
+// src_depany
+
+type SSrcDepany struct{ V any }
+
+func FSrcDepany(v any) any { return SSrcDepany{v} }
+
+// src_depunwrap
+
+var lastSrcDepunwrap error
+
+type WSrcDepunwrap struct{}
+
+func (WSrcDepunwrap) Error() string { return "w" }
+func (WSrcDepunwrap) Unwrap() error { return lastSrcDepunwrap }
+
+func RegSrcDepunwrap(e error)        { lastSrcDepunwrap = e }
+func GetSrcDepunwrap() error         { return WSrcDepunwrap{} }
+func UnwSrcDepunwrap(e error) string { return errors.Unwrap(e).Error() }
