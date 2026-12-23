@@ -27,6 +27,16 @@ func (w[T]) Bar() int { return 2 }
 
 type Box[T any] struct{ V T }
 
+type P2[A, B any] struct {
+	X A
+	Y B
+}
+
+type L struct {
+	Next *L
+	V    I
+}
+
 //lean:trusted
 func (b Box[T]) Get() T { x, _ := any(w[int]{}).(T); return x }
 
@@ -40,7 +50,7 @@ func Value() driver.Value { return []byte{1} }
 func New() I { return w[int]{} }
 
 //lean:trusted
-func NewJ() (J, bool) { return w[int]{}, true }
+func NewJ() (bool, J) { return true, w[int]{} }
 
 //lean:trusted
 func (s S) Other() I { return w[int]{} }
@@ -74,6 +84,38 @@ func Set(p *any) { *p = w[int]{} }
 
 //lean:trusted
 func Each(f func(I) int) int { return f(w[int]{}) }
+
+//lean:trusted
+func Second() P2[int, I] { return P2[int, I]{1, w[int]{}} }
+
+//lean:trusted
+func Both() func(I) I { return func(I) I { return w[int]{} } }
+
+// The type is recursive, and its last field is the interface.
+//
+//lean:trusted
+func List() *L { return &L{V: w[int]{}} }
+
+// EachF gives an I to f, if F is a function that takes one.
+//
+//lean:trusted
+func EachF[F any](f F) { any(f).(func(I))(w[int]{}) }
+
+//lean:trusted
+func Wrap[F any](f F) F { any(f).(func(I))(w[int]{}); return f }
+
+//lean:trusted
+func EachSl[F any](f []F) { any(f[0]).(func(I))(w[int]{}) }
+
+func ViaF[F any](f F) { EachSl([]F{f}) }
+
+//lean:trusted
+func FillT[T any](a []T) { a[0], _ = any(w[int]{}).(T) }
+
+//lean:trusted
+func Get2[A, B any]() B { x, _ := any(w[int]{}).(B); return x }
+
+func ViaSl[T any]() int { return len(Get[[]T]()) }
 
 //lean:trusted
 func Get[T any]() T { x, _ := any(w[int]{}).(T); return x }
@@ -110,4 +152,13 @@ func Instances() {
 	b := Box[I]{}
 	_ = b.Ptr()
 	_ = Kept[I](S{1})
+	EachF(func(x I) {})
+	EachF(func() I { return S{1} })
+	_ = Wrap(func(x I) {})
+	EachSl([]func(I){})
+	ViaF(func(x I) {})
+	FillT([]I{S{1}})
+	_ = Get2[int, I]()
+	_ = Get2[int, int]()
+	_ = ViaSl[I]()
 }

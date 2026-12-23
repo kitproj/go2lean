@@ -18,35 +18,45 @@ import (
 // result, through a parameter that it writes, or to a function that it
 // calls. It can take one.
 
-// handsOut finds an interface with a closed sum type in the values that flow
-// out of a trusted function through a value of type ty: out is true for a
-// value that the trusted code gives (a result), and false for one that it
-// gets (a parameter), whose own parameters it gives. With params, it finds a
-// type parameter instead.
-func (t *translator) handsOut(ty types.Type, out, params bool) types.Type {
+// flow is what a trusted function does with the values of a type parameter.
+type flow uint8
+
+const (
+	gives flow = 1 << iota // it gives one to the translated code
+	takes                  // it gets one from there
+)
+
+// flowOf gives the flow of a value that the trusted code gives (out), or gets.
+func flowOf(out bool) flow {
+	if out {
+		return gives
+	}
+	return takes
+}
+
+// walkFlow calls visit for each interface and type parameter in a value of
+// type ty that a trusted function gives (out is true: a result) or gets (out
+// is false: a parameter, whose own parameters it gives), with the direction of
+// that part. It stops if visit gives true.
+func walkFlow(ty types.Type, out bool, visit func(ty types.Type, out bool) bool) {
 	type key struct {
 		ty  types.Type
 		out bool
 	}
 	seen := map[key]bool{}
-	var walk func(ty types.Type, out bool) types.Type
-	walk = func(ty types.Type, out bool) types.Type {
+	var walk func(ty types.Type, out bool) bool
+	walk = func(ty types.Type, out bool) bool {
 		ty = types.Unalias(ty)
 		if seen[key{ty, out}] {
-			return nil
+			return false
 		}
 		seen[key{ty, out}] = true
 		if isTypeParam(ty) {
-			if out && params {
-				return ty
-			}
-			return nil
+			return visit(ty, out)
 		}
 		switch u := ty.Underlying().(type) {
 		case *types.Interface:
-			if out && !params && t.closedSum(ty) {
-				return ty
-			}
+			return visit(ty, out)
 		case *types.Pointer:
 			return walk(u.Elem(), out)
 		case *types.Slice:
@@ -56,31 +66,48 @@ func (t *translator) handsOut(ty types.Type, out, params bool) types.Type {
 		case *types.Chan:
 			return walk(u.Elem(), out)
 		case *types.Map:
-			if h := walk(u.Key(), out); h != nil {
-				return h
-			}
-			return walk(u.Elem(), out)
+			return walk(u.Key(), out) || walk(u.Elem(), out)
 		case *types.Struct:
 			for i := 0; i < u.NumFields(); i++ {
-				if h := walk(u.Field(i).Type(), out); h != nil {
-					return h
+				if walk(u.Field(i).Type(), out) {
+					return true
 				}
 			}
 		case *types.Signature:
-			if h := walk(u.Params(), !out); h != nil {
-				return h
-			}
-			return walk(u.Results(), out)
+			return walk(u.Params(), !out) || walk(u.Results(), out)
 		case *types.Tuple:
 			for i := 0; i < u.Len(); i++ {
-				if h := walk(u.At(i).Type(), out); h != nil {
-					return h
+				if walk(u.At(i).Type(), out) {
+					return true
 				}
 			}
 		}
-		return nil
+		return false
 	}
-	return walk(ty, out)
+	walk(ty, out)
+}
+
+// handsOut finds an interface with a closed sum type that a trusted function
+// gives through a value of type ty (see walkFlow), or gives nil.
+func (t *translator) handsOut(ty types.Type, out bool) (h types.Type) {
+	walkFlow(ty, out, func(ty types.Type, out bool) bool {
+		if out && !isTypeParam(ty) && t.closedSum(ty) {
+			h = ty
+		}
+		return h != nil
+	})
+	return h
+}
+
+// paramFlow gives the flow of the type parameters in a value of type ty.
+func paramFlow(ty types.Type, out bool) (fl flow) {
+	walkFlow(ty, out, func(ty types.Type, out bool) bool {
+		if isTypeParam(ty) {
+			fl |= flowOf(out)
+		}
+		return false
+	})
+	return fl
 }
 
 // closedSum tells if the model of the interface type ty is a closed sum type
@@ -94,32 +121,31 @@ func (t *translator) closedSum(ty types.Type) bool {
 	return !ok || n.Obj().Pkg() == t.pkg || t.isDep(n.Obj().Pkg())
 }
 
-// trustedHandsOut is handsOut for the signature of the trusted function fn of
-// the package.
-func (t *translator) trustedHandsOut(fn *types.Func, params bool) types.Type {
+// trustedValues calls visit for the type of each value that the trusted
+// function fn of the package gives (out), or gets.
+func (t *translator) trustedValues(fn *types.Func, visit func(ty types.Type, out bool)) {
 	sig := fn.Type().(*types.Signature)
-	if h := t.handsOut(sig.Results(), true, params); h != nil {
-		return h
-	}
+	visit(sig.Results(), true)
 	for i, p := range allParams(sig) {
 		// What the function writes behind a pointer, a slice or a map.
 		if slices.Contains(t.inout[fn], i) {
-			if h := t.handsOut(p.Type(), true, params); h != nil {
-				return h
-			}
+			visit(p.Type(), true)
 		}
-		if h := t.handsOut(p.Type(), false, params); h != nil {
-			return h
-		}
+		visit(p.Type(), false)
 	}
-	return nil
 }
 
 // checkTrustedResult rejects a trusted function that gives an interface with
 // a closed sum type to the translated code.
 func (f *funcCtx) checkTrustedResult() {
 	t := f.t
-	if h := t.trustedHandsOut(t.funcObj(f.fd), false); h != nil {
+	var h types.Type
+	t.trustedValues(t.funcObj(f.fd), func(ty types.Type, out bool) {
+		if h == nil {
+			h = t.handsOut(ty, out)
+		}
+	})
+	if h != nil {
 		t.closedReject(f.fd, h, "the //lean:trusted function "+f.fd.Name.Name)
 	}
 }
@@ -132,35 +158,33 @@ func (t *translator) closedReject(at ast.Node, h types.Type, who string) {
 }
 
 // findHandOut finds the generic functions of the package that give a value of
-// a type parameter that a trusted function made: with an interface as the
-// type argument, that value is one that the model does not know.
+// a type parameter to a trusted function, or get one from it. With an
+// interface as the type argument, one that it gives is a value that the model
+// does not know; with a function as the type argument, one that it gets can be
+// called with such a value.
 func (t *translator) findHandOut(funcs []*ast.FuncDecl) {
-	t.handOut = map[*types.Func]bool{}
+	t.handOut = map[*types.Func]flow{}
 	for changed := true; changed; {
 		changed = false
 		for _, fd := range funcs {
 			fn := t.funcObj(fd)
-			if t.handOut[fn] {
-				continue
-			}
-			hands := false
-			if fd.Doc != nil && docHas(fd.Doc, "//lean:trusted") {
-				hands = t.trustedHandsOut(fn, true) != nil
+			var fl flow
+			if docHas(fd.Doc, "//lean:trusted") {
+				t.trustedValues(fn, func(ty types.Type, out bool) { fl |= paramFlow(ty, out) })
 			} else {
-				t.handOutUses(fd.Body, func(_ *ast.Ident, arg types.Type) {
-					hands = hands || t.handsOut(arg, true, true) != nil
-				})
+				t.handOutUses(fd.Body, func(_ *ast.Ident, arg types.Type, out bool) { fl |= paramFlow(arg, out) })
 			}
-			if hands {
-				t.handOut[fn], changed = true, true
+			if fl != t.handOut[fn] {
+				t.handOut[fn], changed = fl, true
 			}
 		}
 	}
 }
 
 // handOutUses calls use for each type argument of each function in n that
-// findHandOut finds, of the package or of another one of the program.
-func (t *translator) handOutUses(n ast.Node, use func(id *ast.Ident, arg types.Type)) {
+// findHandOut finds, of the package or of another one of the program, for each
+// direction of its flow.
+func (t *translator) handOutUses(n ast.Node, use func(id *ast.Ident, arg types.Type, out bool)) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
 		if !ok {
@@ -184,21 +208,27 @@ func (t *translator) handOutUses(n ast.Node, use func(id *ast.Ident, arg types.T
 			return true
 		}
 		fn = fn.Origin()
-		if !t.handOut[fn] && !(t.isDep(fn.Pkg()) && t.depModelOf(fn).handOut[funcKey(fn)]) {
-			return true
+		fl := t.handOut[fn]
+		if t.isDep(fn.Pkg()) {
+			fl = t.depModelOf(fn).handOut[funcKey(fn)]
 		}
 		for i := 0; i < args.Len(); i++ {
-			use(id, args.At(i))
+			for _, out := range []bool{true, false} {
+				if fl&flowOf(out) != 0 {
+					use(id, args.At(i), out)
+				}
+			}
 		}
 		return true
 	})
 }
 
 // checkHandOut rejects the uses in n of the functions of findHandOut with a
-// type argument that has an interface with a closed sum type.
+// type argument through which the trusted function gives an interface with a
+// closed sum type.
 func (t *translator) checkHandOut(n ast.Node) {
-	t.handOutUses(n, func(id *ast.Ident, arg types.Type) {
-		if h := t.handsOut(arg, true, false); h != nil {
+	t.handOutUses(n, func(id *ast.Ident, arg types.Type, out bool) {
+		if h := t.handsOut(arg, out); h != nil {
 			t.closedReject(id, h, id.Name+" with this type argument (it uses a //lean:trusted function)")
 		}
 	})

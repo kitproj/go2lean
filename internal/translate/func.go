@@ -247,7 +247,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if !f.trusted {
 		f.t.checkFmtHooks(f.fd.Body)
 	}
-	if fd.Doc != nil && docHas(fd.Doc, "//lean:trusted") {
+	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
 	} else {
 		t.checkHandOut(fd.Body)

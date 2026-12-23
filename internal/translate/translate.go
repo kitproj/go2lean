@@ -535,7 +535,7 @@ type translator struct {
 	// fmtMethodTypes are the types of methodTypes, once computed.
 	fmtMethodTypes *[]methodType
 	// handOut are the functions of findHandOut.
-	handOut map[*types.Func]bool
+	handOut map[*types.Func]flow
 	// implementersOf are the results of implementers.
 	implementersOf map[implementersKey][]methodType
 	// localTypes are the types of other packages that this one does not see

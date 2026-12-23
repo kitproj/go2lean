@@ -18,6 +18,9 @@ func Via[T any]() T { return Get[T](1) }
 //lean:trusted
 func (b Box[T]) Get() T { return b.V }
 
+//lean:trusted
+func Each[F any](f F) { any(f).(func(I))(S{1}) }
+
 func Kept[T any](x T) T { return x }
 
 //lean:ensures result <= 1

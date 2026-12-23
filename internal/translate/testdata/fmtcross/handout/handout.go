@@ -17,4 +17,5 @@ func Run() {
 	_ = dephandout.Via[I]()
 	_ = dephandout.Box[I]{}.Get()
 	_ = dephandout.Use(S{1})
+	dephandout.Each(func(x I) {})
 }

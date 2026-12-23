@@ -17,6 +17,26 @@ structure p where
   X : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type L struct` -/
+structure L where
+  Next : (Option L) := none
+  X : Int64 := 0
+  deriving Repr, Inhabited
+
+/-- The number of nodes in the chain from `p`, along `Next`: `length(p)` in a contract. -/
+def L.chainLength : Option L → Nat
+  | none => 0
+  | some n => L.chainLength n.Next + 1
+termination_by p => sizeOf p
+decreasing_by cases n; simp; omega
+
+@[simp, go_simp] theorem L.chainLength_none : L.chainLength none = 0 := by
+  rw [L.chainLength]
+
+@[simp, go_simp] theorem L.chainLength_some (n : L) :
+    L.chainLength (some n) = L.chainLength n.Next + 1 := by
+  rw [L.chainLength]
+
 /-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
 the named types of the package, and an error. -/
 inductive GoAny where
@@ -36,6 +56,7 @@ inductive GoAny where
   | string (v : GoString)
   | S (v : S)
   | p (v : p)
+  | L (v : L)
   | err (v : Go2Lean.Err)
   deriving Inhabited
 
@@ -144,7 +165,40 @@ abbrev Get.spec : Prop :=
 axiom Get.trusted : Get.spec
 go_spec Get.trusted
 
-/-- `func Max[T cmp.Ordered](xs []T) T` (input.go:36), trusted: go2lean did not translate its body. -/
+/-- `func Zero[T any](x T) int` (input.go:36) -/
+def Zero {T : Type} [Inhabited T] (x : T) : GoM Int64 := do
+  return (← Get (T := Int64))
+
+/-- The contract of `Zero`. -/
+abbrev Zero.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (x : T),
+    ⦃ True ⦄ Zero (T := T) x ⦃ fun _ => True ⦄
+
+/-- `func List() *L` (input.go:44), trusted: go2lean did not translate its body. -/
+opaque List : GoM (Option L) :=
+  placeholder "List" fun _ => default
+
+/-- The contract of `List`. -/
+abbrev List.spec : Prop :=
+  ⦃ True ⦄ List ⦃ fun _ => True ⦄
+
+/-- The contract of `List` is trusted (//lean:trusted). -/
+axiom List.trusted : List.spec
+go_spec List.trusted
+
+/-- `func Trusted() int` (input.go:49), trusted: go2lean did not translate its body. -/
+opaque Trusted : GoM Int64 :=
+  placeholder "Trusted" fun _ => default
+
+/-- The contract of `Trusted`. -/
+abbrev Trusted.spec : Prop :=
+  ⦃ True ⦄ Trusted ⦃ fun _ => True ⦄
+
+/-- The contract of `Trusted` is trusted (//lean:trusted). -/
+axiom Trusted.trusted : Trusted.spec
+go_spec Trusted.trusted
+
+/-- `func Max[T cmp.Ordered](xs []T) T` (input.go:57), trusted: go2lean did not translate its body. -/
 opaque Max {T : Type} [Inhabited T] [DecidableEq T] [GoOrdered T] (xs : (Slice T)) : GoM T :=
   placeholder "Max" fun _ => default
 
@@ -157,7 +211,7 @@ abbrev Max.spec : Prop :=
 axiom Max.trusted : Max.spec
 go_spec Max.trusted
 
-/-- `func Take[T any](x T, f func() T)` (input.go:39), trusted: go2lean did not translate its body. -/
+/-- `func Take[T any](x T, f func() T)` (input.go:60), trusted: go2lean did not translate its body. -/
 opaque Take {T : Type} [Inhabited T] (x : T) (f : (Option (Unit → GoM T))) : GoM Unit :=
   placeholder "Take" fun _ => default
 
@@ -170,7 +224,7 @@ abbrev Take.spec : Prop :=
 axiom Take.trusted : Take.spec
 go_spec Take.trusted
 
-/-- `func Kept[T any](x T) T` (input.go:41) -/
+/-- `func Kept[T any](x T) T` (input.go:62) -/
 def Kept {T : Type} [Inhabited T] (x : T) : GoM T := do
   return x
 
@@ -185,7 +239,7 @@ abbrev Kept.spec : Prop :=
   | .nil => throw (.panic "invalid memory address or nil pointer dereference")
   | .S v => S.Foo v
 
-/-- `func Run(x I) int` (input.go:44) -/
+/-- `func Run(x I) int` (input.go:65) -/
 def Run (x : I) : GoM Int64 := do
   if ((← Err').isSome) || x.isNil then
     return 0
@@ -195,6 +249,9 @@ def Run (x : I) : GoM Int64 := do
   let _ ← Take y (some (fun (_ : Unit) => do
       return I.S ({ X := 3 } : S)))
   let _ := (← Get (T := (Option (I → GoM Unit)))).isNone
+  let _ := ((← Zero (T := I) x) + (← Trusted))
+  if (← List).isSome then
+    return 0
   let _ ← Read (Slice.ofList [x, y] : (Slice I)) (some (fun (_ : Unit) => do
       return I.S ({ X := 2 } : S)))
   return (← I.Foo (← Kept x)) * (← Count y (Slice.ofList [(GoAny.int 1), (GoAny.string (GoString.ofList [97]))] : (Slice GoAny)))
