@@ -118,6 +118,15 @@ func Switch(s []int) {
 //lean:trusted
 func Method(s []int) { f := my(s).Do; f() }
 
+//lean:trusted
+func Writer(s []byte) { var w io.Writer = bytes.NewBuffer(s[:0]); w.Write([]byte{2}) }
+
+//lean:trusted
+func Sort(s []int) { sort.Ints(my(s)) }
+
+//lean:trusted
+func Into(b []byte, p *int) { json.Unmarshal(b, p) }
+
 // Shared gives a slice with the same memory back.
 //
 //lean:trusted

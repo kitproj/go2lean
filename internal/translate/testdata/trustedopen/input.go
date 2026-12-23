@@ -1,6 +1,6 @@
-// Package trustedopen has a trusted function that calls a method of its
-// parameter, and a type switch that gives it a value of the standard library
-// (issue #892): the method can write the slice.
+// Package trustedopen has trusted functions that call a method of a
+// parameter that can have a value of the standard library (issue #892): the
+// method can write the slice.
 package trustedopen
 
 import "strings"
@@ -14,15 +14,25 @@ type A struct{ n int }
 func (A) Read(p []byte) (int, error) { return 0, nil }
 
 //lean:trusted
-func G(s []byte) {
-	switch y := any(strings.NewReader("a")).(type) {
-	case J:
-		F(y, s)
+func G(s []byte) { F(strings.NewReader("a"), s) }
+
+//lean:trusted
+func F(x J, s []byte) { x.Read(s) }
+
+type M interface{ Sum(p []byte) int }
+
+func (A) Sum(p []byte) int { return 0 }
+
+//lean:trusted
+func Switch(v any, s []byte) {
+	switch y := v.(type) {
+	case M:
+		H(y, s)
 	}
 }
 
 //lean:trusted
-func F(x J, s []byte) { x.Read(s) }
+func H(x M, s []byte) { x.Sum(s) }
 
 type K interface{ Swap(i, j int) int }
 

@@ -23,6 +23,22 @@ func (A) Get(s []int) {}
 //lean:trusted
 func Read(x K, s []int) { x.Get(s) }
 
+type list []int
+
+//lean:trusted
+func (l list) MarshalText() ([]byte, error) { l[0] = 2; return nil, nil }
+
+//lean:trusted
+func Show(l list) { deptrust.Show(l) }
+
+// Node is in the heap.
+//
+//lean:heap
+type Node struct{ X int }
+
+//lean:trusted
+func Set(p *Node) { deptrust.Set(p) }
+
 //lean:ensures true
 func Run() int {
 	s := []int{1}

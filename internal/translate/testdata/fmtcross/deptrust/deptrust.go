@@ -2,6 +2,11 @@
 // another package.
 package deptrust
 
+import (
+	"encoding/json"
+	"reflect"
+)
+
 var N int
 
 //lean:ensures result == N
@@ -30,6 +35,12 @@ func (B) Put(s []int) {}
 //
 //lean:trusted
 func Call(j J, s []int) { j.Put(s) }
+
+// Show gives x to the library, which can call a method of it.
+func Show(x any) { json.Marshal(x) }
+
+// Set writes the first field of *x.
+func Set(x any) { reflect.ValueOf(x).Elem().Field(0).SetInt(7) }
 
 // D writes the slice.
 type D struct{ X int }

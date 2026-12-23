@@ -330,7 +330,6 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 				return use // a node of the heap: trustedstate.go
 			}
 			st.shared = st.shared || s.Indirect()
-			st.whole = st.whole && !st.direct
 			e = p
 			continue
 		case *ast.IndexExpr:

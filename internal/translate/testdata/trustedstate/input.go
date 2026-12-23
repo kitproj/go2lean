@@ -5,9 +5,11 @@
 package trustedstate
 
 import (
+	"encoding/gob"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"strings"
@@ -47,6 +49,12 @@ func Hidden() { var x I = w[int]{}; reflect.ValueOf(x).Method(0).Call(nil) }
 type text struct{ X int }
 
 func (text) MarshalText() ([]byte, error) { N++; return nil, nil }
+
+//lean:trusted
+func Gob() { gob.NewEncoder(io.Discard).Encode([]text{{1}}) }
+
+//lean:trusted
+func GobAny() { var x any = text{1}; gob.NewEncoder(io.Discard).Encode(x) }
 
 //lean:trusted
 func JSON() { json.Marshal([]text{{1}}) }

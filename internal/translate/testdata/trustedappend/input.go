@@ -45,6 +45,9 @@ func long(s []int) []int { return s[:cap(s)] }
 //lean:trusted
 func Clone(s []int) []int { return append([]int(nil), s...) }
 
+//lean:trusted
+func Inner(g [][]int) { g[0] = append(g[0], 7) }
+
 type stack struct{ s []int }
 
 //lean:trusted
