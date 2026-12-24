@@ -57,3 +57,27 @@ func Into() int {
 	s.copyTo(d)
 	return d[0]
 }
+
+type counter[T any] struct {
+	v T
+	n int
+}
+
+func (c *counter[T]) inc() {
+	if c != nil {
+		c.n++
+	}
+}
+
+func (c *counter[T]) twice() {
+	c.inc()
+	c.inc()
+}
+
+// Counter is the program of issue #955: Go returns 3.
+func Counter() int {
+	c := &counter[string]{}
+	c.inc()
+	c.twice()
+	return c.n
+}

@@ -13,6 +13,12 @@ structure stack (T : Type) [Inhabited T] where
   n : Int64 := 0
   deriving Inhabited
 
+/-- `type counter struct` -/
+structure counter (T : Type) [Inhabited T] where
+  v : T := default
+  n : Int64 := 0
+  deriving Inhabited
+
 /-- `func (s *stack[T]) push(v T)` (input.go:11) -/
 def stack.push {T : Type} [Inhabited T] (s : (Option (stack T))) (v : T) : GoM (Option (stack T)) := do
   let mut s_1 := s
@@ -104,5 +110,45 @@ def Into : GoM Int64 := do
 /-- The contract of `Into`. -/
 abbrev Into.spec : Prop :=
   ⦃ True ⦄ Into ⦃ fun _ => True ⦄
+
+/-- `func (c *counter[T]) inc()` (input.go:66) -/
+def counter.inc {T : Type} [Inhabited T] (c : (Option (counter T))) : GoM (Option (counter T)) := do
+  let mut c_1 := c
+  if c_1.isSome then
+    let v := ((← Ptr.get c_1).n) + 1
+    c_1 ← Ptr.modify c_1 (fun s0 => pure { s0 with n := v })
+  return c_1
+
+/-- The contract of `inc`. -/
+abbrev counter.inc.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (c : (Option (counter T))),
+    ⦃ True ⦄ counter.inc (T := T) c ⦃ fun _ => True ⦄
+
+/-- `func (c *counter[T]) twice()` (input.go:72) -/
+def counter.twice {T : Type} [Inhabited T] (c : (Option (counter T))) : GoM (Option (counter T)) := do
+  let mut c_1 := c
+  let r ← counter.inc c_1
+  c_1 := r
+  let r_1 ← counter.inc c_1
+  c_1 := r_1
+  return c_1
+
+/-- The contract of `twice`. -/
+abbrev counter.twice.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (c : (Option (counter T))),
+    ⦃ True ⦄ counter.twice (T := T) c ⦃ fun _ => True ⦄
+
+/-- `func Counter() int` (input.go:78) -/
+def Counter : GoM Int64 := do
+  let mut c : (Option (counter GoString)) := some ({} : (counter GoString))
+  let r ← counter.inc c
+  c := r
+  let r_1 ← counter.twice c
+  c := r_1
+  return (← Ptr.get c).n
+
+/-- The contract of `Counter`. -/
+abbrev Counter.spec : Prop :=
+  ⦃ True ⦄ Counter ⦃ fun _ => True ⦄
 
 end genericwrite
