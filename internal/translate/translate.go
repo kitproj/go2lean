@@ -494,11 +494,10 @@ type translator struct {
 	// localTypes are the types of other packages that this one does not see
 	// (depLocalTypes), once computed.
 	localTypes *[]localType
+	// panics has the answers of canPanic, and varies those of textVaries.
+	panics map[*types.Func]*string
+	varies map[*types.Func]*string
 	// varWrites is the result of findVarWrites, once computed.
-	// panics has the answers of canPanic. noProofs: the package does not
-	// translate, so no contract of it says anything (panicFree).
-	panics    map[*types.Func]*string
-	noProofs  bool
 	varWrites map[*types.Var]string
 	// localUse is the result of localUses, and stdErrWrites the one of
 	// programWritesStdErrors, once computed.

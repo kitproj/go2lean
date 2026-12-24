@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"path/filepath"
@@ -16,11 +17,14 @@ import (
 // here or in code of another package that gets the error, ends the function,
 // and the model of an error type that it does not have gives a text. So for
 // these uses a method must also be one that cannot panic: a method that the
-// model has with its contract, whose proof shows it, or one whose body has
-// nothing that can panic (canPanic, which fails closed).
+// model of this package has with its contract, whose proof shows it, or one
+// whose body has nothing that can panic (canPanic, which fails closed). The
+// proofs of another package do not count: nothing says that they are checked.
 //
-// Trusted: the receiver is not a nil pointer (docs/trust.md). The contract of
-// a method of the model says it with //lean:requires e != nil.
+// Trusted: an error or a Stringer in an interface is not a nil pointer
+// (docs/trust.md). The contract of a method of the model says it with
+// //lean:requires e != nil. A nil pointer or interface that is embedded in a
+// value is not trusted: a promoted method reads through it (embedsNil).
 
 // panicStd is the functions of pureStdFuncs that can panic for some
 // arguments. The others are total.
@@ -32,9 +36,12 @@ var panicStd = map[string]bool{
 // textPanic gives the String or Error method of ty that can panic if code of
 // the program calls it itself, and why, or "" if none can.
 func (t *translator) textPanic(ty types.Type) (name, why string) {
-	for _, fn := range textMethods(ty) {
+	for _, s := range textMethods(ty) {
+		fn := s.Obj().(*types.Func)
 		why := ""
-		if p := fn.Pkg(); p == t.pkg {
+		if embedsNil(s) {
+			why = "it is the method of an embedded pointer or interface, which can be nil"
+		} else if p := fn.Pkg(); p == t.pkg {
 			why = t.methodPanic(fn.Origin())
 		} else if p != nil && !isStdPath(p.Path()) {
 			why = t.depModelOf(fn).panicOf(fn)
@@ -44,6 +51,28 @@ func (t *translator) textPanic(ty types.Type) (name, why string) {
 		}
 	}
 	return "", ""
+}
+
+// embedsNil tells if the method s is promoted through an embedded field that is
+// a pointer or an interface.
+func embedsNil(s *types.Selection) bool {
+	ty := s.Recv()
+	index := s.Index()
+	for _, i := range index[:len(index)-1] {
+		if p, ok := ty.Underlying().(*types.Pointer); ok {
+			ty = p.Elem()
+		}
+		st, ok := ty.Underlying().(*types.Struct)
+		if !ok {
+			return true
+		}
+		ty = st.Field(i).Type()
+		switch ty.Underlying().(type) {
+		case *types.Pointer, *types.Interface:
+			return true
+		}
+	}
+	return false
 }
 
 // panicOf is methodPanic for a method of the package of m.
@@ -65,10 +94,11 @@ func (t *translator) methodPanic(fn *types.Func) string {
 }
 
 // panicFree tells if the model has the method fn with a contract that says that it
-// does not panic for any receiver but nil.
+// does not panic for any receiver but nil. The check of this package proves it;
+// no one need check the proofs of a package that another one imports.
 func (t *translator) panicFree(fn *types.Func) bool {
 	fd := t.declOf(fn)
-	if fd == nil || fd.Recv == nil || t.scope == nil || t.noProofs || t.scope.why[fn] != "" || fn.Type().(*types.Signature).RecvTypeParams().Len() > 0 {
+	if fd == nil || fd.Recv == nil || t.scope == nil || t.opts.Imported || t.scope.why[fn] != "" || fn.Type().(*types.Signature).RecvTypeParams().Len() > 0 {
 		return false
 	}
 	recv := ""
@@ -112,6 +142,9 @@ func (t *translator) canPanic(fn *types.Func) string {
 	if fd.Recv != nil && len(fd.Recv.List) == 1 && len(fd.Recv.List[0].Names) == 1 {
 		recv = t.info.Defs[fd.Recv.List[0].Names[0]]
 	}
+	if recv != nil && t.assignsVar(fd.Body, recv) {
+		recv = nil // it can be nil after r = r.next
+	}
 	isRecv := func(e ast.Expr) bool {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		return ok && recv != nil && t.info.Uses[id] == recv
@@ -135,7 +168,7 @@ func (t *translator) nodePanic(n ast.Node, isRecv func(ast.Expr) bool) string {
 		}
 		return types.Typ[types.Invalid]
 	}
-	constant := func(e ast.Expr) bool { return t.info.Types[e].Value != nil }
+	isConst := func(e ast.Expr) bool { return t.info.Types[e].Value != nil }
 	switch n := n.(type) {
 	case *ast.IndexExpr:
 		if tv := t.info.Types[n.X]; !tv.IsValue() {
@@ -147,7 +180,7 @@ func (t *translator) nodePanic(n ast.Node, isRecv func(ast.Expr) bool) string {
 			}
 			return "it reads a map with a key that can hold any value"
 		}
-		if _, ok := under(n.X).(*types.Array); ok && constant(n.Index) {
+		if _, ok := under(n.X).(*types.Array); ok && isConst(n.Index) {
 			return ""
 		}
 		return "it reads an element by its index"
@@ -266,10 +299,22 @@ func (t *translator) callPanic(c *ast.CallExpr) string {
 		return "" // fmt recovers the panics of the methods that it calls
 	case sig.Recv() == nil && pureStdFuncs[path+"."+fn.Name()] && !panicStd[path+"."+fn.Name()]:
 		return ""
+	case path == "strconv" && (fn.Name() == "FormatInt" || fn.Name() == "FormatUint") && len(c.Args) == 2 && t.constIn(c.Args[1], 2, 36):
+		return ""
 	case !isStdPath(path):
 		return t.depModelOf(fn).panicOf(fn)
 	}
 	return "it calls " + fn.Name() + " of " + path
+}
+
+// constIn tells if e is an integer constant from lo to hi.
+func (t *translator) constIn(e ast.Expr, lo, hi int64) bool {
+	v := t.info.Types[e].Value
+	if v == nil {
+		return false
+	}
+	n, exact := constant.Int64Val(constant.ToInt(v))
+	return exact && lo <= n && n <= hi
 }
 
 // errorPanic is textPanic for the method Error of ty alone.

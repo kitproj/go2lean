@@ -26,9 +26,10 @@ import (
 //     value that it gives is nil, or one that has no effect in any program;
 //   - errors.New, errors.Join and fmt.Errorf, by their arguments, and a call
 //     of cleanStd, whose errors have only types of the standard library;
-//   - a variable of the standard library of type error (io.EOF), which the
-//     program does not change (docs/trust.md), and a variable of the package
-//     with a value of errors.New that nothing changes.
+//   - a variable of the standard library of type error (io.EOF), if neither
+//     the package nor one that it imports writes such a variable
+//     (stdErrorWrite), and a variable of the package with a value of errors.New
+//     that nothing changes.
 //
 // All else is not known: a parameter, a field, an element, a call of an
 // interface method or of a function value, a receive, a type assertion.
@@ -234,7 +235,7 @@ func (w *srcWalk) object(o types.Object) bool {
 	}
 	if v.Parent() == v.Pkg().Scope() {
 		if v.Pkg() != t.pkg {
-			return isError(v.Type()) && isStdPath(v.Pkg().Path())
+			return isError(v.Type()) && isStdPath(v.Pkg().Path()) && !t.programWritesStdErrors()
 		}
 		return t.constError(v)
 	}
@@ -595,8 +596,10 @@ func (t *translator) isTuple(e ast.Expr) bool {
 // value, and sources knows nothing of it. That is an assignment to such a
 // field or to the whole value, the address of the field, a conversion of a
 // pointer to it to another type, or a type argument with it (func set[T
-// any](p *T, x T)). Reflection and unsafe can do it too
-// (docs/trust.md).
+// any](p *T, x T)). It is also a write of a variable of the standard library that
+// can hold such a value (io.EOF = x, a range into it, its address, or a part of
+// it): a function of the standard library can give it, or put it in its error.
+// Reflection and unsafe can do it too (docs/trust.md).
 func (t *translator) stdErrorWrite() bool {
 	found := false
 	open := func(ty types.Type) bool {
@@ -607,6 +610,7 @@ func (t *translator) stdErrorWrite() bool {
 		if e == nil {
 			return
 		}
+		found = found || t.stdVarPart(e)
 		switch x := ast.Unparen(e).(type) {
 		case *ast.StarExpr:
 			found = found || open(t.info.TypeOf(x))
@@ -648,6 +652,34 @@ func (t *translator) stdErrorWrite() bool {
 		})
 	}
 	return found
+}
+
+// stdVarPart tells if e is a variable of the standard library that can hold a
+// value of any type, or a part of one.
+func (t *translator) stdVarPart(e ast.Expr) bool {
+	for {
+		var id *ast.Ident
+		switch x := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			id = x // after a dot import
+		case *ast.SelectorExpr:
+			if t.info.Selections[x] != nil {
+				e = x.X
+				continue
+			}
+			id = x.Sel
+		case *ast.IndexExpr:
+			e = x.X
+			continue
+		case *ast.StarExpr:
+			e = x.X
+			continue
+		default:
+			return false
+		}
+		v, ok := t.info.Uses[id].(*types.Var)
+		return ok && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() && isStdPath(v.Pkg().Path()) && opensType(v.Type(), map[types.Type]bool{})
+	}
 }
 
 // constError tells if v, a variable of the package of type error, has a value

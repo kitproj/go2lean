@@ -45,8 +45,9 @@ type depModel struct {
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
-	// panics gives methodPanic for the same methods.
+	// panics gives methodPanic for the same methods, and varies textVaries.
 	panics map[string]string
+	varies map[string]string
 	// clean gives the results that have no effect in any program
 	// (cleanResults), stdErrWrite tells if the package can change an error of
 	// the standard library (stdErrorWrite), and inert has the functions of
@@ -149,7 +150,6 @@ func (l localType) implements(u *types.Interface) bool {
 // is here, also one that an importer sees. err is the error of the
 // translation of the package.
 func (dt *translator) findLocalTypes(err error) (out []localType) {
-	dt.noProofs = err != nil
 	defer func() {
 		if r := recover(); r != nil {
 			out = unknownLocalTypes(dt.pkg, dt.internalError(r).Error())
@@ -224,7 +224,8 @@ func (t *translator) depModelOf(obj types.Object) *depModel {
 // the model has them.
 func (m *depModel) forFmt(dt *translator) {
 	m.impure = dt.depPurity()
-	m.panics = dt.depPanics()
+	m.panics = dt.depTextMethods(dt.methodPanic)
+	m.varies = dt.depTextMethods(dt.textVaries)
 	m.clean = dt.cleanResults()
 	m.stdErrWrite = dt.stdErrorWrite()
 	m.inert = map[string]bool{}

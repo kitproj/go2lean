@@ -84,9 +84,9 @@ import (
 // does not see the types of the packages that import it: a call of a method
 // of an interface, Error too, is not pure, and neither is a print of a value
 // whose type can hold an interface, a type parameter or a function
-// (opensType). A method that the model of its package leaves out, or whose
-// package does not translate, is not pure (fmtImpurity), and neither is a
-// method of a package of another module, whose body is not read.
+// (opensType). The source decides, also if the model of its package leaves the
+// method out or if the package does not translate. A method of a package of
+// another module must also give one text for one value (fmttext.go).
 
 const (
 	purityUnknown = iota
@@ -886,7 +886,7 @@ func (t *translator) interfaceImpurity(recv types.Type, iface *types.Interface, 
 		}
 		obj, _, _ := types.LookupFieldOrMethod(m.ty, true, t.pkg, name)
 		if fn, ok := obj.(*types.Func); ok {
-			if why := t.impurity(fn); why != "" {
+			if why := t.textImpurity(m.ty, fn); why != "" {
 				return "it calls " + name + " of an interface, and " + types.TypeString(m.ty, t.qualifier) + " has one that is not pure: " + why
 			}
 		}
@@ -990,7 +990,7 @@ func (t *translator) errorPurity(ty types.Type) string {
 	ms := types.NewMethodSet(ty)
 	for i := 0; i < ms.Len(); i++ {
 		if fn, ok := ms.At(i).Obj().(*types.Func); ok && isErrorMethod(fn) {
-			return t.impurity(fn)
+			return t.textImpurity(ty, fn)
 		}
 	}
 	return ""
@@ -1081,15 +1081,19 @@ func isStringsBuilder(ty types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "strings" && n.Obj().Name() == "Builder"
 }
 
-// depPanics gives methodPanic for the methods of depPurity that are pure.
-func (t *translator) depPanics() (out map[string]string) {
+// depTextMethods gives what f says of each String and Error method of the named
+// types of the package, by funcKey, or nil if f fails: the reader then takes
+// each method as one that f says no to.
+func (t *translator) depTextMethods(f func(*types.Func) string) (out map[string]string) {
 	defer func() {
 		if r := recover(); r != nil {
-			out = nil // panicOf: it can panic
+			out = nil
 		}
 	}()
 	out = map[string]string{}
 	for _, name := range t.pkg.Scope().Names() {
+		// An alias is not a declaration of methods: its type can be one of
+		// another package, with the name of a type of this one.
 		tn, ok := t.pkg.Scope().Lookup(name).(*types.TypeName)
 		if !ok || tn.IsAlias() {
 			continue
@@ -1097,7 +1101,7 @@ func (t *translator) depPanics() (out map[string]string) {
 		if n, ok := tn.Type().(*types.Named); ok {
 			for i := 0; i < n.NumMethods(); i++ {
 				if fn := n.Method(i); fn.Name() == "String" || fn.Name() == "Error" {
-					out[funcKey(fn)] = t.methodPanic(fn)
+					out[funcKey(fn)] = f(fn)
 				}
 			}
 		}
@@ -1120,32 +1124,9 @@ func (t *translator) asDep() func() {
 // package does not see in an interface, so the rule is the stricter one of
 // fmtNoIface. The types of findLocalTypes keep the rule of this package: the
 // importer itself follows the interfaces inside them (fmtReachInside).
-func (t *translator) depPurity() (out map[string]string) {
-	defer func() {
-		if r := recover(); r != nil {
-			out = nil // fmtImpurity: not pure
-		}
-	}()
+func (t *translator) depPurity() map[string]string {
 	defer t.asDep()()
-	out = map[string]string{}
-	for _, name := range t.pkg.Scope().Names() {
-		// An alias is not a declaration of methods: its type can be one of
-		// another package, with the name of a type of this one.
-		tn, ok := t.pkg.Scope().Lookup(name).(*types.TypeName)
-		if !ok || tn.IsAlias() {
-			continue
-		}
-		n, ok := tn.Type().(*types.Named)
-		if !ok {
-			continue
-		}
-		for i := 0; i < n.NumMethods(); i++ {
-			if fn := n.Method(i); fn.Name() == "String" || fn.Name() == "Error" {
-				out[funcKey(fn)] = t.impurity(fn)
-			}
-		}
-	}
-	return out
+	return t.depTextMethods(t.impurity)
 }
 
 // fmtImpurity gives why fn, a String or Error method of the package of m,

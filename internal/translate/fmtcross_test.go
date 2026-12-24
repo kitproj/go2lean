@@ -33,7 +33,8 @@ func TestFmtCross(t *testing.T) {
 		"held", "signature", "signatureok", "errhook", "errwrapok", "crossinside", "crossinsideok",
 		"crossinsideptr", "crossinsidetwo", "crossinsidego", "errstatic", "errstaticelem", "errstaticptr", "errstaticdeep", "errstaticok",
 		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
-		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany"} {
+		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany",
+		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -46,16 +47,20 @@ func TestFmtCross(t *testing.T) {
 	}
 }
 
-// TestFmtExt translates package a of testdata/fmtext, which prints errors of
-// another module (issue #930).
+// TestFmtExt translates the packages of testdata/fmtext, which print or call
+// errors of another module (issue #930).
 func TestFmtExt(t *testing.T) {
-	dir := filepath.Join("testdata", "fmtext", "a")
-	var gen string
-	res, err := Dir(dir, Options{})
-	if err == nil {
-		gen = res.Gen
+	for _, pkg := range []string{"a", "recvassign", "recvcall", "embptr", "embptrlit", "textptr", "textmap", "textrange", "textinner", "textaddr", "textcmp", "textcap", "textemb", "textok"} {
+		t.Run(pkg, func(t *testing.T) {
+			dir := filepath.Join("testdata", "fmtext", pkg)
+			var gen string
+			res, err := Dir(dir, Options{})
+			if err == nil {
+				gen = res.Gen
+			}
+			golden.Check(t, dir, gen, err)
+		})
 	}
-	golden.Check(t, dir, gen, err)
 }
 
 // TestCleanStd checks that each function of cleanStd is one of the standard

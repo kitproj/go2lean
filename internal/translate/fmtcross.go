@@ -283,13 +283,14 @@ func hasTextMethod(ty types.Type) bool {
 	return len(textMethods(ty)) > 0
 }
 
-// textMethods gives the String and the Error method of ty that fmt calls.
-func textMethods(ty types.Type) (out []*types.Func) {
+// textMethods gives the String and the Error method of ty that fmt calls, as
+// selections of a *types.Func.
+func textMethods(ty types.Type) (out []*types.Selection) {
 	ms := types.NewMethodSet(ty)
 	for i := 0; i < ms.Len(); i++ {
 		fn, ok := ms.At(i).Obj().(*types.Func)
 		if ok && (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn) {
-			out = append(out, fn)
+			out = append(out, ms.At(i))
 		}
 	}
 	return out
