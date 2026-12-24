@@ -977,7 +977,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
-			for _, a := range callArgs(t, c) {
+			for _, a := range recvArgs(t, c) {
 				if hiding(t.typeOf(a), func() bool { return false }) {
 					use |= b.funcUse(a, -1, 0, st, flow)
 				}
@@ -998,7 +998,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 	if t.otherModule(fn.Pkg()) {
 		// What it does with the argument is not known. It can put it in another
 		// argument that has a place for it.
-		for _, a := range callArgs(t, c) {
+		for _, a := range recvArgs(t, c) {
 			if a != e && t.canStore(t.typeOf(a), t.typeOf(e), false) {
 				use |= b.sink(a, st, flow)
 			}
@@ -1011,7 +1011,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 	r, ok := stdReadsOf(fn)
 	if !ok && t.keepsArgs(fn) {
 		// It can keep the argument in each other one.
-		for _, a := range callArgs(t, c) {
+		for _, a := range recvArgs(t, c) {
 			if a != e && t.canStore(t.typeOf(a), t.typeOf(e), true) {
 				use |= b.sink(a, st, flow)
 			}
@@ -1167,7 +1167,7 @@ func (b *bodyFlow) dynamicUse(c *ast.CallExpr, fn *types.Func, j int) memUse {
 // (usedDynamic). This package can give it a value with any of its methods, or
 // a value of the library whose methods go2lean does not know.
 func (t *translator) importedDynamic(c *ast.CallExpr) memUse {
-	for _, a := range callArgs(t, c) {
+	for _, a := range recvArgs(t, c) {
 		n, ok := types.Unalias(t.typeOf(a)).(*types.Named)
 		if p, isPtr := types.Unalias(t.typeOf(a)).(*types.Pointer); isPtr {
 			n, ok = types.Unalias(p.Elem()).(*types.Named)

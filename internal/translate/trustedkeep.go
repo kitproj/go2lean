@@ -223,7 +223,7 @@ func (b *bodyFlow) lonely(c *ast.CallExpr, e ast.Expr) bool {
 	if fn := t.callee(c); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() != "reflect" && fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()) && !t.otherModule(fn.Pkg()) {
 		return true
 	}
-	for _, a := range callArgs(t, c) {
+	for _, a := range recvArgs(t, c) {
 		if a != e && holdsVisible(t.typeOf(a)) {
 			return false
 		}
@@ -399,8 +399,8 @@ func isFieldPath(e ast.Expr) bool {
 	}
 }
 
-// callArgs gives the arguments of the call c, with the receiver first.
-func callArgs(t *translator, c *ast.CallExpr) []ast.Expr {
+// recvArgs gives the arguments of the call c, with the receiver first.
+func recvArgs(t *translator, c *ast.CallExpr) []ast.Expr {
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
 		return append([]ast.Expr{sel.X}, c.Args...)
 	}
@@ -713,7 +713,7 @@ func (t *translator) givesError(c *ast.CallExpr) (found bool) {
 			found = found || t.paramUse(m, i)&(usedHidden|usedKeep) != 0
 		}
 	}
-	for _, a := range callArgs(t, c) {
+	for _, a := range recvArgs(t, c) {
 		t.dynMethods(t.typeOf(a), visit)
 	}
 	return found

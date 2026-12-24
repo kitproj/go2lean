@@ -28,7 +28,7 @@ func (b *bodyFlow) leaks(c *ast.CallExpr, fn *types.Func, e ast.Expr) bool {
 	t := b.t
 	// The error is in a result, or another argument keeps it.
 	carries := hiding(t.typeOf(c), func() bool { return true }) || t.interfaceIn(t.typeOf(c))
-	args := callArgs(t, c)
+	args := recvArgs(t, c)
 	for _, a := range args {
 		carries = carries || a != e && t.interfaceIn(t.typeOf(a))
 	}
