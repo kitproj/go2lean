@@ -77,18 +77,3 @@ func (t *translator) leakyMethod() bool {
 func (t *translator) interfaceIn(ty types.Type) bool {
 	return t.holdsInterface(ty) || slices.ContainsFunc(t.memPlaces(ty).slots, func(s memSlot) bool { return types.IsInterface(s.ty) })
 }
-
-// holdsStd tells if a value of type ty is a pointer to a type of the library, or
-// an interface: it can hold an argument that the library reads later.
-func holdsStd(ty types.Type) (found bool) {
-	typesIn(ty, func(ty types.Type) {
-		p, ok := ty.Underlying().(*types.Pointer)
-		found = found || types.IsInterface(ty) && !isError(ty) || ok && !neverWritten(ty) && isNamed(p.Elem())
-	})
-	return found
-}
-
-func isNamed(ty types.Type) bool {
-	_, ok := types.Unalias(ty).(*types.Named)
-	return ok
-}

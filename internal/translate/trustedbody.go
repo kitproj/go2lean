@@ -1022,7 +1022,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		use |= inError(t.namedUse(m, 1)) & (usedLost | usedLater) // a method of the program gets the memory
 	}
 	if recv != nil && types.IsInterface(recv.Type()) {
-		use |= inError(t.namedUse(fn.Name(), j)) & (usedLost | usedLater) // io.Writer.Write of a type of the program
+		use |= t.namedUse(fn.Name(), j) & (usedLost | usedLater) // io.Writer.Write of a type of the program
 	}
 	switch {
 	case use&usedKeep != 0:
@@ -1043,11 +1043,6 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 	case ok && (r.alias || r.elems && b.keepsIn(paramType(fn, c, j), e)):
 		return use, result
 	case ok:
-		if t.leakyMethod() && holdsStd(t.typeOf(c)) {
-			// bytes.NewReader(s): the library can give s to a Write method of
-			// the program, which puts it in an error.
-			return use, result
-		}
 		return use, 0
 	case strings.HasPrefix(fn.Name(), "Append") || recv != nil && fn.Name() == "Sum":
 		if st.whole && (recv == nil && j == 0 || recv != nil && j == 1) {
