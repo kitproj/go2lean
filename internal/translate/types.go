@@ -156,6 +156,11 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			}
 			// m[k] would be a second name for the same memory.
 			return t.unsupportedShared(at, "a map of pointers (shared memory)", RuleUnclassified)
+		case *types.Slice, *types.Map:
+			if reachesMap(ty.Elem(), ty, map[types.Type]bool{}) {
+				// Lean cannot define the type.
+				return t.unsupported(at, "a map of slices or maps that contains its own type (type M map[string]M)")
+			}
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
@@ -588,6 +593,35 @@ func keyHasInterface(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if keyHasInterface(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reachesMap tells whether a value of the type ty can hold a map of the type
+// m, also through a pointer.
+func reachesMap(ty types.Type, m *types.Map, seen map[types.Type]bool) bool {
+	if seen[ty] {
+		return false
+	}
+	seen[ty] = true
+	if types.Identical(ty.Underlying(), m) {
+		return true
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Slice:
+		return reachesMap(u.Elem(), m, seen)
+	case *types.Array:
+		return reachesMap(u.Elem(), m, seen)
+	case *types.Map:
+		return reachesMap(u.Elem(), m, seen) || reachesMap(u.Key(), m, seen)
+	case *types.Pointer:
+		return reachesMap(u.Elem(), m, seen)
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if reachesMap(u.Field(i).Type(), m, seen) {
 				return true
 			}
 		}
