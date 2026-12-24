@@ -321,12 +321,12 @@ func (fl *pairFlow) value(e ast.Expr) shareVal {
 		}
 		if sel.Kind() != types.FieldVal {
 			// A method value holds its receiver.
-			return fl.inside(fl.receiver(x, sel), 0)
+			return fl.inside(fl.receiver(x, sel))
 		}
 		if steps, ok := fl.fieldSteps(x); ok {
 			return fl.value(x.X).part(steps...).copied()
 		}
-		return fl.inside(fl.value(x.X), 0)
+		return fl.inside(fl.value(x.X))
 	case *ast.IndexExpr:
 		if steps, ok := fl.indexSteps(x); ok {
 			return fl.value(x.X).part(steps...).copied()
@@ -369,7 +369,7 @@ func (fl *pairFlow) address(x ast.Expr) shareVal {
 			return fl.value(y.X).part(steps...).under("*")
 		}
 	}
-	return fl.inside(fl.value(x), 0)
+	return fl.inside(fl.value(x))
 }
 
 // slice gives the value of a slice expression.
@@ -497,17 +497,42 @@ type posNode token.Pos
 func (p posNode) Pos() token.Pos { return token.Pos(p) }
 func (p posNode) End() token.Pos { return token.Pos(p) }
 
-// inside gives a value that can hold any part of v: the parts are in the
-// group g.
-func (fl *pairFlow) inside(v shareVal, g int) shareVal {
+// inside gives a value that can hold any part of v.
+func (fl *pairFlow) inside(v shareVal) shareVal {
 	var out shareVal
 	for _, l := range v.leaves {
-		l.dst, l.exact, l.text, l.group = nil, false, "", g
+		l.dst, l.exact, l.text = nil, false, ""
 		l.dstLong, l.srcLong = true, true
 		out.leaves = append(out.leaves, l)
 	}
 	for _, r := range v.rels {
 		out.rels = append(out.rels, sharePair{cell: r.cell, aLong: true, bLong: true})
+	}
+	return out
+}
+
+// insides gives the results held of a call, where each one can hold any part
+// of each argument. related: two results can share memory because of the
+// function. If not, they do so only where two parts of an argument do.
+func (fl *pairFlow) insides(args []shareVal, held []int, related bool) shareVal {
+	var out shareVal
+	cell := false
+	for _, a := range args {
+		for _, r := range a.rels {
+			related, cell = true, cell || r.cell
+		}
+	}
+	for n, i := range held {
+		ri := sumRes + strconv.Itoa(i)
+		for _, a := range args {
+			out.add(fl.inside(a).under(ri))
+		}
+		for _, j := range held[:n] {
+			if related {
+				out.rels = append(out.rels, sharePair{a: sharePlace{nil, []string{ri}},
+					b: sharePlace{nil, []string{sumRes + strconv.Itoa(j)}}, cell: cell, aLong: true, bLong: true})
+			}
+		}
 	}
 	return out
 }
@@ -623,7 +648,20 @@ func (fl *pairFlow) call(c *ast.CallExpr) shareVal {
 		sig, _ = ty.Underlying().(*types.Signature)
 	}
 	args := fl.args(c, sig)
-	fl.group += len(args) + 1
+	// Each part of an argument is a group: what two results have of it, the
+	// summary says. Two parts of P{s, s} are two groups.
+	for _, a := range args {
+		groups := map[int]int{}
+		for i, l := range a.leaves {
+			g, ok := groups[l.group]
+			if !ok || l.group == 0 {
+				fl.group++
+				g = fl.group
+				groups[l.group] = g
+			}
+			a.leaves[i].group = g
+		}
+	}
 	var out shareVal
 	if sum, ok := fl.summary(c, fn, sig); ok {
 		out = fl.instance(c, sum, args)
@@ -640,17 +678,7 @@ func (fl *pairFlow) call(c *ast.CallExpr) shareVal {
 		// each other because of the function (checkFuncPairs), and a
 		// function literal cannot return memory that it captures. A
 		// function with no body can do anything.
-		for n, i := range held {
-			for k, a := range args {
-				out.add(fl.inside(a, fl.group+k).under(sumRes + strconv.Itoa(i)))
-			}
-			for _, j := range held[:n] {
-				if fn != nil && fn.Type().(*types.Signature).Recv() == nil {
-					out.rels = append(out.rels, sharePair{a: sharePlace{nil, []string{sumRes + strconv.Itoa(i)}},
-						b: sharePlace{nil, []string{sumRes + strconv.Itoa(j)}}, aLong: true, bLong: true})
-				}
-			}
-		}
+		out = fl.insides(args, held, fn != nil && fn.Type().(*types.Signature).Recv() == nil)
 	}
 	if !isTuple {
 		out = out.part(sumRes + "0")
@@ -753,7 +781,6 @@ func (fl *pairFlow) instance(c *ast.CallExpr, sum shareState, args []shareVal) s
 			l.cell = l.cell && r.cell
 			l.dstLong = l.dstLong || r.aLong
 			l.srcLong = l.srcLong || r.bLong
-			l.group = fl.group + k
 			l.old = kind == sumOld && fl.writesArg(c, k)
 			if !r.exact {
 				l.dst = r.a.path
@@ -850,20 +877,7 @@ func (fl *pairFlow) writesArg(c *ast.CallExpr, k int) bool {
 func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, held []int, tys []types.Type) shareVal {
 	t := fl.t
 	var out shareVal
-	all := func(related bool) shareVal {
-		for n, i := range held {
-			for k, a := range args {
-				out.add(fl.inside(a, fl.group+k).under(sumRes + strconv.Itoa(i)))
-			}
-			for _, j := range held[:n] {
-				if related {
-					out.rels = append(out.rels, sharePair{a: sharePlace{nil, []string{sumRes + strconv.Itoa(i)}},
-						b: sharePlace{nil, []string{sumRes + strconv.Itoa(j)}}, aLong: true, bLong: true})
-				}
-			}
-		}
-		return out
-	}
+	all := func(related bool) shareVal { return fl.insides(args, held, related) }
 	if t.isStdAppend(c) {
 		return fl.appendTo(c.Args[0], c.Args[1:], c.Ellipsis.IsValid()).under(sumRes + "0")
 	}
@@ -878,7 +892,7 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	case "fmt.Errorf", "errors.Join", "errors.Unwrap":
 		// The error holds the errors that it wraps.
 		for _, a := range args {
-			out.add(fl.inside(a, 0).under(sumRes + "0"))
+			out.add(fl.inside(a).under(sumRes + "0"))
 		}
 		return out
 	}
@@ -886,15 +900,14 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	_, modeled := t.stdModel(fn)
 	switch {
 	case listed && r.elems:
+		var some []int
 		for _, i := range held {
 			if u, ok := tys[i].Underlying().(*types.Slice); ok && !fl.holds(u.Elem()) {
 				continue // slices.Clone of values
 			}
-			for k, a := range args {
-				out.add(fl.inside(a, fl.group+k).under(sumRes + strconv.Itoa(i)))
-			}
+			some = append(some, i)
 		}
-		return out
+		return fl.insides(args, some, false)
 	case listed && r.alias, !listed && !modeled && t.stateOpOf(c) == nil:
 		return all(true)
 	}
@@ -1539,7 +1552,7 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		}
 	default:
 		// The values that an iterator gives.
-		key, val = fl.inside(leaf(), 0), fl.inside(leaf(), 0)
+		key, val = fl.inside(leaf()), fl.inside(leaf())
 	}
 	out := fl.loop(st, label, s, func(s shareState) shareState { return s }, func(s shareState) shareState {
 		dests := map[int]pairDest{}

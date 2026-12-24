@@ -38,6 +38,17 @@ structure stack (T : Type) [Inhabited T] where
   items : (Slice T) := default
   deriving Inhabited
 
+/-- `type table struct` -/
+structure table where
+  m : (GoMap GoString Int64) := default
+  n : Int64 := 0
+  deriving Repr, Inhabited
+
+/-- `type graph struct` -/
+structure graph where
+  adj : (Slice (Slice Int64)) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func both() ([]int, []int)` (input.go:13) -/
 def both : GoM ((Slice Int64) × (Slice Int64)) := do
   let s : (Slice Int64) := (← (Slice.make 1 : GoM (Slice Int64)))
@@ -272,5 +283,76 @@ def Packed : GoM Int64 := do
 /-- The contract of `Packed`. -/
 abbrev Packed.spec : Prop :=
   ⦃ True ⦄ Packed ⦃ fun _ => True ⦄
+
+/-- `func splitParts(p box) ([]int, []int)` (input.go:159) -/
+def splitParts (p : box) : GoM ((Slice Int64) × (Slice Int64)) := do
+  return (p.a, p.b)
+
+/-- The contract of `splitParts`. -/
+abbrev splitParts.spec : Prop :=
+  ∀ (p : box),
+    ⦃ True ⦄ splitParts p ⦃ fun _ => True ⦄
+
+/-- `func ArgParts() int` (input.go:162) -/
+def ArgParts : GoM Int64 := do
+  let r ← splitParts ({ a := (Slice.ofList [1] : (Slice Int64)), b := (Slice.ofList [2] : (Slice Int64)) } : box)
+  let mut a : (Slice Int64) := r.1
+  let b : (Slice Int64) := r.2
+  a ← a.set 0 5
+  return (← b.get 0)
+
+/-- The contract of `ArgParts`. -/
+abbrev ArgParts.spec : Prop :=
+  ⦃ True ⦄ ArgParts ⦃ fun _ => True ⦄
+
+/-- `func Head() int` (input.go:169) -/
+def Head : GoM Int64 := do
+  let mut h : (Option node) := some ({ n := 1, next := (some ({ n := 2 } : node)) } : node)
+  h := (← Ptr.get h).next
+  h ← Ptr.modify h (fun s0 => pure { s0 with n := 5 })
+  return (← Ptr.get h).n
+
+/-- The contract of `Head`. -/
+abbrev Head.spec : Prop :=
+  ⦃ True ⦄ Head ⦃ fun _ => True ⦄
+
+/-- `func twoTables() (table, table)` (input.go:181) -/
+def twoTables : GoM (table × table) := do
+  let t : table := ({ m := (GoMap.ofList [] : (GoMap GoString Int64)), n := 1 } : table)
+  return (t, t)
+
+/-- The contract of `twoTables`. -/
+abbrev twoTables.spec : Prop :=
+  ⦃ True ⦄ twoTables ⦃ fun _ => True ⦄
+
+/-- `func Copies() int` (input.go:187) -/
+def Copies : GoM Int64 := do
+  let r ← twoTables
+  let mut a : table := r.1
+  let b : table := r.2
+  a := { a with n := 5 }
+  return (b.n * (10 : Int64)) + a.n
+
+/-- The contract of `Copies`. -/
+abbrev Copies.spec : Prop :=
+  ⦃ True ⦄ Copies ⦃ fun _ => True ⦄
+
+/-- `func (g *graph) Edge(a int, b int)` (input.go:196) -/
+def graph.Edge (g : (Option graph)) (a : Int64) (b : Int64) : GoM (Option graph) := do
+  let mut g_1 := g
+  if (← if (← if ((a < 0) ∨ (b < 0)) then pure true else (do return decide (a ≥ (((← Ptr.get g_1).adj).len)))) then pure true else (do return decide (b ≥ (((← Ptr.get g_1).adj).len)))) then
+    return g_1
+  let v := b
+  let v_1 := (← (← ((← Ptr.get g_1).adj).get a).push v)
+  g_1 ← Ptr.modify g_1 (fun s0 => (do return { s0 with adj := (← s0.adj.set a v_1) }))
+  let v_2 := a
+  let v_3 := (← (← ((← Ptr.get g_1).adj).get b).push v_2)
+  g_1 ← Ptr.modify g_1 (fun s0 => (do return { s0 with adj := (← s0.adj.set b v_3) }))
+  return g_1
+
+/-- The contract of `Edge`. -/
+abbrev graph.Edge.spec : Prop :=
+  ∀ (g : (Option graph)) (a : Int64) (b : Int64),
+    ⦃ True ⦄ graph.Edge g a b ⦃ fun _ => True ⦄
 
 end sharepairsok

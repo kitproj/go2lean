@@ -155,3 +155,48 @@ func Packed() int {
 	n := 1
 	return setInts(n, 2) + n
 }
+
+func splitParts(p box) ([]int, []int) { return p.a, p.b }
+
+// ArgParts: the two parts of the argument have memory of their own.
+func ArgParts() int {
+	a, b := splitParts(box{[]int{1}, []int{2}})
+	a[0] = 5
+	return b[0]
+}
+
+// Head has a new value from its own old one.
+func Head() int {
+	h := &node{n: 1, next: &node{n: 2}}
+	h = h.next
+	h.n = 5
+	return h.n
+}
+
+type table struct {
+	m map[string]int
+	n int
+}
+
+func twoTables() (table, table) {
+	t := table{map[string]int{}, 1}
+	return t, t
+}
+
+// Copies: the write is not to the memory that the two values share.
+func Copies() int {
+	a, b := twoTables()
+	a.n = 5
+	return b.n*10 + a.n
+}
+
+type graph struct{ adj [][]int }
+
+// Edge: each row has a new value from its own old one.
+func (g *graph) Edge(a, b int) {
+	if a < 0 || b < 0 || a >= len(g.adj) || b >= len(g.adj) {
+		return
+	}
+	g.adj[a] = append(g.adj[a], b)
+	g.adj[b] = append(g.adj[b], a)
+}

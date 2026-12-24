@@ -3,6 +3,8 @@
 // through both names; the model has two copies.
 package sharepairsreject
 
+import "cmp"
+
 type T struct{ s []int }
 
 type P struct{ a, b []int }
@@ -270,4 +272,312 @@ func FuncLit() int {
 		s := make([]int, 1)
 		return s, s
 	})
+}
+
+// The variables of the package start with pairs.
+var base = []int{0}
+
+var left, right = base, base
+
+func Globals() int {
+	left[0] = 5
+	return right[0]
+}
+
+var one = []int{0}
+
+var both = P{one, one}
+
+func GlobalFields() int {
+	both.a[0] = 5
+	return both.b[0]
+}
+
+func (t T) get() int { return t.s[0] }
+
+func methodValue() (T, func() int) {
+	t := T{[]int{1}}
+	return t, t.get
+}
+
+func MethodValue() int {
+	t, f := methodValue()
+	t.s[0] = 5
+	return f()
+}
+
+func Or() int {
+	a, b := &N{}, &N{n: 1}
+	x, y := cmp.Or(a, b), cmp.Or(a, b)
+	x.n = 5
+	return y.n
+}
+
+func (s *stack[T]) pushAll(vs ...T) { s.items = append(s.items, vs...) }
+
+func GenericVariadic() int {
+	s := &stack[[]int]{}
+	v := []int{1}
+	s.pushAll(v, v)
+	s.items[0][0] = 5
+	return s.items[1][0]
+}
+
+func fieldPtr() (*N, *int) {
+	e := &N{}
+	return e, &e.n
+}
+
+func FieldPointer() int {
+	p, q := fieldPtr()
+	p.n = 5
+	return *q
+}
+
+func ElemPointer() int {
+	p, q := func() ([]int, *int) {
+		t := make([]int, 2)
+		return t, &t[1]
+	}()
+	p[1] = 5
+	return *q
+}
+
+var makeTwo = twoValue
+
+func twoValue() ([]int, []int) {
+	s := make([]int, 1)
+	return s, s
+}
+
+func PackageValue() int {
+	a, b := makeTwo()
+	a[0] = 5
+	return b[0]
+}
+
+func split(p P) ([]int, []int) { return p.a, p.b }
+
+// ArgParts: the two names are two parts of one argument.
+func ArgParts() int {
+	s := make([]int, 1)
+	a, b := split(P{s, s})
+	a[0] = 5
+	return b[0]
+}
+
+func applyParts(f func(P) ([]int, []int)) int {
+	s := make([]int, 1)
+	a, b := f(P{s, s})
+	a[0] = 5
+	return b[0]
+}
+
+func applyFields(f func(P) ([]int, []int)) int {
+	a, b := f(fields())
+	a[0] = 5
+	return b[0]
+}
+
+// rotate: the pair is there after more than one pass.
+func rotate(n int) ([]int, []int) {
+	a, b, c, d := []int{1}, []int{2}, []int{3}, []int{4}
+	//lean:invariant true
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		b = c
+		c = d
+		d = a
+	}
+	return a, b
+}
+
+func Rotate() int {
+	a, b := rotate(3)
+	a[0] = 5
+	return b[0]
+}
+
+func stop(n int) ([]int, []int) {
+	a, b := []int{1}, []int{2}
+	//lean:invariant true
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		b = a
+		if i > 0 {
+			break
+		}
+		b = []int{3}
+	}
+	return a, b
+}
+
+func Break() int {
+	a, b := stop(2)
+	a[0] = 5
+	return b[0]
+}
+
+func pick(n int) ([]int, []int) {
+	a, b := []int{1}, []int{2}
+	switch n {
+	case 1:
+		b = a
+	case 2:
+		b = []int{3}
+	}
+	return a, b
+}
+
+func Switch() int {
+	a, b := pick(1)
+	a[0] = 5
+	return b[0]
+}
+
+// Early calls a function that calls one that is declared after it.
+func Early() int {
+	a, b := early1()
+	a[0] = 5
+	return b[0]
+}
+
+func early1() ([]int, []int) { return early2() }
+
+func early2() ([]int, []int) { return two() }
+
+func Copy() int {
+	s := [][]int{{1}, {2}}
+	t := make([][]int, 2)
+	copy(t, s)
+	s[0][0] = 5
+	return t[0][0]
+}
+
+// ResultParts: the parts of the argument share memory with each other.
+func ResultParts() int {
+	a, b := split(fields())
+	a[0] = 5
+	return b[0]
+}
+
+func rows(n int) ([][]int, []int) {
+	s := []int{1}
+	var r [][]int
+	//lean:invariant true
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		r = append(r, s)
+	}
+	return r, s
+}
+
+// Index: the assignment changes one row, and it is not known which one.
+func Index(i int) int {
+	r, s := rows(2)
+	if i < 0 || i >= len(r) {
+		return 0
+	}
+	r[i] = []int{9}
+	s[0] = 5
+	return r[1][0]
+}
+
+func skip(xs []int) ([]int, []int) {
+	a, b := []int{1}, []int{2}
+	//lean:invariant true
+	for _, x := range xs {
+		b = a
+		if x > 0 {
+			continue
+		}
+		b = []int{3}
+	}
+	return a, b
+}
+
+func Continue() int {
+	a, b := skip([]int{0, 1})
+	a[0] = 5
+	return b[0]
+}
+
+func (p *P) swap() { p.a, p.b = p.b, p.a }
+
+func withField() (P, []int) {
+	s := []int{1}
+	return P{s, []int{2}}, s
+}
+
+// Moved: the call moves the shared memory to the other field.
+func Moved() int {
+	p, s := withField()
+	p.swap()
+	p.b[0] = 5
+	return s[0]
+}
+
+func rowOf(n int) ([][]int, []int) {
+	r := [][]int{{1}, {2}, {3}}
+	l := r[0]
+	//lean:invariant true
+	//lean:decreases n - i
+	for i := 0; i < n && i < len(r); i++ {
+		l = r[i]
+	}
+	return r, l
+}
+
+func LoopRow() int {
+	r, l := rowOf(2)
+	r[1][0] = 5
+	return l[0]
+}
+
+func repeat(x [][]int) (o [][]int) {
+	//lean:invariant true
+	for range 2 {
+		//lean:invariant true
+		for _, r := range x {
+			o = append(o, r)
+		}
+	}
+	return
+}
+
+func Passes() int {
+	a := repeat([][]int{{0}})
+	a[0][0] = 5
+	return a[1][0]
+}
+
+func noDefault(k int) P {
+	s := make([]int, 1)
+	switch k {
+	case 0:
+		return P{a: s}
+	case 1:
+		return P{b: s}
+	}
+	return P{s, s}
+}
+
+func NoDefault() int {
+	p := noDefault(2)
+	p.a[0] = 5
+	return p.b[0]
+}
+
+func fill[T any](a []T, v T) {
+	//lean:invariant true
+	for i := range a {
+		a[i] = v
+	}
+}
+
+func GenericFill() int {
+	a := make([][]int, 2)
+	fill(a, []int{1})
+	a[0][0] = 5
+	return a[1][0]
 }
