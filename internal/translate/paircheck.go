@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -11,6 +13,7 @@ import (
 type pairCheck struct {
 	f      *funcCtx
 	lc     *localCopies
+	all    []writeAt
 	writes map[ast.Node][]writeAt // by the statement
 	seen   map[token.Position]bool
 	lit    bool
@@ -28,7 +31,7 @@ const (
 func (f *funcCtx) checkPairs(lc *localCopies, writes []writeAt, seen map[token.Position]bool) {
 	t := f.t
 	body := lc.body
-	c := &pairCheck{f: f, lc: lc, writes: map[ast.Node][]writeAt{}, seen: seen}
+	c := &pairCheck{f: f, lc: lc, all: writes, writes: map[ast.Node][]writeAt{}, seen: seen}
 	for _, w := range writes {
 		c.writes[w.at] = append(c.writes[w.at], w)
 	}
@@ -140,14 +143,12 @@ func (fl *pairFlow) writes(at ast.Node, s shareState) {
 		if !ok {
 			return
 		}
-		for st, ws := range c.writes {
-			if !in(lit.Body, st) {
+		for _, w := range c.all {
+			if !in(lit.Body, w.at) {
 				continue
 			}
-			for _, w := range ws {
-				if r := c.f.rootVar(w.e); r != nil && !in(lit, posNode(r.Pos())) {
-					fl.write(w, s, true)
-				}
+			if r := c.f.rootVar(w.e); r != nil && !in(lit, posNode(r.Pos())) {
+				fl.write(w, s, true)
 			}
 		}
 	})
@@ -207,7 +208,8 @@ func (fl *pairFlow) write(w writeAt, s shareState, later bool) {
 				// The memory of the parameter that the caller gets back.
 				continue
 			case ghost, later, isGlobalVar(u):
-			case u == p.v && fl.inout[u]:
+			case fl.inout[u]:
+				// The caller gets it back.
 			case isCall && in(w.at, call) && usesVar(t, w.at, u):
 				// The call can read it.
 			case u.Pos() == token.NoPos:
@@ -264,7 +266,8 @@ func (fl *pairFlow) checkGlobals(s shareState, dests map[int]pairDest, at ast.No
 		return
 	}
 	pos := fl.t.fset.Position(at.Pos())
-	for _, d := range dests {
+	for _, i := range slices.Sorted(maps.Keys(dests)) {
+		d := dests[i]
 		if !isGlobalVar(d.at.v) || c.seen[pos] || isIOReader(fl.typeAt(d.at)) {
 			continue // the model of an io.Reader has no memory (checkReaderState)
 		}

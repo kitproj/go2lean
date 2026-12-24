@@ -622,3 +622,72 @@ func GenericAppend() int {
 	c := t.add(a, 3)
 	return b[1]*10 + c[1]
 }
+
+type kept struct {
+	a []int
+	m map[string]int
+}
+
+// fill gives the caller s, and then writes it through its other name.
+func (k *kept) fill() {
+	s, t := two()
+	k.a = s
+	t[0] = 5
+}
+
+func (k *kept) fillMap() {
+	s, t := twoMaps()
+	k.m = s
+	t["x"] = 5
+}
+
+func twoMaps() (map[string]int, map[string]int) {
+	m := map[string]int{}
+	return m, m
+}
+
+func fillRow(rows [][]int) {
+	s, t := two()
+	rows[0] = s
+	t[0] = 5
+}
+
+func pushRow(st *stack[[]int]) {
+	s, t := two()
+	st.push(s)
+	t[0] = 5
+}
+
+func fillTwo(p, q *kept) {
+	s, t := two()
+	p.a = s
+	t[0] = 5
+	q.a = []int{t[0]}
+}
+
+func rowPair() [][]int {
+	s := []int{1}
+	return [][]int{{0}, s, s}
+}
+
+// Shifted: b[0] is x[1], which has the memory of x[2].
+func Shifted() int {
+	x := rowPair()
+	b := x[1:]
+	u, v := b[0], x[2]
+	u[0] = 5
+	return v[0]
+}
+
+func ContinuePair() int {
+	a, b := []int{1}, []int{2}
+	//lean:invariant true
+	for i := range 2 {
+		if i == 0 {
+			a, b = dup(make([]int, 1))
+			continue
+		}
+		a[0] = 5
+	}
+	return b[0]
+}

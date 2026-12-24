@@ -86,21 +86,30 @@ func (p sharePair) cut(n int) sharePair {
 // shareState is a set of pairs, or nil for a point that is not reached.
 type shareState map[string]sharePair
 
-// shareIDs numbers the variables, for the keys of the pairs.
-type shareIDs map[*types.Var]int
+// shareIDs numbers the variables, for the keys of the pairs. steps is the
+// most steps of a place: it only goes down (bound), so a loop that makes too
+// many pairs still comes to an end.
+type shareIDs struct {
+	num   map[*types.Var]int
+	steps int
+}
 
-func (ids shareIDs) key(p sharePlace) string {
-	n, ok := ids[p.v]
+func newShareIDs() *shareIDs {
+	return &shareIDs{num: map[*types.Var]int{}, steps: maxShareSteps}
+}
+
+func (ids *shareIDs) key(p sharePlace) string {
+	n, ok := ids.num[p.v]
 	if !ok {
-		n = len(ids)
-		ids[p.v] = n
+		n = len(ids.num)
+		ids.num[p.v] = n
 	}
 	return strconv.Itoa(n) + "\x00" + strings.Join(p.path, "\x00")
 }
 
 // add adds the pair p. It tells whether the state changed.
-func (s shareState) add(ids shareIDs, p sharePair) bool {
-	p = p.cut(maxShareSteps)
+func (s shareState) add(ids *shareIDs, p sharePair) bool {
+	p = p.cut(ids.steps)
 	ka, kb := ids.key(p.a), ids.key(p.b)
 	if ka > kb {
 		p, ka, kb = p.flip(), kb, ka
@@ -133,7 +142,7 @@ func (s shareState) clone() shareState {
 }
 
 // join adds the pairs of o to s, and gives the result.
-func (s shareState) join(ids shareIDs, o shareState) (shareState, bool) {
+func (s shareState) join(ids *shareIDs, o shareState) (shareState, bool) {
 	if o == nil {
 		return s, false
 	}
@@ -141,7 +150,7 @@ func (s shareState) join(ids shareIDs, o shareState) (shareState, bool) {
 		return o.clone(), true
 	}
 	changed := false
-	for _, p := range o {
+	for _, p := range o.sorted() { // the order numbers the variables
 		if s.add(ids, p) {
 			changed = true
 		}
@@ -149,12 +158,14 @@ func (s shareState) join(ids shareIDs, o shareState) (shareState, bool) {
 	return s, changed
 }
 
-// bound cuts the places of a state that has too many pairs.
-func (s shareState) bound(ids shareIDs) shareState {
-	for n := maxShareSteps - 1; len(s) > maxSharePairs && n >= 0; n-- {
+// bound cuts the places of a state that has too many pairs, and those of
+// the pairs that come after it. least is the fewest steps of a place.
+func (s shareState) bound(ids *shareIDs, least int) shareState {
+	for len(s) > maxSharePairs && ids.steps > least {
+		ids.steps--
 		out := shareState{}
 		for _, p := range s.sorted() {
-			out.add(ids, p.cut(n))
+			out.add(ids, p)
 		}
 		s = out
 	}

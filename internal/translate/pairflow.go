@@ -33,7 +33,7 @@ import (
 // pairFlow runs one body.
 type pairFlow struct {
 	t    *translator
-	ids  shareIDs
+	ids  *shareIDs
 	body *ast.BlockStmt
 	// ghosts are the parameters as they were at the call, by index, and
 	// ghostOf gives the index of each.
@@ -47,6 +47,8 @@ type pairFlow struct {
 	labels  map[string]shareState // the states of the gotos to each label
 	gotos   bool                  // labels changed
 	nloop   map[ast.Stmt]int
+	overs   map[ast.Stmt]*types.Var // the value of X of each range statement
+	sumIDs  *shareIDs
 	pass    map[*types.Var]int // the index of the running loop that each loop variable gives
 	addr    map[*types.Var]bool
 	// check is nil when the body only gives its summary. quiet: the loop
@@ -72,7 +74,7 @@ const (
 )
 
 func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *ast.FuncType, inout []int) *pairFlow {
-	fl := &pairFlow{t: t, ids: shareIDs{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
+	fl := &pairFlow{t: t, ids: newShareIDs(), sumIDs: newShareIDs(), overs: map[ast.Stmt]*types.Var{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
 		labels: map[string]shareState{}, nloop: map[ast.Stmt]int{}, pass: map[*types.Var]int{}, addr: map[*types.Var]bool{},
 		sum: shareState{}, used: map[*types.Func]bool{}}
 	fl.params = allParams(sig)
@@ -123,7 +125,7 @@ func (fl *pairFlow) obj(id *ast.Ident) *types.Var {
 func (fl *pairFlow) run(global shareState) {
 	start := func() shareState {
 		s := shareState{}
-		for _, p := range global {
+		for _, p := range global.sorted() {
 			s.add(fl.ids, p)
 		}
 		for i, p := range fl.params {
@@ -1055,7 +1057,7 @@ func (fl *pairFlow) assign(s shareState, dests map[int]pairDest, v shareVal) sha
 		}
 		out.add(fl.ids, r)
 	}
-	return out.bound(fl.ids)
+	return out.bound(fl.ids, 0)
 }
 
 // samePath: the two paths are one place, not two elements with an index that
@@ -1309,8 +1311,9 @@ func (fl *pairFlow) loop(st ast.Stmt, label string, s shareState, enter, body, a
 		_, out := pass(s)
 		out = fl.steps(out, n, func(string) string { return "<" + strconv.Itoa(n) + "]" })
 		next, changed := s.clone().join(fl.ids, out)
-		s = next.bound(fl.ids)
-		if !changed || len(s) != len(next) && len(out) == 0 {
+		steps := fl.ids.steps
+		s = next.bound(fl.ids, 0)
+		if !changed && fl.ids.steps == steps {
 			break
 		}
 	}
@@ -1521,7 +1524,13 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		return s
 	}
 	// over is the value of X, which Go computes one time.
-	over := types.NewVar(token.NoPos, nil, "", ty)
+	// Each pass of a loop around this one has the same variable, or the
+	// state would have more pairs after each pass.
+	over := fl.overs[st]
+	if over == nil {
+		over = types.NewVar(token.NoPos, nil, "", ty)
+		fl.overs[st] = over
+	}
 	s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{over, nil}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
 	if _, ok := fl.nloop[st]; !ok {
 		fl.nloop[st] = len(fl.nloop) + 1
@@ -1832,9 +1841,10 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 		r.param = fl.onlyParam(r)
 		if a[0] == '#' || b[0] == '#' || (a[0] == 'n' || b[0] == 'n') && !own(r.a.v, r.b.v) && !own(r.b.v, r.a.v) {
 			r.a, r.b = sharePlace{nil, joinPath([]string{a}, r.a.path)}, sharePlace{nil, joinPath([]string{b}, r.b.path)}
-			fl.sum.add(shareIDs{nil: 0}, r)
+			fl.sum.add(fl.sumIDs, r)
 		}
 	}
+	fl.sum = fl.sum.bound(fl.sumIDs, 1) // the first step is the result or the parameter
 	fl.checkLeave(s, at)
 }
 
@@ -1846,13 +1856,14 @@ func (t *translator) findShareSums() {
 		fd   *ast.FuncDecl
 		fn   *types.Func
 		uses map[*types.Func]bool
+		ids  *shareIDs
 	}
 	var items []*item
 	for _, file := range t.files {
 		for _, d := range file.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
 				if fn, ok := t.info.Defs[fd.Name].(*types.Func); ok {
-					items = append(items, &item{fd: fd, fn: fn})
+					items = append(items, &item{fd: fd, fn: fn, ids: newShareIDs()})
 					t.shareSums[fn] = shareState{}
 				}
 			}
@@ -1875,9 +1886,10 @@ func (t *translator) findShareSums() {
 			fl := t.newPairFlow(it.fd.Body, it.fn.Type().(*types.Signature), it.fd.Type, t.inout[it.fn])
 			fl.run(nil)
 			it.uses = fl.used
-			sum, changed := t.shareSums[it.fn].join(shareIDs{nil: 0}, fl.sum)
-			t.shareSums[it.fn] = sum
-			if changed {
+			sum, changed := t.shareSums[it.fn].join(it.ids, fl.sum)
+			steps := it.ids.steps
+			t.shareSums[it.fn] = sum.bound(it.ids, 1)
+			if changed || it.ids.steps != steps {
 				next[it.fn] = true
 			}
 		}

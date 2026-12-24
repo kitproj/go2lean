@@ -3,8 +3,11 @@ package translate
 import (
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kitproj/go2lean/internal/golden"
 )
@@ -23,7 +26,7 @@ func TestSharePairAdd(t *testing.T) {
 	strong := sharePair{a: sharePlace{x, nil}, b: sharePlace{y, nil}, exact: true, param: true}
 	weak := sharePair{a: sharePlace{x, nil}, b: sharePlace{y, nil}, cell: true, aLong: true, bLong: true}
 	for _, order := range [][]sharePair{{strong, weak}, {weak, strong}, {strong, weak.flip()}} {
-		ids, s := shareIDs{}, shareState{}
+		ids, s := newShareIDs(), shareState{}
 		for _, p := range order {
 			s.add(ids, p)
 		}
@@ -49,18 +52,18 @@ func TestSharePairCut(t *testing.T) {
 		{a: sharePlace{x, nil}, b: sharePlace{y, long}, exact: true},
 	} {
 		s := shareState{}
-		s.add(shareIDs{}, p)
+		s.add(newShareIDs(), p)
 		got := s.sorted()[0]
 		if got.exact || len(got.a.path)+len(got.b.path) != maxShareSteps {
 			t.Errorf("the pair is %+v", got)
 		}
 	}
 	// A state with too many pairs is cut, and no memory is lost.
-	ids, s := shareIDs{}, shareState{}
+	ids, s := newShareIDs(), shareState{}
 	for i := 0; i <= maxSharePairs; i++ {
 		s.add(ids, sharePair{a: sharePlace{x, []string{"s[]"}}, b: sharePlace{shareVar("v"), []string{".a", "*", ".a"}}, exact: true})
 	}
-	if got := s.bound(ids); len(got) != maxSharePairs+1 {
+	if got := s.bound(ids, 0); len(got) != maxSharePairs+1 {
 		t.Errorf("%d pairs, want one for each variable", len(got))
 	}
 }
@@ -97,7 +100,7 @@ func TestShareMeets(t *testing.T) {
 				p = p.flip()
 			}
 			s := shareState{}
-			s.add(shareIDs{}, p)
+			s.add(newShareIDs(), p)
 			m := s.meets(sharePlace{x, []string{"*", ".a"}})
 			if len(m) != 1 {
 				t.Fatalf("%d places, want 1", len(m))
@@ -127,4 +130,125 @@ func TestSharePairsAcrossPackages(t *testing.T) {
 		gen = res.Gen
 	}
 	golden.Check(t, dir, gen, err)
+}
+
+// TestSharePairsEnds: the check of a body with loops in loops comes to an
+// end. The first programs have the shapes of four programs of the golean
+// corpus (labeled-continue-range-map-block, sweep-s14-routes, misc and
+// continue-label), where each pass of the outer loop gave new pairs.
+func TestSharePairsEnds(t *testing.T) {
+	// A body with more pairs than the check keeps.
+	var fields, sets, takes strings.Builder
+	for i := range 75 {
+		n := string(rune('a'+i%26)) + strings.Repeat("x", i/26)
+		fields.WriteString(n + " *big\n")
+		sets.WriteString("b." + n + " = c\n")
+		takes.WriteString("if b." + n + " != nil { c = b." + n + " }\n")
+	}
+	for _, c := range []struct{ name, src string }{
+		{"continue-slice", `//lean:trusted
+func Find(xs [][]int) int {
+outer:
+	for _, r := range xs {
+		for _, v := range r {
+			if v < 0 {
+				continue outer
+			}
+		}
+		return len(r)
+	}
+	return 0
+}`},
+		{"continue-map", `//lean:trusted
+func Count(n int) int {
+	m := map[int]int{1: 10, 2: 20}
+	c := 0
+outer:
+	for i := 0; i < n; i++ {
+		for k := range m {
+			_ = k
+			c++
+			continue outer
+		}
+	}
+	return c
+}`},
+		{"continue-map-slice", `//lean:trusted
+func Sum(m map[string][]int) int {
+	c := 0
+outer:
+	for _, r := range m {
+		for _, v := range r {
+			if v == 2 {
+				continue outer
+			}
+			c += v
+		}
+	}
+	return c
+}`},
+		{"continue-write", `//lean:trusted
+func Bias(rows [][]int) {
+outer:
+	for y, row := range rows {
+		for x, v := range row {
+			if v == -1 {
+				continue outer
+			}
+			row[x] = v + x*10 + y
+		}
+	}
+}`},
+		{"break-map", `//lean:trusted
+func Last(m map[string]map[string][]int) (l []int) {
+outer:
+	for _, r := range m {
+		for _, v := range r {
+			for range v {
+				l = v
+				break outer
+			}
+		}
+	}
+	return l
+}`},
+		{"goto", `//lean:trusted
+func Again(xs [][]int) (l []int) {
+again:
+	for _, r := range xs {
+		for range r {
+			if len(l) == 0 {
+				l = r
+				goto again
+			}
+		}
+	}
+	return l
+}`},
+		{"many-pairs", "type big struct {\n" + fields.String() + "}\n//lean:trusted\nfunc Many(b, c *big, n int) *big {\nfor range n {\nfor range n {\n" +
+			sets.String() + takes.String() + "}\n}\nreturn c\n}"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := "package p\n\n//lean:ensures result == 1\nfunc F() int { return 1 }\n\n" + c.src + "\n"
+			for name, text := range map[string]string{"go.mod": "module example.com/p\n\ngo 1.24\n", "p.go": src} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := Dir(dir, Options{})
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil && strings.Contains(err.Error(), "internal error") {
+					t.Error(err)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("the check does not come to an end")
+			}
+		})
+	}
 }
