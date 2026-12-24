@@ -22,6 +22,7 @@ func TestMadeErrors(t *testing.T) {
 		{my + "func f(e error) int { m, ok := e.(my); if ok { return m[0] }; switch m := e.(type) { case my: return m[0] }; m, _ = e.(my); return 0 }", false},
 		{st + "var Err = &E{n: 1}\nvar _ error = (*E)(nil)\nfunc f(n int) *E { e := &E{n: n, s: nil}; e.n++; p := &e.n; *p = 2; return e }", false},
 		{st + "func f(e error) error { x := &E{e: e}; x.e = e; return x }", false},
+		{st + "func f(n int) error { return &E{n: n, e: &E{}} }", false},
 		{st + "func f(e *E) { e.s[0] = 1; for i := range e.s { e.s[i] = 1 } }", false},
 		{st + "func f(e error) string { var x *E; if errors.As(e, &x) { return fmt.Sprint(x) }; return fmt.Sprint(e) }", false},
 		{"type E struct{ n int }\nfunc (E) Error() string { return \"\" }\nfunc f(n int) error { return E{n} }", false},

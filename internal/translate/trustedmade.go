@@ -226,14 +226,6 @@ func (t *translator) inError(e ast.Expr) bool {
 		case *ast.ParenExpr:
 			e = x.X
 		case *ast.SelectorExpr:
-			if sel := t.info.Selections[x]; sel != nil && len(sel.Index()) > 1 {
-				// x.f of an embedded field: one of them can be the error.
-				found := false
-				typesIn(sel.Recv(), func(ty types.Type) { found = found || t.ofMemError(ty) })
-				if found {
-					return true
-				}
-			}
 			e = x.X
 		case *ast.IndexExpr:
 			e = x.X
