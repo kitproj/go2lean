@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 )
 
 // A trusted function that writes a parameter and returns an error is an error
@@ -15,11 +16,41 @@ import (
 // makes an error with memory in it. The check is on the text of all packages of
 // the program, and takes each use of such an error type that is not one of a few
 // known forms as one that makes an error with memory.
+//
+// The known forms make only zero values: a nil pointer, or a variable with the
+// zero value whose address go2lean sees go nowhere but to errors.As. An empty
+// &E{} is not one of them. It has no memory, but json.Unmarshal or a package
+// that uses reflect can put memory in it, and it can get there in an any, a
+// channel, a closure or a slice that go2lean would have to follow. A zero value
+// has no address, so nothing can fill it, wherever it goes.
 
 // errorsMade tells if the program can make a value of an error type with memory
 // in it.
 func (t *translator) errorsMade() bool {
-	return t.makesErrors() || slices.ContainsFunc(t.programImports(), func(p *types.Package) bool { return !t.depModelOfPkg(p, posIn(p)).noErrorsMade })
+	made, makers := t.makesErrors(), t.importsMaker()
+	for _, p := range t.programImports() {
+		m := t.depModelOfPkg(p, posIn(p))
+		made, makers = made || !m.noErrorsMade, makers || !m.noMaker
+	}
+	return made || makers && t.declaresMemError()
+}
+
+// importsMaker tells if the package imports one that can make a value of a type
+// from a value of it, or without its name: reflect.New(reflect.TypeOf(e)). A
+// package of another module can do it with its own imports.
+func (t *translator) importsMaker() bool {
+	for _, f := range t.files {
+		for _, i := range f.Imports {
+			path, err := strconv.Unquote(i.Path.Value)
+			if err != nil || slices.Contains([]string{"reflect", "unsafe", "C", "encoding/gob", "net/rpc", "testing/quick"}, path) {
+				return true
+			}
+			if m := t.opts.modules[path]; m != "" && m != t.opts.ModulePath {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // givesErrors tells if a caller that this package does not see can give the
@@ -94,7 +125,6 @@ func (t *translator) makesErrors() bool {
 }
 
 func (t *translator) findMadeErrors() (made bool) {
-	uses := false // the package uses a type of memError
 	for _, f := range t.files {
 		parent := map[ast.Node]ast.Node{}
 		var stack []ast.Node
@@ -110,17 +140,9 @@ func (t *translator) findMadeErrors() (made bool) {
 			return true
 		})
 		ast.Inspect(f, func(n ast.Node) bool {
-			if e, ok := n.(ast.Expr); ok {
-				uses = uses || t.ofMemError(t.info.TypeOf(e))
-			}
-			made = made || t.makesError(n, parent)
+			made = made || n != nil && t.makesError(n, parent)
 			return !made
 		})
-	}
-	if uses {
-		for _, p := range t.pkg.Imports() {
-			made = made || p.Path() == "reflect" || p.Path() == "unsafe" || p.Path() == "C"
-		}
 	}
 	return made
 }
@@ -141,6 +163,12 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 		}
 		tn, ok := t.info.Uses[n].(*types.TypeName)
 		return ok && t.memError(tn.Type()) && !t.safeMention(n, parent)
+	case *ast.StructType:
+		// A struct with no name is an error if it embeds one.
+		if spec, ok := parent[n].(*ast.TypeSpec); ok && !spec.Assign.IsValid() {
+			return false
+		}
+		return t.memError(t.info.TypeOf(n))
 	case *ast.AssignStmt:
 		for i, l := range n.Lhs {
 			id, isIdent := ast.Unparen(l).(*ast.Ident)
@@ -166,7 +194,7 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 			}
 		}
 	case *ast.UnaryExpr:
-		if _, ok := ast.Unparen(n.X).(*ast.CompositeLit); n.Op != token.AND || ok {
+		if n.Op != token.AND {
 			return false
 		}
 		if c, ok := parent[n].(*ast.CallExpr); ok {
@@ -180,51 +208,30 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 		if sel == nil || sel.Kind() == types.FieldVal {
 			return false
 		}
-		// e.f.set(x) takes the address of e.f.
+		// e.f.set(x) takes the address of e.f, and e.set(x) of a variable e that
+		// is not a pointer the address of e.
 		recv := sel.Obj().Type().(*types.Signature).Recv()
 		p, ok := types.Unalias(recv.Type()).(*types.Pointer)
-		return ok && takesMemory(p.Elem()) && !t.ofMemError(p.Elem()) && t.inError(n.X)
-	case *ast.CallExpr:
-		if t.info.Types[n.Fun].IsType() {
-			// A conversion to an error type is a use of its name. A pointer to
-			// one of another type can write it.
-			return len(n.Args) == 1 && t.ofMemError(t.info.TypeOf(n.Args[0])) && !isError(t.info.TypeOf(n))
+		_, isPtr := t.info.TypeOf(n.X).Underlying().(*types.Pointer)
+		return ok && takesMemory(p.Elem()) && t.inError(n.X) && !(isPtr && t.ofMemError(p.Elem()))
+	case *ast.SliceExpr:
+		// The slice of an array has the address of the array.
+		ty := t.info.TypeOf(n.X).Underlying()
+		if p, ok := ty.(*types.Pointer); ok {
+			ty = p.Elem().Underlying()
 		}
-		if t.info.Types[n.Fun].IsBuiltin() {
-			return t.ofMemError(t.info.TypeOf(n)) // append
-		}
-		fn := t.callee(n)
-		if fn != nil && fn.Pkg() != nil && slices.Contains([]string{"errors", "fmt", "log", "log/slog", "testing"}, fn.Pkg().Path()) {
+		_, ok := ty.(*types.Array)
+		return ok && t.putsInError(n.X)
+	case *ast.FuncDecl:
+		// errors.As gives the address of a variable to the As methods of the
+		// program.
+		if n.Recv == nil || n.Name.Name != "As" {
 			return false
 		}
-		sig, ok := t.info.TypeOf(n.Fun).Underlying().(*types.Signature)
-		if !ok {
-			return true
-		}
-		if len(n.Args) == 1 {
-			if tup, ok := t.info.TypeOf(n.Args[0]).(*types.Tuple); ok { // f(g())
-				for i := 0; i < tup.Len(); i++ {
-					if t.ofMemError(tup.At(i).Type()) {
-						return true
-					}
-				}
-				return false
-			}
-		}
-		for i, a := range n.Args {
-			ty := t.info.TypeOf(a)
-			if !t.ofMemError(ty) && !isError(ty) {
-				continue
-			}
-			j := min(i, sig.Params().Len()-1)
-			param := sig.Params().At(j).Type()
-			if s, ok := param.Underlying().(*types.Slice); ok && sig.Variadic() && j == sig.Params().Len()-1 && !n.Ellipsis.IsValid() {
-				param = s.Elem()
-			}
-			if !isError(param) && !types.Identical(param, ty) {
-				return true // json.Unmarshal(b, e)
-			}
-		}
+		ps := t.info.Defs[n.Name].Type().(*types.Signature).Params()
+		return ps.Len() == 1 && types.IsInterface(ps.At(0).Type())
+	case *ast.CallExpr:
+		return t.info.Types[n.Fun].IsBuiltin() && t.ofMemError(t.info.TypeOf(n)) // append, new
 	}
 	return false
 }
@@ -300,8 +307,6 @@ func (t *translator) safeMention(id *ast.Ident, parent map[ast.Node]ast.Node) bo
 			return p.Type == n && len(p.Values) == 0
 		case *ast.CallExpr: // (*E)(nil)
 			return p.Fun == n && len(p.Args) == 1 && t.info.Types[p.Args[0]].IsNil()
-		case *ast.CompositeLit:
-			return p.Type == n && t.emptyError(p)
 		case *ast.Field:
 			list, ok := parent[p].(*ast.FieldList)
 			if !ok || p.Type != n {
@@ -320,24 +325,4 @@ func (t *translator) safeMention(id *ast.Ident, parent map[ast.Node]ast.Node) bo
 			return false
 		}
 	}
-}
-
-// emptyError tells if the composite literal l of an error type puts no memory in
-// the error, other than another error.
-func (t *translator) emptyError(l *ast.CompositeLit) bool {
-	if len(l.Elts) == 0 {
-		return true
-	}
-	if _, ok := t.info.TypeOf(l).Underlying().(*types.Struct); !ok {
-		return false
-	}
-	for _, e := range l.Elts {
-		if kv, ok := e.(*ast.KeyValueExpr); ok {
-			e = kv.Value
-		}
-		if ty := t.info.TypeOf(e); !t.info.Types[e].IsNil() && !isError(ty) && takesMemory(ty) && !t.ofMemError(ty) {
-			return false
-		}
-	}
-	return true
 }

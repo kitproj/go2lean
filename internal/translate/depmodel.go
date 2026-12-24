@@ -68,7 +68,9 @@ type depModel struct {
 	// noErrorsMade tells that no code of the package makes an error with memory
 	// in it (translator.makesErrors). It is false if this is not known.
 	noErrorsMade bool
-	onlyCalls    map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	// noMaker is the same for translator.importsMaker.
+	noMaker   bool
+	onlyCalls map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// consts are the package-level variables that the model has as
@@ -283,7 +285,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	if err != nil {
 		return fail(err)
 	}
-	m.noErrorsMade = !dt.makesErrors()
+	m.noErrorsMade, m.noMaker = !dt.makesErrors(), !dt.importsMaker()
 	if opts.source {
 		// No model has code of another module (missing.go), but fmt can call
 		// its String and Error methods.
