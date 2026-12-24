@@ -141,6 +141,33 @@ func (sf *sysFunc) zero(ty types.Type) string {
 	return "(.lit 0)"
 }
 
+// sysBits gives the number of bits of an integer type: int and uint have 64.
+func sysBits(ty types.Type) int {
+	b, ok := ty.Underlying().(*types.Basic)
+	if !ok {
+		return 64
+	}
+	switch b.Kind() {
+	case types.Int8, types.Uint8:
+		return 8
+	case types.Int16, types.Uint16:
+		return 16
+	case types.Int32, types.Uint32:
+		return 32
+	}
+	return 64
+}
+
+// sysWrap gives the value of the integer type for a result that can be out of
+// its range, as the arithmetic of Go does (issue #993).
+func sysWrap(ty types.Type, e string) string {
+	signed := true
+	if b, ok := ty.Underlying().(*types.Basic); ok && b.Info()&types.IsUnsigned != 0 {
+		signed = false
+	}
+	return fmt.Sprintf("(.wrap %d %t %s)", sysBits(ty), signed, e)
+}
+
 // flat says that the variable is a struct with one local for each field
 // (sysshared.go), and not one value: a pointer to a struct, a struct with a
 // lock in it, and a struct whose address the program takes.
@@ -265,6 +292,11 @@ func (sf *sysFunc) placeOf(e ast.Expr) (place, bool) {
 			break
 		}
 		step := placeStep{kind: "index", index: sf.expr(e.Index)}
+		if sf.freeze && t.info.Types[e.Index].Value == nil {
+			tmp := sf.tmp()
+			sf.emit(e, fmt.Sprintf(".assign %d %s", tmp, step.index))
+			step.index = fmt.Sprintf("(.var %d)", tmp)
+		}
 		if m, ok := xt.Underlying().(*types.Map); ok {
 			step.kind, step.zero = "key", sf.zero(m.Elem())
 		} else {
@@ -534,10 +566,7 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	} else {
 		et = elem.(*types.Slice).Elem()
 	}
-	i := sf.tmp()
-	if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
-		i = sf.plain(sf.obj(id), s, "a loop variable")
-	}
+	i, key := sf.counter(s)
 	v := -1
 	if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
 		if sysHasRef(et) {
@@ -550,6 +579,9 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	sf.emit(s, fmt.Sprintf(".assign %d (.lit 0)", i))
 	sf.setLabel(top)
 	sf.jz(s, fmt.Sprintf("(.lt (.var %d) (.len %s))", i, x), end)
+	if key != i {
+		sf.emit(s, fmt.Sprintf(".assign %d (.var %d)", key, i))
+	}
 	if v >= 0 {
 		sf.emit(s, fmt.Sprintf(".assign %d (.index %s (.var %d))", v, x, i))
 	}

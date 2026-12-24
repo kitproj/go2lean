@@ -1,0 +1,182 @@
+package diff
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kitproj/go2lean/internal/translate"
+)
+
+// TestSystems runs the concurrent programs of the examples and of
+// internal/explore in Go: each outcome of a run must be one that the model
+// has. The end of the name of a program says what Go does, and a run must
+// show it.
+func TestSystems(t *testing.T) {
+	lean := needLean(t)
+	var dirs []string
+	for _, root := range []string{filepath.Join("..", "explore", "testdata"), filepath.Join("..", "..", "examples")} {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			dir := filepath.Join(root, e.Name())
+			if goFilesHave(t, dir, "\n//lean:system\n") {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	if len(dirs) < 20 {
+		t.Fatalf("%d packages with concurrent programs, want 20 or more: %v", len(dirs), dirs)
+	}
+	for _, dir := range dirs {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			res, err := translate.Dir(dir, translate.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reps, err := runSystems(dir, res, Options{LeanDir: lean, Runs: 120})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(reps) != len(res.Systems) {
+				t.Errorf("%d reports for %d systems", len(reps), len(res.Systems))
+			}
+			for _, r := range reps {
+				if r.Skipped != "" || r.NoRace != "" {
+					t.Errorf("%s: not compared: %s%s", r.Name, r.Skipped, r.NoRace)
+				}
+				for _, m := range r.Mismatches {
+					t.Errorf("%s: the model does not have an outcome of Go: %s\nmodel: %s", r.Name, m.Go, m.Lean)
+				}
+				for suffix, want := range map[string]string{"OK": sysEnd, "Panic": sysPanic, "Deadlock": sysDeadlock, "Race": sysRace} {
+					if !strings.HasSuffix(r.Name, suffix) || slices.Contains(r.Seen, want) {
+						continue
+					}
+					// Go accepts an Add(0) next to a Wait that does not wait.
+					if r.Name != "AddZeroRace" {
+						t.Errorf("%s: no run in Go has the outcome %s: %v", r.Name, want, r.Seen)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestSystemsFindWrongModels changes a model, and the test must find it: each
+// case takes one outcome away from the model of a program that has it in Go.
+func TestSystemsFindWrongModels(t *testing.T) {
+	lean := needLean(t)
+	for _, c := range []struct {
+		dir, system string
+		change      func(m *sysModel)
+		want        string // the start of the report of Go
+	}{
+		// The model before #937 had no race of an Add with a Wait.
+		{"waitgroup", "ReuseRace", func(m *sysModel) { delete(m.has, sysWGRace) }, "panic|race"},
+		{"waitgroup", "NegativePanic", func(m *sysModel) { delete(m.has, sysPanic) }, "panic"},
+		{"defers", "DoneDeadlock", func(m *sysModel) { delete(m.has, sysDeadlock) }, "deadlock"},
+		{"assigns", "BlankReadRace", func(m *sysModel) { delete(m.has, sysRace) }, "race"},
+		{"assigns", "WrapOK", func(m *sysModel) { delete(m.has, sysEnd) }, "end"},
+		{"ends", "Ptrs", func(m *sysModel) { m.ends = m.ends[:0] }, "an end with x = 5, y = 11"},
+		{"ends", "Mix", func(m *sysModel) {
+			for i := range m.ends {
+				m.ends[i].cells = make([]string, len(m.ends[i].cells))
+			}
+		}, "an end with "},
+		{"ends", "Calls", func(m *sysModel) {
+			for i := range m.ends {
+				m.ends[i].locals = make([]string, len(m.ends[i].locals))
+			}
+		}, "an end with a = "},
+		// Go has the lost update in some runs only.
+		{"ends", "Upd", func(m *sysModel) {
+			m.ends = slices.DeleteFunc(m.ends, func(e sysModelEnd) bool { return !slices.Contains(e.cells, "3") })
+		}, "an end with "},
+	} {
+		t.Run(c.system, func(t *testing.T) {
+			dir := filepath.Join("..", "explore", "testdata", c.dir)
+			res, err := translate.Dir(dir, translate.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.SystemRuns = slices.DeleteFunc(res.SystemRuns, func(s translate.SystemRun) bool { return s.Name != c.system })
+			models, err := systemModels(res, lean)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := models[c.system]
+			c.change(&m)
+			models[c.system] = m
+			reps, err := compareSystems(dir, res, models, 400)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep := &Report{Systems: reps}
+			if !rep.SystemsDiffer() {
+				t.Fatalf("no mismatch: %+v", reps)
+			}
+			got := reps[0].Mismatches[0].Go
+			if !slices.ContainsFunc(strings.Split(c.want, "|"), func(w string) bool { return strings.HasPrefix(got, w) }) {
+				t.Errorf("the mismatch is %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestSystemsHang: a run that neither ends nor gives an error is an outcome.
+// The race detector turns off Go's check for a deadlock, and a model with no
+// deadlock and no cycle excludes a hang.
+func TestSystemsHang(t *testing.T) {
+	m := sysModel{has: map[string]bool{sysEnd: true}}
+	if !m.excludes(sysHang) || !m.excludes(sysDeadlock) || m.excludes(sysEnd) {
+		t.Error("a model that always ends")
+	}
+	for _, o := range []string{sysDeadlock, sysForever} {
+		if (sysModel{has: map[string]bool{o: true}}).excludes(sysHang) {
+			t.Errorf("a model with %s permits a hang", o)
+		}
+	}
+	for _, o := range []string{sysRace, sysWGRace} {
+		if (sysModel{has: map[string]bool{o: true}}).excludes(sysPanic) {
+			t.Errorf("a model with %s has no defined behaviour", o)
+		}
+	}
+}
+
+func TestCrash(t *testing.T) {
+	for text, want := range map[string]string{
+		"==================\nWARNING: DATA RACE\nRead at":                         sysRace,
+		"fatal error: concurrent map writes\n":                                    sysRace,
+		"fatal error: all goroutines are asleep - deadlock!\n\ngoroutine 1":       sysDeadlock,
+		"fatal error: sync: unlock of unlocked mutex\n":                           sysPanic,
+		"--- FAIL: TestGo2LeanSystem (0.00s)\npanic: send on closed channel [rec": sysPanic,
+		"panic: sync: negative WaitGroup counter\n":                               sysPanic,
+		"runtime: out of memory\nfatal error: out of memory":                      "",
+	} {
+		if got := crash(text); got != want {
+			t.Errorf("crash(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func goFilesHave(t *testing.T, dir, text string) bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), text) {
+			return true
+		}
+	}
+	return false
+}
