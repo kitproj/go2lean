@@ -137,3 +137,28 @@ func Writers(ss []string, s []int) string {
 
 //lean:ensures true
 func Ints(s []int) int { return min(Cap(s), Length(s), Local(s)) }
+
+// Quiet reads and writes through reflect what is the same for each empty slice.
+//
+//lean:trusted
+func Quiet(t [][]int) int { return reflect.ValueOf(t).Index(0).Len() }
+
+// Dropped uses no result of Marshal.
+//
+//lean:trusted
+func Dropped(t T) int { json.Marshal(t); return len(t.Xs) }
+
+// IsNilOf shows it at the end of the chain.
+//
+//lean:trusted
+func IsNilOf(t [][]int) bool { return reflect.ValueOf(t).Index(0).IsNil() }
+
+// Kept gives the value to a variable, which go2lean does not follow.
+//
+//lean:trusted
+func Kept(t [][]int) bool { v := reflect.ValueOf(t).Index(0); return v.IsNil() }
+
+// Interface gives the slice back.
+//
+//lean:trusted
+func Interface(t [][]int) string { return fmt.Sprint(reflect.ValueOf(t).Index(0).Interface() == nil) }

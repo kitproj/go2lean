@@ -474,13 +474,13 @@ axiom Log.trusted : Log.spec
 go_spec Log.trusted
 
 /-- `func Kind(x any) string` (input.go:153), trusted: go2lean did not translate its body. -/
-opaque Kind (x : GoAny) : GoIO GoString :=
+opaque Kind (x : GoAny) : GoM GoString :=
   placeholder "Kind" fun _ => default
 
 /-- The contract of `Kind`. -/
 abbrev Kind.spec : Prop :=
   ∀ (x : GoAny),
-    ⦃ fun _ => True ⦄ Kind x ⦃ fun _ _ => True ⦄
+    ⦃ True ⦄ Kind x ⦃ fun _ => True ⦄
 
 /-- The contract of `Kind` is trusted (//lean:trusted). -/
 axiom Kind.trusted : Kind.spec

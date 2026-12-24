@@ -383,4 +383,69 @@ abbrev Ints.spec : Prop :=
   ∀ (s : (Slice Int64)),
     ⦃ fun _ => True ⦄ Ints s ⦃ fun _ _ => True ⦄
 
+/-- `func Quiet(t [][]int) int` (input.go:144), trusted: go2lean did not translate its body. -/
+opaque Quiet (t : (Slice (Slice Int64))) : GoM (Int64 × (Slice (Slice Int64))) :=
+  placeholder "Quiet" fun _ => default
+
+/-- The contract of `Quiet`. -/
+abbrev Quiet.spec : Prop :=
+  ∀ (t : (Slice (Slice Int64))),
+    ⦃ True ⦄ Quiet t ⦃ fun _ => True ⦄
+
+/-- The contract of `Quiet` is trusted (//lean:trusted). -/
+axiom Quiet.trusted : Quiet.spec
+go_spec Quiet.trusted
+
+/-- `func Dropped(t T) int` (input.go:149), trusted: go2lean did not translate its body. -/
+opaque Dropped (t : T) : GoM Int64 :=
+  placeholder "Dropped" fun _ => default
+
+/-- The contract of `Dropped`. -/
+abbrev Dropped.spec : Prop :=
+  ∀ (t : T),
+    ⦃ True ⦄ Dropped t ⦃ fun _ => True ⦄
+
+/-- The contract of `Dropped` is trusted (//lean:trusted). -/
+axiom Dropped.trusted : Dropped.spec
+go_spec Dropped.trusted
+
+/-- `func IsNilOf(t [][]int) bool` (input.go:154), trusted: go2lean did not translate its body. -/
+opaque IsNilOf (t : (Slice (Slice Int64))) : GoIO (Bool × (Slice (Slice Int64))) :=
+  placeholder "IsNilOf" fun _ => default
+
+/-- The contract of `IsNilOf`. -/
+abbrev IsNilOf.spec : Prop :=
+  ∀ (t : (Slice (Slice Int64))),
+    ⦃ fun _ => True ⦄ IsNilOf t ⦃ fun _ _ => True ⦄
+
+/-- The contract of `IsNilOf` is trusted (//lean:trusted). -/
+axiom IsNilOf.trusted : IsNilOf.spec
+go_spec IsNilOf.trusted
+
+/-- `func Kept(t [][]int) bool` (input.go:159), trusted: go2lean did not translate its body. -/
+opaque Kept (t : (Slice (Slice Int64))) : GoIO (Bool × (Slice (Slice Int64))) :=
+  placeholder "Kept" fun _ => default
+
+/-- The contract of `Kept`. -/
+abbrev Kept.spec : Prop :=
+  ∀ (t : (Slice (Slice Int64))),
+    ⦃ fun _ => True ⦄ Kept t ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Kept` is trusted (//lean:trusted). -/
+axiom Kept.trusted : Kept.spec
+go_spec Kept.trusted
+
+/-- `func Interface(t [][]int) string` (input.go:164), trusted: go2lean did not translate its body. -/
+opaque Interface (t : (Slice (Slice Int64))) : GoIO (GoString × (Slice (Slice Int64))) :=
+  placeholder "Interface" fun _ => default
+
+/-- The contract of `Interface`. -/
+abbrev Interface.spec : Prop :=
+  ∀ (t : (Slice (Slice Int64))),
+    ⦃ fun _ => True ⦄ Interface t ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Interface` is trusted (//lean:trusted). -/
+axiom Interface.trusted : Interface.spec
+go_spec Interface.trusted
+
 end trustedhidden

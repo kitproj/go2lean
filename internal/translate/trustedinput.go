@@ -144,13 +144,48 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 				return false
 			}
 		}
-		return slices.ContainsFunc(n.Args, t.hidesNil)
+		return slices.ContainsFunc(n.Args, t.hidesNil) && !b.showsNothing(n, fn)
 	case *ast.Ident:
 		// The function as a value: go2lean does not follow the calls of it.
 		fn, ok := t.info.Uses[n].(*types.Func)
 		return ok && canShowEmpty(fn) && b.callOf(n) == nil
 	}
 	return false
+}
+
+// quietValue are the methods of reflect.Value that give or write the same for a
+// nil slice and for an empty one that is not nil. IsNil, IsZero, Cap, Interface,
+// Slice and the others can show it.
+var quietValue = []string{"Bool", "CanAddr", "CanInterface", "CanSet", "Elem", "Field", "Float", "Index", "Int", "IsValid", "Kind", "Len",
+	"NumField", "SetBool", "SetFloat", "SetInt", "SetString", "SetUint", "String", "Type", "Uint"}
+
+// showsNothing tells if the call c of fn, a function of canShowEmpty, shows
+// nothing of its arguments to the body: a Marshal whose results nothing uses
+// (stateUses follows the methods that it calls), or a reflect.ValueOf on which
+// the body calls only methods of quietValue, in one expression.
+func (b *bodyFlow) showsNothing(c *ast.CallExpr, fn *types.Func) bool {
+	_, dropped := b.parent[c].(*ast.ExprStmt)
+	switch fn.FullName() {
+	case "encoding/json.Marshal", "encoding/json.MarshalIndent", "encoding/xml.Marshal", "encoding/xml.MarshalIndent", "encoding/asn1.Marshal":
+		return dropped
+	case "reflect.ValueOf":
+	default:
+		return false
+	}
+	for !dropped {
+		sel, ok := b.parent[c].(*ast.SelectorExpr)
+		if !ok || !slices.Contains(quietValue, sel.Sel.Name) {
+			return false
+		}
+		if c, ok = b.parent[sel].(*ast.CallExpr); !ok || c.Fun != sel {
+			return false // a method value
+		}
+		if types.TypeString(b.t.typeOf(c), nil) != "reflect.Value" {
+			return true
+		}
+		_, dropped = b.parent[c].(*ast.ExprStmt)
+	}
+	return true
 }
 
 // canShowEmpty tells if fn is a function of the standard library that can show

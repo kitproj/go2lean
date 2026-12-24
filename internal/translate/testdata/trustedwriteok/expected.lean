@@ -75,13 +75,13 @@ axiom Var.trusted : Var.spec
 go_spec Var.trusted
 
 /-- `func Reflect(s []int)` (input.go:30), trusted: go2lean did not translate its body. -/
-opaque Reflect (s : (Slice Int64)) : GoIO (Slice Int64) :=
+opaque Reflect (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Reflect" fun _ => default
 
 /-- The contract of `Reflect`. -/
 abbrev Reflect.spec : Prop :=
   ∀ (s : (Slice Int64)),
-    ⦃ fun _ => True ⦄ Reflect s ⦃ fun _ _ => True ⦄
+    ⦃ True ⦄ Reflect s ⦃ fun _ => True ⦄
 
 /-- The contract of `Reflect` is trusted (//lean:trusted). -/
 axiom Reflect.trusted : Reflect.spec
@@ -329,13 +329,13 @@ axiom list.MarshalText.trusted : list.MarshalText.spec
 go_spec list.MarshalText.trusted
 
 /-- `func Print(l list)` (input.go:105), trusted: go2lean did not translate its body. -/
-opaque Print (l : list) : GoIO list :=
+opaque Print (l : list) : GoM list :=
   placeholder "Print" fun _ => default
 
 /-- The contract of `Print`. -/
 abbrev Print.spec : Prop :=
   ∀ (l : list),
-    ⦃ fun _ => True ⦄ Print l ⦃ fun _ _ => True ⦄
+    ⦃ True ⦄ Print l ⦃ fun _ => True ⦄
 
 /-- The contract of `Print` is trusted (//lean:trusted). -/
 axiom Print.trusted : Print.spec
