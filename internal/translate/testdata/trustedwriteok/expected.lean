@@ -75,26 +75,26 @@ axiom Var.trusted : Var.spec
 go_spec Var.trusted
 
 /-- `func Reflect(s []int)` (input.go:30), trusted: go2lean did not translate its body. -/
-opaque Reflect (s : (Slice Int64)) : GoM (Slice Int64) :=
+opaque Reflect (s : (Slice Int64)) : GoIO (Slice Int64) :=
   placeholder "Reflect" fun _ => default
 
 /-- The contract of `Reflect`. -/
 abbrev Reflect.spec : Prop :=
   ∀ (s : (Slice Int64)),
-    ⦃ True ⦄ Reflect s ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Reflect s ⦃ fun _ _ => True ⦄
 
 /-- The contract of `Reflect` is trusted (//lean:trusted). -/
 axiom Reflect.trusted : Reflect.spec
 go_spec Reflect.trusted
 
 /-- `func Swap(s []int)` (input.go:33), trusted: go2lean did not translate its body. -/
-opaque Swap (s : (Slice Int64)) : GoM (Slice Int64) :=
+opaque Swap (s : (Slice Int64)) : GoIO (Slice Int64) :=
   placeholder "Swap" fun _ => default
 
 /-- The contract of `Swap`. -/
 abbrev Swap.spec : Prop :=
   ∀ (s : (Slice Int64)),
-    ⦃ True ⦄ Swap s ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Swap s ⦃ fun _ _ => True ⦄
 
 /-- The contract of `Swap` is trusted (//lean:trusted). -/
 axiom Swap.trusted : Swap.spec
@@ -329,13 +329,13 @@ axiom list.MarshalText.trusted : list.MarshalText.spec
 go_spec list.MarshalText.trusted
 
 /-- `func Print(l list)` (input.go:105), trusted: go2lean did not translate its body. -/
-opaque Print (l : list) : GoM list :=
+opaque Print (l : list) : GoIO list :=
   placeholder "Print" fun _ => default
 
 /-- The contract of `Print`. -/
 abbrev Print.spec : Prop :=
   ∀ (l : list),
-    ⦃ True ⦄ Print l ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Print l ⦃ fun _ _ => True ⦄
 
 /-- The contract of `Print` is trusted (//lean:trusted). -/
 axiom Print.trusted : Print.spec
@@ -355,13 +355,13 @@ axiom Sum.trusted : Sum.spec
 go_spec Sum.trusted
 
 /-- `func Text(s []int, m map[string]int) string` (input.go:113), trusted: go2lean did not translate its body. -/
-opaque Text (s : (Slice Int64)) (m : (GoMap GoString Int64)) : GoM GoString :=
+opaque Text (s : (Slice Int64)) (m : (GoMap GoString Int64)) : GoIO GoString :=
   placeholder "Text" fun _ => default
 
 /-- The contract of `Text`. -/
 abbrev Text.spec : Prop :=
   ∀ (s : (Slice Int64)) (m : (GoMap GoString Int64)),
-    ⦃ True ⦄ Text s m ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Text s m ⦃ fun _ _ => True ⦄
 
 /-- The contract of `Text` is trusted (//lean:trusted). -/
 axiom Text.trusted : Text.spec
@@ -435,7 +435,7 @@ axiom Length.trusted : Length.spec
 go_spec Length.trusted
 
 /-- `func Run(s []int, i I) int` (input.go:132) -/
-def Run (s : (Slice Int64)) (i : I) : GoM (Int64 × (Slice Int64)) := do
+def Run (s : (Slice Int64)) (i : I) : GoIO (Int64 × (Slice Int64)) := do
   let mut s_1 := s
   if s_1.len < 2 then
     return (0, s_1)
@@ -448,6 +448,6 @@ def Run (s : (Slice Int64)) (i : I) : GoM (Int64 × (Slice Int64)) := do
 /-- The contract of `Run`. -/
 abbrev Run.spec : Prop :=
   ∀ (s : (Slice Int64)) (i : I),
-    ⦃ True ⦄ Run s i ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Run s i ⦃ fun _ _ => True ⦄
 
 end trustedwriteok

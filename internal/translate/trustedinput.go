@@ -55,6 +55,9 @@ var sameStdFuncs = map[string][]string{
 // give another result the next time with the same arguments.
 func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 	t := b.t
+	if b.showsHidden(n) {
+		return true
+	}
 	switch n := n.(type) {
 	case *ast.SelectStmt, *ast.GoStmt:
 		return true // the order of the goroutines
@@ -99,6 +102,96 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 		}
 	}
 	return false
+}
+
+// showsEmpty are the functions of the standard library, except reflect and fmt,
+// that can give another result for a nil slice than for an empty one that is
+// not nil.
+var showsEmpty = map[string][]string{
+	"encoding/asn1": {"Marshal", "MarshalWithParams"},
+	"encoding/json": {"Marshal", "MarshalIndent", "Encoder.Encode"},
+	"encoding/xml":  {"Marshal", "MarshalIndent", "Encoder.Encode", "Encoder.EncodeElement"},
+	"html/template": {"Template.Execute", "Template.ExecuteTemplate"},
+	"text/template": {"Template.Execute", "Template.ExecuteTemplate"},
+}
+
+// showsHidden tells if n reads something of a slice that the model does not
+// have (issue #988): the capacity, or whether an empty slice is nil. Two
+// arguments that are equal in the model can differ in it, so a function that
+// reads it can give two results for them, as for an input.
+func (b *bodyFlow) showsHidden(n ast.Node) bool {
+	t := b.t
+	switch n := n.(type) {
+	case *ast.BinaryExpr:
+		s := n.X
+		if isNil(t.info, s) {
+			s = n.Y
+		} else if !isNil(t.info, n.Y) {
+			return false
+		}
+		return isSliceType(t.typeOf(s)) && !t.nilFactOf(s)
+	case *ast.CallExpr:
+		if isBuiltinCall(t.info, n, "cap") {
+			return isSliceType(t.typeOf(n.Args[0]))
+		}
+		fn := t.callee(n)
+		if fn == nil || !canShowEmpty(fn) {
+			return false
+		}
+		if fn.Pkg().Path() == "fmt" {
+			// The format is the parameter before the last one.
+			if i := fn.Type().(*types.Signature).Params().Len() - 2; i >= len(n.Args) || !sharpFormat(t.info.Types[n.Args[i]]) {
+				return false
+			}
+		}
+		return slices.ContainsFunc(n.Args, t.hidesNil)
+	case *ast.Ident:
+		// The function as a value: go2lean does not follow the calls of it.
+		fn, ok := t.info.Uses[n].(*types.Func)
+		return ok && canShowEmpty(fn) && b.callOf(n) == nil
+	}
+	return false
+}
+
+// canShowEmpty tells if fn is a function of the standard library that can show
+// which empty slice an argument is.
+func canShowEmpty(fn *types.Func) bool {
+	if fn.Pkg() == nil {
+		return false
+	}
+	switch path, key := fn.Pkg().Path(), funcKey(fn); path {
+	case "fmt":
+		return slices.Contains([]string{"Appendf", "Errorf", "Fprintf", "Printf", "Sprintf"}, key) // %#v
+	case "reflect":
+		return key != "TypeOf" && fn.Type().(*types.Signature).Params().Len() > 0
+	default:
+		return slices.Contains(showsEmpty[path], key)
+	}
+}
+
+// nilFactOf tells if the program shows which empty slice an empty s is.
+func (t *translator) nilFactOf(s ast.Expr) bool {
+	return t.nilExprHas(s, nilIfEmpty) || t.nilExprHas(s, notNil)
+}
+
+// hidesNil tells if the value e can have an empty slice in it, for which the
+// program does not show if it is nil.
+func (t *translator) hidesNil(e ast.Expr) bool {
+	ty := t.typeOf(e)
+	if s, ok := ty.Underlying().(*types.Slice); ok && t.nilFactOf(e) {
+		ty = s.Elem()
+	}
+	return t.holdsAny(ty) || holdsSlice(ty)
+}
+
+func holdsSlice(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isSliceType(ty) })
+	return found
+}
+
+// sharpFormat tells if the format can have the verb %#v.
+func sharpFormat(tv types.TypeAndValue) bool {
+	return tv.Value == nil || strings.Contains(tv.Value.ExactString(), "#")
 }
 
 func isUnsafePointer(ty types.Type) bool {
