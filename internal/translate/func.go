@@ -36,6 +36,8 @@ type funcCtx struct {
 	// hoisted gives the result of each call of errors.As that the statement
 	// translated before it (hoistAs).
 	hoisted map[*ast.CallExpr]string
+	// inoutWhy says why hoistInout did not make a call before its statement.
+	inoutWhy map[*ast.CallExpr]string
 	// pre gives the variable that holds the value of an index or map key of
 	// a target of a multiple assignment, which Go evaluates before any
 	// assignment happens (hoistTargets).
@@ -897,12 +899,13 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.DeclStmt:
 		f.declStmt(s, ind)
 	case *ast.AssignStmt:
-		lhs := s.Lhs
+		lhs, direct := s.Lhs, onlyCall(s.Rhs)
 		var reads []ast.Expr
 		if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
-			lhs, reads = nil, s.Lhs // x op= e reads x
+			lhs, direct, reads = nil, nil, s.Lhs // x op= e reads x
 		}
 		f.hoistAcquire(ind, lhs, append(reads, s.Rhs...)...)
+		f.hoistInout(ind, direct, lhs, append(reads, s.Rhs...)...)
 		f.assignStmt(s, ind)
 	case *ast.IncDecStmt:
 		op := token.ADD
@@ -917,6 +920,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			return
 		}
 		f.hoistAcquire(ind, nil, call)
+		f.hoistInout(ind, call, nil, call)
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
 				f.line(ind, "throw "+f.panicValue(call))
@@ -996,6 +1000,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 	for _, sp := range g.Specs {
 		vs := sp.(*ast.ValueSpec)
 		f.hoistAcquire(ind, nil, vs.Values...)
+		f.hoistInout(ind, nil, nil, vs.Values...)
 		for i, id := range vs.Names {
 			obj := f.t.info.Defs[id]
 			if obj == nil || id.Name == "_" {
@@ -2069,6 +2074,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		defer func() { f.inLoopReturn = false }()
 	}
 	f.hoistAcquire(ind, nil, s.Results...)
+	f.hoistInout(ind, onlyCall(s.Results), nil, s.Results...)
 	if len(s.Results) == 1 {
 		f.hoistAs(s.Results[0], ind)
 		f.hoistScan(s.Results[0], ind)
@@ -2176,6 +2182,7 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	f.hoistAcquire(ind, nil, s.Cond)
 	cond, inout := f.ifInOutCond(s.Cond, ind)
 	if !inout {
+		f.hoistInout(ind, nil, nil, s.Cond)
 		f.hoistAs(s.Cond, ind)
 		f.hoistScan(s.Cond, ind)
 		cond = f.cond(s.Cond)
@@ -2324,6 +2331,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	if s.Tag != nil {
 		f.checkReflectSwitch(s)
 		f.hoistAcquire(ind, nil, s.Tag)
+		f.hoistInout(ind, nil, nil, s.Tag)
 		tag = f.value(s.Tag)
 		if hasCall(f.t.info, s.Tag) || strings.ContainsAny(tag, " (") {
 			tn := f.tmp("tag")
