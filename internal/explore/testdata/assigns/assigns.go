@@ -277,6 +277,11 @@ func PartTargetsOK() {
 	if xs[0][0] != 4 || xs[1][0] != 1 {
 		panic("the slices")
 	}
+	h := &hasChan{xs: []int{1, 2}}
+	h.k, h.xs[h.k] = 1, 5
+	if h.k != 1 || h.xs[0] != 5 || h.xs[1] != 2 {
+		panic("the fields")
+	}
 }
 
 // var a, b = f() and var v, ok = <-ch (issue #1022).
@@ -292,7 +297,11 @@ func VarPairOK() {
 	}
 }
 
-type hasChan struct{ ch chan int }
+type hasChan struct {
+	ch chan int
+	xs []int
+	k  int
+}
 
 // The channel of a range is computed once (issue #990).
 //

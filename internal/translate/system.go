@@ -1143,8 +1143,7 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		}
 		ok := sf.tmp()
 		ch := sf.expr(s.X)
-		_, ident := ast.Unparen(s.X).(*ast.Ident)
-		if obj, local := sf.localRoot(s.X); !ident || !local || sf.t.sysAssigned[obj] {
+		if id, ok := ast.Unparen(s.X).(*ast.Ident); !ok || sf.t.sysAssigned[sf.obj(id)] {
 			// Go computes the channel once, and the loop can change the
 			// variable or an index (issue #990).
 			tmp := sf.tmp()
