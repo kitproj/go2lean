@@ -101,3 +101,9 @@ func inLit(a []int) []int {
 }
 
 func InLit(a []int) bool { return inLit(a) == nil }
+
+// MakeEmpty is false in Go: make gives a slice that is not nil.
+func MakeEmpty() bool { x := make([]int, 0); return x == nil }
+
+// ConvertNil is true in Go.
+func ConvertNil() bool { x := []int(nil); return x == nil }

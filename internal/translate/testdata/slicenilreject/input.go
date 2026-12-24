@@ -112,3 +112,51 @@ func AppendNothing(a []int) bool {
 
 //lean:ensures true
 func OfField(f struct{ get func() []int }) bool { return f.get() == nil }
+
+// A return with no values gives nil, also for a result with the name _.
+func blank(b bool) (_ []int, ok bool) {
+	if b {
+		return
+	}
+	return []int{}, true
+}
+
+//lean:ensures true
+func Blank() bool { r, _ := blank(true); return r == nil }
+
+func one(b bool) (_ []int) {
+	if b {
+		return
+	}
+	return make([]int, 0)
+}
+
+//lean:ensures true
+func One() int {
+	if one(true) != nil {
+		return 7
+	}
+	return 0
+}
+
+// A named result starts as nil: zeroResult(false) is nil, and zeroResult(true) is not.
+func zeroResult(b bool) (r []int) {
+	if b {
+		r = []int{}
+	}
+	return
+}
+
+//lean:ensures true
+func Named(b bool) bool { return zeroResult(b) == nil }
+
+// The conversion of nil is nil.
+//
+//lean:ensures true
+func Conversion(b bool) bool {
+	x := []int(nil)
+	if b {
+		x = []int{}
+	}
+	return x == nil
+}

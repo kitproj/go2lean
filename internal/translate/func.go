@@ -529,6 +529,13 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
 		args = append([]ast.Expr{sel.X}, args...)
 	}
+	if w := f.writeAfterDefer(s, fn); w != nil {
+		what := "a deferred call of " + fn.Name() + " with a slice, a map, a pointer or another value that can hold one, in a function that writes such memory after the defer"
+		t.unsupportedFix(s, what,
+			fmt.Sprintf("%s (line %d): in Go the deferred call sees the write, and the model gives it the memory as it is at the defer (issue #971)", what, t.fset.Position(w.Pos()).Line),
+			"Make the call before each return in place of the defer, or defer a call with only numbers and strings.")
+		return
+	}
 	for _, a := range args {
 		tn := f.tmp("d")
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(a))))

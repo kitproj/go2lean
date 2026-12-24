@@ -145,6 +145,8 @@ func (t *translator) nilValuesIn(fd *ast.FuncDecl, nf *nilFacts) []nilValue {
 				add(v, nil, -1)
 				if v.Name() != "_" {
 					out = append(out, nilValue{to: r, e: &ast.Ident{Name: v.Name()}, i: -2 - i})
+				} else {
+					add(r, nil, -1) // a return with no values gives nil
 				}
 			}
 		}

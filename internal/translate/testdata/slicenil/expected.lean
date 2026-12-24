@@ -257,4 +257,22 @@ abbrev InLit.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ InLit a ⦃ fun _ => True ⦄
 
+/-- `func MakeEmpty() bool` (input.go:106) -/
+def MakeEmpty : GoM Bool := do
+  let x : (Slice Int64) := (← (Slice.make 0 : GoM (Slice Int64)))
+  return x.size == 0 && false
+
+/-- The contract of `MakeEmpty`. -/
+abbrev MakeEmpty.spec : Prop :=
+  ⦃ True ⦄ MakeEmpty ⦃ fun _ => True ⦄
+
+/-- `func ConvertNil() bool` (input.go:109) -/
+def ConvertNil : GoM Bool := do
+  let x : (Slice Int64) := (default : (Slice Int64))
+  return x.size == 0
+
+/-- The contract of `ConvertNil`. -/
+abbrev ConvertNil.spec : Prop :=
+  ⦃ True ⦄ ConvertNil ⦃ fun _ => True ⦄
+
 end slicenil
