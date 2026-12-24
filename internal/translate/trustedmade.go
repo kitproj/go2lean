@@ -146,7 +146,7 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 		}
 	case *ast.RangeStmt:
 		for _, l := range []ast.Expr{n.Key, n.Value} {
-			if l != nil && (n.Tok != token.DEFINE && t.ofMemError(t.info.TypeOf(l)) || t.putsInError(l)) {
+			if l != nil && t.putsInError(l) {
 				return true
 			}
 		}

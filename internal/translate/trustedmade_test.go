@@ -52,6 +52,7 @@ func TestMadeErrors(t *testing.T) {
 		{st + "func f(s []int) error { e := &E{}; e.n, e.s = 1, s; return e }", true},
 		{st + "func f(s [][]int) error { e := &E{}; for _, e.s = range s {}; return e }", true},
 		{st + "func f(s []int) error { e := &E{}; p := &e.s; *p = s; return e }", true},
+		{st + "func g(p *[]int, s []int) { *p = s }\nfunc f(s []int) error { e := &E{}; g(&e.s, s); return e }", true},
 		{st + "func f(e *E, x struct{ s []int; n int; e error }) { *e = x }", true},
 		{st + "func f(x struct{ s []int; n int; e error }) error { e := E{}; e = x; return &e }", true},
 		{st + "func f(e *E, s []int) { x := (*struct{ s []int; n int; e error })(e); x.s = s }", true},

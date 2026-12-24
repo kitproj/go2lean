@@ -9,7 +9,6 @@ type my []byte
 
 func (my) Error() string { return "" }
 
-
 //lean:ensures len(s) == old(len(s))
 //lean:requires len(s) == 1
 //lean:ensures s[0] == 1
