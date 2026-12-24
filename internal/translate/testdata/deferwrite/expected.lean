@@ -12,6 +12,41 @@ structure T where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
+the named types of the package, and an error. -/
+inductive GoAny where
+  | nil
+  | bool (v : Bool)
+  | int (v : Int64)
+  | int8 (v : Int8)
+  | int16 (v : Int16)
+  | int32 (v : Int32)
+  | int64 (v : Int64)
+  | uint (v : UInt64)
+  | uint8 (v : UInt8)
+  | uint16 (v : UInt16)
+  | uint32 (v : UInt32)
+  | uint64 (v : UInt64)
+  | uintptr (v : UInt64)
+  | string (v : GoString)
+  | T (v : T)
+  | err (v : Go2Lean.Err)
+  deriving Inhabited
+
+@[simp, go_simp] def GoAny.isNil : GoAny → Bool
+  | .nil => true
+  | _ => false
+
+/-- An `error` as an `any`: a nil error is a nil `any`. -/
+@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
+  | none => .nil
+  | some e => .err e
+
+/-- The error that an `any` holds, if its dynamic type implements `error`. -/
+@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
+  | .err e => some e
+  | _ => none
+
 /-- `func see(s []int)` (input.go:5) -/
 def see (s : (Slice Int64)) : GoM Unit := do
   if (← if (s.len > 0) then (do return decide ((← s.get 0) = 9)) else pure false) then
@@ -80,7 +115,7 @@ def Numbers (s : (Slice Int64)) : GoM (Int64 × (Slice Int64)) := do
   let mut t : T := ({ n := (← s_1.get 0) } : T)
   let d := t
   let d_1 := (← s_1.get 0)
-  let d_2 := GoString.ofList [115]
+  let d_2 := (GoString.ofList [115] : GoString)
   s_1 ← s_1.set 0 9
   t := { t with n := 9 }
   let rv : Int64 := 1
@@ -106,16 +141,83 @@ abbrev all.spec : Prop :=
 /-- `func Variadic(s []int) int` (input.go:50) -/
 def Variadic (s : (Slice Int64)) : GoM (Int64 × (Slice Int64)) := do
   let mut s_1 := s
-  let d := s_1.len
-  let d_1 := 2
+  let d := (Slice.ofList [s_1.len, 2] : (Slice Int64))
   s_1 ← s_1.set 0 1
   let rv : Int64 := s_1.len
-  let _ ← all d d_1
+  let _ ← all d
   return (rv, s_1)
 
 /-- The contract of `Variadic`. -/
 abbrev Variadic.spec : Prop :=
   ∀ (s : (Slice Int64)),
     ⦃ True ⦄ Variadic s ⦃ fun _ => True ⦄
+
+/-- `func Rest(xs []int) int` (input.go:57) -/
+def Rest (xs : (Slice Int64)) : GoM Int64 := do
+  let d := xs
+  let d_1 := (Slice.ofList [] : (Slice Int64))
+  let rv : Int64 := xs.len
+  let _ ← all d_1
+  let _ ← all d
+  return rv
+
+/-- The contract of `Rest`. -/
+abbrev Rest.spec : Prop :=
+  ∀ (xs : (Slice Int64)),
+    ⦃ True ⦄ Rest xs ⦃ fun _ => True ⦄
+
+/-- `func two(s []int, e any, u uint8)` (input.go:63) -/
+def two (s : (Slice Int64)) (e : GoAny) (u : UInt8) : GoM Unit := do
+  let _ ← must s.len (GoString.ofList [116, 119, 111])
+  pure ()
+
+/-- The contract of `two`. -/
+abbrev two.spec : Prop :=
+  ∀ (s : (Slice Int64)) (e : GoAny) (u : UInt8),
+    ⦃ True ⦄ two s e u ⦃ fun _ => True ⦄
+
+/-- `func Nil(a int) int` (input.go:66) -/
+def Nil (a : Int64) : GoM Int64 := do
+  let d := (default : (Slice Int64))
+  let d_1 := GoAny.int a
+  let d_2 := (200 : UInt8)
+  let d_3 := (default : (Slice Int64))
+  let d_4 := GoAny.nil
+  let d_5 := (1 : UInt8)
+  let rv : Int64 := a
+  let _ ← two d_3 d_4 d_5
+  let _ ← two d d_1 d_2
+  return rv
+
+/-- The contract of `Nil`. -/
+abbrev Nil.spec : Prop :=
+  ∀ (a : Int64),
+    ⦃ True ⦄ Nil a ⦃ fun _ => True ⦄
+
+/-- `func gen[T any](x T, xs ...T)` (input.go:72) -/
+def gen {T : Type} [Inhabited T] (x : T) (xs : (Slice T)) : GoM Unit := do
+  let _ ← must xs.len (GoString.ofList [103, 101, 110])
+  pure ()
+
+/-- The contract of `gen`. -/
+abbrev gen.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (x : T) (xs : (Slice T)),
+    ⦃ True ⦄ gen (T := T) x xs ⦃ fun _ => True ⦄
+
+/-- `func Generic(a int) int` (input.go:75) -/
+def Generic (a : Int64) : GoM Int64 := do
+  let d := a
+  let d_1 := (Slice.ofList [a, 3] : (Slice Int64))
+  let d_2 := (GoString.ofList [97] : GoString)
+  let d_3 := (Slice.ofList [] : (Slice GoString))
+  let rv : Int64 := a
+  let _ ← gen d_2 d_3
+  let _ ← gen d d_1
+  return rv
+
+/-- The contract of `Generic`. -/
+abbrev Generic.spec : Prop :=
+  ∀ (a : Int64),
+    ⦃ True ⦄ Generic a ⦃ fun _ => True ⦄
 
 end deferwrite

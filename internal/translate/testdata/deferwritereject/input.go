@@ -153,3 +153,12 @@ func InReturn(s []int) int {
 	defer see(s)
 	return copy(s, []int{9})
 }
+
+func pair() (int, string) { return 1, "a" }
+
+func use(x int, s string) {}
+
+func Multi() int {
+	defer use(pair())
+	return 1
+}

@@ -113,3 +113,35 @@ func NoResult(a int) {
 		defer must(a - 3)
 	}
 }
+
+func sum(limit uint8, e any, xs ...int) {
+	n := 0
+	for _, x := range xs {
+		n += x
+	}
+	if n > int(limit) || e == nil && len(xs) == 2 {
+		panic("sum")
+	}
+}
+
+// Packed passes its arguments as the slice of a ... parameter, and values that
+// take the type of the parameter.
+func Packed(a, b int) int {
+	x := a % 100
+	defer sum(90, a, x, 3)
+	if b > 0 {
+		defer sum(200, nil, x, 1, 100)
+		if b > 50 {
+			defer sum(9, nil, 1, 2)
+		}
+	}
+	x = 1000
+	return x
+}
+
+// Spread passes a slice as the ... parameter.
+func Spread(xs []int) int {
+	defer sum(5, nil, xs...)
+	defer sum(0, nil)
+	return len(xs)
+}

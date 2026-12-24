@@ -525,10 +525,6 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	term := t.funcLeanName(fn)
-	args := call.Args
-	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
-		args = append([]ast.Expr{sel.X}, args...)
-	}
 	if w := f.writeAfterDefer(s, fn); w != nil {
 		what := "a deferred call of " + fn.Name() + " with a slice, a map, a pointer or another value that can hold one, in a function that writes such memory after the defer"
 		t.unsupportedFix(s, what,
@@ -536,12 +532,56 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 			"Make the call before each return in place of the defer, or defer a call with only numbers and strings.")
 		return
 	}
-	for _, a := range args {
+	if len(call.Args) == 1 {
+		if tup, ok := t.info.Types[call.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
+			t.unsupported(call, "f(g()) with a multi-value g")
+			return
+		}
+	}
+	for _, v := range f.deferArgs(call, fn) {
 		tn := f.tmp("d")
-		f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(a))))
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
 		term += " " + tn
 	}
 	f.deferred = append(f.deferred, "let _ ← "+term)
+}
+
+// deferArgs gives the Lean values of the receiver and the arguments of a
+// deferred call of fn. As in a call (callArgs), each has the type of its
+// parameter, and the arguments of a ... parameter are one slice.
+func (f *funcCtx) deferArgs(call *ast.CallExpr, fn *types.Func) []string {
+	t := f.t
+	var out []string
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
+		out = append(out, strip(f.value(sel.X)))
+	}
+	sig, ok := t.typeOf(call.Fun).(*types.Signature) // with the type arguments of the call
+	if !ok {
+		sig = fn.Type().(*types.Signature)
+	}
+	params := sig.Params()
+	n := len(call.Args)
+	pack := sig.Variadic() && !call.Ellipsis.IsValid()
+	if pack {
+		n = params.Len() - 1
+	}
+	for i, a := range call.Args[:n] {
+		v := strip(f.valueAs(a, params.At(i).Type()))
+		if t.info.Types[a].Value != nil {
+			// A let gives a number with no type the type Nat.
+			v = fmt.Sprintf("(%s : %s)", v, t.leanType(params.At(i).Type(), a))
+		}
+		out = append(out, v)
+	}
+	if pack {
+		st := params.At(n).Type().(*types.Slice)
+		var elems []string
+		for _, a := range call.Args[n:] {
+			elems = append(elems, f.valueAs(a, st.Elem()))
+		}
+		out = append(out, fmt.Sprintf("(Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(st, call)))
+	}
+	return out
 }
 
 // runDeferred writes the deferred calls, the last one first.

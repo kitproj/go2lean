@@ -52,3 +52,28 @@ func Variadic(s []int) int {
 	s[0] = 1
 	return len(s)
 }
+
+// Rest passes a slice as the ... parameter.
+func Rest(xs []int) int {
+	defer all(xs...)
+	defer all()
+	return len(xs)
+}
+
+func two(s []int, e any, u uint8) { must(len(s), "two") }
+
+// Nil has arguments that take the type of the parameter.
+func Nil(a int) int {
+	defer two(nil, a, 200)
+	defer two(nil, nil, 1)
+	return a
+}
+
+func gen[T any](x T, xs ...T) { must(len(xs), "gen") }
+
+// Generic packs the arguments of an instance.
+func Generic(a int) int {
+	defer gen(a, a, 3)
+	defer gen("a")
+	return a
+}
