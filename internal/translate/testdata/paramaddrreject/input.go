@@ -104,3 +104,25 @@ func other(s *[]int) {
 
 //lean:ensures true
 func Renamed(s []int) { other(&s) }
+
+type L []int
+
+// CutN sets the slice behind p, its receiver and not its parameter n.
+func (p *L) CutN(n int) { *p = (*p)[:n] }
+
+// The receiver is an argument of a method expression: the function can
+// replace the value of s. go2lean rejects each call of a method expression.
+//
+//lean:ensures true
+func MethodExpr(s L) {
+	s[0] = 1
+	(*L).CutN(&s, 1)
+}
+
+func viaExpr(p *L) { (*L).CutN(p, 1) }
+
+//lean:ensures true
+func ViaExpr(s L) {
+	s[0] = 1
+	viaExpr(&s)
+}

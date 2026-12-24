@@ -19,6 +19,17 @@ import (
 // nothing.
 func liftSource(t *testing.T, name string, src []byte) string {
 	t.Helper()
+	text, same := liftWith(t, name, src, "")
+	if !same {
+		t.Fatalf("the names changed:\n%s", text)
+	}
+	return text
+}
+
+// liftWith lifts the literals of a file, and tells if sameLifted accepts the
+// new file. The new package also has the declarations in extra.
+func liftWith(t *testing.T, name string, src []byte, extra string) (string, bool) {
+	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, parser.ParseComments)
 	if err != nil {
@@ -33,16 +44,80 @@ func liftSource(t *testing.T, name string, src []byte) string {
 	}
 	l := liftClosures(fset, pkg, info, []*ast.File{f}, map[string][]byte{name: src})
 	if l == nil {
-		return ""
+		return "", true
 	}
-	pkg, err = conf.Check("p", fset, l.files, nil)
+	files := l.files
+	if extra != "" {
+		e, err := parser.ParseFile(fset, "extra.go", "package p\n"+extra, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, e)
+	}
+	liftedInfo := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	liftedPkg, err := conf.Check("p", fset, files, liftedInfo)
 	if err != nil {
 		t.Fatalf("the lifted file does not type-check: %v", err)
 	}
-	if !sameLifted(pkg, l.funcs) {
-		t.Fatalf("the types changed:\n%s", l.srcs[name])
+	return string(l.srcs[name]), l.sameLifted(fset, liftedPkg, liftedInfo, pkg, info)
+}
+
+// sameLifted sees that a name in a body means another thing in the new
+// package: here a declaration of the package hides one of Go.
+func TestLiftedNames(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+
+import "strings"
+
+type G[T any] struct{ v T }
+
+func (g *G[T]) set(v T) { g.v = v }
+
+type E struct {
+	G[string]
+	strings.Builder
+	*H
+}
+
+type H struct{ next *E }
+
+func use(e E) (s string) {
+	e.set("a")
+	switch x := any(e.v).(type) {
+	case string:
+		s = x
 	}
-	return string(l.srcs[name])
+	return G[string]{v: s}.v
+}
+
+func F(a int) string {
+	n, s := 0, ""
+	f := func(x int) {
+		n = min(x, 3)
+		var k uint8 = 200
+		if s = "x"; true && k > 100 {
+			n++
+		}
+	}
+	f(a)
+	return s
+}
+`
+	for _, test := range []struct {
+		extra string
+		same  bool
+	}{
+		{"", true},
+		{"type T int; func max(a int) int { return a }", true},
+		{"func min(a, b int) int { return a }", false},
+		{"const true = 1 > 2", false},
+		{"type uint8 int", false},
+	} {
+		if text, same := liftWith(t, "f.go", []byte(src), test.extra); text == "" || same != test.same {
+			t.Errorf("with %q in the package: same = %v, want %v\n%s", test.extra, same, test.same, text)
+		}
+	}
 }
 
 // The rewrite of liftClosures is in the trust base, so this test runs each
@@ -76,7 +151,7 @@ func TestLiftedProgramsRun(t *testing.T) {
 	}
 	// Those keep the literal: a hidden name, a literal that is stored, passed
 	// or deferred, and so on.
-	if want := "C03 C23 C44 C45 C47 C48 C51"; strings.Join(kept, " ") != want {
+	if want := "C03 C23 C44 C45 C47 C48 C51 C53 C54 C55 C56 C60 C62 C64 C68 C69 C72"; strings.Join(kept, " ") != want {
 		t.Errorf("the programs that keep all their literals: %s, want %s", strings.Join(kept, " "), want)
 	}
 	dir := t.TempDir()

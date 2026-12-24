@@ -1128,7 +1128,7 @@ func rewriteGroups(s string) (string, error) {
 			i = j + 1
 			continue
 		}
-		for _, name := range []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns"} {
+		for _, name := range contractFuncs {
 			if strings.HasPrefix(s[i:], name+"(") && (i == 0 || (!isIdentByte(s[i-1]) && s[i-1] != '.')) {
 				b.WriteString("lean_")
 			}
@@ -1177,6 +1177,9 @@ func rewriteArgs(s string) (string, error) {
 	}
 	return strings.Join(parts, ", "), nil
 }
+
+// contractFuncs are the functions that only contracts have.
+var contractFuncs = []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns"}
 
 // quantifierAt tells if s has "forall " or "exists " at i, as a word.
 func quantifierAt(s string, i int) (string, bool) {
