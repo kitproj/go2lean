@@ -153,17 +153,6 @@ func (fl *pairFlow) run(global shareState) {
 	}
 }
 
-func hasGoto(n ast.Node) bool {
-	found := false
-	ast.Inspect(n, func(n ast.Node) bool {
-		if b, ok := n.(*ast.BranchStmt); ok && b.Tok == token.GOTO {
-			found = true
-		}
-		return !found
-	})
-	return found
-}
-
 // holds tells whether a value of the type can hold memory that another name
 // can write.
 func (fl *pairFlow) holds(ty types.Type) bool {
