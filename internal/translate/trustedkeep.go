@@ -925,8 +925,12 @@ func pointsInto(to, from types.Type) bool {
 			cell = u.Elem()
 		case *types.Slice:
 			cell, isSlice = u.Elem(), true
-		case *types.Map, *types.Chan:
+		case *types.Map:
 			found = found || types.Identical(to.Underlying(), u)
+			return
+		case *types.Chan:
+			c, ok := to.Underlying().(*types.Chan) // a chan T is a <-chan T too
+			found = found || ok && types.Identical(c.Elem(), u.Elem())
 			return
 		default:
 			return
@@ -934,6 +938,9 @@ func pointsInto(to, from types.Type) bool {
 		switch u := to.Underlying().(type) {
 		case *types.Pointer:
 			inline(cell, func(ty types.Type) { found = found || sameMemory(ty, u.Elem()) })
+			if a, ok := u.Elem().Underlying().(*types.Array); ok && isSlice {
+				found = found || sameMemory(cell, a.Elem()) // (*[1]T)(s)
+			}
 		case *types.Slice:
 			found = found || isSlice && sameMemory(cell, u.Elem())
 			inline(cell, func(ty types.Type) {
