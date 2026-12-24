@@ -79,6 +79,9 @@ type writeAt struct {
 	// grows: the write is append(e, …) or a call of an append function
 	// (slices.Insert, slices.Delete), which can also move the elements.
 	grows bool
+	// call: the write is an append in a function that the statement calls
+	// (issue #980). checkPairs knows which names of the memory can be longer.
+	call bool
 }
 
 // shareType: a type whose copies share memory past the value, and that this
@@ -214,6 +217,11 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 			}
 			for _, a := range t.inoutArgs(n) {
 				addWrite(a, a, stmt(), t.argLevel(n, a), true)
+			}
+			for _, a := range t.callGrowth(n) {
+				if e := t.inoutArg(a.e); a.appends {
+					writes = append(writes, writeAt{n: e, e: e, at: stmt(), level: t.levels(e) + deepLevels, elem: true, appends: !a.shrinks, grows: true, call: true})
+				}
 			}
 			// append(a, …) writes the memory of a past its length, which
 			// a longer slice of the same memory can see (issue #87).
@@ -895,6 +903,7 @@ func isPartOf(p, m ast.Expr) bool {
 func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bool) {
 	f := sc.lc.f
 	t := f.t
+	shrinks := t.bodyShrinks(sc.lc.body)
 	ast.Inspect(sc.lc.body, func(n ast.Node) bool {
 		r, ok := n.(*ast.RangeStmt)
 		if !ok {
@@ -969,6 +978,12 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 			if seen[pos] || !in(r.Body, w.at) {
 				continue
 			}
+			// An append of a called function writes past the length of its
+			// slice, and the loop reads elements before it, unless the
+			// slice was cut (issue #980).
+			if w.call && w.appends && !shrinks {
+				continue
+			}
 			// A result with no pointer in it shares only the elements of
 			// its slices and maps.
 			if !w.elem && noPointers(ty) {
@@ -980,7 +995,9 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 			}
 			path := t.placePath(w.e)
 			for _, c := range cs {
-				if c.root != root || w.level <= c.level || !overlaps(c.path, path) {
+				// The argument of a call that appends can be a literal or a
+				// result, with the memory in it.
+				if lit := w.call && root == nil; !lit && (c.root != root || w.level <= c.level || !overlaps(c.path, path)) {
 					continue
 				}
 				// x[i] = … and x[i].f = … at the index of this pass: Go
@@ -1354,6 +1371,9 @@ func (sc *sharedCopies) killed(v *types.Var, at ast.Node, w writeAt) bool {
 // shares and the model and Go can differ, else "". through: the write is
 // through the copy.
 func (sc *sharedCopies) check(w writeAt) (rule string, through bool) {
+	if w.call && w.appends {
+		return "", false // only a longer name sees it: checkPairs
+	}
 	f := sc.lc.f
 	t := f.t
 	root := f.rootVar(w.e)
