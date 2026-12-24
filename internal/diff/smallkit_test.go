@@ -36,7 +36,7 @@ func TestNilStructDefer(t *testing.T) {
 // (issue #948): the result for an empty slice is unknown, and no result differs.
 func TestSliceNilInput(t *testing.T) {
 	t.Parallel()
-	r, err := Run(filepath.Join("..", "translate", "testdata", "slicenilinput"), Options{LeanDir: needLean(t), Cases: 12, Seed: 1})
+	r, err := Run(filepath.Join("..", "translate", "testdata", "slicenilinput"), Options{LeanDir: needLean(t), Cases: 40, Seed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
