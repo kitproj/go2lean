@@ -499,11 +499,7 @@ func (sf *sysFunc) dst(l ast.Expr, at ast.Node) (int, func()) {
 	if p, ok := sf.placeOf(l); ok {
 		tmp := sf.tmp()
 		return tmp, func() {
-			if len(p.steps) == 0 {
-				sf.emit(at, fmt.Sprintf(".store %s (.var %d) false", p.addr, tmp))
-				return
-			}
-			sf.writePlace(p, sf.rootValue(p, at), func(string) string { return fmt.Sprintf("(.var %d)", tmp) }, at)
+			sf.write(&p, fmt.Sprintf("(.var %d)", tmp), at)
 		}
 	}
 	sf.errorf(l, "this assignment target")
@@ -515,6 +511,10 @@ func (sf *sysFunc) dst(l ast.Expr, at ast.Node) (int, func()) {
 func (sf *sysFunc) plain(obj types.Object, at ast.Node, what string) int {
 	if sf.isCell(obj) {
 		sf.errorf(at, what+" "+obj.Name()+" that is shared (with & or in a function literal that changes it): copy it to a variable first")
+	}
+	if _, ptr := obj.Type().(*types.Pointer); !ptr && sf.flat(obj) {
+		// The struct has one local for each field, and the loop gives one value.
+		sf.errorf(at, what+" "+obj.Name()+" that is a struct with a lock in it or a shared one (with & or a method of a pointer): copy it to a variable first")
 	}
 	return sf.local(obj)
 }

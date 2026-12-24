@@ -479,11 +479,25 @@ import (
 // rest is a statement that is slow in this run.
 var go2leanMode go2leanatomic.Int64
 
+// go2leanStart is the start of the run, and go2leanDelay the time after it
+// with no more delays: a program with a long loop would never end. Only the
+// code between the runs writes go2leanStart.
+var go2leanStart go2leanatomic.Int64
+
+const go2leanDelay = 100 * go2leantime.Millisecond
+
+func go2leanLate() bool {
+	return go2leantime.Now().UnixNano()-go2leanStart.Load() > int64(go2leanDelay)
+}
+
 const go2leanSites = 64
 
 func go2leanYield(site int) {
 	mode := go2leanMode.Load()
 	if mode>>2 == int64(site%go2leanSites)+1 {
+		if go2leanLate() {
+			return
+		}
 		go2leantime.Sleep(go2leantime.Duration(go2leanrand.IntN(300)) * go2leantime.Microsecond)
 		return
 	}
@@ -496,7 +510,7 @@ func go2leanYield(site int) {
 	case 3:
 		n = 32
 	}
-	if n == 0 || go2leanrand.IntN(n) != 0 {
+	if n == 0 || go2leanrand.IntN(n) != 0 || go2leanLate() {
 		return
 	}
 	switch go2leanrand.IntN(8) {
@@ -513,7 +527,7 @@ type go2leanNone struct{}
 // that runs the system uses it.
 var go2leanSeen = map[string]bool{}
 
-func go2leanEnd(sys, end int, vals ...any) {
+func go2leanEnd(sys, end int, vals ...interface{}) {
 	parts := []string{"END", go2leanstrconv.Itoa(end)}
 	for _, v := range vals {
 		if _, none := v.(go2leanNone); none {
@@ -581,13 +595,16 @@ func go2leanText(v go2leanreflect.Value) string {
 func TestGo2LeanSystem(t *go2leantesting.T) {
 	sys, _ := go2leanstrconv.Atoi(go2leanos.Getenv("GO2LEAN_SYSTEM"))
 	runs, _ := go2leanstrconv.Atoi(go2leanos.Getenv("GO2LEAN_RUNS"))
-	for i := 0; i < runs; i++ {
+	limit, _ := go2leantime.ParseDuration(go2leanos.Getenv("GO2LEAN_LIMIT"))
+	first := go2leantime.Now()
+	for i := 0; i < runs && (i == 0 || go2leantime.Since(first) < limit); i++ {
 		go2leanfmt.Println("RUN")
 		mode := int64(go2leanrand.IntN(4))
 		if go2leanrand.IntN(2) == 0 {
 			mode |= (1 + go2leanrand.Int64N(go2leanSites)) << 2
 		}
 		go2leanMode.Store(mode)
+		go2leanStart.Store(go2leantime.Now().UnixNano())
 		go2leanSystems[sys]()
 		if go2leanrand.IntN(4) == 0 {
 			// The other goroutines can run after the end of main.
@@ -653,7 +670,10 @@ const (
 	sysProcesses = 24 // a process ends at a panic, a deadlock or a race
 	sysChunk     = 50 // runs in one process
 	sysHangs     = 3  // processes that end at a hang
-	sysWait      = time.Second
+	// sysLimit is the time after which no new run starts: the runs of a
+	// program with long loops could take hours.
+	sysLimit = time.Minute
+	sysWait  = time.Second
 	// sysLongWait is the time after which a run that must end is a hang. It
 	// is long, because a machine with much work can stop a process.
 	sysLongWait = 90 * time.Second
@@ -672,13 +692,18 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 	}
 	procs := []int{1, 2, 4, 8}
 	c.hangs = 0
+	start := time.Now()
 	for p := 0; p < sysProcesses && runs > 0; p++ {
+		left := sysLimit - time.Since(start)
+		if left <= 0 {
+			break
+		}
 		if c.hangs == sysHangs || (c.hangs > 0 && c.model.excludes(sysHang)) {
 			// Go does not find a deadlock in a program with the race
 			// detector, so each one costs the time of a hang.
 			break
 		}
-		n, err := c.process(bin, dir, min(chunk, runs), procs[p%len(procs)], wait)
+		n, err := c.process(bin, dir, min(chunk, runs), procs[p%len(procs)], wait, left)
 		if err != nil {
 			return err
 		}
@@ -693,11 +718,12 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 
 // process runs the system in one process, at most runs times, and gives the
 // number of runs.
-func (c *sysCompare) process(bin, dir string, runs, procs int, wait time.Duration) (int, error) {
+func (c *sysCompare) process(bin, dir string, runs, procs int, wait, limit time.Duration) (int, error) {
 	cmd := exec.Command(bin, "-test.run=^TestGo2LeanSystem$", "-test.timeout=0")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GO2LEAN_SYSTEM="+strconv.Itoa(c.index), "GO2LEAN_RUNS="+strconv.Itoa(runs),
-		"GOMAXPROCS="+strconv.Itoa(procs), "GORACE=halt_on_error=1", "GOTRACEBACK=single")
+		"GOMAXPROCS="+strconv.Itoa(procs), "GO2LEAN_LIMIT="+limit.String(),
+		"GORACE=halt_on_error=1", "GOTRACEBACK=single")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

@@ -180,3 +180,29 @@ func goFilesHave(t *testing.T, dir, text string) bool {
 	}
 	return false
 }
+
+// TestSystemsOldGo: the runner works in a module with go 1.17, and a program
+// with a long loop is not a hang.
+func TestSystemsOldGo(t *testing.T) {
+	lean := needLean(t)
+	dir := filepath.Join("testdata", "oldgo")
+	res, err := translate.Dir(dir, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reps, err := runSystems(dir, res, Options{LeanDir: lean, Runs: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reps) != 2 {
+		t.Fatalf("%d systems, want 2", len(reps))
+	}
+	for _, r := range reps {
+		if len(r.Mismatches) > 0 || r.Runs != 10 || !slices.Equal(r.Seen, []string{sysEnd}) {
+			t.Errorf("%+v", r)
+		}
+	}
+	if reps, err := runSystems(dir, res, Options{LeanDir: lean, Runs: -1}); err != nil || reps != nil {
+		t.Errorf("no runs: %+v, %v", reps, err)
+	}
+}

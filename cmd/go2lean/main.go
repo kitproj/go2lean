@@ -176,7 +176,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		leanDir := fs.String("lean", "", leanHelp+", with Go2Lean built")
 		cases := fs.Int("cases", 40, "inputs for each function")
 		seed := fs.Int64("seed", 1, "the seed of the random inputs")
-		runs := fs.Int("runs", 200, "run-diff: runs in Go of each concurrent program (//lean:system)")
+		runs := fs.Int("runs", 200, "run-diff: runs in Go of each concurrent program (//lean:system); 0 for none")
 		coverage := fs.Bool("coverage", false, "run-diff: print for each model of the library the calls that reached it and the calls that compared a result with Go")
 		baseline := fs.String("coverage-baseline", "", "run-diff: a file of models that must have a compared call; fail if one has none (see -coverage-write)")
 		write := fs.String("coverage-write", "", "run-diff: write the models that have a compared call to this file")
@@ -196,6 +196,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		code := 0
 		for _, dir := range dirs {
+			if *runs <= 0 {
+				*runs = -1 // 0 is the default in diff.Options
+			}
 			rep, err := diff.Run(dir, diff.Options{LeanDir: *leanDir, Cases: *cases, Seed: *seed, Runs: *runs, RequireTargetGo: *requireTarget})
 			if err != nil {
 				fmt.Fprintf(stderr, "%s: %v\n", dir, err)

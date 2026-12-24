@@ -212,3 +212,120 @@ func PromotedDeadlock() {
 	o.mid.in.mu.Lock()
 	o.set()
 }
+
+func pair() (int, int) { return 1, 7 }
+
+func other(p *int) (*int, int) { return p, 7 }
+
+func intArray() (int, [2]int) { return 5, [2]int{8, 9} }
+
+// The index and the pointer of a target have the values of before the call,
+// the receive and the lookup, and the targets get their values in order.
+//
+//lean:system
+func CallTargetsOK() {
+	xs := []int{0, 0}
+	i := 0
+	i, xs[i] = pair()
+	if i != 1 || xs[0] != 7 || xs[1] != 0 {
+		panic("the index is the new one")
+	}
+	a, b := 0, 0
+	p := &a
+	p, *p = other(&b)
+	if a != 7 || b != 0 || *p != 0 {
+		panic("the pointer is the new one")
+	}
+	c := [2]int{1, 2}
+	c[0], c = intArray()
+	if c[0] != 8 {
+		panic("the order")
+	}
+}
+
+//lean:system
+func CommaOkTargetsOK() {
+	ch := make(chan int, 1)
+	ch <- 1
+	bs := []bool{false, false}
+	i := 0
+	i, bs[i] = <-ch
+	if !bs[0] || bs[1] || i != 1 {
+		panic("the receive")
+	}
+	m := map[int]int{1: 0}
+	bs[0] = false
+	i, bs[i] = m[i]
+	if bs[0] || !bs[1] || i != 0 {
+		panic("the lookup")
+	}
+}
+
+// Parts of an array, and two elements of a slice of slices, are not in a slice
+// that the statement replaces.
+//
+//lean:system
+func PartTargetsOK() {
+	a := [2]int{1, 2}
+	a, a[0] = [2]int{9, 9}, 5
+	if a[0] != 5 || a[1] != 9 {
+		panic("the array")
+	}
+	xs := [][]int{{1}, {2}}
+	xs[0], xs[1] = []int{2}, []int{1}
+	xs[0][0], xs[0] = 6, []int{4}
+	if xs[0][0] != 4 || xs[1][0] != 1 {
+		panic("the slices")
+	}
+}
+
+// var a, b = f() and var v, ok = <-ch (issue #1022).
+//
+//lean:system
+func VarPairOK() {
+	var a, b = pair()
+	ch := make(chan int, 1)
+	ch <- 3
+	var v, ok = <-ch
+	if a != 1 || b != 7 || v != 3 || !ok {
+		panic("a value is missing")
+	}
+}
+
+type hasChan struct{ ch chan int }
+
+// The channel of a range is computed once (issue #990).
+//
+//lean:system
+func RangeChanOK() {
+	ch, empty := make(chan int, 2), make(chan int)
+	ch <- 1
+	ch <- 2
+	close(ch)
+	close(empty)
+	n := 0
+	for range ch {
+		n++
+		ch = empty
+	}
+	h := &hasChan{ch: make(chan int, 2)}
+	h.ch <- 1
+	h.ch <- 2
+	close(h.ch)
+	for range h.ch {
+		n++
+		h.ch = empty
+	}
+	last := make(chan int, 1)
+	last <- 1
+	chs := []chan int{last, empty}
+	i := 0
+	for range chs[i] {
+		n++
+		i = 1
+		close(last)
+	}
+	if n != 5 {
+		panic("another channel")
+	}
+}

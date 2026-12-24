@@ -35,7 +35,7 @@ import (
 type Options struct {
 	LeanDir string // the Lean project, with the Go2Lean library built
 	Cases   int    // inputs for each function
-	Runs    int    // runs of each concurrent program (systems.go)
+	Runs    int    // runs of each concurrent program (systems.go): 0 for 200, less for none
 	Seed    int64
 	Defect  string // passed to the translator; only for tests
 	// RequireTargetGo makes Run fail, before it runs anything, if the models
