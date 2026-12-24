@@ -54,6 +54,17 @@ structure reuse where
   a : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `var Quiet` (no function changes it) -/
+def Quiet : (Option ((Slice Int64) → GoM Unit)) :=
+  some (fun (v : (Slice Int64)) => do
+    pure ()
+    pure ())
+
+/-- `var Steps` (no function changes it) -/
+def Steps : (GoMap GoString (Option (Int64 → GoM Int64))) :=
+  (GoMap.ofList [(GoString.ofList [97], some (fun (n : Int64) => do
+    return n + (1 : Int64)))] : (GoMap GoString (Option (Int64 → GoM Int64))))
+
 /-- `func both() ([]int, []int)` (input.go:13) -/
 def both : GoM ((Slice Int64) × (Slice Int64)) := do
   let s : (Slice Int64) := (← (Slice.make 1 : GoM (Slice Int64)))

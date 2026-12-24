@@ -249,3 +249,8 @@ func ReusePairRead() int {
 	a = append(a[:0], b[0])
 	return a[0]
 }
+
+// A literal outside all functions, whose body ends with no return.
+var Quiet = func(v []int) {}
+
+var Steps = map[string]func(int) int{"a": func(n int) int { return n + 1 }}

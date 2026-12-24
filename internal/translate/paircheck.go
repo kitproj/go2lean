@@ -301,8 +301,8 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 		return
 	}
 	pos := fl.t.fset.Position(at.Pos())
-	if _, end := at.(*ast.BlockStmt); end {
-		at = c.f.fd.Name
+	if _, end := at.(*ast.BlockStmt); end && !c.lit {
+		at = c.f.fd.Name // a literal can be outside all functions, with no fd
 		pos = fl.t.fset.Position(at.Pos())
 	}
 	for _, r := range s.sorted() {

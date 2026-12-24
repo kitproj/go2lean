@@ -1528,7 +1528,7 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 	// state would have more pairs after each pass.
 	over := fl.overs[st]
 	if over == nil {
-		over = types.NewVar(token.NoPos, nil, "", ty)
+		over = types.NewVar(token.NoPos, nil, "the range value", ty)
 		fl.overs[st] = over
 	}
 	s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{over, nil}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
