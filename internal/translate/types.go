@@ -150,12 +150,12 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			return t.unsupported(at, "a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have")
 		}
 		switch ty.Elem().Underlying().(type) {
-		case *types.Slice, *types.Map, *types.Pointer:
+		case *types.Pointer:
 			if isHeapPtr(ty.Elem()) {
 				break // an address of the heap is a value (issue #90)
 			}
 			// m[k] would be a second name for the same memory.
-			return t.unsupportedShared(at, "a map of slices, maps or pointers (shared memory)", RuleUnclassified)
+			return t.unsupportedShared(at, "a map of pointers (shared memory)", RuleUnclassified)
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:

@@ -381,7 +381,7 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 			if lits > 0 || n.Tok != token.ASSIGN && n.Tok != token.DEFINE {
 				break
 			}
-			if permutes(n) {
+			if t.permutes(n) {
 				break // a[i], a[j] = a[j], a[i]
 			}
 			for i, l := range n.Lhs {
@@ -485,12 +485,19 @@ func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool 
 // permutes tells whether the assignment a permutes places, as a swap
 // a[i], a[j] = a[j], a[i] does: the places on the right are the places on
 // the left. No memory gets a second name.
-func permutes(a *ast.AssignStmt) bool {
+//
+// It is false for the entries of a map that hold slices, maps or pointers:
+// the pairs of names (checkPairs) stay at the old places (issue #963), so a
+// store of an entry in another entry stays an error.
+func (t *translator) permutes(a *ast.AssignStmt) bool {
 	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
 		return false
 	}
 	count := map[string]int{}
 	for _, l := range a.Lhs {
+		if t.inMapEntry(l) {
+			return false
+		}
 		count[types.ExprString(l)]++
 	}
 	for _, r := range a.Rhs {
