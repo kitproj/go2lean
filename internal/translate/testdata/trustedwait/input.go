@@ -373,3 +373,11 @@ func RecoverLocal(s []int) {
 	_ = s[1]
 	<-c
 }
+
+// Once gives the goroutine a function of the library that calls the literal.
+//
+//lean:trusted
+func Once(s []int) {
+	x := sync.OnceFunc(func() { s[0] = 1 })
+	go x()
+}

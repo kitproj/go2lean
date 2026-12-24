@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 )
 
@@ -51,7 +52,9 @@ type depModel struct {
 	// types of embedded fields and the types that have one, by typeKey
 	// (translator.embeds).
 	inputs, embeds map[string]bool
-	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	// leaky tells if the package has a method that translator.leaky tells of.
+	leaky     bool
+	onlyCalls map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// consts are the package-level variables that the model has as
@@ -267,6 +270,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 			m.embeds[typeKey(n.Obj())] = true
 		}
 	}
+	m.leaky = slices.ContainsFunc(dt.allMethods(), dt.leaky)
 	for obj := range dt.embeddedTypes() {
 		m.embeds[typeKey(obj)] = true
 	}
