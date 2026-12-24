@@ -49,6 +49,11 @@ structure graph where
   adj : (Slice (Slice Int64)) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type reuse struct` -/
+structure reuse where
+  a : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func both() ([]int, []int)` (input.go:13) -/
 def both : GoM ((Slice Int64) × (Slice Int64)) := do
   let s : (Slice Int64) := (← (Slice.make 1 : GoM (Slice Int64)))
@@ -354,5 +359,80 @@ def graph.Edge (g : (Option graph)) (a : Int64) (b : Int64) : GoM (Option graph)
 abbrev graph.Edge.spec : Prop :=
   ∀ (g : (Option graph)) (a : Int64) (b : Int64),
     ⦃ True ⦄ graph.Edge g a b ⦃ fun _ => True ⦄
+
+/-- `func ReuseTail() int` (input.go:210) -/
+def ReuseTail : GoM Int64 := do
+  let mut p : (Option reuse) := some ({ a := (Slice.ofList [1, 2, 3] : (Slice Int64)) } : reuse)
+  let b : (Slice Int64) := (← Ptr.get p).a
+  let v := 9
+  let v_1 := (← (← do let sliceBase := ((← Ptr.get p).a); pure (← sliceBase.slice 1 sliceBase.len)).push v)
+  p ← Ptr.modify p (fun s0 => pure { s0 with a := v_1 })
+  return (← b.get 1)
+
+/-- The contract of `ReuseTail`. -/
+abbrev ReuseTail.spec : Prop :=
+  ⦃ True ⦄ ReuseTail ⦃ fun _ => True ⦄
+
+/-- `func ReuseFull() int` (input.go:218) -/
+def ReuseFull : GoM Int64 := do
+  let mut p : (Option reuse) := some ({ a := (Slice.ofList [1, 2, 3] : (Slice Int64)) } : reuse)
+  let b : (Slice Int64) := (← Ptr.get p).a
+  let v := 9
+  let v_1 := (← (← ((← Ptr.get p).a).slice3 0 1 1).push v)
+  p ← Ptr.modify p (fun s0 => pure { s0 with a := v_1 })
+  return (← b.get 1)
+
+/-- The contract of `ReuseFull`. -/
+abbrev ReuseFull.spec : Prop :=
+  ⦃ True ⦄ ReuseFull ⦃ fun _ => True ⦄
+
+/-- `func ReuseFullTo(i int) int` (input.go:226) -/
+def ReuseFullTo (i : Int64) : GoM Int64 := do
+  let mut p : (Option reuse) := some ({ a := (Slice.ofList [1, 2, 3] : (Slice Int64)) } : reuse)
+  let b : (Slice Int64) := (← Ptr.get p).a
+  let v := 9
+  let v_1 := (← (← ((← Ptr.get p).a).slice3 0 i i).push v)
+  p ← Ptr.modify p (fun s0 => pure { s0 with a := v_1 })
+  return (← b.get 1)
+
+/-- The contract of `ReuseFullTo`. -/
+abbrev ReuseFullTo.spec : Prop :=
+  ∀ (i : Int64),
+    ⦃ True ⦄ ReuseFullTo i ⦃ fun _ => True ⦄
+
+/-- `func ReuseRead() int` (input.go:234) -/
+def ReuseRead : GoM Int64 := do
+  let mut p : (Option reuse) := some ({ a := (Slice.ofList [1, 2, 3] : (Slice Int64)) } : reuse)
+  let b : (Slice Int64) := (← Ptr.get p).a
+  let v := (← b.get 2)
+  let v_1 := (← (← ((← Ptr.get p).a).slice 0 0).push v)
+  p ← Ptr.modify p (fun s0 => pure { s0 with a := v_1 })
+  return (← ((← Ptr.get p).a).get 0)
+
+/-- The contract of `ReuseRead`. -/
+abbrev ReuseRead.spec : Prop :=
+  ⦃ True ⦄ ReuseRead ⦃ fun _ => True ⦄
+
+/-- `func reuseTwo() ([]int, []int)` (input.go:241) -/
+def reuseTwo : GoM ((Slice Int64) × (Slice Int64)) := do
+  let s : (Slice Int64) := (Slice.ofList [1, 2, 3] : (Slice Int64))
+  return (s, s)
+
+/-- The contract of `reuseTwo`. -/
+abbrev reuseTwo.spec : Prop :=
+  ⦃ True ⦄ reuseTwo ⦃ fun _ => True ⦄
+
+/-- `func ReusePairRead() int` (input.go:247) -/
+def ReusePairRead : GoM Int64 := do
+  let r ← reuseTwo
+  let mut a : (Slice Int64) := r.1
+  let b : (Slice Int64) := r.2
+  let v := (← b.get 0)
+  a := (← (← a.slice 0 0).push v)
+  return (← a.get 0)
+
+/-- The contract of `ReusePairRead`. -/
+abbrev ReusePairRead.spec : Prop :=
+  ⦃ True ⦄ ReusePairRead ⦃ fun _ => True ⦄
 
 end sharepairsok

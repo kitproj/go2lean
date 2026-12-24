@@ -200,3 +200,52 @@ func (g *graph) Edge(a, b int) {
 	g.adj[a] = append(g.adj[a], b)
 	g.adj[b] = append(g.adj[b], a)
 }
+
+type reuse struct{ a []int }
+
+// The end of x[1:] is the end of x, an append to x[:i:i] makes a new
+// slice, and append reads its arguments before it writes (issue #977).
+//
+//lean:ensures true
+func ReuseTail() int {
+	p := &reuse{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[1:], 9)
+	return b[1]
+}
+
+//lean:ensures true
+func ReuseFull() int {
+	p := &reuse{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:1:1], 9)
+	return b[1]
+}
+
+//lean:ensures true
+func ReuseFullTo(i int) int {
+	p := &reuse{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:i:i], 9)
+	return b[1]
+}
+
+//lean:ensures true
+func ReuseRead() int {
+	p := &reuse{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:0], b[2])
+	return p.a[0]
+}
+
+func reuseTwo() ([]int, []int) {
+	s := []int{1, 2, 3}
+	return s, s
+}
+
+//lean:ensures true
+func ReusePairRead() int {
+	a, b := reuseTwo()
+	a = append(a[:0], b[0])
+	return a[0]
+}

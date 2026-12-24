@@ -190,6 +190,9 @@ func (fl *pairFlow) write(w writeAt, s shareState, later bool) {
 	}
 	call, isCall := w.n.(ast.Expr)
 	isCall = isCall && w.elem && !w.appends && !isPlaceWrite(w)
+	if c, ok := call.(*ast.CallExpr); ok && fl.t.isBuiltinAppend(c) {
+		isCall = false // append reads its arguments before it writes
+	}
 	for _, r := range s.sorted() {
 		for _, r := range []sharePair{r, r.flip()} {
 			if r.a.v != p.v || !comparablePaths(r.a.path, p.path) {

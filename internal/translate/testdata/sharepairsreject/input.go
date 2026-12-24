@@ -722,3 +722,88 @@ func LiteralStores() int {
 	f()
 	return a[0]
 }
+
+// An append to x[:i] writes the elements of x from i (issue #977).
+func Reuse() int {
+	p := &P{a: []int{0}}
+	b := p.a
+	p.a = append(p.a[:0], 5)
+	return b[0]
+}
+
+func ReusePart() int {
+	p := &P{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:1], 9)
+	return b[1]
+}
+
+func ReuseRow() int {
+	r := [][]int{{1}}
+	b := r[0]
+	r[0] = append(r[0][:0], 5)
+	return b[0]
+}
+
+func ReuseStruct() int {
+	p := &P{a: []int{1}}
+	q := *p
+	p.a = append(p.a[:0], 5)
+	return q.a[0]
+}
+
+func ReusePair() int {
+	a, b := two()
+	a = append(a[:0], 5)
+	return b[0] + len(a)
+}
+
+func ReuseNew() int {
+	p := &P{a: []int{1}}
+	b := p.a
+	x := append(p.a[:0], 5)
+	return b[0] + len(x)
+}
+
+type reuseNode struct{ n int }
+
+type reuseNodes struct{ a []*reuseNode }
+
+func newReuseNode(n int) *reuseNode { return &reuseNode{n: n} }
+
+func ReusePointers() int {
+	x := newReuseNode(1)
+	p := &reuseNodes{}
+	p.a = append(p.a, x)
+	b := p.a
+	y := newReuseNode(5)
+	p.a = append(p.a[:0], y)
+	return b[0].n
+}
+
+func ReuseResult() int {
+	p := fields()
+	p.a = append(p.a[:0], 5)
+	return p.b[0]
+}
+
+func ReuseParen() int {
+	p := &P{a: []int{1}}
+	b := p.a
+	p.a = append((p.a[:0]), 5)
+	return b[0]
+}
+
+func ReuseCap() int {
+	p := &P{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:1:2], 9)
+	return b[1]
+}
+
+func ReuseTwice() int {
+	p := &P{a: []int{1, 2, 3}}
+	b := p.a
+	p.a = append(p.a[:2][1:], 5)
+	return b[2]
+}
