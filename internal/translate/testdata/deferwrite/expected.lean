@@ -93,4 +93,29 @@ abbrev Numbers.spec : Prop :=
   ∀ (s : (Slice Int64)),
     ⦃ True ⦄ Numbers s ⦃ fun _ => True ⦄
 
+/-- `func all(xs ...int)` (input.go:47) -/
+def all (xs : (Slice Int64)) : GoM Unit := do
+  let _ ← must xs.len (GoString.ofList [97, 108, 108])
+  pure ()
+
+/-- The contract of `all`. -/
+abbrev all.spec : Prop :=
+  ∀ (xs : (Slice Int64)),
+    ⦃ True ⦄ all xs ⦃ fun _ => True ⦄
+
+/-- `func Variadic(s []int) int` (input.go:50) -/
+def Variadic (s : (Slice Int64)) : GoM (Int64 × (Slice Int64)) := do
+  let mut s_1 := s
+  let d := s_1.len
+  let d_1 := 2
+  s_1 ← s_1.set 0 1
+  let rv : Int64 := s_1.len
+  let _ ← all d d_1
+  return (rv, s_1)
+
+/-- The contract of `Variadic`. -/
+abbrev Variadic.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Variadic s ⦃ fun _ => True ⦄
+
 end deferwrite

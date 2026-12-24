@@ -29,3 +29,6 @@ input.go:162:2: an Unlock of a[1], which this function unlocked or never locked 
 input.go:170:2: a second deferred Unlock of a[0] (in Go the two run at the return, and the second is a fatal error that ends the program: unlock of unlocked mutex; the model of a mutex has no state)
 input.go:181:2: a return where the deferred RUnlock of rw runs, but this function unlocked it, or never locked it (in Go a fatal error ends the program; the model of a mutex has no state)
 input.go:191:2: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:198:3: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:208:7: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

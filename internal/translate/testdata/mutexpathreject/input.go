@@ -191,3 +191,21 @@ func Shadow() int {
 	mu.Lock()
 	return 19
 }
+
+func Range(n int) int {
+	for range n {
+		mu.Lock()
+		mu.Lock()
+	}
+	return 20
+}
+
+func lock(m *sync.Mutex) { m.Lock() }
+
+// Another function locks the mutex: only the address is an error.
+func Helper() int {
+	var mu sync.Mutex
+	lock(&mu)
+	mu.Unlock()
+	return 1
+}

@@ -43,3 +43,12 @@ func Numbers(s []int) int {
 	t.n = 9
 	return 1
 }
+
+func all(xs ...int) { must(len(xs), "all") }
+
+// The slice of the arguments is new.
+func Variadic(s []int) int {
+	defer all(len(s), 2)
+	s[0] = 1
+	return len(s)
+}
