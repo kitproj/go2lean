@@ -281,28 +281,11 @@ func resultKinds(ty types.Type) (kinds memUse) {
 // errorHolds tells if an error can hold memory of a value of the type param:
 // the program has a type of an error with memory in it, or the value can
 // have an error or a pointer that is one.
-func (t *translator) errorHolds(param types.Type) (found bool) {
+func (t *translator) errorHolds(param types.Type) bool {
 	if t.holdsError(param) {
 		return true
 	}
-	check := func(o types.Object) {
-		tn, ok := o.(*types.TypeName)
-		if !ok || types.IsInterface(tn.Type()) || isTypeParam(tn.Type()) {
-			return
-		}
-		if ty := types.Unalias(tn.Type()); t.isErrorType(ty) {
-			found = found || !opaque(ty) || hiding(ty, func() bool { return false })
-		}
-	}
-	for _, o := range t.info.Defs {
-		check(o)
-	}
-	for _, p := range t.programImports() {
-		for _, n := range p.Scope().Names() {
-			check(p.Scope().Lookup(n))
-		}
-	}
-	return found || t.stdErrorHolds(param)
+	return t.declaresMemError() || t.stdErrorHolds(param)
 }
 
 // stdErrorHolds tells if an error type of a package of the standard library

@@ -23,15 +23,29 @@ func (t *translator) errorsMade() bool {
 }
 
 // givesErrors tells if a caller that this package does not see can give the
-// function with the signature sig code that makes an error with memory: the
-// program exports such an error type, and a parameter can hold code.
+// function with the signature sig code that makes an error with memory: a
+// parameter can hold code. The error can have a type of the caller, so this is
+// so also if the types of this program are not exported. A program with no such
+// type at all has the same hole, which go2lean does not see (issue #978).
 func (t *translator) givesErrors(sig *types.Signature) bool {
-	if !t.takesCode(sig) {
-		return false
+	return t.takesCode(sig) && t.declaresMemError()
+}
+
+// declaresMemError tells if a package of the program declares a type of
+// memError.
+func (t *translator) declaresMemError() bool {
+	isMem := func(o types.Object) bool {
+		tn, ok := o.(*types.TypeName)
+		return ok && t.memError(tn.Type())
 	}
-	for _, p := range append(t.programImports(), t.pkg) {
+	for _, o := range t.info.Defs {
+		if isMem(o) {
+			return true
+		}
+	}
+	for _, p := range t.programImports() {
 		for _, n := range p.Scope().Names() {
-			if tn, ok := p.Scope().Lookup(n).(*types.TypeName); ok && tn.Exported() && t.memError(tn.Type()) {
+			if isMem(p.Scope().Lookup(n)) {
 				return true
 			}
 		}
@@ -137,7 +151,8 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 				}
 			case id.Name == "_" || !t.ofMemError(t.info.TypeOf(id)):
 			case len(n.Lhs) != len(n.Rhs):
-				if _, ok := ast.Unparen(n.Rhs[0]).(*ast.TypeAssertExpr); !ok {
+				// x, ok = y.(T) is a conversion if T is not the type of x.
+				if a, ok := ast.Unparen(n.Rhs[0]).(*ast.TypeAssertExpr); !ok || !types.Identical(t.info.TypeOf(a.Type), t.info.TypeOf(id)) {
 					return true
 				}
 			case !t.sameOrNil(n.Rhs[i], t.info.TypeOf(id)):
@@ -185,6 +200,16 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 		sig, ok := t.info.TypeOf(n.Fun).Underlying().(*types.Signature)
 		if !ok {
 			return true
+		}
+		if len(n.Args) == 1 {
+			if tup, ok := t.info.TypeOf(n.Args[0]).(*types.Tuple); ok { // f(g())
+				for i := 0; i < tup.Len(); i++ {
+					if t.ofMemError(tup.At(i).Type()) {
+						return true
+					}
+				}
+				return false
+			}
 		}
 		for i, a := range n.Args {
 			ty := t.info.TypeOf(a)
