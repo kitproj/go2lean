@@ -3,6 +3,7 @@ package translate
 import (
 	"go/ast"
 	"go/types"
+	"slices"
 )
 
 // What a function does to the length of the slices that its caller gives it
@@ -63,7 +64,7 @@ func (t *translator) findGrowth() {
 			}
 			g := newGrowth()
 			t.growth[fn] = g
-			items = append(items, item{fd, fn, t.newShareFlow(fd, fn)})
+			items = append(items, item{fd, fn, t.newBodyShareFlow(fd.Body, fd.Type, fn.Type().(*types.Signature), true)})
 		}
 	}
 	for changed := true; changed; {
@@ -219,7 +220,7 @@ func (t *translator) callGrowth(c *ast.CallExpr) []argGrowth {
 	case fn == nil:
 		gs = []*growth{{appends: map[int]bool{-1: true}}}
 	case !t.isProgramFunc(fn):
-		return nil // appendArg has the ones that append
+		return t.callbackGrowth(c, fn) // appendArg has the ones that append
 	default:
 		sig := fn.Type().(*types.Signature)
 		params = len(allParams(sig))
@@ -242,7 +243,7 @@ func (t *translator) callGrowth(c *ast.CallExpr) []argGrowth {
 			r.appends = r.appends || growthHas(g.appends, k)
 			r.shrinks = r.shrinks || growthHas(g.shrinks, k)
 		}
-		if ty := t.typeOf(a); (r.appends || r.shrinks) && ty != nil && !types.IsInterface(ty) && mayHold(ty) {
+		if (r.appends || r.shrinks) && holdsSlice(t.typeOf(a)) {
 			out = append(out, r)
 		}
 	}
@@ -273,4 +274,194 @@ func (t *translator) bodyShrinks(body ast.Node) bool {
 	found := false
 	t.eachGrowth(body, func(_ ast.Expr, _, shrinks, _ bool) { found = found || shrinks })
 	return found
+}
+
+// callbackGrowth gives the arguments of a call of a library function fn that
+// a function or a method of the program, which fn calls, can append to or cut:
+// slices.IndexFunc(ps, P.isBig) and sort.IsSorted(s).
+func (t *translator) callbackGrowth(c *ast.CallExpr, fn *types.Func) []argGrowth {
+	var sum growth
+	add := func(g *growth) {
+		sum.appends = orAny(sum.appends, g.appends)
+		sum.shrinks = orAny(sum.shrinks, g.shrinks)
+	}
+	for _, a := range c.Args {
+		ty := t.typeOf(a)
+		if ty == nil || t.isLibCall(a) {
+			continue // maps.Keys(m) or sort.Reverse(s): a call of its own
+		}
+		if _, ok := ty.Underlying().(*types.Signature); ok {
+			add(t.funcGrowth(a))
+			continue
+		}
+		for _, m := range t.libMethods(ty) {
+			add(t.growthOf(m))
+		}
+	}
+	if len(sum.appends) == 0 && len(sum.shrinks) == 0 {
+		return nil
+	}
+	var out []argGrowth
+	for _, a := range c.Args {
+		ty := t.typeOf(a)
+		if ty == nil {
+			continue
+		}
+		// The callback gets the elements of a slice or a map.
+		held := ty
+		if !hasMethods(ty) {
+			switch u := ty.Underlying().(type) {
+			case *types.Slice:
+				held = u.Elem()
+			case *types.Map:
+				held = types.NewStruct([]*types.Var{types.NewField(0, nil, "k", u.Key(), false), types.NewField(0, nil, "v", u.Elem(), false)}, nil)
+			}
+		}
+		if holdsSlice(held) {
+			out = append(out, argGrowth{e: a, appends: len(sum.appends) > 0, shrinks: len(sum.shrinks) > 0})
+		}
+	}
+	return out
+}
+
+// isLibCall tells whether e is a call of a function that is not of the
+// program.
+func (t *translator) isLibCall(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn := t.callee(c)
+	return fn != nil && !t.isProgramFunc(fn)
+}
+
+// orAny gives a set with a parameter if one of the two sets has one.
+func orAny(a, b map[int]bool) map[int]bool {
+	if len(a) > 0 {
+		return a
+	}
+	return b
+}
+
+// funcGrowth gives the growth of the function that the value e is.
+func (t *translator) funcGrowth(e ast.Expr) *growth {
+	e = ast.Unparen(e)
+	if lit, ok := e.(*ast.FuncLit); ok {
+		g := newGrowth()
+		fl := t.newBodyShareFlow(lit.Body, lit.Type, t.typeOf(lit).(*types.Signature), true)
+		t.eachGrowth(lit.Body, func(e ast.Expr, appends, shrinks, _ bool) {
+			out := map[int]bool{}
+			if fl.shares(e, 0, out, map[*types.Var]bool{}); len(out) == 0 {
+				return // new memory of the literal
+			}
+			if appends {
+				g.appends[-1] = true
+			}
+			if shrinks {
+				g.shrinks[-1] = true
+			}
+		})
+		return g
+	}
+	if ix, ok := e.(*ast.IndexExpr); ok {
+		e = ix.X
+	}
+	if ix, ok := e.(*ast.IndexListExpr); ok {
+		e = ix.X
+	}
+	var obj types.Object
+	switch x := e.(type) {
+	case *ast.Ident:
+		obj = t.info.Uses[x]
+	case *ast.SelectorExpr:
+		obj = t.info.Uses[x.Sel]
+	}
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return &growth{appends: map[int]bool{-1: true}} // as in callGrowth
+	}
+	return t.growthOf(fn) // an interface method has no body: all is possible
+}
+
+// libMethods gives the methods that a library function can call on an argument
+// of the type ty: those of sort.Interface and heap.Interface. An argument with
+// another method that a library function can call (Error, String, Write) is an
+// error in the translation.
+func (t *translator) libMethods(ty types.Type) []*types.Func {
+	if _, ok := ty.Underlying().(*types.Pointer); !ok && !types.IsInterface(ty) {
+		ty = types.NewPointer(ty)
+	}
+	ms := types.NewMethodSet(ty)
+	var out []*types.Func
+	for i := range ms.Len() {
+		m, ok := ms.At(i).Obj().(*types.Func)
+		if ok && slices.Contains([]string{"Len", "Less", "Swap", "Push", "Pop"}, m.Name()) && t.isProgramFunc(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func hasMethods(ty types.Type) bool {
+	return types.NewMethodSet(types.NewPointer(ty)).Len() > 0
+}
+
+// holdsSlice tells whether an append to a slice that a value of the type ty
+// can reach is possible: a pointer to a struct of integers has none.
+func holdsSlice(ty types.Type) bool { return holdsSliceIn(ty, map[types.Type]bool{}) }
+
+func holdsSliceIn(ty types.Type, seen map[types.Type]bool) bool {
+	if ty == nil || seen[ty] || !mayHold(ty) {
+		return false
+	}
+	// The model of an error has no field that is a slice, and the type of a
+	// value (reflect.Type) is not of the program.
+	if n, ok := types.Unalias(ty).(*types.Named); ok && types.IsInterface(ty) {
+		if pkg := n.Obj().Pkg(); pkg == nil && n.Obj().Name() == "error" || pkg != nil && pkg.Path() == "reflect" {
+			return false
+		}
+	}
+	seen[ty] = true
+	switch u := ty.Underlying().(type) {
+	case *types.Pointer:
+		return holdsSliceIn(u.Elem(), seen)
+	case *types.Array:
+		return holdsSliceIn(u.Elem(), seen)
+	case *types.Map:
+		return holdsSliceIn(u.Key(), seen) || holdsSliceIn(u.Elem(), seen)
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if holdsSliceIn(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+		return false
+	}
+	return true // a slice, an interface, a type parameter or a function
+}
+
+// checkMethodValues rejects a method value whose method appends to a slice of
+// its receiver, a value (f := p.grow; f()): the write is where f is called,
+// and f has a copy of p, whose slices can be shorter then than another name.
+func (t *translator) checkMethodValues(body ast.Node) {
+	called := map[ast.Expr]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			called[ast.Unparen(n.Fun)] = true
+		case *ast.SelectorExpr:
+			s, ok := t.info.Selections[n]
+			if !ok || s.Kind() != types.MethodVal || called[n] {
+				return true
+			}
+			m, ok := s.Obj().(*types.Func)
+			if !ok || !t.isProgramFunc(m) || types.IsInterface(s.Recv()) {
+				return true // a method of an interface as a value is an error
+			}
+			if growthHas(t.growthOf(m).appends, 0) {
+				t.unsupportedShared(n, "a method value of a method that appends to a slice of its receiver: in Go the append writes memory that another name can see, at each call of the value (use a function literal that calls the method)", RuleSummary)
+			}
+		}
+		return true
+	})
 }
