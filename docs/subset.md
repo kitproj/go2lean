@@ -778,6 +778,8 @@ A function that only reads can copy pointers, for example to walk a list. A cycl
 
 ## The heap (`//lean:heap`)
 
+**When to use it.** Mark the struct type if the value model rejects one of these: a map of pointers (`map[string]*Task`); a write through the pointer that is the value of a `range` loop (`for _, t := range tasks { t.phase = "done" }`); or a second name for a pointer that the function writes through (`n := g.nodes[name]; n.start()`). For a marked type each of them translates as it is, and two names of one node see the same writes. The value model has a copy for each name, so there it is an error. A function literal or a goroutine that uses a marked type is an error for now (#90): for a run loop that starts a goroutine for each task, put the decision (which task may start, what the next phase is) in a function of its own, and mark the type for that.
+
 A struct type with the comment `//lean:heap` lives in a heap, as in Go (issue #90, level 2 of `docs/design/shared-memory.md`). A `*T` of such a type is an address (`Option (Ref T)`), and two pointers can be the same node. So a doubly linked list, a cache that keeps its nodes in a map and in a list, and a cycle can be written:
 
 ```go
