@@ -236,7 +236,7 @@ func (t *translator) jsonTextCallbackReason(fn *types.Func, seen map[*types.Func
 		return fn.Name() + " has no translated body"
 	case t.scope.dropped[fn]:
 		return fn.Name() + " was left out (" + t.scope.why[fn] + ")"
-	case t.inputs[fn] || t.heapFuncs[fn]:
+	case t.inputs[fn.Origin()] || t.heapFuncs[fn.Origin()]:
 		return fn.Name() + " does not run in GoM (it uses an input or shared state)"
 	case len(t.badReslices(fd.Body)) != 0:
 		// Go can return where the model panics, and the callback has no error.

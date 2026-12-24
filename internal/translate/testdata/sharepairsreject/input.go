@@ -691,3 +691,34 @@ func ContinuePair() int {
 	}
 	return b[0]
 }
+
+// The function of a literal gets the variables by their addresses.
+func LiteralWrites() int {
+	a, b := two()
+	n := 0
+	f := func() {
+		a[0] = 5
+		n++
+	}
+	f()
+	return b[0] + n
+}
+
+func LiteralSets() int {
+	var a, b []int
+	f := func() { a, b = two() }
+	f()
+	a[0] = 5
+	return b[0]
+}
+
+func LiteralStores() int {
+	var a []int
+	f := func() {
+		s, t := two()
+		a = s
+		t[0] = 5
+	}
+	f()
+	return a[0]
+}
