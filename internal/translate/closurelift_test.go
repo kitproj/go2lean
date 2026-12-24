@@ -68,6 +68,29 @@ func TestLiftedNames(t *testing.T) {
 	t.Parallel()
 	const src = `package p
 
+import "strings"
+
+type G[T any] struct{ v T }
+
+func (g *G[T]) set(v T) { g.v = v }
+
+type E struct {
+	G[string]
+	strings.Builder
+	*H
+}
+
+type H struct{ next *E }
+
+func use(e E) (s string) {
+	e.set("a")
+	switch x := any(e.v).(type) {
+	case string:
+		s = x
+	}
+	return G[string]{v: s}.v
+}
+
 func F(a int) string {
 	n, s := 0, ""
 	f := func(x int) {

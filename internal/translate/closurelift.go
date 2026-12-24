@@ -179,14 +179,15 @@ func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info 
 			return false
 		}
 	}
-	oldObj := map[token.Pos]types.Object{}
-	for _, m := range []map[*ast.Ident]types.Object{oldInfo.Defs, oldInfo.Uses} {
+	// An embedded field T is a declaration and a use of one name.
+	byPos := func(m map[*ast.Ident]types.Object) map[token.Pos]types.Object {
+		out := map[token.Pos]types.Object{}
 		for id, o := range m {
-			if o != nil {
-				oldObj[id.Pos()] = o
-			}
+			out[id.Pos()] = o
 		}
+		return out
 	}
+	defs, uses := byPos(oldInfo.Defs), byPos(oldInfo.Uses)
 	for f, segs := range res.copied {
 		tf := fset.File(f.Pos())
 		// oldPos gives the place in the old file of a part that is a copy.
@@ -211,11 +212,8 @@ func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info 
 			if !at.IsValid() {
 				return true
 			}
-			o := info.Defs[id]
-			if o == nil {
-				o = info.Uses[id]
-			}
-			same = sameObject(o, pkg, oldObj[at], oldPkg, oldPos)
+			same = sameObject(info.Defs[id], pkg, defs[at], oldPkg, oldPos) &&
+				sameObject(info.Uses[id], pkg, uses[at], oldPkg, oldPos)
 			return same
 		})
 		if !same {
