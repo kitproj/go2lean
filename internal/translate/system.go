@@ -1082,6 +1082,7 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	t := sf.t
 	if t.backwardRanges[s] {
 		sf.errorf(s, "a range over slices.Backward in a system function")
+		sf.insideRange(s)
 		return
 	}
 	xt := t.info.Types[s.X].Type.Underlying()
@@ -1123,11 +1124,11 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	case *types.Map:
 		// Go gives the entries in an order that is not fixed.
 		sf.errorf(s, "range over a map (the order is not fixed)")
-		sf.insideBlock(s.Body.List)
+		sf.insideRange(s)
 		return
 	default:
 		sf.errorf(s, "range over this type")
-		sf.insideBlock(s.Body.List)
+		sf.insideRange(s)
 		return
 	}
 	sf.loops = append(sf.loops, loopLabels{brk: end, cont: top})
@@ -1706,5 +1707,6 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		return r
 	}
 	sf.errorf(e, "this expression")
+	sf.insideExpr(e)
 	return "(.lit 0)"
 }
