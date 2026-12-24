@@ -104,10 +104,9 @@ func (t *translator) nodeVaries(n ast.Node) string {
 		}
 		fn := t.callee(n)
 		if fn == nil || fn.Pkg() == nil {
-			return "it calls a function value or a method of an interface"
-		}
-		if r := fn.Type().(*types.Signature).Recv(); r != nil && types.IsInterface(r.Type()) {
-			return "it calls a method of an interface"
+			// The purity rule rejects a function value, and takes Error of an
+			// error by the types that have it, each with textImpurity.
+			return ""
 		}
 		if fn.Pkg() == t.pkg {
 			return t.textVaries(fn)

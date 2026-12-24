@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"strings"
 )
 
 // Where the value of an interface comes from (issue #930).
@@ -190,7 +191,7 @@ func stdHides(ty types.Type, seen map[types.Type]bool) bool {
 	}
 	seen[ty] = true
 	if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != nil && isStdPath(n.Obj().Pkg().Path()) {
-		return n.Obj().Pkg().Path() == "reflect" || opensType(n, map[types.Type]bool{})
+		return opensType(n, map[types.Type]bool{})
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Pointer:
@@ -289,9 +290,11 @@ func (w *srcWalk) call(c *ast.CallExpr, i int) bool {
 	switch name := path + "." + fn.Name(); name {
 	case "fmt.Errorf":
 		// The text is made here, by the call, which the guard checks.
-		return w.mode == srcPrint || w.args(c)
+		return w.mode == srcPrint || w.args(c) && !t.programWritesStdErrors()
+	case "errors.New":
+		return true // it holds a string alone
 	case "errors.Join":
-		return w.args(c)
+		return w.args(c) && !t.programWritesStdErrors()
 	default:
 		return cleanStd[name] && !t.programWritesStdErrors()
 	}
@@ -599,7 +602,9 @@ func (t *translator) isTuple(e ast.Expr) bool {
 // any](p *T, x T)). It is also a write of a variable of the standard library that
 // can hold such a value (io.EOF = x, a range into it, its address, or a part of
 // it): a function of the standard library can give it, or put it in its error.
-// Reflection and unsafe can do it too (docs/trust.md).
+// Unwrap() []error of a joined error gives its own slice, so a use of such a
+// method of an interface is one too, and so are the uses of package reflect and
+// of unsafe.Pointer that can write memory of any type (reflectWrite, below).
 func (t *translator) stdErrorWrite() bool {
 	found := false
 	open := func(ty types.Type) bool {
@@ -637,6 +642,9 @@ func (t *translator) stdErrorWrite() bool {
 				}
 			case *ast.Ident:
 				o := t.info.Uses[n]
+				if fn, ok := o.(*types.Func); ok {
+					found = found || unwrapsAll(fn) || reflectWrite(fn)
+				}
 				args := t.info.Instances[n].TypeArgs
 				for i := 0; i < args.Len() && (o == nil || o.Pkg() == nil || !isStdPath(o.Pkg().Path())); i++ {
 					typesIn(args.At(i), func(ty types.Type) { found = found || open(ty) })
@@ -645,6 +653,9 @@ func (t *translator) stdErrorWrite() bool {
 				if t.info.Types[n.Fun].IsType() && len(n.Args) == 1 {
 					from, ok := t.info.TypeOf(n.Args[0]).Underlying().(*types.Pointer)
 					to, isPtr := t.info.TypeOf(n).Underlying().(*types.Pointer)
+					if b, ok := t.info.TypeOf(n.Args[0]).Underlying().(*types.Basic); ok && isPtr && b.Kind() == types.UnsafePointer {
+						found = found || !plainBoundVar(to.Elem()) || holdsUintptr(to.Elem())
+					}
 					found = found || ok && isPtr && open(from.Elem()) && !types.Identical(from, to)
 				}
 			}
@@ -652,6 +663,52 @@ func (t *translator) stdErrorWrite() bool {
 		})
 	}
 	return found
+}
+
+// unwrapsAll tells if fn is a method Unwrap() []error of an interface. That of an
+// error of errors.Join, or of fmt.Errorf with more than one %w, gives the slice
+// that the error has, and its type is not exported, so it needs an interface.
+func unwrapsAll(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	if fn.Name() != "Unwrap" || sig.Recv() == nil || !types.IsInterface(sig.Recv().Type()) || sig.Results().Len() != 1 {
+		return false
+	}
+	s, ok := sig.Results().At(0).Type().Underlying().(*types.Slice)
+	return ok && isError(s.Elem())
+}
+
+// reflectWrite tells if fn is a function or a method of package reflect that
+// writes memory, gives a pointer to it, or calls a method by its name.
+func reflectWrite(fn *types.Func) bool {
+	if fn.Pkg() == nil || fn.Pkg().Path() != "reflect" {
+		return false
+	}
+	n := fn.Name()
+	if fn.Type().(*types.Signature).Recv() == nil {
+		return n == "Copy" || n == "NewAt" || n == "Swapper"
+	}
+	return strings.HasPrefix(n, "Set") || n == "Addr" || n == "UnsafeAddr" || n == "UnsafePointer" || n == "Pointer" ||
+		n == "Call" || n == "CallSlice" || n == "Method" || n == "MethodByName"
+}
+
+// holdsUintptr tells if a value of type ty has a uintptr in it, which can be a
+// word of an interface.
+func holdsUintptr(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() == types.Uintptr
+	case *types.Array:
+		return holdsUintptr(u.Elem())
+	case *types.Slice:
+		return holdsUintptr(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if holdsUintptr(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // stdVarPart tells if e is a variable of the standard library that can hold a

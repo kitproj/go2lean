@@ -34,7 +34,8 @@ func TestFmtCross(t *testing.T) {
 		"crossinsideptr", "crossinsidetwo", "crossinsidego", "errstatic", "errstaticelem", "errstaticptr", "errstaticdeep", "errstaticok",
 		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
 		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany",
-		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab"} {
+		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab",
+		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -115,6 +116,29 @@ func TestFmtImpurity(t *testing.T) {
 		}
 		if got := c.m.panicOf(fn); got == "" {
 			t.Errorf("%s: a method that no package decides can panic", c.name)
+		}
+	}
+}
+
+// TestTextImpurity checks that a pure method of another module that its package
+// does not decide can change its text (issue #930).
+func TestTextImpurity(t *testing.T) {
+	pkg := types.NewPackage("example.com/p", "p")
+	n := types.NewNamed(types.NewTypeName(0, pkg, "T", nil), types.Typ[types.Int], nil)
+	res := types.NewTuple(types.NewVar(0, pkg, "", types.Typ[types.String]))
+	fn := types.NewFunc(0, pkg, "String", types.NewSignatureType(types.NewVar(0, pkg, "x", n), nil, nil, nil, res, false))
+	for _, c := range []struct {
+		varies map[string]string
+		want   string
+	}{
+		{map[string]string{"T.String": ""}, ""},
+		{map[string]string{"T.String": "it varies"}, "it varies"},
+		{nil, "does not say if it is constant"},
+	} {
+		m := &depModel{err: errOtherModule, impure: map[string]string{"T.String": ""}, varies: c.varies}
+		tr := &translator{pkg: types.NewPackage("example.com/q", "q"), opts: Options{depModels: map[string]*depModel{pkg.Path(): m}}}
+		if got := tr.textImpurity(n, fn); (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+			t.Errorf("varies = %v: got %q, want %q", c.varies, got, c.want)
 		}
 	}
 }
