@@ -41,6 +41,8 @@ func growthHas(set map[int]bool, k int) bool { return set[k] || set[-1] }
 
 // findGrowth computes growth for the functions of the package, to a fixed
 // point over the calls.
+// It does not need the facts of a trusted function
+// (paramUses): each write of one is a write of all the memory (findDeepOut).
 func (t *translator) findGrowth() {
 	t.growth = map[*types.Func]*growth{}
 	type item struct {
@@ -61,13 +63,6 @@ func (t *translator) findGrowth() {
 			}
 			g := newGrowth()
 			t.growth[fn] = g
-			if docHas(fd.Doc, "//lean:trusted") {
-				for i, use := range t.paramUses[fn] {
-					if use&usedWrite != 0 {
-						g.appends[i], g.shrinks[i] = true, true
-					}
-				}
-			}
 			items = append(items, item{fd, fn, t.newShareFlow(fd, fn)})
 		}
 	}
