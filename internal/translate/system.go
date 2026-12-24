@@ -1438,12 +1438,20 @@ func (sf *sysFunc) newLock(e ast.Expr) bool {
 		_, lit := ast.Unparen(e.X).(*ast.CompositeLit)
 		return e.Op == token.AND && lit && sf.newLock(e.X)
 	case *ast.CallExpr:
-		if id, ok := ast.Unparen(e.Fun).(*ast.Ident); ok {
-			b, ok := sf.t.info.Uses[id].(*types.Builtin)
-			return ok && b.Name() == "new"
-		}
+		return sf.newOfType(e)
 	}
 	return false
+}
+
+// newOfType says that the call is new(T) for a type T: a pointer to a zero
+// value. From Go 1.26, new(x) for a value x is a pointer to a copy of x.
+func (sf *sysFunc) newOfType(c *ast.CallExpr) bool {
+	id, ok := ast.Unparen(c.Fun).(*ast.Ident)
+	if !ok || len(c.Args) != 1 {
+		return false
+	}
+	b, ok := sf.t.info.Uses[id].(*types.Builtin)
+	return ok && b.Name() == "new" && sf.t.info.Types[c.Args[0]].IsType()
 }
 
 // nilOf gives the nil of a type: the nil channel is -1 and the nil pointer

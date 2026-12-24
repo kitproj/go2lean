@@ -565,13 +565,9 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		sf.allocStruct(base, st, lit, at)
 		return
 	}
-	if c, ok := r.(*ast.CallExpr); ok {
-		if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
-			if b, ok := sf.t.info.Uses[id].(*types.Builtin); ok && b.Name() == "new" {
-				sf.allocStruct(base, st, nil, at)
-				return
-			}
-		}
+	if c, ok := r.(*ast.CallExpr); ok && sf.newOfType(c) {
+		sf.allocStruct(base, st, nil, at)
+		return
 	}
 	if from, _, ok := sf.tupleOf(r); ok && ptr {
 		if _, isPtr := sf.t.info.Types[r].Type.(*types.Pointer); isPtr {
