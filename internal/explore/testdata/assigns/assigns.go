@@ -325,16 +325,17 @@ func RangeChanOK() {
 		n++
 		h.ch = empty
 	}
-	last := make(chan int, 1)
+	last := make(chan int, 2)
 	last <- 1
+	last <- 2
+	close(last)
 	chs := []chan int{last, empty}
 	i := 0
 	for range chs[i] {
 		n++
 		i = 1
-		close(last)
 	}
-	if n != 5 {
+	if n != 6 {
 		panic("another channel")
 	}
 }
