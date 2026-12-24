@@ -97,6 +97,8 @@ type liftResult struct {
 	files []*ast.File            // the files: the old ones where nothing changed
 	funcs map[string]*liftedFunc // the lifted functions, by name
 	srcs  map[string][]byte      // the new text of the files that changed, by name
+	// copied says which parts of the new files are copies of the old ones.
+	copied map[*ast.File][]liftSeg
 }
 
 // liftClosures rewrites the files of a package. It gives nil if there is
@@ -114,7 +116,7 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 	}
 	system := systemReach(info, files)
 	writers := paramWriters(info, files)
-	res := &liftResult{files: slices.Clone(files), funcs: map[string]*liftedFunc{}, srcs: map[string][]byte{}}
+	res := &liftResult{files: slices.Clone(files), funcs: map[string]*liftedFunc{}, srcs: map[string][]byte{}, copied: map[*ast.File][]liftSeg{}}
 	for i, file := range files {
 		src, ok := srcs[fset.File(file.Pos()).Name()]
 		if !ok || bytes.Contains(src, []byte("//line ")) || bytes.Contains(src, []byte("/*line ")) {
@@ -153,6 +155,7 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 		}
 		w.mapLines(fset.File(f.Pos()))
 		res.files[i], res.srcs[w.tf.Name()] = f, []byte(w.out.String())
+		res.copied[f] = w.segs
 	}
 	if len(res.funcs) == 0 {
 		return nil
@@ -160,11 +163,13 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 	return res
 }
 
-// sameLifted checks that the parameters of each lifted function have the
-// types that the captured variables and the parameters of the literal had: a
-// name of a type can mean another type outside the function.
-func sameLifted(pkg *types.Package, lifted map[string]*liftedFunc) bool {
-	for name, l := range lifted {
+// sameLifted checks that the new program means what the old one did. The
+// parameters of each lifted function have the types that the captured
+// variables and the parameters of the literal had, and each name that the
+// rewrite copied is still the name of the same thing: a name can mean another
+// type, constant or function outside the function.
+func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info *types.Info, oldPkg *types.Package, oldInfo *types.Info) bool {
+	for name, l := range res.funcs {
 		fn, ok := pkg.Scope().Lookup(name).(*types.Func)
 		if !ok {
 			return false
@@ -174,7 +179,87 @@ func sameLifted(pkg *types.Package, lifted map[string]*liftedFunc) bool {
 			return false
 		}
 	}
+	oldObj := map[token.Pos]types.Object{}
+	for _, m := range []map[*ast.Ident]types.Object{oldInfo.Defs, oldInfo.Uses} {
+		for id, o := range m {
+			if o != nil {
+				oldObj[id.Pos()] = o
+			}
+		}
+	}
+	for f, segs := range res.copied {
+		tf := fset.File(f.Pos())
+		// oldPos gives the place in the old file of a part that is a copy.
+		oldPos := func(p token.Pos) token.Pos {
+			if !p.IsValid() || fset.File(p) != tf {
+				return token.NoPos
+			}
+			off := tf.Offset(p)
+			i := sort.Search(len(segs), func(i int) bool { return segs[i].offset > off }) - 1
+			if i < 0 || off >= segs[i].offset+segs[i].copied {
+				return token.NoPos
+			}
+			return segs[i].pos + token.Pos(off-segs[i].offset)
+		}
+		same := true
+		ast.Inspect(f, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || !same {
+				return same
+			}
+			at := oldPos(id.Pos())
+			if !at.IsValid() {
+				return true
+			}
+			o := info.Defs[id]
+			if o == nil {
+				o = info.Uses[id]
+			}
+			same = sameObject(o, pkg, oldObj[at], oldPkg, oldPos)
+			return same
+		})
+		if !same {
+			return false
+		}
+	}
 	return true
+}
+
+// sameObject tells if o, in the lifted package pkg, is the object old of the
+// package oldPkg.
+func sameObject(o types.Object, pkg *types.Package, old types.Object, oldPkg *types.Package, oldPos func(token.Pos) token.Pos) bool {
+	if o == nil || old == nil {
+		return o == nil && old == nil
+	}
+	if o.Parent() == types.Universe || old.Parent() == types.Universe {
+		return o == old
+	}
+	if o.Name() != old.Name() || (o.Parent() == pkg.Scope()) != (old.Parent() == oldPkg.Scope()) {
+		return false
+	}
+	if a, ok := o.(*types.PkgName); ok {
+		b, ok := old.(*types.PkgName)
+		return ok && a.Imported() == b.Imported()
+	}
+	// A declaration that the rewrite copied is the same declaration. One that
+	// it wrote is a parameter of the new function.
+	at := oldPos(o.Pos())
+	if o.Pkg() == pkg && at.IsValid() && at != old.Pos() {
+		return false
+	}
+	ty, oldTy := types.TypeString(o.Type(), nil), types.TypeString(old.Type(), nil)
+	switch o := o.(type) {
+	case *types.Var:
+		_, ok := old.(*types.Var)
+		return ok && (ty == oldTy || !at.IsValid() && ty == "*"+oldTy)
+	case *types.Const:
+		c, ok := old.(*types.Const)
+		return ok && ty == oldTy && constant.Compare(o.Val(), token.EQL, c.Val())
+	case *types.TypeName:
+		_, ok := old.(*types.TypeName)
+		return ok && ty == oldTy
+	}
+	return ty == oldTy
 }
 
 func tupleTypes(ts ...*types.Tuple) []string {
@@ -455,9 +540,10 @@ func (l *lifter) plan() bool {
 	l.candidates()
 	for len(l.lits) > 0 {
 		l.captures()
+		named := l.namedInContracts()
 		bad := map[*liftedLit]bool{}
 		for _, c := range l.lits {
-			if !l.canLift(c) {
+			if named[c.v] || !l.canLift(c) {
 				bad[c] = true
 			}
 		}
@@ -472,6 +558,12 @@ func (l *lifter) plan() bool {
 		return false
 	}
 	l.captures()
+	// A literal that stays can leave its contracts to the one around it.
+	for _, c := range l.lits {
+		if !l.canLift(c) {
+			return false
+		}
+	}
 	n := 0
 	for _, c := range l.lits {
 		base := declName(l.fd) + "_"
@@ -760,6 +852,14 @@ func (l *lifter) captures() {
 			}
 			return true
 		})
+		// The contract too can name a variable around the literal.
+		for _, d := range l.contractsOf(c) {
+			for _, n := range l.contractNames(d, c) {
+				if v, ok := n.obj.(*types.Var); ok && l.isLocal(v) && !c.owns(v) && l.byVar[v] == nil {
+					set[v] = true
+				}
+			}
+		}
 	}
 	// A call of a literal passes the variables that it captures.
 	for changed := true; changed; {
@@ -894,19 +994,120 @@ func (l *lifter) canLift(c *liftedLit) bool {
 				ok = false // a type that the function declares
 			}
 		case *types.Const:
-			ok = constText(o) != ""
+			ok = l.constText(o, id.Pos()) != ""
 		}
 		return ok
 	})
-	return ok && !(l.usesTypeParams(c) && l.typeParams() == nil)
+	return ok && l.contractsOK(c) && !(l.usesTypeParams(c) && l.typeParams() == nil)
+}
+
+// contractsOf gives the //lean: comments of the literal: its doc comment, and
+// those in it that are not of a lifted literal in it.
+func (l *lifter) contractsOf(c *liftedLit) []*ast.Comment {
+	var out []*ast.Comment
+	for _, g := range l.file.Comments {
+		if l.contractOwner(g) != c {
+			continue
+		}
+		for _, d := range g.List {
+			if _, _, ok := cutDirective(d); ok {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// contractOwner gives the innermost lifted literal that has the comments, or
+// nil for the function itself.
+func (l *lifter) contractOwner(g *ast.CommentGroup) *liftedLit {
+	var owner *liftedLit
+	for _, c := range l.lits {
+		if c.doc == g {
+			return c
+		}
+		if within(c.lit, g.Pos()) && (owner == nil || within(owner.lit, c.lit.Pos())) {
+			owner = c
+		}
+	}
+	return owner
+}
+
+// namedInContracts gives the variables of literals that a contract in the
+// function names: the new program has no such variable.
+func (l *lifter) namedInContracts() map[*types.Var]bool {
+	out := map[*types.Var]bool{}
+	for _, g := range l.file.Comments {
+		if !within(l.fd.Body, g.Pos()) {
+			continue
+		}
+		owner := l.contractOwner(g)
+		for _, d := range g.List {
+			for _, n := range l.contractNames(d, owner) {
+				if v, ok := n.obj.(*types.Var); ok && l.byVar[v] != nil {
+					out[v] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// contractsOK tells if each name in the contracts of the literal means the
+// same in the lifted function: a name of the code around the literal is a
+// captured variable, a constant with a text, or a type parameter that the
+// function has too.
+func (l *lifter) contractsOK(c *liftedLit) bool {
+	res := l.info.TypeOf(c.lit).(*types.Signature).Results()
+	for _, d := range l.contractsOf(c) {
+		for _, n := range l.contractNames(d, c) {
+			if n.obj == nil || !l.isLocal(n.obj) || c.owns(n.obj) {
+				continue
+			}
+			for i := 0; i < res.Len(); i++ {
+				// It is not clear if this is the result of the literal, or
+				// the variable around it.
+				if n.name == "result" && res.Len() == 1 || n.name == fmt.Sprintf("result%d", i) && res.Len() > 1 {
+					return false
+				}
+			}
+			switch o := n.obj.(type) {
+			case *types.Var:
+				if !slices.Contains(c.caps, o) {
+					return false
+				}
+			case *types.Const:
+				if l.constText(o, n.at) == "" {
+					return false
+				}
+			case *types.TypeName:
+				if _, ok := o.Type().(*types.TypeParam); !ok || !l.usesTypeParams(c) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // constText gives a Go expression with the value and the type of a local
-// constant, or "".
-func constText(c *types.Const) string {
+// constant, for the place at of the function, or "". The package, the file or
+// the function can declare a name such as int or true again: then the text
+// would mean another thing.
+func (l *lifter) constText(c *types.Const, at token.Pos) string {
 	b, ok := c.Type().(*types.Basic)
 	if !ok {
 		return "" // a named type can have another meaning outside
+	}
+	universe := func(name string) bool {
+		scope := l.pkg.Scope().Innermost(at)
+		if scope == nil {
+			return false
+		}
+		_, o := scope.LookupParent(name, at)
+		return o != nil && o.Parent() == types.Universe
 	}
 	s := ""
 	switch v := c.Val(); v.Kind() {
@@ -925,11 +1126,17 @@ func constText(c *types.Const) string {
 		s = v.ExactString()
 	case constant.Bool:
 		s = v.ExactString()
+		if !universe(s) {
+			return ""
+		}
 	default:
 		return ""
 	}
 	if b.Info()&types.IsUntyped != 0 {
 		return "(" + s + ")"
+	}
+	if !universe(b.Name()) {
+		return ""
 	}
 	return b.Name() + "(" + s + ")"
 }
@@ -1263,16 +1470,20 @@ type liftText struct {
 type liftSeg struct {
 	offset int // in the new text
 	pos    token.Pos
+	copied int // the length of the part, if it is the text at pos
 }
 
 func (w *liftText) copy(from, to token.Pos) {
-	w.write(string(w.src[w.tf.Offset(from):w.tf.Offset(to)]), from)
+	if s := string(w.src[w.tf.Offset(from):w.tf.Offset(to)]); s != "" {
+		w.write(s, from)
+		w.segs[len(w.segs)-1].copied = len(s)
+	}
 }
 
 // write adds text that stands for the place at in the old file.
 func (w *liftText) write(s string, at token.Pos) {
 	if s != "" {
-		w.segs = append(w.segs, liftSeg{w.out.Len(), at})
+		w.segs = append(w.segs, liftSeg{offset: w.out.Len(), pos: at})
 		w.out.WriteString(s)
 	}
 }
@@ -1374,7 +1585,7 @@ func (l *lifter) render(w *liftText, n ast.Node, cur *liftedLit) {
 					replace(n.Pos(), n.End(), "(*"+n.Name+")")
 				}
 			} else if c, ok := info.Uses[n].(*types.Const); ok && l.isLocal(c) && !cur.owns(c) {
-				replace(n.Pos(), n.End(), constText(c))
+				replace(n.Pos(), n.End(), l.constText(c, n.Pos()))
 			}
 		}
 		return true
@@ -1443,9 +1654,43 @@ func (l *lifter) pointer(id *ast.Ident, cur *liftedLit) bool {
 // contract rewrites a //lean: comment in the function of cur: a captured
 // variable that goes by its address is *x there, and a constant is its value.
 func (l *lifter) contract(c *ast.Comment, cur *liftedLit) string {
+	var out strings.Builder
+	last := 0
+	for _, n := range l.contractNames(c, cur) {
+		text := ""
+		switch o := n.obj.(type) {
+		case *types.Var:
+			if l.ptr[o] && !cur.owns(o) && slices.Contains(cur.caps, o) {
+				text = "(*" + n.name + ")"
+			}
+		case *types.Const:
+			if l.isLocal(o) && !cur.owns(o) {
+				text = l.constText(o, n.at)
+			}
+		}
+		if text != "" {
+			out.WriteString(c.Text[last:n.offset] + text)
+			last = n.offset + len(n.name)
+		}
+	}
+	return out.String() + c.Text[last:]
+}
+
+// contractName is a name in a //lean: comment.
+type contractName struct {
+	name   string
+	offset int          // in the text of the comment
+	at     token.Pos    // the place in the code whose names the comment uses
+	obj    types.Object // or nil if the code has no such name
+}
+
+// contractNames gives the names in a //lean: comment of cur (nil: of the
+// function itself), but not the fields and methods (x.f), the variables of the
+// quantifiers, and the functions that only contracts have (old).
+func (l *lifter) contractNames(c *ast.Comment, cur *liftedLit) []contractName {
 	kind, _, ok := cutDirective(c)
 	if !ok {
-		return c.Text
+		return nil
 	}
 	head := len("//lean:") + len(kind)
 	body := c.Text[head:]
@@ -1453,10 +1698,14 @@ func (l *lifter) contract(c *ast.Comment, cur *liftedLit) string {
 	// comment is outside the literal, so its names are those of the scope
 	// where the literal is made, except its parameters.
 	at := c.Pos()
-	if !within(cur.lit, at) {
-		at = cur.lit.Body.Lbrace + 1
+	code := l.fd.Body
+	if cur != nil {
+		code = cur.lit.Body
+		if !within(cur.lit, at) {
+			at = code.Lbrace + 1
+		}
 	}
-	ast.Inspect(cur.lit.Body, func(n ast.Node) bool {
+	ast.Inspect(code, func(n ast.Node) bool {
 		// The contract of a loop can name the variables of the loop.
 		var body *ast.BlockStmt
 		switch n := n.(type) {
@@ -1473,39 +1722,73 @@ func (l *lifter) contract(c *ast.Comment, cur *liftedLit) string {
 		return true
 	})
 	scope := l.pkg.Scope().Innermost(at)
+	if scope == nil {
+		return nil
+	}
+	type word struct {
+		offset int
+		tok    token.Token
+		lit    string
+	}
+	var toks []word
 	var s scanner.Scanner
 	fset := token.NewFileSet()
 	s.Init(fset.AddFile("", -1, len(body)), []byte(body), func(token.Position, string) {}, 0)
-	var out strings.Builder
-	last, prev := 0, token.ILLEGAL
 	for {
-		pos, tok, name := s.Scan()
+		pos, tok, lit := s.Scan()
 		if tok == token.EOF {
 			break
 		}
-		if tok == token.IDENT && prev != token.PERIOD && scope != nil {
-			text := name
-			switch _, o := scope.LookupParent(name, at); o := o.(type) {
-			case *types.Var:
-				if l.ptr[o] && !cur.owns(o) && slices.Contains(cur.caps, o) {
-					text = "(*" + name + ")"
-				}
-			case *types.Const:
-				if l.isLocal(o) && !cur.owns(o) {
-					if v := constText(o); v != "" {
-						text = v
-					}
-				}
-			}
-			if text != name {
-				off := int(pos) - 1
-				out.WriteString(body[last:off] + text)
-				last = off + len(name)
+		toks = append(toks, word{int(pos) - 1, tok, lit})
+	}
+	// A quantifier extends to the end of the group that has it.
+	type quantifier struct {
+		depth int
+		names map[string]bool
+	}
+	var bound []quantifier
+	var out []contractName
+	depth := 0
+	next := func(i int) token.Token {
+		if i+1 < len(toks) {
+			return toks[i+1].tok
+		}
+		return token.EOF
+	}
+	for i := 0; i < len(toks); i++ {
+		k := toks[i]
+		switch k.tok {
+		case token.LPAREN, token.LBRACK, token.LBRACE:
+			depth++
+		case token.RPAREN, token.RBRACK, token.RBRACE:
+			depth--
+			for len(bound) > 0 && bound[len(bound)-1].depth > depth {
+				bound = bound[:len(bound)-1]
 			}
 		}
-		prev = tok
+		if k.tok != token.IDENT || i > 0 && toks[i-1].tok == token.PERIOD {
+			continue
+		}
+		if _, ok := quantifierAt(body, k.offset); ok {
+			q := quantifier{depth, map[string]bool{}}
+			first := i
+			for i++; i < len(toks) && toks[i].tok != token.COLON; i++ {
+				// i, j int: the type is not a variable.
+				if toks[i].tok == token.IDENT && (i-1 == first || toks[i-1].tok != token.IDENT) {
+					q.names[toks[i].lit] = true
+				}
+			}
+			bound = append(bound, q)
+			continue
+		}
+		if slices.ContainsFunc(bound, func(q quantifier) bool { return q.names[k.lit] }) ||
+			next(i) == token.LPAREN && slices.Contains(contractFuncs, k.lit) {
+			continue
+		}
+		_, o := scope.LookupParent(k.lit, at)
+		out = append(out, contractName{k.lit, head + k.offset, at, o})
 	}
-	return c.Text[:head] + out.String() + body[last:]
+	return out
 }
 
 // onlyComments tells if only comments are between two places of the file.

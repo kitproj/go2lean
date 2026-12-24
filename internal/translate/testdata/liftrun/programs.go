@@ -574,3 +574,227 @@ func C50(a, b int, s []int) (int, []int) { // the value of a call and the variab
 	n = f() + 2
 	return n*10 + len(m), nil
 }
+
+// Each program from here to C73 is for one check of the rewrite: without the
+// check, the new program is another one, or does not compile.
+
+func C53(a, b int, s []int) (int, []int) { // a literal called in place, before the second one is set: a panic
+	x := b
+	var f, g func(int)
+	f = func(d int) {
+		x += d
+		if d > 0 {
+			g(d - 1)
+		}
+	}
+	y := func() int { f(a); return 1 }()
+	g = func(d int) {
+		x -= 3
+		if d > 0 {
+			f(d - 1)
+		}
+	}
+	g(b)
+	return x + y, nil
+}
+func C54(a, b int, s []int) (int, []int) { // an assignment that calls the first literal
+	n := 0
+	var even, odd func(int) bool
+	even = func(k int) bool { n++; return k <= 0 || odd(k-1) }
+	first := even(a)
+	odd = func(k int) bool { n++; return k > 0 && even(k-1) }
+	if first && odd(b) {
+		n += 100
+	}
+	return n, nil
+}
+func C55(a, b int, s []int) (int, []int) { // an if that calls the first literal
+	n := 0
+	var even, odd func(int) bool
+	even = func(k int) bool { n++; return k <= 0 || odd(k-1) }
+	if even(a) {
+		n += 1000
+	}
+	odd = func(k int) bool { n++; return k > 0 && even(k-1) }
+	if odd(b) {
+		n += 100
+	}
+	return n, nil
+}
+func C56(a, b int, s []int) (int, []int) { // var with a value that calls the first literal
+	n := 0
+	var even, odd func(int) bool
+	even = func(k int) bool { n++; return k <= 0 || odd(k-1) }
+	var first = even(a)
+	odd = func(k int) bool { n++; return k > 0 && even(k-1) }
+	if first && odd(b) {
+		n += 100
+	}
+	return n, nil
+}
+
+type liftCounter struct{ n int }
+
+func (c *liftCounter) add(d int) { c.n += d }
+
+func (c liftCounter) sum(d int) int { return c.n + d }
+
+func C57(a, b int, s []int) (int, []int) { // a method with a pointer receiver
+	var c liftCounter
+	n := 0
+	f := func(d int) { c.add(d); n = c.sum(1) }
+	f(a)
+	f(b)
+	return c.n*10 + n, nil
+}
+func C58(a, b int, s []int) (int, []int) { // the address of the variable
+	x, n := a, 0
+	f := func(d int) { p := &x; *p += d; n++ }
+	f(b)
+	f(b)
+	return x*10 + n, nil
+}
+func C59(a, b int, s []int) (int, []int) { // a range that assigns
+	i, x, n := -1, -1, 0
+	f := func() {
+		for i, x = range s {
+			n++
+		}
+	}
+	f()
+	return i*100 + x*10 + n, nil
+}
+func C60(a, b int, s []int) (int, []int) { // another n hides the captured one at the call
+	n := a
+	f := func() { n += 5 }
+	for n := 0; n < 3; n++ {
+		f()
+	}
+	return n, nil
+}
+func C61(a, b int, s []int) (int, []int) { // f captures what g captures
+	x, y := a, b
+	g := func(d int) { y += d }
+	f := func(d int) { x++; g(d); g(x) }
+	f(1)
+	f(2)
+	return x*100 + y, nil
+}
+func C62(a, b int, s []int) (int, []int) { // the same, and another y hides y in f
+	x, y := a, b
+	g := func(d int) { y += d }
+	f := func(d int) { x++; y := x; g(d + y) }
+	f(1)
+	f(2)
+	return x*100 + y, nil
+}
+func C63(a, b int, s []int) (int, []int) { // local constants with a type and without one
+	const c = 1 << 7
+	const small int8 = 100
+	const r, t, ok = 'a', "xyz", 1 < 2
+	n := 0
+	f := func(d int8) {
+		x := small
+		x += d
+		n += int(x) + c + len(t) + int(r)
+		if ok {
+			n++
+		}
+	}
+	f(int8(a))
+	f(int8(b) + 40)
+	return n, nil
+}
+
+type liftKind int8
+
+func (k liftKind) wide() int { return int(k) * 2 }
+
+func C64(a, b int, s []int) (int, []int) { // a local type with the name of a type of the package
+	type liftKind int
+	n := 0
+	f := func(d int) { n += int(liftKind(d) * 100) }
+	f(a)
+	f(b)
+	return n, nil
+}
+func C65(a, b int, s []int) (int, []int) { // a local constant with the name of one of the package
+	const liftLimit = 9
+	n := 0
+	f := func(d int) { n += liftLimit * d }
+	f(a)
+	return n, nil
+}
+
+const liftLimit = 2
+
+func C66(a, b int, s []int) (int, []int) { // the type of a captured variable
+	k := liftKind(a)
+	f := func(d int) { k += liftKind(d) }
+	f(b)
+	return k.wide(), nil
+}
+func C67(a, b int, s []int) (int, []int) { // a slice of an array
+	arr := [3]int{a, b, 1}
+	n := 0
+	f := func(d int) { t := arr[:]; t[1] += d; n++ }
+	f(4)
+	return arr[0] + arr[1]*10 + n, nil
+}
+func C68(a, b int, s []int) (int, []int) { // a use of the first literal, in the block of an if between the two
+	n := 0
+	var f, g func(int) int
+	f = func(d int) int { n++; return g(d) }
+	{
+		n += 10
+	}
+	g = func(d int) int { n--; return d }
+	return f(a)*100 + n, nil
+}
+func C69(a, b int, s []int) (int, []int) { // the literals are values of one name each, and one is set two times
+	n := 0
+	var f func()
+	f = func() { n++ }
+	f()
+	f = func() { n += 10 }
+	f()
+	return n, nil
+}
+func C70(a, b int, s []int) (int, []int) { // copy and delete write the variables
+	arr := make([]int, 2)
+	m := map[int]int{1: a, 2: b}
+	f := func(k int) { delete(m, k); copy(arr, s); arr = append(arr, k) }
+	f(1)
+	f(3)
+	return len(m)*10 + len(arr), arr
+}
+func C71(a, b int, s []int) (int, []int) { // the literal sees the change of the variable after it
+	n, x := 0, a
+	f := func() { n += x }
+	x = b
+	f()
+	x++
+	f()
+	return n, nil
+}
+func C72(a, b int, s []int) (int, []int) { // a constant of a type of the package
+	const k liftKind = 3
+	n := 0
+	f := func(d int) { n += k.wide() + d }
+	f(a)
+	return n, nil
+}
+func C73(a, b int, s []int) (int, []int) { // an array and a struct are not shared by a copy
+	c := liftCounter{a}
+	arr := [2]int{a, b}
+	f := func(d int) {
+		q := arr
+		q[0] = 9
+		arr[1] += d
+		e := c
+		e.n = 5
+		c.n += d
+	}
+	f(b)
+	return c.n*10 + arr[0] + arr[1], nil
+}

@@ -332,8 +332,12 @@ func (t *translator) replacingUse(stack []ast.Node, seen map[paramKey]bool) bool
 			return true
 		}
 		shift := 0
-		if callee.Type().(*types.Signature).Recv() != nil {
-			shift = 1
+		if sel, ok := ast.Unparen(p.Fun).(*ast.SelectorExpr); ok {
+			// x.M(p): the receiver is parameter 0. It is an argument in
+			// (*T).M(x, p).
+			if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodVal {
+				shift = 1
+			}
 		}
 		for j, a := range p.Args {
 			if a == e {

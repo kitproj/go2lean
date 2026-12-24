@@ -408,7 +408,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedInfo := newInfo()
 		liftedConf := conf
 		liftedConf.DisableUnusedImportCheck = true
-		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && sameLifted(liftedPkg, l.funcs) {
+		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && l.sameLifted(fset, liftedPkg, liftedInfo, pkg, info) {
 			pkg, info, files, lifted = liftedPkg, liftedInfo, l.files, l.funcs
 		}
 	}
@@ -1110,7 +1110,9 @@ func (t *translator) inoutOf(fn *types.Func) []int {
 	if t.isDep(fn.Pkg()) {
 		return t.depInOut(fn)
 	}
-	return t.inout[fn]
+	// The method of an instance of a generic type is another object than its
+	// declaration (issue #955).
+	return t.inout[fn.Origin()]
 }
 
 // packedParam gives the index of the ... parameter of callee, counting the
