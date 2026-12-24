@@ -35,7 +35,8 @@ func TestFmtCross(t *testing.T) {
 		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
 		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany",
 		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab",
-		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar"} {
+		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar",
+		"unwrapgen", "unwrapres", "unwrapdep", "unwrapcons", "unwrapok", "reflectconv", "reflectread", "reflectiface", "reflectdep", "reflectzero", "convptr", "convfrom", "convcons", "unsafestring", "unsafemaps", "unsafeslice"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
@@ -51,7 +52,7 @@ func TestFmtCross(t *testing.T) {
 // TestFmtExt translates the packages of testdata/fmtext, which print or call
 // errors of another module (issue #930).
 func TestFmtExt(t *testing.T) {
-	for _, pkg := range []string{"a", "recvassign", "recvcall", "embptr", "embptrlit", "textptr", "textmap", "textrange", "textinner", "textaddr", "textcmp", "textcap", "textemb", "textok"} {
+	for _, pkg := range []string{"a", "recvassign", "recvcall", "embptr", "embptrlit", "textptr", "textmap", "textrange", "textinner", "textaddr", "textcmp", "textcap", "textemb", "textok", "unwrapext"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtext", pkg)
 			var gen string
@@ -139,6 +140,63 @@ func TestTextImpurity(t *testing.T) {
 		tr := &translator{pkg: types.NewPackage("example.com/q", "q"), opts: Options{depModels: map[string]*depModel{pkg.Path(): m}}}
 		if got := tr.textImpurity(n, fn); (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
 			t.Errorf("varies = %v: got %q, want %q", c.varies, got, c.want)
+		}
+	}
+}
+
+// TestReflectWrite checks that a function or a method of package reflect that
+// reflectReads does not have counts as a write, also one that this Go does not
+// have, and so does a method of an interface that a reflect.Value can have.
+func TestReflectWrite(t *testing.T) {
+	src := `package p
+
+import (
+	"iter"
+	"reflect"
+	"unsafe"
+)
+
+type T[E any] interface {
+	Set(reflect.Value)
+	Convert(E) E
+	OfTheNextGo(reflect.Value)
+	SetBytes([]byte)
+	SetZero()
+	UnsafePointer() unsafe.Pointer
+	Methods() iter.Seq2[int, int]
+}
+
+type F[E any] interface {
+	Set(string) error
+	SetBytes(string)
+	SetZero(E)
+	Kind() reflect.Kind
+	Other(E)
+	Pointer()
+}
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("p", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"T": true, "F": false} {
+		u := pkg.Scope().Lookup(name).Type().Underlying().(*types.Interface)
+		for i := 0; i < u.NumMethods(); i++ {
+			if m := u.Method(i); reflectIface(m) != want {
+				t.Errorf("reflectIface(%s.%s) = %v", name, m.Name(), !want)
+			}
+		}
+	}
+	refl := types.NewPackage("reflect", "reflect")
+	for _, name := range []string{"Methods", "Convert", "Set", "SetInt", "Addr", "UnsafeAddr", "UnsafePointer", "Pointer", "Call", "CallSlice", "Method", "MethodByName", "Slice", "Slice3",
+		"Seq2", "NewAt", "Copy", "Swapper", "MakeFunc", "OfTheNextGo"} {
+		if fn := types.NewFunc(0, refl, name, types.NewSignatureType(nil, nil, nil, nil, nil, false)); !reflectWrite(fn) {
+			t.Errorf("reflect %s is not a write", name)
 		}
 	}
 }
