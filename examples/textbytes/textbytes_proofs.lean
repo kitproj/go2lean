@@ -73,23 +73,23 @@ go_spec TrimSpace.correct
 theorem TrimPrefixLen.correct : TrimPrefixLen.spec := by
   intro s «prefix»
   vcgen [TrimPrefixLen]
-  case vc1 r h hp =>
-    have := (h.2.1 hp).2
+  case vc1 h hp =>
+    have := (h.1 hp).2
     simp only [Slice.toInt_len, Slice.size_eq, Go2Lean.natCast_eq_cast] at *
     omega
-  case vc2 r h hp =>
-    rw [h.2.2.1 (by simpa using hp), Slice.toInt_len]
+  case vc2 h hp =>
+    rw [h.2.1 (by simpa using hp), Slice.toInt_len]
 go_spec TrimPrefixLen.correct
 
 theorem TrimSuffixLen.correct : TrimSuffixLen.spec := by
   intro s suffix
   vcgen [TrimSuffixLen]
-  case vc1 r h hp =>
-    have := (h.2.1 hp).2
+  case vc1 h hp =>
+    have := (h.1 hp).2
     simp only [Slice.toInt_len, Slice.size_eq, Go2Lean.natCast_eq_cast] at *
     omega
-  case vc2 r h hp =>
-    rw [h.2.2.1 (by simpa using hp), Slice.toInt_len]
+  case vc2 h hp =>
+    rw [h.2.1 (by simpa using hp), Slice.toInt_len]
 go_spec TrimSuffixLen.correct
 
 theorem TrimSuffix.correct : TrimSuffix.spec := by
@@ -100,11 +100,11 @@ go_spec TrimSuffix.correct
 theorem Trim.correct : Trim.spec := by
   intro s cutset
   vcgen [Trim]
-  case vc1 r h =>
+  case vc1 h =>
     simp only [GoString.data_ofSlice, Go2Lean.natCast_eq_cast]
-    exact_mod_cast h.2.1
-  case vc2 r h _ =>
-    rw [h.2.2 ((GoString.eq_default_iff _).1 ‹_›)]
+    exact_mod_cast h.1
+  case vc2 h _ =>
+    rw [h.2 ((GoString.eq_default_iff _).1 ‹_›)]
     rfl
 go_spec Trim.correct
 
@@ -141,9 +141,8 @@ theorem Join2.correct : Join2.spec := by
     simp only [Go2Lean.natCast_eq_cast, Slice.size_eq, GoString.size_eq, Slice.ofList, List.size_toArray, List.length_cons, List.length_nil, List.map_cons,
       List.map_nil, List.sum_cons, List.sum_nil, Bytes.size_toSlice] at *
     omega
-  case vc2 h r hr =>
-    have := hr.2
-    rw [Bytes.sizes_ofList] at this
+  case vc2 hr =>
+    rw [Bytes.sizes_ofList] at hr
     simp only [Slice.toInt_len, Slice.size_eq, GoString.size_eq, Go2Lean.natCast_eq_cast, Slice.ofList, List.size_toArray, List.length_cons, List.length_nil, List.map_cons,
       List.map_nil, List.sum_cons, List.sum_nil, Bytes.size_toSlice] at *
     omega
