@@ -185,7 +185,12 @@ go_spec SplitNCount.correct
 
 theorem ReplaceBytes.correct : ReplaceBytes.spec := by
   intro s old new n
-  go_verify [ReplaceBytes]
+  vcgen [ReplaceBytes]
+  all_goals try go_auto
+  all_goals
+    go_norm
+    have h := ‹(n.toInt = 0 → _) ∧ _›.1 ‹_›
+    exact congrArg (fun b : Slice UInt8 => (b.data.size : Int)) h
 go_spec ReplaceBytes.correct
 
 theorem Valid.correct : Valid.spec := by
