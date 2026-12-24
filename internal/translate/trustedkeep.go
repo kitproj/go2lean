@@ -778,8 +778,14 @@ type memShape struct {
 // memPlaces gives the places in the memory of a value of type ty.
 func (t *translator) memPlaces(ty types.Type) memShape {
 	shape := memShape{top: ty}
-	seen := map[types.Type]bool{}
-	again := false
+	// seen has the named types that walk went through, with its other arguments.
+	// The second time there is more than one such place, and a third time gives
+	// nothing new: the types of the library have too many paths to walk each one.
+	type visit struct {
+		ty                types.Type
+		in, many, outside bool
+	}
+	seen := map[visit]bool{}
 	// walk goes through a value of type ty. in is true if a function can
 	// change the value: it is behind a pointer.
 	var walk func(ty types.Type, in, many, outside bool)
@@ -799,15 +805,13 @@ func (t *translator) memPlaces(ty types.Type) memShape {
 			return
 		}
 		if n, ok := ty.(*types.Named); ok {
-			if seen[ty] {
-				if _, ok := n.Underlying().(*types.Struct); ok {
-					again = true
-					return
-				}
-			}
-			defer delete(seen, ty)
-			seen[ty] = true
 			outside = outside || n.Obj().Pkg() == nil || n.Obj().Pkg() != t.pkg && !t.isDep(n.Obj().Pkg())
+			many = many || seen[visit{ty, in, false, outside}]
+			if v := (visit{ty, in, many, outside}); seen[v] {
+				return
+			} else {
+				seen[v] = true
+			}
 		}
 		switch u := ty.Underlying().(type) {
 		case *types.Basic:
@@ -842,11 +846,6 @@ func (t *translator) memPlaces(ty types.Type) memShape {
 		}
 	}
 	walk(ty, false, false, false)
-	if again {
-		for i := range shape.slots {
-			shape.slots[i].many = true
-		}
-	}
 	return shape
 }
 

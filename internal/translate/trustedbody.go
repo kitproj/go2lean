@@ -126,7 +126,7 @@ func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
 
 // findParamUses computes paramUses: for each function of the package and
 // each parameter (the receiver is 0), what it can do with its memory. It is
-// the least fixed point over the calls.
+// a fixed point over the calls, from no use.
 func (t *translator) findParamUses() {
 	t.paramUses = map[*types.Func][]memUse{}
 	var flows []*bodyFlow
@@ -141,7 +141,9 @@ func (t *translator) findParamUses() {
 		for _, b := range flows {
 			fn := t.funcObj(b.fd)
 			for i, p := range allParams(fn.Type().(*types.Signature)) {
-				if use := b.param(p); use != t.paramUses[fn][i] {
+				// param can give less for more uses of the calls (a value that is
+				// lost is in no result), so a use stays: else this may not end.
+				if use := t.paramUses[fn][i] | b.param(p); use != t.paramUses[fn][i] {
 					t.paramUses[fn][i], changed = use, true
 				}
 			}
