@@ -6,7 +6,9 @@ srcfunc.go:37:6: unsupported: this selector
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcfunc.go:38:4: unsupported: an argument of a function value has the type BadS, which can be printed by the String method of BadS (String method that is not pure: it writes the variable N, which is not local (srcfunc.go:19)). That code can print it with fmt, its fmt guard does not see this type, and the model of the print call does not run the method, so an effect of it (a write of a variable, a panic) is lost (issue #667)
     Make the String method pure, or pass a value of a type that has no such method (a string, the fields), or call a function of this package
-srcfunc.go:48:18: unsupported: a function literal that changes the variable f of the code around it: Go shares the variable, and the model gives the literal a copy (return the new value, or write the loop in the function)
+srcfunc.go:48:9: unsupported: a function value in a pointer (function values are permitted as parameters, results, variables, fields of structs, and elements of slices, arrays and maps)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+srcfunc.go:48:9: unsupported: a function value in a pointer (function values are permitted as parameters, results, variables, fields of structs, and elements of slices, arrays and maps)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcfunc.go:48:22: unsupported: this selector
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
