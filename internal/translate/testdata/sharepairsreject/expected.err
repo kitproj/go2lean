@@ -102,3 +102,15 @@ input.go:567:2: unsupported: a write to memory that has a second name, p.b: in G
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:581:2: unsupported: a write to memory that has a second name, a[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:593:2: unsupported: a write to memory that has a second name, r: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:600:2: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:609:10: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:621:7: unsupported: the result of add can share memory with its slice argument: assign it to the same variable (v = add(v, …))
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:622:7: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:622:7: unsupported: the result of add can share memory with its slice argument: assign it to the same variable (v = add(v, …))
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

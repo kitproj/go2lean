@@ -581,3 +581,44 @@ func GenericFill() int {
 	a[0][0] = 5
 	return a[1][0]
 }
+
+type grid struct{ rows [][]int }
+
+func (g *grid) set(i, j, v int) { g.rows[i][j] = v }
+
+// Deep: the callee writes three levels behind its argument.
+func Deep() int {
+	r := []int{1}
+	g := &grid{rows: [][]int{r}}
+	g.set(0, 0, 5)
+	return r[0]
+}
+
+func DeepCopy() int {
+	g := &grid{rows: [][]int{{1}}}
+	r := g.rows[0]
+	g.set(0, 0, 5)
+	return r[0]
+}
+
+func setCube(g [][][]int, v int) { g[0][0][0] = v }
+
+func Cube() int {
+	g := [][][]int{{{1}}}
+	r := g[0][0]
+	setCube(g, 5)
+	return r[0]
+}
+
+type tool[T any] struct{ n T }
+
+func (t *tool[T]) add(a []T, v T) []T { return append(a, v) }
+
+// GenericAppend: each append writes the same element.
+func GenericAppend() int {
+	t := &tool[int]{}
+	a := make([]int, 1, 4)
+	b := t.add(a, 2)
+	c := t.add(a, 3)
+	return b[1]*10 + c[1]
+}

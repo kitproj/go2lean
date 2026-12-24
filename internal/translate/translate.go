@@ -1535,18 +1535,11 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 						written[t.info.Uses[id]] = true
 					}
 				case *ast.CallExpr:
-					if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 {
-						if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "delete" {
-							if root, _ := ast.Unparen(n.Args[0]).(*ast.Ident); root != nil {
-								written[t.info.Uses[root]] = true
-							}
-						}
-						if isBuiltinCall(t.info, n, "copy") {
-							// copy(dst, src) writes dst: the variable, a part of it
-							// (dst[i:]) or a field.
-							if id, _ := t.placeRoot(n.Args[0]); id != nil {
-								written[t.info.Uses[id]] = true
-							}
+					if isBuiltinCall(t.info, n, "copy") || isBuiltinCall(t.info, n, "delete") || isBuiltinCall(t.info, n, "clear") {
+						// copy(dst, src) writes dst: the variable, a part of it
+						// (dst[i:]) or a field. So does delete(s.m, k) with s.m.
+						if id, _ := t.placeRoot(n.Args[0]); id != nil {
+							written[t.info.Uses[id]] = true
 						}
 					}
 					if place, _ := t.acquireHavoc(n); place != nil {

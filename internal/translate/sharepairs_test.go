@@ -3,7 +3,10 @@ package translate
 import (
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"testing"
+
+	"github.com/kitproj/go2lean/internal/golden"
 )
 
 // The rules of the pairs of sharepairs.go that a program reaches only when
@@ -111,4 +114,17 @@ func TestShareMeets(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestSharePairsAcrossPackages translates testdata/sharepairspkg/app, which
+// writes memory with two names from a function of package lib. Run with
+// -update to write the expected file.
+func TestSharePairsAcrossPackages(t *testing.T) {
+	dir := filepath.Join("testdata", "sharepairspkg", "app")
+	var gen string
+	res, err := Dir(dir, Options{})
+	if err == nil {
+		gen = res.Gen
+	}
+	golden.Check(t, dir, gen, err)
 }
