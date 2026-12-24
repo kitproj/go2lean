@@ -1,21 +1,27 @@
 package app
 
 import "errors"
-import "encoding/json"
+import "io"
+import "bytes"
 
 type my []byte
 
 func (my) Error() string { return "" }
 
-type u []byte
+type sk struct{ p []byte }
 
-func (x u) get() error { return my(x) }
+func (w *sk) Write(p []byte) (int, error) { w.p = p; return len(p), nil }
 
+//lean:trusted
 //lean:ensures len(s) == old(len(s))
 //lean:requires len(s) == 1
 //lean:ensures s[0] == 1
-//lean:trusted
-func Mk(s []byte) (e error) { s[0] = 1; _, e = json.Marshal(u(s)); return }
+func Mk(s []byte) (e error) {
+	s[0] = 1
+	w := &sk{}
+	io.Copy(io.MultiWriter(w), bytes.NewBuffer(s))
+	return my(w.p)
+}
 
 //lean:trusted
 func W(e error) {

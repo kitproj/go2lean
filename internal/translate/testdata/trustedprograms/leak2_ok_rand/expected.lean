@@ -10,10 +10,6 @@ namespace app
 /-- `type my []byte` -/
 abbrev my := (Slice UInt8)
 
-/-- `type wb struct` -/
-structure wb where
-  deriving Repr, DecidableEq, Inhabited
-
 /-- `func ( my) Error() string` (input.go:10) -/
 def my.Error (arg0 : my) : GoM GoString := do
   return (default : GoString)
@@ -23,7 +19,7 @@ abbrev my.Error.spec : Prop :=
   ∀ (arg0 : my),
     ⦃ True ⦄ my.Error arg0 ⦃ fun _ => True ⦄
 
-/-- `func Mk(s []byte) (e error)` (input.go:20), trusted: go2lean did not translate its body. -/
+/-- `func Mk(s []byte) (e error)` (input.go:17), trusted: go2lean did not translate its body. -/
 opaque Mk (s : (Slice UInt8)) : GoIO ((Option Go2Lean.Err) × (Slice UInt8)) :=
   placeholder "Mk" fun _ => default
 
@@ -36,7 +32,7 @@ abbrev Mk.spec : Prop :=
 axiom Mk.trusted : Mk.spec
 go_spec Mk.trusted
 
-/-- `func W(e error)` (input.go:29), trusted: go2lean did not translate its body. -/
+/-- `func W(e error)` (input.go:26), trusted: go2lean did not translate its body. -/
 opaque W (e : (Option Go2Lean.Err)) : GoM Unit :=
   placeholder "W" fun _ => default
 
@@ -49,7 +45,7 @@ abbrev W.spec : Prop :=
 axiom W.trusted : W.spec
 go_spec W.trusted
 
-/-- `func Run() int` (input.go:37) -/
+/-- `func Run() int` (input.go:34) -/
 def Run : GoIO Int64 := do
   let mut s : (Slice UInt8) := (Slice.ofList [1] : (Slice UInt8))
   if (← if (s.len ≠ 1) then pure true else (do return decide ((← s.get 0) ≠ 1))) then

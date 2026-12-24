@@ -211,35 +211,36 @@ func (f *funcCtx) checkTrustedWrites() {
 // parameter p can give the memory of p back in a value whose model has no
 // memory: "its result", or another parameter that it can write. It is "" if
 // there is no such place. With usedHidden go2lean saw the memory go to such a
-// result. With usedKeep it does not know where it went, so for an error this is
-// so only if a type of the program can hold the memory (errorHolds).
+// result. Else it does not know each way of the memory, so each use other than
+// a plain read can put it there. An error is such a place if it can hold the
+// memory (errorHolds). But if go2lean knows where the memory went (no usedKeep),
+// and no code of the program makes an error with memory, it is not (issue #912).
 func (t *translator) carries(sig *types.Signature, p *types.Var, use memUse) string {
 	if use&usedHidden != 0 {
 		return "its result"
 	}
-	if use&usedKeep == 0 {
+	if use&(usedLost|usedResult) == 0 && (use&usedCalls == 0 || opaque(p.Type())) {
 		return ""
 	}
+	hides := func(ty types.Type) bool {
+		return hiding(ty, func() bool {
+			return t.errorHolds(p.Type()) && (use&usedKeep != 0 || t.holdsError(p.Type()) || t.errorsMade() || t.givesErrors(sig))
+		})
+	}
 	for i := 0; i < sig.Results().Len(); i++ {
-		if t.hides(sig.Results().At(i).Type(), p.Type()) {
+		if hides(sig.Results().At(i).Type()) {
 			return "its result"
 		}
 	}
 	for _, q := range allParams(sig) {
 		switch q.Type().Underlying().(type) {
 		case *types.Slice, *types.Map, *types.Pointer:
-			if q != p && holdsVisible(q.Type()) && t.hides(q.Type(), p.Type()) {
+			if q != p && holdsVisible(q.Type()) && hides(q.Type()) {
 				return "its parameter " + q.Name()
 			}
 		}
 	}
 	return ""
-}
-
-// hides tells if a value of type ty can have an opaque value that holds
-// memory of a value of the type param.
-func (t *translator) hides(ty, param types.Type) bool {
-	return hiding(ty, func() bool { return t.errorHolds(param) })
 }
 
 // hiding tells if a value of type ty can have an opaque value that holds
@@ -1017,6 +1018,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			}
 		}
 		return use | usedWrite, result
+	}
+	if (len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type())) && t.takesCode(t.funcObj(b.fd).Type().(*types.Signature)) {
+		use |= usedCalls // a method that only the caller sees can get the memory
 	}
 	for _, m := range r.calls {
 		use |= inError(t.namedUse(m, 1)) & (usedLost | usedLater) // a method of the program gets the memory

@@ -1,21 +1,21 @@
 package app
 
 import "errors"
-import "os"
+import "io"
+import "text/template"
 
-type my []byte
+type my []int
 
 func (my) Error() string { return "" }
 
-type jm []byte
-
-func (m jm) MarshalJSON() ([]byte, error) { return nil, my(m) }
-
+//lean:trusted
 //lean:ensures len(s) == old(len(s))
 //lean:requires len(s) == 1
 //lean:ensures s[0] == 1
-//lean:trusted
-func Mk(s []byte) (e error) { s[0] = 1; return os.WriteFile("/dev/null", s, 0) }
+func Mk(s []int) (e error) {
+	s[0] = 1
+	return template.Must(template.New("").Funcs(template.FuncMap{"f": func(x []int) (string, error) { return "", my(x) }}).Parse("{{f .}}")).Execute(io.Discard, s)
+}
 
 //lean:trusted
 func W(e error) {
@@ -27,7 +27,7 @@ func W(e error) {
 
 //lean:ensures result == 1
 func Run() int {
-	s := []byte{1}
+	s := []int{1}
 	if len(s) != 1 || s[0] != 1 {
 		return 1
 	}

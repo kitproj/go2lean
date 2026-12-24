@@ -2,21 +2,20 @@ package app
 
 import "errors"
 import "io"
+import "text/template"
 
-type my []byte
+type my []int
 
 func (my) Error() string { return "" }
 
+//lean:trusted
 //lean:ensures len(s) == old(len(s))
 //lean:requires len(s) == 1
 //lean:ensures s[0] == 1
-//lean:trusted
-func Mk(s []byte) (e error) {
+func Mk(s []int) (e error) {
 	s[0] = 1
-	if errors.Is(io.EOF, my(s)) {
-		return io.EOF
-	}
-	return nil
+	f := template.FuncMap{"f": func(x []int) (string, error) { return "", my(x) }}
+	return template.Must(template.New("").Funcs(f).Parse("{{f .}}")).Execute(io.Discard, s)
 }
 
 //lean:trusted
@@ -29,7 +28,7 @@ func W(e error) {
 
 //lean:ensures result == 1
 func Run() int {
-	s := []byte{1}
+	s := []int{1}
 	if len(s) != 1 || s[0] != 1 {
 		return 1
 	}

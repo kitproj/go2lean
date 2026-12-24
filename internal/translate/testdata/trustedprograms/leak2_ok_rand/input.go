@@ -9,9 +9,6 @@ type my []byte
 
 func (my) Error() string { return "" }
 
-type wb struct{}
-
-func (wb) Write(p []byte) (int, error) { return 0, my(p) }
 
 //lean:ensures len(s) == old(len(s))
 //lean:requires len(s) == 1

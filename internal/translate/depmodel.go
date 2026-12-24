@@ -53,8 +53,11 @@ type depModel struct {
 	// (translator.embeds).
 	inputs, embeds map[string]bool
 	// leaky tells if the package has a method that translator.leaky tells of.
-	leaky     bool
-	onlyCalls map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	leaky bool
+	// noErrorsMade tells that no code of the package makes an error with memory
+	// in it (translator.makesErrors). It is false if this is not known.
+	noErrorsMade bool
+	onlyCalls    map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// consts are the package-level variables that the model has as
@@ -239,6 +242,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	if err != nil {
 		return fail(err)
 	}
+	m.noErrorsMade = !dt.makesErrors()
 	res, err := func() (res *Result, err error) {
 		defer func() {
 			if r := recover(); r != nil {
