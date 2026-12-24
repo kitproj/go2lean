@@ -1645,7 +1645,7 @@ func (t *translator) checkResultStorage(at ast.Node, sig *types.Signature, share
 // returnsShared gives, for each result, the parameters and other places whose
 // memory a return can share (see findResShares).
 func (t *translator) returnsShared(body *ast.BlockStmt, ft *ast.FuncType, sig *types.Signature) []map[int]bool {
-	fl := t.newBodyShareFlow(body, ft, sig)
+	fl := t.newBodyShareFlow(body, ft, sig, false)
 	nres := sig.Results().Len()
 	out := make([]map[int]bool, nres)
 	for i := range out {
@@ -1715,6 +1715,17 @@ type shareFlow struct {
 	srcs map[*types.Var][]flowSrc
 	// calls gives the call of each function expression (parentCall).
 	calls map[ast.Expr]*ast.CallExpr
+	// ifaces: follow memory also through a value of an interface type. No
+	// write goes through one, but a method of it can append to a slice in it
+	// (growth, issue #980).
+	ifaces bool
+}
+
+// skips tells whether the flow does not follow a value of the type ty in a
+// literal, a store or an append.
+func (fl *shareFlow) skips(ty types.Type) bool {
+	_, param := types.Unalias(ty).(*types.TypeParam)
+	return !fl.ifaces && !param && types.IsInterface(ty)
 }
 
 type flowSrc struct {
@@ -1723,11 +1734,11 @@ type flowSrc struct {
 }
 
 func (t *translator) newShareFlow(fd *ast.FuncDecl, fn *types.Func) *shareFlow {
-	return t.newBodyShareFlow(fd.Body, fd.Type, fn.Type().(*types.Signature))
+	return t.newBodyShareFlow(fd.Body, fd.Type, fn.Type().(*types.Signature), false)
 }
 
-func (t *translator) newBodyShareFlow(body *ast.BlockStmt, ft *ast.FuncType, sig *types.Signature) *shareFlow {
-	fl := &shareFlow{t: t, body: body, index: map[*types.Var]int{}, srcs: map[*types.Var][]flowSrc{}}
+func (t *translator) newBodyShareFlow(body *ast.BlockStmt, ft *ast.FuncType, sig *types.Signature, ifaces bool) *shareFlow {
+	fl := &shareFlow{t: t, ifaces: ifaces, body: body, index: map[*types.Var]int{}, srcs: map[*types.Var][]flowSrc{}}
 	fl.localsFrom = body.Pos()
 	if ft.Results != nil {
 		fl.localsFrom = ft.Results.Pos()
@@ -1750,7 +1761,7 @@ func (t *translator) newBodyShareFlow(body *ast.BlockStmt, ft *ast.FuncType, sig
 					// value (issue #104).
 					// An interface value holds no memory that a write
 					// goes through.
-					if lt := t.typeOf(l); lt == nil || types.IsInterface(lt) {
+					if lt := t.typeOf(l); lt == nil || fl.skips(lt) {
 						continue
 					}
 					id, _ = t.placeRoot(l)
@@ -1928,7 +1939,7 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 			}
 			// An interface value holds no memory that a write goes
 			// through, as in append.
-			if et := t.typeOf(el); et != nil && types.IsInterface(et) {
+			if et := t.typeOf(el); et != nil && fl.skips(et) {
 				continue
 			}
 			fl.shares(el, 0, out, busy)
@@ -1957,7 +1968,7 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 						}
 						// An interface value holds no memory that a
 						// write goes through.
-						if i == 0 || at != nil && !types.IsInterface(at) && mayHold(at) {
+						if i == 0 || at != nil && !fl.skips(at) && mayHold(at) {
 							fl.shares(a, 0, out, busy)
 						}
 					}
