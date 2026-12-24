@@ -7,6 +7,11 @@ set_option linter.unusedVariables false
 
 namespace deferloop
 
+/-- `type DefersOk struct` -/
+structure DefersOk' where
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func must(x int)` (input.go:12) -/
 def must (x : Int64) : GoM Unit := do
   if x < 0 then
@@ -369,5 +374,53 @@ def NotedLines (s : GoString) : GoM Int64 := do
 abbrev NotedLines.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ NotedLines s ⦃ fun _ => True ⦄
+
+/-- `func runDefers(n int)` (input.go:175) -/
+def runDefers' (n : Int64) : GoM Unit := do
+  let mut df : List (GoM Unit) := []
+  let n_1 : Int64 := 3
+  let mut i : Int64 := 0
+  while i < n_1
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+        (done → ¬ i < n_1) ∧
+        DefersOk df
+    decreasing (n_1.toInt - i.toInt).toNat
+  do
+    let i_1 : Int64 := i
+    i := i + 1
+    let d := i_1 + n
+    df := (do let _ ← note d; pure ()) :: df
+  let _ ← runDefers df
+  pure ()
+
+/-- The contract of `runDefers`. -/
+abbrev runDefers'.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ runDefers' n ⦃ fun _ => True ⦄
+
+/-- `func Names(d DefersOk) int` (input.go:183) -/
+def Names (d : DefersOk') : GoM Int64 := do
+  let mut df : List (GoM Unit) := []
+  let n : Int64 := 2
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        (done → ¬ i < n) ∧
+        DefersOk df
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    i := i + 1
+    let d_1 := d.n
+    df := (do let _ ← runDefers' d_1; pure ()) :: df
+  let rv : Int64 := d.n
+  let _ ← runDefers df
+  return rv
+
+/-- The contract of `Names`. -/
+abbrev Names.spec : Prop :=
+  ∀ (d : DefersOk'),
+    ⦃ True ⦄ Names d ⦃ fun _ => True ⦄
 
 end deferloop

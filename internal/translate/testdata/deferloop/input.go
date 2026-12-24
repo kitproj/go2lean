@@ -169,3 +169,20 @@ func NotedLines(s string) int {
 	}
 	return n
 }
+
+// runDefers and DefersOk have the names of the library that the model of a loop
+// uses: the model writes them with a prime.
+func runDefers(n int) {
+	for i := range 3 {
+		defer note(i + n)
+	}
+}
+
+type DefersOk struct{ n int }
+
+func Names(d DefersOk) int {
+	for range 2 {
+		defer runDefers(d.n)
+	}
+	return d.n
+}
