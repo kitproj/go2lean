@@ -2,6 +2,8 @@
 // memory with a second name (issue #980).
 package growsharetrusted
 
+import "bytes"
+
 type P struct{ a []int }
 
 //lean:trusted
@@ -29,4 +31,20 @@ func Add() int {
 	p := &P{a: y}
 	add(p)
 	return x[0]
+}
+
+// push appends through a buffer: the body has no append.
+//
+//lean:trusted
+func (p *B) push() { bytes.NewBuffer(p.a).WriteByte(1) }
+
+type B struct{ a []byte }
+
+//lean:ensures true
+func Buffer() byte {
+	p := B{[]byte{5}}
+	b := p.a
+	p.a = p.a[:0]
+	p.push()
+	return b[0]
 }
