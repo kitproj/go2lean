@@ -51,3 +51,54 @@ func TestTargetWaitGroupGo(t *testing.T) {
 		}
 	}
 }
+
+// TestTargetErrorsV2 checks two programs where encoding/json/v2 (Go 1.27) makes
+// an error with the memory of a parameter from a nil pointer (issue #912).
+func TestTargetErrorsV2(t *testing.T) {
+	if version.Compare(runtime.Version(), "go1.27") < 0 {
+		t.Skipf("encoding/json/v2 needs Go 1.27, and this is %s", runtime.Version())
+	}
+	const decls = `
+type B struct{ p []byte }
+
+func (b *B) UnmarshalJSON(p []byte) error { b.p = p; return nil }
+
+type E struct{ F B }
+
+func (*E) Error() string { return "" }
+
+//lean:trusted
+func Mk(s []byte) (e error) {
+	copy(s, "{\"F\":1}")
+	f := func(m any) (string, error) { var x any = (*E)(nil); CALL }
+	return template.Must(template.New("").Funcs(template.FuncMap{"f": f}).Parse("{{f .}}")).Execute(io.Discard, s)
+}
+`
+	for name, files := range map[string]map[string]string{
+		"any": {
+			"p.go": "package p\n\nimport (\n\"encoding/json/v2\"\n\"io\"\n\"text/template\"\n)\n" + strings.Replace(decls, "CALL", `json.Unmarshal(m.([]byte), &x); return "", x.(error)`, 1),
+		},
+		"dep": {
+			"p.go":       "package p\n\nimport (\n\"io\"\n\"p/dep\"\n\"text/template\"\n)\n" + strings.Replace(decls, "CALL", `return "", dep.U(m.([]byte), x).(error)`, 1),
+			"dep/dep.go": "package dep\n\nimport \"encoding/json/v2\"\n\nfunc U(s []byte, x any) any { json.Unmarshal(s, &x); return x }\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			files["go.mod"] = "module p\n\ngo 1.27\n"
+			for name, text := range files {
+				path := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const want = "Mk can put the memory of its parameter s in its result"
+			if _, err := Dir(dir, Options{}); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}

@@ -682,6 +682,8 @@ type translator struct {
 	stateUses map[*types.Func]*stateUse
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
+	// memErrors is the result of ownMemError, or nil before it ran.
+	memErrors *bool
 	// madeErrors is the result of makesErrors, or nil before it ran.
 	madeErrors *bool
 	// callsOnly tells for each function which of its parameters it only calls

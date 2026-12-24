@@ -5,83 +5,52 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strconv"
 )
 
 // A trusted function that writes a parameter and returns an error is an error
-// if the error can hold the parameter (issue #909). The analysis of the body
-// does not see each way from the parameter to the error: the library or another
-// package can call a method or a function literal of the program that makes the
-// error (issue #912). So the function is accepted only if no code of the program
-// makes an error with memory in it. The check is on the text of all packages of
-// the program, and takes each use of such an error type that is not one of a few
-// known forms as one that makes an error with memory.
+// if the error can hold the parameter (issue #909). This is so in each program
+// that declares a type of an error with a place for memory. go2lean does not look
+// if the program puts memory in it: it cannot see each way (issue #912). The
+// library or another package can call code of the program that makes the error,
+// and encoding/json/v2, or a package that uses reflect (also through a
+// reflect.Value of an error of encoding/json), can make a value of the type from
+// a nil pointer.
 //
-// The known forms make only zero values: a nil pointer, or a variable with the
-// zero value whose address go2lean sees go nowhere but to errors.As. An empty
-// &E{} is not one of them. It has no memory, but json.Unmarshal or a package
-// that uses reflect can put memory in it, and it can get there in an any, a
-// channel, a closure or a slice that go2lean would have to follow. A zero value
-// has no address, so nothing can fill it, wherever it goes.
+// The packages of the standard library have such types too
+// (json.UnsupportedValueError, exec.ExitError), and almost each program imports
+// one. For a program that declares none, go2lean looks at the text of its
+// packages: the function is an error if one of them has code that can make such
+// an error or put memory in it.
 
-// errorsMade tells if the program can make a value of an error type with memory
-// in it.
+// errorsMade tells if the program can have a value of an error type with memory
+// of the program in it.
 func (t *translator) errorsMade() bool {
-	made, makers := t.makesErrors(), t.importsMaker()
-	for _, p := range t.programImports() {
-		m := t.depModelOfPkg(p, posIn(p))
-		made, makers = made || !m.noErrorsMade, makers || !m.noMaker
-	}
-	return made || makers && t.declaresMemError()
-}
-
-// importsMaker tells if the package imports one that can make a value of a type
-// from a value of it, or without its name: reflect.New(reflect.TypeOf(e)). A
-// package of another module can do it with its own imports.
-func (t *translator) importsMaker() bool {
-	for _, f := range t.files {
-		for _, i := range f.Imports {
-			path, err := strconv.Unquote(i.Path.Value)
-			if err != nil || slices.Contains([]string{"reflect", "unsafe", "C", "encoding/gob", "net/rpc", "testing/quick"}, path) {
-				return true
-			}
-			if m := t.opts.modules[path]; m != "" && m != t.opts.ModulePath {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// givesErrors tells if a caller that this package does not see can give the
-// function with the signature sig code that makes an error with memory: a
-// parameter can hold code. The error can have a type of the caller, so this is
-// so also if the types of this program are not exported. A program with no such
-// type at all has the same hole, which go2lean does not see (issue #978).
-func (t *translator) givesErrors(sig *types.Signature) bool {
-	return t.takesCode(sig) && t.declaresMemError()
+	return t.declaresMemError() || t.makesErrors() ||
+		slices.ContainsFunc(t.programImports(), func(p *types.Package) bool { return !t.depModelOfPkg(p, posIn(p)).noErrorsMade })
 }
 
 // declaresMemError tells if a package of the program declares a type of
 // memError.
 func (t *translator) declaresMemError() bool {
-	isMem := func(o types.Object) bool {
-		tn, ok := o.(*types.TypeName)
-		return ok && t.memError(tn.Type())
-	}
-	for _, o := range t.info.Defs {
-		if isMem(o) {
-			return true
+	return t.ownMemError() || slices.ContainsFunc(t.programImports(), func(p *types.Package) bool { return !t.depModelOfPkg(p, posIn(p)).noMemError })
+}
+
+// ownMemError is declaresMemError for this package. It sees also the types in
+// functions, and a struct without a name that embeds an error.
+func (t *translator) ownMemError() bool {
+	if t.memErrors == nil {
+		found := false
+		for _, o := range t.info.Defs {
+			tn, ok := o.(*types.TypeName)
+			found = found || ok && t.memError(tn.Type())
 		}
-	}
-	for _, p := range t.programImports() {
-		for _, n := range p.Scope().Names() {
-			if isMem(p.Scope().Lookup(n)) {
-				return true
-			}
+		for e, tv := range t.info.Types {
+			_, ok := e.(*ast.StructType)
+			found = found || ok && t.memError(tv.Type)
 		}
+		t.memErrors = &found
 	}
-	return false
+	return *t.memErrors
 }
 
 // takesCode tells if a parameter of a function with the signature sig can hold
@@ -115,7 +84,9 @@ func takesMemory(ty types.Type) bool {
 	return !opaque(ty) || hiding(ty, func() bool { return false })
 }
 
-// makesErrors is errorsMade for the code of this package.
+// makesErrors tells if code of this package makes an error with memory in it. The
+// uses of the type that it accepts give only nil, the zero value or an error of
+// the library: an empty &E{} is not one, as json.Unmarshal can fill it.
 func (t *translator) makesErrors() bool {
 	if t.madeErrors == nil {
 		made := t.findMadeErrors()
@@ -163,12 +134,6 @@ func (t *translator) makesError(n ast.Node, parent map[ast.Node]ast.Node) bool {
 		}
 		tn, ok := t.info.Uses[n].(*types.TypeName)
 		return ok && t.memError(tn.Type()) && !t.safeMention(n, parent)
-	case *ast.StructType:
-		// A struct with no name is an error if it embeds one.
-		if spec, ok := parent[n].(*ast.TypeSpec); ok && !spec.Assign.IsValid() {
-			return false
-		}
-		return t.memError(t.info.TypeOf(n))
 	case *ast.AssignStmt:
 		for i, l := range n.Lhs {
 			id, isIdent := ast.Unparen(l).(*ast.Ident)

@@ -65,12 +65,12 @@ type depModel struct {
 	inputs, embeds map[string]bool
 	// leaky tells if the package has a method that translator.leaky tells of.
 	leaky bool
-	// noErrorsMade tells that no code of the package makes an error with memory
-	// in it (translator.makesErrors). It is false if this is not known.
+	// noMemError tells that the package declares no error type with memory in it
+	// (translator.ownMemError). It is false if this is not known.
+	noMemError bool
+	// noErrorsMade is the same for translator.makesErrors.
 	noErrorsMade bool
-	// noMaker is the same for translator.importsMaker.
-	noMaker   bool
-	onlyCalls map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	onlyCalls    map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// consts are the package-level variables that the model has as
@@ -285,7 +285,7 @@ func (t *translator) depModelOfPkg(p *types.Package, at token.Pos) *depModel {
 	if err != nil {
 		return fail(err)
 	}
-	m.noErrorsMade, m.noMaker = !dt.makesErrors(), !dt.importsMaker()
+	m.noMemError, m.noErrorsMade = !dt.ownMemError(), !dt.makesErrors()
 	if opts.source {
 		// No model has code of another module (missing.go), but fmt can call
 		// its String and Error methods.

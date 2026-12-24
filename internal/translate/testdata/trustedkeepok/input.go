@@ -11,11 +11,11 @@ import (
 	"strconv"
 )
 
-// Path is an error with a slice in it: a function that writes a parameter and
-// returns an error of the library is no error for that (issue #912).
-type Path struct{ Names []string }
+// Code is an error with no memory in it: a function that writes a parameter can
+// return an error in a program with only such types (issue #912).
+type Code struct{ N int }
 
-func (p Path) Error() string { return strconv.Itoa(len(p.Names)) }
+func (c Code) Error() string { return strconv.Itoa(c.N) }
 
 type T struct {
 	X []int

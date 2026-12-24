@@ -7,9 +7,9 @@ set_option linter.unusedVariables false
 
 namespace trustedkeepok
 
-/-- `type Path struct` -/
-structure Path where
-  Names : (Slice GoString) := default
+/-- `type Code struct` -/
+structure Code where
+  N : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- `type T struct` -/
@@ -18,14 +18,34 @@ structure T where
   N : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func (p Path) Error() string` (input.go:18) -/
-def Path.Error (p : Path) : GoM GoString := do
-  return (← Std.strconvItoa p.Names.len)
+/-- `func (c Code) Error() string` (input.go:18) -/
+def Code.Error (c : Code) : GoM GoString := do
+  return (← Std.strconvItoa c.N)
 
 /-- The contract of `Error`. -/
-abbrev Path.Error.spec : Prop :=
-  ∀ (p : Path),
-    ⦃ True ⦄ Path.Error p ⦃ fun _ => True ⦄
+abbrev Code.Error.spec : Prop :=
+  ∀ (c : Code),
+    ⦃ True ⦄ Code.Error c ⦃ fun _ => True ⦄
+
+/-- `Code` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
+instance : ErrType Code where
+  name := "local:trustedkeepok.Code"
+  fields x := [.int64 x.N]
+  errs x := []
+  ofFields fs es := match fs, es with
+    | [.int64 f0], [] => some { N := f0 }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := (Code.Error x).valueD default
+  unwrap x := none
+
+@[simp, go_simp] theorem Code.errType_name : ErrType.name Code = "local:trustedkeepok.Code" := rfl
+
+@[simp, go_simp] theorem Code.errType_error (x : Code) :
+    ErrType.error x = (Code.Error x).valueD default := rfl
+
+@[simp, go_simp] theorem Code.errType_unwrap (x : Code) :
+    ErrType.unwrap x = none := rfl
 
 /-- `func Unmarshal(b []byte, p *T) error` (input.go:26), trusted: go2lean did not translate its body. -/
 opaque Unmarshal (b : (Slice UInt8)) (p : (Option T)) : GoM ((Option Go2Lean.Err) × (Option T)) :=

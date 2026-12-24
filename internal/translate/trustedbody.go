@@ -216,7 +216,7 @@ func (f *funcCtx) checkTrustedWrites() {
 // result. Else it does not know each way of the memory, so each use other than
 // a plain read can put it there. An error is such a place if it can hold the
 // memory (errorHolds). But if go2lean knows where the memory went (no usedKeep),
-// and no code of the program makes an error with memory, it is not (issue #912).
+// and the program has no such error of its own (errorsMade), it is not.
 func (t *translator) carries(sig *types.Signature, p *types.Var, use memUse) string {
 	if use&usedHidden != 0 {
 		return "its result"
@@ -226,7 +226,7 @@ func (t *translator) carries(sig *types.Signature, p *types.Var, use memUse) str
 	}
 	hides := func(ty types.Type) bool {
 		return hiding(ty, func() bool {
-			return t.errorHolds(p.Type()) && (use&usedKeep != 0 || t.holdsError(p.Type()) || t.errorsMade() || t.givesErrors(sig))
+			return t.errorHolds(p.Type()) && (use&usedKeep != 0 || t.holdsError(p.Type()) || t.errorsMade())
 		})
 	}
 	for i := 0; i < sig.Results().Len(); i++ {
