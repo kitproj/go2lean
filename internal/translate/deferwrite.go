@@ -16,7 +16,10 @@ import (
 // argument can hold memory, or if nothing after the defer writes memory. Two
 // names can have the same memory, so each write counts, whatever its variable
 // is: of an element, a map or a place behind a pointer, of a variable whose
-// address the function takes, an append, and a call that writes an argument.
+// address the function takes, an append, a return with values that writes a
+// named result whose address it takes, and a call that writes an argument, a
+// package-level variable or the heap, or that calls a function that the
+// translator does not know.
 // The nodes of a marked type (//lean:heap) are not a part of this: the
 // deferred call reads the heap at the return, as in Go.
 func (f *funcCtx) writeAfterDefer(s *ast.DeferStmt, fn *types.Func) ast.Node {
@@ -52,6 +55,14 @@ func (f *funcCtx) writeAfterDefer(s *ast.DeferStmt, fn *types.Func) ast.Node {
 		if !after {
 			return true
 		}
+		if r, ok := n.(*ast.ReturnStmt); ok && len(r.Results) > 0 {
+			// return v writes the named results before the deferred calls run.
+			for _, res := range f.namedResults() {
+				if addressed[res] {
+					found = r
+				}
+			}
+		}
 		placesWritten(t.info, n, func(e ast.Expr) {
 			if isBlank(e) {
 				return
@@ -66,6 +77,44 @@ func (f *funcCtx) writeAfterDefer(s *ast.DeferStmt, fn *types.Func) ast.Node {
 		return found == nil
 	})
 	return found
+}
+
+// namedResults gives the variables of the results that have a name.
+func (f *funcCtx) namedResults() []*types.Var {
+	var out []*types.Var
+	if f.fd.Type.Results != nil {
+		for _, fld := range f.fd.Type.Results.List {
+			for _, id := range fld.Names {
+				if v, ok := f.t.info.Defs[id].(*types.Var); ok {
+					out = append(out, v)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// deferOfPackageVar tells if a deferred call has a pointer receiver that is
+// the address of a package-level variable, or of a part of one: x.M() with x
+// not a pointer. The model has no address of such a variable: a plain call is
+// an error too.
+func (t *translator) deferOfPackageVar(c *ast.CallExpr, fn *types.Func) bool {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	r := fn.Type().(*types.Signature).Recv()
+	if !ok || r == nil || !isPointerType(r.Type()) || isPointerType(t.typeOf(sel.X)) {
+		return false
+	}
+	id, _ := t.placeRoot(sel.X)
+	if id == nil {
+		return false
+	}
+	v, ok := t.info.Uses[id].(*types.Var)
+	return ok && v.Pkg() != nil && v.Parent() == v.Pkg().Scope()
+}
+
+func isPointerType(ty types.Type) bool {
+	_, ok := ty.Underlying().(*types.Pointer)
+	return ok
 }
 
 // calleeSig gives the signature of a call of fn, with the type arguments of
@@ -86,8 +135,11 @@ func isBuiltinWrite(n ast.Node) bool {
 }
 
 // callWritesMemory tells if a call can write memory: an append, a call that
-// writes an argument, an operation that shows the writes of another goroutine,
-// and each call with the address of a variable.
+// writes an argument, a package-level variable or the heap of the marked types
+// (heapEff, the effect that the contract of the callee has), an operation that
+// shows the writes of another goroutine, a call with the address of a
+// variable, and a call of a function value or of an interface method of the
+// program, whose effect is not known.
 func (t *translator) callWritesMemory(c *ast.CallExpr) bool {
 	if t.isBuiltinAppend(c) || t.isStdAppend(c) || len(t.inoutArgs(c)) > 0 {
 		return true
@@ -96,6 +148,15 @@ func (t *translator) callWritesMemory(c *ast.CallExpr) bool {
 		if _, ok := t.appendRetOf(fn); ok {
 			return true
 		}
+		if e := t.heapEff[fn.Origin()]; e != nil && (len(e.vars) > 0 || len(e.writes) > 0 || e.imports) {
+			return true
+		}
+		if t.depHeap(fn) != nil {
+			return true
+		}
+	}
+	if t.unknownCallee(c) {
+		return true
 	}
 	if place, unknown := t.atomicHavoc(c); place != nil || unknown {
 		return true
@@ -106,6 +167,24 @@ func (t *translator) callWritesMemory(c *ast.CallExpr) bool {
 		}
 	}
 	return false
+}
+
+// unknownCallee tells if c calls a function value, or a method of an interface
+// of the program.
+func (t *translator) unknownCallee(c *ast.CallExpr) bool {
+	fun := ast.Unparen(c.Fun)
+	if tv := t.info.Types[fun]; tv.IsType() || tv.IsBuiltin() {
+		return false
+	}
+	if _, ok := fun.(*ast.FuncLit); ok {
+		return false // its body is a part of the function
+	}
+	fn := t.callee(c)
+	if fn == nil {
+		return true
+	}
+	r := fn.Type().(*types.Signature).Recv()
+	return r != nil && types.IsInterface(r.Type()) && (fn.Pkg() == t.pkg || t.isDep(fn.Pkg()))
 }
 
 // addressedVars gives the variables whose memory another value can have: the

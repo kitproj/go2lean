@@ -89,3 +89,37 @@ func (c *C) Give() {
 	c.mu.RUnlock()
 	c.mu.RUnlock()
 }
+
+func InitIf(k int) int {
+	var a sync.Mutex
+	if a.Lock(); k > 0 {
+		a.Unlock()
+		return 1
+	}
+	a.Unlock()
+	return 2
+}
+
+func InitSwitch(k int) int {
+	var a sync.Mutex
+	switch a.Lock(); k {
+	case 1:
+		a.Unlock()
+		return 1
+	}
+	a.Unlock()
+	return 2
+}
+
+func InitElse(k int) int {
+	var a sync.Mutex
+	if k > 5 {
+		k--
+	} else if a.Lock(); k > 0 {
+		a.Unlock()
+	} else {
+		a.Unlock()
+	}
+	a.Lock()
+	return k
+}

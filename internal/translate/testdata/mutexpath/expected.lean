@@ -152,4 +152,54 @@ abbrev C.Give.spec : Prop :=
   ∀ (c : (Option C)),
     ⦃ True ⦄ C.Give c ⦃ fun _ => True ⦄
 
+/-- `func InitIf(k int) int` (input.go:93) -/
+def InitIf (k : Int64) : GoM Int64 := do
+  let a : Go2Lean.Mutex := {}
+  let _ ← Std.mutexLock a
+  if k > 0 then
+    let _ ← Std.mutexUnlock a
+    return 1
+  let _ ← Std.mutexUnlock a
+  return 2
+
+/-- The contract of `InitIf`. -/
+abbrev InitIf.spec : Prop :=
+  ∀ (k : Int64),
+    ⦃ True ⦄ InitIf k ⦃ fun _ => True ⦄
+
+/-- `func InitSwitch(k int) int` (input.go:103) -/
+def InitSwitch (k : Int64) : GoM Int64 := do
+  let a : Go2Lean.Mutex := {}
+  let _ ← Std.mutexLock a
+  if k = 1 then
+    let _ ← Std.mutexUnlock a
+    return 1
+  let _ ← Std.mutexUnlock a
+  return 2
+
+/-- The contract of `InitSwitch`. -/
+abbrev InitSwitch.spec : Prop :=
+  ∀ (k : Int64),
+    ⦃ True ⦄ InitSwitch k ⦃ fun _ => True ⦄
+
+/-- `func InitElse(k int) int` (input.go:114) -/
+def InitElse (k : Int64) : GoM Int64 := do
+  let mut k_1 := k
+  let a : Go2Lean.Mutex := {}
+  if k_1 > 5 then
+    k_1 := k_1 - 1
+  else
+    let _ ← Std.mutexLock a
+    if k_1 > 0 then
+      let _ ← Std.mutexUnlock a
+    else
+      let _ ← Std.mutexUnlock a
+  let _ ← Std.mutexLock a
+  return k_1
+
+/-- The contract of `InitElse`. -/
+abbrev InitElse.spec : Prop :=
+  ∀ (k : Int64),
+    ⦃ True ⦄ InitElse k ⦃ fun _ => True ⦄
+
 end mutexpath

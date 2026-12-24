@@ -32,3 +32,12 @@ input.go:191:2: a second Lock of mu, which this function locked (in Go the gorou
 input.go:198:3: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
 input.go:208:7: unsupported: the address of a variable (two names for one value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:215:5: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:223:9: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:233:9: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:240:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates
+input.go:240:6: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:249:3: a second Lock of mu, which this function locked (in Go the goroutine waits for itself forever: a deadlock; the model of a mutex has no state)
+input.go:257:2: an Unlock of mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)
+input.go:263:2: an Unlock of mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)
+input.go:269:2: an Unlock of mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)

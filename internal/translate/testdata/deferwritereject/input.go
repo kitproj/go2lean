@@ -2,6 +2,11 @@
 // call sees the write (issue #971).
 package deferwritereject
 
+import (
+	"sync"
+	"sync/atomic"
+)
+
 type P struct {
 	x    int
 	next *P
@@ -161,4 +166,115 @@ func use(x int, s string) {}
 func Multi() int {
 	defer use(pair())
 	return 1
+}
+
+// A return with values writes the named results before the deferred calls.
+
+func (p *P) chk() {
+	if p.x == 9 {
+		panic("nine")
+	}
+}
+
+func Result(b bool) (r P) {
+	if b {
+		defer r.chk()
+	}
+	return P{x: 9}
+}
+
+func Results(b bool) (r P, ok bool) {
+	defer r.chk()
+	return P{x: 9}, true
+}
+
+type S []int
+
+func (s *S) chk() {
+	if len(*s) > 0 && (*s)[0] == 9 {
+		panic("nine")
+	}
+}
+
+func ResultSlice() (r S) {
+	defer r.chk()
+	return S{9}
+}
+
+type In struct{ c P }
+type Out struct{ b In }
+
+func ResultField() (t Out) {
+	defer t.b.c.chk()
+	return Out{In{P{x: 9}}}
+}
+
+func ResultLiteral() int {
+	f := func(b bool) (r P) {
+		defer r.chk()
+		return P{x: 9}
+	}
+	r := f(true)
+	return r.x
+}
+
+type C struct{ closed bool }
+
+func (c *C) open() {
+	if c.closed {
+		panic("closed")
+	}
+}
+
+func ResultClosed() (c C, ok bool) {
+	defer c.open()
+	return C{closed: true}, true
+}
+
+type M struct{ m map[string]int }
+
+func (m *M) valid() {
+	if m.m == nil {
+		panic("no map")
+	}
+}
+
+func Build(k string) (r M) {
+	defer r.valid()
+	return M{m: map[string]int{k: 1}}
+}
+
+// The lock and the load make *s new.
+
+type L struct {
+	mu   sync.Mutex
+	n    int
+	flag atomic.Bool
+}
+
+func seel(l *L) {
+	if l != nil && l.n == 9 {
+		panic("nine")
+	}
+}
+
+func Locked(l *L) int {
+	defer seel(l)
+	l.mu.Lock()
+	l.mu.Unlock()
+	return 1
+}
+
+func Loaded(l *L) int {
+	defer seel(l)
+	if l.flag.Load() {
+		return 2
+	}
+	return 1
+}
+
+// The effect of a function value is not known.
+func Value2(s []int, f func(int) int) int {
+	defer see(s)
+	return f(1)
 }

@@ -209,3 +209,63 @@ func Helper() int {
 	mu.Unlock()
 	return 1
 }
+
+func InitIf(a bool) int {
+	mu.Lock()
+	if mu.Lock(); a {
+		return 2
+	}
+	return 1
+}
+
+func InitSwitch(a int) int {
+	mu.Lock()
+	switch mu.Lock(); a {
+	case 1:
+		return 2
+	}
+	return 1
+}
+
+func InitTypeSwitch(a any) int {
+	var mu sync.Mutex
+	mu.Lock()
+	switch mu.Lock(); a.(type) {
+	}
+	return 1
+}
+
+func InitFor() int {
+	mu.Lock()
+	for mu.Lock(); ; {
+		return 1
+	}
+}
+
+func Literal() int {
+	f := func(x int) int {
+		var mu sync.Mutex
+		mu.Lock()
+		mu.Lock()
+		return x
+	}
+	return f(1)
+}
+
+func VarValue() int {
+	var mu = sync.Mutex{}
+	mu.Unlock()
+	return 1
+}
+
+func Address() int {
+	mu := &sync.Mutex{}
+	mu.Unlock()
+	return 1
+}
+
+func New() int {
+	mu := new(sync.Mutex)
+	mu.Unlock()
+	return 1
+}

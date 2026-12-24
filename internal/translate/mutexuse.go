@@ -34,14 +34,16 @@ import (
 //     Unlock: a fatal error.
 //
 // A mutex that is a variable of the function, and that only calls of its
-// methods use, is not locked at the start.
+// methods use, is not locked at the start (ownMutexes). The body of a function
+// literal is followed as a function of its own.
 //
 // The state is followed through blocks, both branches of an if and the cases
-// of a switch and a select. It is not known after a loop that uses the mutex,
+// of a switch and a select, each with its init statement. It is not known after a loop that uses the mutex,
 // and after two branches or cases that give it two states: a misuse there that
 // happens on one path only is not found, and neither is one through another
-// function (a helper that locks, or a caller that holds the lock), nor the
-// second RUnlock of a mutex that a caller can hold. docs/trust.md has these
+// function (a helper that locks, or a caller that holds the lock), one of a
+// copy of a locked mutex, nor the second RUnlock of a mutex that a caller can
+// hold. docs/trust.md has these
 // limits (issue #972), and the differential test (internal/diff,
 // TestLockMisuse) shows the one of the helper.
 func (f *funcCtx) checkMutexUse(body *ast.BlockStmt) {
@@ -52,6 +54,13 @@ func (f *funcCtx) checkMutexUse(body *ast.BlockStmt) {
 	if st := w.stmts(body.List, mutexState{locks: map[string]lockState{}, deferred: map[string][]string{}}); st.live() {
 		w.atReturn(st, body.Rbrace)
 	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			f.checkMutexUse(lit.Body)
+			return false // it looks at the literals in the literal
+		}
+		return true
+	})
 }
 
 // lockState is what the function knows of a mutex.
@@ -168,8 +177,8 @@ type mutexWalk struct {
 	own map[*ast.Ident][]string
 }
 
-// ownMutexes finds the variables of the body that are a mutex or an array of
-// mutexes, that start with their zero value, and that the body uses only for
+// ownMutexes finds the variables of the body that are a mutex, an array of
+// mutexes or a pointer to a new mutex, that start with the zero value, and that the body uses only for
 // calls of the methods of a mutex, not in a function literal. So nothing else
 // can lock them.
 func (f *funcCtx) ownMutexes(body *ast.BlockStmt) map[*ast.Ident][]string {
@@ -182,18 +191,30 @@ func (f *funcCtx) ownMutexes(body *ast.BlockStmt) map[*ast.Ident][]string {
 			decls[v] = id
 		}
 	}
+	// zero tells if e is T{}, &T{} or new(T).
+	zero := func(e ast.Expr) bool {
+		e = ast.Unparen(e)
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = ast.Unparen(u.X)
+		}
+		if c, ok := e.(*ast.CallExpr); ok {
+			return isBuiltinCall(info, c, "new")
+		}
+		c, ok := e.(*ast.CompositeLit)
+		return ok && len(c.Elts) == 0
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.ValueSpec:
-			if len(n.Values) == 0 {
-				for _, id := range n.Names {
+			for i, id := range n.Names {
+				if len(n.Values) == 0 && !isPointerType(info.Defs[id].Type()) || len(n.Values) == len(n.Names) && zero(n.Values[i]) {
 					declare(id)
 				}
 			}
 		case *ast.AssignStmt:
 			if n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs) {
 				for i, l := range n.Lhs {
-					if c, ok := ast.Unparen(n.Rhs[i]).(*ast.CompositeLit); ok && len(c.Elts) == 0 {
+					if zero(n.Rhs[i]) {
 						declare(l.(*ast.Ident))
 					}
 				}
@@ -225,7 +246,11 @@ func (f *funcCtx) ownMutexes(body *ast.BlockStmt) map[*ast.Ident][]string {
 			continue
 		}
 		key := varKey(v)
-		if isMutexType(v.Type()) {
+		ty := v.Type()
+		if p, ok := ty.(*types.Pointer); ok {
+			ty = p.Elem()
+		}
+		if isMutexType(ty) {
 			own[id] = []string{key}
 		} else if a, ok := v.Type().Underlying().(*types.Array); ok && isMutexType(a.Elem()) {
 			for i := int64(0); i < min(a.Len(), 64); i++ {
@@ -357,6 +382,7 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 	case *ast.LabeledStmt:
 		return w.stmt(s.Stmt, st)
 	case *ast.IfStmt:
+		st = w.init(s.Init, st)
 		then := w.stmts(s.Body.List, st.clone())
 		els := st.clone()
 		if s.Else != nil {
@@ -364,17 +390,30 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 		}
 		return merge(then, els)
 	case *ast.ForStmt:
-		return w.loop(s, s.Body, st)
+		st = w.init(s.Init, st)
+		used := w.used(s.Body)
+		if s.Post != nil {
+			maps.Copy(used, w.used(s.Post))
+		}
+		return w.loop(used, s.Body, st)
 	case *ast.RangeStmt:
-		return w.loop(s, s.Body, st)
+		return w.loop(w.used(s.Body), s.Body, st)
 	case *ast.SwitchStmt:
-		return w.cases(s, s.Body, st)
+		return w.cases(s, s.Body, w.init(s.Init, st))
 	case *ast.TypeSwitchStmt:
-		return w.cases(s, s.Body, st)
+		return w.cases(s, s.Body, w.init(s.Init, st))
 	case *ast.SelectStmt:
 		return w.cases(s, s.Body, st)
 	}
 	return st
+}
+
+// init follows the init statement of an if, a for or a switch.
+func (w *mutexWalk) init(s ast.Stmt, st mutexState) mutexState {
+	if s == nil {
+		return st
+	}
+	return w.stmt(s, st)
 }
 
 // declare records the mutexes of a variable that the function makes.
@@ -385,10 +424,9 @@ func (w *mutexWalk) declare(id *ast.Ident, st mutexState) {
 }
 
 // loop follows the body of a loop. It runs any number of times: the mutexes
-// that it uses are not known in it or after it. A second Lock in one run of
+// that the loop uses are not known in it or after it. A second Lock in one run of
 // the body is still found.
-func (w *mutexWalk) loop(s ast.Stmt, body *ast.BlockStmt, st mutexState) mutexState {
-	used := w.used(s)
+func (w *mutexWalk) loop(used map[string]bool, body *ast.BlockStmt, st mutexState) mutexState {
 	for k := range used {
 		delete(st.locks, k)
 	}
@@ -441,7 +479,7 @@ func (w *mutexWalk) cases(s ast.Stmt, body *ast.BlockStmt, st mutexState) mutexS
 		out = merge(out, st)
 	}
 	if jumps {
-		for k := range w.used(s) {
+		for k := range w.used(body) {
 			delete(out.locks, k)
 		}
 	}

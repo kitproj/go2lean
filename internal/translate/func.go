@@ -525,6 +525,10 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if t.deferOfPackageVar(call, fn) {
+		t.unsupportedShared(call, "a method with a pointer receiver on a value (it takes the address of the value)", RuleHeap)
+		return
+	}
 	if w := f.writeAfterDefer(s, fn); w != nil {
 		what := "a deferred call of " + fn.Name() + " with a slice, a map, a pointer or another value that can hold one, in a function that writes such memory after the defer"
 		t.unsupportedFix(s, what,
