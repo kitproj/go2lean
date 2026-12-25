@@ -121,3 +121,28 @@ func Element() int {
 	s.ps[1] = node(3)
 	return *q
 }
+
+//lean:heap
+type M struct {
+	m  map[string]*P
+	is map[string]int
+}
+
+func drop(m *M) { delete(m.m, "a") }
+
+// Entry takes the node out of the map in a called function.
+//
+//lean:ensures true
+func Entry() int { m := &M{m: map[string]*P{"a": node(1)}}; q := &m.m["a"].n; drop(m); return *q }
+
+func dropOther(m *M) { delete(m.m, "b") }
+
+// EntryOther changes another entry: go2lean does not compare the keys.
+//
+//lean:ensures true
+func EntryOther() int {
+	m := &M{m: map[string]*P{"a": node(1)}}
+	q := &m.m["a"].n
+	dropOther(m)
+	return *q
+}

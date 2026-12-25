@@ -116,6 +116,16 @@ func (t *translator) callWritesPath(fn *types.Func, fields []nodeField) bool {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			var ls []ast.Expr
 			switch n := n.(type) {
+			case *ast.CallExpr:
+				// delete(p.m, k), clear(p.m) and copy(p.a[:], v).
+				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 {
+					if b, ok := t.info.Uses[id].(*types.Builtin); ok {
+						switch b.Name() {
+						case "delete", "clear", "copy":
+							ls = n.Args[:1]
+						}
+					}
+				}
 			case *ast.AssignStmt:
 				ls = n.Lhs
 			case *ast.IncDecStmt:

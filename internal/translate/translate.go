@@ -548,9 +548,13 @@ type translator struct {
 	// varWrites is the result of findVarWrites, once computed.
 	varWrites map[*types.Var]string
 	// localUse is the result of localUses, and stdErrWrites the one of
-	// programWritesStdErrors, once computed.
+	// programWritesStd, once computed.
 	localUse     map[types.Object]*localUse
-	stdErrWrites *bool
+	stdErrWrites *stdWrites
+	// nodeParents has the node around each node of the declaration nodeDecl
+	// (nodeParent, fmtlast.go).
+	nodeParents map[ast.Node]ast.Node
+	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
 	// pkgImports are the results of importsOf, by import path.
@@ -670,6 +674,8 @@ type translator struct {
 	impls      map[*types.TypeName][]*types.TypeName
 	dispatched map[string]bool
 
+	// selfTypes has the results of containsItself.
+	selfTypes map[types.Type]bool
 	// usesAny is set when the translation needs the type GoAny (see dyn.go);
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.

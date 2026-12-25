@@ -51,3 +51,19 @@ func After() int { p := chain(); q := &p.next.n; x := *q; p.next = nil; return x
 func Local() int { p := node(1); q := fresh(p); p.n = 40; return *q }
 
 func fresh(p *P) *int { v := p.n; return &v }
+
+//lean:heap
+type M struct {
+	m  map[string]*P
+	is map[string]int
+}
+
+func dropInt(m *M) int { delete(m.is, "a"); return len(m.is) }
+
+// Entry deletes from another map of the node.
+func Entry() (int, int) {
+	m := &M{m: map[string]*P{"a": node(1)}, is: map[string]int{"a": 1, "b": 2}}
+	q := &m.m["a"].n
+	n := dropInt(m)
+	return *q, n
+}
