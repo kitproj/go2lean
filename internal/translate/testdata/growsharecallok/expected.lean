@@ -287,4 +287,53 @@ abbrev Short.spec : Prop :=
   ∀ (f : (Option (Int64 → GoM Bool))),
     ⦃ True ⦄ Short f ⦃ fun _ => True ⦄
 
+/-- `func Target() int` (input.go:123) -/
+def Target : GoM Int64 := do
+  let r ← two
+  let x : (Slice Int64) := r.1
+  let y : (Slice Int64) := r.2
+  let r_1 ← Std.slicesBinarySearchFunc (Slice.ofList [1, 2] : (Slice Int64)) y (fun (e : Int64) (t : (Slice Int64)) => do
+      return e - t.len)
+  let i : Int64 := r_1.1
+  return ((← x.get 0) * (10 : Int64)) + i
+
+/-- The contract of `Target`. -/
+abbrev Target.spec : Prop :=
+  ⦃ True ⦄ Target ⦃ fun _ => True ⦄
+
+/-- `func Elements(f func(int, int) int) int` (input.go:130) -/
+def Elements (f : (Option (Int64 → Int64 → GoM Int64))) : GoM Int64 := do
+  let r ← two
+  let x : (Slice Int64) := r.1
+  let y : (Slice Int64) := r.2
+  let r_1 ← Std.slicesBinarySearchFunc x 5 (GoFunc.get f)
+  let i : Int64 := r_1.1
+  return (((← x.get 0) * (10 : Int64)) + i) + y.len
+
+/-- The contract of `Elements`. -/
+abbrev Elements.spec : Prop :=
+  ∀ (f : (Option (Int64 → Int64 → GoM Int64))),
+    ⦃ True ⦄ Elements f ⦃ fun _ => True ⦄
+
+/-- `func (p P) clone() []int` (input.go:136) -/
+def P.clone (p : P) : GoM (Slice Int64) := do
+  return (← Std.slicesClone p.a)
+
+/-- The contract of `clone`. -/
+abbrev P.clone.spec : Prop :=
+  ∀ (p : P),
+    ⦃ True ⦄ P.clone p ⦃ fun _ => True ⦄
+
+/-- `func CloneValue() int` (input.go:139) -/
+def CloneValue : GoM Int64 := do
+  let x : (Slice Int64) := (Slice.ofList [1] : (Slice Int64))
+  let f : (Option (Unit → GoM (Slice Int64))) := some (fun (_ : Unit) => P.clone ({ a := x } : P))
+  let mut s : (Slice Int64) := (← GoFunc.call0 f)
+  s ← s.set 0 7
+  return ((← x.get 0) * (10 : Int64)) + (← s.get 0)
+
+/-- The contract of `CloneValue`. -/
+abbrev CloneValue.spec : Prop :=
+  ⦃ True ⦄ CloneValue ⦃ fun _ => True ⦄
+
 end growsharecallok

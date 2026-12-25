@@ -3,7 +3,6 @@ package translate
 import (
 	"go/ast"
 	"go/types"
-	"slices"
 )
 
 // What a function does to the length of the slices that its caller gives it
@@ -301,20 +300,23 @@ func (t *translator) callbackGrowth(c *ast.CallExpr, fn *types.Func) []argGrowth
 	if len(sum.appends) == 0 && len(sum.shrinks) == 0 {
 		return nil
 	}
+	params := fn.Origin().Signature().Params()
 	var out []argGrowth
-	for _, a := range c.Args {
+	for i, a := range c.Args {
 		ty := t.typeOf(a)
 		if ty == nil {
 			continue
 		}
-		// The callback gets the elements of a slice or a map.
+		// The callback gets the elements of a slice or a map, but the whole
+		// of an argument such as the target of slices.BinarySearchFunc, of
+		// which the library function knows only that it has a type T.
 		held := ty
-		if !hasMethods(ty) {
-			switch u := ty.Underlying().(type) {
-			case *types.Slice:
+		tp, ok := types.Unalias(params.At(min(i, params.Len()-1)).Type()).(*types.TypeParam)
+		whole := ok && !isCollection(tp)
+		if !whole && !hasMethods(ty) {
+			// A map reaches what its elements reach (reachesSliceIn).
+			if u, ok := ty.Underlying().(*types.Slice); ok {
 				held = u.Elem()
-			case *types.Map:
-				held = types.NewStruct([]*types.Var{types.NewField(0, nil, "k", u.Key(), false), types.NewField(0, nil, "v", u.Elem(), false)}, nil)
 			}
 		}
 		if reachesSlice(held) {
@@ -363,12 +365,6 @@ func (t *translator) funcGrowth(e ast.Expr) *growth {
 		})
 		return g
 	}
-	if ix, ok := e.(*ast.IndexExpr); ok {
-		e = ix.X
-	}
-	if ix, ok := e.(*ast.IndexListExpr); ok {
-		e = ix.X
-	}
 	var obj types.Object
 	switch x := e.(type) {
 	case *ast.Ident:
@@ -383,10 +379,11 @@ func (t *translator) funcGrowth(e ast.Expr) *growth {
 	return t.growthOf(fn) // an interface method has no body: all is possible
 }
 
-// libMethods gives the methods that a library function can call on an argument
-// of the type ty: those of sort.Interface and heap.Interface. An argument with
-// another method that a library function can call (Error, String, Write) is an
-// error in the translation.
+// libMethods gives the method Less that a function of sort can call on an
+// argument of the type ty. Len and Swap have the standard form (sortType),
+// container/heap is not in the subset, and an argument with another method
+// that a library function can call (Error, String, Write) is an error in the
+// translation.
 func (t *translator) libMethods(ty types.Type) []*types.Func {
 	if _, ok := ty.Underlying().(*types.Pointer); !ok && !types.IsInterface(ty) {
 		ty = types.NewPointer(ty)
@@ -395,7 +392,7 @@ func (t *translator) libMethods(ty types.Type) []*types.Func {
 	var out []*types.Func
 	for i := range ms.Len() {
 		m, ok := ms.At(i).Obj().(*types.Func)
-		if ok && slices.Contains([]string{"Len", "Less", "Swap", "Push", "Pop"}, m.Name()) && t.isProgramFunc(m) {
+		if ok && m.Name() == "Less" && t.isProgramFunc(m) {
 			out = append(out, m)
 		}
 	}
@@ -428,7 +425,8 @@ func reachesSliceIn(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Array:
 		return reachesSliceIn(u.Elem(), seen)
 	case *types.Map:
-		return reachesSliceIn(u.Key(), seen) || reachesSliceIn(u.Elem(), seen)
+		// A key that is or holds a pointer or an interface is an error.
+		return reachesSliceIn(u.Elem(), seen)
 	case *types.Struct:
 		for i := range u.NumFields() {
 			if reachesSliceIn(u.Field(i).Type(), seen) {
@@ -443,6 +441,9 @@ func reachesSliceIn(ty types.Type, seen map[types.Type]bool) bool {
 // checkMethodValues rejects a method value whose method appends to a slice of
 // its receiver, a value (f := p.grow; f()): the write is where f is called,
 // and f has a copy of p, whose slices can be shorter then than another name.
+// It also rejects one whose result can share memory with the receiver
+// (f := p.rows; s := f(); s[0] = 7): the checks do not know at the call of f
+// what it holds. A function literal with such a result is an error too.
 func (t *translator) checkMethodValues(body ast.Node) {
 	called := map[ast.Expr]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -460,8 +461,25 @@ func (t *translator) checkMethodValues(body ast.Node) {
 			}
 			if growthHas(t.growthOf(m).appends, 0) {
 				t.unsupportedShared(n, "a method value of a method that appends to a slice of its receiver: in Go the append writes memory that another name can see, at each call of the value (use a function literal that calls the method)", RuleSummary)
+			} else if t.resultHoldsReceiver(m) {
+				t.unsupportedShared(n, "a method value of a method whose result shares memory with its receiver: in Go a write through the result writes the memory of the receiver, and the model gives the function a copy (call the method, or give a copy of the memory)", RuleSummary)
 			}
 		}
 		return true
 	})
+}
+
+// resultHoldsReceiver tells whether a result of the method m of the program
+// can share the memory of its receiver.
+func (t *translator) resultHoldsReceiver(m *types.Func) bool {
+	rs, ok := t.resSharesOf(m.Origin())
+	if !ok {
+		return true
+	}
+	for _, r := range rs {
+		if r[0] {
+			return true
+		}
+	}
+	return false
 }

@@ -118,3 +118,28 @@ func Short(f func(int) bool) int {
 	n := slices.IndexFunc(y, f)
 	return x[0]*10 + n
 }
+
+// Target: the function only reads the target.
+func Target() int {
+	x, y := two()
+	i, _ := slices.BinarySearchFunc([]int{1, 2}, y, func(e int, t []int) int { return e - len(t) })
+	return x[0]*10 + i
+}
+
+// Elements: the function gets the elements of x, which reach no slice.
+func Elements(f func(int, int) int) int {
+	x, y := two()
+	i, _ := slices.BinarySearchFunc(x, 5, f)
+	return x[0]*10 + i + len(y)
+}
+
+func (p P) clone() []int { return slices.Clone(p.a) }
+
+// CloneValue: the result of the method value is new.
+func CloneValue() int {
+	x := []int{1}
+	f := P{a: x}.clone
+	s := f()
+	s[0] = 7
+	return x[0]*10 + s[0]
+}
