@@ -175,3 +175,17 @@ func Alone(x any) int {
 	}
 	return 7
 }
+
+// Exec has the name of the namespace of the model of *exec.ExitError, and
+// its method the name of the type.
+type Exec struct{ N int }
+
+func (e Exec) ExitError() int { return e.N }
+
+func Named(err error) int {
+	var e *exec.ExitError
+	if errors.As(err, &e) {
+		return e.ExitCode()
+	}
+	return Exec{N: 4}.ExitError()
+}

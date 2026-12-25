@@ -12,6 +12,11 @@ structure CodeErr where
   Code : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Exec struct` -/
+structure Exec' where
+  N : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
 the named types of the package, and an error. -/
 inductive GoAny where
@@ -29,6 +34,7 @@ inductive GoAny where
   | uint64 (v : UInt64)
   | uintptr (v : UInt64)
   | string (v : GoString)
+  | Exec' (v : Exec')
   | err (v : Go2Lean.Err)
   deriving Inhabited
 
@@ -296,5 +302,28 @@ def Alone (x : GoAny) : GoM Int64 := do
 abbrev Alone.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ Alone x ⦃ fun _ => True ⦄
+
+/-- `func (e Exec) ExitError() int` (input.go:183) -/
+def Exec'.ExitError (e : Exec') : GoM Int64 := do
+  return e.N
+
+/-- The contract of `ExitError`. -/
+abbrev Exec'.ExitError.spec : Prop :=
+  ∀ (e : Exec'),
+    ⦃ True ⦄ Exec'.ExitError e ⦃ fun _ => True ⦄
+
+/-- `func Named(err error) int` (input.go:185) -/
+def Named (err : (Option Go2Lean.Err)) : GoM Int64 := do
+  let mut e : (Option Exec.ExitError) := none
+  let as ← Std.errorsAsPtr Exec.ExitError err e
+  e := as.2
+  if as.1 then
+    return (← Std.exitErrorExitCode e)
+  return (← Exec'.ExitError ({ N := 4 } : Exec'))
+
+/-- The contract of `Named`. -/
+abbrev Named.spec : Prop :=
+  ∀ (err : (Option Go2Lean.Err)),
+    ⦃ True ⦄ Named err ⦃ fun _ => True ⦄
 
 end liberrs
