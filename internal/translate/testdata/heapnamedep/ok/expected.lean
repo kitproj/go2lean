@@ -91,4 +91,18 @@ abbrev ok4.spec : Prop :=
 axiom ok4.trusted : ok4.spec
 go_spec ok4.trusted
 
+/-- `func ok5(p *P)` (ok.go:30), trusted: go2lean did not translate its body. -/
+opaque ok5 (p : (Option (Ref P))) : (HeapM Mem) Unit :=
+  placeholder "ok5" fun _ => default
+
+/-- The contract of `ok5`. -/
+abbrev ok5.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ ok5 p
+    ⦃ fun _ h => True ∧ True ⦄
+
+/-- The contract of `ok5` is trusted (//lean:trusted). -/
+axiom ok5.trusted : ok5.spec
+go_spec ok5.trusted
+
 end ok

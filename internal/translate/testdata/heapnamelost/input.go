@@ -186,3 +186,29 @@ func goroutine(p *P) H {
 //lean:trusted
 //lean:ensures true
 func intoParam(p *P, f func(*int)) { f(&p.n) }
+
+//lean:trusted
+//lean:ensures true
+func sliceOfNode(p *P) H { x := unsafe.Slice(p, 1); return H{&x[0].n} }
+
+//lean:trusted
+//lean:ensures true
+func hookOf(p *P, f func() func(*P) H) H { return f()(p) }
+
+//lean:trusted
+//lean:ensures true
+func arithmetic(p *P) H { x := uintptr(unsafe.Pointer(&p.n)) + 8; return H{(*int)(unsafe.Pointer(x))} }
+
+//lean:trusted
+//lean:ensures true
+func typeSwitch(p *P) H {
+	switch x := any(&p.n).(type) {
+	case *int:
+		return H{x}
+	}
+	return H{}
+}
+
+//lean:trusted
+//lean:ensures true
+func appended(p *P) []byte { x := append(p.b[:0], 1); return x }

@@ -177,3 +177,7 @@ func l10(p *N) *int { type other N; return &(*other)(p).n }
 //lean:trusted
 //lean:ensures true
 func l11(p *N, b *box) { b.q = (*int)(unsafe.Pointer(p)) }
+
+//lean:trusted
+//lean:ensures true
+func l12(p *P) error { x := &p.n; f := func() *int { return x }; return &box{f()} }

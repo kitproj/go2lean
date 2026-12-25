@@ -1043,7 +1043,15 @@ func (u *nodeUses) holdsAfter() bool {
 		}
 		for _, p := range t.programImports() {
 			for _, n := range p.Scope().Names() {
-				if v, ok := p.Scope().Lookup(n).(*types.Var); ok && holds(v.Type(), false) {
+				v, ok := p.Scope().Lookup(n).(*types.Var)
+				if !ok {
+					continue
+				}
+				ty := v.Type()
+				if sig, ok := ty.Underlying().(*types.Signature); ok {
+					ty = sig.Results() // only a call gives the address to a program
+				}
+				if holds(ty, false) {
 					return true
 				}
 			}

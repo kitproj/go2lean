@@ -159,3 +159,16 @@ func index(p *P) map[int]*P {
 	}
 	return m
 }
+
+//lean:trusted
+//lean:ensures true
+func sizeOfList(p *N) []int { return []int{int(unsafe.Sizeof(*p))} }
+
+//lean:trusted
+//lean:ensures true
+func equalList(p, q *P) []int {
+	if reflect.DeepEqual(p, q) {
+		return []int{1}
+	}
+	return nil
+}

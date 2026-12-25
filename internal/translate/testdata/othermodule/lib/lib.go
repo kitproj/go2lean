@@ -29,3 +29,9 @@ type Shape interface{ Area() int }
 
 // Get gives back v.
 func Get(v any) any { return v }
+
+// Box has a value.
+type Box struct{ X any }
+
+// Get gives the value.
+func (b Box) Get() any { return b.X }

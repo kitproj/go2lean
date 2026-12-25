@@ -2,6 +2,7 @@
 package lib
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 )
@@ -25,3 +26,15 @@ func (b *Box[T]) Put(v T) { b.v = v }
 func (b *Box[T]) Take() T { return b.v }
 
 func Save(v any) error { _, err := json.Marshal(v); return err }
+
+var hook func()
+
+func init() { hook = func() {} }
+
+func Do() { hook() }
+
+type K struct{ X any }
+
+func (k K) First() any { return First(k.X) }
+
+func FromContext(c context.Context) any { return First(c.Value(1)) }

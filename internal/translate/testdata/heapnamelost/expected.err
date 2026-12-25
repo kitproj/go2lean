@@ -70,3 +70,15 @@ input.go:178:1: unsupported: the //lean:trusted function goroutine can write mem
     Wait for the goroutine: go2lean sees it for a local sync.WaitGroup w, with w.Add(1) before the go statement, defer w.Done() first in the goroutine, and w.Wait() as a statement of the function body.
 input.go:188:1: unsupported: the //lean:trusted function intoParam takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
     Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:192:1: unsupported: the //lean:trusted function sliceOfNode takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
+    Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:196:1: unsupported: the //lean:trusted function hookOf gives a //lean:heap node to a function value, and a value that lives after the call can hold memory: go2lean does not see if the value has the address of a place in the node
+    Give that code the values that it needs and not the node, or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:200:1: unsupported: the //lean:trusted function arithmetic can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:204:1: unsupported: the //lean:trusted function typeSwitch can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:214:1: unsupported: the //lean:trusted function appended can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:214:42: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

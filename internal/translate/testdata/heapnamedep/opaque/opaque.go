@@ -2,7 +2,11 @@
 // another package. No method here takes the address of a place in the node (issue #1095).
 package opaque
 
-import "example.com/heapnamedep/lib"
+import (
+	"context"
+
+	"example.com/heapnamedep/lib"
+)
 
 //lean:heap
 type P struct{ N int }
@@ -38,3 +42,17 @@ func t6(p *P) H { b := lib.Box[*P]{}; b.Put(p); return H{&b.Take().N} }
 //lean:trusted
 //lean:ensures true
 func t7(i any) H { return H{lib.First(i).(*int)} }
+
+type G interface{ First() any }
+
+//lean:trusted
+//lean:ensures true
+func t8(p *P) H { var g G = lib.K{X: p}; return H{g.First().(*int)} }
+
+//lean:trusted
+//lean:ensures true
+func t9(g G) H { return H{g.First().(*int)} }
+
+//lean:trusted
+//lean:ensures true
+func t10(p *P) H { return H{lib.FromContext(context.WithValue(context.Background(), 1, p)).(*int)} }

@@ -10,5 +10,5 @@ use.go:33:1: unsupported: the //lean:trusted function t5 gives a //lean:heap nod
     Give that code the values that it needs and not the node, or do this in a function that gives back no pointer, slice, map, function or interface.
 use.go:37:1: unsupported: the //lean:trusted function t6 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
     Return the value or the node.
-use.go:41:1: unsupported: the //lean:trusted function t7 takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
-    Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+use.go:41:1: unsupported: the //lean:trusted function t7 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.

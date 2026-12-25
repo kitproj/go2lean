@@ -425,4 +425,38 @@ abbrev index.spec : Prop :=
 axiom index.trusted : index.spec
 go_spec index.trusted
 
+/-- `func sizeOfList(p *N) []int` (input.go:165), trusted: go2lean did not translate its body. -/
+opaque sizeOfList (p : (Option (Ref N))) : (HeapM Mem) (Slice Int64) :=
+  placeholder "sizeOfList" fun _ => default
+
+/-- The contract of `sizeOfList`. -/
+abbrev sizeOfList.spec : Prop :=
+  ∀ (p : (Option (Ref N))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ sizeOfList p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapN = h0.heapN) ⦄
+
+/-- The contract of `sizeOfList` is trusted (//lean:trusted). -/
+axiom sizeOfList.trusted : sizeOfList.spec
+go_spec sizeOfList.trusted
+
+/-- `func equalList(p *P, q *P) []int` (input.go:169), trusted: go2lean did not translate its body. -/
+opaque equalList (p : (Option (Ref P))) (q : (Option (Ref P))) : (HeapM Mem) (Slice Int64) :=
+  placeholder "equalList" fun _ => default
+
+/-- The contract of `equalList`. -/
+abbrev equalList.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (q : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ equalList p q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapN = h0.heapN) ⦄
+
+/-- The contract of `equalList` is trusted (//lean:trusted). -/
+axiom equalList.trusted : equalList.spec
+go_spec equalList.trusted
+
 end heapnamekept

@@ -72,3 +72,5 @@ input.go:175:1: unsupported: the //lean:trusted function l10 can give back the a
     Return the value or the node.
 input.go:179:1: unsupported: the //lean:trusted function l11 takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
     Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:183:1: unsupported: the //lean:trusted function l12 takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
+    Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.

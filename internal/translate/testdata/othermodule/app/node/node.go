@@ -22,3 +22,9 @@ func t2(p *P) error { e, _ := lib.Get(p).(error); return e }
 //lean:trusted
 //lean:ensures true
 func ok(p *P) int { return lib.Get(p).(int) }
+
+type G interface{ Get() any }
+
+//lean:trusted
+//lean:ensures true
+func t3(p *P) H { var g G = lib.Box{X: p}; return H{g.Get().(*int)} }
