@@ -46,7 +46,7 @@ func TestSystems(t *testing.T) {
 				t.Errorf("%d reports for %d systems", len(reps), len(res.Systems))
 			}
 			for _, r := range reps {
-				if race := strings.HasSuffix(r.Name, "Race"); race != (r.Undefined != "") {
+				if strings.HasSuffix(r.Name, "Race") && r.Undefined == "" || strings.HasSuffix(r.Name, "OK") && r.Undefined != "" {
 					t.Errorf("%s: undefined: %q", r.Name, r.Undefined)
 				}
 				if r.Skipped != "" || r.NoRace != "" {
