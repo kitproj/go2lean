@@ -136,17 +136,18 @@ func (t *translator) findParamUses() {
 	var flows []*bodyFlow
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 		ps := allParams(fn.Type().(*types.Signature))
-		t.paramUses[fn] = make([]memUse, len(ps))
+		uses := make([]memUse, len(ps))
 		if fd.Body != nil {
 			flows = append(flows, t.newBodyFlow(fd))
-			return
-		}
-		for i, p := range ps {
-			t.paramUses[fn][i] = usedLost // not known
-			if t.noEscape(fd, p) {
-				t.paramUses[fn][i] = usedWrite
+		} else {
+			for i, p := range ps {
+				uses[i] = t.paramUse(fn, i) // not known: fn has no uses yet
+				if t.noEscape(fd, p) {
+					uses[i] = usedWrite
+				}
 			}
 		}
+		t.paramUses[fn] = uses
 	})
 	// changed has, for each function, the pass that changed its uses last.
 	changed, pass := map[*types.Func]int{}, 0
