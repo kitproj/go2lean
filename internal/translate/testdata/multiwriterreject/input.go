@@ -39,3 +39,18 @@ func Own(w io.Writer) int {
 	fmt.Fprint(io.MultiWriter(w, c), "x")
 	return c.n
 }
+
+// A type of the program with a writer and a slice: the append of a method is
+// still seen by the second name of the slice.
+type rec struct {
+	out io.Writer
+	xs  []int
+}
+
+func (r *rec) add(x int) { r.xs = append(r.xs, x) }
+
+func Shared(w io.Writer, xs []int) int {
+	r := &rec{out: io.MultiWriter(w, w), xs: xs[:1]}
+	r.add(7)
+	return xs[1]
+}
