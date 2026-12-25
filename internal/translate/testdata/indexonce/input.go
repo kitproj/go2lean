@@ -83,6 +83,23 @@ func Value() (int, int) {
 	return s[0], s[1]
 }
 
+func table() map[int]int { calls++; return map[int]int{0: 7, 1: 8} }
+
+// Has reads a map with two results.
+func Has() (int, int, int) {
+	calls = 0
+	m := map[int]int{0: 4, 1: 5}
+	v, ok := m[next()]
+	if ok {
+		v += 10
+	}
+	w, ok := table()[next()]
+	if !ok {
+		w = 1
+	}
+	return calls, v, w
+}
+
 type point struct{ n int }
 
 func Star() (int, int, int) {

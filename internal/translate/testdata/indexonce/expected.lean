@@ -226,7 +226,46 @@ abbrev Value.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Star() (int, int, int)` (input.go:88) -/
+/-- `func table() map[int]int` (input.go:86) -/
+def table : (HeapM Mem) (GoMap Int64 Int64) := do
+  let v := ((← get).calls) + 1
+  modify fun mem => { mem with calls := v }
+  return (GoMap.ofList [(0, 7), (1, 8)] : (GoMap Int64 Int64))
+
+/-- The contract of `table`. -/
+abbrev table.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ table
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func Has() (int, int, int)` (input.go:89) -/
+def Has : (HeapM Mem) (Int64 × Int64 × Int64) := do
+  modify fun mem => { mem with calls := 0 }
+  let m : (GoMap Int64 Int64) := (GoMap.ofList [(0, 4), (1, 5)] : (GoMap Int64 Int64))
+  let i := (← next)
+  let r := (m.find i, m.has i)
+  let mut v : Int64 := r.1
+  let mut ok : Bool := r.2
+  if ok then
+    v := v + (10 : Int64)
+  let i_1 := (← table)
+  let i_2 := (← next)
+  let r_1 := (i_1.find i_2, i_1.has i_2)
+  let mut w : Int64 := r_1.1
+  ok := r_1.2
+  if !ok then
+    w := 1
+  return ((← get).calls, v, w)
+
+/-- The contract of `Has`. -/
+abbrev Has.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Has
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func Star() (int, int, int)` (input.go:105) -/
 def Star : (HeapM Mem) (Int64 × Int64 × Int64) := do
   modify fun mem => { mem with calls := 0 }
   let mut s : (Slice (Option point)) := (Slice.ofList [] : (Slice (Option point)))
@@ -246,7 +285,7 @@ abbrev Star.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Two() (int, int, int)` (input.go:99) -/
+/-- `func Two() (int, int, int)` (input.go:116) -/
 def Two : (HeapM Mem) (Int64 × Int64 × Int64) := do
   modify fun mem => { mem with calls := 0 }
   let mut s : (Slice Int64) := (Slice.ofList [7, 8, 9] : (Slice Int64))
@@ -265,7 +304,7 @@ abbrev Two.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Same(x int) (int, int)` (input.go:107) -/
+/-- `func Same(x int) (int, int)` (input.go:124) -/
 def Same (x : Int64) : GoM (Int64 × Int64) := do
   let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64)), (Slice.ofList [3] : (Slice Int64))] : (Slice (Slice Int64)))
   let i : Int64 := x &&& (7 : Int64)
@@ -280,7 +319,7 @@ abbrev Same.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ Same x ⦃ fun _ => True ⦄
 
-/-- `func Through() (int, int, int)` (input.go:116) -/
+/-- `func Through() (int, int, int)` (input.go:133) -/
 def Through : GoM (Int64 × Int64 × Int64) := do
   let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1, 2] : (Slice Int64)), (Slice.ofList [3] : (Slice Int64))] : (Slice (Slice Int64)))
   let t := 5

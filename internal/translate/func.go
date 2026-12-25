@@ -1270,6 +1270,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	// v, ok := m[k]
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok && isMap(t.info.Types[ix.X].Type) {
+			// The term reads the map and the key two times.
+			for _, e := range []ast.Expr{ix.X, ix.Index} {
+				if hasCall(t.info, e) {
+					f.bindIndex(e, ind)
+				}
+			}
 			r := f.tmp("r")
 			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
 			mt := t.info.Types[ix.X].Type.Underlying().(*types.Map)
