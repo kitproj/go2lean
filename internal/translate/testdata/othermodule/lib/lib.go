@@ -26,3 +26,6 @@ func (p Point) Sum() int { return p.X + p.Y }
 
 // Shape is an interface.
 type Shape interface{ Area() int }
+
+// Get gives back v.
+func Get(v any) any { return v }
