@@ -137,7 +137,9 @@ The model takes the assembly to write each argument, so the contract must also s
 
 The assembly can have a proof of its own, about its instructions. [Verified Garbage](https://github.com/pyca/verified-garbage) has Lean models of the instructions of x86-64, ARM64 and other architectures, and conventions for contracts, memory and the stack. For amd64 and arm64 it also [writes Go packages](https://github.com/pyca/verified-garbage/blob/main/go/README.md), with stubs for Go's calling convention. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/tree/v4/proofs) use its models for assembly that comes from another generator.
 
-No tool compares the two contracts, so change them together. A go2lean contract has no addresses, so it cannot say that two buffers must not overlap: say that in the doc comment.
+go2lean does not compare the two contracts, but Lean can. State that a call of the function is a run of its machine code, with the arguments where Go's calling convention puts them. Then prove `F.spec`, the contract that go2lean takes for an axiom, from the theorem about the assembly. A reviewer then has to accept only that statement, not the whole contract. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/blob/v4/proofs/Lz4/Go/Trusted.lean) do this. Without such a proof, change the two contracts together.
+
+A go2lean contract has no addresses, so it cannot say that two buffers must not overlap: say that in the doc comment.
 
 ## When the work is done
 
