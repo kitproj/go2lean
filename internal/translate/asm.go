@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 )
@@ -141,4 +142,49 @@ func lowerAsm(files []*ast.File) (undo func()) {
 			fd.Body = nil
 		}
 	}
+}
+
+// elementPointers gives the expressions &x[i] in the calls of the functions with
+// no body: the function can use the elements after x[i], and the model has only
+// the one. A //lean:trusted function can have such a call: go2lean takes its body
+// to write all of x.
+func elementPointers(info *types.Info, files []*ast.File) (at []ast.Expr) {
+	asm := map[types.Object]bool{}
+	for _, file := range files {
+		for _, d := range file.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body == nil {
+				asm[info.Defs[fd.Name]] = true
+			}
+		}
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if fd, ok := n.(*ast.FuncDecl); ok && docHas(fd.Doc, "//lean:trusted") {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			var id *ast.Ident
+			switch f := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				id = f
+			case *ast.SelectorExpr:
+				id = f.Sel
+			}
+			if !asm[info.Uses[id]] {
+				return true
+			}
+			for _, arg := range call.Args {
+				if u, ok := ast.Unparen(arg).(*ast.UnaryExpr); ok && u.Op == token.AND {
+					if _, ok := ast.Unparen(u.X).(*ast.IndexExpr); ok {
+						at = append(at, arg)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return at
 }

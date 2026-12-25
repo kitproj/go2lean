@@ -448,6 +448,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	elements := elementPointers(info, files)
 	// A trusted function with no body calls the assembly (asm.go).
 	if opts.source {
 	} else if undo := lowerAsm(files); undo != nil {
@@ -503,6 +504,11 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	if opts.source {
 		return t, nil
+	}
+	for _, e := range elements {
+		t.unsupportedFix(e, "a pointer to an element, given to a function with no body",
+			"a pointer to an element, given to a function with no body: the function can use the elements after it, and the model has only the one",
+			"Call it in a //lean:trusted function that gets the slice, or give a pointer to the array.")
 	}
 	// The types marked //lean:heap (issue #90): a pointer to one is an
 	// address, which no rule of the value model follows.
