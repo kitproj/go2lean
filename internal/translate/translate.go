@@ -102,6 +102,11 @@ type Options struct {
 	// deepWrites). It is filled with depFuncs.
 	depDeep map[string]map[string]map[int]bool
 
+	// depGrow gives, by import path and then by funcKey of the function, what
+	// the function does to the length of its slices (see growth). It is filled
+	// with depFuncs.
+	depGrow map[string]map[string]*growth
+
 	// depRes gives, by import path and then by funcKey of the function,
 	// the parameters whose memory each result can share (see
 	// findResShares). It is filled with depFuncs.
@@ -449,6 +454,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depDeep == nil {
 		opts.depDeep = map[string]map[string]map[int]bool{}
 	}
+	if opts.depGrow == nil {
+		opts.depGrow = map[string]map[string]*growth{}
+	}
 	if opts.depRes == nil {
 		opts.depRes = map[string]map[string][]map[int]bool{}
 	}
@@ -540,9 +548,16 @@ type translator struct {
 	// varWrites is the result of findVarWrites, once computed.
 	varWrites map[*types.Var]string
 	// localUse is the result of localUses, and stdErrWrites the one of
-	// programWritesStdErrors, once computed.
+	// programWritesStd, once computed.
 	localUse     map[types.Object]*localUse
-	stdErrWrites *bool
+	fmtOrigin    ast.Expr // the expression with unknown values of an argument of a print (originText)
+	stdErrWrites *stdWrites
+	// trustedBody: checkFmtHooks checks the body of a function with //lean:trusted.
+	trustedBody bool
+	// nodeParents has the node around each node of the declaration nodeDecl
+	// (nodeParent, fmtlast.go).
+	nodeParents map[ast.Node]ast.Node
+	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
 	// pkgImports are the results of importsOf, by import path.
@@ -662,6 +677,8 @@ type translator struct {
 	impls      map[*types.TypeName][]*types.TypeName
 	dispatched map[string]bool
 
+	// selfTypes has the results of containsItself.
+	selfTypes map[types.Type]bool
 	// usesAny is set when the translation needs the type GoAny (see dyn.go);
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
@@ -722,6 +739,10 @@ type translator struct {
 	// through whose own slices, maps or pointers the function can write.
 	// See deepWrites.
 	deepOut map[*types.Func]map[int]bool
+
+	// growth gives, for each function of the package, what it does to the
+	// length of the slices of its parameters. See findGrowth.
+	growth map[*types.Func]*growth
 
 	// resShares gives, for each function of the package and each of its
 	// results, the parameters whose memory the result can share. See
@@ -1253,6 +1274,8 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		// Set first, so that a cycle that go list would reject cannot loop.
 		t.opts.depFuncs[path] = funcs
 		t.opts.depDeep[path] = deep
+		grow := map[string]*growth{}
+		t.opts.depGrow[path] = grow
 		res := map[string][]map[int]bool{}
 		t.opts.depRes[path] = res
 		sums := map[string]*funcSummary{}
@@ -1260,11 +1283,15 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
+			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
 					funcs[funcKey(fn)] = idx
+				}
+				dt.findGrowth()
+				for fn, g := range dt.growth {
+					grow[funcKey(fn)] = g
 				}
 				dt.findDeepOut()
 				for fn, out := range dt.deepOut {
