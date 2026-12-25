@@ -24,7 +24,11 @@ import (
 // not pure; deplocal prints them itself, so each reason is the one of the
 // method. iface.Code is pure for its own package only. Run with -update to
 // write the expected files.
+// It sees the errors of the guard also where the callee has no model: see
+// TestFmtNoModel.
 func TestFmtCross(t *testing.T) {
+	allCrossErrors = true
+	defer func() { allCrossErrors = false }()
 	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "depok", "depbad", "wrapdep", "deplocal", "localiface", "localfield", "embed", "localdepold", "localdepbool", "anon", "anoncross",
 		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok",
 		"unexp", "unexperr", "bodyonly", "bodysees", "ifacefield", "crossfield",
@@ -34,7 +38,7 @@ func TestFmtCross(t *testing.T) {
 		"crossinsideptr", "crossinsidetwo", "crossinsidego", "errstatic", "errstaticelem", "errstaticptr", "errstaticdeep", "errstaticok",
 		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
 		"trustkeep", "trustkeepok", "trustinput", "trusterr", "trusterrembed", "trustleak", "trustgive", "trustunmade", "trustmade", "trustassert", "trustfill", "trustfillnew", "trustexit", "trustreflval", "trustfillimp", "trustmadetwo",
-		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany",
+		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany", "lastok", "lastbad", "lastvar", "lastvardep", "lastset", "lastalias", "chanok", "chanbad", "chanloop",
 		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab",
 		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar",
 		"unwrapgen", "unwrapres", "unwrapdep", "unwrapcons", "unwrapok", "reflectconv", "reflectread", "reflectiface", "reflectdep", "reflectzero", "convptr", "convfrom", "convcons", "unsafestring", "unsafemaps", "unsafeslice"} {
@@ -48,6 +52,19 @@ func TestFmtCross(t *testing.T) {
 			golden.Check(t, dir, gen, err)
 		})
 	}
+}
+
+// TestFmtNoModel checks that a call with no model gives one error, not those of
+// the values that it gets, and that the error of a print names the expression
+// with values that go2lean does not know (issue #1048).
+func TestFmtNoModel(t *testing.T) {
+	dir := filepath.Join("testdata", "fmtcross", "origin")
+	res, err := Dir(dir, Options{})
+	var gen string
+	if err == nil {
+		gen = res.Gen
+	}
+	golden.Check(t, dir, gen, err)
 }
 
 // TestFmtExt translates the packages of testdata/fmtext, which print or call
@@ -90,6 +107,37 @@ func TestCleanStd(t *testing.T) {
 		if n := sig.Results().Len(); n == 0 || !isError(sig.Results().At(n-1).Type()) {
 			t.Errorf("%s gives no error", name)
 		}
+	}
+}
+
+// TestCleanStdPackages checks that cleanStdPackages has each package that a
+// function of cleanStd can use and that has an exported variable with an
+// interface or a function in it.
+func TestCleanStdPackages(t *testing.T) {
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	seen := map[string]bool{}
+	var visit func(p *types.Package)
+	visit = func(p *types.Package) {
+		if seen[p.Path()] {
+			return
+		}
+		seen[p.Path()] = true
+		for _, name := range p.Scope().Names() {
+			v, ok := p.Scope().Lookup(name).(*types.Var)
+			if ok && v.Exported() && opensType(v.Type(), map[types.Type]bool{}) && !cleanStdPackages[p.Path()] && !strings.Contains(p.Path(), "internal") && !strings.HasPrefix(p.Path(), "vendor/") {
+				t.Errorf("cleanStdPackages does not have %s, which has %s", p.Path(), name)
+			}
+		}
+		for _, q := range p.Imports() {
+			visit(q)
+		}
+	}
+	for name := range cleanStd {
+		p, err := imp.Import(name[:strings.LastIndex(name, ".")])
+		if err != nil {
+			t.Fatal(err)
+		}
+		visit(p)
 	}
 }
 
@@ -330,7 +378,10 @@ func TestDepModelNoSource(t *testing.T) {
 		"not readable": {p.Path(): {Dir: filepath.Join(t.TempDir(), "missing")}},
 	} {
 		tr := &translator{opts: Options{goPackages: pkgs, depModels: map[string]*depModel{}}}
-		m := tr.depModelOfPkg(p, token.NoPos)
+		m := tr.depModelOfPkg(p)
+		if !m.stdErrWrite.inside || !m.stdErrWrite.vars {
+			t.Errorf("%s: stdErrWrite = %v, want each write", name, m.stdErrWrite)
+		}
 		if m.err == nil || len(m.localTypes) != 1 || !m.localTypes[0].unknown || m.localTypes[0].hook.name == "" {
 			t.Errorf("%s: err = %v, localTypes = %v, want an error and one unknown type", name, m.err, m.localTypes)
 		}

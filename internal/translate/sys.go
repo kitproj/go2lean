@@ -40,6 +40,34 @@ func sysNamed(ty types.Type) (path, name string, ptr bool) {
 	return n.Obj().Pkg().Path(), n.Obj().Name(), ptr
 }
 
+// sysCompare says why == and != on an io.Writer, an io.Reader or a pointer such as
+// *os.File have no model, or gives "" for other types. The model has a name or an
+// opaque value for each of them, not an address, and no nil.
+func (t *translator) sysCompare(e *ast.BinaryExpr) string {
+	withNil := isNil(t.info, e.X) || isNil(t.info, e.Y)
+	ptr := ""
+	for _, x := range []ast.Expr{e.X, e.Y} {
+		ty := t.info.Types[x].Type
+		name := types.TypeString(ty, t.qualifier)
+		switch path, n, _ := sysNamed(ty); {
+		case path == "io" && (n == "Writer" || n == "Reader") && types.IsInterface(ty):
+			if withNil {
+				return "comparison of " + name + " with nil (the model does not know if a value of the type is nil)"
+			}
+			return "comparison of " + name + " with another value (Go compares the types and the addresses, and panics on some types: the model has neither)"
+		case isSysPtr(ty) && ptr == "":
+			ptr = name
+		}
+	}
+	switch {
+	case ptr == "":
+		return ""
+	case withNil:
+		return "comparison of " + ptr + " with nil (the model has no nil " + ptr + ")"
+	}
+	return "comparison of two values of type " + ptr + " (the model has no address of them)"
+}
+
 // sysType gives the Lean type of a type of sync, io, os or time that the
 // models have, or ok false.
 func sysType(ty types.Type) (string, bool) {
@@ -421,6 +449,18 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 				" " + atom(f.valueAs(c.Args[2], sig.Params().At(2).Type())), sysValue, true
 		case "log.Default":
 			return "Std.logDefault", sysValue, true
+		case "io.MultiWriter":
+			// The new writer calls Write of each writer: an opaque writer, as
+			// each of them. A buffer is an error (asSink), because the bytes
+			// that a write adds to it would be lost.
+			if c.Ellipsis.IsValid() {
+				return t.unsupported(c, "io.MultiWriter(ws...) with a slice (give the writers one by one: the model does not know if a writer in a slice is nil)"), sysValue, true
+			}
+			var ws []string
+			for _, a := range c.Args {
+				ws = append(ws, f.asSink(a, "Writer"))
+			}
+			return "Std.ioMultiWriter [" + strings.Join(ws, ", ") + "]", sysValue, true
 		case "io.WriteString":
 			return "Std.writerWriteStringResult " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysValue, true
 		case "io.ReadAll":
@@ -628,6 +668,12 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return t.unsupported(c, "a promoted Write method"), sysStmt, true
 		}
 		return "Std.writerWriteResult " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysValue, true
+	case "os.ProcessState.ExitCode":
+		// exitErr.ExitCode() of an *exec.ExitError, which embeds the
+		// *os.ProcessState. The model has no other *os.ProcessState.
+		if path, n, ptr := sysNamed(t.info.Types[sel.X].Type); path == "os/exec" && n == "ExitError" && ptr {
+			return "Std.exitErrorExitCode " + atom(f.value(sel.X)), sysValue, true
+		}
 	case "os.File.Close", "os.File.Sync":
 		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
 			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true

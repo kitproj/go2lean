@@ -36,6 +36,8 @@ type funcCtx struct {
 	// hoisted gives the result of each call of errors.As that the statement
 	// translated before it (hoistAs).
 	hoisted map[*ast.CallExpr]string
+	// inoutWhy says why hoistInout did not make a call before its statement.
+	inoutWhy map[*ast.CallExpr]string
 	// pre gives the variable that holds the value of an index or map key of
 	// a target of a multiple assignment, which Go evaluates before any
 	// assignment happens (hoistTargets).
@@ -104,6 +106,11 @@ type funcCtx struct {
 	// nestedDefers has the variables of the defer statements in a nested
 	// block (declareDefers).
 	nestedDefers map[*ast.DeferStmt]string
+	// loopDefers has, for a loop that is not in another one, the variable of
+	// the defer statements in it (declareDefers).
+	loopDefers map[ast.Stmt]string
+	// deferLoops has the loop of each defer statement of loopDefers.
+	deferLoops map[*ast.DeferStmt]ast.Stmt
 
 	// lastCallResult is the name of the result of the last callWithWriteBack.
 	lastCallResult string
@@ -240,6 +247,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 
 	t.checkHeapUses(fd)
 	t.checkStateUses(fd)
+	t.checkHeapOrder(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -253,7 +261,10 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkRecursionPanic()
 	f.checkFlags()
 	if !f.trusted {
-		f.t.checkFmtHooks(f.fd.Body)
+		// (f.trusted comes later, from the contract, so a trusted body gets here.)
+		t.trustedBody = docHas(fd.Doc, "//lean:trusted")
+		t.checkFmtHooks(f.fd.Body)
+		t.trustedBody = false
 	}
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
@@ -414,17 +425,33 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 // call goes to a variable of its own, which does nothing until then
 // (declareDefers). The order of the code is the order of the defer
 // statements that ran, as no loop and no goto goes back.
+//
+// The defer statements in a loop can run any number of times. They have one
+// variable for the whole loop, the outermost one: each adds its call before
+// the calls that the variable has, so the last one runs first. The call of
+// the variable is in f.deferred from the start of the loop (startLoop), for a
+// return in the loop before the defer statement.
 func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	t := f.t
 	if ind != 1 {
 		v, ok := f.nestedDefers[s]
 		if !ok {
-			t.unsupported(s, "defer in a loop, in a function with goto or in a function literal (the number of calls at the return is known only when the program runs: put the body of the loop in a function of its own)")
+			t.unsupported(s, "defer in a function with goto or in a function literal (put the code in a function of its own)")
 			f.insideCall(s.Call, ind)
+			return
+		}
+		loop := f.deferLoops[s]
+		if fn := t.callee(s.Call); loop != nil && fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
+			t.unsupported(s, "defer of "+t.callName(s.Call)+" in a loop (go2lean does not count the calls of a mutex or a wait group in a loop: call it at the end of the pass, or put the body of the loop in a function of its own)")
 			return
 		}
 		n := len(f.deferred)
 		f.deferStmtAt(s, ind)
+		if len(f.deferred) > n && loop != nil {
+			f.line(ind, fmt.Sprintf("%s := (do %s; pure ()) :: %s", v, f.deferred[n], v))
+			f.deferred = f.deferred[:n]
+			return
+		}
 		if len(f.deferred) > n {
 			f.line(ind, fmt.Sprintf("%s := (do %s; pure ())", v, f.deferred[n]))
 			f.deferred = append(f.deferred[:n], "let _ ← "+v)
@@ -434,34 +461,79 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 	f.deferStmtAt(s, ind)
 }
 
+// startLoop adds the calls that the loop s defers to f.deferred.
+func (f *funcCtx) startLoop(s ast.Stmt) {
+	if v, ok := f.loopDefers[s]; ok {
+		run := "runDefers"
+		if f.mayPanic {
+			run = "runDefersMayPanic"
+		}
+		f.deferred = append(f.deferred, "let _ ← "+run+" "+v)
+	}
+}
+
+// deferInvariant says, in the invariant of the loop s, that the calls that it
+// deferred do not panic: the loop changes the variable that has them. HeapM has
+// no such statement, as a call can depend on the heap at the return.
+func (f *funcCtx) deferInvariant(s ast.Stmt) []string {
+	defers := defersIn(s)
+	if len(defers) == 0 || f.mayPanic || f.heap || f.nestedDefers[defers[0]] == "" {
+		return nil
+	}
+	return []string{"DefersOk " + f.nestedDefers[defers[0]]}
+}
+
 // declareDefers declares a variable for each defer statement of the body in
-// a nested block: the call that it defers, or nothing.
+// a nested block, and one for each outermost loop with a defer statement: the
+// calls that they defer, or nothing.
 func (f *funcCtx) declareDefers(body *ast.BlockStmt) {
 	f.nestedDefers = map[*ast.DeferStmt]string{}
+	f.loopDefers = map[ast.Stmt]string{}
+	f.deferLoops = map[*ast.DeferStmt]ast.Stmt{}
 	top := map[ast.Stmt]bool{}
 	for _, s := range body.List {
 		top[s] = true
 	}
-	var nested []*ast.DeferStmt
+	if hasGoto(body) {
+		return
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
-		case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
+		case *ast.FuncLit:
+			return false
+		case *ast.ForStmt, *ast.RangeStmt:
+			loop := n.(ast.Stmt)
+			for _, s := range defersIn(loop) {
+				if f.loopDefers[loop] == "" {
+					v := f.tmp("df")
+					f.line(1, fmt.Sprintf("let mut %s : List (%s Unit) := []", v, f.monad()))
+					f.loopDefers[loop] = v
+				}
+				f.nestedDefers[s], f.deferLoops[s] = f.loopDefers[loop], loop
+			}
 			return false
 		case *ast.DeferStmt:
 			if !top[n] {
-				nested = append(nested, n)
+				v := f.tmp("df")
+				f.line(1, fmt.Sprintf("let mut %s : %s Unit := pure ()", v, f.monad()))
+				f.nestedDefers[n] = v
 			}
 		}
 		return true
 	})
-	if hasGoto(body) {
-		return
-	}
-	for _, s := range nested {
-		v := f.tmp("df")
-		f.line(1, fmt.Sprintf("let mut %s : %s Unit := pure ()", v, f.monad()))
-		f.nestedDefers[s] = v
-	}
+}
+
+// defersIn gives the defer statements in s, other than in a function literal.
+func defersIn(s ast.Stmt) []*ast.DeferStmt {
+	var out []*ast.DeferStmt
+	ast.Inspect(s, func(n ast.Node) bool {
+		if d, ok := n.(*ast.DeferStmt); ok {
+			out = append(out, d)
+		}
+		_, lit := n.(*ast.FuncLit)
+		return !lit
+	})
+	return out
 }
 
 // hasGoto tells if there is a goto in the body, a loop included.
@@ -514,7 +586,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	}
 	fn := t.calledFunc(call)
 	if fn == nil {
-		t.unsupported(s, "defer of this call")
+		t.unsupported(s, t.deferReason(call))
 		f.insideCall(call, ind)
 		return
 	}
@@ -592,6 +664,21 @@ func (f *funcCtx) deferArgs(call *ast.CallExpr, fn *types.Func) []string {
 		out = append(out, fmt.Sprintf("(Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(st, call)))
 	}
 	return out
+}
+
+// deferReason says what a deferred call with no model calls.
+func (t *translator) deferReason(call *ast.CallExpr) string {
+	fun := ast.Unparen(call.Fun)
+	if _, ok := fun.(*ast.FuncLit); ok {
+		return "defer of a function literal (put the code before each return, or in a function of its own)"
+	}
+	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg {
+		return "defer of " + t.callName(call) + ", which has no model as a deferred call"
+	}
+	if tv := t.info.Types[fun]; tv.IsBuiltin() {
+		return "defer of the built-in function " + types.ExprString(fun)
+	}
+	return "defer of a call of the function value " + types.ExprString(fun) + " (call it before each return)"
 }
 
 // runDeferred writes the deferred calls, the last one first.
@@ -901,18 +988,20 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.DeclStmt:
 		f.declStmt(s, ind)
 	case *ast.AssignStmt:
-		lhs := s.Lhs
+		lhs, direct := s.Lhs, onlyCall(s.Rhs)
 		var reads []ast.Expr
 		if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
-			lhs, reads = nil, s.Lhs // x op= e reads x
+			lhs, direct, reads = nil, nil, s.Lhs // x op= e reads x
 		}
 		f.hoistAcquire(ind, lhs, append(reads, s.Rhs...)...)
+		f.hoistInout(ind, direct, lhs, append(reads, s.Rhs...)...)
 		f.assignStmt(s, ind)
 	case *ast.IncDecStmt:
 		op := token.ADD
 		if s.Tok == token.DEC {
 			op = token.SUB
 		}
+		f.bindIndexes(s.X, ind)
 		f.assign(s.X, f.binop(op, s.X, &ast.BasicLit{Kind: token.INT, Value: "1"}, t.info.Types[s.X].Type, s), ind)
 	case *ast.ExprStmt:
 		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
@@ -925,6 +1014,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			return
 		}
 		f.hoistAcquire(ind, nil, call)
+		f.hoistInout(ind, call, nil, call)
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
 				f.line(ind, "throw "+f.panicValue(call))
@@ -960,6 +1050,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.IfStmt:
 		f.ifStmt(s, ind)
 	case *ast.ForStmt:
+		f.startLoop(s)
 		f.forStmt(s, ind)
 	case *ast.SwitchStmt:
 		f.switchStmt(s, ind)
@@ -977,6 +1068,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			t.unsupported(s, s.Tok.String())
 		}
 	case *ast.RangeStmt:
+		f.startLoop(s)
 		f.rangeStmt(s, ind)
 	case *ast.GoStmt:
 		t.unsupported(s, "go statements")
@@ -1003,6 +1095,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 // deleteStmt translates delete(m, k).
 func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	m, k := call.Args[0], call.Args[1]
+	f.bindIndexes(m, ind)
 	if !f.t.inMapEntry(m) {
 		f.assign(m, "("+atom(f.value(m))+".erase "+atom(f.value(k))+")", ind)
 		return
@@ -1016,7 +1109,71 @@ func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	f.assign(m, fmt.Sprintf("(%s.erase %s)", mv, kv), ind+1)
 }
 
-// inMapEntry tells whether the place e is in an entry of a map.
+// bindIndexes evaluates the base, each index and each key of the place e that
+// has a call, in order, before the statement that reads and writes e:
+// s[k()]++ and next(n).v++ call the function once.
+func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.SliceExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.StarExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.IndexExpr:
+		f.bindIndexes(x.X, ind)
+		if hasCall(f.t.info, x.Index) {
+			f.bindIndex(x.Index, ind)
+		}
+	default:
+		// Another place in the result of a call is an error (path).
+		if isHeapPtr(f.t.typeOf(x)) && hasCall(f.t.info, x) {
+			f.bindIndex(x, ind)
+		}
+	}
+}
+
+// changes tells whether the expression e calls a function that changes the
+// heap or a package-level variable, so that two calls can differ.
+func (t *translator) changes(e ast.Expr) bool {
+	eff := t.heapEffectOf(e)
+	return eff.imports || len(eff.vars)+len(eff.writes)+len(eff.allocs) > 0
+}
+
+// twoValues tells whether two evaluations of the expression e can differ: it
+// calls a function that changes the program or reads an input.
+func (t *translator) twoValues(e ast.Expr) bool {
+	found := t.changes(e)
+	ast.Inspect(e, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && !found {
+			callee := t.calledFunc(c)
+			found = t.inputCall(c) || callee != nil && t.isInputFunc(callee)
+		}
+		return !found
+	})
+	return found
+}
+
+// sameValue tells whether a and b have the same text and the same value: the
+// two s[k()] of s[k()] = append(s[k()][:0], v) are two elements.
+func (t *translator) sameValue(a, b ast.Expr) bool {
+	return types.ExprString(a) == types.ExprString(b) && !t.twoValues(a)
+}
+
+// bindIndex gives the value of the operand i of a place a name, for each use
+// of i in the statement.
+func (f *funcCtx) bindIndex(i ast.Expr, ind int) {
+	delete(f.pre, i)
+	tn := f.tmp("i")
+	f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(i))))
+	if f.pre == nil {
+		f.pre = map[ast.Expr]string{}
+	}
+	f.pre[i] = tn
+}
+
+// inMapEntry tells whether the place e is in an entry of a map. A place
+// behind a pointer is not: a missing entry has a nil pointer, which panics.
 func (t *translator) inMapEntry(e ast.Expr) bool {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -1028,8 +1185,6 @@ func (t *translator) inMapEntry(e ast.Expr) bool {
 			}
 			e = x.X
 		case *ast.SliceExpr:
-			e = x.X
-		case *ast.StarExpr:
 			e = x.X
 		default:
 			return false
@@ -1050,6 +1205,7 @@ func (f *funcCtx) declStmt(s *ast.DeclStmt, ind int) {
 	for _, sp := range g.Specs {
 		vs := sp.(*ast.ValueSpec)
 		f.hoistAcquire(ind, nil, vs.Values...)
+		f.hoistInout(ind, nil, nil, vs.Values...)
 		for i, id := range vs.Names {
 			obj := f.t.info.Defs[id]
 			if obj == nil || id.Name == "_" {
@@ -1099,12 +1255,18 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
 			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
+		f.bindIndexes(s.Lhs[0], ind)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
 	}
 
 	if !f.checkHeapAssign(s) {
 		return
+	}
+	if len(s.Lhs) == 1 {
+		// Go calls the functions of the target first: one can change the
+		// program, read an input, print, panic or exit (issue #1029).
+		f.bindIndexes(s.Lhs[0], ind)
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
@@ -1145,6 +1307,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	// v, ok := m[k]
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok && isMap(t.info.Types[ix.X].Type) {
+			// The term reads the map and the key two times.
+			for _, e := range []ast.Expr{ix.X, ix.Index} {
+				if hasCall(t.info, e) {
+					f.bindIndex(e, ind)
+				}
+			}
 			r := f.tmp("r")
 			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
 			mt := t.info.Types[ix.X].Type.Underlying().(*types.Map)
@@ -1325,6 +1493,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			t.unsupported(x, "the Usage callback of flag.FlagSet")
 			return nil, nil, false
 		}
+		if name := noModelField(t.typeOf(x.X), x.Sel.Name); name != "" {
+			t.missingModel(x.Sel, "field "+name, name, 0, noModelFieldFix)
+			return nil, nil, false
+		}
 		root, steps, ok := f.path(x.X, ind)
 		if t.isPointer(x.X) {
 			steps = append(steps, step{kind: 'd'})
@@ -1341,9 +1513,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		}
 		root, steps, ok := f.path(x.X, ind)
 		i := f.value(x.Index)
-		if tn, ok := f.pre[x.Index]; ok {
-			i = tn
-		} else if strings.Contains(i, "(←") {
+		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
@@ -1395,7 +1565,11 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		})
 		return ok
 	}
-	for _, l := range s.Lhs {
+	for i, l := range s.Lhs {
+		if f.throughTarget(l, s.Lhs[:i]) {
+			t.unsupported(s, "a multiple assignment that assigns a place and, through it, a slice, map or pointer target (Go writes the old value of the place: write one assignment for each)")
+			return false
+		}
 		var walk func(e ast.Expr) (ref bool)
 		walk = func(e ast.Expr) bool {
 			switch x := ast.Unparen(e).(type) {
@@ -1412,13 +1586,8 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 				return true
 			case *ast.IndexExpr:
 				ref := walk(x.X)
-				if x.Index != nil && t.info.Types[x.Index].Value == nil && f.pre[x.Index] == "" && !stable(x.Index) {
-					tn := f.tmp("i")
-					f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(x.Index))))
-					if f.pre == nil {
-						f.pre = map[ast.Expr]string{}
-					}
-					f.pre[x.Index] = tn
+				if x.Index != nil && t.info.Types[x.Index].Value == nil && !stable(x.Index) {
+					f.bindIndex(x.Index, ind)
 				}
 				switch t.info.Types[x.X].Type.Underlying().(type) {
 				case *types.Array:
@@ -1439,6 +1608,38 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		}
 	}
 	return true
+}
+
+// throughTarget tells whether the target l goes through a slice, a map or a
+// pointer that one of the targets before it can hold: s[0], s[0][1] = a, 2.
+func (f *funcCtx) throughTarget(l ast.Expr, before []ast.Expr) bool {
+	for {
+		var x ast.Expr
+		switch l := ast.Unparen(l).(type) {
+		case *ast.SelectorExpr:
+			x = l.X
+		case *ast.IndexExpr:
+			x = l.X
+		case *ast.SliceExpr:
+			x = l.X
+		case *ast.StarExpr:
+			x = l.X
+		default:
+			return false
+		}
+		if ty := f.t.typeOf(x); ty != nil {
+			switch ty.Underlying().(type) {
+			case *types.Slice, *types.Map, *types.Pointer:
+				_, steps := f.placeSteps(x)
+				for _, b := range before {
+					if _, sb := f.placeSteps(b); len(sb) <= len(steps) && f.overlap(b, x) {
+						return true
+					}
+				}
+			}
+		}
+		l = x
+	}
 }
 
 // pathRoot gives the root variable of a path such as c.entries[i].val.
@@ -1614,6 +1815,11 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable. A package-level variable that changes is
 		// a field of the state (issue #134).
+		if types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) && f.t.twoValues(s.Lhs[0]) {
+			// s[next()] = append(s[next()], v): two elements.
+			f.t.unsupported(s, "append to a place with an index that calls a function that changes the program or reads an input (Go calls it two times: write the index to a variable)")
+			return true
+		}
 		if spread {
 			// x.f = append(x.f, b...) (issue #94): the elements of b are
 			// copied, so x.f shares no memory with b.
@@ -1733,6 +1939,11 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	args := t.inoutArgs(call)
 	total := nres + len(args)
 	f.checkBorrows(call, args)
+	if t.stateWrite(call) != nil {
+		for _, a := range args {
+			f.bindIndexes(a, ind) // s[k()].b.WriteString(x) calls k once
+		}
+	}
 	r := f.tmp("r")
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
@@ -1956,7 +2167,7 @@ func (f *funcCtx) checkAliasing() {
 				}
 			}
 			if writes && isPtr(e) && !freshAt(e, at) &&
-				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
+				(moved == nil || !t.sameValue(e, moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
 		}
@@ -1981,7 +2192,7 @@ func (f *funcCtx) checkAliasing() {
 				if len(n.Lhs) == len(n.Rhs) && isView(r) && isSliceType(r) {
 					if _, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident); !ok {
 						rule := f.ruleOfKeptView(f.viewRoot(r), n)
-						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(se.X) == types.ExprString(n.Lhs[i]) && !hasCall(t.info, se.X) {
+						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(ast.Unparen(se.X)) == types.ExprString(ast.Unparen(n.Lhs[i])) && !hasCall(t.info, se.X) {
 							rule = RuleMove // s.items = s.items[1:]
 						}
 						if rule != RuleMove || !f.localView(r) {
@@ -2061,7 +2272,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2123,6 +2334,7 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		defer func() { f.inLoopReturn = false }()
 	}
 	f.hoistAcquire(ind, nil, s.Results...)
+	f.hoistInout(ind, onlyCall(s.Results), nil, s.Results...)
 	if len(s.Results) == 1 {
 		f.hoistAs(s.Results[0], ind)
 		f.hoistScan(s.Results[0], ind)
@@ -2230,6 +2442,7 @@ func (f *funcCtx) ifStmt(s *ast.IfStmt, ind int) {
 	f.hoistAcquire(ind, nil, s.Cond)
 	cond, inout := f.ifInOutCond(s.Cond, ind)
 	if !inout {
+		f.hoistInout(ind, nil, nil, s.Cond)
 		f.hoistAs(s.Cond, ind)
 		f.hoistScan(s.Cond, ind)
 		cond = f.cond(s.Cond)
@@ -2309,12 +2522,16 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	cond, exitCond := "true", "true"
 	if s.Cond != nil {
 		cond = f.cond(s.Cond)
-		// A condition with a call or a slice expression is evaluated in the
-		// body (checkInBody), and the invariant cannot repeat it.
+		// A condition with a call, a slice expression or a comparison that is
+		// an input is evaluated in the body (checkInBody), and the invariant
+		// cannot repeat it.
 		impure := hasCall(f.t.info, s.Cond)
 		ast.Inspect(s.Cond, func(n ast.Node) bool {
-			if _, ok := n.(*ast.SliceExpr); ok {
+			switch n := n.(type) {
+			case *ast.SliceExpr:
 				impure = true
+			case *ast.BinaryExpr:
+				impure = impure || f.t.nilInput(n)
 			}
 			return !impure
 		})
@@ -2341,6 +2558,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
+	invs = append(invs, f.deferInvariant(s)...)
 	inv := "True"
 	if len(invs) > 0 {
 		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
@@ -2378,6 +2596,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	if s.Tag != nil {
 		f.checkReflectSwitch(s)
 		f.hoistAcquire(ind, nil, s.Tag)
+		f.hoistInout(ind, nil, nil, s.Tag)
 		tag = f.value(s.Tag)
 		if hasCall(f.t.info, s.Tag) || strings.ContainsAny(tag, " (") {
 			tn := f.tmp("tag")
@@ -2406,6 +2625,17 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		if i > 0 {
 			kw = "else if"
 		}
+		if s.Tag == nil && len(cc.List) == 1 && f.t.errorsAsIn(cc.List[0]) != nil {
+			// errors.As writes its target, so the call is a statement before
+			// the if. Go makes it only if no earlier case matches: it is in
+			// the else branch of the case before it.
+			if i > 0 {
+				f.line(ind, "else")
+				ind++
+				kw = "if"
+			}
+			f.hoistAs(cc.List[0], ind)
+		}
 		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}
@@ -2431,6 +2661,10 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
 	var conds []val
 	for _, e := range cc.List {
+		if isNil(f.t.info, e) {
+			conds = append(conds, val{s: f.t.unsupportedFix(e, "case nil in a switch", "case nil in a switch", "Write if x == nil { … } in place of the case.")})
+			continue
+		}
 		if tag != "" {
 			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
 		} else {
@@ -2792,6 +3026,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		dec = fmt.Sprintf("(%s.toInt - %s.toInt).toNat", n, counter)
 	}
 	invs = append(f.heapLoopFrame(ind, s.Body), invs...)
+	invs = append(invs, f.deferInvariant(s)...)
 	f.line(ind, fmt.Sprintf("while %s < %s", counter, n))
 	f.line(ind+1, f.invariantHead())
 	f.line(ind+2, strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3)))
