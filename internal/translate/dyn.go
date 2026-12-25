@@ -243,11 +243,13 @@ func unnamed(tup *types.Tuple) *types.Tuple {
 
 // errImplements tells if an error in an any (the case err of GoAny) can
 // implement the interface iface: "all" if each error does (iface has only
-// Error() string), "none" if no error does, "exit" if only an
-// *exec.ExitError does, and "" if the model cannot tell.
-func (t *translator) errImplements(iface *types.Interface) string {
+// Error() string), "some" if an error of a type that the package does not know
+// can (#1071), and "" if the model cannot tell. For "some", no is the Lean list
+// of the error types that do not implement it, and exit tells if
+// *exec.ExitError does.
+func (t *translator) errImplements(iface *types.Interface) (verdict, no string, exit bool) {
 	if types.Implements(types.Universe.Lookup("error").Type(), iface) {
-		return "all"
+		return "all", "", false
 	}
 	other := false
 	for i := 0; i < iface.NumMethods(); i++ {
@@ -256,8 +258,10 @@ func (t *translator) errImplements(iface *types.Interface) string {
 		}
 	}
 	if !other {
-		return ""
+		return "", "", false
 	}
+	// The error types of the models have no other method (errorMethods).
+	known := []string{`("strconv.NumError", true)`, `("encoding/hex.InvalidByteError", false)`, `("net.ParseError", true)`}
 	// The error types of the package and of the other packages of the
 	// program.
 	errI := errorIface()
@@ -274,9 +278,15 @@ func (t *translator) errImplements(iface *types.Interface) string {
 			if !ok {
 				continue
 			}
-			for _, ty := range []types.Type{tn.Type(), types.NewPointer(tn.Type())} {
-				if types.Implements(ty, errI) && types.Implements(ty, iface) {
+			for ptr, ty := range []types.Type{tn.Type(), types.NewPointer(tn.Type())} {
+				if !types.Implements(ty, errI) {
+					continue
+				}
+				if types.Implements(ty, iface) {
 					return true
+				}
+				if p == t.pkg && t.errTypeOf(ty) == tn {
+					known = append(known, fmt.Sprintf("(%q, %t)", t.sentinelID(tn), ptr == 1))
 				}
 			}
 		}
@@ -288,12 +298,28 @@ func (t *translator) errImplements(iface *types.Interface) string {
 		return false
 	}
 	if walk(t.pkg) {
-		return ""
+		return "", "", false
 	}
-	if exitErrorImplements(iface) {
-		return "exit"
+	exit = exitErrorImplements(iface)
+	if !exit {
+		known = append(known, `("os/exec.ExitError", true)`)
 	}
-	return "none"
+	return "some", "[" + strings.Join(known, ", ") + "]", exit
+}
+
+// ifaceKey is the name of an interface in the model: its methods, with the
+// paths of the packages and without the names of the parameters. Two packages
+// give the same name to the same methods.
+func ifaceKey(iface *types.Interface) string {
+	path := func(p *types.Package) string { return p.Path() }
+	var ms []string
+	for i := 0; i < iface.NumMethods(); i++ {
+		m := iface.Method(i)
+		sig := m.Type().(*types.Signature)
+		plain := types.NewSignatureType(nil, nil, nil, unnamed(sig.Params()), unnamed(sig.Results()), sig.Variadic())
+		ms = append(ms, m.Id()+strings.TrimPrefix(types.TypeString(plain, path), "func"))
+	}
+	return strings.Join(ms, "; ")
 }
 
 // ifaceProbe gives the probe of x.(I) on an any, for an interface I: the
@@ -320,30 +346,29 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 		}
 		arms = append(arms, fmt.Sprintf("| .%s v => some (%s.%s v)", c.Ctor, leanName(it.Name()), leanName(named.Obj().Name())))
 	}
-	switch t.errImplements(iface) {
+	switch verdict, no, exit := t.errImplements(iface); verdict {
 	case "all":
 		if it != nil {
 			t.unsupported(at, "an assertion or a case of type "+name+" on an any: each error implements it, and the interface has a case only for each struct type")
 			return probe{}
 		}
 		arms = append(arms, fmt.Sprintf("| .err _ => some %s", x))
-	case "exit":
+	case "some":
+		args := fmt.Sprintf("%s %q e", no, ifaceKey(iface))
 		if it != nil {
-			t.unsupported(at, "an assertion or a case of type "+name+" on an any: *exec.ExitError implements it, and the interface has a case only for each struct type")
-			return probe{}
+			// The value of an error of an unknown type, *exec.ExitError
+			// included, is an unknown value of the interface.
+			arms = append(arms, "| .err e => Err.asIface "+args)
+			break
 		}
-		arms = append(arms, fmt.Sprintf("| .err e => if (Err.asType Exec.ExitError true e).isSome then some %s else none", x))
+		cond := "Err.implements " + args
+		if exit {
+			cond = "(Err.asType Exec.ExitError true e).isSome || " + cond
+		}
+		arms = append(arms, fmt.Sprintf("| .err e => if %s then some %s else none", cond, x))
 	case "":
 		t.unsupported(at, "an assertion or a case of type "+name+" on an any: an error in the any can implement it, and the model does not know the dynamic type of an error")
 		return probe{}
-	}
-	if len(arms) == 0 {
-		// Lean cannot infer the type of none in a match with no other arm.
-		ty := "GoAny"
-		if it != nil {
-			ty = t.leanType(target, at)
-		}
-		return probe{s: "(none : Option " + atom(ty) + ")", ok: true, opaque: it == nil}
 	}
 	arms = append(arms, "| _ => none")
 	return probe{s: fmt.Sprintf("(match %s with %s)", x, strings.Join(arms, " ")), ok: true, opaque: it == nil}
