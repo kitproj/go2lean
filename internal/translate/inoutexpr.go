@@ -22,7 +22,8 @@ import (
 //
 //   - Go always makes the call: it is not in the right side of && or ||, nor in a
 //     function literal;
-//   - no other call is before it, unless that call is made first too;
+//   - no other call is before it, also in a target, unless that call is made first
+//     too;
 //   - nothing else in the statement can read what the call writes: no use of its
 //     variable, and no variable that can hold memory. A function that writes its
 //     argument only because it locks a mutex of it is an exception (onlyLocks): in
@@ -50,7 +51,7 @@ func (f *funcCtx) hoistInout(ind int, direct *ast.CallExpr, lhs []ast.Expr, expr
 					return false
 				}
 			case *ast.CallExpr:
-				if tv := t.info.Types[m.Fun]; tv.IsType() || tv.IsBuiltin() && (isBuiltinCall(t.info, m, "len") || isBuiltinCall(t.info, m, "cap")) {
+				if t.noCall(m) {
 					return true
 				}
 				walk(m.Fun, cond)
@@ -74,6 +75,16 @@ func (f *funcCtx) hoistInout(ind int, direct *ast.CallExpr, lhs []ast.Expr, expr
 				return false
 			}
 			return true
+		})
+	}
+	// Go makes the calls in the targets of an assignment (a[f(k)] = …) before the
+	// calls of the right side.
+	for _, l := range lhs {
+		ast.Inspect(l, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && !t.noCall(c) {
+				other = c
+			}
+			return other == nil
 		})
 	}
 	for _, e := range exprs {
@@ -122,6 +133,11 @@ func (f *funcCtx) hoistInout(ind int, direct *ast.CallExpr, lhs []ast.Expr, expr
 		f.callWithWriteBack(c, nil, ind)
 		f.hoisted[c] = f.lastCallResult + proj(0, 1+n)
 	}
+}
+
+// noCall tells if c is a conversion, len or cap: no function runs.
+func (t *translator) noCall(c *ast.CallExpr) bool {
+	return t.info.Types[c.Fun].IsType() || isBuiltinCall(t.info, c, "len") || isBuiltinCall(t.info, c, "cap")
 }
 
 // plainInout tells if c is a call of a function of the program with one result

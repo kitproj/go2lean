@@ -2,7 +2,10 @@
 // where the model cannot make the call before the statement.
 package inoutexprreject
 
-import "sync"
+import (
+	"os"
+	"sync"
+)
 
 type Stack struct {
 	items []int
@@ -195,3 +198,54 @@ func UseDelete(s *Shared) int { return len(s.m) + s.Delete() }
 func UseAppend(s *Shared) int { return len(s.xs) + s.Append() }
 func UseCall(s *Shared) int   { return len(s.xs) + s.Call() }
 func UseMove(s *Shared) int   { return s.n + s.Move() }
+
+// ex can exit, so a call after it must stay after it.
+func ex(k int) int {
+	if k > 5 {
+		os.Exit(3)
+	}
+	return 0
+}
+
+func TargetIndex(k int) int {
+	x := k
+	a := [2]int{}
+	a[ex(k)] = 1 + bump(&x)
+	return a[0]
+}
+
+func TargetKey(k int) int {
+	x := k
+	m := map[int]int{}
+	m[ex(k)] = 1 + bump(&x)
+	return m[0]
+}
+
+func Targets(k int) int {
+	x, b := k, 0
+	a := [2]int{}
+	a[ex(k)], b = 1+bump(&x), 2
+	return a[0] + b
+}
+
+// TargetConv has no call before bump, so only the use of s is an error.
+func TargetConv(k int) int {
+	x := k
+	s := []int{1}
+	a := [2]int{}
+	a[int(int8(len(s)))] = 1 + bump(&x)
+	return a[1]
+}
+
+type I struct{ n int }
+
+func (i *I) inc() int {
+	i.n++
+	return i.n
+}
+
+// Recv: the receiver is &c, and c holds no memory itself.
+func Recv(k int) int {
+	c := I{k}
+	return c.n + c.inc()
+}
