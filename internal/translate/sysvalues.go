@@ -39,6 +39,9 @@ func sysValSeen(ty types.Type, seen map[types.Type]bool) bool {
 			return false
 		}
 	}
+	if sysContext(ty) || sysCancel(ty) || sysError(ty) {
+		return true // see sysctx.go
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0
@@ -294,6 +297,9 @@ func (sf *sysFunc) placeOf(e ast.Expr) (place, bool) {
 			return place{addr: a}, true
 		}
 		xt := t.info.Types[e.X].Type
+		if xt == nil {
+			break // a variable of another package
+		}
 		st, ok := xt.Underlying().(*types.Struct)
 		if !ok || !sysVal(xt) {
 			break
