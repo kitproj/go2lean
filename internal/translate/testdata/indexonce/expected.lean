@@ -13,6 +13,11 @@ structure box where
   b : Go2Lean.Builder := {}
   deriving Repr, Inhabited
 
+/-- `type point struct` -/
+structure point where
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of
 the source. -/
@@ -177,7 +182,71 @@ abbrev Order.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Two() (int, int, int)` (input.go:68) -/
+/-- `func current() int` (input.go:68) -/
+def current : (HeapM Mem) Int64 := do
+  return (← get).calls
+
+/-- The contract of `current`. -/
+abbrev current.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ current
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.calls = h0.calls) ⦄
+
+/-- `func Target() (int, int)` (input.go:71) -/
+def Target : (HeapM Mem) (Int64 × Int64) := do
+  modify fun mem => { mem with calls := 0 }
+  let mut s : (Slice Int64) := (Slice.ofList [7, 8, 9] : (Slice Int64))
+  let i := (← current)
+  let v := (← next) + (10 : Int64)
+  s ← s.set i v
+  return ((← s.get 0), (← s.get 1))
+
+/-- The contract of `Target`. -/
+abbrev Target.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Target
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func Value() (int, int)` (input.go:79) -/
+def Value : (HeapM Mem) (Int64 × Int64) := do
+  modify fun mem => { mem with calls := 0 }
+  let mut s : (Slice Int64) := (Slice.ofList [7, 8, 9] : (Slice Int64))
+  let i := (← next)
+  let v := (← current) + (10 : Int64)
+  s ← s.set i v
+  return ((← s.get 0), (← s.get 1))
+
+/-- The contract of `Value`. -/
+abbrev Value.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Value
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func Star() (int, int, int)` (input.go:88) -/
+def Star : (HeapM Mem) (Int64 × Int64 × Int64) := do
+  modify fun mem => { mem with calls := 0 }
+  let mut s : (Slice (Option point)) := (Slice.ofList [] : (Slice (Option point)))
+  let a : (Option point) := some ({ n := 1 } : point)
+  s ← s.push a
+  let b : (Option point) := some ({ n := 2 } : point)
+  s ← s.push b
+  let i := (← next)
+  let v := ((← Ptr.get (← s.get i)).n) + 1
+  s ← Slice.modify s i (fun s0 => Ptr.modify s0 (fun s1 => pure { s1 with n := v }))
+  return ((← get).calls, (← Ptr.get (← s.get 0)).n, (← Ptr.get (← s.get 1)).n)
+
+/-- The contract of `Star`. -/
+abbrev Star.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Star
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func Two() (int, int, int)` (input.go:99) -/
 def Two : (HeapM Mem) (Int64 × Int64 × Int64) := do
   modify fun mem => { mem with calls := 0 }
   let mut s : (Slice Int64) := (Slice.ofList [7, 8, 9] : (Slice Int64))
@@ -196,7 +265,7 @@ abbrev Two.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func Same(x int) (int, int)` (input.go:76) -/
+/-- `func Same(x int) (int, int)` (input.go:107) -/
 def Same (x : Int64) : GoM (Int64 × Int64) := do
   let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64)), (Slice.ofList [3] : (Slice Int64))] : (Slice (Slice Int64)))
   let i : Int64 := x &&& (7 : Int64)
@@ -211,7 +280,7 @@ abbrev Same.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ Same x ⦃ fun _ => True ⦄
 
-/-- `func Through() (int, int, int)` (input.go:85) -/
+/-- `func Through() (int, int, int)` (input.go:116) -/
 def Through : GoM (Int64 × Int64 × Int64) := do
   let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1, 2] : (Slice Int64)), (Slice.ofList [3] : (Slice Int64))] : (Slice (Slice Int64)))
   let t := 5

@@ -70,3 +70,14 @@ func Inside() int {
 func Pointer(p *[][]int) {
 	(*p)[0], (*p)[0][0] = []int{7}, 9
 }
+
+type node struct {
+	v    int
+	next *node
+}
+
+func Next() int {
+	n := &node{v: 1, next: &node{v: 2}}
+	n.next, n.next.v = &node{v: 3}, 5
+	return n.next.v
+}

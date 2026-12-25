@@ -1502,7 +1502,7 @@ func (f *funcCtx) throughTarget(l ast.Expr, before []ast.Expr) bool {
 			case *types.Slice, *types.Map, *types.Pointer:
 				_, steps := f.placeSteps(x)
 				for _, b := range before {
-					if _, sb := f.placeSteps(b); len(sb) > 0 && len(sb) <= len(steps) && f.overlap(b, x) {
+					if _, sb := f.placeSteps(b); len(sb) <= len(steps) && f.overlap(b, x) {
 						return true
 					}
 				}

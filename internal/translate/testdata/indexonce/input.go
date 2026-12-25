@@ -65,6 +65,37 @@ func Order() (int, int) {
 	return s[0], s[1]
 }
 
+func current() int { return calls }
+
+// Target reads calls before the value changes it.
+func Target() (int, int) {
+	calls = 0
+	s := []int{7, 8, 9}
+	s[current()] = next() + 10
+	return s[0], s[1]
+}
+
+// Value reads calls after the target changes it.
+func Value() (int, int) {
+	calls = 0
+	s := []int{7, 8, 9}
+	s[next()] = current() + 10
+	return s[0], s[1]
+}
+
+type point struct{ n int }
+
+func Star() (int, int, int) {
+	calls = 0
+	s := []*point{}
+	a := &point{n: 1}
+	s = append(s, a)
+	b := &point{n: 2}
+	s = append(s, b)
+	(*s[next()]).n++
+	return calls, s[0].n, s[1].n
+}
+
 func Two() (int, int, int) {
 	calls = 0
 	s := []int{7, 8, 9}
