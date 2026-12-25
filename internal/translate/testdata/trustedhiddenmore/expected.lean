@@ -324,7 +324,90 @@ abbrev AstPrint.spec : Prop :=
 axiom AstPrint.trusted : AstPrint.spec
 go_spec AstPrint.trusted
 
-/-- `func Zero(b []byte) string` (input.go:173), trusted: go2lean did not translate its body. -/
+/-- `func Length(s []byte) (r int)` (input.go:173), trusted: go2lean did not translate its body. -/
+opaque Length (s : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) :=
+  placeholder "Length" fun _ => default
+
+/-- The contract of `Length`. -/
+abbrev Length.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ Length s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Length` is trusted (//lean:trusted). -/
+axiom Length.trusted : Length.spec
+go_spec Length.trusted
+
+/-- `func LengthSlice(s []byte) (r int)` (input.go:184), trusted: go2lean did not translate its body. -/
+opaque LengthSlice (s : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) :=
+  placeholder "LengthSlice" fun _ => default
+
+/-- The contract of `LengthSlice`. -/
+abbrev LengthSlice.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ LengthSlice s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `LengthSlice` is trusted (//lean:trusted). -/
+axiom LengthSlice.trusted : LengthSlice.spec
+go_spec LengthSlice.trusted
+
+/-- `func OtherLength(s []byte, t []byte) int` (input.go:195), trusted: go2lean did not translate its body. -/
+opaque OtherLength (s : (Slice UInt8)) (t : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) :=
+  placeholder "OtherLength" fun _ => default
+
+/-- The contract of `OtherLength`. -/
+abbrev OtherLength.spec : Prop :=
+  ∀ (s : (Slice UInt8)) (t : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ OtherLength s t ⦃ fun _ _ => True ⦄
+
+/-- The contract of `OtherLength` is trusted (//lean:trusted). -/
+axiom OtherLength.trusted : OtherLength.spec
+go_spec OtherLength.trusted
+
+/-- `func one(s []byte) int` (input.go:197) -/
+def one (s : (Slice UInt8)) : GoM Int64 := do
+  return 1
+
+/-- The contract of `one`. -/
+abbrev one.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ True ⦄ one s ⦃ fun _ => True ⦄
+
+/-- `func FuncLength(s []byte) int` (input.go:201), trusted: go2lean did not translate its body. -/
+opaque FuncLength (s : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) :=
+  placeholder "FuncLength" fun _ => default
+
+/-- The contract of `FuncLength`. -/
+abbrev FuncLength.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ FuncLength s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `FuncLength` is trusted (//lean:trusted). -/
+axiom FuncLength.trusted : FuncLength.spec
+go_spec FuncLength.trusted
+
+/-- `func part(s []byte) []byte` (input.go:203) -/
+def part (s : (Slice UInt8)) : GoM (Slice UInt8) := do
+  return s
+
+/-- The contract of `part`. -/
+abbrev part.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ True ⦄ part s ⦃ fun _ => True ⦄
+
+/-- `func CallLength(s []byte) int` (input.go:207), trusted: go2lean did not translate its body. -/
+opaque CallLength (s : (Slice UInt8)) : GoIO (Int64 × (Slice UInt8)) :=
+  placeholder "CallLength" fun _ => default
+
+/-- The contract of `CallLength`. -/
+abbrev CallLength.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ CallLength s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `CallLength` is trusted (//lean:trusted). -/
+axiom CallLength.trusted : CallLength.spec
+go_spec CallLength.trusted
+
+/-- `func Zero(b []byte) string` (input.go:213), trusted: go2lean did not translate its body. -/
 opaque Zero (b : (Slice UInt8)) : GoM (GoString × (Slice UInt8)) :=
   placeholder "Zero" fun _ => default
 
@@ -337,7 +420,7 @@ abbrev Zero.spec : Prop :=
 axiom Zero.trusted : Zero.spec
 go_spec Zero.trusted
 
-/-- `func Known(n int) int` (input.go:179), trusted: go2lean did not translate its body. -/
+/-- `func Known(n int) int` (input.go:219), trusted: go2lean did not translate its body. -/
 opaque Known (n : Int64) : GoM Int64 :=
   placeholder "Known" fun _ => default
 
@@ -350,7 +433,7 @@ abbrev Known.spec : Prop :=
 axiom Known.trusted : Known.spec
 go_spec Known.trusted
 
-/-- `func ToOne(s []int) bool` (input.go:195), trusted: go2lean did not translate its body. -/
+/-- `func ToOne(s []int) bool` (input.go:235), trusted: go2lean did not translate its body. -/
 opaque ToOne (s : (Slice Int64)) : GoM Bool :=
   placeholder "ToOne" fun _ => default
 
@@ -363,7 +446,7 @@ abbrev ToOne.spec : Prop :=
 axiom ToOne.trusted : ToOne.spec
 go_spec ToOne.trusted
 
-/-- `func Tag(s []int) int` (input.go:201), trusted: go2lean did not translate its body. -/
+/-- `func Tag(s []int) int` (input.go:241), trusted: go2lean did not translate its body. -/
 opaque Tag (s : (Slice Int64)) : GoM Int64 :=
   placeholder "Tag" fun _ => default
 
@@ -376,7 +459,7 @@ abbrev Tag.spec : Prop :=
 axiom Tag.trusted : Tag.spec
 go_spec Tag.trusted
 
-/-- `func EncodeInt(n int) string` (input.go:213), trusted: go2lean did not translate its body. -/
+/-- `func EncodeInt(n int) string` (input.go:253), trusted: go2lean did not translate its body. -/
 opaque EncodeInt (n : Int64) : GoM GoString :=
   placeholder "EncodeInt" fun _ => default
 
@@ -389,7 +472,7 @@ abbrev EncodeInt.spec : Prop :=
 axiom EncodeInt.trusted : EncodeInt.spec
 go_spec EncodeInt.trusted
 
-/-- `func (e intEncoder) Encode(n int) error` (input.go:222) -/
+/-- `func (e intEncoder) Encode(n int) error` (input.go:262) -/
 def intEncoder.Encode (e : intEncoder) (n : Int64) : GoM (Option Go2Lean.Err) := do
   return (none : Option Go2Lean.Err)
 
@@ -398,7 +481,7 @@ abbrev intEncoder.Encode.spec : Prop :=
   ∀ (e : intEncoder) (n : Int64),
     ⦃ True ⦄ intEncoder.Encode e n ⦃ fun _ => True ⦄
 
-/-- `func ExprInt(n int) string` (input.go:228), trusted: go2lean did not translate its body. -/
+/-- `func ExprInt(n int) string` (input.go:268), trusted: go2lean did not translate its body. -/
 opaque ExprInt (n : Int64) : GoM GoString :=
   placeholder "ExprInt" fun _ => default
 
@@ -411,7 +494,7 @@ abbrev ExprInt.spec : Prop :=
 axiom ExprInt.trusted : ExprInt.spec
 go_spec ExprInt.trusted
 
-/-- `func Bytes(s string) int` (input.go:238), trusted: go2lean did not translate its body. -/
+/-- `func Bytes(s string) int` (input.go:278), trusted: go2lean did not translate its body. -/
 opaque Bytes (s : GoString) : GoM Int64 :=
   placeholder "Bytes" fun _ => default
 

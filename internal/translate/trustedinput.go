@@ -251,13 +251,20 @@ func (t *translator) isUnsafeCall(c *ast.CallExpr, name string) bool {
 	return ok && b.Name() == name
 }
 
-// keepsPointer tells if the pointer that c gives is only the argument of
-// unsafe.String or unsafe.Slice: what the body does with the string or the slice
-// shows the pointer only in a comparison of the slice with nil, unsafe.SliceData or
-// unsafe.StringData, and showsHidden asks about each.
+// keepsPointer tells if the pointer that c gives is only the first argument of
+// unsafe.String or unsafe.Slice, with the length of the same value: what the body
+// does with the string or the slice shows the pointer only in a comparison of the
+// slice with nil, unsafe.SliceData or unsafe.StringData, and showsHidden asks about
+// each. With another length, the call panics for nil and not for an empty slice that
+// has a capacity.
 func (b *bodyFlow) keepsPointer(c *ast.CallExpr) bool {
 	p, ok := b.parent[c].(*ast.CallExpr)
-	return ok && (b.t.isUnsafeCall(p, "String") || b.t.isUnsafeCall(p, "Slice"))
+	if !ok || !b.t.isUnsafeCall(p, "String") && !b.t.isUnsafeCall(p, "Slice") {
+		return false
+	}
+	n, ok := ast.Unparen(p.Args[1]).(*ast.CallExpr)
+	return ok && isBuiltinCall(b.t.info, n, "len") && !hasCall(b.t.info, c.Args[0]) &&
+		types.ExprString(ast.Unparen(n.Args[0])) == types.ExprString(ast.Unparen(c.Args[0]))
 }
 
 // showsEmptyMethod tells if a type of the library in showsEmpty has a method of

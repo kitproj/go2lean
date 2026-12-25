@@ -166,6 +166,46 @@ func WithParams(s []int) string { b, _ := asn1.MarshalWithParams(s, "set"); retu
 //lean:ensures true
 func AstPrint(s []int) bool { return ast.Print(token.NewFileSet(), s) == nil }
 
+// Length panics for nil, and not for make([]byte, 0, 1).
+//
+//lean:trusted
+//lean:ensures true
+func Length(s []byte) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = 9
+		}
+	}()
+	return len(unsafe.String(unsafe.SliceData(s), 1))
+}
+
+//lean:trusted
+//lean:ensures true
+func LengthSlice(s []byte) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = 9
+		}
+	}()
+	return len(unsafe.Slice(unsafe.SliceData(s), 1))
+}
+
+//lean:trusted
+//lean:ensures true
+func OtherLength(s, t []byte) int { return len(unsafe.String(unsafe.SliceData(s), len(t))) }
+
+func one(s []byte) int { return 1 }
+
+//lean:trusted
+//lean:ensures true
+func FuncLength(s []byte) int { return len(unsafe.String(unsafe.SliceData(s), one(s))) }
+
+func part(s []byte) []byte { return s }
+
+//lean:trusted
+//lean:ensures true
+func CallLength(s []byte) int { return len(unsafe.String(unsafe.SliceData(part(s)), len(part(s)))) }
+
 // Zero has a pointer that only makes the string.
 //
 //lean:trusted
