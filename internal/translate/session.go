@@ -30,11 +30,13 @@ type Session struct {
 type sharedDeps struct {
 	depFuncs  map[string]map[string][]int
 	depDeep   map[string]map[string]map[int]bool
+	depGrow   map[string]map[string]*growth
 	depRes    map[string]map[string][]map[int]bool
 	depSum    map[string]map[string]*funcSummary
-	depPairs  map[string]map[string]shareState
+	depPairs  map[string]*shareSums
 	depInputs map[string]map[string]bool
 	depModels map[string]*depModel
+	depFacts  map[factsKey]*depFacts
 
 	// fset and imp read each export file once: imp is an importer that
 	// keeps the packages that it has read, and the positions of what it
@@ -69,11 +71,13 @@ func (s *Session) attach(opts *Options) {
 		sh = &sharedDeps{
 			depFuncs:  map[string]map[string][]int{},
 			depDeep:   map[string]map[string]map[int]bool{},
+			depGrow:   map[string]map[string]*growth{},
 			depRes:    map[string]map[string][]map[int]bool{},
 			depSum:    map[string]map[string]*funcSummary{},
-			depPairs:  map[string]map[string]shareState{},
+			depPairs:  map[string]*shareSums{},
 			depInputs: map[string]map[string]bool{},
 			depModels: map[string]*depModel{},
+			depFacts:  map[factsKey]*depFacts{},
 			fset:      token.NewFileSet(),
 			exports:   map[string]string{},
 		}
@@ -90,7 +94,7 @@ func (s *Session) attach(opts *Options) {
 	opts.shared = sh
 	opts.depFuncs, opts.depDeep, opts.depRes = sh.depFuncs, sh.depDeep, sh.depRes
 	opts.depSum, opts.depInputs, opts.depModels = sh.depSum, sh.depInputs, sh.depModels
-	opts.depPairs = sh.depPairs
+	opts.depPairs, opts.depGrow, opts.depFacts = sh.depPairs, sh.depGrow, sh.depFacts
 }
 
 // moduleRoot gives the directory of the go.mod file at or above dir, or "".
