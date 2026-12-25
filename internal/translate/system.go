@@ -514,6 +514,9 @@ func (sf *sysFunc) local(obj types.Object) int {
 	if i, ok := sf.locals[obj]; ok {
 		return i
 	}
+	if name := obj.Name(); name != "" && name != "_" && !sysVarType(obj.Type()) {
+		sf.errorf(&ast.Ident{NamePos: obj.Pos()}, "the variable "+name+" of the type "+types.TypeString(obj.Type(), sf.t.qualifier))
+	}
 	i := sf.nlocals
 	sf.locals[obj] = i
 	sf.nlocals += sf.widthOf(obj)
@@ -597,6 +600,14 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 			slot, tmp := sf.local(p), sf.tmp()
 			sf.emit(sf.fd.Body, fmt.Sprintf(".alloc %d [(.var %d)]", tmp, slot))
 			sf.emit(sf.fd.Body, fmt.Sprintf(".assign %d (.var %d)", slot, tmp))
+		}
+	}
+	for i := 0; i < sig.Results().Len(); i++ {
+		// A named result starts with its zero value, and a local with 0.
+		if r := sig.Results().At(i); r.Name() != "" && r.Name() != "_" && sysVal(r.Type()) {
+			if z := sf.zero(r.Type()); z != "(.lit 0)" {
+				sf.emit(sf.fd.Body, fmt.Sprintf(".assign %d %s", sf.local(r), z))
+			}
 		}
 	}
 	sf.index = index
