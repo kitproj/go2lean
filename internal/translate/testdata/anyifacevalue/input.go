@@ -179,8 +179,8 @@ type Text string
 
 func (t Text) Error() string { return string(t) }
 
-func ConvertedError() int {
+func ConvertedError(s string) int {
 	var x any = S{}
-	x = Text("a")
+	x = Text(s)
 	return x.(Coder).Code()
 }
