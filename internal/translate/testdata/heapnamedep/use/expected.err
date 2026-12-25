@@ -1,0 +1,2 @@
+use.go:11:1: unsupported: the //lean:trusted function t1 uses a //lean:heap node and gives it to a function of another package, and gives back or keeps a value that can hold memory: go2lean does not see if the value has the address of a place in the node
+    Do this in a function that gets the values it needs and not the node, or that gives back no pointer, slice, map, function or interface.

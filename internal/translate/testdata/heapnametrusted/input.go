@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"unsafe"
 )
 
@@ -70,3 +71,42 @@ func ok11(p *P) { m := map[string]*int{}; m["a"] = &p.n; *m["a"] = 5 }
 //lean:trusted
 //lean:ensures true
 func ok12(p *P) { x := any(&p.n); *(x.(*int)) = 5 }
+
+//lean:heap
+type N struct {
+	n  int
+	xs []int
+	r  *N
+}
+
+//lean:trusted
+//lean:ensures true
+func ok13(p *N) int { return int(reflect.ValueOf(p).Elem().Field(0).Int()) }
+
+//lean:trusted
+//lean:ensures true
+func ok14(p *N) *N {
+	c := &N{n: (*p).n, r: p.r}
+	for _, x := range p.xs {
+		c.xs = append(c.xs, x)
+	}
+	return c
+}
+
+//lean:trusted
+//lean:ensures true
+func ok15(p, q *N) { *p = N{n: q.n} }
+
+//lean:trusted
+//lean:ensures true
+func ok17(xs []int) []int { return slices.Collect(slices.Values(xs)) }
+
+func deref[T any](x *T) T { return *x }
+
+//lean:trusted
+//lean:ensures true
+func ok18(x *int) []int { return []int{deref(x)} }
+
+//lean:trusted
+//lean:ensures true
+func ok19(p *P) int { v := *p; return v.n }

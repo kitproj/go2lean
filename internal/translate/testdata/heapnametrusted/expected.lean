@@ -27,6 +27,13 @@ structure box where
   q : (Option Int64) := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type N struct` (`//lean:heap`: its values are in the heap) -/
+structure N where
+  n : Int64 := 0
+  xs : (Slice Int64) := default
+  r : (Option (Ref N)) := none
+  deriving Repr, Inhabited
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -34,6 +41,7 @@ functions. -/
 structure Mem where
   world : World := {}
   heapP : Store P := default
+  heapN : Store N := default
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -46,7 +54,12 @@ instance : HasStore Mem P := ⟨Mem.heapP, fun h s => { h with heapP := s }, fun
 @[simp, go_simp, heap_simp] theorem Mem.setStore_P (h : Mem) (s : Store P) :
     HasStore.setStore h s = { h with heapP := s } := rfl
 
-/-- `func (c *C) inc() int` (input.go:15) -/
+instance : HasStore Mem N := ⟨Mem.heapN, fun h s => { h with heapN := s }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem Mem.store_N (h : Mem) : HasStore.store (α := N) h = h.heapN := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_N (h : Mem) (s : Store N) :
+    HasStore.setStore h s = { h with heapN := s } := rfl
+
+/-- `func (c *C) inc() int` (input.go:16) -/
 def C.inc (c : (Option C)) : GoM (Int64 × (Option C)) := do
   let mut c_1 := c
   let v := ((← Ptr.get c_1).v) + 1
@@ -58,7 +71,7 @@ abbrev C.inc.spec : Prop :=
   ∀ (c : (Option C)),
     ⦃ True ⦄ C.inc c ⦃ fun _ => True ⦄
 
-/-- `func ok1(p *P) *int` (input.go:28), trusted: go2lean did not translate its body. -/
+/-- `func ok1(p *P) *int` (input.go:29), trusted: go2lean did not translate its body. -/
 opaque ok1 (p : (Option (Ref P))) : (HeapM Mem) (Option Int64) :=
   placeholder "ok1" fun _ => default
 
@@ -68,13 +81,14 @@ abbrev ok1.spec : Prop :=
     ⦃ fun h => h = h0 ∧ True ⦄ ok1 p
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
-        (h.heapP = h0.heapP) ⦄
+        (h.heapP = h0.heapP) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok1` is trusted (//lean:trusted). -/
 axiom ok1.trusted : ok1.spec
 go_spec ok1.trusted
 
-/-- `func ok2(p *P) []int` (input.go:32), trusted: go2lean did not translate its body. -/
+/-- `func ok2(p *P) []int` (input.go:33), trusted: go2lean did not translate its body. -/
 opaque ok2 (p : (Option (Ref P))) : (HeapM Mem) (Slice Int64) :=
   placeholder "ok2" fun _ => default
 
@@ -84,13 +98,14 @@ abbrev ok2.spec : Prop :=
     ⦃ fun h => h = h0 ∧ True ⦄ ok2 p
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
-        (h.heapP = h0.heapP) ⦄
+        (h.heapP = h0.heapP) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok2` is trusted (//lean:trusted). -/
 axiom ok2.trusted : ok2.spec
 go_spec ok2.trusted
 
-/-- `func ok3(p *P) *P` (input.go:36), trusted: go2lean did not translate its body. -/
+/-- `func ok3(p *P) *P` (input.go:37), trusted: go2lean did not translate its body. -/
 opaque ok3 (p : (Option (Ref P))) : GoM (Option (Ref P)) :=
   placeholder "ok3" fun _ => default
 
@@ -103,7 +118,7 @@ abbrev ok3.spec : Prop :=
 axiom ok3.trusted : ok3.spec
 go_spec ok3.trusted
 
-/-- `func ok4(b []byte, p *P) error` (input.go:40), trusted: go2lean did not translate its body. -/
+/-- `func ok4(b []byte, p *P) error` (input.go:41), trusted: go2lean did not translate its body. -/
 opaque ok4 (b : (Slice UInt8)) (p : (Option (Ref P))) : (HeapM Mem) (Option Go2Lean.Err) :=
   placeholder "ok4" fun _ => default
 
@@ -114,13 +129,14 @@ abbrev ok4.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok4` is trusted (//lean:trusted). -/
 axiom ok4.trusted : ok4.spec
 go_spec ok4.trusted
 
-/-- `func ok5(s string, p *P) (int, error)` (input.go:44), trusted: go2lean did not translate its body. -/
+/-- `func ok5(s string, p *P) (int, error)` (input.go:45), trusted: go2lean did not translate its body. -/
 opaque ok5 (s : GoString) (p : (Option (Ref P))) : (HeapM Mem) (Int64 × (Option Go2Lean.Err)) :=
   placeholder "ok5" fun _ => default
 
@@ -130,13 +146,14 @@ abbrev ok5.spec : Prop :=
     ⦃ fun h => h = h0 ∧ True ⦄ ok5 s p
     ⦃ fun _ h => True ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok5` is trusted (//lean:trusted). -/
 axiom ok5.trusted : ok5.spec
 go_spec ok5.trusted
 
-/-- `func ok6(p *P) int` (input.go:48), trusted: go2lean did not translate its body. -/
+/-- `func ok6(p *P) int` (input.go:49), trusted: go2lean did not translate its body. -/
 opaque ok6 (p : (Option (Ref P))) : (HeapM Mem) Int64 :=
   placeholder "ok6" fun _ => default
 
@@ -147,13 +164,14 @@ abbrev ok6.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok6` is trusted (//lean:trusted). -/
 axiom ok6.trusted : ok6.spec
 go_spec ok6.trusted
 
-/-- `func ok7(p *P) error` (input.go:52), trusted: go2lean did not translate its body. -/
+/-- `func ok7(p *P) error` (input.go:53), trusted: go2lean did not translate its body. -/
 opaque ok7 (p : (Option (Ref P))) : (HeapM Mem) (Option Go2Lean.Err) :=
   placeholder "ok7" fun _ => default
 
@@ -164,13 +182,14 @@ abbrev ok7.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok7` is trusted (//lean:trusted). -/
 axiom ok7.trusted : ok7.spec
 go_spec ok7.trusted
 
-/-- `func ok8(p *P, b *box)` (input.go:56), trusted: go2lean did not translate its body. -/
+/-- `func ok8(p *P, b *box)` (input.go:57), trusted: go2lean did not translate its body. -/
 opaque ok8 (p : (Option (Ref P))) (b : (Option box)) : (HeapM Mem) Unit :=
   placeholder "ok8" fun _ => default
 
@@ -181,13 +200,14 @@ abbrev ok8.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok8` is trusted (//lean:trusted). -/
 axiom ok8.trusted : ok8.spec
 go_spec ok8.trusted
 
-/-- `func ok9(p *P)` (input.go:60), trusted: go2lean did not translate its body. -/
+/-- `func ok9(p *P)` (input.go:61), trusted: go2lean did not translate its body. -/
 opaque ok9 (p : (Option (Ref P))) : (HeapM Mem) Unit :=
   placeholder "ok9" fun _ => default
 
@@ -198,13 +218,14 @@ abbrev ok9.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok9` is trusted (//lean:trusted). -/
 axiom ok9.trusted : ok9.spec
 go_spec ok9.trusted
 
-/-- `func ok10(p *P)` (input.go:64), trusted: go2lean did not translate its body. -/
+/-- `func ok10(p *P)` (input.go:65), trusted: go2lean did not translate its body. -/
 opaque ok10 (p : (Option (Ref P))) : (HeapM Mem) Unit :=
   placeholder "ok10" fun _ => default
 
@@ -219,7 +240,7 @@ abbrev ok10.spec : Prop :=
 axiom ok10.trusted : ok10.spec
 go_spec ok10.trusted
 
-/-- `func ok11(p *P)` (input.go:68), trusted: go2lean did not translate its body. -/
+/-- `func ok11(p *P)` (input.go:69), trusted: go2lean did not translate its body. -/
 opaque ok11 (p : (Option (Ref P))) : (HeapM Mem) Unit :=
   placeholder "ok11" fun _ => default
 
@@ -230,13 +251,14 @@ abbrev ok11.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok11` is trusted (//lean:trusted). -/
 axiom ok11.trusted : ok11.spec
 go_spec ok11.trusted
 
-/-- `func ok12(p *P)` (input.go:72), trusted: go2lean did not translate its body. -/
+/-- `func ok12(p *P)` (input.go:73), trusted: go2lean did not translate its body. -/
 opaque ok12 (p : (Option (Ref P))) : (HeapM Mem) Unit :=
   placeholder "ok12" fun _ => default
 
@@ -247,10 +269,112 @@ abbrev ok12.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
-        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ⦄
+        (∀ r, (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).a = (h0.heapP.read r).a) ∧
+        (h.heapN = h0.heapN) ⦄
 
 /-- The contract of `ok12` is trusted (//lean:trusted). -/
 axiom ok12.trusted : ok12.spec
 go_spec ok12.trusted
+
+/-- `func ok13(p *N) int` (input.go:84), trusted: go2lean did not translate its body. -/
+opaque ok13 (p : (Option (Ref N))) : (HeapM Mem) Int64 :=
+  placeholder "ok13" fun _ => default
+
+/-- The contract of `ok13`. -/
+abbrev ok13.spec : Prop :=
+  ∀ (p : (Option (Ref N))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ ok13 p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ⦄
+
+/-- The contract of `ok13` is trusted (//lean:trusted). -/
+axiom ok13.trusted : ok13.spec
+go_spec ok13.trusted
+
+/-- `func ok14(p *N) *N` (input.go:88), trusted: go2lean did not translate its body. -/
+opaque ok14 (p : (Option (Ref N))) : (HeapM Mem) (Option (Ref N)) :=
+  placeholder "ok14" fun _ => default
+
+/-- The contract of `ok14`. -/
+abbrev ok14.spec : Prop :=
+  ∀ (p : (Option (Ref N))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ ok14 p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ⦄
+
+/-- The contract of `ok14` is trusted (//lean:trusted). -/
+axiom ok14.trusted : ok14.spec
+go_spec ok14.trusted
+
+/-- `func ok15(p *N, q *N)` (input.go:98), trusted: go2lean did not translate its body. -/
+opaque ok15 (p : (Option (Ref N))) (q : (Option (Ref N))) : (HeapM Mem) Unit :=
+  placeholder "ok15" fun _ => default
+
+/-- The contract of `ok15`. -/
+abbrev ok15.spec : Prop :=
+  ∀ (p : (Option (Ref N))) (q : (Option (Ref N))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ ok15 p q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapN.next = h0.heapN.next) ⦄
+
+/-- The contract of `ok15` is trusted (//lean:trusted). -/
+axiom ok15.trusted : ok15.spec
+go_spec ok15.trusted
+
+/-- `func ok17(xs []int) []int` (input.go:102), trusted: go2lean did not translate its body. -/
+opaque ok17 (xs : (Slice Int64)) : GoM ((Slice Int64) × (Slice Int64)) :=
+  placeholder "ok17" fun _ => default
+
+/-- The contract of `ok17`. -/
+abbrev ok17.spec : Prop :=
+  ∀ (xs : (Slice Int64)),
+    ⦃ True ⦄ ok17 xs ⦃ fun _ => True ⦄
+
+/-- The contract of `ok17` is trusted (//lean:trusted). -/
+axiom ok17.trusted : ok17.spec
+go_spec ok17.trusted
+
+/-- `func deref[T any](x *T) T` (input.go:104) -/
+def deref {T : Type} [Inhabited T] (x : (Option T)) : GoM T := do
+  return (← Ptr.get x)
+
+/-- The contract of `deref`. -/
+abbrev deref.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (x : (Option T)),
+    ⦃ True ⦄ deref (T := T) x ⦃ fun _ => True ⦄
+
+/-- `func ok18(x *int) []int` (input.go:108), trusted: go2lean did not translate its body. -/
+opaque ok18 (x : (Option Int64)) : GoM (Slice Int64) :=
+  placeholder "ok18" fun _ => default
+
+/-- The contract of `ok18`. -/
+abbrev ok18.spec : Prop :=
+  ∀ (x : (Option Int64)),
+    ⦃ True ⦄ ok18 x ⦃ fun _ => True ⦄
+
+/-- The contract of `ok18` is trusted (//lean:trusted). -/
+axiom ok18.trusted : ok18.spec
+go_spec ok18.trusted
+
+/-- `func ok19(p *P) int` (input.go:112), trusted: go2lean did not translate its body. -/
+opaque ok19 (p : (Option (Ref P))) : (HeapM Mem) Int64 :=
+  placeholder "ok19" fun _ => default
+
+/-- The contract of `ok19`. -/
+abbrev ok19.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ ok19 p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapN = h0.heapN) ⦄
+
+/-- The contract of `ok19` is trusted (//lean:trusted). -/
+axiom ok19.trusted : ok19.spec
+go_spec ok19.trusted
 
 end heapnametrusted

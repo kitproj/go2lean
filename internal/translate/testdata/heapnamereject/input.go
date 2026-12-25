@@ -146,3 +146,22 @@ func EntryOther() int {
 	dropOther(m)
 	return *q
 }
+
+type S struct{ next *P }
+
+//lean:heap
+type W struct{ s S }
+
+func (s *S) setn() { s.next = node(9) }
+
+func method(w *W) { w.s.setn() }
+
+// PathMethod changes the path by a method with a pointer receiver.
+//
+//lean:ensures true
+func PathMethod() int {
+	w := &W{s: S{next: node(4)}}
+	q := &w.s.next.n
+	method(w)
+	return *q
+}
