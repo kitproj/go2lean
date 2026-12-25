@@ -103,6 +103,69 @@ func Html(s []int) string {
 //lean:ensures true
 func Indent(s []int) string { b, _ := json.MarshalIndent(s, "", " "); return string(b) }
 
+type encoder interface{ Encode(any) error }
+
+// Value uses a method of an interface as a value.
+//
+//lean:trusted
+//lean:ensures true
+func Value(s []int) string {
+	var sb strings.Builder
+	var e encoder = json.NewEncoder(&sb)
+	f := e.Encode
+	_ = f(s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Expr(s []int) string {
+	var sb strings.Builder
+	_ = encoder.Encode(json.NewEncoder(&sb), s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func ExprType(s []int) string {
+	var sb strings.Builder
+	_ = (*json.Encoder).Encode(json.NewEncoder(&sb), s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Raw(s []byte) string { b, _ := json.RawMessage(s).MarshalJSON(); return string(b) }
+
+//lean:trusted
+//lean:ensures true
+func RawIface(s []byte) string {
+	var m json.Marshaler = json.RawMessage(s)
+	b, _ := m.MarshalJSON()
+	return string(b)
+}
+
+//lean:trusted
+//lean:ensures true
+func RawExpr(s []byte) string {
+	b, _ := json.RawMessage.MarshalJSON(json.RawMessage(s))
+	return string(b)
+}
+
+//lean:trusted
+//lean:ensures true
+func StringPointer(s []byte) bool {
+	return unsafe.StringData(unsafe.String(unsafe.SliceData(s), len(s))) == nil
+}
+
+//lean:trusted
+//lean:ensures true
+func WithParams(s []int) string { b, _ := asn1.MarshalWithParams(s, "set"); return string(b) }
+
+//lean:trusted
+//lean:ensures true
+func AstPrint(s []int) bool { return ast.Print(token.NewFileSet(), s) == nil }
+
 // Zero has a pointer that only makes the string.
 //
 //lean:trusted
@@ -157,3 +220,19 @@ func EncodeInt(n int) string {
 type intEncoder struct{ n int }
 
 func (e intEncoder) Encode(n int) error { return nil }
+
+// ExprInt has no slice for the encoder.
+//
+//lean:trusted
+//lean:ensures true
+func ExprInt(n int) string {
+	var sb strings.Builder
+	_ = (*json.Encoder).Encode(json.NewEncoder(&sb), struct{ N int }{n})
+	return sb.String()
+}
+
+// Bytes makes a slice of the bytes of a string.
+//
+//lean:trusted
+//lean:ensures true
+func Bytes(s string) int { return len(unsafe.Slice(unsafe.StringData(s), len(s))) }

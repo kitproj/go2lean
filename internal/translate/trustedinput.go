@@ -109,7 +109,7 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 // not nil.
 var showsEmpty = map[string][]string{
 	"encoding/asn1": {"Marshal", "MarshalWithParams"},
-	"encoding/json": {"Marshal", "MarshalIndent", "Encoder.Encode"},
+	"encoding/json": {"Marshal", "MarshalIndent", "Encoder.Encode", "RawMessage.MarshalJSON"},
 	"encoding/xml":  {"Marshal", "MarshalIndent", "Encoder.Encode", "Encoder.EncodeElement"},
 	"go/ast":        {"Fprint", "Print"},
 	"html/template": {"Template.Execute", "Template.ExecuteTemplate"},
@@ -141,11 +141,12 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 		if t.pointerOfEmpty(n) {
 			return !t.nilFactOf(n.Args[0]) && !b.keepsPointer(n)
 		}
-		fn := t.callee(n)
-		if fn != nil && fn.Type().(*types.Signature).Recv() != nil && types.IsInterface(fn.Type().(*types.Signature).Recv().Type()) {
-			// A value of the library can be behind the interface.
-			return showsEmptyMethod(fn.Name()) && slices.ContainsFunc(n.Args, t.hidesNil)
+		if t.isUnsafeCall(n, "StringData") {
+			// The pointer of an empty string is nil or not, as the one of the slice
+			// that the string is from.
+			return !b.keepsPointer(n)
 		}
+		fn, args := t.calledWith(n)
 		if fn == nil || !canShowEmpty(fn) {
 			return false
 		}
@@ -155,13 +156,35 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 				return false
 			}
 		}
-		return slices.ContainsFunc(n.Args, t.hidesNil) && !b.showsNothing(n, fn)
+		return slices.ContainsFunc(args, t.hidesNil) && !b.showsNothing(n, fn)
 	case *ast.Ident:
 		// The function as a value: go2lean does not follow the calls of it.
 		fn, ok := t.info.Uses[n].(*types.Func)
 		return ok && canShowEmpty(fn) && b.callOf(n) == nil
 	}
 	return false
+}
+
+// calledWith gives the function or the method that c calls, and the values that it can
+// show: the arguments, and for MarshalJSON the receiver. It also follows a method expression:
+// (*json.Encoder).Encode(e, s).
+func (t *translator) calledWith(c *ast.CallExpr) (*types.Func, []ast.Expr) {
+	if fn := t.callee(c); fn != nil {
+		if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Name() == "MarshalJSON" {
+			return fn, append([]ast.Expr{sel.X}, c.Args...)
+		}
+		return fn, c.Args
+	}
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+		if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodExpr {
+			fn := s.Obj().(*types.Func)
+			if fn.Name() != "MarshalJSON" && len(c.Args) > 0 {
+				return fn, c.Args[1:]
+			}
+			return fn, c.Args
+		}
+	}
+	return nil, nil
 }
 
 // quietValue are the methods of reflect.Value that give or write the same for a
@@ -229,8 +252,9 @@ func (t *translator) isUnsafeCall(c *ast.CallExpr, name string) bool {
 }
 
 // keepsPointer tells if the pointer that c gives is only the argument of
-// unsafe.String or unsafe.Slice: a string and a slice of no bytes show no pointer,
-// and a comparison of the slice with nil is one of its own.
+// unsafe.String or unsafe.Slice: what the body does with the string or the slice
+// shows the pointer only in a comparison of the slice with nil, unsafe.SliceData or
+// unsafe.StringData, and showsHidden asks about each.
 func (b *bodyFlow) keepsPointer(c *ast.CallExpr) bool {
 	p, ok := b.parent[c].(*ast.CallExpr)
 	return ok && (b.t.isUnsafeCall(p, "String") || b.t.isUnsafeCall(p, "Slice"))
@@ -250,8 +274,12 @@ func showsEmptyMethod(name string) bool {
 }
 
 // canShowEmpty tells if fn is a function of the standard library that can show
-// which empty slice an argument is.
+// which empty slice an argument is, or a method of an interface that can have a
+// value of the library with such a method.
 func canShowEmpty(fn *types.Func) bool {
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
+		return showsEmptyMethod(fn.Name())
+	}
 	if fn.Pkg() == nil {
 		return false
 	}

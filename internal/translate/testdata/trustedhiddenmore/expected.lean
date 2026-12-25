@@ -17,6 +17,14 @@ structure intEncoder where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type encoder interface`: the struct types of the package that implement it, or nil. -/
+inductive encoder where
+  | nil
+  deriving Inhabited
+
+@[simp, go_simp] def encoder.isNil : encoder → Bool
+  | .nil => true
+
 /-- `func Switch(s []int) bool` (input.go:25), trusted: go2lean did not translate its body. -/
 opaque Switch (s : (Slice Int64)) : GoIO Bool :=
   placeholder "Switch" fun _ => default
@@ -199,7 +207,124 @@ abbrev Indent.spec : Prop :=
 axiom Indent.trusted : Indent.spec
 go_spec Indent.trusted
 
-/-- `func Zero(b []byte) string` (input.go:110), trusted: go2lean did not translate its body. -/
+/-- `func Value(s []int) string` (input.go:112), trusted: go2lean did not translate its body. -/
+opaque Value (s : (Slice Int64)) : GoIO (GoString × (Slice Int64)) :=
+  placeholder "Value" fun _ => default
+
+/-- The contract of `Value`. -/
+abbrev Value.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ fun _ => True ⦄ Value s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Value` is trusted (//lean:trusted). -/
+axiom Value.trusted : Value.spec
+go_spec Value.trusted
+
+/-- `func Expr(s []int) string` (input.go:122), trusted: go2lean did not translate its body. -/
+opaque Expr (s : (Slice Int64)) : GoIO (GoString × (Slice Int64)) :=
+  placeholder "Expr" fun _ => default
+
+/-- The contract of `Expr`. -/
+abbrev Expr.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ fun _ => True ⦄ Expr s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Expr` is trusted (//lean:trusted). -/
+axiom Expr.trusted : Expr.spec
+go_spec Expr.trusted
+
+/-- `func ExprType(s []int) string` (input.go:130), trusted: go2lean did not translate its body. -/
+opaque ExprType (s : (Slice Int64)) : GoIO (GoString × (Slice Int64)) :=
+  placeholder "ExprType" fun _ => default
+
+/-- The contract of `ExprType`. -/
+abbrev ExprType.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ fun _ => True ⦄ ExprType s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `ExprType` is trusted (//lean:trusted). -/
+axiom ExprType.trusted : ExprType.spec
+go_spec ExprType.trusted
+
+/-- `func Raw(s []byte) string` (input.go:138), trusted: go2lean did not translate its body. -/
+opaque Raw (s : (Slice UInt8)) : GoIO (GoString × (Slice UInt8)) :=
+  placeholder "Raw" fun _ => default
+
+/-- The contract of `Raw`. -/
+abbrev Raw.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ Raw s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Raw` is trusted (//lean:trusted). -/
+axiom Raw.trusted : Raw.spec
+go_spec Raw.trusted
+
+/-- `func RawIface(s []byte) string` (input.go:142), trusted: go2lean did not translate its body. -/
+opaque RawIface (s : (Slice UInt8)) : GoIO (GoString × (Slice UInt8)) :=
+  placeholder "RawIface" fun _ => default
+
+/-- The contract of `RawIface`. -/
+abbrev RawIface.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ RawIface s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `RawIface` is trusted (//lean:trusted). -/
+axiom RawIface.trusted : RawIface.spec
+go_spec RawIface.trusted
+
+/-- `func RawExpr(s []byte) string` (input.go:150), trusted: go2lean did not translate its body. -/
+opaque RawExpr (s : (Slice UInt8)) : GoIO (GoString × (Slice UInt8)) :=
+  placeholder "RawExpr" fun _ => default
+
+/-- The contract of `RawExpr`. -/
+abbrev RawExpr.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ RawExpr s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `RawExpr` is trusted (//lean:trusted). -/
+axiom RawExpr.trusted : RawExpr.spec
+go_spec RawExpr.trusted
+
+/-- `func StringPointer(s []byte) bool` (input.go:157), trusted: go2lean did not translate its body. -/
+opaque StringPointer (s : (Slice UInt8)) : GoIO (Bool × (Slice UInt8)) :=
+  placeholder "StringPointer" fun _ => default
+
+/-- The contract of `StringPointer`. -/
+abbrev StringPointer.spec : Prop :=
+  ∀ (s : (Slice UInt8)),
+    ⦃ fun _ => True ⦄ StringPointer s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `StringPointer` is trusted (//lean:trusted). -/
+axiom StringPointer.trusted : StringPointer.spec
+go_spec StringPointer.trusted
+
+/-- `func WithParams(s []int) string` (input.go:163), trusted: go2lean did not translate its body. -/
+opaque WithParams (s : (Slice Int64)) : GoIO (GoString × (Slice Int64)) :=
+  placeholder "WithParams" fun _ => default
+
+/-- The contract of `WithParams`. -/
+abbrev WithParams.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ fun _ => True ⦄ WithParams s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `WithParams` is trusted (//lean:trusted). -/
+axiom WithParams.trusted : WithParams.spec
+go_spec WithParams.trusted
+
+/-- `func AstPrint(s []int) bool` (input.go:167), trusted: go2lean did not translate its body. -/
+opaque AstPrint (s : (Slice Int64)) : GoIO (Bool × (Slice Int64)) :=
+  placeholder "AstPrint" fun _ => default
+
+/-- The contract of `AstPrint`. -/
+abbrev AstPrint.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ fun _ => True ⦄ AstPrint s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `AstPrint` is trusted (//lean:trusted). -/
+axiom AstPrint.trusted : AstPrint.spec
+go_spec AstPrint.trusted
+
+/-- `func Zero(b []byte) string` (input.go:173), trusted: go2lean did not translate its body. -/
 opaque Zero (b : (Slice UInt8)) : GoM (GoString × (Slice UInt8)) :=
   placeholder "Zero" fun _ => default
 
@@ -212,7 +337,7 @@ abbrev Zero.spec : Prop :=
 axiom Zero.trusted : Zero.spec
 go_spec Zero.trusted
 
-/-- `func Known(n int) int` (input.go:116), trusted: go2lean did not translate its body. -/
+/-- `func Known(n int) int` (input.go:179), trusted: go2lean did not translate its body. -/
 opaque Known (n : Int64) : GoM Int64 :=
   placeholder "Known" fun _ => default
 
@@ -225,7 +350,7 @@ abbrev Known.spec : Prop :=
 axiom Known.trusted : Known.spec
 go_spec Known.trusted
 
-/-- `func ToOne(s []int) bool` (input.go:132), trusted: go2lean did not translate its body. -/
+/-- `func ToOne(s []int) bool` (input.go:195), trusted: go2lean did not translate its body. -/
 opaque ToOne (s : (Slice Int64)) : GoM Bool :=
   placeholder "ToOne" fun _ => default
 
@@ -238,7 +363,7 @@ abbrev ToOne.spec : Prop :=
 axiom ToOne.trusted : ToOne.spec
 go_spec ToOne.trusted
 
-/-- `func Tag(s []int) int` (input.go:138), trusted: go2lean did not translate its body. -/
+/-- `func Tag(s []int) int` (input.go:201), trusted: go2lean did not translate its body. -/
 opaque Tag (s : (Slice Int64)) : GoM Int64 :=
   placeholder "Tag" fun _ => default
 
@@ -251,7 +376,7 @@ abbrev Tag.spec : Prop :=
 axiom Tag.trusted : Tag.spec
 go_spec Tag.trusted
 
-/-- `func EncodeInt(n int) string` (input.go:150), trusted: go2lean did not translate its body. -/
+/-- `func EncodeInt(n int) string` (input.go:213), trusted: go2lean did not translate its body. -/
 opaque EncodeInt (n : Int64) : GoM GoString :=
   placeholder "EncodeInt" fun _ => default
 
@@ -264,7 +389,7 @@ abbrev EncodeInt.spec : Prop :=
 axiom EncodeInt.trusted : EncodeInt.spec
 go_spec EncodeInt.trusted
 
-/-- `func (e intEncoder) Encode(n int) error` (input.go:159) -/
+/-- `func (e intEncoder) Encode(n int) error` (input.go:222) -/
 def intEncoder.Encode (e : intEncoder) (n : Int64) : GoM (Option Go2Lean.Err) := do
   return (none : Option Go2Lean.Err)
 
@@ -272,5 +397,31 @@ def intEncoder.Encode (e : intEncoder) (n : Int64) : GoM (Option Go2Lean.Err) :=
 abbrev intEncoder.Encode.spec : Prop :=
   ∀ (e : intEncoder) (n : Int64),
     ⦃ True ⦄ intEncoder.Encode e n ⦃ fun _ => True ⦄
+
+/-- `func ExprInt(n int) string` (input.go:228), trusted: go2lean did not translate its body. -/
+opaque ExprInt (n : Int64) : GoM GoString :=
+  placeholder "ExprInt" fun _ => default
+
+/-- The contract of `ExprInt`. -/
+abbrev ExprInt.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ ExprInt n ⦃ fun _ => True ⦄
+
+/-- The contract of `ExprInt` is trusted (//lean:trusted). -/
+axiom ExprInt.trusted : ExprInt.spec
+go_spec ExprInt.trusted
+
+/-- `func Bytes(s string) int` (input.go:238), trusted: go2lean did not translate its body. -/
+opaque Bytes (s : GoString) : GoM Int64 :=
+  placeholder "Bytes" fun _ => default
+
+/-- The contract of `Bytes`. -/
+abbrev Bytes.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ True ⦄ Bytes s ⦃ fun _ => True ⦄
+
+/-- The contract of `Bytes` is trusted (//lean:trusted). -/
+axiom Bytes.trusted : Bytes.spec
+go_spec Bytes.trusted
 
 end trustedhiddenmore
