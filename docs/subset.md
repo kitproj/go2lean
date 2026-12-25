@@ -222,7 +222,7 @@ The translator does not make a copy. Each use of the name is a use of the place:
 
 These are errors, and the alias is then the error of the rules above:
 
-- a new value of the root or of a step of the path while the alias is live (`a = b`, `l.head = m`, `s.items = nil` for `e := &s.items[0]`), also through a call that writes it, `&a`, or another alias of it;
+- a new value of the root or of a step of the path while the alias is live (`a = b`, `l.head = m`, `s.items = nil` for `e := &s.items[0]`), also through a call that writes it, `&a`, or another alias of it. For a path through a `//lean:heap` node (`q := &p.next.n`), a write of the same field of any node of the type is an error, also in a called function (issue #1096);
 - `append` to the root while the alias is live, because `append` can move the elements;
 - a new value of the alias itself (`p = &y`), and a use other than a read, a write or a call through it: a return of it, a store of it, a copy of it, a range over it, an `append` to it, and a use in a function literal, a `defer` or a `go`;
 - an alias whose name is also the name of another variable of the function, a function with `goto`, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
@@ -241,6 +241,7 @@ The caller of a function whose result is a place of a parameter takes the result
 
 - `&x` or a method with a pointer receiver on a value, if the function keeps the pointer, or if its result can hold it or share its memory. The result can share it if the program reads only its length or compares it with nil (`len(t.Command()) > 0`), because nothing keeps the result;
 - a call whose result is a function value that holds the memory of an argument, unless the call is called at once (`h(p)()`) or its result is not used: in Go the function reads the memory as it is when it runs, and the model has the value at the call;
+- `return &p.n`, where `p` points to a `//lean:heap` node: other pointers to the node reach the place after the return. A `//lean:trusted` function whose result, or another value that lives after the call, can hold such an address is an error too (issue #1095);
 - `return &x` of a parameter that is not a pointer, of a variable of the package, or in a function with `defer`; and a return of a place of a parameter as an interface value (`error`, `any`).
 
 The summaries are in `internal/translate/keeps.go`.

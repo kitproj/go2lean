@@ -1,0 +1,28 @@
+input.go:22:28: unsupported: the address of a place in a //lean:heap node as a result (it is a second name for the place, and the model gives a copy)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:26:1: unsupported: the //lean:trusted function t1 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:30:1: unsupported: the //lean:trusted function t2 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:30:30: unsupported: return of a slice expression shares memory with the caller
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:34:1: unsupported: the //lean:trusted function t3 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:38:1: unsupported: the //lean:trusted function t4 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:42:1: unsupported: the //lean:trusted function t5 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:46:1: unsupported: the //lean:trusted function t6 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:50:1: unsupported: the //lean:trusted function t7 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:54:1: unsupported: the //lean:trusted function t8 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:58:1: unsupported: the //lean:trusted function t9 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:62:1: unsupported: the //lean:trusted function t10 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:66:1: unsupported: the //lean:trusted function t11 can give back the address of a place in a //lean:heap node: it is a second name for the place, and the model gives a copy
+    Return the value or the node.
+input.go:66:1: unsupported: the //lean:trusted function t11 can write memory that it gives away after it returns, in a goroutine or through a value that the library keeps: the model of a call has no effect after its return (issue #906)
+    Wait for the goroutine: go2lean sees it for a local sync.WaitGroup w, with w.Add(1) before the go statement, defer w.Done() first in the goroutine, and w.Wait() as a statement of the function body.
