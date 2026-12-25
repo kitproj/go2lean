@@ -41,8 +41,6 @@ type nodeUses struct {
 	wild    bool                // the code uses unsafe: a type says nothing of the memory
 	method  bool                // a method value has a node: it reads the node when it runs
 	shares  bool                // a slice or a map of a node gets a second name
-	named   bool                // another value gets a slice or a map of a node
-	stores  bool                // a node gets a slice or a map
 	globals map[*types.Var]bool // the package-level variables that the code names
 
 	// The function calls a function value with a node, and has a function value whose code
@@ -67,7 +65,6 @@ func (t *translator) newNodeUses(fn *types.Func) *nodeUses {
 	if u.foreignCall && u.foreignValue {
 		u.unseen = "a method of another package"
 	}
-	u.shares = u.shares || u.named && u.stores
 	return u
 }
 
@@ -149,8 +146,17 @@ func (u *nodeUses) look(b *bodyFlow, visit func(*types.Func)) {
 				if _, ok := ast.Unparen(l).(*ast.StarExpr); ok || !mayShare(t.typeOf(l)) || !t.throughNode(l) {
 					continue // *p = v: v is a new node, or copiesNode gives the error
 				}
-				u.stores = true
 				u.shares = u.shares || len(n.Lhs) != len(n.Rhs) || !t.freshContainer(n.Rhs[i], l)
+			}
+		case *ast.CompositeLit:
+			if !t.nodePtr(types.NewPointer(t.typeOf(n))) {
+				break
+			}
+			for _, el := range n.Elts {
+				if kv, ok := el.(*ast.KeyValueExpr); ok {
+					el = kv.Value
+				}
+				u.shares = u.shares || mayShare(t.typeOf(el)) && !t.freshContainer(el, nil)
 			}
 		case *ast.CallExpr:
 			if id := identOf(n.Fun); id != nil {
@@ -196,7 +202,6 @@ func (u *nodeUses) container(b *bodyFlow, e ast.Expr) {
 		return // *p: see copiesNode
 	}
 	if ty != nil && mayShare(ty) && t.throughNode(e) && !u.safePlace(b, e) {
-		u.named = true
 		u.expose(ty)
 	}
 }

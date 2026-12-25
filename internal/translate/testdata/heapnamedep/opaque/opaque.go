@@ -56,3 +56,11 @@ func t9(g G) H { return H{g.First().(*int)} }
 //lean:trusted
 //lean:ensures true
 func t10(p *P) H { return H{lib.FromContext(context.WithValue(context.Background(), 1, p)).(*int)} }
+
+type E struct{ P *P }
+
+func (E) Error() string { return "" }
+
+//lean:trusted
+//lean:ensures true
+func t11(p *P) H { var err error = E{p}; return H{lib.First(err).(*int)} }

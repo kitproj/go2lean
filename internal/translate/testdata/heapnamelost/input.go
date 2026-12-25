@@ -212,3 +212,17 @@ func typeSwitch(p *P) H {
 //lean:trusted
 //lean:ensures true
 func appended(p *P) []byte { x := append(p.b[:0], 1); return x }
+
+//lean:trusted
+//lean:ensures true
+func declared(p *P) H { var x = &p.n; return H{x} }
+
+//lean:trusted
+//lean:ensures true
+func compacted(p *P) []byte { return slices.Compact(p.b[:]) }
+
+func (c *C) add() { c.v++ }
+
+//lean:trusted
+//lean:ensures true
+func goMethod(p *P) H { go p.c.add(); return H{} }
