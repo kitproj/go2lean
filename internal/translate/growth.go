@@ -243,7 +243,7 @@ func (t *translator) callGrowth(c *ast.CallExpr) []argGrowth {
 			r.appends = r.appends || growthHas(g.appends, k)
 			r.shrinks = r.shrinks || growthHas(g.shrinks, k)
 		}
-		if (r.appends || r.shrinks) && holdsSlice(t.typeOf(a)) {
+		if (r.appends || r.shrinks) && reachesSlice(t.typeOf(a)) {
 			out = append(out, r)
 		}
 	}
@@ -317,7 +317,7 @@ func (t *translator) callbackGrowth(c *ast.CallExpr, fn *types.Func) []argGrowth
 				held = types.NewStruct([]*types.Var{types.NewField(0, nil, "k", u.Key(), false), types.NewField(0, nil, "v", u.Elem(), false)}, nil)
 			}
 		}
-		if holdsSlice(held) {
+		if reachesSlice(held) {
 			out = append(out, argGrowth{e: a, appends: len(sum.appends) > 0, shrinks: len(sum.shrinks) > 0})
 		}
 	}
@@ -406,11 +406,11 @@ func hasMethods(ty types.Type) bool {
 	return types.NewMethodSet(types.NewPointer(ty)).Len() > 0
 }
 
-// holdsSlice tells whether an append to a slice that a value of the type ty
+// reachesSlice tells whether an append to a slice that a value of the type ty
 // can reach is possible: a pointer to a struct of integers has none.
-func holdsSlice(ty types.Type) bool { return holdsSliceIn(ty, map[types.Type]bool{}) }
+func reachesSlice(ty types.Type) bool { return reachesSliceIn(ty, map[types.Type]bool{}) }
 
-func holdsSliceIn(ty types.Type, seen map[types.Type]bool) bool {
+func reachesSliceIn(ty types.Type, seen map[types.Type]bool) bool {
 	if ty == nil || seen[ty] || !mayHold(ty) {
 		return false
 	}
@@ -424,14 +424,14 @@ func holdsSliceIn(ty types.Type, seen map[types.Type]bool) bool {
 	seen[ty] = true
 	switch u := ty.Underlying().(type) {
 	case *types.Pointer:
-		return holdsSliceIn(u.Elem(), seen)
+		return reachesSliceIn(u.Elem(), seen)
 	case *types.Array:
-		return holdsSliceIn(u.Elem(), seen)
+		return reachesSliceIn(u.Elem(), seen)
 	case *types.Map:
-		return holdsSliceIn(u.Key(), seen) || holdsSliceIn(u.Elem(), seen)
+		return reachesSliceIn(u.Key(), seen) || reachesSliceIn(u.Elem(), seen)
 	case *types.Struct:
 		for i := range u.NumFields() {
-			if holdsSliceIn(u.Field(i).Type(), seen) {
+			if reachesSliceIn(u.Field(i).Type(), seen) {
 				return true
 			}
 		}
