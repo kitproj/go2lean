@@ -24,7 +24,11 @@ import (
 // not pure; deplocal prints them itself, so each reason is the one of the
 // method. iface.Code is pure for its own package only. Run with -update to
 // write the expected files.
+// It sees the errors of the guard also where the callee has no model: see
+// TestFmtNoModel.
 func TestFmtCross(t *testing.T) {
+	allCrossErrors = true
+	defer func() { allCrossErrors = false }()
 	for _, pkg := range []string{"show", "more", "ok", "localtype", "tupdep", "depok", "depbad", "wrapdep", "deplocal", "localiface", "localfield", "embed", "localdepold", "localdepbool", "anon", "anoncross",
 		"reachclosed", "reachnamed", "reachembed", "reachlocal", "reachunwrap", "reachdep", "reachok",
 		"unexp", "unexperr", "bodyonly", "bodysees", "ifacefield", "crossfield",
@@ -48,6 +52,19 @@ func TestFmtCross(t *testing.T) {
 			golden.Check(t, dir, gen, err)
 		})
 	}
+}
+
+// TestFmtNoModel checks that a call with no model gives one error, not those of
+// the values that it gets, and that the error of a print names the expression
+// with values that go2lean does not know (issue #1048).
+func TestFmtNoModel(t *testing.T) {
+	dir := filepath.Join("testdata", "fmtcross", "origin")
+	res, err := Dir(dir, Options{})
+	var gen string
+	if err == nil {
+		gen = res.Gen
+	}
+	golden.Check(t, dir, gen, err)
 }
 
 // TestFmtExt translates the packages of testdata/fmtext, which print or call

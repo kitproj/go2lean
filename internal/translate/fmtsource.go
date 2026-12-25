@@ -70,7 +70,8 @@ type srcWalk struct {
 	seenRes map[resKey]bool
 	out     sources
 	// need is what the values need of the program.
-	need srcNeed
+	need    srcNeed
+	unknown ast.Expr // the first expression with unknown values
 	// shared tells that other code can have the value that the walk follows.
 	shared bool
 }
@@ -170,10 +171,14 @@ func (t *translator) knownHook(e ast.Expr) (hook string, holder types.Type, know
 	if !t.isInterfaceExpr(e) {
 		return "", nil, false
 	}
-	tys, ok := t.sources(e, srcPrint)
-	if !ok {
+	w := t.newSrcWalk(srcPrint)
+	if !w.expr(e) || !t.holds(w.need) {
+		if w.unknown != ast.Unparen(e) {
+			t.fmtOrigin = w.unknown
+		}
 		return "", nil, false
 	}
+	tys := w.out.types
 	for _, ty := range tys {
 		if h, holder := t.fmtHookOf(ty, map[types.Type]bool{}); h != "" {
 			return h, holder, true
@@ -192,8 +197,36 @@ func (t *translator) isInterfaceExpr(e ast.Expr) bool {
 // expr adds the types of the values of e, and gives false if it does not know
 // them.
 func (w *srcWalk) expr(e ast.Expr) bool {
-	t := w.t
 	e = ast.Unparen(e)
+	return w.known(e, w.exprTypes(e))
+}
+
+// known gives ok, and keeps e, the first expression with unknown values, for the
+// message of the error (originText).
+func (w *srcWalk) known(e ast.Expr, ok bool) bool {
+	if !ok && w.unknown == nil {
+		w.unknown = e
+	}
+	return ok
+}
+
+// originText names t.fmtOrigin, the expression from which an argument of a print
+// can have a value that go2lean does not know (issue #1048).
+func (t *translator) originText() string {
+	e := t.fmtOrigin
+	if e == nil {
+		return ""
+	}
+	text := types.ExprString(e)
+	if c, ok := e.(*ast.CallExpr); ok {
+		text = types.ExprString(c.Fun) + "(...)"
+	}
+	return " (go2lean does not know which values " + text + " gives, at " + t.filePos(e.Pos()) + ", so each type of the program counts)"
+}
+
+// exprTypes is expr for e without parentheses.
+func (w *srcWalk) exprTypes(e ast.Expr) bool {
+	t := w.t
 	if isNil(t.info, e) {
 		return true
 	}
@@ -364,9 +397,9 @@ func (w *srcWalk) value(s localValue) bool {
 	}
 	switch e := ast.Unparen(s.e).(type) {
 	case *ast.CallExpr:
-		return w.call(e, s.i)
+		return w.known(e, w.call(e, s.i))
 	case *ast.UnaryExpr:
-		return w.received(e.X) // x, ok := <-ch
+		return w.known(e, w.received(e.X)) // x, ok := <-ch
 	}
 	return false
 }

@@ -542,6 +542,7 @@ type translator struct {
 	// localUse is the result of localUses, and stdErrWrites the one of
 	// programWritesStd, once computed.
 	localUse     map[types.Object]*localUse
+	fmtOrigin    ast.Expr // the expression with unknown values of an argument of a print (originText)
 	stdErrWrites *stdWrites
 	// nodeParents has the node around each node of the declaration nodeDecl
 	// (nodeParent, fmtlast.go).
