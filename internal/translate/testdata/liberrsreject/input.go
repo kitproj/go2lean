@@ -88,3 +88,19 @@ func Exited(x any) bool {
 func Hijacked(err error) bool { return errors.Is(err, http.ErrHijacked) }
 
 func Set() { context.Canceled = errors.New("x") }
+
+// Writes to a field that the model does not have.
+func SetNil(e exec.ExitError) int {
+	e.Stderr = nil
+	return e.ExitCode()
+}
+
+func SetBytes(e exec.ExitError) int {
+	e.Stderr = []byte("abc")
+	return e.ExitCode()
+}
+
+func SetByte(e exec.ExitError) int {
+	e.Stderr[0] = 1
+	return e.ExitCode()
+}
