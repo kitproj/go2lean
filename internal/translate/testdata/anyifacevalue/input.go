@@ -129,3 +129,47 @@ func Copied(y any) int {
 	var x any = y
 	return x.(Coder).Code()
 }
+
+// The := assigns to the parameter, which holds an error before it.
+func Redeclared(x any) int {
+	n := x.(Coder).Code()
+	x, y := 3, 7
+	_ = x
+	return n + y
+}
+
+func RedeclaredValue(x any) int {
+	c := x.(Coder)
+	x, y := S{1}, 7
+	_ = x
+	return c.Code() + y
+}
+
+func RedeclaredOk(x any) int {
+	if c, ok := x.(Coder); ok {
+		return c.Code()
+	}
+	x, y := 3, 7
+	_ = x
+	return y
+}
+
+func Literal(err error) int {
+	f := func(x any) int {
+		n := x.(Coder).Code()
+		x, y := S{1}, 7
+		_ = x
+		return n + y
+	}
+	return f(err)
+}
+
+func Converted(err error) int {
+	x := any(err)
+	return x.(Coder).Code()
+}
+
+func ConvertedTwice(y any) int {
+	x := any(any(y))
+	return x.(Coder).Code()
+}

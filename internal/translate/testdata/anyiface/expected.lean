@@ -247,4 +247,28 @@ abbrev Mk.spec : Prop :=
   ∀ (i : Int64),
     ⦃ True ⦄ Mk i ⦃ fun _ => True ⦄
 
+/-- `func Converted(n int) int` (input.go:112) -/
+def Converted (n : Int64) : GoM Int64 := do
+  let x : GoAny := GoAny.Sq ({ S := n } : Sq)
+  return (← Shape.Area (← match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none) with | some asv => pure asv | none => throw (.panic "interface conversion")))
+
+/-- The contract of `Converted`. -/
+abbrev Converted.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Converted n ⦃ fun _ => True ⦄
+
+/-- `func Assigned(n int) int` (input.go:118) -/
+def Assigned (n : Int64) : GoM Int64 := do
+  let mut x : GoAny := GoAny.Sq ({ S := n } : Sq)
+  let t := (GoAny.Rect ({ W := n, H := 1 } : Rect))
+  let t_1 := 7
+  x := t
+  let y : Int64 := t_1
+  return (← Shape.Area (← match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none) with | some asv => pure asv | none => throw (.panic "interface conversion"))) + y
+
+/-- The contract of `Assigned`. -/
+abbrev Assigned.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Assigned n ⦃ fun _ => True ⦄
+
 end anyiface

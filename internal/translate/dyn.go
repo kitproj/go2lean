@@ -398,9 +398,15 @@ func (f *funcCtx) holdsNoError(e ast.Expr) bool {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		return ok && (t.info.Uses[id] == v || t.info.Defs[id] == v)
 	}
-	safe := func(e ast.Expr) bool {
+	var safe func(e ast.Expr) bool
+	safe = func(e ast.Expr) bool {
 		if isNil(t.info, e) {
 			return true
+		}
+		if c, ok := ast.Unparen(e).(*ast.CallExpr); ok && len(c.Args) == 1 {
+			if tv := t.info.Types[c.Fun]; tv.IsType() && isAny(tv.Type) {
+				return safe(c.Args[0]) // any(S{})
+			}
 		}
 		ty := t.info.Types[e].Type
 		return ty != nil && !types.IsInterface(ty) && !types.Implements(ty, errorIface())
@@ -418,7 +424,9 @@ func (f *funcCtx) holdsNoError(e ast.Expr) bool {
 		case *ast.AssignStmt:
 			for i, l := range n.Lhs {
 				if is(l) {
-					declared = declared || n.Tok == token.DEFINE
+					// x, y := 1, 2 only assigns to a parameter x.
+					id, _ := ast.Unparen(l).(*ast.Ident)
+					declared = declared || t.info.Defs[id] == v
 					good = good && len(n.Lhs) == len(n.Rhs) && safe(n.Rhs[i])
 				}
 			}

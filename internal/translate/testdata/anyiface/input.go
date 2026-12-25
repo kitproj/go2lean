@@ -108,3 +108,15 @@ func Mk(i int) any {
 	}
 	return nil
 }
+
+func Converted(n int) int {
+	x := any(Sq{S: n})
+	return x.(Shape).Area()
+}
+
+// The := declares y and assigns to x, which this function declares.
+func Assigned(n int) int {
+	x := any(Sq{S: n})
+	x, y := Rect{W: n, H: 1}, 7
+	return x.(Shape).Area() + y
+}
