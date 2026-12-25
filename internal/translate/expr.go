@@ -481,8 +481,8 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 				return val{s: f.sliceNil(e, x, e.Op == token.NEQ)}
 			}
 		}
-		if isSysPtr(xt) || isSysPtr(t.info.Types[e.Y].Type) {
-			return val{s: t.unsupported(e, "comparison of an *os.File (the model has no nil *os.File)")}
+		if why := t.sysCompare(e); why != "" {
+			return val{s: t.unsupported(e, why)}
 		}
 		if isHeapPtr(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
 			// Two addresses of the heap (issue #90).
