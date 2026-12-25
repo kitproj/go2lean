@@ -175,3 +175,14 @@ func Alone(x any) int {
 	}
 	return 7
 }
+
+// *exec.ExitError implements the interface, which has no case for it: the
+// value for an error is unknown.
+type Coder interface{ ExitCode() int }
+
+func CodeOf(x any) int {
+	if c, ok := x.(Coder); ok {
+		return c.ExitCode()
+	}
+	return -2
+}

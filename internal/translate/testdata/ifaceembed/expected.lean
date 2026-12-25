@@ -164,7 +164,7 @@ abbrev asReader.spec : Prop :=
 
 /-- `func viaAny(x any) int` (input.go:29) -/
 def viaAny (x : GoAny) : GoM Int64 := do
-  let r := match (match x with | .Dev v => some (Both.Dev v) | _ => none) with | some v => (v, true) | none => (Both.nil, false)
+  let r := match (match x with | .Dev v => some (Both.Dev v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Close() int; Read() int" e | _ => none) with | some v => (v, true) | none => (Both.nil, false)
   let b : Both := r.1
   let ok : Bool := r.2
   if ok then

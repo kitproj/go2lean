@@ -121,7 +121,7 @@ abbrev Name.String.spec : Prop :=
 
 /-- `func AreaOf(x any) int` (input.go:31) -/
 def AreaOf (x : GoAny) : GoM Int64 := do
-  let r := match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none) with | some v => (v, true) | none => (Shape.nil, false)
+  let r := match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Area() int" e | _ => none) with | some v => (v, true) | none => (Shape.nil, false)
   let s : Shape := r.1
   let ok : Bool := r.2
   if ok then
@@ -135,7 +135,7 @@ abbrev AreaOf.spec : Prop :=
 
 /-- `func MustArea(x any) int` (input.go:38) -/
 def MustArea (x : GoAny) : GoM Int64 := do
-  return (← Shape.Area (← match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none) with | some asv => pure asv | none => throw (.panic "interface conversion")))
+  return (← Shape.Area (← match (match x with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Area() int" e | _ => none) with | some asv => pure asv | none => throw (.panic "interface conversion")))
 
 /-- The contract of `MustArea`. -/
 abbrev MustArea.spec : Prop :=
@@ -148,10 +148,10 @@ def Kind (x : GoAny) : GoM Int64 := do
   if x_1.isNil then
     let v := x_1
     return 0
-  else if let some v_1 := (match x_1 with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none) then
+  else if let some v_1 := (match x_1 with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Area() int" e | _ => none) then
     let v_2 := v_1
     return (← Shape.Area v_2)
-  else if (match x_1 with | .Name _ => some x_1 | .Rect _ => some x_1 | .err e => if (Err.asType Exec.ExitError true e).isSome then some x_1 else none | _ => none).isSome then
+  else if (match x_1 with | .Name _ => some x_1 | .Rect _ => some x_1 | .err e => if (Err.asType Exec.ExitError true e).isSome || Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true)] "String() string" e then some x_1 else none | _ => none).isSome then
     return 2
   else if let some v_3 := (GoAny.toError x_1) then
     let v_4 := some v_3
@@ -167,7 +167,7 @@ abbrev Kind.spec : Prop :=
 
 /-- `func IsStringer(x any) bool` (input.go:56) -/
 def IsStringer (x : GoAny) : GoM Bool := do
-  let r := match (match x with | .Name _ => some x | .Rect _ => some x | .err e => if (Err.asType Exec.ExitError true e).isSome then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
+  let r := match (match x with | .Name _ => some x | .Rect _ => some x | .err e => if (Err.asType Exec.ExitError true e).isSome || Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true)] "String() string" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
   return ok
 
@@ -178,7 +178,7 @@ abbrev IsStringer.spec : Prop :=
 
 /-- `func HasArea(x any) bool` (input.go:61) -/
 def HasArea (x : GoAny) : GoM Bool := do
-  let r := match (match x with | .Sq _ => some x | .Rect _ => some x | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
+  let r := match (match x with | .Sq _ => some x | .Rect _ => some x | .err e => if Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Area() int" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
   return ok
 
@@ -201,7 +201,7 @@ abbrev IsErrorLike.spec : Prop :=
 /-- `func Both(x any) int` (input.go:72) -/
 def Both (x : GoAny) : GoM Int64 := do
   let x_1 := x
-  if (match x_1 with | .Name _ => some x_1 | .Rect _ => some x_1 | .err e => if (Err.asType Exec.ExitError true e).isSome then some x_1 else none | _ => none).isSome || (match x_1 with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | _ => none).isSome then
+  if (match x_1 with | .Name _ => some x_1 | .Rect _ => some x_1 | .err e => if (Err.asType Exec.ExitError true e).isSome || Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true)] "String() string" e then some x_1 else none | _ => none).isSome || (match x_1 with | .Sq v => some (Shape.Sq v) | .Rect v => some (Shape.Rect v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "Area() int" e | _ => none).isSome then
     return 1
   else
     pure ()
