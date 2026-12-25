@@ -40,9 +40,7 @@ var last int
 //lean:may_block
 func Steps(n int8) int {
 	last++
-	k := int64(n)
-	for k != 0 {
-		k -= 2
+	for n == -128 {
 	}
 	return last
 }
