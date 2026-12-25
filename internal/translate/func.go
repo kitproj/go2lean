@@ -247,6 +247,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 
 	t.checkHeapUses(fd)
 	t.checkStateUses(fd)
+	t.checkHeapOrder(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -260,7 +261,10 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkRecursionPanic()
 	f.checkFlags()
 	if !f.trusted {
-		f.t.checkFmtHooks(f.fd.Body)
+		// (f.trusted comes later, from the contract, so a trusted body gets here.)
+		t.trustedBody = docHas(fd.Doc, "//lean:trusted")
+		t.checkFmtHooks(f.fd.Body)
+		t.trustedBody = false
 	}
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
@@ -1487,6 +1491,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 	case *ast.SelectorExpr:
 		if t.flagSetUsage(x) {
 			t.unsupported(x, "the Usage callback of flag.FlagSet")
+			return nil, nil, false
+		}
+		if name := noModelField(t.typeOf(x.X), x.Sel.Name); name != "" {
+			t.missingModel(x.Sel, "field "+name, name, 0, noModelFieldFix)
 			return nil, nil, false
 		}
 		root, steps, ok := f.path(x.X, ind)

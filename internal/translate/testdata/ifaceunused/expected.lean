@@ -83,10 +83,10 @@ abbrev assertInterfaceDevice.read.spec : Prop :=
 /-- `func typeAssertInterface() int` (input.go:19) -/
 def typeAssertInterface : GoM Int64 := do
   let x : GoAny := GoAny.assertInterfaceDevice ({ n := 5 } : assertInterfaceDevice)
-  let r := match (match x with | .assertInterfaceDevice v => some (assertInterfaceReader.assertInterfaceDevice v) | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "main.read() int" e | _ => none) with | some v => (v, true) | none => (assertInterfaceReader.nil, false)
+  let r := match (match x with | .assertInterfaceDevice v => some (assertInterfaceReader.assertInterfaceDevice v) | _ => none) with | some v => (v, true) | none => (assertInterfaceReader.nil, false)
   let reader : assertInterfaceReader := r.1
   let okReader : Bool := r.2
-  let r_1 := match (match x with | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("os/exec.ExitError", true)] "main.write() int" e | _ => none) with | some v => (v, true) | none => (assertInterfaceWriter.nil, false)
+  let r_1 := match (match x with | _ => none) with | some v => (v, true) | none => (assertInterfaceWriter.nil, false)
   let okWriter : Bool := r_1.2
   let mut score : Int64 := 0
   if okReader then

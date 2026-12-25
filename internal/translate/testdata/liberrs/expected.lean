@@ -292,18 +292,12 @@ abbrev Dyn.spec : Prop :=
   ∀ (kind : Int64),
     ⦃ True ⦄ Dyn kind ⦃ fun _ => True ⦄
 
-/-- The dispatch of `Lone.Lonely` to the implementations. -/
-@[spec] def Lone.Lonely (x : Lone) : GoM Int64 :=
-  match x with
-  | .nil => throw (.panic "invalid memory address or nil pointer dereference")
-
 /-- `func Alone(x any) int` (input.go:172) -/
 def Alone (x : GoAny) : GoM Int64 := do
-  let r := match (match x with | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:liberrs.CodeErr", false), ("local:liberrs.CodeErr", true), ("os/exec.ExitError", true)] "Lonely() int" e | _ => none) with | some v => (v, true) | none => (Lone.nil, false)
-  let l : Lone := r.1
+  let r := match (match x with | .err e => if Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:liberrs.CodeErr", false), ("local:liberrs.CodeErr", true), ("os/exec.ExitError", true)] "Lonely() int" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
   if ok then
-    return (← Lone.Lonely l)
+    return 1
   return 7
 
 /-- The contract of `Alone`. -/
@@ -311,18 +305,12 @@ abbrev Alone.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ Alone x ⦃ fun _ => True ⦄
 
-/-- The dispatch of `Coder.ExitCode` to the implementations. -/
-@[spec] def Coder.ExitCode (x : Coder) : GoM Int64 :=
-  match x with
-  | .nil => throw (.panic "invalid memory address or nil pointer dereference")
-
-/-- `func CodeOf(x any) int` (input.go:183) -/
+/-- `func CodeOf(x any) int` (input.go:182) -/
 def CodeOf (x : GoAny) : GoM Int64 := do
-  let r := match (match x with | .err e => Err.asIface [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:liberrs.CodeErr", false), ("local:liberrs.CodeErr", true)] "ExitCode() int" e | _ => none) with | some v => (v, true) | none => (Coder.nil, false)
-  let c : Coder := r.1
+  let r := match (match x with | .err e => if (Err.asType Exec.ExitError true e).isSome || Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:liberrs.CodeErr", false), ("local:liberrs.CodeErr", true)] "ExitCode() int" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
   if ok then
-    return (← Coder.ExitCode c)
+    return 1
   return -2
 
 /-- The contract of `CodeOf`. -/
@@ -330,7 +318,7 @@ abbrev CodeOf.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ CodeOf x ⦃ fun _ => True ⦄
 
-/-- `func (e Exec) ExitError() int` (input.go:194) -/
+/-- `func (e Exec) ExitError() int` (input.go:193) -/
 def Exec'.ExitError (e : Exec') : GoM Int64 := do
   return e.N
 
@@ -339,7 +327,7 @@ abbrev Exec'.ExitError.spec : Prop :=
   ∀ (e : Exec'),
     ⦃ True ⦄ Exec'.ExitError e ⦃ fun _ => True ⦄
 
-/-- `func Named(err error) int` (input.go:196) -/
+/-- `func Named(err error) int` (input.go:195) -/
 def Named (err : (Option Go2Lean.Err)) : GoM Int64 := do
   let mut e : (Option Exec.ExitError) := none
   let as ← Std.errorsAsPtr Exec.ExitError err e

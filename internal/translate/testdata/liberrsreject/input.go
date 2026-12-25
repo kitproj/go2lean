@@ -91,3 +91,19 @@ func Own(x any) bool {
 	_, ok := x.(interface{ Code() int })
 	return ok
 }
+
+// Writes to a field that the model does not have.
+func SetNil(e exec.ExitError) int {
+	e.Stderr = nil
+	return e.ExitCode()
+}
+
+func SetBytes(e exec.ExitError) int {
+	e.Stderr = []byte("abc")
+	return e.ExitCode()
+}
+
+func SetByte(e exec.ExitError) int {
+	e.Stderr[0] = 1
+	return e.ExitCode()
+}
