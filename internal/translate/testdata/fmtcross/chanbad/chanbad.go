@@ -274,6 +274,48 @@ func GenericBox() {
 }
 
 //lean:ensures true
+func Append() {
+	c := make(chan any, 1)
+	cs := append([]chan any(nil), c)
+	cs[0] <- Bad{1}
+	fmt.Println(<-c)
+}
+
+func namedResult(done chan bool) (c chan any) {
+	c = make(chan any, 1)
+	go func() {
+		fmt.Println(<-c)
+		done <- true
+	}()
+	return
+}
+
+//lean:ensures true
+func NamedResult() {
+	done := make(chan bool)
+	namedResult(done) <- Bad{1}
+	<-done
+}
+
+func namedLater(done chan bool) (c chan any) {
+	c = make(chan any, 1)
+	go printLater(c, done)
+	return
+}
+
+func printLater(c chan any, done chan bool) {
+	fmt.Println(<-c)
+	done <- true
+}
+
+//lean:ensures true
+func NamedLater() {
+	done := make(chan bool)
+	namedLater(done) <- Bad{1}
+	<-done
+}
+
+//lean:ensures true
 func Kept() {
 	c := make(chan error, 1)
 	_, err := os.Stat("/nope")

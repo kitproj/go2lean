@@ -93,8 +93,9 @@ const (
 	srcUnknown srcNeed = iota
 	// srcFree: nothing. The values have no such error.
 	srcFree
-	// srcVars: no code writes an error variable of the standard library. Each
-	// such error is new, and no other code has it (lastValue).
+	// srcVars: no code writes an error variable of the standard library. No
+	// other code has such an error (lastValue), or it is one of a variable with
+	// no interface inside, which no write can put a value of the program in.
 	srcVars
 	// srcErrors: also, no code writes an error of the standard library
 	// (stdErrorWrites).
@@ -148,14 +149,18 @@ func init() {
 	}
 }
 
-// sharedStd is the functions of cleanStd that can give one error to two calls:
-// os.Executable reads the path one time on some systems.
+// sharedStd is the functions of cleanStd that can give an error that the standard
+// library keeps, for another call, and that has an interface inside: os.Executable
+// gives the *PathError of one os.Getwd on some systems. (Others give a variable
+// such as strconv.ErrSyntax, which has only a string inside.)
 var sharedStd = map[string]bool{"os.Executable": true}
 
 // sources gives the concrete types of the values that e, an expression of the
 // body of a function of the package, can have, and ok if it knows all of them.
-func (t *translator) sources(e ast.Expr, mode srcMode) ([]types.Type, bool) {
+// shared tells that other code has the values after this use of them.
+func (t *translator) sources(e ast.Expr, mode srcMode, shared bool) ([]types.Type, bool) {
 	w := t.newSrcWalk(mode)
+	w.shared = shared
 	ok := w.expr(e) && t.holds(w.need)
 	return w.out.types, ok
 }
@@ -945,7 +950,8 @@ func (t *translator) cleanFor(fn *types.Func, i int, mode srcMode) srcNeed {
 // known, only their types count.
 func (t *translator) checkGiven(a ast.Expr, ty types.Type, callee string, pkg *types.Package) {
 	if t.isInterfaceExpr(a) {
-		if tys, ok := t.sources(a, srcGive); ok {
+		// The code can keep the value, and print it after a write of it.
+		if tys, ok := t.sources(a, srcGive, true); ok {
 			for _, ty := range tys {
 				if t.crossReject(a, ty, callee, "an argument", pkg) {
 					return
@@ -1078,7 +1084,7 @@ func opensBesides(ty types.Type, seen map[types.Type]bool) bool {
 
 // errorCallEffectOf is errorCallEffect for the call e.Error().
 func (t *translator) errorCallEffectOf(e ast.Expr) string {
-	tys, ok := t.sources(e, srcGive)
+	tys, ok := t.sources(e, srcGive, false)
 	for _, ty := range tys {
 		h, _ := t.fmtHookOf(ty, map[types.Type]bool{})
 		ok = ok && h == "" && t.errorPanic(ty) == ""

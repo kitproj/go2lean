@@ -260,7 +260,10 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkRecursionPanic()
 	f.checkFlags()
 	if !f.trusted {
-		f.t.checkFmtHooks(f.fd.Body)
+		// (f.trusted comes later, from the contract, so a trusted body gets here.)
+		t.trustedBody = docHas(fd.Doc, "//lean:trusted")
+		t.checkFmtHooks(f.fd.Body)
+		t.trustedBody = false
 	}
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
@@ -2069,7 +2072,7 @@ func (f *funcCtx) checkAliasing() {
 				if len(n.Lhs) == len(n.Rhs) && isView(r) && isSliceType(r) {
 					if _, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident); !ok {
 						rule := f.ruleOfKeptView(f.viewRoot(r), n)
-						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(se.X) == types.ExprString(n.Lhs[i]) && !hasCall(t.info, se.X) {
+						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(ast.Unparen(se.X)) == types.ExprString(ast.Unparen(n.Lhs[i])) && !hasCall(t.info, se.X) {
 							rule = RuleMove // s.items = s.items[1:]
 						}
 						if rule != RuleMove || !f.localView(r) {
@@ -2149,7 +2152,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2527,6 +2530,10 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
 	var conds []val
 	for _, e := range cc.List {
+		if isNil(f.t.info, e) {
+			conds = append(conds, val{s: f.t.unsupportedFix(e, "case nil in a switch", "case nil in a switch", "Write if x == nil { … } in place of the case.")})
+			continue
+		}
 		if tag != "" {
 			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
 		} else {

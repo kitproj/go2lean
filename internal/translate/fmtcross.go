@@ -96,8 +96,7 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 	}
 	if noModel := t.callNoModel(c); noModel != nil {
 		// The call does not translate, whatever its arguments are, so that is
-		// the error to give, once. (The body of a function with //lean:trusted,
-		// which can have such a call, does not get here.)
+		// the error to give, once.
 		n := len(t.errs)
 		defer func() {
 			if len(t.errs) == n {
@@ -161,11 +160,12 @@ var allCrossErrors = false
 // callNoModel gives the function that records the error of the call c, if c does
 // not translate since what it calls has no model: a function of another module,
 // one that the model of its package leaves out (depLeftOut), or a method of an
-// interface of another package. Else it gives nil.
+// interface of another package. Else it gives nil, also in the body of a function
+// with //lean:trusted: it can have such a call, so there the values are the error.
 func (t *translator) callNoModel(c *ast.CallExpr) func() {
 	fn := t.callee(c)
 	switch {
-	case fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || isStdPath(fn.Pkg().Path()):
+	case t.trustedBody || fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || isStdPath(fn.Pkg().Path()):
 		return nil
 	case t.otherModule(fn.Pkg()):
 		return func() { t.noModel(c, fn) }

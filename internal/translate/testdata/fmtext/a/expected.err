@@ -46,11 +46,8 @@ a.go:125:14: unsupported: an argument of fmt.Println of type error can be printe
     Make the method pure (reads of its receiver and arguments, locals, and calls of strings, strconv, fmt.Sprintf and the like; no variable of the package, no write through a pointer), or format the value yourself
 a.go:132:1: unsupported: the //lean:trusted function mkXWrapUnexp can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)
     Change the method so that it only reads its receiver, or do not give the value back.
-a.go:132:36: unsupported: call of example.org/x.WXWrapUnexp (the package has no Lean model)
-    go2lean does not model code from other modules. Options:
-    - wrap the call in a function with //lean:trusted and a contract that states what it returns
-    - copy the code you need into your module, so that go2lean translates it
-    The library owner can ship Lean for it once go2lean supports that: https://github.com/kitproj/go2lean/issues/78
+a.go:132:50: unsupported: an argument of x.WXWrapUnexp of another package has the type Bad, which can be printed by the Error method of Bad (Error method that is not pure: it writes the variable N, which is not local (a.go:16)). That code can print it with fmt, its fmt guard does not see this type, and the model of the print call does not run the method, so an effect of it (a write of a variable, a panic) is lost (issue #667)
+    Make the Error method pure, or pass a value of a type that has no such method (a string, the fields), or call a function of this package
 a.go:138:14: unsupported: an argument of fmt.Println of type error can be printed by the Error method of Bad: Error method that is not pure: it writes the variable N, which is not local (a.go:16), and the model of the call does not run it, so an effect of the method (a write of a variable, a panic) is lost (issues #642, #643) (go2lean does not know which values x.WXWrapUnexp(...) gives, at a.go:132:36, so each type of the program counts)
     Make the method pure (reads of its receiver and arguments, locals, and calls of strings, strconv, fmt.Sprintf and the like; no variable of the package, no write through a pointer), or format the value yourself
 a.go:145:1: unsupported: the //lean:trusted function mkXPrint can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)

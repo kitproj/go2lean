@@ -52,7 +52,7 @@ func (w *srcWalk) received(ch ast.Expr) bool {
 // channel that is not one of make.
 func (t *translator) channelSends(v *types.Var) (sends []ast.Expr, ok bool) {
 	u := t.localUses()[v]
-	if u == nil || !u.declared || u.other {
+	if u == nil || !u.declared || u.other || t.isNamedResult(v) {
 		return nil, false
 	}
 	for _, s := range u.values {
@@ -67,6 +67,20 @@ func (t *translator) channelSends(v *types.Var) (sends []ast.Expr, ok bool) {
 	w := &chanWalk{t: t, seen: map[*types.Var]bool{}}
 	ok = w.uses(v)
 	return w.sends, ok
+}
+
+// isNamedResult tells if v is a named result of a function, which a return with no
+// values gives to the caller.
+func (t *translator) isNamedResult(v *types.Var) (named bool) {
+	for _, f := range t.files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if ft, ok := n.(*ast.FuncType); ok && ft.Results != nil && ft.Results.Pos() <= v.Pos() && v.Pos() < ft.Results.End() {
+				named = true
+			}
+			return !named && (n == nil || n.Pos() <= v.Pos() && v.Pos() < n.End())
+		})
+	}
+	return named
 }
 
 // chanWalk collects what the code sends to a channel, by the variables that have

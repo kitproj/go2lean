@@ -22,12 +22,17 @@ import (
 //     also assigns the variable;
 //   - the function has a goto or a fallthrough.
 //
-// A new error of the standard library (cleanStd) that is in the variable is
-// private if each use between the assignment and the use only reads it, or
-// returns it, so that no other code has it: the code that could write it
-// (stdErrorWrites) does not have it. sources then needs only that the program
-// writes no error variable of the standard library, which such an error can
-// wrap.
+// An error of the standard library (cleanStd) that is in the variable is private
+// if no other code has it, so that the code that could write it (stdErrorWrites)
+// does not have it either:
+//   - the assignment gives the result of a call. After err := e, another name
+//     has the same error, before and after the assignment;
+//   - each use between the assignment and the use only reads it, or returns it;
+//   - the use is not in the call of a defer or a go statement, which runs after,
+//     or together with, the code that follows.
+//
+// sources then needs only that the program writes no error variable of the
+// standard library, which such an error can wrap.
 
 // lastValue gives the value that id, a use of a local variable v, has: v gets it
 // from def, and zero tells that it is the zero value (var err error). private
@@ -41,6 +46,9 @@ func (t *translator) lastValue(id *ast.Ident, v *types.Var) (def localValue, zer
 	// passed has the nodes that run between the assignment and the use.
 	var passed []ast.Node
 	done := func(def localValue, zero bool) (localValue, bool, bool, bool) {
+		if !zero && !def.walk && !t.isCall(def.e) || t.usedLater(id) {
+			return def, zero, false, true
+		}
 		for _, n := range passed {
 			if !t.onlyShows(n, id, v) {
 				return def, zero, false, true
@@ -125,6 +133,26 @@ func (t *translator) lastValue(id *ast.Ident, v *types.Var) (def localValue, zer
 		}
 		at = up
 	}
+}
+
+// isCall tells if e is a call, not a conversion.
+func (t *translator) isCall(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	return ok && !t.info.Types[c.Fun].IsType()
+}
+
+// usedLater tells if id is in the call of a defer or a go statement, so that the
+// code after the statement can run before the use of the value.
+func (t *translator) usedLater(id *ast.Ident) bool {
+	for n := t.nodeParent(id); n != nil; n = t.nodeParent(n) {
+		switch n.(type) {
+		case *ast.DeferStmt, *ast.GoStmt:
+			return true
+		case *ast.FuncLit:
+			return false // the code of the literal, not an argument of the call
+		}
+	}
+	return false
 }
 
 // varBody gives the body of the function that has id, a use of v, or nil if the
