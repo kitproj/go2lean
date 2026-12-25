@@ -66,3 +66,31 @@ func (p *P) count() *P { p.n++; return p }
 func Self() int { p := &P{k: 3}; p.self().k += 5; return p.k }
 
 func Once() (int, int) { p := &P{k: 3}; p.count().k = 5; return p.k, p.n }
+
+//lean:heap
+type M struct {
+	n, k int
+	m    map[string]int
+}
+
+func (p *M) up() *M { p.n++; return p }
+
+func newM() *M { return &M{k: 2, m: map[string]int{"a": 5, "b": 6}} }
+
+// The functions below call up once (issue #1072).
+
+func CommaOk() (int, bool, int) {
+	p := newM()
+	var v int
+	var ok bool
+	v, ok = p.up().m["a"]
+	return v, ok, p.n
+}
+
+func CommaOkNew() (int, bool, int) { p := newM(); v, ok := p.up().m["c"]; return v, ok, p.n }
+
+func AddOnce() (int, int) { p := newM(); p.up().k += 5; return p.k, p.n }
+
+func IncOnce() (int, int) { p := newM(); p.up().k++; return p.k, p.n }
+
+func DeleteOnce() (int, int) { p := newM(); delete(p.up().m, "a"); return len(p.m), p.n }

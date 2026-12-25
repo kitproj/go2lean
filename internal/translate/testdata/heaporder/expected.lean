@@ -26,6 +26,13 @@ structure Q where
   k : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type M struct` (`//lean:heap`: its values are in the heap) -/
+structure M where
+  n : Int64 := 0
+  k : Int64 := 0
+  m : (GoMap GoString Int64) := default
+  deriving Repr, Inhabited
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -34,6 +41,7 @@ structure Mem where
   world : World := {}
   heapP : Store P := default
   heapQ : Store Q := default
+  heapM : Store M := default
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -51,6 +59,11 @@ instance : HasStore Mem Q := ⟨Mem.heapQ, fun h s => { h with heapQ := s }, fun
 @[simp, go_simp, heap_simp] theorem Mem.setStore_Q (h : Mem) (s : Store Q) :
     HasStore.setStore h s = { h with heapQ := s } := rfl
 
+instance : HasStore Mem M := ⟨Mem.heapM, fun h s => { h with heapM := s }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem Mem.store_M (h : Mem) : HasStore.store (α := M) h = h.heapM := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_M (h : Mem) (s : Store M) :
+    HasStore.setStore h s = { h with heapM := s } := rfl
+
 /-- `func inc(p *P) int` (input.go:16) -/
 def inc (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   let v := ((← Heap.load p).n) + 1
@@ -65,7 +78,8 @@ abbrev inc.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func plus(p *P, x int) int` (input.go:18) -/
 def plus (p : (Option (Ref P))) (x : Int64) : (HeapM Mem) Int64 := do
@@ -81,7 +95,8 @@ abbrev plus.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Field(p *P) int` (input.go:21) -/
 def Field (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -95,7 +110,8 @@ abbrev Field.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Arg(p *P) int` (input.go:24) -/
 def Arg (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -109,7 +125,8 @@ abbrev Arg.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func And(p *P) bool` (input.go:27) -/
 def And (p : (Option (Ref P))) : (HeapM Mem) Bool := do
@@ -123,7 +140,8 @@ abbrev And.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Or(p *P) bool` (input.go:29) -/
 def Or (p : (Option (Ref P))) : (HeapM Mem) Bool := do
@@ -137,7 +155,8 @@ abbrev Or.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Target(p *P)` (input.go:32) -/
 def Target (p : (Option (Ref P))) : (HeapM Mem) Unit := do
@@ -153,7 +172,8 @@ abbrev Target.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Inner(p *P)` (input.go:34) -/
 def Inner (p : (Option (Ref P))) : (HeapM Mem) Unit := do
@@ -169,7 +189,8 @@ abbrev Inner.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next) ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func touch(q *Q) *Q` (input.go:39) -/
 def touch (q : (Option (Ref Q))) : (HeapM Mem) (Option (Ref Q)) := do
@@ -185,7 +206,8 @@ abbrev touch.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP = h0.heapP) ∧
         (h.heapQ.next = h0.heapQ.next) ∧
-        (∀ r, (h.heapQ.read r).k = (h0.heapQ.read r).k) ⦄
+        (∀ r, (h.heapQ.read r).k = (h0.heapQ.read r).k) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func WholeTarget(p *Q, q *Q)` (input.go:46) -/
 def WholeTarget (p : (Option (Ref Q))) (q : (Option (Ref Q))) : (HeapM Mem) Unit := do
@@ -200,7 +222,8 @@ abbrev WholeTarget.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapP = h0.heapP) ∧
-        (h.heapQ.next = h0.heapQ.next) ⦄
+        (h.heapQ.next = h0.heapQ.next) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func OfResult(q *Q) int` (input.go:48) -/
 def OfResult (q : (Option (Ref Q))) : (HeapM Mem) Int64 := do
@@ -214,7 +237,8 @@ abbrev OfResult.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP = h0.heapP) ∧
         (h.heapQ.next = h0.heapQ.next) ∧
-        (∀ r, (h.heapQ.read r).k = (h0.heapQ.read r).k) ⦄
+        (∀ r, (h.heapQ.read r).k = (h0.heapQ.read r).k) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Body(p *P) int` (input.go:51) -/
 def Body (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -231,7 +255,8 @@ abbrev Body.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Two(p *P) int` (input.go:59) -/
 def Two (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -245,7 +270,8 @@ abbrev Two.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func inner(p *P) int` (input.go:61) -/
 def inner (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -261,7 +287,8 @@ abbrev inner.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next) ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func SameField(p *P)` (input.go:64) -/
 def SameField (p : (Option (Ref P))) : (HeapM Mem) Unit := do
@@ -277,7 +304,8 @@ abbrev SameField.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next) ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func set(x *int)` (input.go:67) -/
 def set' (x : (Option Int64)) : GoM (Option Int64) := do
@@ -304,7 +332,8 @@ abbrev hit.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func AfterHit(p *P) int` (input.go:75) -/
 def AfterHit (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -319,7 +348,8 @@ abbrev AfterHit.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func OtherField(p *P) int` (input.go:78) -/
 def OtherField (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
@@ -333,7 +363,8 @@ abbrev OtherField.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func (p *P) count() *P` (input.go:80) -/
 def P.count (p : (Option (Ref P))) : (HeapM Mem) (Option (Ref P)) := do
@@ -349,12 +380,13 @@ abbrev P.count.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
-        (h.heapQ = h0.heapQ) ⦄
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
 
 /-- `func Once(p *P)` (input.go:83) -/
 def Once (p : (Option (Ref P))) : (HeapM Mem) Unit := do
-  let p_1 := (← P.count p)
-  Heap.modify p_1 (fun s0 => pure { s0 with k := 5 })
+  let i := (← P.count p)
+  Heap.modify i (fun s0 => pure { s0 with k := 5 })
   pure ()
 
 /-- The contract of `Once`. -/
@@ -365,6 +397,126 @@ abbrev Once.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP.next = h0.heapP.next) ∧
         (∀ r, (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM = h0.heapM) ⦄
+
+/-- `func (p *M) up() *M` (input.go:91) -/
+def M.up (p : (Option (Ref M))) : (HeapM Mem) (Option (Ref M)) := do
+  let v := ((← Heap.load p).n) + 1
+  Heap.modify p (fun s0 => pure { s0 with n := v })
+  return p
+
+/-- The contract of `up`. -/
+abbrev M.up.spec : Prop :=
+  ∀ (p : (Option (Ref M))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ M.up p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.heapM.next = h0.heapM.next) ∧
+        (∀ r, (h.heapM.read r).k = (h0.heapM.read r).k ∧ (h.heapM.read r).m = (h0.heapM.read r).m) ⦄
+
+/-- `func newM() *M` (input.go:93) -/
+def newM : (HeapM Mem) (Option (Ref M)) := do
+  return (← Heap.new ({ k := 2, m := (GoMap.ofList [(GoString.ofList [97], 5), (GoString.ofList [98], 6)] : (GoMap GoString Int64)) } : M))
+
+/-- The contract of `newM`. -/
+abbrev newM.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ newM
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func CommaOk() (int, bool, int)` (input.go:97) -/
+def CommaOk : (HeapM Mem) (Int64 × Bool × Int64) := do
+  let p : (Option (Ref M)) := (← newM)
+  let mut v : Int64 := 0
+  let mut ok : Bool := false
+  let i := (← Heap.load (← M.up p)).m
+  let r := (i.find (GoString.ofList [97]), i.has (GoString.ofList [97]))
+  v := r.1
+  ok := r.2
+  return (v, ok, (← Heap.load p).n)
+
+/-- The contract of `CommaOk`. -/
+abbrev CommaOk.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ CommaOk
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func CommaOkNew() (int, bool, int)` (input.go:105) -/
+def CommaOkNew : (HeapM Mem) (Int64 × Bool × Int64) := do
+  let p : (Option (Ref M)) := (← newM)
+  let i := (← Heap.load (← M.up p)).m
+  let r := (i.find (GoString.ofList [99]), i.has (GoString.ofList [99]))
+  let v : Int64 := r.1
+  let ok : Bool := r.2
+  return (v, ok, (← Heap.load p).n)
+
+/-- The contract of `CommaOkNew`. -/
+abbrev CommaOkNew.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ CommaOkNew
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func AddOnce() (int, int)` (input.go:107) -/
+def AddOnce : (HeapM Mem) (Int64 × Int64) := do
+  let p : (Option (Ref M)) := (← newM)
+  let i := (← M.up p)
+  let v := ((← Heap.load i).k) + (5 : Int64)
+  Heap.modify i (fun s0 => pure { s0 with k := v })
+  return ((← Heap.load p).k, (← Heap.load p).n)
+
+/-- The contract of `AddOnce`. -/
+abbrev AddOnce.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ AddOnce
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func IncOnce() (int, int)` (input.go:109) -/
+def IncOnce : (HeapM Mem) (Int64 × Int64) := do
+  let p : (Option (Ref M)) := (← newM)
+  let i := (← M.up p)
+  let v := ((← Heap.load i).k) + 1
+  Heap.modify i (fun s0 => pure { s0 with k := v })
+  return ((← Heap.load p).k, (← Heap.load p).n)
+
+/-- The contract of `IncOnce`. -/
+abbrev IncOnce.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ IncOnce
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func DeleteOnce() (int, int)` (input.go:111) -/
+def DeleteOnce : (HeapM Mem) (Int64 × Int64) := do
+  let p : (Option (Ref M)) := (← newM)
+  let i := (← M.up p)
+  let v := ((← Heap.load i).m).erase (GoString.ofList [97])
+  Heap.modify i (fun s0 => pure { s0 with m := v })
+  return (((← Heap.load p).m).len, (← Heap.load p).n)
+
+/-- The contract of `DeleteOnce`. -/
+abbrev DeleteOnce.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ DeleteOnce
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ∧
         (h.heapQ = h0.heapQ) ⦄
 
 end heaporder

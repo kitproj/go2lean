@@ -46,3 +46,9 @@ input.go:109:35: unsupported: a read of n.r in a statement that calls hitNested,
     Read the field in a statement of its own.
 input.go:115:48: unsupported: a read of p.n in a statement that calls up, which writes the field n of a node: Go does not say which is first
     Read the field in a statement of its own.
+input.go:128:46: unsupported: a read of n.next.v in a statement that calls adv, which writes the field v of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:130:42: unsupported: a read of n.v in a statement that calls me, which writes the field v of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:132:39: unsupported: a read of p.n in a statement that calls inc, which writes the field n of a node: Go does not say which is first
+    Read the field in a statement of its own.

@@ -113,3 +113,20 @@ type W[T any] struct{ v T }
 func (w W[T]) up(p *P) int { p.n++; return p.n }
 
 func Generic(p *P) int { w := W[int]{}; return p.n + w.up(p) }
+
+//lean:heap
+type node struct {
+	v    int
+	next *node
+	s    []int
+}
+
+func (n *node) adv() *node { n.v += 10; return n.next }
+
+func (n *node) me() *node { n.v++; return n }
+
+func CallInTarget(n *node) { n.adv().v = 7 - n.next.v }
+
+func CallBeforeIndex(n *node) { n.me().s[n.v]++ }
+
+func IndexOfTarget(p *P, x []int) { x[p.n] = inc(p) }
