@@ -448,6 +448,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	for _, f := range files {
+		dropEndBreaks(f)
+	}
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
 	}
