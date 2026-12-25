@@ -223,17 +223,9 @@ func (fl *pairFlow) writePlace(e ast.Expr) (sharePlace, bool) {
 				steps, ok := fl.indexSteps(x)
 				return p.at(steps...), ok
 			}
-			switch u := fl.t.typeOf(ast.Unparen(x.X).(*ast.SliceExpr).X).Underlying().(type) {
-			case *types.Slice:
-				return p.at("s[]"), true
-			case *types.Array:
-				return p.at("a[]"), true
-			case *types.Pointer:
-				if _, ok := u.Elem().Underlying().(*types.Array); ok {
-					return p.at("*", "a[]"), true
-				}
-			}
-			return sharePlace{}, false
+			// A write of a part of an array is an error of its own.
+			_, ok = fl.t.typeOf(ast.Unparen(x.X).(*ast.SliceExpr).X).Underlying().(*types.Slice)
+			return p.at("s[]"), ok
 		case *ast.SelectorExpr:
 			if p, ok := fl.place(e); ok {
 				return p, true

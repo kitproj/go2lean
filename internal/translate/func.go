@@ -57,6 +57,8 @@ type funcCtx struct {
 
 	loops    int // depth of loops
 	switches int // depth of switch statements in the current loop
+	// selectAt is loops and switches at the select that insideSelect looks at.
+	selectAt *[2]int
 
 	// trusted is set by //lean:trusted: the body is not translated, and the
 	// contract is an axiom.
@@ -418,6 +420,7 @@ func (f *funcCtx) deferStmt(s *ast.DeferStmt, ind int) {
 		v, ok := f.nestedDefers[s]
 		if !ok {
 			t.unsupported(s, "defer in a loop, in a function with goto or in a function literal (the number of calls at the return is known only when the program runs: put the body of the loop in a function of its own)")
+			f.insideCall(s.Call, ind)
 			return
 		}
 		n := len(f.deferred)
@@ -512,6 +515,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	fn := t.calledFunc(call)
 	if fn == nil {
 		t.unsupported(s, "defer of this call")
+		f.insideCall(call, ind)
 		return
 	}
 	effect := t.heapEff[fn.Origin()]
@@ -909,9 +913,14 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		if s.Tok == token.DEC {
 			op = token.SUB
 		}
+		f.bindIndexes(s.X, ind)
 		f.assign(s.X, f.binop(op, s.X, &ast.BasicLit{Kind: token.INT, Value: "1"}, t.info.Types[s.X].Type, s), ind)
 	case *ast.ExprStmt:
 		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
+		if u, recv := ast.Unparen(s.X).(*ast.UnaryExpr); recv && u.Op == token.ARROW {
+			f.value(u) // the error for a channel
+			return
+		}
 		if !ok {
 			t.unsupported(s, "expression statement")
 			return
@@ -959,6 +968,8 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		switch {
 		case s.Label != nil:
 			t.unsupported(s, "labels")
+		case s.Tok == token.BREAK && f.breaksSelect():
+			// The select around it has the error.
 		case s.Tok == token.BREAK && f.switches > 0:
 			t.unsupported(s, "break in a switch")
 		case (s.Tok == token.BREAK || s.Tok == token.CONTINUE) && f.loops > 0:
@@ -970,12 +981,19 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		f.rangeStmt(s, ind)
 	case *ast.GoStmt:
 		t.unsupported(s, "go statements")
-	case *ast.SendStmt, *ast.SelectStmt:
+		f.insideCall(s.Call, ind)
+	case *ast.SendStmt:
 		t.unsupported(s, "channels")
+		f.inside(func() { f.value(s.Chan) })
+		f.inside(func() { f.value(s.Value) })
+	case *ast.SelectStmt:
+		t.unsupported(s, "channels")
+		f.insideSelect(s, ind)
 	case *ast.DeferStmt:
 		f.deferStmt(s, ind)
 	case *ast.LabeledStmt:
 		t.unsupported(s, "labels")
+		f.inside(func() { f.stmt(s.Stmt, ind) })
 	case *ast.TypeSwitchStmt:
 		f.typeSwitch(s, ind)
 	default:
@@ -986,6 +1004,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 // deleteStmt translates delete(m, k).
 func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	m, k := call.Args[0], call.Args[1]
+	f.bindIndexes(m, ind)
 	if !f.t.inMapEntry(m) {
 		f.assign(m, "("+atom(f.value(m))+".erase "+atom(f.value(k))+")", ind)
 		return
@@ -999,7 +1018,45 @@ func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	f.assign(m, fmt.Sprintf("(%s.erase %s)", mv, kv), ind+1)
 }
 
-// inMapEntry tells whether the place e is in an entry of a map.
+// bindIndexes evaluates each index and key of the place e that has a call, in
+// order, before the statement that reads and writes e: s[k()]++ calls k once.
+func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.SliceExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.StarExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.IndexExpr:
+		f.bindIndexes(x.X, ind)
+		if hasCall(f.t.info, x.Index) {
+			f.bindIndex(x.Index, ind)
+		}
+	}
+}
+
+// changes tells whether the expression e calls a function that changes the
+// heap or a package-level variable, so that two calls can differ.
+func (t *translator) changes(e ast.Expr) bool {
+	eff := t.heapEffectOf(e)
+	return eff.imports || len(eff.vars)+len(eff.writes)+len(eff.allocs) > 0
+}
+
+// bindIndex gives the value of the index i a name, for each use of i in the
+// statement.
+func (f *funcCtx) bindIndex(i ast.Expr, ind int) {
+	delete(f.pre, i)
+	tn := f.tmp("i")
+	f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(i))))
+	if f.pre == nil {
+		f.pre = map[ast.Expr]string{}
+	}
+	f.pre[i] = tn
+}
+
+// inMapEntry tells whether the place e is in an entry of a map. A place
+// behind a pointer is not: a missing entry has a nil pointer, which panics.
 func (t *translator) inMapEntry(e ast.Expr) bool {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -1011,8 +1068,6 @@ func (t *translator) inMapEntry(e ast.Expr) bool {
 			}
 			e = x.X
 		case *ast.SliceExpr:
-			e = x.X
-		case *ast.StarExpr:
 			e = x.X
 		default:
 			return false
@@ -1082,12 +1137,16 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
 			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
+		f.bindIndexes(s.Lhs[0], ind)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
 	}
 
 	if !f.checkHeapAssign(s) {
 		return
+	}
+	if len(s.Lhs) == 1 && (t.changes(s.Lhs[0]) && hasCall(t.info, s.Rhs[0]) || hasCall(t.info, s.Lhs[0]) && t.changes(s.Rhs[0])) {
+		f.bindIndexes(s.Lhs[0], ind) // Go calls the functions of the target first
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
@@ -1324,9 +1383,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		}
 		root, steps, ok := f.path(x.X, ind)
 		i := f.value(x.Index)
-		if tn, ok := f.pre[x.Index]; ok {
-			i = tn
-		} else if strings.Contains(i, "(←") {
+		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
@@ -1378,7 +1435,11 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		})
 		return ok
 	}
-	for _, l := range s.Lhs {
+	for i, l := range s.Lhs {
+		if f.throughTarget(l, s.Lhs[:i]) {
+			t.unsupported(s, "a multiple assignment that assigns a place and, through it, a slice, map or pointer target (Go writes the old value of the place: write one assignment for each)")
+			return false
+		}
 		var walk func(e ast.Expr) (ref bool)
 		walk = func(e ast.Expr) bool {
 			switch x := ast.Unparen(e).(type) {
@@ -1395,13 +1456,8 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 				return true
 			case *ast.IndexExpr:
 				ref := walk(x.X)
-				if x.Index != nil && t.info.Types[x.Index].Value == nil && f.pre[x.Index] == "" && !stable(x.Index) {
-					tn := f.tmp("i")
-					f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(x.Index))))
-					if f.pre == nil {
-						f.pre = map[ast.Expr]string{}
-					}
-					f.pre[x.Index] = tn
+				if x.Index != nil && t.info.Types[x.Index].Value == nil && !stable(x.Index) {
+					f.bindIndex(x.Index, ind)
 				}
 				switch t.info.Types[x.X].Type.Underlying().(type) {
 				case *types.Array:
@@ -1422,6 +1478,38 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		}
 	}
 	return true
+}
+
+// throughTarget tells whether the target l goes through a slice, a map or a
+// pointer that one of the targets before it can hold: s[0], s[0][1] = a, 2.
+func (f *funcCtx) throughTarget(l ast.Expr, before []ast.Expr) bool {
+	for {
+		var x ast.Expr
+		switch l := ast.Unparen(l).(type) {
+		case *ast.SelectorExpr:
+			x = l.X
+		case *ast.IndexExpr:
+			x = l.X
+		case *ast.SliceExpr:
+			x = l.X
+		case *ast.StarExpr:
+			x = l.X
+		default:
+			return false
+		}
+		if ty := f.t.typeOf(x); ty != nil {
+			switch ty.Underlying().(type) {
+			case *types.Slice, *types.Map, *types.Pointer:
+				_, steps := f.placeSteps(x)
+				for _, b := range before {
+					if _, sb := f.placeSteps(b); len(sb) > 0 && len(sb) <= len(steps) && f.overlap(b, x) {
+						return true
+					}
+				}
+			}
+		}
+		l = x
+	}
 }
 
 // pathRoot gives the root variable of a path such as c.entries[i].val.
@@ -1597,6 +1685,11 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable. A package-level variable that changes is
 		// a field of the state (issue #134).
+		if types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) && f.t.changes(s.Lhs[0]) {
+			// s[next()] = append(s[next()], v): two elements.
+			f.t.unsupported(s, "append to a place with an index that calls a function that changes the program (Go calls it two times: write the index to a variable)")
+			return true
+		}
 		if spread {
 			// x.f = append(x.f, b...) (issue #94): the elements of b are
 			// copied, so x.f shares no memory with b.
@@ -1716,6 +1809,11 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	args := t.inoutArgs(call)
 	total := nres + len(args)
 	f.checkBorrows(call, args)
+	if t.stateWrite(call) != nil {
+		for _, a := range args {
+			f.bindIndexes(a, ind) // s[k()].b.WriteString(x) calls k once
+		}
+	}
 	r := f.tmp("r")
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
@@ -2630,6 +2728,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	t := f.t
 	if s.Tok == token.ASSIGN {
 		t.unsupported(s, "range with = (use :=)")
+		f.insideRange(s, ind)
 		return
 	}
 	xt := t.info.Types[s.X].Type
@@ -2641,6 +2740,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	case *types.Slice, *types.Array:
 		if hasCall(t.info, s.X) && rangeCallOf(t, s.X) == nil {
 			t.unsupported(s.X, "range over an expression with a call that is not the result of a call, or a part of it")
+			f.insideRange(s, ind)
 			return
 		}
 		// Go evaluates the range expression one time. The model reads the
@@ -2709,6 +2809,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		}
 		if !isSigned(xt) {
 			t.unsupported(s.X, "range over this type")
+			f.insideRange(s, ind)
 			return
 		}
 		n = f.tmp("n")
@@ -2728,9 +2829,11 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		// The body would be a Lean function that changes the variables
 		// around it, and a function value of the model cannot.
 		t.unsupported(s.X, "range over a function (iter.Seq, iter.Seq2): the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)")
+		f.insideRange(s, ind)
 		return
 	default:
 		t.unsupported(s.X, "range over "+types.TypeString(xt, t.qualifier))
+		f.insideRange(s, ind)
 		return
 	}
 

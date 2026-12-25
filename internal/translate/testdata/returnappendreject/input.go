@@ -155,3 +155,37 @@ func Part() int {
 	r := part(&s)
 	return r[0].n + s[0].n
 }
+
+// inLiteral: the literal can run two times, and before an append of g.
+func inLiteral(s *[]int) []int {
+	f := func() []int { return append((*s)[1:], 7) }
+	r := f()
+	*s = append(*s, 1)
+	return r
+}
+
+func Literal() int {
+	s := spare()
+	r := inLiteral(&s)
+	return r[1]
+}
+
+// inLoop goes on after the append, and the loop reads what it wrote.
+func inLoop(s *[]int) int {
+	*s = append(*s, 3)
+	n := 0
+	//lean:invariant true
+	for i, v := range *s {
+		if i == 0 {
+			t := append((*s)[:1], 9)
+			n += len(t)
+		}
+		n += v
+	}
+	return n
+}
+
+func Loop() int {
+	s := spare()
+	return inLoop(&s)
+}
