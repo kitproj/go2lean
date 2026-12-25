@@ -198,6 +198,9 @@ type Result struct {
 	Structs []*types.TypeName // the struct types, in the order of the model
 	Deps    []Dep             // the other packages of the program that it calls
 	Systems []string          // the //lean:system functions: S.system is the state machine
+	// SystemRuns has, for each of Systems, what the differential test needs
+	// to run it in Go.
+	SystemRuns []SystemRun
 	// Terminating are the systems with //lean:terminates: every execution
 	// ends with each goroutine at its end.
 	Terminating []string
@@ -548,9 +551,16 @@ type translator struct {
 	// varWrites is the result of findVarWrites, once computed.
 	varWrites map[*types.Var]string
 	// localUse is the result of localUses, and stdErrWrites the one of
-	// programWritesStdErrors, once computed.
+	// programWritesStd, once computed.
 	localUse     map[types.Object]*localUse
-	stdErrWrites *bool
+	fmtOrigin    ast.Expr // the expression with unknown values of an argument of a print (originText)
+	stdErrWrites *stdWrites
+	// trustedBody: checkFmtHooks checks the body of a function with //lean:trusted.
+	trustedBody bool
+	// nodeParents has the node around each node of the declaration nodeDecl
+	// (nodeParent, fmtlast.go).
+	nodeParents map[ast.Node]ast.Node
+	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
 	// pkgImports are the results of importsOf, by import path.
@@ -594,7 +604,8 @@ type translator struct {
 	info           *types.Info
 	opts           Options
 	// always are the //lean:always conditions of the systems (system.go).
-	always []Always
+	always  []Always
+	sysRuns []SystemRun // the systems, for the differential test
 	// The function literals of the systems, the functions of the package,
 	// and the variables that are shared memory (sysshared.go).
 	sysLits     map[*ast.FuncLit]*ast.FuncDecl
@@ -603,6 +614,7 @@ type translator struct {
 	sysCells    map[types.Object]bool
 	sysAssigned map[types.Object]bool
 	sysFlat     map[types.Object]bool // struct variables with one local for each field
+	sysGiven    map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj map[types.Object]bool // the parameters of the functions of a system
 	sysStrings  map[string]int        // the number of each string constant
 	errs        []*Error
@@ -670,6 +682,8 @@ type translator struct {
 	impls      map[*types.TypeName][]*types.TypeName
 	dispatched map[string]bool
 
+	// selfTypes has the results of containsItself.
+	selfTypes map[types.Type]bool
 	// usesAny is set when the translation needs the type GoAny (see dyn.go);
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
@@ -766,7 +780,7 @@ type translator struct {
 	// frame), and heapStores the marked types of the package, in the order
 	// of the stores of Mem.
 	heapEff    map[*types.Func]*heapEffect
-	heapUses   map[*types.Func]map[heapField]bool // heapUsesOf
+	heapUses   map[*types.Func]map[nodeField]bool // heapUsesOf
 	heapStores []*types.TypeName
 	// leanDefs are the functions with //lean:def: Lean definitions that a
 	// contract can call (defs.go).
@@ -2148,7 +2162,10 @@ func (t *translator) run() (*Result, error) {
 			}
 		}
 	}
-	res.Always = t.always
+	res.Always, res.SystemRuns = t.always, t.sysRuns
+	for i := range res.SystemRuns {
+		res.SystemRuns[i].Strings = t.sysStrings
+	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
 	t.checkUnusedDirectives()

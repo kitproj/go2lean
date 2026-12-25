@@ -285,4 +285,94 @@ abbrev Index.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.heapQ = h0.heapQ) ⦄
 
+/-- `func rest(x *int, ys ...int) int` (input.go:50) -/
+def rest (x : (Option Int64)) (ys : (Slice Int64)) : GoM (Int64 × (Option Int64)) := do
+  let mut x_1 := x
+  x_1 ← Ptr.modify x_1 (fun s0 => pure 9)
+  return (ys.len, x_1)
+
+/-- The contract of `rest`. -/
+abbrev rest.spec : Prop :=
+  ∀ (x : (Option Int64)) (ys : (Slice Int64)),
+    ⦃ True ⦄ rest x ys ⦃ fun _ => True ⦄
+
+/-- `func Variadic() (int, int)` (input.go:53) -/
+def Variadic : (HeapM Mem) (Int64 × Int64) := do
+  let p : (Option (Ref P)) := (← Heap.new ({ n := 1 } : P))
+  let r ← rest (some ((← Heap.load p).n)) (Slice.ofList [(← Heap.load p).n, (← Heap.load p).n] : (Slice Int64))
+  Heap.modify p (fun s0 => pure { s0 with n := r.2.getD default })
+  let x : Int64 := r.1
+  return (x, (← Heap.load p).n)
+
+/-- The contract of `Variadic`. -/
+abbrev Variadic.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Variadic
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.g = h0.g) ⦄
+
+/-- `func get(x *int, q *P) int` (input.go:55) -/
+def get' (x : (Option Int64)) (q : (Option (Ref P))) : (HeapM Mem) Int64 := do
+  Heap.modify q (fun s0 => pure { s0 with k := 4 })
+  return (← Ptr.get x)
+
+/-- The contract of `get`. -/
+abbrev get'.spec : Prop :=
+  ∀ (x : (Option Int64)) (q : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ get' x q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).xs = (h0.heapP.read r).xs) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.g = h0.g) ⦄
+
+/-- `func Reads() int` (input.go:58) -/
+def Reads : (HeapM Mem) Int64 := do
+  let p : (Option (Ref P)) := (← Heap.new ({ n := 1 } : P))
+  let x : Int64 := (← get' (some ((← Heap.load p).n)) p)
+  return x
+
+/-- The contract of `Reads`. -/
+abbrev Reads.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Reads
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.g = h0.g) ⦄
+
+/-- `func move(x *int, q *P) int` (input.go:63) -/
+def move (x : (Option Int64)) (q : (Option (Ref P))) : (HeapM Mem) Int64 := do
+  Heap.modify q (fun s0 => pure { s0 with next := (none : (Option (Ref P))) })
+  return (← Ptr.get x)
+
+/-- The contract of `move`. -/
+abbrev move.spec : Prop :=
+  ∀ (x : (Option Int64)) (q : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ move x q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).c = (h0.heapP.read r).c ∧ (h.heapP.read r).xs = (h0.heapP.read r).xs) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.g = h0.g) ⦄
+
+/-- `func Moved() int` (input.go:61) -/
+def Moved : (HeapM Mem) Int64 := do
+  let p : (Option (Ref P)) := (← Heap.new ({ next := (← Heap.new ({ n := 1 } : P)) } : P))
+  let x : Int64 := (← move (some ((← Heap.load ((← Heap.load p).next)).n)) p)
+  return x
+
+/-- The contract of `Moved`. -/
+abbrev Moved.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Moved
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapQ = h0.heapQ) ∧
+        (h.g = h0.g) ⦄
+
 end heapinout

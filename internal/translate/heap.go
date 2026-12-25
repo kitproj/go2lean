@@ -984,6 +984,8 @@ func (t *translator) heapWriteTarget(l ast.Expr) (*types.TypeName, string) {
 			e = ast.Unparen(x.X)
 		case *ast.IndexExpr:
 			e = ast.Unparen(x.X)
+		case *ast.SliceExpr:
+			e = ast.Unparen(x.X)
 		case *ast.StarExpr:
 			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {
 				return tn.Obj(), "*"
@@ -1057,6 +1059,14 @@ func (t *translator) bodyEffect(n ast.Node, lits bool) *heapEffect {
 						}
 					}
 				}
+			}
+			// The call writes a place of the heap that it gets the address of: set(&p.n),
+			// p.c.hit() (issue #1031).
+			for _, a := range t.inoutArgs(n) {
+				if u, ok := ast.Unparen(a).(*ast.UnaryExpr); ok && u.Op == token.AND {
+					a = u.X
+				}
+				target(a)
 			}
 			if callee := t.calledFunc(n); callee != nil {
 				e.imports = e.imports || t.depHeap(callee) != nil

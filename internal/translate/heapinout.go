@@ -15,6 +15,10 @@ import (
 // node as p, a write of q.n would be lost, and the new value of p.xs[g] would go to
 // another element if the function writes g.
 //
+// A function that only reads the place gets a copy too, and nothing is written back.
+// Then the copy is old if the function writes the field in another way: r(&p.n, p)
+// with q.n = 40 and return *x.
+//
 // go2lean compares types and fields, not nodes, as checkHeapOrder does.
 func (t *translator) checkHeapInout(fd *ast.FuncDecl) {
 	if fd.Body == nil || len(t.heapEff) == 0 {
@@ -29,23 +33,61 @@ func (t *translator) checkHeapInout(fd *ast.FuncDecl) {
 		if fn == nil || fn.Pkg() != t.pkg {
 			return true // it has no pointer to a node of this package
 		}
+		written := map[ast.Expr]bool{}
 		for _, a := range t.inoutArgs(c) {
+			written[ast.Unparen(a)] = true
 			t.checkHeapPlace(c, fn.Origin(), a)
+		}
+		for _, a := range t.placeArgs(c, fn.Origin()) {
+			if written[ast.Unparen(a)] {
+				continue
+			}
+			place := withoutAddr(a)
+			if tn, f := t.heapWriteTarget(place); tn != nil && t.callWritesPath(fn, []nodeField{{tn, f}}, true) {
+				t.rejectHeapPlace(a, fn, "writes "+nodeField{tn, f}.String()+" of a node", "")
+			}
 		}
 		return true
 	})
+}
+
+// placeArgs gives the arguments of the call c of fn, with the receiver first, that
+// can share memory with the function: not those that the call copies.
+func (t *translator) placeArgs(c *ast.CallExpr, fn *types.Func) (out []ast.Expr) {
+	sig := fn.Type().(*types.Signature)
+	args := c.Args
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && sig.Recv() != nil {
+		args = append([]ast.Expr{sel.X}, args...)
+	}
+	params := allParams(sig)
+	for i, a := range args {
+		ty := params[min(i, len(params)-1)].Type()
+		if sig.Variadic() && i >= len(params)-1 && !c.Ellipsis.IsValid() {
+			ty = ty.(*types.Slice).Elem()
+		}
+		if mayShare(ty) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// rejectHeapPlace is the error for the address a of a place in a call of fn, which
+// does what to the place.
+func (t *translator) rejectHeapPlace(a ast.Expr, fn *types.Func, what, back string) {
+	t.unsupportedFix(a, "the address of a place in a call of a function that reaches the place in another way",
+		fmt.Sprintf("the address of %s in a call of %s, which %s: the model gives the function a copy of the place%s", types.ExprString(withoutAddr(a)), fn.Name(), what, back),
+		"Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.")
 }
 
 // checkHeapPlace is checkHeapInout for the argument a of the call c of fn.
 func (t *translator) checkHeapPlace(c *ast.CallExpr, fn *types.Func, a ast.Expr) {
 	place := withoutAddr(a)
 	reject := func(what string) {
-		t.unsupportedFix(a, "the address of a place in a call of a function that reaches the place in another way",
-			fmt.Sprintf("the address of %s in a call of %s, which %s: the model gives the function a copy of the place, and writes it back after the call", types.ExprString(place), fn.Name(), what),
-			"Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.")
+		t.rejectHeapPlace(a, fn, what, ", and writes it back after the call")
 	}
 	uses := t.heapUsesOf(fn)
-	for _, h := range t.heapFieldsIn(place) {
+	for _, h := range t.nodeFieldsIn(place) {
 		for u := range uses {
 			if u.overlaps(h) {
 				reject("reads or writes " + h.String() + " of a node")
@@ -73,16 +115,11 @@ func (t *translator) checkHeapPlace(c *ast.CallExpr, fn *types.Func, a ast.Expr)
 	if tn == nil {
 		return
 	}
-	args := c.Args
-	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
-		args = append([]ast.Expr{sel.X}, args...)
-	}
-	params := allParams(fn.Type().(*types.Signature))
-	for i, o := range args {
-		if o == a || !mayShare(params[min(i, len(params)-1)].Type()) {
-			continue // the call copies a value
+	for _, o := range t.placeArgs(c, fn) {
+		if o == a {
+			continue
 		}
-		if on, of := t.heapWriteTarget(withoutAddr(o)); (heapField{on, of}).overlaps(heapField{tn, f}) {
+		if on, of := t.heapWriteTarget(withoutAddr(o)); (nodeField{on, of}).overlaps(nodeField{tn, f}) {
 			reject("gets the address of " + types.ExprString(withoutAddr(o)) + " too")
 			return
 		}
@@ -97,51 +134,26 @@ func withoutAddr(e ast.Expr) ast.Expr {
 	return e
 }
 
-// heapField is a field of a //lean:heap type, or "*" for the whole node.
-type heapField struct {
-	of   *types.TypeName
-	name string
-}
-
-func (h heapField) overlaps(o heapField) bool {
+func (h nodeField) overlaps(o nodeField) bool {
 	return h.of == o.of && (h.name == o.name || h.name == "*" || o.name == "*")
 }
 
-func (h heapField) String() string {
+func (h nodeField) String() string {
 	if h.name == "*" {
 		return "a field"
 	}
 	return "the field " + h.name
 }
 
-// heapFieldsIn gives the fields of nodes that n names: p.f, and "*" for *p.
-func (t *translator) heapFieldsIn(n ast.Node) []heapField {
-	var out []heapField
-	ast.Inspect(n, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.SelectorExpr:
-			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {
-				out = append(out, heapField{tn.Obj(), x.Sel.Name})
-			}
-		case *ast.StarExpr:
-			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {
-				out = append(out, heapField{tn.Obj(), "*"})
-			}
-		}
-		return true
-	})
-	return out
-}
-
 // heapUsesOf gives the fields of nodes that fn and the functions of the package
 // that it names read or write. An interface and a function value cannot have the
 // code of a function that uses the heap (checkHeapUses). A //lean:trusted function
 // can give a node to the library, so it uses each node that its parameters reach.
-func (t *translator) heapUsesOf(fn *types.Func) map[heapField]bool {
+func (t *translator) heapUsesOf(fn *types.Func) map[nodeField]bool {
 	if u := t.heapUses[fn]; u != nil {
 		return u
 	}
-	out := map[heapField]bool{}
+	out := map[nodeField]bool{}
 	seen := map[*types.Func]bool{}
 	var visit func(fn *types.Func)
 	visit = func(fn *types.Func) {
@@ -153,11 +165,11 @@ func (t *translator) heapUsesOf(fn *types.Func) map[heapField]bool {
 		if docHas(fd.Doc, "//lean:trusted") {
 			for _, p := range allParams(fn.Type().(*types.Signature)) {
 				for _, tn := range heapReach(p.Type(), map[types.Type]bool{}) {
-					out[heapField{tn, "*"}] = true
+					out[nodeField{tn, "*"}] = true
 				}
 			}
 		}
-		for _, h := range t.heapFieldsIn(fd.Body) {
+		for _, h := range t.nodeFieldsIn(fd.Body) {
 			out[h] = true
 		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
@@ -171,7 +183,7 @@ func (t *translator) heapUsesOf(fn *types.Func) map[heapField]bool {
 	}
 	visit(fn)
 	if t.heapUses == nil {
-		t.heapUses = map[*types.Func]map[heapField]bool{}
+		t.heapUses = map[*types.Func]map[nodeField]bool{}
 	}
 	t.heapUses[fn] = out
 	return out

@@ -46,3 +46,18 @@ func swap(x, y *int) { *x, *y = *y, *x }
 func Two() (int, int) { p := &P{n: 1, k: 2}; swap(&p.n, &p.k); return p.n, p.k }
 
 func Index() (int, int) { g = 1; a := []int{1, 2}; x := reads(&a[g]); return x, a[1] }
+
+func rest(x *int, ys ...int) int { *x = 9; return len(ys) }
+
+// Variadic copies p.n into a slice of the call.
+func Variadic() (int, int) { p := &P{n: 1}; x := rest(&p.n, p.n, p.n); return x, p.n }
+
+func get(x *int, q *P) int { q.k = 4; return *x }
+
+// Reads writes another field than the one that it reads.
+func Reads() int { p := &P{n: 1}; x := get(&p.n, p); return x }
+
+// Moved writes the path to the place, which does not change the address.
+func Moved() int { p := &P{next: &P{n: 1}}; x := move(&p.next.n, p); return x }
+
+func move(x *int, q *P) int { q.next = nil; return *x }
