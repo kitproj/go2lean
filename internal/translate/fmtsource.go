@@ -27,6 +27,7 @@ import (
 //     value that it gives is nil, or one that has no effect in any program;
 //   - errors.New, errors.Join and fmt.Errorf, by their arguments, and a call
 //     of cleanStd, whose errors have only types of the standard library;
+//   - a receive from a local channel, by its sends (fmtchan.go);
 //   - filepath.Walk and WalkDir of a function literal, by its return
 //     statements;
 //   - a variable of the standard library of type error (io.EOF), if neither
@@ -35,7 +36,7 @@ import (
 //     that nothing changes.
 //
 // All else is not known: a parameter, a field, an element, a call of an
-// interface method or of a function value, a receive, a type assertion.
+// interface method or of a function value, a type assertion.
 type sources struct {
 	types []types.Type
 }
@@ -233,6 +234,10 @@ func (w *srcWalk) expr(e ast.Expr) bool {
 			return w.expr(e.Args[0])
 		}
 		return w.call(e, 0)
+	case *ast.UnaryExpr:
+		if e.Op == token.ARROW {
+			return w.received(e.X)
+		}
 	}
 	return false
 }
@@ -357,8 +362,13 @@ func (w *srcWalk) value(s localValue) bool {
 	if s.i < 0 {
 		return w.expr(s.e)
 	}
-	c, ok := ast.Unparen(s.e).(*ast.CallExpr)
-	return ok && w.call(c, s.i)
+	switch e := ast.Unparen(s.e).(type) {
+	case *ast.CallExpr:
+		return w.call(e, s.i)
+	case *ast.UnaryExpr:
+		return w.received(e.X) // x, ok := <-ch
+	}
+	return false
 }
 
 // call adds the values of result i of the call c.
