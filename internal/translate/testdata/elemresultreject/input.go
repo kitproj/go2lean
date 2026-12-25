@@ -55,3 +55,35 @@ func Stored() int {
 	b.s[0] = 5
 	return s[1][0]
 }
+
+func same() ([]int, []int) { s := []int{1, 2}; return s, s }
+
+func zero(a, b []int) int { return 0 }
+
+// Pair: the row and x are two names that come from one call.
+func Pair() int {
+	x, y := same()
+	r := slices.MinFunc([][]int{y}, zero)
+	x[0] = 7
+	return r[0]
+}
+
+func PairVar() int {
+	x, y := same()
+	rs := [][]int{y}
+	r := slices.MaxFunc(rs, zero)
+	r[0] = 7
+	return x[0]
+}
+
+func grow(s []int) []int { return append(s, 5) }
+
+func length(s []int) int { s = grow(s); return len(s) }
+
+func Short() int {
+	x := []int{1, 2}
+	y := x[:0]
+	r := slices.MinFunc([][]int{y}, zero)
+	n := length(r)
+	return x[0]*10 + n
+}

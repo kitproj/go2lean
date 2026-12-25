@@ -20,7 +20,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	switch ty.(type) {
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		if t.containsItself(ty) {
-			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (use pointers to a //lean:heap type)")
+			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (use a field *T, as first child and next sibling, or keep the nodes in a slice or a map outside the node, with //lean:heap on T)")
 		}
 	}
 	switch ty := ty.(type) {

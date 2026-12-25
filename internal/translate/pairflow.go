@@ -909,8 +909,8 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	switch fn.Pkg().Path() + "." + funcKey(fn) {
 	case "encoding/csv.NewReader", "encoding/csv.NewWriter":
 		return shareVal{} // csv.go accepts only the uses that the model has
-	case "cmp.Or":
-		return all(false) // one of the arguments
+	case "cmp.Or", "slices.MaxFunc", "slices.MinFunc":
+		return all(false) // one of the arguments, or an element of one
 	case "fmt.Errorf", "errors.Join", "errors.Unwrap":
 		// The error holds the errors that it wraps.
 		for _, a := range args {
