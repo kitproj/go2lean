@@ -1488,17 +1488,7 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 	if sig == nil || sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
 		return args, all()
 	}
-	var rs []map[int]bool
-	ok := false
-	if fn.Pkg() == t.pkg {
-		if t.resShares == nil {
-			t.findResShares()
-		}
-		rs, ok = t.resShares[fn]
-	} else {
-		t.depInOut(fn) // analyses the package
-		rs, ok = t.opts.depRes[fn.Pkg().Path()][funcKey(fn)]
-	}
+	rs, ok := t.resSharesOf(fn)
 	switch {
 	case !ok:
 		return args, all()
@@ -1520,6 +1510,21 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 		return args, set
 	}
 	return args, rs[res]
+}
+
+// resSharesOf gives resShares of a function of the program, which is its own
+// origin.
+func (t *translator) resSharesOf(fn *types.Func) ([]map[int]bool, bool) {
+	if fn.Pkg() != t.pkg {
+		t.depInOut(fn) // analyses the package
+		rs, ok := t.opts.depRes[fn.Pkg().Path()][funcKey(fn)]
+		return rs, ok
+	}
+	if t.resShares == nil {
+		t.findResShares()
+	}
+	rs, ok := t.resShares[fn]
+	return rs, ok
 }
 
 // resultShares tells whether the result of the call c can share the memory
