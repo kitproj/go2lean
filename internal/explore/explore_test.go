@@ -347,7 +347,7 @@ func TestSyncRules(t *testing.T) {
 		n    int
 		race string
 	}{"waitgroup": {13, "WAITGROUP RACE"}, "defers": {4, ""}, "mainend": {5, "DATA RACE"}, "assigns": {21, "DATA RACE"},
-		"context": {29, "DATA RACE"}, "results": {8, ""}} {
+		"context": {29, "DATA RACE"}, "results": {9, ""}} {
 		res, err := Run(filepath.Join("testdata", dir), lean(t))
 		if err != nil {
 			t.Fatal(err)
