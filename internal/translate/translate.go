@@ -766,6 +766,7 @@ type translator struct {
 	// frame), and heapStores the marked types of the package, in the order
 	// of the stores of Mem.
 	heapEff    map[*types.Func]*heapEffect
+	heapUses   map[*types.Func]map[heapField]bool // heapUsesOf
 	heapStores []*types.TypeName
 	// leanDefs are the functions with //lean:def: Lean definitions that a
 	// contract can call (defs.go).
