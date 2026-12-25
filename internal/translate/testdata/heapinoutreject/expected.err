@@ -44,3 +44,5 @@ input.go:93:52: unsupported: the address of a variable (two names for one value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:100:63: unsupported: the address of a[g] in a call of state, which writes g: the model gives the function a copy of the place, and writes it back after the call
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
+input.go:107:43: unsupported: the address of q.c in a call of get, which gets the address of p.c too: the model gives the function a copy of the place, and writes it back after the call
+    Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.

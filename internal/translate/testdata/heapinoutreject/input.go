@@ -98,3 +98,10 @@ func (w W[T]) state(x *int) { *x = 5; g = 1 }
 
 //lean:ensures true
 func Generic() int { a := []int{0, 0}; w := W[int]{}; w.state(&a[g]); return a[0] }
+
+func (c *C) get(d *C) int { d.v = 1; return c.v }
+
+// Receiver writes the argument and reads the receiver.
+//
+//lean:ensures true
+func Receiver(p, q *P) int { x := p.c.get(&q.c); return x }
