@@ -50,7 +50,7 @@ inductive GoAny where
   | .err e => some e
   | _ => none
 
-/-- `func (e *Err) Error() string` (input.go:33) -/
+/-- `func (e *Err) Error() string` (input.go:37) -/
 def Err'.Error (e : (Option Err')) : GoM GoString := do
   return GoString.ofList [101, 114, 114]
 
@@ -90,7 +90,7 @@ abbrev A.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ A x ⦃ fun _ => True ⦄
 
-/-- `func B(x any) bool` (input.go:13) -/
+/-- `func B(x any) bool` (input.go:15) -/
 def B (x : GoAny) : GoM Bool := do
   let r := match (match x with | .err e => if Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:anyifacekey.Err", true), ("os/exec.ExitError", true)] "Get(int, strconv.NumError) int" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
@@ -101,7 +101,7 @@ abbrev B.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ B x ⦃ fun _ => True ⦄
 
-/-- `func Variadic(x any) bool` (input.go:18) -/
+/-- `func Variadic(x any) bool` (input.go:22) -/
 def Variadic (x : GoAny) : GoM Bool := do
   let r := match (match x with | .err e => if Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:anyifacekey.Err", true), ("os/exec.ExitError", true)] "Get(...int)" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
@@ -112,7 +112,7 @@ abbrev Variadic.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ Variadic x ⦃ fun _ => True ⦄
 
-/-- `func Slice(x any) bool` (input.go:23) -/
+/-- `func Slice(x any) bool` (input.go:27) -/
 def Slice' (x : GoAny) : GoM Bool := do
   let r := match (match x with | .err e => if Err.implements [("strconv.NumError", true), ("encoding/hex.InvalidByteError", false), ("net.ParseError", true), ("local:anyifacekey.Err", true), ("os/exec.ExitError", true)] "Get([]int)" e then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
   let ok : Bool := r.2
@@ -123,7 +123,7 @@ abbrev Slice'.spec : Prop :=
   ∀ (x : GoAny),
     ⦃ True ⦄ Slice' x ⦃ fun _ => True ⦄
 
-/-- `func (c Code) Error() string` (input.go:37) -/
+/-- `func (c Code) Error() string` (input.go:41) -/
 def Code.Error (c : Code) : GoM GoString := do
   return GoString.ofList [99, 111, 100, 101]
 

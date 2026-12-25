@@ -6,12 +6,16 @@ import "strconv"
 // the parameters, and tells a variadic parameter from a slice.
 
 func A(x any) bool {
-	_, ok := x.(interface{ Get(a int, b strconv.NumError) (c int) })
+	_, ok := x.(interface {
+		Get(a int, b strconv.NumError) (c int)
+	})
 	return ok
 }
 
 func B(x any) bool {
-	_, ok := x.(interface{ Get(int, strconv.NumError) int })
+	_, ok := x.(interface {
+		Get(int, strconv.NumError) int
+	})
 	return ok
 }
 
