@@ -113,6 +113,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	if tv.Value != nil {
 		return val{s: f.constant(tv, e)}
 	}
+	if tn := f.pre[e]; tn != "" {
+		return val{s: tn} // evaluated before (bindIndexes, hoistTargets)
+	}
 	switch e := e.(type) {
 	case *ast.ParenExpr:
 		v := f.expr(e.X)
@@ -781,7 +784,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				// A move (issue #87): b := append(a, v), with a not used
 				// after it. sharedCopies follows b as a copy of a.
-				if rule := f.ruleOfAppend(c); rule != RuleMove || c.Ellipsis.IsValid() || len(c.Args) < 2 || !f.appendDecl(c) {
+				if rule := f.ruleOfAppend(c); !f.returnedAppend(c) && (rule != RuleMove || c.Ellipsis.IsValid() || len(c.Args) < 2 || !f.appendDecl(c)) {
 					return val{s: t.unsupportedShared(c, "append other than a = append(a, …)", rule)}
 				}
 				cur := f.value(c.Args[0])
