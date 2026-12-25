@@ -216,6 +216,11 @@ func ReadAndOp() {
 	_, _, _, _, _, _, _, _, _, _ = ok, z, y, w, d.i, a, b, u, len(m), t
 }
 
+func (c *shared) pointer(p *int) {
+	y, z := *p, c.one()
+	_, _ = y, z
+}
+
 func (c *shared) both() (int, int64) { return c.i, c.n.Load() }
 
 //lean:system
@@ -223,9 +228,7 @@ func ReturnReadAndOp() {
 	c := &shared{}
 	c.both()
 	x := 1
-	p := &x
-	y, z := *p, c.one()
-	_, _ = y, z
+	c.pointer(&x)
 }
 
 func twoNames() ([]int, []int) { xs := []int{1}; return xs, xs }
