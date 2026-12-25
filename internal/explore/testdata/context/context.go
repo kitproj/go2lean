@@ -506,3 +506,17 @@ func EqualOK() {
 		panic("the errors")
 	}
 }
+
+func nilResults() (_ request, _ context.Context, _ context.CancelFunc, err error) { return }
+
+// A return with no values gives nil, also for a result that is _.
+//
+//lean:system
+func NilResultsOK() {
+	first, cancel := context.WithCancel(context.Background())
+	r, ctx, stop, err := nilResults()
+	if r != (request{}) || ctx != nil || ctx == first || stop != nil || err != nil {
+		panic("not nil")
+	}
+	cancel()
+}

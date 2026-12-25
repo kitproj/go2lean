@@ -11,6 +11,9 @@ type box struct{ v any }
 
 func named(a any, _ any, f float64) (r any) { return }
 
+// A return with no values gives a result that is _ too.
+func blank() (_ any, ok bool) { return }
+
 //lean:system
 func Types() {
 	var a any = 5
@@ -29,6 +32,7 @@ func Types() {
 	var once sync.Once
 	go func(e any) { _ = e }(nil)
 	_, _, _, _, _, _ = p, v, s, x, fn, &once
+	_, _ = blank()
 	err := named(nil, nil, 1)
 	if err != nil {
 		panic("err")
