@@ -86,23 +86,6 @@ func Clos() byte {
 	return x.b[0]
 }
 
-func Goto(n int) byte {
-	var buf [4]byte
-	i := 0
-	r := byte(0)
-	//lean:invariant 0 <= i
-	//lean:decreases n - i
-again:
-	x := box{b: buf[:]}
-	r += x.b[0]
-	set(&x)
-	i++
-	if i < n {
-		goto again
-	}
-	return r
-}
-
 func Part(v byte) byte {
 	var buf [4]byte
 	x := box{b: buf[1:]}
