@@ -216,12 +216,12 @@ func LibraryMapValues() int {
 
 type ints []int
 
-func (s ints) Len() int           { return length(s) }
+func (s ints) Len() int           { return len(s) }
 func (s ints) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
-func (s ints) Less(i, j int) bool { return s[i] < s[j] }
+func (s ints) Less(i, j int) bool { return s[i] < length(s) }
 
-// SortedLen: a method of the slice gets the slice itself.
-func SortedLen() int {
+// SortedLess: a method of the slice gets the slice itself.
+func SortedLess() int {
 	x, y := two()
 	if sort.IsSorted(ints(y)) {
 		return x[0]
@@ -250,4 +250,95 @@ func IfaceAppendValue() int {
 	x, y := two()
 	n := inAppendValue(P{a: y})
 	return x[0]*10 + n
+}
+
+// Target: BinarySearchFunc gives its target whole to the function.
+func Target() int {
+	x, y := two()
+	i, _ := slices.BinarySearchFunc([]int{1, 2}, y, func(e int, t []int) int { return e - length(t) })
+	return x[0]*10 + i
+}
+
+func TargetNamed() int {
+	x, y := two()
+	i, _ := slices.BinarySearchFunc([]int{1, 2}, ints(y), func(e int, t ints) int { return e - length(t) })
+	return x[0]*10 + i
+}
+
+func TargetField() int {
+	p := P{a: []int{1}}
+	b := p.a
+	p.a = p.a[:0]
+	i, _ := slices.BinarySearchFunc([]int{1, 2}, p.a, func(e int, t []int) int { return e - length(t) })
+	return b[0]*10 + i
+}
+
+// LiteralIface puts the slice in a slice of interfaces.
+func LiteralIface() int {
+	x, y := two()
+	n := slices.IndexFunc([]G{P{a: y}}, func(g G) bool {
+		gs := []G{g}
+		return gs[0].grow() > 0
+	})
+	return x[0]*10 + n
+}
+
+func LiteralCut() int {
+	ps := []P{{a: []int{1}}}
+	b := ps[0].a
+	n := slices.IndexFunc(ps, func(p P) bool {
+		p.a = p.a[:0]
+		return p.grow() > 0
+	})
+	return b[0]*10 + n
+}
+
+func (p P) rows() []int         { return p.a }
+func (p P) short() (int, []int) { return 1, p.a[:0] }
+func (p P) self() P             { return p }
+
+// MethodValueResult: a write through the result writes the memory of p.
+func MethodValueResult() int {
+	x := []int{1}
+	f := P{a: x}.rows
+	s := f()
+	s[0] = 7
+	return x[0]
+}
+
+func MethodValueGrow() int {
+	x, y := two()
+	f := P{a: y}.rows
+	n := length(f())
+	return x[0]*10 + n
+}
+
+func MethodValueShort() int {
+	x := []int{1}
+	f := P{a: x}.short
+	_, s := f()
+	return x[0]*10 + length(s)
+}
+
+func MethodValueSelf() int {
+	x, y := two()
+	f := P{a: y}.self
+	return x[0]*10 + f().grow()
+}
+
+type H struct{ f func() []int }
+
+func MethodValueField() int {
+	x, y := two()
+	n := length(H{P{a: y}.rows}.f())
+	return x[0]*10 + n
+}
+
+func rowsOf(p P) func() []int { return p.rows }
+
+func MethodValueReturned() int {
+	x := []int{1}
+	s := rowsOf(P{a: x})()
+	s[0] = 7
+	return x[0]
 }
