@@ -2502,6 +2502,17 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		if i > 0 {
 			kw = "else if"
 		}
+		if s.Tag == nil && len(cc.List) == 1 && f.t.errorsAsIn(cc.List[0]) != nil {
+			// errors.As writes its target, so the call is a statement before
+			// the if. Go makes it only if no earlier case matches: it is in
+			// the else branch of the case before it.
+			if i > 0 {
+				f.line(ind, "else")
+				ind++
+				kw = "if"
+			}
+			f.hoistAs(cc.List[0], ind)
+		}
 		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}

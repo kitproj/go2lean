@@ -200,12 +200,15 @@ func (f *funcCtx) probeOf(at ast.Node, x string, subject, target types.Type) pro
 
 // errorMethods are the names of the methods of the dynamic types of the
 // errors that the model makes, apart from the error types of the program:
-// errors.New, fmt.Errorf, errors.Join, *strconv.NumError and the errors of
+// errors.New, fmt.Errorf, errors.Join, *strconv.NumError, the errors of
 // the models of os, io, net/url and net/http (*fs.PathError,
-// *os.SyscallError, syscall.Errno, *url.Error, *net.OpError). An interface
+// *os.SyscallError, syscall.Errno, *url.Error, *net.OpError) and
+// *exec.ExitError, which has the methods of *os.ProcessState. An interface
 // with a method of another name is implemented by none of them. A new
 // model of an error type with another method must add its name here.
-var errorMethods = map[string]bool{"Error": true, "Unwrap": true, "Is": true, "As": true, "Timeout": true, "Temporary": true}
+var errorMethods = map[string]bool{"Error": true, "Unwrap": true, "Is": true, "As": true, "Timeout": true, "Temporary": true,
+	"ExitCode": true, "Exited": true, "Pid": true, "String": true, "Success": true, "Sys": true, "SysUsage": true,
+	"SystemTime": true, "UserTime": true}
 
 // errImplements tells if an error in an any (the case err of GoAny) can
 // implement the interface iface: "all" if each error does (iface has only
