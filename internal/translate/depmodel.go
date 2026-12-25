@@ -29,14 +29,20 @@ type depModel struct {
 	kept map[string]bool
 	// why gives the reason that a declaration is left out, by name.
 	why map[string]string
-	// capTaint gives the functions that can reach a reslice (reslice.go).
-	capTaint map[string]bool
+	// capTaint gives the functions that can reach a reslice, and capHidden
+	// those where the model can lose its error (reslice.go).
+	capTaint, capHidden map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// deferTaint gives the functions that can reach a deferred call that Go
+	// runs after a panic, and the model does not (recover.go).
+	deferTaint map[string]bool
 	// recTaint gives the functions that can reach a recursive function
 	// (recursion.go).
 	recTaint map[string]bool
+	// recovers gives the functions that call recover (recover.go).
+	recovers map[string]bool
 	// heap gives the functions that run in the state of their package
 	// (HeapM Mem: package-level variables that change, or a marked type).
 	heap  map[string]bool
@@ -413,7 +419,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return m
 	}
-	m.kept, m.why, m.capTaint, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.sortTaint, res.recTaint
+	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.recTaint
+	m.recovers, m.deferTaint = res.recovers, res.deferTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
 		if strings.Contains(res.Gen, "def "+l+" :") {
