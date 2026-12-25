@@ -163,6 +163,13 @@ type Func struct {
 	// (fun result => …), and MayPanic is //lean:may_panic.
 	Pre, Post string
 	MayPanic  bool
+	// OnPanic is the condition of the //lean:on_panic lines, or "": the
+	// function can panic, and the condition is true if it does.
+	OnPanic string
+	// Panicking: the function calls recover, so its first parameter in the
+	// model, which Go does not have, tells if a defer runs it after a panic
+	// (recover.go). Recovers: it goes on after a panic of its body.
+	Panicking, Recovers bool
 	// Binders are the Lean binders of the parameters (type parameters
 	// first), and ResultType the type that the function returns, so that a
 	// statement can quantify over the parameters and the result.
@@ -181,6 +188,15 @@ type Func struct {
 	// Recurses: the function is recursive, or it reaches a function of the
 	// program that is.
 	Recurses bool
+}
+
+// PlainCall gives the Lean function that a call of fn that is not deferred
+// calls: recover gives nil in it.
+func (fn Func) PlainCall() string {
+	if fn.Panicking {
+		return fn.Name + " false"
+	}
+	return fn.Name
 }
 
 // Result is the translation of one Go package.
@@ -225,9 +241,14 @@ type Result struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// deferTaint gives the functions that can reach a deferred call that Go
+	// runs after a panic, and the model does not (recover.go).
+	deferTaint map[string]bool
 	// recTaint gives the functions that can reach a recursive function
 	// (recursion.go).
 	recTaint map[string]bool
+	// recovers gives the functions that call recover (recover.go).
+	recovers map[string]bool
 }
 
 // A Dep is another package of the program that a package calls.
@@ -565,6 +586,9 @@ type translator struct {
 	// sortTaint is the set of the functions of the package that reach a
 	// sort with a less or cmp function (sortpanic.go), once it is computed.
 	sortTaint map[types.Object]bool
+	// deferTaint is the set of the functions of the package that reach a
+	// defer that panicDefers finds (recover.go), once it is computed.
+	deferTaint map[types.Object]bool
 	// declNodes, declUsers and declDepUses are the declarations of the
 	// package and their uses (declGraph in reslice.go).
 	declNodes   map[types.Object]ast.Node
@@ -786,6 +810,7 @@ func lean_iterations() int { return 0 }
 func lean_entry[T any](x T) T { return x }
 func lean_decimal(s string) int { return 0 }
 func lean_returns(call any) bool { return true }
+func lean_panicking() bool { return false }
 `
 
 // stdModel is the Lean model of a Go standard library function (see
@@ -2177,6 +2202,7 @@ func (t *translator) run() (*Result, error) {
 	res.capTaint = t.capTaintNames()
 	res.sortTaint = t.sortTaintNames()
 	res.recTaint = t.recTaintNames()
+	res.recovers, res.deferTaint = t.recoverNames(), t.panicDeferNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
 	if !t.opts.Lib {
@@ -2212,7 +2238,8 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	}
 	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
+		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, OnPanic: fn.onPanic,
+		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
 }
 
 // order sorts the functions so that each function comes after the functions
