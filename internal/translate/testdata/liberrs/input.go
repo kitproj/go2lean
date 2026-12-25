@@ -130,3 +130,48 @@ func Last(err error) int {
 		return 3
 	}
 }
+
+// An *exec.ExitError in an any implements these interfaces, and no other
+// error of the model does.
+func Exited(x any) bool {
+	_, ok := x.(interface{ ExitCode() int })
+	return ok
+}
+
+func Method(x any) int {
+	switch x.(type) {
+	case interface{ String() int }:
+		return 1
+	case interface {
+		Error() string
+		Unwrap() error
+		String() string
+	}:
+		return 2
+	case interface{ Sys() interface{} }:
+		return 3
+	case interface{ Success() (ok bool) }:
+		return 5
+	case error:
+		return 4
+	}
+	return 0
+}
+
+func Dyn(kind int) (bool, int) {
+	var err error = errors.New("e")
+	if kind == 1 {
+		err = context.Canceled
+	}
+	return Exited(err), Method(err)
+}
+
+// An interface of the package that nothing implements.
+type Lone interface{ Lonely() int }
+
+func Alone(x any) int {
+	if l, ok := x.(Lone); ok {
+		return l.Lonely()
+	}
+	return 7
+}

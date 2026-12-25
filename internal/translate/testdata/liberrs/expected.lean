@@ -12,6 +12,48 @@ structure CodeErr where
   Code : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
+the named types of the package, and an error. -/
+inductive GoAny where
+  | nil
+  | bool (v : Bool)
+  | int (v : Int64)
+  | int8 (v : Int8)
+  | int16 (v : Int16)
+  | int32 (v : Int32)
+  | int64 (v : Int64)
+  | uint (v : UInt64)
+  | uint8 (v : UInt8)
+  | uint16 (v : UInt16)
+  | uint32 (v : UInt32)
+  | uint64 (v : UInt64)
+  | uintptr (v : UInt64)
+  | string (v : GoString)
+  | err (v : Go2Lean.Err)
+  deriving Inhabited
+
+@[simp, go_simp] def GoAny.isNil : GoAny → Bool
+  | .nil => true
+  | _ => false
+
+/-- An `error` as an `any`: a nil error is a nil `any`. -/
+@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
+  | none => .nil
+  | some e => .err e
+
+/-- The error that an `any` holds, if its dynamic type implements `error`. -/
+@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
+  | .err e => some e
+  | _ => none
+
+/-- `type Lone interface`: the struct types of the package that implement it, or nil. -/
+inductive Lone where
+  | nil
+  deriving Inhabited
+
+@[simp, go_simp] def Lone.isNil : Lone → Bool
+  | .nil => true
+
 /-- `func (e CodeErr) Error() string` (input.go:68) -/
 def CodeErr.Error (e : CodeErr) : GoM GoString := do
   return GoString.ofList [99, 111, 100, 101]
@@ -190,5 +232,69 @@ def Last (err : (Option Go2Lean.Err)) : GoM Int64 := do
 abbrev Last.spec : Prop :=
   ∀ (err : (Option Go2Lean.Err)),
     ⦃ True ⦄ Last err ⦃ fun result => (err = none) → (result.toInt = 1) ⦄
+
+/-- `func Exited(x any) bool` (input.go:136) -/
+def Exited (x : GoAny) : GoM Bool := do
+  let r := match (match x with | .err e => if (Err.asType Exec.ExitError true e).isSome then some x else none | _ => none) with | some v => (v, true) | none => (GoAny.nil, false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `Exited`. -/
+abbrev Exited.spec : Prop :=
+  ∀ (x : GoAny),
+    ⦃ True ⦄ Exited x ⦃ fun _ => True ⦄
+
+/-- `func Method(x any) int` (input.go:141) -/
+def Method (x : GoAny) : GoM Int64 := do
+  let x_1 := x
+  if (none : Option GoAny).isSome then
+    return 1
+  else if (none : Option GoAny).isSome then
+    return 2
+  else if (match x_1 with | .err e => if (Err.asType Exec.ExitError true e).isSome then some x_1 else none | _ => none).isSome then
+    return 3
+  else if (match x_1 with | .err e => if (Err.asType Exec.ExitError true e).isSome then some x_1 else none | _ => none).isSome then
+    return 5
+  else if let some v := (GoAny.toError x_1) then
+    return 4
+  else
+    pure ()
+  return 0
+
+/-- The contract of `Method`. -/
+abbrev Method.spec : Prop :=
+  ∀ (x : GoAny),
+    ⦃ True ⦄ Method x ⦃ fun _ => True ⦄
+
+/-- `func Dyn(kind int) (bool, int)` (input.go:161) -/
+def Dyn (kind : Int64) : GoM (Bool × Int64) := do
+  let mut err : (Option Go2Lean.Err) := errorsNew (GoString.ofList [101])
+  if kind = 1 then
+    err := Std.contextCanceled
+  return ((← Exited (GoAny.ofError err)), (← Method (GoAny.ofError err)))
+
+/-- The contract of `Dyn`. -/
+abbrev Dyn.spec : Prop :=
+  ∀ (kind : Int64),
+    ⦃ True ⦄ Dyn kind ⦃ fun _ => True ⦄
+
+/-- The dispatch of `Lone.Lonely` to the implementations. -/
+@[spec] def Lone.Lonely (x : Lone) : GoM Int64 :=
+  match x with
+  | .nil => throw (.panic "invalid memory address or nil pointer dereference")
+
+/-- `func Alone(x any) int` (input.go:172) -/
+def Alone (x : GoAny) : GoM Int64 := do
+  let r := match (none : Option Lone) with | some v => (v, true) | none => (Lone.nil, false)
+  let l : Lone := r.1
+  let ok : Bool := r.2
+  if ok then
+    return (← Lone.Lonely l)
+  return 7
+
+/-- The contract of `Alone`. -/
+abbrev Alone.spec : Prop :=
+  ∀ (x : GoAny),
+    ⦃ True ⦄ Alone x ⦃ fun _ => True ⦄
 
 end liberrs

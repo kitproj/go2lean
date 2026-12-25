@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -118,6 +120,24 @@ func TestExitError(t *testing.T) {
 	zero := &exec.ExitError{}
 	if zero.ExitCode() != -1 || zero.Error() != "<nil>" {
 		t.Errorf("the zero value: code %d, text %q", zero.ExitCode(), zero.Error())
+	}
+}
+
+// TestExitErrorMethods checks exitErrorMethods against the method set of
+// *exec.ExitError.
+func TestExitErrorMethods(t *testing.T) {
+	got := map[string]string{}
+	ty := reflect.TypeOf(&exec.ExitError{})
+	for i := 0; i < ty.NumMethod(); i++ {
+		m := ty.Method(i)
+		s := "func()"
+		if m.Type.NumIn() != 1 || m.Type.NumOut() != 1 {
+			t.Fatalf("%s has the type %s", m.Name, m.Type)
+		}
+		got[m.Name] = s + " " + strings.ReplaceAll(m.Type.Out(0).String(), "interface {}", "any")
+	}
+	if !maps.Equal(got, exitErrorMethods) {
+		t.Errorf("the methods of *exec.ExitError are %v, and exitErrorMethods is %v", got, exitErrorMethods)
 	}
 }
 

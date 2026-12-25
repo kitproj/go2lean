@@ -8,7 +8,7 @@ input.go:16:11: unsupported: an assertion or a case of type []int on an any (go2
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:17:9: unsupported: the name ok
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:22:14: unsupported: an assertion or a case of type fmt.Stringer on an any: an error in the any can implement it, and the model does not know the dynamic type of an error
+input.go:22:14: unsupported: the value of an assertion to fmt.Stringer (the model has a type only for the interfaces of the package; use _, ok := x.(I), or a case of a type switch whose value is not used)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:22:32: unsupported: the name ok
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
@@ -37,9 +37,7 @@ input.go:50:44: unsupported: a value of type map[string]int as an any (go2lean h
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:54:2: unsupported: an assertion or a case of type []int on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:56:2: unsupported: an assertion or a case of type fmt.Stringer on an any: an error in the any can implement it, and the model does not know the dynamic type of an error
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:64:2: unsupported: an assertion or a case of type fmt.Stringer on an any: an error in the any can implement it, and the model does not know the dynamic type of an error
+input.go:64:2: unsupported: the value of an assertion to fmt.Stringer (the model has a type only for the interfaces of the package; use _, ok := x.(I), or a case of a type switch whose value is not used)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:70:36: unsupported: comparison of two interface values
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

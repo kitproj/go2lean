@@ -76,14 +76,11 @@ func Copy(e exec.ExitError) int { return e.ExitCode() }
 
 func AsError() error { return &exec.ExitError{} }
 
-// The dynamic type of an error in an any can be *exec.ExitError.
-func Exited(x any) bool {
-	_, ok := x.(interface{ ExitCode() int })
-	return ok
-}
+// *exec.ExitError implements the interface, which has no case for it.
+type Coder interface{ ExitCode() int }
 
-func Exited2(x any) bool {
-	_, ok := x.(interface{ Success() bool })
+func Exited(x any) bool {
+	_, ok := x.(Coder)
 	return ok
 }
 
