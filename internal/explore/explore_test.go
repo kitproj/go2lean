@@ -346,7 +346,7 @@ func TestSyncRules(t *testing.T) {
 	for dir, c := range map[string]struct {
 		n    int
 		race string
-	}{"waitgroup": {13, "WAITGROUP RACE"}, "defers": {4, ""}, "mainend": {5, "DATA RACE"}, "assigns": {20, "DATA RACE"},
+	}{"waitgroup": {13, "WAITGROUP RACE"}, "defers": {4, ""}, "mainend": {5, "DATA RACE"}, "assigns": {21, "DATA RACE"},
 		"context": {28, "DATA RACE"}, "results": {2, ""}} {
 		res, err := Run(filepath.Join("testdata", dir), lean(t))
 		if err != nil {
