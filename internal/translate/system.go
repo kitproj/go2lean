@@ -1036,10 +1036,8 @@ func (sf *sysFunc) selectStmt(s *ast.SelectStmt, index map[*ast.FuncDecl]int) {
 				// Go writes it after the first target, whose index can use it
 				// (issue #992).
 				to, f := sf.dst(comm.Lhs[1], comm)
-				first, ident := ast.Unparen(comm.Lhs[0]).(*ast.Ident)
-				second, _ := ast.Unparen(comm.Lhs[1]).(*ast.Ident)
-				if ident && second != nil && sf.obj(first) != sf.obj(second) {
-					okv = to // two variables: the order makes no difference
+				if _, ident := ast.Unparen(comm.Lhs[0]).(*ast.Ident); ident {
+					okv = to // no index
 				} else {
 					flush = append(flush, func() { sf.emit(comm, fmt.Sprintf(".assign %d (.var %d)", to, okv)) })
 				}
