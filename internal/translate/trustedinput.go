@@ -29,7 +29,7 @@ var sameStd = map[string][]string{
 	"encoding/csv": nil, "encoding/hex": nil, "encoding/json": nil, "encoding/pem": nil, "encoding/xml": nil, "errors": nil, "fmt": nil,
 	"go/ast": nil, "go/constant": nil, "go/format": nil, "go/scanner": nil, "go/token": nil, "hash": nil, "hash/adler32": nil,
 	"hash/crc32": nil, "hash/crc64": nil, "hash/fnv": nil, "html": nil, "html/template": {"ParseFiles", "ParseGlob", "ParseFS", "Template.ParseFiles", "Template.ParseGlob", "Template.ParseFS"},
-	"io": {"Reader.Read", "ReaderAt.ReadAt", "ByteReader.ReadByte", "RuneReader.ReadRune", "Pipe"}, "iter": {"Pull", "Pull2"}, "log/slog": nil,
+	"io": {"Reader.Read", "ReaderAt.ReadAt", "ByteReader.ReadByte", "RuneReader.ReadRune", "Pipe"}, "iter": {"Pull", "Pull2"},
 	"maps": {"All", "Keys", "Values"}, "math": nil, "math/big": {"Int.Rand"}, "math/bits": nil, "math/cmplx": nil,
 	"net/netip": nil, "net/textproto": nil, "net/url": nil, "path": nil,
 	"reflect": {"Select", "Value.MapKeys", "Value.MapRange", "Value.Seq", "Value.Seq2", "Value.Pointer", "Value.UnsafePointer", "Value.UnsafeAddr", "Value.InterfaceData", "Value.Recv", "Value.TryRecv", "Value.TrySend"},
@@ -111,6 +111,7 @@ var showsEmpty = map[string][]string{
 	"encoding/asn1": {"Marshal", "MarshalWithParams"},
 	"encoding/json": {"Marshal", "MarshalIndent", "Encoder.Encode"},
 	"encoding/xml":  {"Marshal", "MarshalIndent", "Encoder.Encode", "Encoder.EncodeElement"},
+	"go/ast":        {"Fprint", "Print"},
 	"html/template": {"Template.Execute", "Template.ExecuteTemplate"},
 	"text/template": {"Template.Execute", "Template.ExecuteTemplate"},
 }
@@ -130,11 +131,21 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 			return false
 		}
 		return isSliceType(t.typeOf(s)) && !t.nilFactOf(s)
+	case *ast.SwitchStmt:
+		// switch s { case nil: } compares s with nil.
+		return n.Tag != nil && isSliceType(t.typeOf(n.Tag)) && !t.nilFactOf(n.Tag)
 	case *ast.CallExpr:
 		if isBuiltinCall(t.info, n, "cap") {
 			return isSliceType(t.typeOf(n.Args[0]))
 		}
+		if t.pointerOfEmpty(n) {
+			return !t.nilFactOf(n.Args[0]) && !b.keepsPointer(n)
+		}
 		fn := t.callee(n)
+		if fn != nil && fn.Type().(*types.Signature).Recv() != nil && types.IsInterface(fn.Type().(*types.Signature).Recv().Type()) {
+			// A value of the library can be behind the interface.
+			return showsEmptyMethod(fn.Name()) && slices.ContainsFunc(n.Args, t.hidesNil)
+		}
 		if fn == nil || !canShowEmpty(fn) {
 			return false
 		}
@@ -186,6 +197,56 @@ func (b *bodyFlow) showsNothing(c *ast.CallExpr, fn *types.Func) bool {
 		_, dropped = b.parent[c].(*ast.ExprStmt)
 	}
 	return true
+}
+
+// pointerOfEmpty tells if c gives a pointer for a slice that is nil only for a nil
+// slice: unsafe.SliceData(s), or a conversion of s to a pointer to an array of no
+// elements.
+func (t *translator) pointerOfEmpty(c *ast.CallExpr) bool {
+	if len(c.Args) != 1 || !isSliceType(t.typeOf(c.Args[0])) {
+		return false
+	}
+	if tv := t.info.Types[c.Fun]; tv.IsType() {
+		p, ok := tv.Type.Underlying().(*types.Pointer)
+		return ok && isArrayOf(p.Elem(), 0)
+	}
+	return t.isUnsafeCall(c, "SliceData")
+}
+
+func isArrayOf(ty types.Type, n int64) bool {
+	a, ok := ty.Underlying().(*types.Array)
+	return ok && a.Len() == n
+}
+
+// isUnsafeCall tells if c calls the function name of the package unsafe.
+func (t *translator) isUnsafeCall(c *ast.CallExpr, name string) bool {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	b, ok := t.info.Uses[sel.Sel].(*types.Builtin)
+	return ok && b.Name() == name
+}
+
+// keepsPointer tells if the pointer that c gives is only the argument of
+// unsafe.String or unsafe.Slice: a string and a slice of no bytes show no pointer,
+// and a comparison of the slice with nil is one of its own.
+func (b *bodyFlow) keepsPointer(c *ast.CallExpr) bool {
+	p, ok := b.parent[c].(*ast.CallExpr)
+	return ok && (b.t.isUnsafeCall(p, "String") || b.t.isUnsafeCall(p, "Slice"))
+}
+
+// showsEmptyMethod tells if a type of the library in showsEmpty has a method of
+// this name there.
+func showsEmptyMethod(name string) bool {
+	for _, keys := range showsEmpty {
+		for _, key := range keys {
+			if _, m, ok := strings.Cut(key, "."); ok && m == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // canShowEmpty tells if fn is a function of the standard library that can show

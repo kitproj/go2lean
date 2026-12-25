@@ -1,0 +1,159 @@
+// Package trustedhiddenmore has more //lean:trusted functions that read whether an
+// empty slice is nil (issue #988): they run in GoIO. The ones after Zero do not
+// read it, and run in GoM.
+package trustedhiddenmore
+
+import (
+	"encoding/asn1"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"go/ast"
+	"go/token"
+	htmltemplate "html/template"
+	"log/slog"
+	"strings"
+	"unsafe"
+)
+
+type T struct {
+	Xs []int
+}
+
+//lean:trusted
+//lean:ensures true
+func Switch(s []int) bool {
+	switch s {
+	case nil:
+		return true
+	}
+	return false
+}
+
+//lean:trusted
+//lean:ensures true
+func ToArray(s []int) bool { return (*[0]int)(s) == nil }
+
+//lean:trusted
+//lean:ensures true
+func Encoder(s []int) string {
+	var sb strings.Builder
+	var e interface{ Encode(any) error } = json.NewEncoder(&sb)
+	_ = e.Encode(s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Data(s []int) bool { return unsafe.SliceData(s) == nil }
+
+//lean:trusted
+//lean:ensures true
+func Ast(s []int) string {
+	var sb strings.Builder
+	_ = ast.Fprint(&sb, token.NewFileSet(), s, nil)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Log(s []int) string {
+	var sb strings.Builder
+	slog.New(slog.NewJSONHandler(&sb, nil)).Info("m", "s", s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Errorf(s []int) string { return fmt.Errorf("%#v", s).Error() }
+
+//lean:trusted
+//lean:ensures true
+func Appendf(s []int) string { return string(fmt.Appendf(nil, "%#v", s)) }
+
+//lean:trusted
+//lean:ensures true
+func Fprintf(s []int) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintf(&sb, "%#v", s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Printf(s []int) int { n, _ := fmt.Printf("%#v", s); return n }
+
+//lean:trusted
+//lean:ensures true
+func Xml(t T) string { b, _ := xml.Marshal(t); return string(b) }
+
+//lean:trusted
+//lean:ensures true
+func Asn1(s []int) string { b, _ := asn1.Marshal(s); return string(b) }
+
+//lean:trusted
+//lean:ensures true
+func Html(s []int) string {
+	var sb strings.Builder
+	_ = htmltemplate.Must(htmltemplate.New("").Parse(`{{printf "%#v" .}}`)).Execute(&sb, s)
+	return sb.String()
+}
+
+//lean:trusted
+//lean:ensures true
+func Indent(s []int) string { b, _ := json.MarshalIndent(s, "", " "); return string(b) }
+
+// Zero has a pointer that only makes the string.
+//
+//lean:trusted
+//lean:ensures true
+func Zero(b []byte) string { return unsafe.String(unsafe.SliceData(b), len(b)) }
+
+// Known is not nil.
+//
+//lean:trusted
+//lean:ensures true
+func Known(n int) int {
+	s := make([]int, n&7)
+	switch s {
+	case nil:
+		return 0
+	}
+	if unsafe.SliceData(s) == nil || (*[0]int)(s) == nil {
+		return 1
+	}
+	return 2
+}
+
+// ToOne panics for each empty slice.
+//
+//lean:trusted
+//lean:ensures true
+func ToOne(s []int) bool { return (*[1]int)(s) == nil }
+
+// Tag is a switch over an integer.
+//
+//lean:trusted
+//lean:ensures true
+func Tag(s []int) int {
+	switch len(s) {
+	case 0:
+		return 1
+	}
+	return 2
+}
+
+// EncodeInt has no slice for the encoder.
+//
+//lean:trusted
+//lean:ensures true
+func EncodeInt(n int) string {
+	var sb strings.Builder
+	var e interface{ Encode(int) error } = intEncoder{1}
+	_ = e.Encode(n)
+	return sb.String()
+}
+
+type intEncoder struct{ n int }
+
+func (e intEncoder) Encode(n int) error { return nil }
