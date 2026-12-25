@@ -94,7 +94,7 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 	if sig == nil {
 		return
 	}
-	if t.otherModule(pkg) {
+	if noModel := t.callNoModel(c); noModel != nil {
 		// The call does not translate, whatever its arguments are, so that is
 		// the error to give, once.
 		n := len(t.errs)
@@ -103,7 +103,10 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 				return
 			}
 			t.errs = t.errs[:n]
-			t.noModel(c, t.callee(c))
+			noModel()
+			if len(t.errs) == n {
+				return // depLeftOut: the error is there already
+			}
 			if e := t.errs[n]; slices.ContainsFunc(t.errs[:n], func(o *Error) bool { return o.Pos == e.Pos && o.Msg == e.Msg }) {
 				t.errs = t.errs[:n]
 			}
@@ -147,6 +150,42 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 			}
 		}
 	}
+}
+
+// allCrossErrors turns off callNoModel for the packages of this module, so that
+// the tests of the guard see its errors also where the callee has no model.
+// Only a test sets it.
+var allCrossErrors = false
+
+// callNoModel gives the function that records the error of the call c, if c does
+// not translate since what it calls has no model: a function of another module,
+// one that the model of its package leaves out (depLeftOut), or a method of an
+// interface of another package. Else it gives nil, also in the body of a function
+// with //lean:trusted: it can have such a call, so there the values are the error.
+func (t *translator) callNoModel(c *ast.CallExpr) func() {
+	fn := t.callee(c)
+	switch {
+	case t.trustedBody || fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || isStdPath(fn.Pkg().Path()):
+		return nil
+	case t.otherModule(fn.Pkg()):
+		return func() { t.noModel(c, fn) }
+	case allCrossErrors:
+		return nil
+	case types.IsInterface(recvType(fn)):
+		return func() { t.unsupportedCall(c) }
+	}
+	if m := t.depModelOf(fn); m.err == nil && m.kept[funcKey(fn.Origin())] {
+		return nil
+	}
+	return func() { t.depLeftOut(c.Fun, fn) }
+}
+
+// recvType gives the type of the receiver of fn, or the type of fn if it has none.
+func recvType(fn *types.Func) types.Type {
+	if r := fn.Type().(*types.Signature).Recv(); r != nil {
+		return r.Type()
+	}
+	return fn.Type()
 }
 
 // checkDeclTypeArgs is checkCrossTypeArgs for d without the bodies of its
@@ -275,22 +314,21 @@ func (t *translator) crossHookOf(ty types.Type) (string, types.Type) {
 	if h := t.fmtHook(ty); h != "" {
 		return h, ty
 	}
-	return t.fmtHookIn(ty, hasTextMethod(ty), map[types.Type]bool{})
+	return t.fmtHookIn(ty, t.hasTextMethod(ty), map[types.Type]bool{})
 }
 
 // hasTextMethod tells if ty has a String or an Error method that fmt calls.
-func hasTextMethod(ty types.Type) bool {
-	return len(textMethods(ty)) > 0
+func (t *translator) hasTextMethod(ty types.Type) bool {
+	return len(t.textMethods(ty)) > 0
 }
 
 // textMethods gives the String and the Error method of ty that fmt calls, as
 // selections of a *types.Func.
-func textMethods(ty types.Type) (out []*types.Selection) {
-	ms := types.NewMethodSet(ty)
-	for i := 0; i < ms.Len(); i++ {
-		fn, ok := ms.At(i).Obj().(*types.Func)
-		if ok && (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn) {
-			out = append(out, ms.At(i))
+func (t *translator) textMethods(ty types.Type) (out []*types.Selection) {
+	for _, s := range t.fmtMethods(ty) {
+		fn := s.Obj().(*types.Func)
+		if (fn.Name() == "String" || fn.Name() == "Error") && isGoStringMethod(fn) {
+			out = append(out, s)
 		}
 	}
 	return out

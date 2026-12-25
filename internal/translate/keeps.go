@@ -606,6 +606,25 @@ func (t *translator) keptByCall(c *ast.CallExpr, fl *shareFlow, addr bool, sink 
 	}
 }
 
+// resultDropped tells whether the program reads only the length of the result of
+// the call, or whether it is nil: the result has no name, so it is no second name
+// for the memory of an argument.
+func (f *funcCtx) resultDropped(call *ast.CallExpr) bool {
+	t := f.t
+	switch p := f.parentOf(call).(type) {
+	case *ast.CallExpr:
+		id, ok := ast.Unparen(p.Fun).(*ast.Ident)
+		if !ok {
+			return false
+		}
+		b, ok := t.info.Uses[id].(*types.Builtin)
+		return ok && b.Name() == "len"
+	case *ast.BinaryExpr:
+		return (p.Op == token.EQL || p.Op == token.NEQ) && (t.info.Types[p.X].IsNil() || t.info.Types[p.Y].IsNil())
+	}
+	return false
+}
+
 // lentArg tells whether e, an argument &x of a call or the value receiver
 // x of a method with a pointer receiver, is lent to a call that only reads
 // it: the callee does not write it (else it is a borrow, borrow.go), does
@@ -662,7 +681,7 @@ func (f *funcCtx) lentArg(e ast.Expr) (bool, string) {
 	if t.keepsAddr(fn, j) {
 		return false, RuleHeap // the pointer lives on
 	}
-	if t.resultHolds(call, fn, j) {
+	if !f.resultDropped(call) && t.resultHolds(call, fn, j) {
 		return false, RuleHeap // the result is a second name
 	}
 	// The place: a local or a parameter, through fields, elements and
@@ -848,11 +867,32 @@ func (f *funcCtx) addrKept(call *ast.CallExpr, a ast.Expr) string {
 		if t.keepsAddr(fn, j) {
 			return "a pointer to a place that the function keeps: in Go the place has two names after the call, and the model writes the value back to the place"
 		}
-		if t.resultHolds(call, fn, j) {
+		if t.resultHolds(call, fn, j) && !f.sharesElems(fn, j, a) {
 			return "a pointer to a place that a result of the function can hold: in Go the result is a second name for the place, and the model gives a copy"
 		}
 	}
 	return ""
+}
+
+// sharesElems tells whether the results of fn can share only the elements of
+// the slice at the place &x that its pointer parameter j points to, and not
+// hold the place: x is a []E, and E holds no memory. Then the result is a
+// second name for the elements, as for r := x[i:], and the checks of copies
+// follow it: the call gives it the memory of x (findResShares).
+func (f *funcCtx) sharesElems(fn *types.Func, j int, a ast.Expr) bool {
+	t := f.t
+	res := fn.Type().(*types.Signature).Results()
+	for i := 0; i < res.Len(); i++ {
+		if t.resultAddr(fn, i, j) {
+			return false
+		}
+	}
+	u, ok := ast.Unparen(a).(*ast.UnaryExpr)
+	if !ok || u.Op != token.AND {
+		return false
+	}
+	st, ok := t.typeOf(u.X).Underlying().(*types.Slice)
+	return ok && !mayHold(st.Elem())
 }
 
 // callKeeps tells whether the call can keep its argument e (a value given to
