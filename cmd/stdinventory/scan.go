@@ -252,6 +252,9 @@ func restrictedCall(key string, c *ast.CallExpr, info *types.Info) bool {
 		// The scan cannot establish ownership of the set and destination or
 		// validate the String and Set method bodies.
 		return true
+	case "io.MultiWriter":
+		// The translator rejects a slice of writers.
+		return c.Ellipsis.IsValid()
 	case "io.Writer.Write", "os.File.Write", "io.StringWriter.WriteString", "os.File.WriteString":
 		sel, _ := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 		if s := info.Selections[sel]; s != nil {
