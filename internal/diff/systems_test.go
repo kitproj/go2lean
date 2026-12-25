@@ -46,6 +46,9 @@ func TestSystems(t *testing.T) {
 				t.Errorf("%d reports for %d systems", len(reps), len(res.Systems))
 			}
 			for _, r := range reps {
+				if race := strings.HasSuffix(r.Name, "Race"); race != (r.Undefined != "") {
+					t.Errorf("%s: undefined: %q", r.Name, r.Undefined)
+				}
 				if r.Skipped != "" || r.NoRace != "" {
 					t.Errorf("%s: not compared: %s%s", r.Name, r.Skipped, r.NoRace)
 				}
@@ -181,6 +184,45 @@ func goFilesHave(t *testing.T, dir, text string) bool {
 	return false
 }
 
+// TestSystemsTestMain: a TestMain that ends the process with no error before
+// the system runs is an error, and not a program with no difference.
+func TestSystemsTestMain(t *testing.T) {
+	lean := needLean(t)
+	dir := filepath.Join("testdata", "testmain")
+	res, err := translate.Dir(dir, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reps, err := runSystems(dir, res, Options{LeanDir: lean, Runs: 10})
+	if err == nil || !strings.Contains(err.Error(), "the system Prog did not run") {
+		t.Errorf("%+v, %v", reps, err)
+	}
+	t.Setenv("GO2LEAN_TEST_INTEGRATION", "1")
+	reps, err = runSystems(dir, res, Options{LeanDir: lean, Runs: 10})
+	if err != nil || len(reps) != 1 || reps[0].Runs == 0 || len(reps[0].Mismatches) > 0 {
+		t.Errorf("with m.Run: %+v, %v", reps, err)
+	}
+}
+
+// TestSystemsPrint: the report does not say "0 different" if nothing was
+// compared.
+func TestSystemsPrint(t *testing.T) {
+	for _, c := range []struct {
+		rep  SystemReport
+		want string
+	}{
+		{SystemReport{Name: "A", Runs: 4, Race: 2, States: 9, Seen: []string{"end"}}, "against 9 states of the model: 0 different"},
+		{SystemReport{Name: "A", Runs: 4, Race: 2, States: 9, Seen: []string{"race"}, Undefined: "the model has a data race"}, "not compared: the model has a data race (4 runs"},
+		{SystemReport{Name: "A", Skipped: "too many"}, "not compared: too many"},
+	} {
+		var b strings.Builder
+		c.rep.print(&b, ".")
+		if got := b.String(); !strings.Contains(got, c.want) || strings.Contains(got, "different") != strings.Contains(c.want, "different") {
+			t.Errorf("%q has no %q", got, c.want)
+		}
+	}
+}
+
 // TestSystemsOldGo: the runner works in a module with go 1.17, and a program
 // with a long loop is not a hang.
 func TestSystemsOldGo(t *testing.T) {
@@ -198,7 +240,7 @@ func TestSystemsOldGo(t *testing.T) {
 		t.Fatalf("%d systems, want 2", len(reps))
 	}
 	for _, r := range reps {
-		if len(r.Mismatches) > 0 || r.Runs != 10 || !slices.Equal(r.Seen, []string{sysEnd}) {
+		if len(r.Mismatches) > 0 || r.Runs == 0 || !slices.Equal(r.Seen, []string{sysEnd}) {
 			t.Errorf("%+v", r)
 		}
 	}

@@ -49,6 +49,9 @@ type SystemReport struct {
 	Mismatches []Mismatch
 	// Skipped says why the test did not compare, if it did not.
 	Skipped string
+	// Undefined says why the outcomes were not compared, although the program
+	// ran: with a data race Go permits each outcome.
+	Undefined string
 	// NoRace says why no run had the race detector.
 	NoRace string
 }
@@ -59,8 +62,12 @@ func (r SystemReport) print(w io.Writer, dir string) {
 		fmt.Fprintf(w, "not compared: %s\n", r.Skipped)
 		return
 	}
-	fmt.Fprintf(w, "%d runs in Go, %d of them with the race detector, against %d states of the model: %d different\n",
-		r.Runs, r.Race, r.States, len(r.Mismatches))
+	if r.Undefined != "" {
+		fmt.Fprintf(w, "not compared: %s (%d runs in Go, %d of them with the race detector)\n", r.Undefined, r.Runs, r.Race)
+	} else {
+		fmt.Fprintf(w, "%d runs in Go, %d of them with the race detector, against %d states of the model: %d different\n",
+			r.Runs, r.Race, r.States, len(r.Mismatches))
+	}
 	fmt.Fprintf(w, "  seen in Go: %s\n", strings.Join(r.Seen, ", "))
 	if len(r.Unseen) > 0 {
 		fmt.Fprintf(w, "  in the model and not seen in Go: %s\n", strings.Join(r.Unseen, ", "))
@@ -204,6 +211,12 @@ func compareSystems(dir string, res *translate.Result, models map[string]sysMode
 			rep.Skipped = fmt.Sprintf("the model has more than %d states", systemStates)
 			out = append(out, rep)
 			continue
+		}
+		switch {
+		case m.has[sysRace]:
+			rep.Undefined = "the model has a data race"
+		case m.has[sysWGRace]:
+			rep.Undefined = "the model has an Add of a WaitGroup in a race with a Wait"
 		}
 		c := &sysCompare{sys: sys, index: i, model: m, rep: &rep, seen: map[string]bool{}, told: map[string]bool{}}
 		n := runs
@@ -674,6 +687,10 @@ const (
 	// program with long loops could take hours.
 	sysLimit = time.Minute
 	sysWait  = time.Second
+	// sysDeadWait is sysWait for a program that can have a deadlock, and no
+	// goroutine that runs forever, without the race detector: Go reports the
+	// deadlock, so only a slow machine needs the time.
+	sysDeadWait = 15 * time.Second
 	// sysLongWait is the time after which a run that must end is a hang. It
 	// is long, because a machine with much work can stop a process.
 	sysLongWait = 90 * time.Second
@@ -689,6 +706,9 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 	wait := sysLongWait
 	if !c.model.excludes(sysHang) {
 		wait = sysWait
+		if !race && !c.model.has[sysForever] {
+			wait = sysDeadWait
+		}
 	}
 	procs := []int{1, 2, 4, 8}
 	c.hangs = 0
@@ -742,7 +762,7 @@ func (c *sysCompare) process(bin, dir string, runs, procs int, wait, limit time.
 		}
 		close(lines)
 	}()
-	n := 0
+	n, ends := 0, 0
 	timer := time.NewTimer(sysLongWait) // for the start of the process
 	defer timer.Stop()
 	hung := false
@@ -758,6 +778,7 @@ func (c *sysCompare) process(bin, dir string, runs, procs int, wait, limit time.
 			case len(f) == 1 && f[0] == "RUN":
 				n++
 			case len(f) == 1 && f[0] == "OK":
+				ends++
 				c.outcome(sysEnd, "")
 			case len(f) >= 2 && f[0] == "END":
 				c.end(f[1], f[2:])
@@ -780,6 +801,10 @@ func (c *sysCompare) process(bin, dir string, runs, procs int, wait, limit time.
 		return n, nil
 	}
 	if werr == nil {
+		if n == 0 || ends < n {
+			// Something other than the test ended the process: this is no run.
+			return 0, fmt.Errorf("the system %s did not run: the test program of the package ended with no error before the end of the system (a TestMain must call m.Run)", c.sys.Name)
+		}
 		return n, nil
 	}
 	var ee *exec.ExitError

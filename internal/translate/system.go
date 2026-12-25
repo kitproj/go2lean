@@ -658,6 +658,7 @@ func (sf *sysFunc) block(list []ast.Stmt, index map[*ast.FuncDecl]int) {
 
 func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 	t := sf.t
+	sf.orderCheck(s)
 	switch s := s.(type) {
 	case *ast.EmptyStmt:
 	case *ast.BlockStmt:
@@ -875,11 +876,18 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 		if len(s.Results) == 0 {
 			vals = sf.results()
 		}
+		given := map[types.Object]bool{}
 		for i, r := range s.Results {
 			if sysHasRef(t.info.Types[r].Type) && !sf.owned(r) {
 				// The caller gets the elements: no other variable can keep them.
 				if obj, ok := sf.localRoot(r); !ok || sf.t.sysParamObj[obj] {
 					sf.errorf(r, "a return of a slice or a map that is not a variable of the function (use slices.Clone or maps.Clone)")
+				} else if given[obj] {
+					sf.errorf(r, "a return of two values with the elements of "+obj.Name()+" (use slices.Clone or maps.Clone)")
+				} else if sf.t.sysGiven[obj] {
+					sf.errorf(r, "a return of "+obj.Name()+", a slice or a map that another goroutine has (use slices.Clone or maps.Clone)")
+				} else {
+					given[obj] = true
 				}
 			}
 			if sig := sf.sig(); i < sig.Results().Len() {
@@ -1025,7 +1033,16 @@ func (sf *sysFunc) selectStmt(s *ast.SelectStmt, index map[*ast.FuncDecl]int) {
 			flush = append(flush, f)
 			okv := sf.tmp()
 			if len(comm.Lhs) == 2 {
-				okv, f = sf.dst(comm.Lhs[1], comm)
+				// Go writes it after the first target, whose index can use it
+				// (issue #992).
+				to, f := sf.dst(comm.Lhs[1], comm)
+				first, ident := ast.Unparen(comm.Lhs[0]).(*ast.Ident)
+				second, _ := ast.Unparen(comm.Lhs[1]).(*ast.Ident)
+				if ident && second != nil && sf.obj(first) != sf.obj(second) {
+					okv = to // two variables: the order makes no difference
+				} else {
+					flush = append(flush, func() { sf.emit(comm, fmt.Sprintf(".assign %d (.var %d)", to, okv)) })
+				}
 				flush = append(flush, f)
 			}
 			lean, ok = recv(comm.Rhs[0], dst, okv)

@@ -98,6 +98,7 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 	t.sysAssigned = map[types.Object]bool{}
 	t.sysFlat = map[types.Object]bool{}
 	t.sysParamObj = map[types.Object]bool{}
+	t.sysGiven = map[types.Object]bool{}
 	addr := map[types.Object]bool{}
 	captured := map[types.Object]bool{}
 	part := map[types.Object]bool{} // a part of the variable is assigned
@@ -217,8 +218,15 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 						}
 					}
 				}
+			case *ast.GoStmt:
+				for _, a := range n.Call.Args {
+					if obj := root(a); obj != nil && sysHasRef(t.info.TypeOf(a)) {
+						t.sysGiven[obj] = true
+					}
+				}
 			case *ast.FuncLit:
 				for _, obj := range t.sysCaptures(n) {
+					t.sysGiven[obj] = true
 					captured[obj] = true
 					t.sysFlat[obj] = true
 				}

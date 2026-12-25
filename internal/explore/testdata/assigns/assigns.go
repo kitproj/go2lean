@@ -339,3 +339,101 @@ func RangeChanOK() {
 		panic("another channel")
 	}
 }
+
+type point struct{ x, y int }
+
+// The index of the first target of a case has the ok of before the select, and
+// the zero value of a closed channel is there before the writes.
+//
+//lean:system
+func SelectTargetsOK() {
+	ch := make(chan int, 1)
+	ch <- 7
+	m := map[bool]int{}
+	ok := false
+	select {
+	case m[ok], ok = <-ch:
+	}
+	if len(m) != 1 || m[false] != 7 || !ok {
+		panic("the index is the new one")
+	}
+	b := true
+	bs := make(chan bool, 1)
+	bs <- false
+	select {
+	case b, b = <-bs:
+	}
+	if !b {
+		panic("the order")
+	}
+	done := make(chan point)
+	close(done)
+	ps := []point{{5, 6}}
+	select {
+	case ps[0], ok = <-done:
+	}
+	if ps[0] != (point{}) || ok {
+		panic("the zero value")
+	}
+}
+
+type counter struct {
+	n    int
+	m    int64
+	hits atomic.Int64
+	ch   chan int
+	xs   []int
+	a    [2]int
+}
+
+func (c *counter) add(d int) int {
+	c.n += d
+	return c.n
+}
+
+// Go has an order here: an operand is before its call, its receive or its
+// atomic operation, and the left side of && and || before the right side.
+//
+//lean:system
+func OrderOK() {
+	c := &counter{ch: make(chan int, 1), xs: []int{3, 4}}
+	c.n = c.add(c.n + 1)
+	c.a[1] = c.add(c.xs[0])
+	c.m = 4
+	c.hits.Add(c.m)
+	c.ch <- c.n
+	c.n = <-c.ch
+	if c.n != 4 || c.a[1] != 4 {
+		panic("the operands")
+	}
+	if c.n == 4 && c.hits.Load() != 4 || c.hits.Add(1) != 5 && c.n == 4 {
+		panic("the conditions")
+	}
+	var x int64 = 2
+	y := atomic.AddInt64(&x, 1) + atomic.AddInt64(&x, 1)
+	if y != 7 {
+		panic("the atomic operations")
+	}
+}
+
+func make2() ([]int, []int, int) {
+	xs, ys := []int{1}, []int{2}
+	return xs, ys, xs[0]
+}
+
+// The loop deletes from another map, and the two slices are not one.
+//
+//lean:system
+func NoAliasOK() {
+	a, b, n := make2()
+	a[0] = 5
+	m := map[int][]int{0: {1}, 1: {2, 3}}
+	xs := []int{0, 1}
+	for i := range xs {
+		delete(m, xs[i])
+		n++
+	}
+	if b[0] != 2 || n != 3 || len(m) != 0 {
+		panic("two names")
+	}
+}

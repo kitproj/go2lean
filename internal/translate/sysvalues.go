@@ -543,6 +543,12 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 				targets = n.Lhs
 			case *ast.IncDecStmt:
 				targets = []ast.Expr{n.X}
+			case *ast.CallExpr:
+				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+					if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "delete" {
+						targets = n.Args[:1]
+					}
+				}
 			case *ast.RangeStmt:
 				for _, l := range []ast.Expr{n.Key, n.Value} {
 					if l != nil {

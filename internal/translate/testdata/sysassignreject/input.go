@@ -1,6 +1,9 @@
 package input
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 type state struct {
 	mu sync.Mutex
@@ -113,6 +116,10 @@ func RangeChanged() {
 	for range ys[k] {
 		k = 1
 	}
+	m := map[int][]int{1: {4, 5, 6}}
+	for range m[1] {
+		delete(m, 1)
+	}
 }
 
 // A loop variable with one local for each field (issue #949).
@@ -152,3 +159,100 @@ func StringAdd() {
 
 //lean:system
 func (p *plain) Method() { p.n = 1 }
+
+type shared struct {
+	i    int
+	j    int64
+	xs   []int
+	m    map[int]int
+	ch   chan int
+	js   chan int64
+	n    atomic.Int64
+	p    *int
+	flag bool
+}
+
+func (c *shared) one() int { c.i = 1; return 9 }
+
+func (c *shared) two() (int, bool) { c.i = 1; return 9, true }
+
+func (c *shared) three(a, b int64) {}
+
+// Go does not say if the read or the other operation is first.
+//
+//lean:system
+func ReadAndOp() {
+	x := 0
+	c := &shared{xs: []int{0, 0}, m: map[int]int{}, ch: make(chan int, 1), js: make(chan int64, 1), p: &x}
+	ok := false
+	c.xs[c.i], ok = c.two()
+	c.xs[c.i] = c.one()
+	c.xs[0] = c.one()
+	c.m[1] = c.one()
+	*c.p = c.one()
+	z := 0
+	c.xs[c.i], z = c.one(), 1
+	y, w := c.i, c.one()
+	d := &shared{i: c.i, xs: []int{c.one()}}
+	c.xs[c.i], ok = <-c.ch
+	c.xs[c.i] = <-c.ch
+	var a, b = c.i, <-c.ch
+	var v int64
+	u := v + atomic.AddInt64(&v, 1)
+	v += c.n.Load()
+	c.three(c.j, c.n.Load())
+	if c.j == c.n.Load() {
+	}
+	for c.j < c.n.Load() {
+	}
+	c.js <- c.j + c.n.Load()
+	c.n.Add(c.j + c.n.Load())
+	m := map[int64]int64{c.j: c.n.Load()}
+	t := !(c.flag && c.n.Load() == 1) == c.flag
+	go c.three(c.j, c.n.Load())
+	select {
+	case c.js <- c.n.Load():
+	}
+	_, _, _, _, _, _, _, _, _, _ = ok, z, y, w, d.i, a, b, u, len(m), t
+}
+
+func (c *shared) both() (int, int64) { return c.i, c.n.Load() }
+
+//lean:system
+func ReturnReadAndOp() {
+	c := &shared{}
+	c.both()
+}
+
+func twoNames() ([]int, []int) { xs := []int{1}; return xs, xs }
+
+func inside() (map[int][]int, []int) {
+	m := map[int][]int{1: {1}}
+	return m, m[1]
+}
+
+func read(xs []int, ch chan int) { ch <- xs[0] }
+
+func given(ch chan int) []int {
+	xs := []int{1}
+	go read(xs, ch)
+	return xs
+}
+
+func captured(ch chan int) []int {
+	xs := []int{1}
+	go func() { ch <- xs[0] }()
+	return xs
+}
+
+// The model would have two values for the elements.
+//
+//lean:system
+func ReturnShared() {
+	ch := make(chan int, 2)
+	a, b := twoNames()
+	m, c := inside()
+	d := given(ch)
+	e := captured(ch)
+	_, _, _, _, _, _ = len(a), len(b), len(m), len(c), len(d), len(e)
+}

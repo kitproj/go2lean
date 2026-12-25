@@ -599,6 +599,7 @@ type translator struct {
 	sysCells    map[types.Object]bool
 	sysAssigned map[types.Object]bool
 	sysFlat     map[types.Object]bool // struct variables with one local for each field
+	sysGiven    map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj map[types.Object]bool // the parameters of the functions of a system
 	sysStrings  map[string]int        // the number of each string constant
 	errs        []*Error
