@@ -81,3 +81,35 @@ type Q struct{ n int }
 func bump(q *Q) int { q.n++; return q.n }
 
 func Copy(q *Q) int { x, y := *q, bump(q); return x.n + y }
+
+// set writes through a pointer, and hit gives it the address of a field.
+func set(x *int) { *x = 5 }
+
+func hit(p *P) int { set(&p.n); return 1 }
+
+func SumHit(p *P) int { return p.n + hit(p) }
+
+func OpHit(p *P) { p.n += hit(p) }
+
+func (v *V) hit() int { v.v += 5; return 1 }
+
+func hitIn(p *P) int { return p.in.hit() }
+
+func SumIn(p *P) int { return p.in.v + hitIn(p) }
+
+type R struct{ b V }
+
+func (r *R) hit() int { return r.b.hit() }
+
+//lean:heap
+type N struct{ r R }
+
+func hitNested(n *N) int { return n.r.hit() }
+
+func SumNested(n *N) int { return n.r.b.v + hitNested(n) }
+
+type W[T any] struct{ v T }
+
+func (w W[T]) up(p *P) int { p.n++; return p.n }
+
+func Generic(p *P) int { w := W[int]{}; return p.n + w.up(p) }

@@ -36,3 +36,13 @@ input.go:83:23: unsupported: a value of the //lean:heap type Q (use a pointer *Q
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:83:31: unsupported: a read of *q in a statement that calls bump, which writes a field of a node: Go does not say which is first
     Read the field in a statement of its own.
+input.go:90:32: unsupported: a read of p.n in a statement that calls hit, which writes the field n of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:92:20: unsupported: a read of p.n in a statement that calls hit, which writes the field n of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:98:31: unsupported: a read of p.in in a statement that calls hitIn, which writes the field in of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:109:35: unsupported: a read of n.r in a statement that calls hitNested, which writes the field r of a node: Go does not say which is first
+    Read the field in a statement of its own.
+input.go:115:48: unsupported: a read of p.n in a statement that calls up, which writes the field n of a node: Go does not say which is first
+    Read the field in a statement of its own.

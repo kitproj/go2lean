@@ -62,3 +62,22 @@ func inner(p *P) int { p.in.v += 2; return 7 }
 
 // The target is the field that inner writes.
 func SameField(p *P) { p.in.v = inner(p) }
+
+//lean:ensures *x == 5
+func set(x *int) { *x = 5 }
+
+// The frame of hit does not have the field n.
+//
+//lean:requires p != nil
+//lean:ensures p.n == 5 && result == 1
+func hit(p *P) int { set(&p.n); return 1 }
+
+func AfterHit(p *P) int { h := hit(p); return p.n + h }
+
+// OtherField reads a field that hit does not write.
+func OtherField(p *P) int { return p.k + hit(p) }
+
+func (p *P) count() *P { p.n++; return p }
+
+// Once only writes the place.
+func Once(p *P) { p.count().k = 5 }

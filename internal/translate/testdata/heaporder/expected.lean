@@ -279,4 +279,92 @@ abbrev SameField.spec : Prop :=
         (∀ r, (h.heapP.read r).n = (h0.heapP.read r).n ∧ (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next) ∧
         (h.heapQ = h0.heapQ) ⦄
 
+/-- `func set(x *int)` (input.go:67) -/
+def set' (x : (Option Int64)) : GoM (Option Int64) := do
+  let mut x_1 := x
+  x_1 ← Ptr.modify x_1 (fun s0 => pure 5)
+  return x_1
+
+/-- The contract of `set`. -/
+abbrev set'.spec : Prop :=
+  ∀ (x : (Option Int64)),
+    ⦃ True ⦄ set' x ⦃ fun x' => ((x'.getD default).toInt) = 5 ⦄
+
+/-- `func hit(p *P) int` (input.go:73) -/
+def hit (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
+  let r ← set' (some ((← Heap.load p).n))
+  Heap.modify p (fun s0 => pure { s0 with n := r.getD default })
+  return 1
+
+/-- The contract of `hit`. -/
+abbrev hit.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (p ≠ none) ⦄ hit p
+    ⦃ fun result h => ((((Heap.at! h p).n.toInt) = 5) ∧ (result.toInt = 1)) ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func AfterHit(p *P) int` (input.go:75) -/
+def AfterHit (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
+  let h_1 : Int64 := (← hit p)
+  return ((← Heap.load p).n) + h_1
+
+/-- The contract of `AfterHit`. -/
+abbrev AfterHit.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ AfterHit p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func OtherField(p *P) int` (input.go:78) -/
+def OtherField (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
+  return ((← Heap.load p).k) + (← hit p)
+
+/-- The contract of `OtherField`. -/
+abbrev OtherField.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ OtherField p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func (p *P) count() *P` (input.go:80) -/
+def P.count (p : (Option (Ref P))) : (HeapM Mem) (Option (Ref P)) := do
+  let v := ((← Heap.load p).n) + 1
+  Heap.modify p (fun s0 => pure { s0 with n := v })
+  return p
+
+/-- The contract of `count`. -/
+abbrev P.count.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ P.count p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).k = (h0.heapP.read r).k ∧ (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ⦄
+
+/-- `func Once(p *P)` (input.go:83) -/
+def Once (p : (Option (Ref P))) : (HeapM Mem) Unit := do
+  let p_1 := (← P.count p)
+  Heap.modify p_1 (fun s0 => pure { s0 with k := 5 })
+  pure ()
+
+/-- The contract of `Once`. -/
+abbrev Once.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Once p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP.next = h0.heapP.next) ∧
+        (∀ r, (h.heapP.read r).next = (h0.heapP.read r).next ∧ (h.heapP.read r).«in» = (h0.heapP.read r).«in») ∧
+        (h.heapQ = h0.heapQ) ⦄
+
 end heaporder

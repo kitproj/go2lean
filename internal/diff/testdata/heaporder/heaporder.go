@@ -50,3 +50,19 @@ func touch(q *Q) *Q {
 func WholeTarget(p, q *Q) { *p = *touch(q) }
 
 func OfResult(q *Q) int { return touch(q).n }
+
+func set(x *int) { *x = 5 }
+
+func hit(p *P) int { set(&p.n); return 1 }
+
+func AfterHit() int { p := &P{n: 1}; h := hit(p); return p.n + h }
+
+func OtherField() (int, int) { p := &P{k: 3}; x := p.k + hit(p); return x, p.n }
+
+func (p *P) self() *P { return p }
+
+func (p *P) count() *P { p.n++; return p }
+
+func Self() int { p := &P{k: 3}; p.self().k += 5; return p.k }
+
+func Once() (int, int) { p := &P{k: 3}; p.count().k = 5; return p.k, p.n }
