@@ -247,6 +247,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 
 	t.checkHeapUses(fd)
 	t.checkStateUses(fd)
+	t.checkHeapOrder(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -260,7 +261,10 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkRecursionPanic()
 	f.checkFlags()
 	if !f.trusted {
-		f.t.checkFmtHooks(f.fd.Body)
+		// (f.trusted comes later, from the contract, so a trusted body gets here.)
+		t.trustedBody = docHas(fd.Doc, "//lean:trusted")
+		t.checkFmtHooks(f.fd.Body)
+		t.trustedBody = false
 	}
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
@@ -1014,6 +1018,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		if s.Tok == token.DEC {
 			op = token.SUB
 		}
+		f.bindIndexes(s.X, ind)
 		f.assign(s.X, f.binop(op, s.X, &ast.BasicLit{Kind: token.INT, Value: "1"}, t.info.Types[s.X].Type, s), ind)
 	case *ast.ExprStmt:
 		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
@@ -1111,6 +1116,7 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 // deleteStmt translates delete(m, k).
 func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	m, k := call.Args[0], call.Args[1]
+	f.bindIndexes(m, ind)
 	if !f.t.inMapEntry(m) {
 		f.assign(m, "("+atom(f.value(m))+".erase "+atom(f.value(k))+")", ind)
 		return
@@ -1124,7 +1130,71 @@ func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	f.assign(m, fmt.Sprintf("(%s.erase %s)", mv, kv), ind+1)
 }
 
-// inMapEntry tells whether the place e is in an entry of a map.
+// bindIndexes evaluates the base, each index and each key of the place e that
+// has a call, in order, before the statement that reads and writes e:
+// s[k()]++ and next(n).v++ call the function once.
+func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.SliceExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.StarExpr:
+		f.bindIndexes(x.X, ind)
+	case *ast.IndexExpr:
+		f.bindIndexes(x.X, ind)
+		if hasCall(f.t.info, x.Index) {
+			f.bindIndex(x.Index, ind)
+		}
+	default:
+		// Another place in the result of a call is an error (path).
+		if isHeapPtr(f.t.typeOf(x)) && hasCall(f.t.info, x) {
+			f.bindIndex(x, ind)
+		}
+	}
+}
+
+// changes tells whether the expression e calls a function that changes the
+// heap or a package-level variable, so that two calls can differ.
+func (t *translator) changes(e ast.Expr) bool {
+	eff := t.heapEffectOf(e)
+	return eff.imports || len(eff.vars)+len(eff.writes)+len(eff.allocs) > 0
+}
+
+// twoValues tells whether two evaluations of the expression e can differ: it
+// calls a function that changes the program or reads an input.
+func (t *translator) twoValues(e ast.Expr) bool {
+	found := t.changes(e)
+	ast.Inspect(e, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && !found {
+			callee := t.calledFunc(c)
+			found = t.inputCall(c) || callee != nil && t.isInputFunc(callee)
+		}
+		return !found
+	})
+	return found
+}
+
+// sameValue tells whether a and b have the same text and the same value: the
+// two s[k()] of s[k()] = append(s[k()][:0], v) are two elements.
+func (t *translator) sameValue(a, b ast.Expr) bool {
+	return types.ExprString(a) == types.ExprString(b) && !t.twoValues(a)
+}
+
+// bindIndex gives the value of the operand i of a place a name, for each use
+// of i in the statement.
+func (f *funcCtx) bindIndex(i ast.Expr, ind int) {
+	delete(f.pre, i)
+	tn := f.tmp("i")
+	f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(i))))
+	if f.pre == nil {
+		f.pre = map[ast.Expr]string{}
+	}
+	f.pre[i] = tn
+}
+
+// inMapEntry tells whether the place e is in an entry of a map. A place
+// behind a pointer is not: a missing entry has a nil pointer, which panics.
 func (t *translator) inMapEntry(e ast.Expr) bool {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -1136,8 +1206,6 @@ func (t *translator) inMapEntry(e ast.Expr) bool {
 			}
 			e = x.X
 		case *ast.SliceExpr:
-			e = x.X
-		case *ast.StarExpr:
 			e = x.X
 		default:
 			return false
@@ -1208,12 +1276,18 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
 			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
+		f.bindIndexes(s.Lhs[0], ind)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
 	}
 
 	if !f.checkHeapAssign(s) {
 		return
+	}
+	if len(s.Lhs) == 1 {
+		// Go calls the functions of the target first: one can change the
+		// program, read an input, print, panic or exit (issue #1029).
+		f.bindIndexes(s.Lhs[0], ind)
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
@@ -1254,6 +1328,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	// v, ok := m[k]
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok && isMap(t.info.Types[ix.X].Type) {
+			// The term reads the map and the key two times.
+			for _, e := range []ast.Expr{ix.X, ix.Index} {
+				if hasCall(t.info, e) {
+					f.bindIndex(e, ind)
+				}
+			}
 			r := f.tmp("r")
 			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
 			mt := t.info.Types[ix.X].Type.Underlying().(*types.Map)
@@ -1434,6 +1514,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			t.unsupported(x, "the Usage callback of flag.FlagSet")
 			return nil, nil, false
 		}
+		if name := noModelField(t.typeOf(x.X), x.Sel.Name); name != "" {
+			t.missingModel(x.Sel, "field "+name, name, 0, noModelFieldFix)
+			return nil, nil, false
+		}
 		root, steps, ok := f.path(x.X, ind)
 		if t.isPointer(x.X) {
 			steps = append(steps, step{kind: 'd'})
@@ -1450,9 +1534,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		}
 		root, steps, ok := f.path(x.X, ind)
 		i := f.value(x.Index)
-		if tn, ok := f.pre[x.Index]; ok {
-			i = tn
-		} else if strings.Contains(i, "(←") {
+		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
@@ -1504,7 +1586,11 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		})
 		return ok
 	}
-	for _, l := range s.Lhs {
+	for i, l := range s.Lhs {
+		if f.throughTarget(l, s.Lhs[:i]) {
+			t.unsupported(s, "a multiple assignment that assigns a place and, through it, a slice, map or pointer target (Go writes the old value of the place: write one assignment for each)")
+			return false
+		}
 		var walk func(e ast.Expr) (ref bool)
 		walk = func(e ast.Expr) bool {
 			switch x := ast.Unparen(e).(type) {
@@ -1521,13 +1607,8 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 				return true
 			case *ast.IndexExpr:
 				ref := walk(x.X)
-				if x.Index != nil && t.info.Types[x.Index].Value == nil && f.pre[x.Index] == "" && !stable(x.Index) {
-					tn := f.tmp("i")
-					f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(f.value(x.Index))))
-					if f.pre == nil {
-						f.pre = map[ast.Expr]string{}
-					}
-					f.pre[x.Index] = tn
+				if x.Index != nil && t.info.Types[x.Index].Value == nil && !stable(x.Index) {
+					f.bindIndex(x.Index, ind)
 				}
 				switch t.info.Types[x.X].Type.Underlying().(type) {
 				case *types.Array:
@@ -1548,6 +1629,38 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 		}
 	}
 	return true
+}
+
+// throughTarget tells whether the target l goes through a slice, a map or a
+// pointer that one of the targets before it can hold: s[0], s[0][1] = a, 2.
+func (f *funcCtx) throughTarget(l ast.Expr, before []ast.Expr) bool {
+	for {
+		var x ast.Expr
+		switch l := ast.Unparen(l).(type) {
+		case *ast.SelectorExpr:
+			x = l.X
+		case *ast.IndexExpr:
+			x = l.X
+		case *ast.SliceExpr:
+			x = l.X
+		case *ast.StarExpr:
+			x = l.X
+		default:
+			return false
+		}
+		if ty := f.t.typeOf(x); ty != nil {
+			switch ty.Underlying().(type) {
+			case *types.Slice, *types.Map, *types.Pointer:
+				_, steps := f.placeSteps(x)
+				for _, b := range before {
+					if _, sb := f.placeSteps(b); len(sb) <= len(steps) && f.overlap(b, x) {
+						return true
+					}
+				}
+			}
+		}
+		l = x
+	}
 }
 
 // pathRoot gives the root variable of a path such as c.entries[i].val.
@@ -1723,6 +1836,11 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable. A package-level variable that changes is
 		// a field of the state (issue #134).
+		if types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) && f.t.twoValues(s.Lhs[0]) {
+			// s[next()] = append(s[next()], v): two elements.
+			f.t.unsupported(s, "append to a place with an index that calls a function that changes the program or reads an input (Go calls it two times: write the index to a variable)")
+			return true
+		}
 		if spread {
 			// x.f = append(x.f, b...) (issue #94): the elements of b are
 			// copied, so x.f shares no memory with b.
@@ -1842,6 +1960,11 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	args := t.inoutArgs(call)
 	total := nres + len(args)
 	f.checkBorrows(call, args)
+	if t.stateWrite(call) != nil {
+		for _, a := range args {
+			f.bindIndexes(a, ind) // s[k()].b.WriteString(x) calls k once
+		}
+	}
 	r := f.tmp("r")
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
@@ -2065,7 +2188,7 @@ func (f *funcCtx) checkAliasing() {
 				}
 			}
 			if writes && isPtr(e) && !freshAt(e, at) &&
-				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
+				(moved == nil || !t.sameValue(e, moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
 		}
@@ -2090,7 +2213,7 @@ func (f *funcCtx) checkAliasing() {
 				if len(n.Lhs) == len(n.Rhs) && isView(r) && isSliceType(r) {
 					if _, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident); !ok {
 						rule := f.ruleOfKeptView(f.viewRoot(r), n)
-						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(se.X) == types.ExprString(n.Lhs[i]) && !hasCall(t.info, se.X) {
+						if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && types.ExprString(ast.Unparen(se.X)) == types.ExprString(ast.Unparen(n.Lhs[i])) && !hasCall(t.info, se.X) {
 							rule = RuleMove // s.items = s.items[1:]
 						}
 						if rule != RuleMove || !f.localView(r) {
@@ -2170,7 +2293,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2523,6 +2646,17 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 		if i > 0 {
 			kw = "else if"
 		}
+		if s.Tag == nil && len(cc.List) == 1 && f.t.errorsAsIn(cc.List[0]) != nil {
+			// errors.As writes its target, so the call is a statement before
+			// the if. Go makes it only if no earlier case matches: it is in
+			// the else branch of the case before it.
+			if i > 0 {
+				f.line(ind, "else")
+				ind++
+				kw = "if"
+			}
+			f.hoistAs(cc.List[0], ind)
+		}
 		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}
@@ -2548,6 +2682,10 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
 	var conds []val
 	for _, e := range cc.List {
+		if isNil(f.t.info, e) {
+			conds = append(conds, val{s: f.t.unsupportedFix(e, "case nil in a switch", "case nil in a switch", "Write if x == nil { … } in place of the case.")})
+			continue
+		}
 		if tag != "" {
 			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
 		} else {

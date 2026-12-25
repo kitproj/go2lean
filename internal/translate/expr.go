@@ -113,6 +113,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 	if tv.Value != nil {
 		return val{s: f.constant(tv, e)}
 	}
+	if tn := f.pre[e]; tn != "" {
+		return val{s: tn} // evaluated before (bindIndexes, hoistTargets)
+	}
 	switch e := e.(type) {
 	case *ast.ParenExpr:
 		v := f.expr(e.X)
@@ -177,6 +180,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			return val{s: t.unsupported(e, "the Usage callback of flag.FlagSet")}
 		}
 		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.FieldVal {
+			if name := noModelField(sel.Recv(), e.Sel.Name); name != "" {
+				return val{s: t.missingModel(e.Sel, "field "+name, name, 0, noModelFieldFix)}
+			}
 			x := f.value(e.X)
 			if t.isHeapPtrExpr(e.X) {
 				// p.f of a marked type reads the node in the heap (issue #90).
@@ -781,7 +787,7 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				// A move (issue #87): b := append(a, v), with a not used
 				// after it. sharedCopies follows b as a copy of a.
-				if rule := f.ruleOfAppend(c); rule != RuleMove || c.Ellipsis.IsValid() || len(c.Args) < 2 || !f.appendDecl(c) {
+				if rule := f.ruleOfAppend(c); !f.returnedAppend(c) && (rule != RuleMove || c.Ellipsis.IsValid() || len(c.Args) < 2 || !f.appendDecl(c)) {
 					return val{s: t.unsupportedShared(c, "append other than a = append(a, …)", rule)}
 				}
 				cur := f.value(c.Args[0])
@@ -1271,12 +1277,18 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 	for i, el := range e.Elts {
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
 			id := kv.Key.(*ast.Ident)
+			if name := noModelField(ty, id.Name); name != "" {
+				return t.missingModel(id, "field "+name, name, 0, noModelFieldFix)
+			}
 			var ft types.Type
 			if v, ok := t.info.Uses[id].(*types.Var); ok {
 				ft = v.Type()
 			}
 			fields = append(fields, modelField(ty, id.Name)+" := "+fieldValue(kv.Value, ft))
 		} else {
+			if name := noModelField(ty, st.Field(i).Name()); name != "" {
+				return t.missingModel(el, "field "+name, name, 0, noModelFieldFix)
+			}
 			fields = append(fields, modelField(ty, st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
 		}
 	}
