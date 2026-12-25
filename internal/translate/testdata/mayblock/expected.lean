@@ -282,4 +282,31 @@ abbrev Spin.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapnode = h0.heapnode); fun e => e = .blocked ⦄
 
+/-- `func loopTurn(turns int) int` (input.go:153) -/
+def loopTurn' (turns : Int64) : GoM Int64 := do
+  return turns
+
+/-- The contract of `loopTurn`. -/
+abbrev loopTurn'.spec : Prop :=
+  ∀ (turns : Int64),
+    ⦃ True ⦄ loopTurn' turns ⦃ fun _ => True ⦄
+
+/-- `func Names(turns int) int` (input.go:157) -/
+def Names (turns : Int64) : GoM Int64 := do
+  let mut turns_1 := turns
+  let mut turns_2 := loopBound
+  while turns_1 ≠ 0
+    invariant done =>
+      (done → ¬ (turns_1 ≠ 0))
+    decreasing turns_2
+  do
+    turns_2 ← loopTurn turns_2
+    turns_1 := (← loopTurn' turns_1) - (1 : Int64)
+  return turns_1
+
+/-- The contract of `Names`, if it returns (`//lean:may_block`). -/
+abbrev Names.spec : Prop :=
+  ∀ (turns : Int64),
+    ⦃ True ⦄ Names turns ⦃ fun result => result.toInt = 0; fun e => e = .blocked ⦄
+
 end mayblock

@@ -145,3 +145,18 @@ func Spin(n int) {
 		count += 2
 	}
 }
+
+// The names of the library that the loop uses: the constant must not hide the
+// bound of the model, which no proof knows.
+const loopBound = 0
+
+func loopTurn(turns int) int { return turns }
+
+//lean:may_block
+//lean:ensures result == 0
+func Names(turns int) int {
+	for turns != loopBound {
+		turns = loopTurn(turns) - 1
+	}
+	return turns
+}
