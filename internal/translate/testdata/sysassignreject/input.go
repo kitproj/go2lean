@@ -222,6 +222,10 @@ func (c *shared) both() (int, int64) { return c.i, c.n.Load() }
 func ReturnReadAndOp() {
 	c := &shared{}
 	c.both()
+	x := 1
+	p := &x
+	y, z := *p, c.one()
+	_, _ = y, z
 }
 
 func twoNames() ([]int, []int) { xs := []int{1}; return xs, xs }
