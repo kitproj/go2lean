@@ -359,6 +359,5 @@ macro "go_verify_panic" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => 
     Go2Lean.Slice.slice3_panics, Go2Lean.Slice.partIdx_panics, Go2Lean.Slice.splice_panics,
     Go2Lean.GoString.get_panics, Go2Lean.GoString.slice_panics, Go2Lean.goDiv_panics,
     Go2Lean.goMod_panics, Go2Lean.Ptr.get_panics]
-  all_goals go_zeta
   all_goals (try go_nodeep go_fn_inst)
   go_vcs))
