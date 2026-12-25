@@ -28,8 +28,9 @@ import (
 // in them (Conc.outcomes): a panic, a deadlock, a data race, an Add of a
 // WaitGroup in a race with a Wait, and the end of main with the values of its
 // variables. The Go side runs the program many times: with and without the
-// race detector, with more than one GOMAXPROCS, and with a random delay before
-// each statement, so that the goroutines interleave in many ways. Each outcome
+// race detector, with more than one GOMAXPROCS, with random delays before the
+// statements, and with each statement and each pair of them slow in turn, so
+// that the goroutines interleave in many ways. Each outcome
 // of Go must be one that the model has.
 //
 // It samples schedules, so it can show that a model is wrong, and never that
@@ -331,11 +332,11 @@ func buildSystems(dir string, res *translate.Result, tmp, bin string, race bool)
 		files[abs] = f
 		return os.WriteFile(f, content, 0o644)
 	}
-	if err := write(filepath.Join(dir, "zz_go2lean_systems_test.go"), []byte(systemsTest(res))); err != nil {
-		return err
-	}
 	inserts := map[string][]insertion{}
 	site := 0
+	sites := make([][]int, len(res.SystemRuns)) // of the statements of each system
+	offsets := map[string][]int{}               // of the statements of a file
+	first := map[string]int{}                   // the site of the first one
 	for i, sys := range res.SystemRuns {
 		for _, name := range sys.Files {
 			if _, ok := inserts[name]; !ok {
@@ -344,8 +345,22 @@ func buildSystems(dir string, res *translate.Result, tmp, bin string, race bool)
 					return err
 				}
 				inserts[name] = ins
+				first[name] = site - len(ins) + 1
+				for _, in := range ins {
+					offsets[name] = append(offsets[name], in.offset)
+				}
 			}
 		}
+		for _, b := range sys.Bodies {
+			for j, at := range offsets[b.File] {
+				if b.From < at && at < b.To {
+					sites[i] = append(sites[i], first[b.File]+j)
+				}
+			}
+		}
+		// The body of a function literal is also in the one of its function.
+		slices.Sort(sites[i])
+		sites[i] = slices.Compact(sites[i])
 		for k, end := range sys.Ends {
 			call := fmt.Sprintf("go2leanEnd(%d, %d", i, k)
 			for _, v := range end.Vars {
@@ -359,6 +374,9 @@ func buildSystems(dir string, res *translate.Result, tmp, bin string, race bool)
 			// The ; is for a } on the line of the last statement.
 			inserts[end.File] = append(inserts[end.File], insertion{end.Offset, ";" + call + "); "})
 		}
+	}
+	if err := write(filepath.Join(dir, "zz_go2lean_systems_test.go"), []byte(systemsTest(res, sites))); err != nil {
+		return err
 	}
 	for name, ins := range inserts {
 		src, err := os.ReadFile(name)
@@ -448,14 +466,15 @@ func yields(name string, site *int) ([]insertion, error) {
 }
 
 // systemsTest is the test file that runs one system, in a process of its own.
-func systemsTest(res *translate.Result) string {
+func systemsTest(res *translate.Result, sites [][]int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "package %s\n%s", res.Package.Name(), systemsHelpers)
 	b.WriteString("var go2leanSystems = []func(){")
 	for _, sys := range res.SystemRuns {
 		b.WriteString(sys.Name + ", ")
 	}
-	b.WriteString("}\n\nvar go2leanStrings = map[string]int{\"\": 0")
+	fmt.Fprintf(&b, "}\n\nvar go2leanSites = %#v\n", sites)
+	b.WriteString("\nvar go2leanStrings = map[string]int{\"\": 0")
 	if len(res.SystemRuns) > 0 {
 		for s, n := range res.SystemRuns[0].Strings {
 			fmt.Fprintf(&b, ", %q: %d", s, n)
@@ -488,8 +507,10 @@ import (
 	go2leantime "time"
 )
 
-// go2leanMode is the delays of the run: the low 2 bits say how many, and the
-// rest is a statement that is slow in this run.
+// go2leanMode is the delays of the run: the low 2 bits say how many, the next
+// 24 are a statement that is slow in this run, and the rest is one that is
+// slower. An outcome often needs both: a Wait after the Add of a goroutine, and
+// before its Done.
 var go2leanMode go2leanatomic.Int64
 
 // go2leanStart is the start of the run, and go2leanDelay the time after it
@@ -503,15 +524,19 @@ func go2leanLate() bool {
 	return go2leantime.Now().UnixNano()-go2leanStart.Load() > int64(go2leanDelay)
 }
 
-const go2leanSites = 64
-
 func go2leanYield(site int) {
 	mode := go2leanMode.Load()
-	if mode>>2 == int64(site%go2leanSites)+1 {
-		if go2leanLate() {
-			return
+	slow := 0
+	switch int64(site) {
+	case mode >> 26:
+		slow = 1000
+	case mode >> 2 & (1<<24 - 1):
+		slow = 200
+	}
+	if slow > 0 {
+		if !go2leanLate() {
+			go2leantime.Sleep(go2leantime.Duration(slow/2+go2leanrand.IntN(slow)) * go2leantime.Microsecond)
 		}
-		go2leantime.Sleep(go2leantime.Duration(go2leanrand.IntN(300)) * go2leantime.Microsecond)
 		return
 	}
 	n := 0
@@ -608,13 +633,18 @@ func go2leanText(v go2leanreflect.Value) string {
 func TestGo2LeanSystem(t *go2leantesting.T) {
 	sys, _ := go2leanstrconv.Atoi(go2leanos.Getenv("GO2LEAN_SYSTEM"))
 	runs, _ := go2leanstrconv.Atoi(go2leanos.Getenv("GO2LEAN_RUNS"))
+	before, _ := go2leanstrconv.Atoi(go2leanos.Getenv("GO2LEAN_BEFORE"))
 	limit, _ := go2leantime.ParseDuration(go2leanos.Getenv("GO2LEAN_LIMIT"))
 	first := go2leantime.Now()
 	for i := 0; i < runs && (i == 0 || go2leantime.Since(first) < limit); i++ {
 		go2leanfmt.Println("RUN")
 		mode := int64(go2leanrand.IntN(4))
-		if go2leanrand.IntN(2) == 0 {
-			mode |= (1 + go2leanrand.Int64N(go2leanSites)) << 2
+		// Three of four runs have slow statements: first each statement alone,
+		// and then each pair in both orders.
+		if k, sites := before+i, go2leanSites[sys]; k%4 != 0 && len(sites) > 0 {
+			k -= k/4 + 1
+			n := len(sites)
+			mode |= int64(sites[k%n])<<2 | int64(sites[(k+k/n)%n])<<26
 		}
 		go2leanMode.Store(mode)
 		go2leanStart.Store(go2leantime.Now().UnixNano())
@@ -640,6 +670,7 @@ type sysCompare struct {
 	seen  map[string]bool
 	told  map[string]bool // the mismatches that the report has
 	hangs int
+	runs  int // with this binary
 }
 
 func (c *sysCompare) mismatch(goText string) {
@@ -689,7 +720,8 @@ const (
 	sysWait  = time.Second
 	// sysDeadWait is sysWait for a program that can have a deadlock, and no
 	// goroutine that runs forever, without the race detector: Go reports the
-	// deadlock, so only a slow machine needs the time.
+	// deadlock, so only a slow machine needs the time. It is also for a program
+	// with a data race that has neither in the model.
 	sysDeadWait = 15 * time.Second
 	// sysLongWait is the time after which a run that must end is a hang. It
 	// is long, because a machine with much work can stop a process.
@@ -704,14 +736,15 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 		chunk = 1
 	}
 	wait := sysLongWait
-	if !c.model.excludes(sysHang) {
+	switch {
+	case c.model.excludes(sysHang):
+	case c.model.has[sysForever], race && c.model.has[sysDeadlock]:
 		wait = sysWait
-		if !race && !c.model.has[sysForever] {
-			wait = sysDeadWait
-		}
+	default:
+		wait = sysDeadWait
 	}
 	procs := []int{1, 2, 4, 8}
-	c.hangs = 0
+	c.hangs, c.runs = 0, 0
 	start := time.Now()
 	for p := 0; p < sysProcesses && runs > 0; p++ {
 		left := sysLimit - time.Since(start)
@@ -728,6 +761,7 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 			return err
 		}
 		runs -= n
+		c.runs += n
 		c.rep.Runs += n
 		if race {
 			c.rep.Race += n
@@ -741,9 +775,11 @@ func (c *sysCompare) run(bin, dir string, runs int, race bool) error {
 func (c *sysCompare) process(bin, dir string, runs, procs int, wait, limit time.Duration) (int, error) {
 	cmd := exec.Command(bin, "-test.run=^TestGo2LeanSystem$", "-test.timeout=0")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GO2LEAN_SYSTEM="+strconv.Itoa(c.index), "GO2LEAN_RUNS="+strconv.Itoa(runs),
+	cmd.Env = append(os.Environ(), "GO2LEAN_SYSTEM="+strconv.Itoa(c.index), "GO2LEAN_RUNS="+strconv.Itoa(runs), "GO2LEAN_BEFORE="+strconv.Itoa(c.runs),
 		"GOMAXPROCS="+strconv.Itoa(procs), "GO2LEAN_LIMIT="+limit.String(),
-		"GORACE=halt_on_error=1", "GOTRACEBACK=single")
+		// The race detector sleeps for a second at the end of a process, which
+		// looks like a hang.
+		"GORACE=halt_on_error=1 atexit_sleep_ms=0", "GOTRACEBACK=single")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

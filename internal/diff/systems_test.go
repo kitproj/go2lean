@@ -49,6 +49,11 @@ func TestSystems(t *testing.T) {
 				if strings.HasSuffix(r.Name, "Race") && r.Undefined == "" || strings.HasSuffix(r.Name, "OK") && r.Undefined != "" {
 					t.Errorf("%s: undefined: %q", r.Name, r.Undefined)
 				}
+				// These programs end, or panic. A process that is slow to
+				// exit is not a hang, also if another goroutine runs forever.
+				if (strings.HasSuffix(r.Name, "Race") || strings.HasSuffix(r.Name, "OK")) && slices.Contains(r.Seen, sysHang) {
+					t.Errorf("%s: a hang in Go: %v", r.Name, r.Seen)
+				}
 				if r.Skipped != "" || r.NoRace != "" {
 					t.Errorf("%s: not compared: %s%s", r.Name, r.Skipped, r.NoRace)
 				}
@@ -66,6 +71,63 @@ func TestSystems(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSystemsSites tests that a run makes the statements of its own system
+// slow: a race that needs two slow statements is hard to find with those of the
+// whole package.
+func TestSystemsSites(t *testing.T) {
+	dir := filepath.Join("..", "explore", "testdata", "waitgroup")
+	res, err := translate.Dir(dir, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := buildSystems(dir, res, tmp, filepath.Join(tmp, "x.test"), false); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(tmp, "x.test*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(b)
+	}
+	_, list, ok := strings.Cut(text, "var go2leanSites = [][]int{")
+	if !ok {
+		t.Fatal("no go2leanSites")
+	}
+	list, _, _ = strings.Cut(list, "\n")
+	sites := strings.Split(list, "[]int{")[1:]
+	if len(sites) != len(res.SystemRuns) {
+		t.Fatalf("%d lists for %d systems", len(sites), len(res.SystemRuns))
+	}
+	// The statements of the function, or of the function and of a method.
+	want := map[string][]string{
+		"AddInGoroutineRace": {"var wg sync.WaitGroup", "go func()", "wg.Add(1)", "wg.Done()", "wg.Wait()"},
+		"FieldRace":          {"s := server{}", "go s.start()", "s.wg.Wait()", "s.wg.Add(1)", "s.n++", "s.wg.Done()"},
+	}
+	for i, sys := range res.SystemRuns {
+		stmts, ok := want[sys.Name]
+		if !ok {
+			continue
+		}
+		ids := strings.Split(strings.TrimRight(sites[i], "}, "), ", ")
+		if len(ids) != len(stmts) {
+			t.Errorf("%s: the statements %v, want %d", sys.Name, ids, len(stmts))
+		}
+		for _, id := range ids {
+			_, at, _ := strings.Cut(text, "go2leanYield("+id+"); ")
+			if !slices.ContainsFunc(stmts, func(s string) bool { return strings.HasPrefix(at, s) }) {
+				t.Errorf("%s: the statement %.30q of another function", sys.Name, at)
+			}
+		}
 	}
 }
 

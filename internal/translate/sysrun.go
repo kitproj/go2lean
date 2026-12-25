@@ -17,10 +17,19 @@ type SystemRun struct {
 	Lean string // the Lean name: Lean.system is the state machine
 	// Files are the Go files with the functions of the system.
 	Files []string
+	// Bodies are the bodies of the functions of the system.
+	Bodies []SystemBody
 	// Ends are the points where the function returns.
 	Ends []SystemEnd
 	// Strings gives the number of each string of the package in the model.
 	Strings map[string]int
+}
+
+// SystemBody is the body of a function: a Go file, and the offsets of the
+// braces.
+type SystemBody struct {
+	File     string
+	From, To int
 }
 
 // SystemEnd is a return of the //lean:system function (or the end of its
@@ -50,6 +59,8 @@ func (t *translator) systemRun(entry *ast.FuncDecl, sf *sysFunc, order []*ast.Fu
 			files[name] = true
 			run.Files = append(run.Files, name)
 		}
+		from, to := t.fset.PositionFor(fd.Body.Lbrace, false), t.fset.PositionFor(fd.Body.Rbrace, false)
+		run.Bodies = append(run.Bodies, SystemBody{File: from.Filename, From: from.Offset, To: to.Offset})
 	}
 	// A deferred call runs after the point where Go reads the variables: the
 	// other goroutines can change shared memory in between.

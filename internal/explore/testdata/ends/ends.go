@@ -65,8 +65,10 @@ func Containers() {
 	s[0].tags[1] = "z"
 	t := slices.Clone(s)
 	t[0].x = 100
-	n := maps.Clone(m)
-	n["c"] = nil
+	m["c"] = nil
+	f := map[string]int{"a": 1, "b": 2}
+	n := maps.Clone(f)
+	n["c"] = 3
 	delete(n, "b")
 	g := [2][2]int{{1, 2}, {3, 4}}
 	h := g
