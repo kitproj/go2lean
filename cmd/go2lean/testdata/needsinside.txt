@@ -53,7 +53,7 @@ Library code with no model: 13, at 23 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=time.Timer or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Timer
        at: inside.go:20:2
 
-Unsupported constructs: 61, at 103 places
+Unsupported constructs: 66, at 110 places
 
    12  channels
        at: inside.go:19:1, inside.go:21:2, inside.go:29:14, inside.go:31:7, inside.go:58:1 and 7 more
@@ -66,6 +66,9 @@ Unsupported constructs: 61, at 103 places
 
     4  a call of net/http.StatusText in a concurrent program
        at: inside.go:112:14, inside.go:112:38, inside.go:114:3, system.go:20:24
+
+    4  this expression in a concurrent program
+       at: inside.go:112:34, inside.go:140:13, system.go:20:20, system.go:104:6
 
     3  a deferred call in a loop (the model has no unbounded defer stack) in a concurrent program
        at: inside.go:124:3, system.go:50:3, system.go:57:3
@@ -82,8 +85,8 @@ Unsupported constructs: 61, at 103 places
     3  the statement *ast.TypeSwitchStmt in a concurrent program
        at: inside.go:118:2, system.go:25:2, system.go:29:2
 
-    3  this expression in a concurrent program
-       at: inside.go:112:34, inside.go:140:13, system.go:20:20
+    2  a call of os.Getenv in a concurrent program
+       at: system.go:34:27, system.go:104:10
 
     2  a call of os.Getpid in a concurrent program
        at: system.go:20:7, system.go:64:3
@@ -138,14 +141,17 @@ Unsupported constructs: 61, at 103 places
     1  a call of os.Exit in a concurrent program
        at: system.go:27:3
 
-    1  a call of os.Getenv in a concurrent program
-       at: system.go:34:27
+    1  a call of os.Getegid in a concurrent program
+       at: system.go:107:3
 
     1  a call of os.Geteuid in a concurrent program
        at: system.go:94:3
 
     1  a call of os.Getgid in a concurrent program
        at: system.go:88:3
+
+    1  a call of os.Getpagesize in a concurrent program
+       at: system.go:115:3
 
     1  a call of os.Setenv in a concurrent program
        at: system.go:31:2
@@ -170,6 +176,9 @@ Unsupported constructs: 61, at 103 places
 
     1  a call of strings.ToLower in a concurrent program
        at: system.go:31:12
+
+    1  a call of strings.ToTitle in a concurrent program
+       at: system.go:103:12
 
     1  a call of strings.ToUpper in a concurrent program
        at: system.go:25:40
@@ -223,6 +232,9 @@ Unsupported constructs: 61, at 103 places
     1  make of this type
        at: inside.go:60:4
 
+    1  range over a string in a concurrent program
+       at: system.go:103:2
+
     1  range over chan int
        at: inside.go:70:12
 
@@ -234,6 +246,9 @@ Unsupported constructs: 61, at 103 places
 
     1  range with = (use :=) in a concurrent program
        at: system.go:84:2
+
+    1  range with = and a target that is not a variable in a concurrent program
+       at: system.go:111:2
 
     1  the statement *ast.LabeledStmt in a concurrent program
        at: inside.go:122:1

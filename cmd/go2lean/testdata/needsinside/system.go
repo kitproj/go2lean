@@ -95,3 +95,24 @@ func Loops(done chan int) {
 		break
 	}
 }
+
+// The same for a string, and for a target that is not a variable.
+//
+//lean:system
+func MoreLoops() {
+	for range strings.ToTitle("ab") {
+		if len(os.Getenv("e")) == 1 {
+			continue
+		}
+		os.Getegid()
+		break
+	}
+	var ks [1]int
+	for ks[0] = range 3 {
+		if ks[0] == 1 {
+			continue
+		}
+		os.Getpagesize()
+		break
+	}
+}

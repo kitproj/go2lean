@@ -1139,6 +1139,7 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		for _, l := range []ast.Expr{s.Key, s.Value} {
 			if _, ident := l.(*ast.Ident); l != nil && !ident {
 				sf.errorf(s, "range with = and a target that is not a variable")
+				sf.insideRange(s)
 				return
 			}
 		}
@@ -1176,6 +1177,7 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		if xt.(*types.Basic).Info()&types.IsInteger == 0 {
 			// The model has a number for a string, and not its bytes.
 			sf.errorf(s, "range over a string")
+			sf.insideRange(s)
 			return
 		}
 		// for i := range n
