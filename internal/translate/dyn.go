@@ -377,6 +377,14 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 		t.unsupported(at, "an assertion or a case of type "+name+" on an any: an error in the any can implement it, and the model does not know the dynamic type of an error")
 		return probe{}
 	}
+	if len(arms) == 0 {
+		// Lean cannot infer the type of none in a match with no other arm.
+		ty := "GoAny"
+		if it != nil {
+			ty = t.leanType(target, at)
+		}
+		return probe{s: "(none : Option " + atom(ty) + ")", ok: true, opaque: it == nil}
+	}
 	arms = append(arms, "| _ => none")
 	return probe{s: fmt.Sprintf("(match %s with %s)", x, strings.Join(arms, " ")), ok: true, opaque: it == nil}
 }
