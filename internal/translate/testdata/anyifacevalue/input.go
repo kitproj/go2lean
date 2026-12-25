@@ -173,3 +173,14 @@ func ConvertedTwice(y any) int {
 	x := any(any(y))
 	return x.(Coder).Code()
 }
+
+// A conversion to an error type is an error.
+type Text string
+
+func (t Text) Error() string { return string(t) }
+
+func ConvertedError() int {
+	var x any = S{}
+	x = Text("a")
+	return x.(Coder).Code()
+}
