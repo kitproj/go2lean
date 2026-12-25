@@ -308,9 +308,9 @@ abbrev Two.spec : Prop :=
 def Same (x : Int64) : GoM (Int64 × Int64) := do
   let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64)), (Slice.ofList [3] : (Slice Int64))] : (Slice (Slice Int64)))
   let i : Int64 := x &&& (7 : Int64)
-  let v := x
-  let v_1 := (← (← s.get (← parity i)).push v)
   let i_1 := (← parity i)
+  let v := x
+  let v_1 := (← (← s.get i_1).push v)
   s ← s.set i_1 v_1
   return ((← s.get 0).len, (← s.get 1).len)
 

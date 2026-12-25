@@ -1105,8 +1105,9 @@ func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	f.assign(m, fmt.Sprintf("(%s.erase %s)", mv, kv), ind+1)
 }
 
-// bindIndexes evaluates each index and key of the place e that has a call, in
-// order, before the statement that reads and writes e: s[k()]++ calls k once.
+// bindIndexes evaluates the base, each index and each key of the place e that
+// has a call, in order, before the statement that reads and writes e:
+// s[k()]++ and next(n).v++ call the function once.
 func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.SelectorExpr:
@@ -1120,6 +1121,11 @@ func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
 		if hasCall(f.t.info, x.Index) {
 			f.bindIndex(x.Index, ind)
 		}
+	default:
+		// Another place in the result of a call is an error (path).
+		if isHeapPtr(f.t.typeOf(x)) && hasCall(f.t.info, x) {
+			f.bindIndex(x, ind)
+		}
 	}
 }
 
@@ -1130,8 +1136,28 @@ func (t *translator) changes(e ast.Expr) bool {
 	return eff.imports || len(eff.vars)+len(eff.writes)+len(eff.allocs) > 0
 }
 
-// bindIndex gives the value of the index i a name, for each use of i in the
-// statement.
+// twoValues tells whether two evaluations of the expression e can differ: it
+// calls a function that changes the program or reads an input.
+func (t *translator) twoValues(e ast.Expr) bool {
+	found := t.changes(e)
+	ast.Inspect(e, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && !found {
+			callee := t.calledFunc(c)
+			found = t.inputCall(c) || callee != nil && t.isInputFunc(callee)
+		}
+		return !found
+	})
+	return found
+}
+
+// sameValue tells whether a and b have the same text and the same value: the
+// two s[k()] of s[k()] = append(s[k()][:0], v) are two elements.
+func (t *translator) sameValue(a, b ast.Expr) bool {
+	return types.ExprString(a) == types.ExprString(b) && !t.twoValues(a)
+}
+
+// bindIndex gives the value of the operand i of a place a name, for each use
+// of i in the statement.
 func (f *funcCtx) bindIndex(i ast.Expr, ind int) {
 	delete(f.pre, i)
 	tn := f.tmp("i")
@@ -1233,8 +1259,10 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	if !f.checkHeapAssign(s) {
 		return
 	}
-	if len(s.Lhs) == 1 && (t.changes(s.Lhs[0]) && hasCall(t.info, s.Rhs[0]) || hasCall(t.info, s.Lhs[0]) && t.changes(s.Rhs[0])) {
-		f.bindIndexes(s.Lhs[0], ind) // Go calls the functions of the target first
+	if len(s.Lhs) == 1 {
+		// Go calls the functions of the target first: one can change the
+		// program, read an input, print, panic or exit (issue #1029).
+		f.bindIndexes(s.Lhs[0], ind)
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
@@ -1779,9 +1807,9 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		// x.f = append(x.f, v): the field has one owner, so this is the
 		// same as for a variable. A package-level variable that changes is
 		// a field of the state (issue #134).
-		if types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) && f.t.changes(s.Lhs[0]) {
+		if types.ExprString(s.Lhs[0]) == types.ExprString(call.Args[0]) && f.t.twoValues(s.Lhs[0]) {
 			// s[next()] = append(s[next()], v): two elements.
-			f.t.unsupported(s, "append to a place with an index that calls a function that changes the program (Go calls it two times: write the index to a variable)")
+			f.t.unsupported(s, "append to a place with an index that calls a function that changes the program or reads an input (Go calls it two times: write the index to a variable)")
 			return true
 		}
 		if spread {
@@ -2131,7 +2159,7 @@ func (f *funcCtx) checkAliasing() {
 				}
 			}
 			if writes && isPtr(e) && !freshAt(e, at) &&
-				(moved == nil || types.ExprString(e) != types.ExprString(moved)) {
+				(moved == nil || !t.sameValue(e, moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
 		}
