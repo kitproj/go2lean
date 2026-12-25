@@ -66,3 +66,8 @@ func TrustedLeftOut() bool { deporigin.Send(Str{1}); return true }
 //lean:trusted
 //lean:ensures true
 func TrustedInterface() bool { var r deporigin.Runner; return r == nil || r.Run(Str{1}) != nil }
+
+// After a trusted function, a call with no model is the error again.
+//
+//lean:ensures true
+func AfterTrusted() { deporigin.Send(Str{1}) }
