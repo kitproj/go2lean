@@ -165,9 +165,13 @@ type Func struct {
 
 	// The contract (F.spec), as Lean terms of the parameters: Pre is the
 	// precondition, Post the postcondition as a function of the result
-	// (fun result => …), and MayPanic is //lean:may_panic.
+	// (fun result => …), MayPanic is //lean:may_panic, and MayBlock is
+	// //lean:may_block.
 	Pre, Post string
 	MayPanic  bool
+	MayBlock  bool
+	// Pos is the place of the declaration.
+	Pos token.Position
 	// Binders are the Lean binders of the parameters (type parameters
 	// first), and ResultType the type that the function returns, so that a
 	// statement can quantify over the parameters and the result.
@@ -1342,7 +1346,7 @@ func (t *translator) funcDecls() []*ast.FuncDecl {
 		}
 		for _, d := range f.Decls {
 			d, ok := d.(*ast.FuncDecl)
-			if !ok || d.Body == nil || d.Name.Name == "init" || d.Name.Name == "_" {
+			if !ok || d.Body == nil || d.Recv == nil && d.Name.Name == "init" || d.Name.Name == "_" {
 				continue
 			}
 			if d.Recv != nil && !t.valueReceiver(d) {
@@ -1939,7 +1943,7 @@ func (t *translator) run() (*Result, error) {
 					continue
 				}
 
-				if d.Name.Name == "init" {
+				if d.Recv == nil && d.Name.Name == "init" {
 					inits = append(inits, d)
 					continue
 				}
@@ -2254,7 +2258,7 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	}
 	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
+		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, Pos: t.fset.Position(fd.Pos()), HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
 }
 
 // order sorts the functions so that each function comes after the functions
