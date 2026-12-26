@@ -220,3 +220,17 @@ func ElementPanic() {
 		return
 	}
 }
+
+func receive(ch chan int) int {
+	v := <-ch
+	return v
+}
+
+// The size of a map is computed, and waits.
+//
+//lean:system
+func MapSizeDeadlock() {
+	ch := make(chan int)
+	m := make(map[int]int, receive(ch))
+	_ = m
+}
