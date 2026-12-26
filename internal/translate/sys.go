@@ -63,7 +63,7 @@ func (t *translator) sysCompare(info *types.Info, e *ast.BinaryExpr) string {
 	case ptr == "":
 		for _, x := range []ast.Expr{e.X, e.Y} {
 			ty := info.Types[x].Type
-			if in := sysInside(ty); in != nil {
+			if in := t.sysInside(ty); in != nil {
 				return "comparison of " + types.TypeString(ty, t.qualifier) + ", which has a value of type " + types.TypeString(in, t.qualifier) + " in it (the model has no address of it)"
 			}
 		}
@@ -76,16 +76,21 @@ func (t *translator) sysCompare(info *types.Info, e *ast.BinaryExpr) string {
 
 // sysInside gives the type of an element of an array or of a field of a struct
 // ty, at any depth, that sysCompare rejects, or nil. Go compares them one by one.
-func sysInside(ty types.Type) types.Type {
+// It does not look in a type of the standard library, such as the *time.Location
+// of a time.Time: such a type has a model of its own.
+func (t *translator) sysInside(ty types.Type) types.Type {
 	if sinkType(ty) != "" || isSysPtr(ty) {
 		return ty
 	}
+	if n, ok := types.Unalias(ty).(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != t.pkg && !t.isDep(n.Obj().Pkg()) {
+		return nil
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Array:
-		return sysInside(u.Elem())
+		return t.sysInside(u.Elem())
 	case *types.Struct:
 		for i := range u.NumFields() {
-			if in := sysInside(u.Field(i).Type()); in != nil {
+			if in := t.sysInside(u.Field(i).Type()); in != nil {
 				return in
 			}
 		}
