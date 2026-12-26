@@ -1,0 +1,505 @@
+package translate
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"maps"
+	"slices"
+)
+
+// Function values that run code that go2lean does not see (issue #1151).
+//
+// The model of a function value is a function to GoM: it cannot change the heap or the
+// package-level variables. The translator checks this for each literal and each named
+// function of the program (checkHeapUses). But a contract is for all values of a
+// function parameter, and a caller that go2lean does not translate can give a function
+// that writes a node, also if the call does not give it the node: it can have the
+// pointer already, or call a function of the package that changes a variable. So
+//
+//   - a translated function that uses the state of the package cannot run such code;
+//   - a //lean:trusted function that runs such code has no frame: its axiom does not
+//     say that something stays the same.
+//
+// A function value is known if it is a literal, a named function, a local variable that
+// only gets known values, a package-level variable that does not change, or the result
+// of a function that gives back known values. A field, an element, a parameter and a
+// variable that changes are not known. For a parameter, the call decides: each(xs, lit)
+// runs only lit.
+//
+// An interface of the program is a sum of the types that go2lean knows, so its methods
+// are not such code: a contract says nothing about a value of another type.
+
+// codeUse is the function values that something is or runs: the parameters of the
+// function around it, and open for one that go2lean does not know.
+type codeUse struct {
+	open   bool
+	params map[int]bool
+}
+
+func (u *codeUse) add(o codeUse) {
+	u.open = u.open || o.open
+	for i := range o.params {
+		if u.params == nil {
+			u.params = map[int]bool{}
+		}
+		u.params[i] = true
+	}
+}
+
+func (u codeUse) known() bool { return !u.open && len(u.params) == 0 }
+
+func (u codeUse) same(o codeUse) bool { return u.open == o.open && maps.Equal(u.params, o.params) }
+
+// codeRun is the summary of a function: the function values that it runs, and those
+// that it can give back.
+type codeRun struct{ runs, gives codeUse }
+
+// findCodeRuns computes codeRuns for each function that the package declares: a least
+// fixed point over the calls.
+func (t *translator) findCodeRuns() {
+	t.codeRuns = map[*types.Func]*codeRun{}
+	var bodies []*codeBody
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		if fd.Body == nil {
+			t.codeRuns[fn] = &codeRun{runs: codeUse{open: true}, gives: codeUse{open: true}}
+			return
+		}
+		t.codeRuns[fn] = &codeRun{}
+		bodies = append(bodies, t.newCodeBody(fn, fd.Type, fd.Body))
+	})
+	for changed := true; changed; {
+		changed = false
+		for _, b := range bodies {
+			r := &codeRun{}
+			b.run(func(_ ast.Node, u codeUse) { r.runs.add(u) })
+			r.gives = b.gives()
+			if old := t.codeRuns[b.fn]; !old.runs.same(r.runs) || !old.gives.same(r.gives) {
+				t.codeRuns[b.fn] = r
+				changed = true
+			}
+		}
+	}
+}
+
+// codeRunOf gives the summary of a function of the program, or nil.
+func (t *translator) codeRunOf(fn *types.Func) *codeRun {
+	fn = fn.Origin()
+	if fn.Pkg() == t.pkg {
+		return t.codeRuns[fn]
+	}
+	if t.isDep(fn.Pkg()) {
+		return t.depModelOf(fn).codeRuns[funcKey(fn)]
+	}
+	return nil
+}
+
+// codeBody is a body with what its local variables can hold.
+type codeBody struct {
+	t      *translator
+	fn     *types.Func // or nil for the value of a variable
+	body   ast.Node
+	params map[types.Object]int
+	vals   map[types.Object][]ast.Expr // the values of a local variable; nil is not known
+	busy   map[types.Object]bool
+}
+
+func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node) *codeBody {
+	b := &codeBody{t: t, fn: fn, body: body, params: map[types.Object]int{}, vals: map[types.Object][]ast.Expr{}, busy: map[types.Object]bool{}}
+	if fn != nil {
+		sig := fn.Type().(*types.Signature)
+		for i := 0; i < sig.Params().Len(); i++ {
+			b.params[sig.Params().At(i)] = i
+		}
+	}
+	set := func(l, r ast.Expr) {
+		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+			if o := t.info.ObjectOf(id); o != nil && isFuncType(o.Type()) {
+				b.vals[o] = append(b.vals[o], r)
+			}
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i, l := range n.Lhs {
+				if len(n.Lhs) == len(n.Rhs) {
+					set(l, n.Rhs[i])
+				} else {
+					set(l, callOf(n.Rhs[0]))
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if len(n.Names) == len(n.Values) {
+					set(id, n.Values[i])
+				} else if len(n.Values) > 0 {
+					set(id, callOf(n.Values[0]))
+				}
+			}
+		case *ast.CaseClause:
+			if o := t.info.Implicits[n]; o != nil {
+				b.vals[o] = []ast.Expr{nil} // switch f := x.(type)
+			}
+		case *ast.RangeStmt:
+			set(n.Key, nil)
+			set(n.Value, nil)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				set(n.X, nil)
+			}
+		case *ast.FuncLit:
+			sig := t.typeOf(n).(*types.Signature)
+			for i := 0; i < sig.Params().Len(); i++ {
+				b.vals[sig.Params().At(i)] = []ast.Expr{nil}
+			}
+		}
+		return true
+	})
+	return b
+}
+
+// callOf gives e if it is a call: each result is then one of the values of the call.
+func callOf(e ast.Expr) ast.Expr {
+	if c, ok := ast.Unparen(e).(*ast.CallExpr); ok {
+		return c
+	}
+	return nil
+}
+
+// isFuncType tells if ty is a function type, or a type parameter that can be one.
+func isFuncType(ty types.Type) bool {
+	if ty == nil {
+		return false
+	}
+	if tp, ok := types.Unalias(ty).(*types.TypeParam); ok {
+		i, _ := tp.Constraint().Underlying().(*types.Interface)
+		for k := 0; i != nil && k < i.NumEmbeddeds(); k++ {
+			e := i.EmbeddedType(k)
+			if u, ok := e.(*types.Union); ok && u.Len() > 0 {
+				e = u.Term(0).Type()
+			}
+			if isFuncType(e) {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := ty.Underlying().(*types.Signature)
+	return ok
+}
+
+// holdsFuncValue tells if a value of type ty can hold a function value, other than in an
+// interface.
+func holdsFuncValue(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isFuncType(ty) })
+	return found
+}
+
+// value gives the function values that e can be.
+func (b *codeBody) value(e ast.Expr) codeUse {
+	t := b.t
+	unknown := codeUse{open: true}
+	if e == nil {
+		return unknown
+	}
+	e = ast.Unparen(e)
+	if tv := t.info.Types[e]; tv.IsNil() {
+		return codeUse{}
+	}
+	var o types.Object
+	switch x := e.(type) {
+	case *ast.FuncLit:
+		return codeUse{} // run looks at its body
+	case *ast.IndexExpr:
+		if _, ok := t.info.Instances[identOf(x.X)]; ok {
+			return b.value(x.X)
+		}
+		return unknown
+	case *ast.IndexListExpr:
+		return b.value(x.X)
+	case *ast.Ident:
+		o = t.info.ObjectOf(x)
+	case *ast.SelectorExpr:
+		o = t.info.Uses[x.Sel]
+	case *ast.CallExpr:
+		if t.info.Types[x.Fun].IsType() {
+			return b.value(x.Args[0])
+		}
+		return b.result(x)
+	}
+	switch o := o.(type) {
+	case *types.Func:
+		return codeUse{} // run looks at the name
+	case *types.Var:
+		switch {
+		case o.IsField():
+			return unknown
+		case isGlobalVar(o):
+			return t.globalCode(o)
+		}
+		if i, ok := b.params[o]; ok && len(b.vals[o]) == 0 {
+			return codeUse{params: map[int]bool{i: true}}
+		}
+		var u codeUse
+		if i, ok := b.params[o]; ok {
+			u.add(codeUse{params: map[int]bool{i: true}})
+		}
+		if b.busy[o] {
+			return u
+		}
+		b.busy[o] = true
+		defer delete(b.busy, o)
+		for _, v := range b.vals[o] {
+			u.add(b.value(v))
+		}
+		return u
+	}
+	return unknown
+}
+
+func (t *translator) isStateVar(v *types.Var) bool { _, ok := t.stateVars[v]; return ok }
+
+// globalCode is value for a package-level variable.
+func (t *translator) globalCode(v *types.Var) codeUse {
+	unknown := codeUse{open: true}
+	if v.Pkg() != t.pkg || t.isStateVar(v) || t.globalBusy[v] {
+		return unknown
+	}
+	if t.globalBusy == nil {
+		t.globalBusy = map[*types.Var]bool{}
+	}
+	t.globalBusy[v] = true
+	defer delete(t.globalBusy, v)
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, s := range g.Specs {
+				vs, ok := s.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, id := range vs.Names {
+					if t.info.Defs[id] != v {
+						continue
+					}
+					if len(vs.Values) == 0 {
+						return codeUse{} // nil
+					}
+					if len(vs.Values) != len(vs.Names) {
+						return unknown
+					}
+					b := t.newCodeBody(nil, nil, vs.Values[i])
+					u := b.value(vs.Values[i])
+					b.run(func(_ ast.Node, r codeUse) { u.add(r) })
+					return u
+				}
+			}
+		}
+	}
+	return unknown
+}
+
+// result gives the function values that the call c can give back.
+func (b *codeBody) result(c *ast.CallExpr) codeUse {
+	fn := b.t.callee(c)
+	if fn == nil || types.IsInterface(typeOfRecv(fn)) {
+		return codeUse{open: true}
+	}
+	if r := b.t.codeRunOf(fn); r != nil {
+		return b.at(c, r.gives)
+	}
+	if fn.Pkg() != nil && (b.t.isDep(fn.Pkg()) || b.t.otherModule(fn.Pkg())) {
+		return codeUse{open: true}
+	}
+	// The standard library: its own code, and the function values that it gets.
+	return b.args(c)
+}
+
+// typeOfRecv gives the type of the receiver of fn, or the type of no value.
+func typeOfRecv(fn *types.Func) types.Type {
+	if r := fn.Type().(*types.Signature).Recv(); r != nil {
+		return r.Type()
+	}
+	return types.Typ[types.Invalid]
+}
+
+// at gives u, the function values of a called function, for the arguments of the call c.
+func (b *codeBody) at(c *ast.CallExpr, u codeUse) codeUse {
+	out := codeUse{open: u.open}
+	sig := b.t.typeOf(c.Fun).Underlying().(*types.Signature)
+	for i := range u.params {
+		if len(c.Args) == 1 && sig.Params().Len() > 1 { // f(g())
+			out.open = true
+			continue
+		}
+		for j, a := range c.Args {
+			if j == i || sig.Variadic() && i == sig.Params().Len()-1 && j > i {
+				out.add(b.arg(a))
+			}
+		}
+	}
+	return out
+}
+
+// arg gives the function values in the argument a.
+func (b *codeBody) arg(a ast.Expr) codeUse {
+	ty := b.t.typeOf(a)
+	switch {
+	case isFuncType(ty) || b.t.info.Types[ast.Unparen(a)].IsNil():
+		return b.value(a)
+	case holdsFuncValue(ty):
+		return codeUse{open: true}
+	}
+	return codeUse{}
+}
+
+// args gives the function values in the arguments of the call c, and in its receiver.
+func (b *codeBody) args(c *ast.CallExpr) codeUse {
+	var u codeUse
+	for _, a := range c.Args {
+		u.add(b.arg(a))
+	}
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && b.t.info.Selections[sel] != nil {
+		u.add(b.arg(sel.X))
+	}
+	return u
+}
+
+// run calls visit with the function values that the body can run, also in its literals.
+func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
+	t := b.t
+	called := map[*ast.Ident]bool{}
+	ast.Inspect(b.body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if t.info.Types[n.Fun].IsType() || t.info.Types[n.Fun].IsBuiltin() {
+				return true
+			}
+			fn := t.callee(n)
+			if fn == nil {
+				visit(n, b.value(n.Fun))
+				return true
+			}
+			called[calleeIdent(n)] = true
+			if fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && (fn.Name() == "Call" || fn.Name() == "CallSlice") {
+				visit(n, codeUse{open: true}) // reflect.ValueOf(x), where x is an any with a function
+				return true
+			}
+			if types.IsInterface(typeOfRecv(fn)) {
+				for _, m := range t.namedMethods(fn.Name()) {
+					if r := t.codeRunOf(m); r != nil {
+						visit(n, b.at(n, r.runs))
+					}
+				}
+				if t.isStd(fn) {
+					visit(n, b.args(n))
+				}
+			} else if r := t.codeRunOf(fn); r != nil {
+				visit(n, b.at(n, r.runs))
+			} else {
+				visit(n, b.args(n))
+			}
+		case *ast.RangeStmt:
+			if isFuncType(t.typeOf(n.X)) {
+				visit(n.X, b.value(n.X))
+			}
+		case *ast.Ident:
+			// A function as a value: another function can run it with each argument.
+			if fn, ok := t.info.Uses[n].(*types.Func); ok && !called[n] {
+				fns := []*types.Func{fn}
+				if types.IsInterface(typeOfRecv(fn)) {
+					fns = t.namedMethods(fn.Name())
+				}
+				for _, fn := range fns {
+					if r := t.codeRunOf(fn); r != nil && !r.runs.known() {
+						visit(n, codeUse{open: true})
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+// isStd tells if fn is a function of the standard library.
+func (t *translator) isStd(fn *types.Func) bool {
+	return fn.Pkg() == nil || fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()) && !t.otherModule(fn.Pkg())
+}
+
+// gives gives the function values in the results of the function.
+func (b *codeBody) gives() codeUse {
+	var u codeUse
+	res := b.fn.Type().(*types.Signature).Results()
+	if !holdsFuncValue(res) {
+		return u
+	}
+	named := res.Len() > 0 && res.At(0).Name() != ""
+	for i := 0; named && i < res.Len(); i++ {
+		if isFuncType(res.At(i).Type()) {
+			for _, v := range b.vals[res.At(i)] {
+				u.add(b.value(v))
+			}
+		} else if holdsFuncValue(res.At(i).Type()) {
+			u.open = true
+		}
+	}
+	ast.Inspect(b.body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			for _, r := range n.Results {
+				if tup, ok := b.t.typeOf(r).(*types.Tuple); ok && holdsFuncValue(tup) {
+					u.open = true
+				} else if !ok {
+					u.add(b.arg(r))
+				}
+			}
+		}
+		return true
+	})
+	return u
+}
+
+// checkUnseenCode rejects a function value that go2lean does not know in the function
+// fd, which uses the state of the package.
+func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
+	fn := t.funcObj(fd)
+	if !t.heapFuncs[fn] || docHas(fd.Doc, "//lean:trusted") { // see openState
+		return
+	}
+	var at []ast.Node
+	t.newCodeBody(fn, fd.Type, fd.Body).run(func(n ast.Node, u codeUse) {
+		if !u.known() && !slices.Contains(at, n) {
+			at = append(at, n)
+			const what = "a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes"
+			t.unsupportedFix(n, what,
+				what+": a caller can give a function that writes them, and the model does not have the write (issue #1151)",
+				"Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.")
+		}
+	})
+}
+
+// openState adds to u, the use of the state by the trusted function fn, that it can write
+// all of it, if it can run code that go2lean does not see.
+func (t *translator) openState(fn *types.Func, u *stateUse) {
+	if r := t.codeRuns[fn]; r == nil || r.runs.known() {
+		return
+	}
+	for _, tn := range t.markedTypes() {
+		u.eff.write(tn, "*")
+		u.eff.allocs[tn] = true
+	}
+	for v := range t.stateVars {
+		u.eff.vars[v] = true
+	}
+	for _, p := range t.programImports() {
+		if m := t.depModelOfPkg(p); m.err == nil && len(m.slots) > 0 {
+			u.deps[p.Path()] = p
+		}
+	}
+}
