@@ -1681,7 +1681,7 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	if _, ok := sf.contextCall(c); ok {
 		return
 	}
-	if _, ok := sf.textCall(c); ok {
+	if _, ok := sf.textCall(c, true); ok {
 		return
 	}
 	if sf.cancelValue(c.Fun) {
@@ -1783,7 +1783,7 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		if r, ok := sf.contextCall(e); ok {
 			return r
 		}
-		if r, ok := sf.textCall(e); ok {
+		if r, ok := sf.textCall(e, false); ok {
 			return r
 		}
 		if !sf.cloneCall(e) && sf.libraryCall(e) {
@@ -1891,7 +1891,7 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return "(.lit 0)"
 		}
 		if xt, yt := t.info.Types[e.X], t.info.Types[e.Y]; (e.Op == token.EQL || e.Op == token.NEQ) && (sysHasText(xt.Type) || sysHasText(yt.Type)) {
-			if !sysIsString(xt.Type) && !sysError(xt.Type) && !xt.IsNil() && t.sysText {
+			if !sysIsString(xt.Type) && !sysError(xt.Type) && !xt.IsNil() && !yt.IsNil() && t.sysText {
 				sf.errorf(e, "a comparison of values with strings in them, in a program that builds a string or an error (compare the strings)")
 				return "(.lit 0)"
 			}

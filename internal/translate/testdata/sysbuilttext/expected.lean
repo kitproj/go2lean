@@ -77,4 +77,40 @@ def Arguments.system : Conc.Sys := { main := 0, funcs := [
       .send (.var 1) (.lit 1),
       .ret []] }] }
 
+-- The strings of the package are numbers: 0 is "", 1 is "a", 2 is "x", 3 is "b".
+/-- The concurrent program that `OnlyPanic` starts (input.go:49): a state machine. -/
+def OnlyPanic.system : Conc.Sys := { main := 0, funcs := [
+  { name := "OnlyPanic", nlocals := 6,
+    pos := ["input.go:50", "input.go:51", "input.go:52", "input.go:52", "input.go:52", "input.go:52", "input.go:53", "input.go:54", "input.go:53", "input.go:56"],
+    code := [
+      .assign 0 (.lit 1),
+      .assign 1 (.mapSet .nil (.var 0) (.lit 1)),
+      .assign 2 (.snoc (.snoc .nil (.var 0)) (.lit 1)),
+      .assign 3 (.snoc (.snoc .nil (.lit 3)) (.lit 1)),
+      .assign 4 (.var 2),
+      .assign 5 (.var 3),
+      .jz (.not (.mul (.not (.not (.eq (.mapGet (.var 1) (.lit 1) (.lit 0)) (.lit 1)))) (.not (.eq (.var 4) (.var 5))))) 9,
+      .panic,
+      .jmp 9,
+      .ret []] }] }
+
+/-- `//lean:always s != "b"` (input.go:48): a condition over the states of `OnlyPanic.system`. -/
+def OnlyPanic.invariant_1 : Conc.SExpr :=
+  (.not (.eq (.var 0) (.lit 3)))
+
+-- The strings of the package are numbers: 0 is "", 1 is "a", 2 is "x", 3 is "b".
+/-- The concurrent program that `NilMaps` starts (input.go:64): a state machine. -/
+def NilMaps.system : Conc.Sys := { main := 0, funcs := [
+  { name := "NilMaps", nlocals := 3,
+    pos := ["input.go:64", "input.go:64", "input.go:65", "input.go:66", "input.go:67", "input.go:66", "input.go:69", "input.go:70"],
+    code := [
+      .makeChan 0 0,
+      .close (.var 0),
+      .assign 1 (.lit 0),
+      .jz (.not (.mul (.not (.eq (.var 1) (.lit 0))) (.not (.eq (.lit 0) (.var 1))))) 6,
+      .assign 1 (.mapSet .nil (.lit 1) (.snoc .nil (.lit 0))),
+      .jmp 6,
+      .assign 2 (.var 1),
+      .ret []] }] }
+
 end input

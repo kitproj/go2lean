@@ -40,3 +40,31 @@ func Arguments() {
 		return
 	}
 }
+
+// The model does not compute the argument of panic, so this program builds no
+// text, and its map and its structs are accepted.
+//
+//lean:system
+//lean:always s != "b"
+func OnlyPanic() {
+	s := "a"
+	m := map[string]int{s: 1}
+	p, q := pair{s, 1}, pair{"b", 1}
+	if m["a"] != 1 || p == q {
+		panic(fmt.Sprintf("bad %d", m["a"]) + s)
+	}
+}
+
+type pair struct {
+	name string
+	n    int
+}
+
+//lean:system
+func NilMaps() {
+	var m map[int]string
+	if m == nil || nil == m {
+		m = map[int]string{1: fmt.Sprint(1)}
+	}
+	_ = m
+}

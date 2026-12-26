@@ -59,6 +59,11 @@ func (t *translator) sysBuildsText(order []*ast.FuncDecl) bool {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.CallExpr:
+				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+					if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
+						return false // the model does not compute the argument (callStmt)
+					}
+				}
 				if k := t.sysTextFunc(n); k != "" && k != "print" {
 					found = true
 				}
@@ -82,25 +87,31 @@ func sysIsString(ty types.Type) bool {
 }
 
 // sysHasText says that a value of the type has a string or an error in it.
-func sysHasText(ty types.Type) bool {
+func sysHasText(ty types.Type) bool { return sysHasTextSeen(ty, map[types.Type]bool{}) }
+
+func sysHasTextSeen(ty types.Type, seen map[types.Type]bool) bool {
 	if sysError(ty) {
 		return true
 	}
+	if seen[ty] {
+		return false // a type that has itself in it: the first look finds the text
+	}
+	seen[ty] = true
 	switch u := ty.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&types.IsString != 0
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
-			if sysHasText(u.Field(i).Type()) {
+			if sysHasTextSeen(u.Field(i).Type(), seen) {
 				return true
 			}
 		}
 	case *types.Array:
-		return sysHasText(u.Elem())
+		return sysHasTextSeen(u.Elem(), seen)
 	case *types.Slice:
-		return sysHasText(u.Elem())
+		return sysHasTextSeen(u.Elem(), seen)
 	case *types.Map:
-		return sysHasText(u.Key()) || sysHasText(u.Elem())
+		return sysHasTextSeen(u.Key(), seen) || sysHasTextSeen(u.Elem(), seen)
 	}
 	return false
 }
@@ -161,11 +172,17 @@ func (sf *sysFunc) textEq(x, y string, withNil bool, at ast.Node) string {
 	return fmt.Sprintf("(.var %d)", dst)
 }
 
-// textCall translates a call of a function of sysTextFuncs.
-func (sf *sysFunc) textCall(c *ast.CallExpr) (string, bool) {
+// textCall translates a call of a function of sysTextFuncs. stmt says that the
+// call is a statement, so nothing uses its results.
+func (sf *sysFunc) textCall(c *ast.CallExpr, stmt bool) (string, bool) {
 	kind := sf.t.sysTextFunc(c)
 	if kind == "" {
 		return "", false
+	}
+	if kind == "print" && !stmt {
+		// It has two results, which f(fmt.Println()) gives to f.
+		sf.errorf(c, "a use of the results of "+sf.t.callee(c).FullName())
+		return "(.lit 0)", true
 	}
 	if c.Ellipsis.IsValid() {
 		sf.errorf(c, "a call of "+sf.t.callee(c).FullName()+" with a slice of arguments (args...)")
@@ -193,8 +210,14 @@ func (sf *sysFunc) textCall(c *ast.CallExpr) (string, bool) {
 
 // fmtPlain says that fmt prints a value of the type with no call of a method of
 // the program, and that the model has the value.
-func fmtPlain(ty types.Type) bool {
+func fmtPlain(ty types.Type) bool { return fmtPlainSeen(ty, map[types.Type]bool{}) }
+
+func fmtPlainSeen(ty types.Type, seen map[types.Type]bool) bool {
 	ty = types.Unalias(ty)
+	if seen[ty] {
+		return true // a type that has itself in it: the first look decides
+	}
+	seen[ty] = true
 	if sysError(ty) {
 		return true // the errors of context, and built ones
 	}
@@ -206,17 +229,17 @@ func fmtPlain(ty types.Type) bool {
 		return u.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
-			if u.Field(i).Embedded() || !fmtPlain(u.Field(i).Type()) {
+			if u.Field(i).Embedded() || !fmtPlainSeen(u.Field(i).Type(), seen) {
 				return false
 			}
 		}
 		return true
 	case *types.Array:
-		return fmtPlain(u.Elem())
+		return fmtPlainSeen(u.Elem(), seen)
 	case *types.Slice:
-		return fmtPlain(u.Elem())
+		return fmtPlainSeen(u.Elem(), seen)
 	case *types.Map:
-		return fmtPlain(u.Key()) && fmtPlain(u.Elem())
+		return fmtPlainSeen(u.Key(), seen) && fmtPlainSeen(u.Elem(), seen)
 	}
 	return false
 }

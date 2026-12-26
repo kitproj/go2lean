@@ -70,6 +70,41 @@ func Order() {
 	<-f
 }
 
+func two(n int, err error) int { return n }
+
+type tree struct {
+	n    int
+	kids []tree
+}
+
+type node map[int]node
+
+// The two results of Println, methods of a key, and types with themselves in
+// them.
+//
+//lean:system
+func Uses() {
+	n := two(fmt.Println("a"))
+	fmt.Println(map[phase]int{"a": n})
+	t := tree{n: 1}
+	fmt.Println(t)
+	var m node
+	if m == nil {
+		return
+	}
+}
+
+// The append can change xs.
+//
+//lean:system
+func Append() {
+	xs := []int{1, 2}
+	fmt.Println(append(xs[:1], 9))
+	if xs[1] == 9 {
+		panic("Go wrote xs[1]")
+	}
+}
+
 // s + t is a built text too.
 //
 //lean:system
