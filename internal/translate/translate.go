@@ -800,6 +800,8 @@ type translator struct {
 	// stateRejected are the declarations of variables that change that
 	// findStateVars rejected: pkgVars gives no second error.
 	stateRejected map[*ast.ValueSpec]bool
+	// netipParse records ParseAddr calls with an unobserved error payload.
+	netipParse map[*ast.CallExpr]bool
 }
 
 const builtinsFile = "lean_contracts.go"
@@ -1904,6 +1906,7 @@ func (t *translator) run() (*Result, error) {
 		}
 	}
 	t.checkNetValues()
+	t.checkNetip()
 	t.checkCsv()
 	t.checkJson()
 	t.checkStdBuild()
