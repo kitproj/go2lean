@@ -147,7 +147,7 @@ If a list is empty, say that it is empty. If it is long, group the entries that 
 
 Check the PR against [AGENTS.md](../../../AGENTS.md):
 
-- An agent's PR has a claim issue, `Closes #<claim>` and its `agent:` label. Don't block an outside contributor on these.
+- An agent's PR was a draft claim PR (`Claim: <what>`) and has its `agent:` label. It has `Closes #<issue>` if there is an issue. Don't block an outside contributor on these.
 - `Closes #` names only issues that the PR fixes in full.
 - The README progress table is honest, and isn't rounded up. `docs/subset.md` and the other docs say what is and isn't covered.
 - Accepted and rejected shapes both have golden files.
@@ -212,7 +212,7 @@ Don't push to a fork's branch. Make a replacement PR:
 
 1. Branch from `main`, and `git cherry-pick` the contributor's commits. This keeps them as the author.
 2. Add the fixes as commits of their own.
-3. Open the PR as usual (claim, label), and link the original. The squash merge makes one commit, so its message needs a `Co-authored-by: <name> <email>` line for the contributor, with the name and email of their commits.
+3. Open the PR as usual (a draft claim PR, label), and link the original. The squash merge makes one commit, so its message needs a `Co-authored-by: <name> <email>` line for the contributor, with the name and email of their commits.
 4. Run the full checks, and get an independent review of the exact head. Whoever wrote the fixes doesn't review them.
 5. Merge by the rule in section 10. A protected path still needs the maintainer.
 6. Only after the merge, comment on the original PR with thanks, the link and what you changed, and close it as superseded.
