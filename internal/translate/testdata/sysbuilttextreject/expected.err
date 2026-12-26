@@ -39,5 +39,7 @@ input.go:91:6: unsupported: the variable m of the type node in a concurrent prog
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:92:10: unsupported: this nil (only a nil channel, slice, map, context, CancelFunc or error, and a nil pointer to an integer or a boolean, in an assignment or a comparison) in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:102:14: unsupported: append to a slice that has another name, outside x = append(x, v) (use slices.Clone: the append can change the elements of that slice) in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:113:2: unsupported: a map with strings as keys, in a program that builds a string or an error (fmt.Sprintf, s + t): the model does not know the text in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
