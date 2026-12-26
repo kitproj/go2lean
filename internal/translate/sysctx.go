@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"slices"
 )
 
@@ -47,13 +48,18 @@ func sysCancel(ty types.Type) bool {
 var contextErrs = map[string]int{"Canceled": 1, "DeadlineExceeded": 2}
 
 // contextErr gives the name of the error variable of the package context that
-// the expression is, or "".
+// the expression is, or "". After a dot import it is a name alone.
 func (t *translator) contextErr(e ast.Expr) string {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
+	var id *ast.Ident
+	switch e := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		id = e
+	case *ast.SelectorExpr:
+		id = e.Sel
+	default:
 		return ""
 	}
-	v, ok := t.info.Uses[sel.Sel].(*types.Var)
+	v, ok := t.info.Uses[id].(*types.Var)
 	if !ok || v.IsField() || v.Pkg() == nil || v.Pkg().Path() != "context" || contextErrs[v.Name()] == 0 {
 		return ""
 	}
@@ -166,7 +172,7 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 			t.unsupported(v.at, "a value of the type "+types.TypeString(v.ty, t.qualifier)+", which can be an error or a context, in a concurrent program that has values of the type error or context.Context (the errors of the model are nil, context.Canceled and context.DeadlineExceeded)")
 		}
 	}
-	t.contextErrChanges()
+	t.contextErrChanges(order[0])
 }
 
 // sameDone says that x == y can compare the Done channels of two contexts.
@@ -199,36 +205,122 @@ func hasDone(ty types.Type) bool {
 
 const sameDoneMsg = "a comparison of two channels of the type <-chan struct{}, with a call of ctx.Done() (in Go two cancelled contexts can have the same channel)"
 
+// contextErrWrite is a place that writes context.Canceled or
+// context.DeadlineExceeded, or takes its address.
+type contextErrWrite struct {
+	at   ast.Expr
+	name string
+}
+
+// contextErrWrites gives these places in a file. name gives the name of the
+// variable that an expression is, or "".
+func contextErrWrites(f *ast.File, name func(ast.Expr) string) []contextErrWrite {
+	var out []contextErrWrite
+	ast.Inspect(f, func(n ast.Node) bool {
+		var written []ast.Expr
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if n.Tok != token.DEFINE {
+				written = n.Lhs
+			}
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				written = []ast.Expr{n.Key, n.Value}
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				written = []ast.Expr{n.X}
+			}
+		}
+		for _, e := range written {
+			if e == nil {
+				continue
+			}
+			if v := name(e); v != "" {
+				out = append(out, contextErrWrite{e, v})
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// ownContextErrWrites gives the places in the package.
+func (t *translator) ownContextErrWrites() []contextErrWrite {
+	var out []contextErrWrite
+	for _, f := range t.files {
+		out = append(out, contextErrWrites(f, t.contextErr)...)
+	}
+	return out
+}
+
 // contextErrChanges rejects an assignment to context.Canceled or
-// context.DeadlineExceeded, and its address, in the whole package.
-func (t *translator) contextErrChanges() {
+// context.DeadlineExceeded, and its address, in the whole program: in the
+// package, in each package that it imports, also of another module, and in each
+// file of the module, since a package that imports this one is a part of the
+// program too. The last check is on the syntax, as externalWrites. at is a
+// function of the concurrent program.
+func (t *translator) contextErrChanges(at ast.Node) {
 	if t.contextErrsChecked {
 		return
 	}
 	t.contextErrsChecked = true
-	for _, f := range t.files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			var written []ast.Expr
-			switch n := n.(type) {
-			case *ast.AssignStmt:
-				written = n.Lhs
-			case *ast.RangeStmt:
-				written = []ast.Expr{n.Key, n.Value}
-			case *ast.UnaryExpr:
-				if n.Op == token.AND {
-					written = []ast.Expr{n.X}
-				}
+	own := t.ownContextErrWrites()
+	for _, w := range own {
+		t.unsupported(w.at, "a change of context."+w.name+" in a package with a concurrent program that uses errors")
+	}
+	if len(own) > 0 {
+		return
+	}
+	reject := func(where string) {
+		t.unsupported(at, "a concurrent program that uses errors, and "+where)
+	}
+	for _, p := range t.importsOf(t.pkg) {
+		if why := t.depFactsOf(p).contextErrs; why != "" {
+			reject(why)
+			return
+		}
+	}
+	root := ""
+	if t.opts.Dir != "" {
+		root = moduleRoot(t.opts.Dir)
+	}
+	if root == "" {
+		return
+	}
+	files, fset := t.moduleFiles(root)
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if imp.Path.Value != `"context"` && imp.Path.Value != "`context`" {
+				continue
 			}
-			for _, e := range written {
-				if e == nil {
-					continue
-				}
-				if name := t.contextErr(e); name != "" {
-					t.unsupported(e, "a change of context."+name+" in a package with a concurrent program that uses errors")
-				}
+			as := "context"
+			if imp.Name != nil {
+				as = imp.Name.Name
 			}
-			return true
-		})
+			ws := contextErrWrites(f, func(e ast.Expr) string {
+				id, _ := ast.Unparen(e).(*ast.Ident)
+				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+					if x, ok := sel.X.(*ast.Ident); ok && x.Name == as {
+						id = sel.Sel
+					}
+				} else if as != "." {
+					return ""
+				}
+				if id == nil || contextErrs[id.Name] == 0 {
+					return ""
+				}
+				return id.Name
+			})
+			if len(ws) > 0 {
+				pos := fset.Position(ws[0].at.Pos())
+				if rel, err := filepath.Rel(root, pos.Filename); err == nil {
+					pos.Filename = rel
+				}
+				reject("a file of the module that changes context." + ws[0].name + " (" + pos.String() + ")")
+				return
+			}
+		}
 	}
 }
 

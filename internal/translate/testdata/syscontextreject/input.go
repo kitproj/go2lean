@@ -48,6 +48,8 @@ var errMine = errors.New("mine")
 func init() {
 	context.DeadlineExceeded = nil
 	p := &context.Canceled
+	for _, context.Canceled = range []error{nil} {
+	}
 	_ = p
 }
 
