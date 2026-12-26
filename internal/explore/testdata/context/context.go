@@ -111,6 +111,23 @@ func Sibling() {
 	}
 }
 
+// The children are cancelled in any order: the second one can be the first.
+// In Go another goroutine sees it in few runs.
+//
+//lean:system
+func SecondFirst() {
+	parent, cancel := context.WithCancel(context.Background())
+	a, stopA := context.WithCancel(parent)
+	b, stopB := context.WithCancel(parent)
+	defer stopA()
+	defer stopB()
+	go cancelAll(cancel)
+	<-b.Done()
+	if a.Err() == nil {
+		panic("the first child is not cancelled")
+	}
+}
+
 func cancelAll(cancel context.CancelFunc) { cancel() }
 
 // The children are cancelled when cancel returns.
@@ -519,4 +536,24 @@ func NilResultsOK() {
 		panic("not nil")
 	}
 	cancel()
+}
+
+type signal struct {
+	done <-chan struct{}
+	n    int
+}
+
+// These comparisons do not compare the Done channels of two contexts.
+//
+//lean:system
+func CompareDoneOK() {
+	ctx, cancel := context.WithCancel(context.Background())
+	never := context.Background()
+	quit := make(chan struct{})
+	s := signal{ctx.Done(), 1}
+	if ctx.Done() == nil || never.Done() != nil || s.done == nil || ctx.Done() == quit || s.n != 1 {
+		panic("the comparison")
+	}
+	cancel()
+	<-s.done
 }

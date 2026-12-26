@@ -347,7 +347,7 @@ func TestSyncRules(t *testing.T) {
 		n    int
 		race string
 	}{"waitgroup": {13, "WAITGROUP RACE"}, "defers": {4, ""}, "mainend": {5, "DATA RACE"}, "assigns": {21, "DATA RACE"},
-		"context": {29, "DATA RACE"}, "results": {9, ""}} {
+		"context": {31, "DATA RACE"}, "results": {9, ""}} {
 		res, err := Run(filepath.Join("testdata", dir), lean(t))
 		if err != nil {
 			t.Fatal(err)
@@ -363,7 +363,7 @@ func TestSyncRules(t *testing.T) {
 					want = w
 				}
 			}
-			if r.System == "Apart" || r.System == "Sibling" {
+			if r.System == "Apart" || r.System == "Sibling" || r.System == "SecondFirst" {
 				want = "PANIC" // Go does it in very few runs
 			}
 			if want == "" || !strings.HasPrefix(r.Output, want) || r.OK != strings.HasSuffix(r.System, "OK") {

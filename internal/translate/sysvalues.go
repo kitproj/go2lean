@@ -517,6 +517,10 @@ func (sf *sysFunc) sendValue(s *ast.SendStmt) string {
 func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 	xt, yt := info.Types[e.X].Type, info.Types[e.Y].Type
 	if e.Op == token.EQL || e.Op == token.NEQ {
+		if sf.sameDone(info.Types[e.X], info.Types[e.Y]) {
+			sf.errorf(e, sameDoneMsg)
+			return false
+		}
 		for _, ty := range []types.Type{xt, yt} {
 			if _, ok := ty.Underlying().(*types.Slice); ok {
 				// An empty slice that is not nil is the same value as nil.

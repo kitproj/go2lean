@@ -611,6 +611,7 @@ type translator struct {
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
 	contextErrsChecked bool // contextErrChanges has looked at the package
+	sysDone            bool // the concurrent program calls the method Done of a context
 	sysByObj           map[types.Object]*ast.FuncDecl
 	sysCells           map[types.Object]bool
 	sysAssigned        map[types.Object]bool

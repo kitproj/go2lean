@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // Contexts in a concurrent program (issue #358, step 1 of #1125).
@@ -63,50 +64,78 @@ func (t *translator) contextErr(e ast.Expr) string {
 // error or context.Context: Go converts a value of another type with these
 // methods, with no text for it in the program. The model would keep the value
 // and lose its type. It also rejects an assignment to context.Canceled.
+//
+// A conversion can be to a part of a value, as in result{e1{1}}, where no
+// expression has the type error. So the check looks at the types of all
+// expressions and at each part of them.
 func (t *translator) ctxTypes(order []*ast.FuncDecl) {
-	errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
-	var ctxType *types.Interface
-	for _, p := range t.pkg.Imports() {
-		if p.Path() == "context" {
-			if o := p.Scope().Lookup("Context"); o != nil {
-				ctxType, _ = o.Type().Underlying().(*types.Interface)
+	t.sysDone = false
+	// The interfaces error and context.Context, if a type of the program has
+	// them. The package need not import context to have a context.
+	var ifaces []*types.Interface
+	parts := map[types.Type]bool{}
+	var part func(ty types.Type)
+	part = func(ty types.Type) {
+		if ty == nil || parts[ty] {
+			return
+		}
+		parts[ty] = true
+		if sysError(ty) || sysContext(ty) {
+			ifaces = append(ifaces, ty.Underlying().(*types.Interface))
+			return
+		}
+		switch u := ty.Underlying().(type) {
+		case *types.Struct:
+			for i := 0; i < u.NumFields(); i++ {
+				part(u.Field(i).Type())
+			}
+		case *types.Array:
+			part(u.Elem())
+		case *types.Slice:
+			part(u.Elem())
+		case *types.Pointer:
+			part(u.Elem())
+		case *types.Chan:
+			part(u.Elem())
+		case *types.Map:
+			part(u.Elem())
+		case *types.Signature:
+			part(u.Params())
+			part(u.Results())
+		case *types.Tuple:
+			for i := 0; i < u.Len(); i++ {
+				part(u.At(i).Type())
 			}
 		}
 	}
-	used := false // the program has a value of the type error or context.Context
 	type value struct {
 		at ast.Expr
 		ty types.Type
 	}
-	var other []value
+	var values []value
 	seen := map[types.Type]bool{}
 	var check func(e ast.Expr, ty types.Type)
 	check = func(e ast.Expr, ty types.Type) {
-		switch u := types.Unalias(ty).(type) {
-		case nil:
+		if ty == nil {
 			return
-		case *types.Tuple:
+		}
+		part(ty)
+		if u, ok := types.Unalias(ty).(*types.Tuple); ok {
 			for i := 0; i < u.Len(); i++ {
 				check(e, u.At(i).Type())
 			}
 			return
 		}
-		if sysError(ty) || sysContext(ty) {
-			used = true
-			return
-		}
-		if types.IsInterface(ty) || seen[ty] {
-			return
-		}
-		if types.Implements(ty, errType) || ctxType != nil && types.Implements(ty, ctxType) {
+		if !types.IsInterface(ty) && !seen[ty] {
 			seen[ty] = true
-			other = append(other, value{e, ty})
+			values = append(values, value{e, ty})
 		}
 	}
 	for _, fd := range order {
 		if t.sysLitOf[fd] != nil || fd.Body == nil {
 			continue // a literal is in the body of its function
 		}
+		part(t.info.Defs[fd.Name].Type())
 		ast.Inspect(fd, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.RangeStmt:
@@ -120,6 +149,11 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 					check(n.X, u.Elem())
 				}
 			case ast.Expr:
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					if fn, ok := t.info.Uses[sel.Sel].(*types.Func); ok && fn.FullName() == "(context.Context).Done" {
+						t.sysDone = true
+					}
+				}
 				if tv, ok := t.info.Types[n]; ok && tv.IsType() {
 					return true // the name of a type is no value of it
 				} else if ok {
@@ -133,14 +167,46 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 			return true
 		})
 	}
-	if !used {
+	if len(ifaces) == 0 {
 		return
 	}
-	for _, v := range other {
-		t.unsupported(v.at, "a value of the type "+types.TypeString(v.ty, t.qualifier)+", which can be an error or a context, in a concurrent program that has values of the type error or context.Context (the errors of the model are nil, context.Canceled and context.DeadlineExceeded)")
+	for _, v := range values {
+		if slices.ContainsFunc(ifaces, func(i *types.Interface) bool { return types.Implements(v.ty, i) }) {
+			t.unsupported(v.at, "a value of the type "+types.TypeString(v.ty, t.qualifier)+", which can be an error or a context, in a concurrent program that has values of the type error or context.Context (the errors of the model are nil, context.Canceled and context.DeadlineExceeded)")
+		}
 	}
 	t.contextErrChanges()
 }
+
+// sameDone says that x == y can compare the Done channels of two contexts.
+// Each context of the model has its own channel. In Go the contexts that are
+// cancelled before a call of Done have one channel, the closedchan of the
+// package context. A Done channel has the type <-chan struct{} in each variable
+// that holds it, or another type with this underlying type: Go does not convert
+// it to a channel that can send.
+func (sf *sysFunc) sameDone(x, y types.TypeAndValue) bool {
+	return sf.t.sysDone && !x.IsNil() && !y.IsNil() && hasDone(x.Type) && hasDone(y.Type)
+}
+
+// hasDone says that a comparison of two values of the type compares channels
+// that can be Done channels.
+func hasDone(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Chan:
+		return u.Dir() == types.RecvOnly && types.Identical(u.Elem(), types.NewStruct(nil, nil))
+	case *types.Array:
+		return hasDone(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if hasDone(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+const sameDoneMsg = "a comparison of two channels of the type <-chan struct{}, with a call of ctx.Done() (in Go two cancelled contexts can have the same channel)"
 
 // contextErrChanges rejects an assignment to context.Canceled or
 // context.DeadlineExceeded, and its address, in the whole package.
