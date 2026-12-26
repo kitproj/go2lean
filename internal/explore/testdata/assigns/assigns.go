@@ -455,7 +455,7 @@ func SamePlaceOK() {
 	}
 }
 
-type pair struct{ a, b int64 }
+type twoFields struct{ a, b int64 }
 
 // Go computes the values of a literal in the order of the source, and not in
 // the order of the fields (issue #1225).
@@ -463,7 +463,7 @@ type pair struct{ a, b int64 }
 //lean:system
 func LiteralOrderOK() {
 	var n atomic.Int64
-	p := pair{b: n.Add(1), a: n.Add(1)}
+	p := twoFields{b: n.Add(1), a: n.Add(1)}
 	if p.b != 1 || p.a != 2 {
 		panic("the order of the values")
 	}
