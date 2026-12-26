@@ -4,7 +4,6 @@
 package unseencode
 
 import (
-	"reflect"
 	"slices"
 	"sync"
 )
@@ -86,7 +85,7 @@ func iface(p *P, i I) int { return p.n + i.Do(p) }
 
 //lean:trusted
 //lean:ensures true
-func tParam(p *P, f func(*P) int) int { _ = f(p); return p.n }
+func tParam(p *P, f func(*P) int) int { _ = f(nil); return p.n }
 
 //lean:trusted
 //lean:ensures true
@@ -94,7 +93,7 @@ func tCaptured(p *P, f func() int) int { _ = f(); return p.n }
 
 //lean:trusted
 //lean:ensures true
-func tField(p *P, s S) int { _ = s.f(p); return p.n }
+func tField(p *P, s S) int { _ = s.f(nil); return p.n }
 
 //lean:trusted
 //lean:ensures true
@@ -103,10 +102,6 @@ func tHelper(p *P, f func(int) int) int { return p.n + each(nil, f) }
 //lean:trusted
 //lean:ensures true
 func tOnce(p *P, f func()) int { var o sync.Once; o.Do(f); return p.n }
-
-//lean:trusted
-//lean:ensures true
-func tReflect(p *P, f func()) int { x := any(f); reflect.ValueOf(x).Call(nil); return p.n }
 
 //lean:trusted
 //lean:ensures true

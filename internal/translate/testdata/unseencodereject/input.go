@@ -5,6 +5,7 @@ package unseencodereject
 
 import (
 	"bufio"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -181,3 +182,18 @@ func scanGiven(p *P) int {
 	_ = s.Scan()
 	return p.n
 }
+
+// The trusted functions below give the node away too: the function value or reflect can
+// keep the address of a place in it (issue #1095).
+
+//lean:trusted
+//lean:ensures true
+func tParam(p *P, f func(*P) int) int { _ = f(p); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func tField(p *P, s S) int { _ = s.f(p); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func tReflect(p *P, f func()) int { x := any(f); reflect.ValueOf(x).Call(nil); return p.n }

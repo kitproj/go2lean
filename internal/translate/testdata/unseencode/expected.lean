@@ -101,7 +101,7 @@ instance : HasStore Mem P := ⟨Mem.heapP, fun h s => { h with heapP := s }, fun
 @[simp, go_simp, heap_simp] theorem Mem.setStore_P (h : Mem) (s : Store P) :
     HasStore.setStore h s = { h with heapP := s } := rfl
 
-/-- `func Set(v int)` (input.go:19) -/
+/-- `func Set(v int)` (input.go:18) -/
 def Set (v : Int64) : (HeapM Mem) Unit := do
   modify fun mem => { mem with g := v }
   pure ()
@@ -114,7 +114,7 @@ abbrev Set.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapP = h0.heapP) ⦄
 
-/-- `func each(xs []int, f func(int) int) int` (input.go:21) -/
+/-- `func each(xs []int, f func(int) int) int` (input.go:20) -/
 def each (xs : (Slice Int64)) (f : (Option (Int64 → GoM Int64))) : GoM Int64 := do
   let mut s : Int64 := 0
   let n := xs.len
@@ -136,7 +136,7 @@ abbrev each.spec : Prop :=
   ∀ (xs : (Slice Int64)) (f : (Option (Int64 → GoM Int64))),
     ⦃ True ⦄ each xs f ⦃ fun _ => True ⦄
 
-/-- `func inc(x int) int` (input.go:29) -/
+/-- `func inc(x int) int` (input.go:28) -/
 def inc (x : Int64) : GoM Int64 := do
   return x + (1 : Int64)
 
@@ -145,7 +145,7 @@ abbrev inc.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ inc x ⦃ fun _ => True ⦄
 
-/-- `func add(k int) func(int) int` (input.go:31) -/
+/-- `func add(k int) func(int) int` (input.go:30) -/
 def add (k : Int64) : GoM (Option (Int64 → GoM Int64)) := do
   return some (fun (x : Int64) => do
       return x + k)
@@ -155,7 +155,7 @@ abbrev add.spec : Prop :=
   ∀ (k : Int64),
     ⦃ True ⦄ add k ⦃ fun _ => True ⦄
 
-/-- `func same(f func(int) int) func(int) int` (input.go:33) -/
+/-- `func same(f func(int) int) func(int) int` (input.go:32) -/
 def same (f : (Option (Int64 → GoM Int64))) : GoM (Option (Int64 → GoM Int64)) := do
   return f
 
@@ -164,7 +164,7 @@ abbrev same.spec : Prop :=
   ∀ (f : (Option (Int64 → GoM Int64))),
     ⦃ True ⦄ same f ⦃ fun _ => True ⦄
 
-/-- `func (d D) Do(p *P) int` (input.go:41) -/
+/-- `func (d D) Do(p *P) int` (input.go:40) -/
 def D.Do (d : D) (p : (Option (Ref P))) : GoM Int64 := do
   return d.k
 
@@ -173,7 +173,7 @@ abbrev D.Do.spec : Prop :=
   ∀ (d : D) (p : (Option (Ref P))),
     ⦃ True ⦄ D.Do d p ⦃ fun _ => True ⦄
 
-/-- `func literal(p *P) int` (input.go:45) -/
+/-- `func literal(p *P) int` (input.go:44) -/
 def literal (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   let f : (Option (Int64 → GoM Int64)) := some (fun (x : Int64) => do
       return x + (1 : Int64))
@@ -188,7 +188,7 @@ abbrev literal.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func toHelper(p *P, xs []int) int` (input.go:49) -/
+/-- `func toHelper(p *P, xs []int) int` (input.go:48) -/
 def toHelper (p : (Option (Ref P))) (xs : (Slice Int64)) : (HeapM Mem) Int64 := do
   return ((← Heap.load p).n) + (← each xs (some (fun (x : Int64) => do
       return x)))
@@ -202,7 +202,7 @@ abbrev toHelper.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func named(p *P, xs []int) int` (input.go:53) -/
+/-- `func named(p *P, xs []int) int` (input.go:52) -/
 def named (p : (Option (Ref P))) (xs : (Slice Int64)) : (HeapM Mem) Int64 := do
   return ((← Heap.load p).n) + (← each xs (some inc))
 
@@ -215,7 +215,7 @@ abbrev named.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func made(p *P) int` (input.go:57) -/
+/-- `func made(p *P) int` (input.go:56) -/
 def made (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   let f : (Option (Int64 → GoM Int64)) := (← add 2)
   return ((← Heap.load p).n) + (← GoFunc.call1 f 1)
@@ -229,7 +229,7 @@ abbrev made.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func passed(p *P) int` (input.go:61) -/
+/-- `func passed(p *P) int` (input.go:60) -/
 def passed (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   let f : (Option (Int64 → GoM Int64)) := (← same (some inc))
   return ((← Heap.load p).n) + (← GoFunc.call1 f 1)
@@ -243,7 +243,7 @@ abbrev passed.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func variable(p *P) int` (input.go:65) -/
+/-- `func variable(p *P) int` (input.go:64) -/
 def «variable» (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   return ((← Heap.load p).n) + (← GoFunc.call1 double 1)
 
@@ -256,7 +256,7 @@ abbrev «variable».spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func library(p *P, xs []int) int` (input.go:69) -/
+/-- `func library(p *P, xs []int) int` (input.go:68) -/
 def library (p : (Option (Ref P))) (xs : (Slice Int64)) : (HeapM Mem) Int64 := do
   return ((← Heap.load p).n) + (← Std.slicesIndexFunc xs (fun (x : Int64) => do
       return decide (x > 1)))
@@ -270,7 +270,7 @@ abbrev library.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func notCalled(p *P, f func() int) bool` (input.go:75) -/
+/-- `func notCalled(p *P, f func() int) bool` (input.go:74) -/
 def notCalled (p : (Option (Ref P))) (f : (Option (Unit → GoM Int64))) : (HeapM Mem) Bool := do
   Heap.modify p (fun s0 => pure { s0 with n := 1 })
   return f.isNone
@@ -284,7 +284,7 @@ abbrev notCalled.spec : Prop :=
         (h.heapP.next = h0.heapP.next) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func noState(f func(*P) int, p *P) int` (input.go:79) -/
+/-- `func noState(f func(*P) int, p *P) int` (input.go:78) -/
 def noState (f : (Option ((Option (Ref P)) → GoM Int64))) (p : (Option (Ref P))) : GoM Int64 := do
   return (← GoFunc.call1 f p)
 
@@ -299,7 +299,7 @@ abbrev noState.spec : Prop :=
   | .nil => throw (.panic "invalid memory address or nil pointer dereference")
   | .D v => D.Do v a0
 
-/-- `func iface(p *P, i I) int` (input.go:83) -/
+/-- `func iface(p *P, i I) int` (input.go:82) -/
 def iface (p : (Option (Ref P))) (i : I) : (HeapM Mem) Int64 := do
   return ((← Heap.load p).n) + (← I.Do i p)
 
@@ -312,7 +312,7 @@ abbrev iface.spec : Prop :=
         (h.heapP = h0.heapP) ∧
         (h.g = h0.g); fun _ => True ⦄
 
-/-- `func tParam(p *P, f func(*P) int) int` (input.go:89), trusted: go2lean did not translate its body. -/
+/-- `func tParam(p *P, f func(*P) int) int` (input.go:88), trusted: go2lean did not translate its body. -/
 opaque tParam (p : (Option (Ref P))) (f : (Option ((Option (Ref P)) → GoM Int64))) : (HeapM Mem) Int64 :=
   placeholder "tParam" fun _ => default
 
@@ -327,7 +327,7 @@ abbrev tParam.spec : Prop :=
 axiom tParam.trusted : tParam.spec
 go_spec tParam.trusted
 
-/-- `func tCaptured(p *P, f func() int) int` (input.go:93), trusted: go2lean did not translate its body. -/
+/-- `func tCaptured(p *P, f func() int) int` (input.go:92), trusted: go2lean did not translate its body. -/
 opaque tCaptured (p : (Option (Ref P))) (f : (Option (Unit → GoM Int64))) : (HeapM Mem) Int64 :=
   placeholder "tCaptured" fun _ => default
 
@@ -342,7 +342,7 @@ abbrev tCaptured.spec : Prop :=
 axiom tCaptured.trusted : tCaptured.spec
 go_spec tCaptured.trusted
 
-/-- `func tField(p *P, s S) int` (input.go:97), trusted: go2lean did not translate its body. -/
+/-- `func tField(p *P, s S) int` (input.go:96), trusted: go2lean did not translate its body. -/
 opaque tField (p : (Option (Ref P))) (s : S) : (HeapM Mem) Int64 :=
   placeholder "tField" fun _ => default
 
@@ -357,7 +357,7 @@ abbrev tField.spec : Prop :=
 axiom tField.trusted : tField.spec
 go_spec tField.trusted
 
-/-- `func tHelper(p *P, f func(int) int) int` (input.go:101), trusted: go2lean did not translate its body. -/
+/-- `func tHelper(p *P, f func(int) int) int` (input.go:100), trusted: go2lean did not translate its body. -/
 opaque tHelper (p : (Option (Ref P))) (f : (Option (Int64 → GoM Int64))) : (HeapM Mem) Int64 :=
   placeholder "tHelper" fun _ => default
 
@@ -372,7 +372,7 @@ abbrev tHelper.spec : Prop :=
 axiom tHelper.trusted : tHelper.spec
 go_spec tHelper.trusted
 
-/-- `func tOnce(p *P, f func()) int` (input.go:105), trusted: go2lean did not translate its body. -/
+/-- `func tOnce(p *P, f func()) int` (input.go:104), trusted: go2lean did not translate its body. -/
 opaque tOnce (p : (Option (Ref P))) (f : (Option (Unit → GoM Unit))) : (HeapM Mem) Int64 :=
   placeholder "tOnce" fun _ => default
 
@@ -387,21 +387,7 @@ abbrev tOnce.spec : Prop :=
 axiom tOnce.trusted : tOnce.spec
 go_spec tOnce.trusted
 
-/-- `func tReflect(p *P, f func()) int` (input.go:109), trusted: go2lean did not translate its body. -/
-opaque tReflect (p : (Option (Ref P))) (f : (Option (Unit → GoM Unit))) : (HeapM Mem) Int64 :=
-  placeholder "tReflect" fun _ => default
-
-/-- The contract of `tReflect`. -/
-abbrev tReflect.spec : Prop :=
-  ∀ (p : (Option (Ref P))) (f : (Option (Unit → GoM Unit))) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ tReflect p f
-    ⦃ fun _ h => True ∧ True ⦄
-
-/-- The contract of `tReflect` is trusted (//lean:trusted). -/
-axiom tReflect.trusted : tReflect.spec
-go_spec tReflect.trusted
-
-/-- `func tAny(p *P, x any) int` (input.go:113), trusted: go2lean did not translate its body. -/
+/-- `func tAny(p *P, x any) int` (input.go:108), trusted: go2lean did not translate its body. -/
 opaque tAny (p : (Option (Ref P))) (x : GoAny) : (HeapM Mem) Int64 :=
   placeholder "tAny" fun _ => default
 
@@ -416,7 +402,7 @@ abbrev tAny.spec : Prop :=
 axiom tAny.trusted : tAny.spec
 go_spec tAny.trusted
 
-/-- `func tSwitch(p *P, x any) int` (input.go:117), trusted: go2lean did not translate its body. -/
+/-- `func tSwitch(p *P, x any) int` (input.go:112), trusted: go2lean did not translate its body. -/
 opaque tSwitch (p : (Option (Ref P))) (x : GoAny) : (HeapM Mem) Int64 :=
   placeholder "tSwitch" fun _ => default
 
@@ -431,7 +417,7 @@ abbrev tSwitch.spec : Prop :=
 axiom tSwitch.trusted : tSwitch.spec
 go_spec tSwitch.trusted
 
-/-- `func tKnown(p *P, xs []int) int` (input.go:129), trusted: go2lean did not translate its body. -/
+/-- `func tKnown(p *P, xs []int) int` (input.go:124), trusted: go2lean did not translate its body. -/
 opaque tKnown (p : (Option (Ref P))) (xs : (Slice Int64)) : (HeapM Mem) Int64 :=
   placeholder "tKnown" fun _ => default
 
@@ -448,7 +434,7 @@ abbrev tKnown.spec : Prop :=
 axiom tKnown.trusted : tKnown.spec
 go_spec tKnown.trusted
 
-/-- `func caller(p *P) int` (input.go:133) -/
+/-- `func caller(p *P) int` (input.go:128) -/
 def caller (p : (Option (Ref P))) : (HeapM Mem) Int64 := do
   return (← tCaptured p (none : (Option (Unit → GoM Int64))))
 
@@ -459,7 +445,7 @@ abbrev caller.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world); fun _ => True ⦄
 
-/-- `func callerField(p *P, s S) int` (input.go:139) -/
+/-- `func callerField(p *P, s S) int` (input.go:134) -/
 def callerField (p : (Option (Ref P))) (s : S) : (HeapM Mem) Int64 := do
   return (← tField p s)
 
