@@ -35,6 +35,45 @@ func Two(w, v io.Writer) bool { return true }
 //lean:ensures result ==> f != nil
 func FileContract(f *os.File) bool { return true }
 
+// Go compares the elements of an array and the fields of a struct one by one.
+//
+//lean:requires len(a) == 1 && len(b) == 1
+//lean:ensures a == b
+func Array(a, b [1]io.Writer) {}
+
+//lean:ensures a != b
+func Files(a, b [1]*os.File) {}
+
+type Out struct {
+	N int
+	W io.Writer
+}
+
+//lean:ensures a == b
+func Struct(a, b Out) {}
+
+type Log struct{ L *log.Logger }
+
+//lean:ensures a == b
+func Nested(a, b [2]struct {
+	N int
+	L Log
+}) {
+}
+
+//lean:ensures true
+func InCode(a, b Out) bool { return a == b }
+
+type Plain struct {
+	N  int
+	XS [2]string
+}
+
+// This comparison is not an error.
+//
+//lean:ensures a == b ==> a.N == b.N
+func Accepted(a, b Plain) {}
+
 //lean:requires w != nil
 func Param(w io.Writer) int { return 1 }
 

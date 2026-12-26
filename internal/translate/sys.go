@@ -61,11 +61,36 @@ func (t *translator) sysCompare(info *types.Info, e *ast.BinaryExpr) string {
 	}
 	switch {
 	case ptr == "":
+		for _, x := range []ast.Expr{e.X, e.Y} {
+			ty := info.Types[x].Type
+			if in := sysInside(ty); in != nil {
+				return "comparison of " + types.TypeString(ty, t.qualifier) + ", which has a value of type " + types.TypeString(in, t.qualifier) + " in it (the model has no address of it)"
+			}
+		}
 		return ""
 	case withNil:
 		return "comparison of " + ptr + " with nil (the model has no nil " + ptr + ")"
 	}
 	return "comparison of two values of type " + ptr + " (the model has no address of them)"
+}
+
+// sysInside gives the type of an element of an array or of a field of a struct
+// ty, at any depth, that sysCompare rejects, or nil. Go compares them one by one.
+func sysInside(ty types.Type) types.Type {
+	if sinkType(ty) != "" || isSysPtr(ty) {
+		return ty
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Array:
+		return sysInside(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if in := sysInside(u.Field(i).Type()); in != nil {
+				return in
+			}
+		}
+	}
+	return nil
 }
 
 // sysType gives the Lean type of a type of sync, io, os or time that the
