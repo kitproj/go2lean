@@ -467,6 +467,10 @@ func LiteralOrderOK() {
 	if p.b != 1 || p.a != 2 {
 		panic("the order of the values")
 	}
+	q := twoFields{n.Add(1), n.Add(1)}
+	if q.a != 3 || q.b != 4 {
+		panic("the order of the values without names")
+	}
 }
 
 type part struct {
