@@ -550,3 +550,19 @@ func BadRangeTarget(xs []int, i int) {
 	for xs[i] = range wait() {
 	}
 }
+
+//lean:may_block
+//lean:ensures true
+func BadSliceArray(p *[3]int) (int, int) {
+	xs, n := p[:], wait()
+	return len(xs), n
+}
+
+type box struct{ v any }
+
+//lean:may_block
+//lean:ensures true
+func BadCompareStructs(a, b box) (bool, int) {
+	x, n := a == b, wait()
+	return x, n
+}

@@ -58,3 +58,7 @@ input.go:183:16: //lean:ensures: == needs two values of the same kind
 input.go:183:16: //lean:ensures needs a condition
 input.go:192:1: //lean:may_block is not permitted on a loop; use invariant or decreases
 input.go:192:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates
+input.go:205:46: unsupported: wait has //lean:may_block, and the statement also has another call: Go does not say which one is first, so the program can panic where the model waits for the call (issue #1140)
+    Make the call in a statement of its own: v := wait(…)
+input.go:205:58: unsupported: a call through an interface does not show that it can block (issue #1140): *ptrLoop.step has the directive
+    Call the method on a value of its own type

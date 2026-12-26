@@ -193,3 +193,13 @@ func OnLoop(n int) {
 		n -= 2
 	}
 }
+
+type stepper interface{ step() int }
+
+type ptrLoop struct{ n int }
+
+//lean:may_block
+func (l *ptrLoop) step() int { return wait(l.n) }
+
+//lean:may_block
+func ByPointerMethod(s stepper) int { return wait(1) + s.step() }

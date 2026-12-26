@@ -549,7 +549,7 @@ func Collatz(n int) int {
 
 - **The model.** A loop with no measure gets an unknown number of turns, `loopBound`, and the model stops with `GoError.blocked` after them. The contract permits that stop (`fun e => e = .blocked`) and no panic. The invariants are as for any loop, and a loop with a `//lean:decreases` is proved to end, as in any function. `loopBound` is `opaque`: a proof that needs its value fails.
 - **The callers.** A function that calls one with the directive needs it too, also a `//lean:trusted` or `//lean:may_panic` function, and also when the function is in another package.
-- **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true. Use it for a function that waits for something that go2lean does not translate, such as a channel.
+- **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true. Use it for a function that waits for something outside the program, such as a reply from the network. **Do not use it where another goroutine can change memory that a caller reads** while the function waits (on a channel, or with a mutex that it lets go of): the model keeps that memory, so a proof can be false ([#1183](https://github.com/kitproj/go2lean/issues/1183)). go2lean does not check this.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
