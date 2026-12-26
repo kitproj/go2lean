@@ -36,6 +36,7 @@ type funcCtx struct {
 	// pkgReads are the package-level names that the function names
 	// (readsPackageName).
 	pkgReads map[string]bool
+	pkgNames map[string]bool       // the names of the package that usedNames must avoid (packageNames)
 	mut      map[types.Object]bool // variables that are assigned after their declaration
 
 	// hoisted gives the result of each call of errors.As or copy that the statement
@@ -171,6 +172,28 @@ type funcOut struct {
 	rec recParts
 }
 
+// packageNames gives the Lean names that a parameter or a local cannot have:
+// those of the functions of the package, and those of its types. A name of a
+// type would hide the type in the binders and the namespace of its methods
+// (issue #270): declare gives the variable another name. All the functions of
+// the package share the map, so do not write to it.
+func (t *translator) packageNames() map[string]bool {
+	if t.pkgNames != nil {
+		return t.pkgNames
+	}
+	t.pkgNames = map[string]bool{}
+	for n := range t.funcNames {
+		t.pkgNames[leanName(n)] = true
+	}
+	scope := t.pkg.Scope()
+	for _, n := range scope.Names() {
+		if _, ok := scope.Lookup(n).(*types.TypeName); ok {
+			t.pkgNames[leanName(n)] = true
+		}
+	}
+	return t.pkgNames
+}
+
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	obj := t.info.Defs[fd.Name].(*types.Func)
 	sig := obj.Type().(*types.Signature)
@@ -180,21 +203,11 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		sig:        sig,
 		names:      map[types.Object]string{},
 		usedNames:  map[string]bool{},
+		pkgNames:   t.packageNames(),
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
 		io:         t.inputs[obj],
 		heap:       t.heapFuncs[obj],
-	}
-	for n := range t.funcNames {
-		f.usedNames[leanName(n)] = true
-	}
-	// A parameter or a local with the name of a type of the package would
-	// hide the type in the binders and the namespace of its methods (issue
-	// #270): declare gives it another name.
-	for _, n := range t.pkg.Scope().Names() {
-		if _, ok := t.pkg.Scope().Lookup(n).(*types.TypeName); ok {
-			f.usedNames[leanName(n)] = true
-		}
 	}
 	name := t.funcLeanName(obj)
 	t.ns = recvNamed(sig)
@@ -427,7 +440,7 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 	// takes a package variable that it writes as itself.
 	body, typ := f.outermost()
 	inner := obj == nil || obj.Parent() != f.t.info.Scopes[typ] && obj.Parent() != f.t.pkg.Scope()
-	for i := 1; f.usedNames[n] || inner && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
+	for i := 1; f.usedNames[n] || f.pkgNames[n] || inner && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
 		n = leanName(fmt.Sprintf("%s_%d", base, i))
 	}
 	f.usedNames[n] = true
