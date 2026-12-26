@@ -238,6 +238,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	t.checkHeapUses(fd)
 	t.checkStateUses(fd)
 	t.checkHeapOrder(fd)
+	t.checkHeapInout(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -259,6 +260,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
+		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedMethods()
 	} else {
@@ -1508,11 +1510,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
 		}
-		kind := byte('i')
 		if isMap(t.info.Types[x.X].Type) {
-			kind = 'm'
+			return root, append(steps, step{kind: 'm', index: atom(i)}), ok
 		}
-		return root, append(steps, step{kind: kind, index: atom(i)}), ok
+		return root, append(steps, step{kind: 'i', index: f.toIndex(x.Index, atom(i))}), ok
 	case *ast.StarExpr:
 		root, steps, ok := f.path(x.X, ind)
 		return root, append(steps, step{kind: 'd'}), ok
@@ -1756,7 +1757,7 @@ func (f *funcCtx) swapIdiom(s *ast.AssignStmt, ind int) bool {
 		return false
 	}
 	a := f.ident(a1)
-	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, atom(f.value(i1)), atom(f.value(i2))))
+	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, f.index(i1), f.index(i2)))
 	return true
 }
 
@@ -2578,13 +2579,55 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	f.afterLoop(s.Body, ind)
 }
 
+// dropEndBreaks removes each break that a case of a switch ends with: it goes
+// where the end of the case goes. This is done before the translator's
+// analyses. A break before other code of the case is an error (stmt).
+func dropEndBreaks(f *ast.File) {
+	var drop func(list []ast.Stmt) []ast.Stmt
+	drop = func(list []ast.Stmt) []ast.Stmt {
+		if len(list) == 0 {
+			return list
+		}
+		last := len(list) - 1
+		switch s := list[last].(type) {
+		case *ast.BranchStmt:
+			if s.Tok == token.BREAK && s.Label == nil {
+				return drop(list[:last])
+			}
+		case *ast.BlockStmt:
+			s.List = drop(s.List)
+		case *ast.IfStmt:
+			s.Body.List = drop(s.Body.List)
+			if s.Else != nil {
+				drop([]ast.Stmt{s.Else})
+			}
+		}
+		return list
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		var body *ast.BlockStmt
+		switch n := n.(type) {
+		case *ast.SwitchStmt:
+			body = n.Body
+		case *ast.TypeSwitchStmt:
+			body = n.Body
+		default:
+			return true
+		}
+		for _, c := range body.List {
+			cc := c.(*ast.CaseClause)
+			cc.Body = drop(cc.Body)
+		}
+		return true
+	})
+}
+
 func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	if s.Init != nil {
 		f.stmt(s.Init, ind)
 	}
 	tag := ""
 	if s.Tag != nil {
-		f.checkReflectSwitch(s)
 		f.hoistAcquire(ind, nil, s.Tag)
 		f.hoistInout(ind, nil, nil, s.Tag)
 		tag = f.value(s.Tag)
@@ -2626,7 +2669,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 			}
 			f.hoistAs(cc.List[0], ind)
 		}
-		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
+		f.line(ind, kw+" "+f.caseCond(cc, s.Tag, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}
 	if def != nil {
@@ -2648,15 +2691,15 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 // action in its expressions after the first, is a plain condition, and
 // the other cases test each expression after the first in a branch of
 // its own, as || does.
-func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
+func (f *funcCtx) caseCond(cc *ast.CaseClause, tag ast.Expr, tagVal string) string {
 	var conds []val
 	for _, e := range cc.List {
 		if isNil(f.t.info, e) {
 			conds = append(conds, val{s: f.t.unsupportedFix(e, "case nil in a switch", "case nil in a switch", "Write if x == nil { … } in place of the case.")})
 			continue
 		}
-		if tag != "" {
-			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
+		if tag != nil {
+			conds = append(conds, f.binary(f.tagEquals(tag, tagVal, e)))
 		} else {
 			conds = append(conds, f.expr(e))
 		}
@@ -2686,6 +2729,20 @@ func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
 		rest = val{s: fmt.Sprintf("(← if %s then pure true else (do return %s))", strip(conds[i].s), ys)}
 	}
 	return strip(rest.s)
+}
+
+// tagEquals gives the comparison tag == e that Go makes for the case e of a
+// switch, so that a case has each check that == has (issue #1142). The value
+// of the tag, tagVal, is evaluated before the cases, so a name at the place of
+// the case stands for it.
+func (f *funcCtx) tagEquals(tag ast.Expr, tagVal string, e ast.Expr) *ast.BinaryExpr {
+	id := &ast.Ident{NamePos: e.Pos(), Name: "tag"}
+	f.t.info.Types[id] = f.t.info.Types[tag]
+	if f.pre == nil {
+		f.pre = map[ast.Expr]string{}
+	}
+	f.pre[id] = tagVal
+	return &ast.BinaryExpr{X: id, OpPos: e.Pos(), Op: token.EQL, Y: e}
 }
 
 // terminates tells if a list of statements ends with a terminating statement
