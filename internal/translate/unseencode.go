@@ -112,6 +112,13 @@ type codeBody struct {
 	shared bool
 
 	inStored bool // holderCode runs
+
+	// boxed is the values that go to an interface. If one holds a function value, the
+	// type does not show it from there on, so it counts as run.
+	boxed []ast.Expr
+	// noTypeParams: a value of a type parameter does not count as code that the library
+	// runs (codeArg). The summaries count it, since a call can have a function type for it.
+	noTypeParams bool
 }
 
 func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node) *codeBody {
@@ -214,7 +221,127 @@ func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node
 		}
 		return true
 	})
+	t.intoInterface(body, sigOf(fn), func(e ast.Expr) { b.boxed = append(b.boxed, e) })
 	return b
+}
+
+func sigOf(fn *types.Func) *types.Signature {
+	if fn == nil {
+		return nil
+	}
+	return fn.Type().(*types.Signature)
+}
+
+// intoInterface calls visit for each expression in n that goes to a place with an
+// interface type and can hold a function value. The arguments of the library are not
+// here: codeBody.run looks at all of them. sig is of the function around n.
+func (t *translator) intoInterface(n ast.Node, sig *types.Signature, visit func(ast.Expr)) {
+	isIface := func(ty types.Type) bool { return ty != nil && types.IsInterface(ty) && !isTypeParam(ty) }
+	// to: the values es go to places with the types ty(i).
+	to := func(es []ast.Expr, n int, ty func(i int) types.Type) {
+		for i := 0; i < n; i++ {
+			if len(es) == n {
+				if isIface(ty(i)) && holdsFuncValue(t.typeOf(es[i])) {
+					visit(es[i])
+				}
+			} else if len(es) == 1 { // a, b = f()
+				if tup, ok := t.typeOf(es[0]).(*types.Tuple); ok && i < tup.Len() && isIface(ty(i)) && holdsFuncValue(tup.At(i).Type()) {
+					visit(es[0])
+				}
+			}
+		}
+	}
+	lhs := func(l ast.Expr) types.Type {
+		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+			if o := t.info.ObjectOf(id); o != nil {
+				return o.Type()
+			}
+			return nil // _
+		}
+		return t.typeOf(l)
+	}
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			t.intoInterface(n.Body, t.typeOf(n).Underlying().(*types.Signature), visit)
+			return false
+		case *ast.AssignStmt:
+			to(n.Rhs, len(n.Lhs), func(i int) types.Type { return lhs(n.Lhs[i]) })
+		case *ast.ValueSpec:
+			to(n.Values, len(n.Names), func(i int) types.Type { return lhs(n.Names[i]) })
+		case *ast.ReturnStmt:
+			if sig != nil {
+				to(n.Results, sig.Results().Len(), func(i int) types.Type { return sig.Results().At(i).Type() })
+			}
+		case *ast.SendStmt:
+			if c, ok := t.typeOf(n.Chan).Underlying().(*types.Chan); ok {
+				to([]ast.Expr{n.Value}, 1, func(int) types.Type { return c.Elem() })
+			}
+		case *ast.RangeStmt:
+			for _, l := range []ast.Expr{n.Key, n.Value} {
+				if l != nil && isIface(lhs(l)) && holdsFuncValue(t.typeOf(n.X)) {
+					visit(n.X)
+				}
+			}
+		case *ast.CompositeLit:
+			for i, e := range n.Elts {
+				var ty, key types.Type
+				kv, _ := e.(*ast.KeyValueExpr)
+				lit := t.typeOf(n)
+				if p, ok := lit.Underlying().(*types.Pointer); ok { // []*T{{…}}
+					lit = p.Elem()
+				}
+				switch u := lit.Underlying().(type) {
+				case *types.Struct:
+					if kv != nil {
+						ty = t.info.ObjectOf(kv.Key.(*ast.Ident)).Type()
+					} else {
+						ty = u.Field(i).Type()
+					}
+				case *types.Map:
+					ty, key = u.Elem(), u.Key()
+				case *types.Slice:
+					ty = u.Elem()
+				case *types.Array:
+					ty = u.Elem()
+				}
+				if kv != nil {
+					e = kv.Value
+					if key != nil {
+						to([]ast.Expr{kv.Key}, 1, func(int) types.Type { return key })
+					}
+				}
+				to([]ast.Expr{e}, 1, func(int) types.Type { return ty })
+			}
+		case *ast.CallExpr:
+			if tv := t.info.Types[n.Fun]; tv.IsType() {
+				to(n.Args, 1, func(int) types.Type { return tv.Type })
+				return true
+			}
+			sig, ok := t.typeOf(n.Fun).Underlying().(*types.Signature)
+			if !ok || t.isStdCall(n) {
+				return true
+			}
+			num := len(n.Args)
+			if len(n.Args) == 1 {
+				if tup, ok := t.typeOf(n.Args[0]).(*types.Tuple); ok {
+					num = tup.Len() // f(g())
+				}
+			}
+			to(n.Args, num, func(i int) types.Type {
+				last := sig.Params().Len() - 1
+				if !sig.Variadic() || i < last {
+					return sig.Params().At(i).Type()
+				}
+				ty := sig.Params().At(last).Type()
+				if s, ok := ty.Underlying().(*types.Slice); ok && !n.Ellipsis.IsValid() {
+					return s.Elem()
+				}
+				return ty
+			})
+		}
+		return true
+	})
 }
 
 // callOf gives e if it is a call: each result is then one of the values of the call.
@@ -254,9 +381,19 @@ func isFuncType(ty types.Type) bool {
 }
 
 // holdsFuncValue tells if a value of type ty can hold a function value, other than in an
-// interface.
-func holdsFuncValue(ty types.Type) (found bool) {
+// interface. A value of a type parameter can: a call can have a function type for it.
+func holdsFuncValue(ty types.Type) bool {
+	return holdsFuncOnly(ty) || holdsTypeParam(ty)
+}
+
+// holdsFuncOnly is holdsFuncValue without the type parameters.
+func holdsFuncOnly(ty types.Type) (found bool) {
 	typesIn(ty, func(ty types.Type) { found = found || isFuncType(ty) })
+	return found
+}
+
+func holdsTypeParam(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isTypeParam(ty) })
 	return found
 }
 
@@ -424,7 +561,7 @@ func (b *codeBody) result(c *ast.CallExpr) codeUse {
 		return codeUse{open: true}
 	}
 	// The standard library: its own code, and the function values that it gets.
-	return b.args(c)
+	return b.args(c, b.arg)
 }
 
 // typeOfRecv gives the type of the receiver of fn, or the type of no value.
@@ -464,20 +601,31 @@ func (b *codeBody) arg(a ast.Expr) codeUse {
 }
 
 // args gives the function values in the arguments of the call c, and in its receiver.
-func (b *codeBody) args(c *ast.CallExpr) codeUse {
+func (b *codeBody) args(c *ast.CallExpr, arg func(ast.Expr) codeUse) codeUse {
 	var u codeUse
 	for _, a := range c.Args {
-		u.add(b.arg(a))
+		u.add(arg(a))
 	}
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && b.t.info.Selections[sel] != nil {
-		u.add(b.arg(sel.X))
+		u.add(arg(sel.X))
 	}
 	return u
+}
+
+// codeArg is arg for code that runs the function values that it gets.
+func (b *codeBody) codeArg(a ast.Expr) codeUse {
+	if b.noTypeParams && !holdsFuncOnly(b.t.typeOf(a)) {
+		return codeUse{}
+	}
+	return b.arg(a)
 }
 
 // run calls visit with the function values that the body can run, also in its literals.
 func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 	t := b.t
+	for _, e := range b.boxed {
+		visit(e, b.codeArg(e))
+	}
 	called := map[*ast.Ident]bool{}
 	ast.Inspect(b.body, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -487,11 +635,13 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 			}
 			fn := t.callee(n)
 			if fn == nil {
+				// It can be a function of the library, or one that gives the arguments to it.
 				visit(n, b.value(n.Fun))
+				visit(n, b.args(n, b.codeArg))
 				return true
 			}
 			called[calleeIdent(n)] = true
-			if fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && (fn.Name() == "Call" || fn.Name() == "CallSlice") {
+			if reflectRuns(fn) {
 				visit(n, codeUse{open: true}) // reflect.ValueOf(x), where x is an any with a function
 				return true
 			}
@@ -502,12 +652,17 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 					}
 				}
 				if t.isStd(fn) {
-					visit(n, b.args(n))
+					visit(n, b.args(n, b.codeArg))
 				}
 			} else if r := t.codeRunOf(fn); r != nil {
 				visit(n, b.at(n, r.runs))
 			} else {
-				visit(n, b.args(n))
+				visit(n, b.args(n, b.codeArg))
+			}
+		case *ast.SelectorExpr:
+			// run := c.Run, for a value c of the library that holds function values.
+			if sel := t.info.Selections[n]; sel != nil && sel.Kind() == types.MethodVal && !called[n.Sel] {
+				visit(n, b.codeArg(n.X))
 			}
 		case *ast.RangeStmt:
 			if isFuncType(t.typeOf(n.X)) {
@@ -516,6 +671,9 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 		case *ast.Ident:
 			// A function as a value: another function can run it with each argument.
 			if fn, ok := t.info.Uses[n].(*types.Func); ok && !called[n] {
+				if reflectRuns(fn) {
+					visit(n, codeUse{open: true})
+				}
 				fns := []*types.Func{fn}
 				if types.IsInterface(typeOfRecv(fn)) {
 					fns = t.namedMethods(fn.Name())
@@ -529,6 +687,12 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 		}
 		return true
 	})
+}
+
+// reflectRuns tells if fn is a method of reflect that runs a function value which came in
+// an any (reflect.ValueOf(x).Call(nil)).
+func reflectRuns(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Call", "CallSlice", "Seq", "Seq2"}, fn.Name())
 }
 
 // isStd tells if fn is a function of the standard library.
@@ -581,7 +745,9 @@ func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
 		return
 	}
 	var at []ast.Node
-	t.newCodeBody(fn, fd.Type, fd.Body).run(func(n ast.Node, u codeUse) {
+	b := t.newCodeBody(fn, fd.Type, fd.Body)
+	b.noTypeParams = true
+	b.run(func(n ast.Node, u codeUse) {
 		if c, ok := n.(*ast.CallExpr); ok && t.noFrame(t.callee(c)) {
 			return
 		}
