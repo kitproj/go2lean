@@ -30,6 +30,18 @@ func (fieldCtx) Done() <-chan struct{}            { return nil }
 func (fieldCtx) Err() error                       { return nil }
 func (fieldCtx) Value(any) any                    { return nil }
 
+type sliceErr struct{ n int }
+
+func (sliceErr) Error() string { return "" }
+
+type mapErr struct{ n int }
+
+func (mapErr) Error() string { return "" }
+
+type chanErr struct{ n int }
+
+func (chanErr) Error() string { return "" }
+
 type result struct{ err error }
 
 //lean:system
@@ -62,4 +74,25 @@ func Context() {
 	if c != nil {
 		panic("not nil")
 	}
+}
+
+//lean:system
+func Slice() {
+	if len([]error{sliceErr{1}}) != 1 {
+		panic("the length")
+	}
+}
+
+//lean:system
+func Map() {
+	m := map[int]error{1: mapErr{1}}
+	if len(m) != 1 {
+		panic("the length")
+	}
+}
+
+//lean:system
+func Channel() {
+	ch := make(chan error, 1)
+	ch <- chanErr{1}
 }

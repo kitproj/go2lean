@@ -67,7 +67,8 @@ func (t *translator) contextErr(e ast.Expr) string {
 //
 // A conversion can be to a part of a value, as in result{e1{1}}, where no
 // expression has the type error. So the check looks at the types of all
-// expressions and at each part of them.
+// expressions and at each part of them. A pointer and a function need no part:
+// the program has an expression for what they point to, and for a call.
 func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 	t.sysDone = false
 	// The interfaces error and context.Context, if a type of the program has
@@ -93,19 +94,10 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 			part(u.Elem())
 		case *types.Slice:
 			part(u.Elem())
-		case *types.Pointer:
-			part(u.Elem())
 		case *types.Chan:
 			part(u.Elem())
 		case *types.Map:
 			part(u.Elem())
-		case *types.Signature:
-			part(u.Params())
-			part(u.Results())
-		case *types.Tuple:
-			for i := 0; i < u.Len(); i++ {
-				part(u.At(i).Type())
-			}
 		}
 	}
 	type value struct {
@@ -119,13 +111,13 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 		if ty == nil {
 			return
 		}
-		part(ty)
 		if u, ok := types.Unalias(ty).(*types.Tuple); ok {
 			for i := 0; i < u.Len(); i++ {
 				check(e, u.At(i).Type())
 			}
 			return
 		}
+		part(ty)
 		if !types.IsInterface(ty) && !seen[ty] {
 			seen[ty] = true
 			values = append(values, value{e, ty})
@@ -135,7 +127,6 @@ func (t *translator) ctxTypes(order []*ast.FuncDecl) {
 		if t.sysLitOf[fd] != nil || fd.Body == nil {
 			continue // a literal is in the body of its function
 		}
-		part(t.info.Defs[fd.Name].Type())
 		ast.Inspect(fd, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.RangeStmt:

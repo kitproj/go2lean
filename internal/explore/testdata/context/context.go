@@ -550,6 +550,11 @@ func CompareDoneOK() {
 	ctx, cancel := context.WithCancel(context.Background())
 	never := context.Background()
 	quit := make(chan struct{})
+	c, d := make(chan int), make(chan int)
+	var in, out <-chan int = c, d
+	if in == out {
+		panic("the channels of integers")
+	}
 	s := signal{ctx.Done(), 1}
 	if ctx.Done() == nil || never.Done() != nil || s.done == nil || ctx.Done() == quit || s.n != 1 {
 		panic("the comparison")
