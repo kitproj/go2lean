@@ -75,3 +75,8 @@ func result(p *P, f func() error) int {
 	c.Run()
 	return p.n
 }
+
+var last int
+
+// Set lets a caller in another package write last.
+func Set(v int) { last = v }

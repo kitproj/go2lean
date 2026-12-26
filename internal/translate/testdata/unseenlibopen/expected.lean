@@ -12,6 +12,13 @@ structure P where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- The package-level variables that the init functions or other functions
+write: their initial values, and then each init function, in the order of
+the source. -/
+def initVars : GoM Int64 := do
+  let v0 : Int64 := 0
+  pure v0
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -19,6 +26,7 @@ functions. -/
 structure Mem where
   world : World := {}
   heapP : Store P := default
+  last : Int64 := (GoM.valueD initVars 0)
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -142,5 +150,18 @@ abbrev result.spec : Prop :=
 /-- The contract of `result` is trusted (//lean:trusted). -/
 axiom result.trusted : result.spec
 go_spec result.trusted
+
+/-- `func Set(v int)` (input.go:82) -/
+def Set (v : Int64) : (HeapM Mem) Unit := do
+  modify fun mem => { mem with last := v }
+  pure ()
+
+/-- The contract of `Set`. -/
+abbrev Set.spec : Prop :=
+  ∀ (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Set v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapP = h0.heapP) ⦄
 
 end unseenlibopen
