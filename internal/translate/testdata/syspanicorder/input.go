@@ -89,6 +89,19 @@ func Send() {
 	}
 }
 
+// The new context is a change, and the key can be out of range.
+//
+//lean:system
+func NewContext() {
+	bg := context.Background()
+	m := map[int]context.Context{}
+	keys := []int{1}
+	i := 5
+	var cancel context.CancelFunc
+	m[keys[i]], cancel = context.WithCancel(bg)
+	cancel()
+}
+
 // Accepted: these are not in the errors.
 //
 //lean:system

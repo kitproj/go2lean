@@ -47,4 +47,31 @@ def Shared.system : Conc.Sys := { main := 0, funcs := [
       .unlock (.var 2),
       .ret []] }] }
 
+/-- The concurrent program that `NilFields` starts (input.go:47): a state machine. -/
+def NilFields.system : Conc.Sys := { main := 0, funcs := [
+  { name := "NilFields", nlocals := 4,
+    pos := ["input.go:48", "input.go:49", "input.go:49", "input.go:49", "input.go:50", "input.go:51", "input.go:57", "input.go:58"],
+    code := [
+      .makeWG 0,
+      .alloc 3 [(.lit (-1)), .nil],
+      .assign 1 (.add (.var 3) (.lit 0)),
+      .assign 2 (.add (.var 3) (.lit 1)),
+      .wgAdd (.var 0) (.lit 1),
+      .spawn 1 [(.var 0), (.var 1), (.var 2)],
+      .wgWait (.var 0),
+      .ret []] },
+  { name := "func", nlocals := 6,
+    pos := ["input.go:53", "input.go:53", "input.go:53", "input.go:53", "input.go:53", "input.go:53", "input.go:54", "input.go:53", "input.go:56", "input.go:56"],
+    code := [
+      .load 3 (.var 1) false,
+      .assign 4 (.not (.not (.not (.eq (.var 3) (.lit (-1)))))),
+      .jz (.not (.var 4)) 5,
+      .load 5 (.var 2) false,
+      .assign 4 (.not (.not (.not (.eq (.len (.var 5)) (.lit 0))))),
+      .jz (.var 4) 8,
+      .panic,
+      .jmp 8,
+      .wgAdd (.var 0) (.lit (-1)),
+      .ret []] }] }
+
 end input
