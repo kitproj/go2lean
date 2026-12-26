@@ -633,6 +633,7 @@ type translator struct {
 	used               map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
 	funcNames map[string]bool // package-level function names
+	pkgNames  map[string]bool // the cache of packageNames; a change of funcNames clears it
 
 	// backwardRanges are direct ranges over slices.Backward after rewriting.
 	backwardRanges map[*ast.RangeStmt]bool
@@ -1927,7 +1928,7 @@ func (t *translator) run() (*Result, error) {
 	var funcs []*ast.FuncDecl
 	var varDecls []*ast.GenDecl
 	var inits []*ast.FuncDecl
-	t.funcNames = map[string]bool{}
+	t.funcNames, t.pkgNames = map[string]bool{}, nil
 	for _, f := range t.files {
 		if t.fset.Position(f.Pos()).Filename == builtinsFile {
 			continue
@@ -1960,6 +1961,7 @@ func (t *translator) run() (*Result, error) {
 				funcs = append(funcs, d)
 				if d.Recv == nil {
 					t.funcNames[d.Name.Name] = true
+					t.pkgNames = nil
 				}
 			case *ast.GenDecl:
 				switch d.Tok {
