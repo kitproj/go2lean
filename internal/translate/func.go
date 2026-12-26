@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -32,8 +33,11 @@ type funcCtx struct {
 
 	names     map[types.Object]string // Lean name of each parameter and local variable
 	usedNames map[string]bool
-	pkgNames  map[string]bool       // the names of the package that usedNames must avoid (packageNames)
-	mut       map[types.Object]bool // variables that are assigned after their declaration
+	// pkgReads are the package-level names that the function names
+	// (readsPackageName).
+	pkgReads map[string]bool
+	pkgNames map[string]bool       // the names of the package that usedNames must avoid (packageNames)
+	mut      map[types.Object]bool // variables that are assigned after their declaration
 
 	// hoisted gives the result of each call of errors.As or copy that the statement
 	// translated before it (hoistAs).
@@ -429,12 +433,86 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 		base = fmt.Sprintf("arg%d", index)
 	}
 	n := leanName(base)
-	for i := 1; f.usedNames[n] || f.pkgNames[n] || binderName.MatchString(base) && i == 1; i++ {
+	// The model's own variables, and a Go variable of an inner block, can
+	// still be in scope in Lean where Go reads a package-level name, so none
+	// of them takes a name that the function reads (issue #1202). A parameter
+	// and a variable of the outermost block hide the name in Go too. init
+	// takes a package variable that it writes as itself.
+	body, typ := f.outermost()
+	inner := obj == nil || obj.Parent() != f.t.info.Scopes[typ] && obj.Parent() != f.t.pkg.Scope()
+	for i := 1; f.usedNames[n] || f.pkgNames[n] || inner && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
 		n = leanName(fmt.Sprintf("%s_%d", base, i))
 	}
 	f.usedNames[n] = true
 	if obj != nil {
 		f.names[obj] = n
+	}
+	return n
+}
+
+// packageName reports whether n is the Lean name of a package-level
+// declaration.
+func (t *translator) packageName(n string) bool {
+	for _, name := range t.pkg.Scope().Names() {
+		if leanName(name) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// outermost is the code of the function, and its type: the function
+// literal of a package variable has no function around it.
+func (f *funcCtx) outermost() (ast.Node, *ast.FuncType) {
+	if f.fd != nil {
+		return f.fd, f.fd.Type
+	}
+	if f.lit != nil {
+		return f.lit, f.lit.Type
+	}
+	return nil, nil
+}
+
+// readsPackageName reports whether n is the Lean name of a package-level
+// declaration that the function names, in its code or in a comment (an
+// invariant).
+func (f *funcCtx) readsPackageName(code ast.Node, n string) bool {
+	if f.pkgReads == nil && code != nil {
+		f.pkgReads = map[string]bool{}
+		scope := f.t.pkg.Scope()
+		ast.Inspect(code, func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok {
+				if o := f.t.info.Uses[id]; o != nil && o.Parent() == scope {
+					f.pkgReads[leanName(o.Name())] = true
+				}
+			}
+			return true
+		})
+		for _, file := range f.t.files {
+			for _, group := range file.Comments {
+				if group.Pos() < code.Pos() || group.End() > code.End() {
+					continue
+				}
+				for _, word := range identWord.FindAllString(group.Text(), -1) {
+					if scope.Lookup(word) != nil {
+						f.pkgReads[leanName(word)] = true
+					}
+				}
+			}
+		}
+	}
+	return f.pkgReads[n]
+}
+
+var identWord = regexp.MustCompile(`[\p{L}_][\p{L}\p{Nd}_]*`)
+
+// lambdaName is the name of the binder of a lambda that the model writes
+// around a term of the program: it must not hide a package-level name
+// (issue #1202). A Go name has no prime.
+func (t *translator) lambdaName(depth int) string {
+	n := fmt.Sprintf("s%d", depth)
+	if t.packageName(n) {
+		n += "'"
 	}
 	return n
 }
@@ -1716,33 +1794,33 @@ func (f *funcCtx) pathRoot(e ast.Expr) (*ast.Ident, bool, bool) {
 }
 
 // update gives a GoM term that changes the part of cur at the steps to value.
-func update(cur string, steps []step, value string, depth int) string {
+func (t *translator) update(cur string, steps []step, value string, depth int) string {
 	if len(steps) == 0 {
 		return "pure " + atom(value)
 	}
 	st := steps[0]
-	v := fmt.Sprintf("s%d", depth)
+	v := t.lambdaName(depth)
 	switch st.kind {
 	case 'f':
 		if len(steps) == 1 {
 			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
 		}
-		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
+		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, t.update(cur+"."+st.name, steps[1:], value, depth+1))
 	case 'm':
 		// Go does not permit m[k].f = v: an entry is not addressable. It
 		// permits a write through a slice or a pointer in an entry,
 		// m[k].items[0] = v: the model writes the value of the entry.
 		if len(steps) > 1 {
-			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
+			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, t.update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
 		}
 		return fmt.Sprintf("%s.insert %s %s", atom(cur), st.index, atom(strip(value)))
 	case 'i':
 		if len(steps) == 1 {
 			return fmt.Sprintf("%s.set %s %s", atom(cur), st.index, atom(strip(value)))
 		}
-		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, t.update(v, steps[1:], value, depth+1))
 	default:
-		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, t.update(v, steps[1:], value, depth+1))
 	}
 }
 
@@ -1789,7 +1867,7 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 		f.line(ind, fmt.Sprintf("%s := %s", base, v))
 		return
 	}
-	f.line(ind, fmt.Sprintf("%s ← %s", base, update(base, steps, value, 0)))
+	f.line(ind, fmt.Sprintf("%s ← %s", base, f.t.update(base, steps, value, 0)))
 }
 
 // swapIdiom translates a[i], a[j] = a[j], a[i] to a swap, which keeps the
