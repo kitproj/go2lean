@@ -512,6 +512,17 @@ func (sf *sysFunc) sendValue(s *ast.SendStmt) string {
 	return sf.expr(s.Value)
 }
 
+// isLen says that the expression is a call of the builtin len.
+func (sf *sysFunc) isLen(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, _ := ast.Unparen(c.Fun).(*ast.Ident)
+	b, ok := sf.t.info.Uses[id].(*types.Builtin)
+	return ok && b.Name() == "len"
+}
+
 // operands checks the types of a binary operator: the model has the
 // arithmetic and the order of integers only, and no comparison of a slice.
 func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
@@ -522,6 +533,12 @@ func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 			return false
 		}
 		for _, ty := range []types.Type{xt, yt} {
+			if name := sf.lockValue(ty); name != "" {
+				// Go compares the state of the two, and reads it. The model has
+				// a number for each lock, and would compare the numbers.
+				sf.errorf(e, "a comparison of "+name)
+				return false
+			}
 			if _, ok := ty.Underlying().(*types.Slice); ok {
 				// An empty slice that is not nil is the same value as nil.
 				sf.errorf(e, "a comparison of a slice with nil (use len)")
@@ -753,9 +770,7 @@ func (sf *sysFunc) samePlace(l, r ast.Expr) bool {
 		if !ok || len(l.Args) != 1 || len(r.Args) != 1 {
 			return false
 		}
-		id, _ := ast.Unparen(l.Fun).(*ast.Ident)
-		b, ok := info.Uses[id].(*types.Builtin)
-		return ok && b.Name() == "len" && sf.samePlace(l.Fun, r.Fun) && sf.samePlace(l.Args[0], r.Args[0])
+		return sf.isLen(l) && sf.samePlace(l.Fun, r.Fun) && sf.samePlace(l.Args[0], r.Args[0])
 	}
 	return false
 }
@@ -908,9 +923,23 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 			}
 			switch u := ty.Underlying().(type) {
 			case *types.Map:
+				if len(e.Args) == 2 && t.info.Types[e.Args[1]].Value == nil {
+					// The size changes nothing, but Go computes it: a receive
+					// in it waits.
+					sf.expr(e.Args[1])
+				}
 				return ".nil", true
 			case *types.Slice:
 				// make([]T, n) has n zero values; the capacity is not in the model.
+				if len(e.Args) == 3 && t.info.Types[e.Args[2]].Value == nil {
+					// Go panics if the capacity is less than the length.
+					length := t.info.Types[e.Args[1]].Value
+					if length == nil || constant.Sign(length) != 0 || !sf.isLen(e.Args[2]) {
+						sf.errorf(e, "a slice capacity that is not a constant (only len(x), with the length 0)")
+						return "(.lit 0)", true
+					}
+					sf.expr(e.Args[2])
+				}
 				n := int64(0)
 				if len(e.Args) >= 2 {
 					v := t.info.Types[e.Args[1]].Value
