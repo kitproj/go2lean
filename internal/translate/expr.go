@@ -169,6 +169,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			if f.returnedAddr(e) {
 				return val{s: "(some " + atom(f.value(e.X)) + ")"}
 			}
+			if _, ok := f.parentOf(e).(*ast.ReturnStmt); ok && t.throughHeap(e.X) {
+				return val{s: t.unsupportedShared(e, "the address of a place in a //lean:heap node as a result (it is a second name for the place, and the model gives a copy)", RuleHeap)}
+			}
 			return val{s: t.unsupportedShared(e, "the address of a variable (two names for one value)", f.ruleOfAddr(e))}
 		case token.ARROW:
 			return val{s: t.unsupported(e, "channels")}
@@ -1461,10 +1464,12 @@ func containsTime(ty types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
-// index translates the index e of a slice element to a GoInt: an index of
-// another integer type, such as a byte, is converted.
-func (f *funcCtx) index(e ast.Expr) string {
-	i := atom(f.value(e))
+// index translates the index e of a slice element to a GoInt.
+func (f *funcCtx) index(e ast.Expr) string { return f.toIndex(e, atom(f.value(e))) }
+
+// toIndex gives i, the value of the index e of a slice element, as a GoInt: an
+// index of another integer type, such as a byte, is converted.
+func (f *funcCtx) toIndex(e ast.Expr, i string) string {
 	if it := f.t.info.Types[e].Type; f.t.info.Types[e].Value == nil && f.t.leanType(it, e) != "Int64" {
 		i = "(conv " + i + " : Int64)"
 	}
