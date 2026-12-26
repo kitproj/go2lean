@@ -712,27 +712,52 @@ func isWord(c byte) bool {
 
 // samePlace says that an assignment x = append(x, ...) or x = x[a:b] has
 // the same place on both sides: the value has one owner before and after.
-// The same text with a call or a receive in it can be two places:
-// s[n.Add(1)] = s[n.Add(1)][:1] (issue #1123).
+// The two sides must have the same form and the same variables, not only the
+// same text: in xs := append(xs, v) the new xs is another variable. A form that
+// is not here is not the same place: a call or a receive can give two places
+// (s[n.Add(1)] = s[n.Add(1)][:1], issue #1123).
 func (sf *sysFunc) samePlace(l, r ast.Expr) bool {
-	if types.ExprString(ast.Unparen(l)) != types.ExprString(ast.Unparen(r)) {
-		return false
-	}
-	same := true
-	ast.Inspect(l, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			b, _ := ast.Unparen(n.Fun).(*ast.Ident)
-			_, builtin := sf.t.info.Uses[b].(*types.Builtin) // len
-			same = same && builtin
-		case *ast.UnaryExpr:
-			if n.Op == token.ARROW {
-				same = false
+	info := sf.t.info
+	switch l := ast.Unparen(l).(type) {
+	case *ast.Ident:
+		r, ok := ast.Unparen(r).(*ast.Ident)
+		return ok && info.ObjectOf(l) != nil && info.ObjectOf(l) == info.ObjectOf(r)
+	case *ast.BasicLit:
+		r, ok := ast.Unparen(r).(*ast.BasicLit)
+		return ok && l.Kind == r.Kind && l.Value == r.Value
+	case *ast.SelectorExpr:
+		r, ok := ast.Unparen(r).(*ast.SelectorExpr)
+		if !ok || !sf.samePlace(l.Sel, r.Sel) {
+			return false
+		}
+		if x, ok := l.X.(*ast.Ident); ok {
+			if _, pkg := info.Uses[x].(*types.PkgName); pkg {
+				return true // the objects of Sel are the same
 			}
 		}
-		return same
-	})
-	return same
+		return sf.samePlace(l.X, r.X)
+	case *ast.IndexExpr:
+		r, ok := ast.Unparen(r).(*ast.IndexExpr)
+		return ok && sf.samePlace(l.X, r.X) && sf.samePlace(l.Index, r.Index)
+	case *ast.StarExpr:
+		r, ok := ast.Unparen(r).(*ast.StarExpr)
+		return ok && sf.samePlace(l.X, r.X)
+	case *ast.UnaryExpr:
+		r, ok := ast.Unparen(r).(*ast.UnaryExpr)
+		return ok && l.Op == r.Op && l.Op != token.ARROW && sf.samePlace(l.X, r.X)
+	case *ast.BinaryExpr:
+		r, ok := ast.Unparen(r).(*ast.BinaryExpr)
+		return ok && l.Op == r.Op && sf.samePlace(l.X, r.X) && sf.samePlace(l.Y, r.Y)
+	case *ast.CallExpr:
+		r, ok := ast.Unparen(r).(*ast.CallExpr)
+		if !ok || len(l.Args) != 1 || len(r.Args) != 1 {
+			return false
+		}
+		id, _ := ast.Unparen(l.Fun).(*ast.Ident)
+		b, ok := info.Uses[id].(*types.Builtin)
+		return ok && b.Name() == "len" && sf.samePlace(l.Fun, r.Fun) && sf.samePlace(l.Args[0], r.Args[0])
+	}
+	return false
 }
 
 // assignCheck is copyCheck for l = r.
