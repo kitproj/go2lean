@@ -35,3 +35,24 @@ func Shared() {
 	w.in.mu.Lock()
 	w.in.mu.Unlock()
 }
+
+type holder struct {
+	ch chan int
+	xs []int
+}
+
+// The nil of a field is the nil of its type.
+//
+//lean:system
+func NilFields() {
+	var wg sync.WaitGroup
+	w := &holder{xs: nil, ch: nil}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if w.ch != nil || len(w.xs) != 0 {
+			panic("not nil")
+		}
+	}()
+	wg.Wait()
+}

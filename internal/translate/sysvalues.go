@@ -745,6 +745,10 @@ func (sf *sysFunc) assignCheck(l, r ast.Expr) {
 	case *ast.CallExpr:
 		if id, ok := ast.Unparen(r.Fun).(*ast.Ident); ok && len(r.Args) > 0 {
 			if b, ok := sf.t.info.Uses[id].(*types.Builtin); ok && b.Name() == "append" && sf.samePlace(l, r.Args[0]) {
+				if sf.appends == nil {
+					sf.appends = map[*ast.CallExpr]bool{}
+				}
+				sf.appends[r] = true
 				for _, a := range r.Args[1:] {
 					sf.copyCheck(a)
 				}
@@ -900,6 +904,20 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 		case "append":
 			if e.Ellipsis.IsValid() || !sysVal(t.info.Types[e].Type) {
 				sf.errorf(e, "append of a slice to a slice (append(a, b...))")
+				return "(.lit 0)", true
+			}
+			first := ast.Unparen(e.Args[0])
+			for {
+				part, ok := first.(*ast.SliceExpr)
+				if !ok {
+					break
+				}
+				first = ast.Unparen(part.X) // a part of a new slice is new too
+			}
+			if !sf.appends[e] && !sf.owned(first) {
+				// Go can write the new elements in the array of the first
+				// argument, also if nothing uses the result (issue #1233).
+				sf.errorf(e, "append to a slice that has another name, outside x = append(x, v) (use slices.Clone: the append can change the elements of that slice)")
 				return "(.lit 0)", true
 			}
 			elem := t.info.Types[e].Type.Underlying().(*types.Slice).Elem()
