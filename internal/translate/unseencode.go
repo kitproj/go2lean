@@ -29,18 +29,27 @@ import (
 // body writes only known values to fields. For a parameter, the call decides: each(xs, lit)
 // runs only lit.
 //
+// A value of a type parameter can be or hold a function value: the types at the call
+// decide. A function value that goes to an interface counts as run, since its type does
+// not show from there on.
+//
 // An interface of the program is a sum of the types that go2lean knows, so its methods
 // are not such code: a contract says nothing about a value of another type.
 
 // codeUse is the function values that something is or runs: the parameters of the
 // function around it, and open for one that go2lean does not know.
+//
+// openType is for one in a value of a type parameter: there is one only if a call has a
+// type with function values for the type parameter (atTypes).
 type codeUse struct {
-	open   bool
-	params map[int]bool
+	open     bool
+	openType bool
+	params   map[int]bool
 }
 
 func (u *codeUse) add(o codeUse) {
 	u.open = u.open || o.open
+	u.openType = u.openType || o.openType
 	for i := range o.params {
 		if u.params == nil {
 			u.params = map[int]bool{}
@@ -49,9 +58,11 @@ func (u *codeUse) add(o codeUse) {
 	}
 }
 
-func (u codeUse) known() bool { return !u.open && len(u.params) == 0 }
+func (u codeUse) known() bool { return !u.open && !u.openType && len(u.params) == 0 }
 
-func (u codeUse) same(o codeUse) bool { return u.open == o.open && maps.Equal(u.params, o.params) }
+func (u codeUse) same(o codeUse) bool {
+	return u.open == o.open && u.openType == o.openType && maps.Equal(u.params, o.params)
+}
 
 // codeRun is the summary of a function: the function values that it runs, and those
 // that it can give back.
@@ -414,6 +425,16 @@ func (b *codeBody) holderCode() codeUse {
 
 // value gives the function values that e can be, or can hold.
 func (b *codeBody) value(e ast.Expr) codeUse {
+	u := b.valueOf(e)
+	if e != nil && u.open {
+		if ty := b.t.typeOf(e); holdsTypeParam(ty) && !holdsFuncOnly(ty) {
+			u.open, u.openType = false, true
+		}
+	}
+	return u
+}
+
+func (b *codeBody) valueOf(e ast.Expr) codeUse {
 	t := b.t
 	unknown := codeUse{open: true}
 	if e == nil {
@@ -572,9 +593,35 @@ func typeOfRecv(fn *types.Func) types.Type {
 	return types.Typ[types.Invalid]
 }
 
+// atTypes gives codeUse.openType of a function for its use with the name id: open if a
+// type argument can hold a function value.
+func (t *translator) atTypes(id *ast.Ident) codeUse {
+	var u codeUse
+	add := func(l *types.TypeList) {
+		for i := 0; i < l.Len(); i++ {
+			u.open = u.open || holdsFuncOnly(l.At(i))
+			u.openType = u.openType || holdsTypeParam(l.At(i))
+		}
+	}
+	add(t.info.Instances[id].TypeArgs)
+	if fn, ok := t.info.Uses[id].(*types.Func); ok {
+		ty := types.Unalias(typeOfRecv(fn))
+		if p, ok := ty.(*types.Pointer); ok {
+			ty = types.Unalias(p.Elem())
+		}
+		if n, ok := ty.(*types.Named); ok {
+			add(n.TypeArgs())
+		}
+	}
+	return u
+}
+
 // at gives u, the function values of a called function, for the arguments of the call c.
 func (b *codeBody) at(c *ast.CallExpr, u codeUse) codeUse {
 	out := codeUse{open: u.open}
+	if u.openType {
+		out.add(b.t.atTypes(calleeIdent(c)))
+	}
 	sig := b.t.typeOf(c.Fun).Underlying().(*types.Signature)
 	for i := range u.params {
 		if len(c.Args) == 1 && sig.Params().Len() > 1 { // f(g())
@@ -661,7 +708,7 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 			}
 		case *ast.SelectorExpr:
 			// run := c.Run, for a value c of the library that holds function values.
-			if sel := t.info.Selections[n]; sel != nil && sel.Kind() == types.MethodVal && !called[n.Sel] {
+			if sel := t.info.Selections[n]; sel != nil && sel.Kind() == types.MethodVal && !called[n.Sel] && t.isStd(sel.Obj().(*types.Func)) {
 				visit(n, b.codeArg(n.X))
 			}
 		case *ast.RangeStmt:
@@ -679,9 +726,22 @@ func (b *codeBody) run(visit func(at ast.Node, u codeUse)) {
 					fns = t.namedMethods(fn.Name())
 				}
 				for _, fn := range fns {
-					if r := t.codeRunOf(fn); r != nil && !r.runs.known() {
-						visit(n, codeUse{open: true})
+					r := t.codeRunOf(fn)
+					if r == nil {
+						continue
 					}
+					u := codeUse{open: r.runs.open}
+					if r.runs.openType {
+						u.add(t.atTypes(n))
+					}
+					sig := fn.Type().(*types.Signature)
+					if in, ok := t.info.Instances[n].Type.(*types.Signature); ok {
+						sig = in
+					}
+					for i := range r.runs.params {
+						u.open = u.open || holdsFuncValue(sig.Params().At(i).Type())
+					}
+					visit(n, u)
 				}
 			}
 		}
@@ -751,7 +811,7 @@ func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
 		if c, ok := n.(*ast.CallExpr); ok && t.noFrame(t.callee(c)) {
 			return
 		}
-		if !u.known() && !slices.Contains(at, n) {
+		if (u.open || len(u.params) > 0) && !slices.Contains(at, n) {
 			at = append(at, n)
 			const what = "a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes"
 			t.unsupportedFix(n, what,

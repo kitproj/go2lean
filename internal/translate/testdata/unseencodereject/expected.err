@@ -44,6 +44,8 @@ input.go:130:33: unsupported: a call that can run a function value that go2lean 
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
 input.go:134:42: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:138:38: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
 input.go:138:38: unsupported: this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:138:40: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
@@ -77,3 +79,23 @@ input.go:195:1: unsupported: the //lean:trusted function tField gives a //lean:h
     Give that code the values that it needs and not the node, or do this in a function that gives back no pointer, slice, map, function or interface.
 input.go:199:1: unsupported: the //lean:trusted function tReflect gives a //lean:heap node to the package reflect, and a value that lives after the call can hold memory: go2lean does not see if the value has the address of a place in the node
     Give that code the values that it needs and not the node, or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:220:65: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:224:66: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:230:6: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:236:50: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:240:56: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:249:41: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:253:51: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:258:15: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:258:24: unsupported: index of func[S ~[]E, E any](s S, f func(E) bool) int
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:268:7: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.

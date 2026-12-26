@@ -197,3 +197,75 @@ func tField(p *P, s S) int { _ = s.f(p); return p.n }
 //lean:trusted
 //lean:ensures true
 func tReflect(p *P, f func()) int { x := any(f); reflect.ValueOf(x).Call(nil); return p.n }
+
+// Function values in values of a type parameter.
+
+func ident[T any](x T) T { return x }
+
+func pick[T any](c bool, x, y T) T {
+	if c {
+		return x
+	}
+	return y
+}
+
+func first[T any](xs []T) T { return xs[0] }
+
+type Box[T any] struct{ v T }
+
+func (b Box[T]) Get() T { return b.v }
+
+//lean:may_panic
+//lean:ensures true
+func genericResult(p *P, f func() int) int { h := ident(f); _ = h(); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func genericState(f func() int) int { a := g; h := ident(f); _ = h(); return g - a }
+
+//lean:may_panic
+//lean:ensures true
+func genericPick(p *P, c bool, f func() int) int {
+	h := pick(c, func() int { return 1 }, f)
+	_ = h()
+	return p.n
+}
+
+//lean:may_panic
+//lean:ensures true
+func genericMethod(p *P, f func() int) int { _ = Box[func() int]{v: f}.Get()(); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func genericStruct(p *P, s S) int { t := ident(s); _ = t.f(nil); return p.n }
+
+// late1 is declared before the function that runs its parameter.
+func late1(f func() int) int { return late2(f) }
+
+func late2(f func() int) int { return f() }
+
+//lean:may_panic
+//lean:ensures true
+func late(p *P, f func() int) int { _ = late1(f); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func secondVariadic(p *P, f func() int) int { _ = all(func() int { return 1 }, f); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func libraryVariable(p *P, xs []int, f func(int) bool) int {
+	return p.n + runIndex(slices.IndexFunc[[]int], xs, f)
+}
+
+func runIndex(index func([]int, func(int) bool) int, xs []int, f func(int) bool) int {
+	return index(xs, f)
+}
+
+//lean:ensures true
+func rangeValue(p *P, fs []func() int) int {
+	for _, h := range fs {
+		_ = h()
+	}
+	return p.n
+}

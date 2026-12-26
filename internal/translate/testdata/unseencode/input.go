@@ -5,6 +5,8 @@ package unseencode
 
 import (
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 )
 
@@ -132,3 +134,88 @@ func caller(p *P) int { return tCaptured(p, nil) }
 //lean:may_panic
 //lean:ensures true
 func callerField(p *P, s S) int { return tField(p, s) }
+
+// Generic functions with values that hold no function value, or only known ones.
+
+func ident[T any](x T) T { return x }
+
+func pick[T any](c bool, x, y T) T {
+	if c {
+		return x
+	}
+	return y
+}
+
+func first[T any](xs []T) T { return xs[0] }
+
+type Box[T any] struct{ v T }
+
+func (b Box[T]) Get() T { return b.v }
+
+//lean:may_panic
+//lean:ensures true
+func genericInt(p *P) int {
+	p.n = ident(3)
+	return pick(true, p.n, 2) + first([]int{1}) + Box[int]{v: 1}.Get()
+}
+
+//lean:may_panic
+//lean:ensures true
+func genericLiteral(p *P) int { h := ident(func() int { return 1 }); return h() + p.n }
+
+// The trusted functions below have no frame.
+
+type byF struct {
+	xs []int
+	f  func(int, int) bool
+}
+
+func (b byF) Len() int           { return len(b.xs) }
+func (b byF) Swap(i, j int)      {}
+func (b byF) Less(i, j int) bool { return b.f(i, j) }
+
+//lean:trusted
+//lean:ensures true
+func tGeneric(p *P, f func() int) int { return ident(f)() + p.n }
+
+//lean:trusted
+//lean:ensures true
+func tGenericMethod(p *P, f func() int) int { return Box[func() int]{v: f}.Get()() + p.n }
+
+//lean:trusted
+//lean:ensures true
+func tLibraryVariable(p *P, f func(rune) rune) int { h := strings.Map; _ = h(f, "a"); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func tMethodValue(p *P, f func()) int { var o sync.Once; do := o.Do; do(f); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func tMethodExpr(p *P, f func()) int { var o sync.Once; do := (*sync.Once).Do; do(&o, f); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func tInterface(p *P, f func(int, int) bool) int {
+	var x sort.Interface = byF{nil, f}
+	sort.Sort(x)
+	return p.n
+}
+
+//lean:trusted
+//lean:ensures true
+func tRange(p *P, fs []func() int) int {
+	for _, h := range fs {
+		_ = h()
+	}
+	return p.n
+}
+
+//lean:trusted
+//lean:ensures true
+func tAddress(p *P, f func() int) int {
+	h := func() int { return 1 }
+	q := &h
+	*q = f
+	return h() + p.n
+}

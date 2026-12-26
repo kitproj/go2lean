@@ -10,7 +10,7 @@ import (
 // Functions of the heap that run function values through another package (issue #1151).
 // Run with -update to write the expected files.
 func TestUnseenCodeDep(t *testing.T) {
-	for _, pkg := range []string{"use", "ok"} {
+	for _, pkg := range []string{"use", "ok", "state"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "unseencodedep", pkg)
 			var gen string
