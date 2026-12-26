@@ -30,4 +30,42 @@ func Accepted() {
 	m := map[int][]int{}
 	m[1] = append(m[1], n)
 	_ = ys
+	n += len(append([]int{4, 5}[:1], 9))
+	i, w := 0, inner{}
+	w.in[i+1] = append(w.in[i+1], 1)
+	(w.in)[len(xs)-3] = append(w.in[len(xs)-3], 1)
+	w.in[1] = w.in[1][:1]
+}
+
+type inner struct{ in [2][]int }
+
+type key struct{ n int }
+
+// The same text on the two sides, and not the same variable or element.
+//
+//lean:system
+func SameText() {
+	xs := []int{1, 2}
+	{
+		xs := append(xs[:1:1], 9)
+		_ = xs
+	}
+	{
+		xs := append(xs, 9)
+		xs[0] = 7
+	}
+	{
+		xs := xs[:1]
+		xs = append(xs, 9)
+	}
+	{
+		var xs = xs[:1]
+		xs[0] = 7
+	}
+	if xs := xs[:1]; len(xs) == 1 {
+		xs[0] = 7
+	}
+	m := map[int][]int{1: {1}, 2: {3, 4}}
+	m[key{1}.n] = append(m[key{2}.n], 9)
+	m[[1]int{1}[0]] = m[[1]int{2}[0]][:1]
 }
