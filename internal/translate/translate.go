@@ -2415,6 +2415,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	} else if containsFunc(obj.Type(), map[types.Type]bool{}) {
 		// A Lean function has no Repr and no DecidableEq, and Go cannot
 		// compare such a struct either.
+	} else if containsGeneric(obj.Type(), map[types.Type]bool{}) {
+		// A generic structure derives neither (above), so a structure that
+		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
@@ -2457,8 +2460,8 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 
 // constraintInstances gives the Lean instance binders for a type parameter:
 // [Inhabited T] for the zero value, [DecidableEq T] for comparable, and
-// also [GoOrdered T] for cmp.Ordered. Other constraints are not supported
-// yet.
+// also [GoOrdered T] for cmp.Ordered. For a union of integer types it is
+// [GoInteger T], the conversions. Other constraints are not supported yet.
 func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
 	n := leanName(tp.Obj().Name())
 	out := []string{"[Inhabited " + n + "]"}
@@ -2470,8 +2473,10 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 		out = append(out, "[DecidableEq "+n+"]")
 	case isOrdered(tp):
 		out = append(out, "[DecidableEq "+n+"]", "[GoOrdered "+n+"]")
+	case isIntegerUnion(tp):
+		out = append(out, "[DecidableEq "+n+"]", "[GoInteger "+n+"]")
 	default:
-		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any, comparable and cmp.Ordered are supported)")
+		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any, comparable, cmp.Ordered and a union of integer types are supported)")
 	}
 	return out
 }
@@ -2542,6 +2547,37 @@ func containsFunc(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsFunc(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containsGeneric tells if a type contains an instance of a generic struct,
+// also behind a pointer.
+func containsGeneric(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := types.Unalias(ty).(type) {
+	case *types.Pointer:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Slice:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Array:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Map:
+		return containsGeneric(u.Key(), seen) || containsGeneric(u.Elem(), seen)
+	case *types.Named:
+		if _, ok := u.Underlying().(*types.Struct); ok && u.TypeArgs().Len() > 0 {
+			return true
+		}
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		return containsGeneric(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsGeneric(u.Field(i).Type(), seen) {
 				return true
 			}
 		}
