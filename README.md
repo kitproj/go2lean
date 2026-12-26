@@ -107,3 +107,4 @@ The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call s
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+

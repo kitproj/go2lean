@@ -102,3 +102,4 @@ Run `lake update go2lean`, rebuild and review the axiom reports. Lean's
 experimental `Std.WP`, `vcgen` and loop syntax can change between toolchains.
 If you also generate Lean from Go, use the library revision matching the
 translator. A release build of `go2lean init` pins its release tag.
+
