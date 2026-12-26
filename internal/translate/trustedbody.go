@@ -135,10 +135,19 @@ func (t *translator) findParamUses() {
 	t.paramUses, t.allUses = map[*types.Func][]memUse{}, nil
 	var flows []*bodyFlow
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		ps := allParams(fn.Type().(*types.Signature))
+		uses := make([]memUse, len(ps))
 		if fd.Body != nil {
 			flows = append(flows, t.newBodyFlow(fd))
-			t.paramUses[fn] = make([]memUse, len(allParams(fn.Type().(*types.Signature))))
+		} else {
+			for i, p := range ps {
+				uses[i] = t.paramUse(fn, i) // not known: fn has no uses yet
+				if t.noEscape(fd, p) {
+					uses[i] = usedWrite
+				}
+			}
 		}
+		t.paramUses[fn] = uses
 	})
 	// changed has, for each function, the pass that changed its uses last.
 	changed, pass := map[*types.Func]int{}, 0
@@ -181,6 +190,33 @@ func (t *translator) hasTrusted() (found bool) {
 		found = found || docHas(fd.Doc, "//lean:trusted")
 	})
 	return found
+}
+
+// onlyTrustedUses tells if the package uses fn, a function with no body such
+// as one in assembly, and only in the bodies of //lean:trusted functions. They
+// are not translated, and a call of fn there counts as one that go2lean cannot
+// follow: it writes its arguments and reads inputs (paramUse, findStateUses). It
+// can keep an argument too, if it has no //go:noescape line (noEscape).
+func (t *translator) onlyTrustedUses(fn types.Object) bool {
+	uses := 0
+	for _, o := range t.info.Uses {
+		if o == fn {
+			uses++
+		}
+	}
+	trusted := 0
+	t.eachFunc(func(fd *ast.FuncDecl, _ *types.Func) {
+		if fd.Body == nil || !docHas(fd.Doc, "//lean:trusted") {
+			return
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && t.info.Uses[id] == fn {
+				trusted++
+			}
+			return true
+		})
+	})
+	return uses > 0 && uses == trusted
 }
 
 // checkTrustedWrites rejects a trusted function that can write memory in a

@@ -120,6 +120,27 @@ contracts.lock @your-team
 
 Each trusted contract shows up in the axiom check. Say which ones there are when you report the work, because a person must accept each of them.
 
+### Assembly
+
+A function in assembly has no body in Go. Put `//lean:trusted` and the contract on its declaration, and write there what the assembly needs and promises. Each parameter needs a name, and a method needs a small `//lean:trusted` function that calls it. go2lean proves that the callers that it translates meet the `requires` lines, and takes the `ensures` lines as true. It does not read the assembly.
+
+```go
+//lean:trusted
+//lean:requires table != nil
+//lean:ensures table != nil && 0 <= n && n <= len(dst) && len(dst) == len(old(dst))
+//
+//go:noescape
+func block(src, dst []byte, table *[1024]uint16) (n int)
+```
+
+The model takes the assembly to write each argument, so the contract must also say what stays the same (`src`). Without `//go:noescape`, go2lean takes it to keep each argument too, and rejects it if a parameter or a package-level variable, such as a `sync.Pool`, can hold the argument. With it, a slice of numbers and a pointer to numbers are not kept. The line is a promise that Go trusts too: false, it breaks the program.
+
+The assembly can have a proof of its own, about its instructions. [Verified Garbage](https://github.com/pyca/verified-garbage) has Lean models of the instructions of x86-64, ARM64 and other architectures, and conventions for contracts, memory and the stack. For amd64 and arm64 it also [writes Go packages](https://github.com/pyca/verified-garbage/blob/main/go/README.md), with stubs for Go's calling convention. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/tree/v4/proofs) use its models for assembly that comes from another generator.
+
+go2lean does not compare the two contracts, but Lean can. State that a call of the function is a run of its machine code, with the arguments where Go's calling convention puts them. Then prove `F.spec`, the contract that go2lean takes for an axiom, from the theorem about the assembly. A reviewer then has to accept only that statement, not the whole contract. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/blob/v4/proofs/Lz4/Go/Trusted.lean) do this. Without such a proof, change the two contracts together.
+
+A go2lean contract has no addresses, so it cannot say that two buffers must not overlap: say that in the doc comment.
+
 ## When the work is done
 
 The work is done when all of these are true:
