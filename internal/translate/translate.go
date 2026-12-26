@@ -451,6 +451,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	for _, f := range files {
+		dropEndBreaks(f)
+	}
 	// Labels and goto become loops (jumps.go), before any analysis: a second
 	// Go type check gives the types of the new bodies.
 	jumps := &jumpInfo{}
@@ -798,6 +801,7 @@ type translator struct {
 	// frame), and heapStores the marked types of the package, in the order
 	// of the stores of Mem.
 	heapEff    map[*types.Func]*heapEffect
+	heapUses   map[*types.Func]map[nodeField]bool // heapUsesOf
 	heapStores []*types.TypeName
 	// leanDefs are the functions with //lean:def: Lean definitions that a
 	// contract can call (defs.go).
@@ -1206,16 +1210,13 @@ func (t *translator) stdModel(fn *types.Func) (stdModel, bool) {
 		return stdModel{}, false
 	}
 	if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
-		// A method: the key has the name of the type of the receiver.
-		rt := recv.Type()
-		if p, ok := rt.(*types.Pointer); ok {
-			rt = p.Elem()
+		// Methods only match models registered for their receiver type.
+		path, name, _ := sysNamed(recv.Type())
+		if name == "" {
+			return stdModel{}, false
 		}
-		if n, ok := types.Unalias(rt).(*types.Named); ok {
-			if m, ok := stdModels[fn.Pkg().Path()+"."+n.Obj().Name()+"."+fn.Name()]; ok {
-				return m, true
-			}
-		}
+		m, ok := stdModels[path+"."+name+"."+fn.Name()]
+		return m, ok
 	}
 	if m, ok := stdModels[fn.Pkg().Path()+"."+fn.Name()]; ok {
 		return m, true
