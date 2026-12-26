@@ -131,3 +131,9 @@ func tKnown(p *P, xs []int) int { return p.n + each(xs, inc) }
 //lean:may_panic
 //lean:ensures true
 func caller(p *P) int { return tCaptured(p, nil) }
+
+// callerField calls a trusted function that has no frame, so it has none.
+//
+//lean:may_panic
+//lean:ensures true
+func callerField(p *P, s S) int { return tField(p, s) }

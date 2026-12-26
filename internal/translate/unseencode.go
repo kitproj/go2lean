@@ -24,7 +24,9 @@ import (
 // A function value is known if it is a literal, a named function, a local variable that
 // only gets known values, a package-level variable that does not change, or the result
 // of a function that gives back known values. A field, an element, a parameter and a
-// variable that changes are not known. For a parameter, the call decides: each(xs, lit)
+// variable that changes are not known. A value that holds function values (an exec.Cmd, a
+// http.Client) is known if the body made it, no function of the program gets it, and the
+// body writes only known values to fields. For a parameter, the call decides: each(xs, lit)
 // runs only lit.
 //
 // An interface of the program is a sum of the types that go2lean knows, so its methods
@@ -102,6 +104,14 @@ type codeBody struct {
 	params map[types.Object]int
 	vals   map[types.Object][]ast.Expr // the values of a local variable; nil is not known
 	busy   map[types.Object]bool
+
+	// stored is the values that the body writes to a field, an element or through a
+	// pointer. shared: code out of the body can also write to a struct of the body that
+	// holds function values. Both count for each such struct (holderCode).
+	stored []ast.Expr
+	shared bool
+
+	inStored bool // holderCode runs
 }
 
 func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node) *codeBody {
@@ -111,12 +121,31 @@ func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node
 		for i := 0; i < sig.Params().Len(); i++ {
 			b.params[sig.Params().At(i)] = i
 		}
+		if sig.Recv() != nil {
+			b.vals[sig.Recv()] = []ast.Expr{nil}
+		}
 	}
 	set := func(l, r ast.Expr) {
-		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
-			if o := t.info.ObjectOf(id); o != nil && isFuncType(o.Type()) {
-				b.vals[o] = append(b.vals[o], r)
+		if l == nil {
+			return
+		}
+		id, ok := ast.Unparen(l).(*ast.Ident)
+		if !ok {
+			if holdsFuncValue(t.typeOf(l)) {
+				b.stored = append(b.stored, r)
 			}
+			return
+		}
+		o := t.info.ObjectOf(id)
+		if v, ok := o.(*types.Var); ok && holdsFuncValue(v.Type()) {
+			b.vals[o] = append(b.vals[o], r)
+			b.shared = b.shared || isGlobalVar(v)
+		}
+	}
+	// toOther notes that a value goes to a place of type ty, where go2lean does not follow it.
+	toOther := func(ty types.Type, e ast.Expr) {
+		if ty == nil || !holdsFuncValue(ty) {
+			b.shared = b.shared || holdsFuncValue(t.typeOf(e))
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -125,6 +154,11 @@ func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node
 			for i, l := range n.Lhs {
 				if len(n.Lhs) == len(n.Rhs) {
 					set(l, n.Rhs[i])
+					if id, ok := l.(*ast.Ident); !ok {
+						toOther(t.typeOf(l), n.Rhs[i])
+					} else if o := t.info.ObjectOf(id); o != nil { // not _
+						toOther(o.Type(), n.Rhs[i])
+					}
 				} else {
 					set(l, callOf(n.Rhs[0]))
 				}
@@ -133,6 +167,7 @@ func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node
 			for i, id := range n.Names {
 				if len(n.Names) == len(n.Values) {
 					set(id, n.Values[i])
+					toOther(t.info.ObjectOf(id).Type(), n.Values[i])
 				} else if len(n.Values) > 0 {
 					set(id, callOf(n.Values[0]))
 				}
@@ -145,8 +180,31 @@ func (t *translator) newCodeBody(fn *types.Func, ty *ast.FuncType, body ast.Node
 			set(n.Key, nil)
 			set(n.Value, nil)
 		case *ast.UnaryExpr:
-			if n.Op == token.AND {
+			if n.Op == token.AND && isFuncType(t.typeOf(n.X)) {
 				set(n.X, nil)
+			}
+		case *ast.SendStmt:
+			toOther(nil, n.Value)
+		case *ast.CompositeLit:
+			for _, e := range n.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					e = kv.Value
+				}
+				toOther(t.typeOf(n), e)
+			}
+		case *ast.CallExpr:
+			switch tv := t.info.Types[n.Fun]; {
+			case tv.IsType():
+				toOther(tv.Type, n.Args[0])
+			case !tv.IsBuiltin() && !t.isStdCall(n):
+				for _, a := range n.Args {
+					if !isFuncType(t.typeOf(a)) {
+						toOther(nil, a)
+					}
+				}
+				if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
+					toOther(nil, sel.X)
+				}
 			}
 		case *ast.FuncLit:
 			sig := t.typeOf(n).(*types.Signature)
@@ -165,6 +223,12 @@ func callOf(e ast.Expr) ast.Expr {
 		return c
 	}
 	return nil
+}
+
+// isStdCall tells if c calls a function of the standard library by its name.
+func (t *translator) isStdCall(c *ast.CallExpr) bool {
+	fn := t.callee(c)
+	return fn != nil && t.isStd(fn)
 }
 
 // isFuncType tells if ty is a function type, or a type parameter that can be one.
@@ -196,7 +260,22 @@ func holdsFuncValue(ty types.Type) (found bool) {
 	return found
 }
 
-// value gives the function values that e can be.
+// holderCode gives the function values that the body, or code out of it, can write to a
+// struct that the body has.
+func (b *codeBody) holderCode() codeUse {
+	u := codeUse{open: b.shared}
+	if b.inStored {
+		return u
+	}
+	b.inStored = true
+	defer func() { b.inStored = false }()
+	for _, e := range b.stored {
+		u.add(b.value(e))
+	}
+	return u
+}
+
+// value gives the function values that e can be, or can hold.
 func (b *codeBody) value(e ast.Expr) codeUse {
 	t := b.t
 	unknown := codeUse{open: true}
@@ -207,21 +286,47 @@ func (b *codeBody) value(e ast.Expr) codeUse {
 	if tv := t.info.Types[e]; tv.IsNil() {
 		return codeUse{}
 	}
+	isFunc := isFuncType(t.typeOf(e))
 	var o types.Object
 	switch x := e.(type) {
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return b.value(x.X)
+		}
+		return unknown
+	case *ast.StarExpr:
+		if isFunc {
+			return unknown
+		}
+		return b.value(x.X)
+	case *ast.CompositeLit:
+		var u codeUse
+		for _, e := range x.Elts {
+			if kv, ok := e.(*ast.KeyValueExpr); ok {
+				e = kv.Value
+			}
+			u.add(b.arg(e))
+		}
+		return u
 	case *ast.FuncLit:
 		return codeUse{} // run looks at its body
 	case *ast.IndexExpr:
 		if _, ok := t.info.Instances[identOf(x.X)]; ok {
 			return b.value(x.X)
 		}
-		return unknown
+		if isFunc {
+			return unknown
+		}
+		return b.value(x.X)
 	case *ast.IndexListExpr:
 		return b.value(x.X)
 	case *ast.Ident:
 		o = t.info.ObjectOf(x)
 	case *ast.SelectorExpr:
 		o = t.info.Uses[x.Sel]
+		if v, ok := o.(*types.Var); ok && v.IsField() && !isFunc {
+			return b.value(x.X)
+		}
 	case *ast.CallExpr:
 		if t.info.Types[x.Fun].IsType() {
 			return b.value(x.Args[0])
@@ -238,10 +343,10 @@ func (b *codeBody) value(e ast.Expr) codeUse {
 		case isGlobalVar(o):
 			return t.globalCode(o)
 		}
-		if i, ok := b.params[o]; ok && len(b.vals[o]) == 0 {
-			return codeUse{params: map[int]bool{i: true}}
-		}
 		var u codeUse
+		if !isFunc {
+			u = b.holderCode()
+		}
 		if i, ok := b.params[o]; ok {
 			u.add(codeUse{params: map[int]bool{i: true}})
 		}
@@ -263,7 +368,10 @@ func (t *translator) isStateVar(v *types.Var) bool { _, ok := t.stateVars[v]; re
 // globalCode is value for a package-level variable.
 func (t *translator) globalCode(v *types.Var) codeUse {
 	unknown := codeUse{open: true}
-	if v.Pkg() != t.pkg || t.isStateVar(v) || t.globalBusy[v] {
+	if !isFuncType(v.Type()) && v.Pkg() != nil && v.Pkg() != t.pkg && !t.isDep(v.Pkg()) && !t.otherModule(v.Pkg()) {
+		return codeUse{} // http.DefaultClient: the same as http.Get
+	}
+	if !isFuncType(v.Type()) || v.Pkg() != t.pkg || t.isStateVar(v) || t.globalBusy[v] {
 		return unknown
 	}
 	if t.globalBusy == nil {
@@ -349,10 +457,8 @@ func (b *codeBody) at(c *ast.CallExpr, u codeUse) codeUse {
 func (b *codeBody) arg(a ast.Expr) codeUse {
 	ty := b.t.typeOf(a)
 	switch {
-	case isFuncType(ty) || b.t.info.Types[ast.Unparen(a)].IsNil():
+	case holdsFuncValue(ty) || b.t.info.Types[ast.Unparen(a)].IsNil():
 		return b.value(a)
-	case holdsFuncValue(ty):
-		return codeUse{open: true}
 	}
 	return codeUse{}
 }
@@ -439,12 +545,14 @@ func (b *codeBody) gives() codeUse {
 	}
 	named := res.Len() > 0 && res.At(0).Name() != ""
 	for i := 0; named && i < res.Len(); i++ {
-		if isFuncType(res.At(i).Type()) {
-			for _, v := range b.vals[res.At(i)] {
-				u.add(b.value(v))
-			}
-		} else if holdsFuncValue(res.At(i).Type()) {
-			u.open = true
+		if !holdsFuncValue(res.At(i).Type()) {
+			continue
+		}
+		for _, v := range b.vals[res.At(i)] {
+			u.add(b.value(v))
+		}
+		if !isFuncType(res.At(i).Type()) {
+			u.add(b.holderCode())
 		}
 	}
 	ast.Inspect(b.body, func(n ast.Node) bool {
@@ -474,6 +582,9 @@ func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
 	}
 	var at []ast.Node
 	t.newCodeBody(fn, fd.Type, fd.Body).run(func(n ast.Node, u codeUse) {
+		if c, ok := n.(*ast.CallExpr); ok && t.noFrame(t.callee(c)) {
+			return
+		}
 		if !u.known() && !slices.Contains(at, n) {
 			at = append(at, n)
 			const what = "a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes"
@@ -482,6 +593,16 @@ func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
 				"Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.")
 		}
 	})
+}
+
+// noFrame tells if fn is a trusted function of the package whose axiom lets it write all
+// of the state (openState). A caller of it writes all of the state too.
+func (t *translator) noFrame(fn *types.Func) bool {
+	if fn == nil || !t.heapFuncs[fn.Origin()] || t.codeRuns[fn.Origin()].runs.known() {
+		return false
+	}
+	fd := t.declOf(fn.Origin())
+	return fd != nil && docHas(fd.Doc, "//lean:trusted")
 }
 
 // openState adds to u, the use of the state by the trusted function fn, that it can write

@@ -459,4 +459,15 @@ abbrev caller.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world); fun _ => True ⦄
 
+/-- `func callerField(p *P, s S) int` (input.go:139) -/
+def callerField (p : (Option (Ref P))) (s : S) : (HeapM Mem) Int64 := do
+  return (← tField p s)
+
+/-- The contract of `callerField`. -/
+abbrev callerField.spec : Prop :=
+  ∀ (p : (Option (Ref P))) (s : S) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ callerField p s
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world); fun _ => True ⦄
+
 end unseencode

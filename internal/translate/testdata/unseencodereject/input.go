@@ -3,7 +3,11 @@
 // (issue #1151).
 package unseencodereject
 
-import "slices"
+import (
+	"bufio"
+	"slices"
+	"strings"
+)
 
 type S struct{ f func(*P) int }
 
@@ -135,3 +139,45 @@ func methodExpr(p *P, d D) int { _ = D.Do(d); return p.n }
 //lean:may_panic
 //lean:ensures true
 func asValue(p *P) int { h := ap; _ = h(func() int { return 1 }); return p.n }
+
+//lean:trusted
+//lean:ensures true
+func outside(s S) int { return s.f(nil) }
+
+// trustedCall calls a trusted function that does not use the state itself.
+//
+//lean:may_panic
+//lean:ensures true
+func trustedCall(p *P, s S) int { _ = outside(s); return p.n }
+
+type W struct{ s *bufio.Scanner }
+
+// scanParam gets the scanner: its split function is not known.
+//
+//lean:may_panic
+//lean:ensures true
+func scanParam(p *P, s *bufio.Scanner) int { _ = s.Scan(); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func scanField(p *P, w W) int { _ = w.s.Scan(); return p.n }
+
+//lean:may_panic
+//lean:ensures true
+func scanSplit(p *P, f func() int) int {
+	s := bufio.NewScanner(strings.NewReader("a"))
+	s.Split(func(d []byte, end bool) (int, []byte, error) { return f(), nil, nil })
+	_ = s.Scan()
+	return p.n
+}
+
+func reset(s *bufio.Scanner) {}
+
+//lean:may_panic
+//lean:ensures true
+func scanGiven(p *P) int {
+	s := bufio.NewScanner(strings.NewReader("a"))
+	reset(s)
+	_ = s.Scan()
+	return p.n
+}
