@@ -78,3 +78,4 @@ func Parse(data []byte) ([]Row, error) {
 
 // Rows are the rows of the embedded registry.
 func Rows() ([]Row, error) { return Parse(TSV) }
+// scratch 1
