@@ -88,3 +88,19 @@ func Slices() {
 	case s == nil:
 	}
 }
+
+// Go compares the state of the locks.
+//
+//lean:system
+func Locks() {
+	var a, b sync.Mutex
+	var wg sync.WaitGroup
+	switch a {
+	case b:
+	}
+	switch a {
+	}
+	switch wg {
+	default:
+	}
+}

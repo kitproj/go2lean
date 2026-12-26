@@ -60,6 +60,12 @@ func (sf *sysFunc) switchStmt(s *ast.SwitchStmt, index map[*ast.FuncDecl]int) {
 func (sf *sysFunc) switchTag(s *ast.SwitchStmt) func(ast.Expr) string {
 	info := sf.t.info
 	tv := info.Types[s.Tag]
+	if name := sf.lockValue(tv.Type); name != "" {
+		// Go compares the state of the two, and reads it. The model has a
+		// number for each lock.
+		sf.errorf(s.Tag, "a switch on "+name)
+		return func(ast.Expr) string { return "(.lit 0)" }
+	}
 	if flatType(tv.Type) {
 		sf.errorf(s.Tag, "a comparison of pointers to structs, or of structs with a lock in them")
 		return func(ast.Expr) string { return "(.lit 0)" }
