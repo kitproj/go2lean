@@ -1,0 +1,27 @@
+input.go:14:12: unsupported: comparison of io.Writer with nil in the value of a package-level variable (the model does not know if a value of the type is nil: the comparison is an input, which only a function or a method that is called directly can read)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:39: unsupported: comparison of io.Writer with nil in a function literal (the model does not know if a value of the type is nil: the comparison is an input, which only a function or a method that is called directly can read)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:27:16: //lean:ensures: comparison of io.Writer with nil (the model does not know if a value of the type is nil)
+input.go:27:16: //lean:ensures: == needs two values of the same kind
+input.go:27:16: //lean:ensures needs a condition
+input.go:32:16: //lean:ensures: comparison of io.Writer with another value (Go compares the types and the addresses, and panics on some types: the model has neither)
+input.go:32:16: //lean:ensures: ==> needs conditions
+input.go:32:16: //lean:ensures needs a condition
+input.go:35:16: //lean:ensures: comparison of *os.File with nil (the model has no nil *os.File)
+input.go:35:16: //lean:ensures: ==> needs conditions
+input.go:35:16: //lean:ensures needs a condition
+input.go:38:17: //lean:requires: comparison of io.Writer with nil (the model does not know if a value of the type is nil)
+input.go:38:17: //lean:requires needs a condition
+input.go:44:7: unsupported: case nil in a switch
+    Write if x == nil { … } in place of the case.
+input.go:51:42: unsupported: comparison of io.Writer with another value (Go compares the types and the addresses, and panics on some types: the model has neither)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:54:40: unsupported: comparison of io.Reader with nil (the model does not know if a value of the type is nil)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:57:37: unsupported: comparison of *os.File with nil (the model has no nil *os.File)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:60:42: unsupported: comparison of *log.Logger with nil (the model has no nil *log.Logger)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:63:30: unsupported: nil as an io.Writer (the model has no nil io.Writer)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
