@@ -701,7 +701,7 @@ A variable that an `init` function writes, and that no other function writes, do
 
 The body of an `init` function is translated as the body of a function: loops (`range`, and `for` with `//lean:decreases`), conditions, map writes, `delete`, `append`, `return`, `panic` and the library models are permitted. A proof can compute the value of a table that an `init` function fills with no loop (`decide`, `rfl`). The value of a table that a loop fills is in the model, and the differential test compares it with Go, but the kernel cannot compute a loop, so a proof needs the invariants of the loop.
 
-If an `init` function panics or exits, or does not end, Go stops before any function of the package runs. No run of a function of the package then sees the tables. The model gives them their zero values in that case, which no run of Go can contradict, so a proof about a function that reads a table holds for each run of Go.
+If an `init` function panics or exits, or does not end, Go stops before any function of the package runs. No run of a function of the package then sees the tables. The model of an `init` function can also fail where Go returns, as at a slice expression past the length and within the capacity, or at `time.Unix` out of the range of the model. So if the model fails, the variables that the `init` functions write have values that a proof does not know: a proof about a function that reads a table holds for each run of Go.
 
 These are errors:
 
