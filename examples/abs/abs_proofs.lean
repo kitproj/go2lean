@@ -31,3 +31,5 @@ theorem Abs.specNoRequires_false : ¬ Abs.specNoRequires := by
   exact absurd hpos (by decide)
 
 end examples.abs
+
+theorem scratch_wrong : (1 : Nat) = 2 := by sorry
