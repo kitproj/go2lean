@@ -160,3 +160,66 @@ func Names(turns int) int {
 	}
 	return turns
 }
+
+type cell struct {
+	n   int
+	arr [3]int
+}
+
+func (c *cell) set(n int) { c.n = n }
+
+//lean:may_block
+//lean:requires c != nil
+func sizes(c *cell) int { return len(c.arr) + Down(1) }
+
+func plus(a, b int) int { return a + b }
+
+// Order has the statements in which only one order is possible: one operation
+// needs the result of the other, or they are the sides of && or ||. The others
+// cannot panic.
+//
+//lean:may_block
+//lean:requires 0 <= i && i < len(xs) && len(xs) == len(ys)
+//lean:ensures true
+func Order(xs, ys []int, i int, u uint, arr [3]int, m map[int]int, x, y float64) int {
+	c := cell{}
+	z := x/y + float64(Down(i))
+	if z > x {
+		return m[i] + Down(i) + len(c.arr)
+	}
+	a := Down(xs[i])
+	a = xs[min(max(Down(a), 0), len(xs)-1)]
+	a = Down(Down(a)) + len(xs) + 1<<u + a/2 + arr[1]
+	a, b := Down(a), a
+	c.n = Down(b)
+	arr[2] = Down(a)
+	if i < len(xs) && xs[i] > 0 && Down(i) == 0 && ys[i] > 0 || xs[i] == 1 {
+		return plus(Down(a), 1)
+	}
+	switch Down(a) {
+	case 1, 2:
+		return c.n
+	}
+	return a
+}
+
+// With may_panic the contract permits the panic too.
+//
+//lean:may_block
+//lean:may_panic
+//lean:ensures true
+func OrderPanic(xs []int, i int) int { return xs[i] + Down(i) }
+
+// The body of a trusted function has no model.
+//
+//lean:may_block
+//lean:trusted the body is not looked at
+//lean:ensures true
+func OrderTrusted(xs []int, i int) int { return xs[i] + Down(i) }
+
+// The method gets the pointer, so nothing reads through it before the call.
+//
+//lean:may_block
+//lean:requires c != nil
+//lean:ensures true
+func OrderMethod(c *cell, a int) { c.set(Down(a)) }

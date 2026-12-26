@@ -556,6 +556,8 @@ func Collatz(n int) int {
 
 A function with the directive can only be called by its name, in a statement of a function with the directive. These are errors: its use as a function value, in a function literal, in a `defer` or in a `go` statement; a call of an interface method that can be a method with the directive; and the directive on a recursive function, on a method that the standard library can call (`String`, `Error`, `Less`, `Read`, `MarshalText` and others), on an `init` function, or on a function of a `//lean:system` program (its proofs are about each run, also one that does not end). A loop in a function literal always needs a measure. The directive is also an error on a function where nothing needs it.
 
+**One statement, one order.** Go does not say if a call comes before an index, a division, a nil check or another check of the same statement: `xs[i:][0] = f()` panics for a wrong `i` before the call. If `f` can block, the model would wait there and say nothing about the panic. So a statement that has a call that can block and another operation that can panic is an error (`xs[i] = f()`, `p.n = f()`, `a / b + f()`, `g() + f()`, `m[k] = f()`). Make the call in a statement of its own: `v := f()` and then `xs[i] = v`. It is not an error if one needs the result of the other (`f(xs[i])`, `xs[f()]`), or if they are on the two sides of `&&` or `||`, or with `//lean:may_panic`, whose contract permits the panic. The expressions of a `switch` count as one statement.
+
 Outside a `//lean:system` program, `select` and the operations of a channel are still errors ([#1125](https://github.com/kitproj/go2lean/issues/1125)).
 
 ## Input, output, exit and mutexes

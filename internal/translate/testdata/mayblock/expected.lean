@@ -19,6 +19,15 @@ structure node where
   next : (Option (Ref node)) := none
   deriving Repr, Inhabited
 
+/-- `type cell struct` -/
+structure cell where
+  n : Int64 := 0
+  arr : (Slice Int64) := Slice.ofList (List.replicate 3 0)
+  deriving Repr, DecidableEq
+
+/-- The zero value of `cell`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
+instance : Inhabited cell := ⟨{}⟩
+
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of
 the source. -/
@@ -308,5 +317,98 @@ def Names (turns : Int64) : GoM Int64 := do
 abbrev Names.spec : Prop :=
   ∀ (turns : Int64),
     ⦃ True ⦄ Names turns ⦃ fun result => result.toInt = 0; fun e => e = .blocked ⦄
+
+/-- `func (c *cell) set(n int)` (input.go:169) -/
+def cell.set' (c : (Option cell)) (n : Int64) : GoM (Option cell) := do
+  let mut c_1 := c
+  c_1 ← Ptr.modify c_1 (fun s0 => pure { s0 with n := n })
+  return c_1
+
+/-- The contract of `set`. -/
+abbrev cell.set'.spec : Prop :=
+  ∀ (c : (Option cell)) (n : Int64),
+    ⦃ True ⦄ cell.set' c n ⦃ fun _ => True ⦄
+
+/-- `func sizes(c *cell) int` (input.go:173) -/
+def sizes (c : (Option cell)) : GoM Int64 := do
+  return (3 : Int64) + (← Down 1)
+
+/-- The contract of `sizes`, if it returns (`//lean:may_block`). -/
+abbrev sizes.spec : Prop :=
+  ∀ (c : (Option cell)),
+    ⦃ c ≠ none ⦄ sizes c ⦃ fun _ => True; fun e => e = .blocked ⦄
+
+/-- `func plus(a int, b int) int` (input.go:175) -/
+def plus (a : Int64) (b : Int64) : GoM Int64 := do
+  return a + b
+
+/-- The contract of `plus`. -/
+abbrev plus.spec : Prop :=
+  ∀ (a : Int64) (b : Int64),
+    ⦃ True ⦄ plus a b ⦃ fun _ => True ⦄
+
+/-- `func Order(xs []int, ys []int, i int, u uint, arr [3]int, m map[int]int, x float64, y float64) int` (input.go:184) -/
+def Order (xs : (Slice Int64)) (ys : (Slice Int64)) (i : Int64) (u : UInt64) (arr : (Slice Int64)) (m : (GoMap Int64 Int64)) (x : Float) (y : Float) : GoM Int64 := do
+  let mut arr_1 := arr
+  let mut c : cell := ({} : cell)
+  let z : Float := (x / y) + (Int64.toFloat (← Down i))
+  if z > x then
+    return ((m.find i) + (← Down i)) + (3 : Int64)
+  let mut a : Int64 := (← Down (← xs.get i))
+  a := (← xs.get (min (max (← Down a) 0) (xs.len - (1 : Int64))))
+  a := ((((← Down (← Down a)) + xs.len) + (if u.toNat < 64 then ((1 : Int64) <<< Int64.ofNat u.toNat) else 0)) + (a / (2 : Int64))) + (← arr_1.get 1)
+  let t := (← Down a)
+  let t_1 := a
+  a := t
+  let b : Int64 := t_1
+  let v := (← Down b)
+  c := { c with n := v }
+  let v_1 := (← Down a)
+  arr_1 ← arr_1.set 2 v_1
+  if (← if (← if (← if (← if (i < xs.len) then (do return decide ((← xs.get i) > 0)) else pure false) then (do return decide ((← Down i) = 0)) else pure false) then (do return decide ((← ys.get i) > 0)) else pure false) then pure true else (do return decide ((← xs.get i) = 1))) then
+    return (← plus (← Down a) 1)
+  let tag := (← Down a)
+  if (tag = 1) ∨ (tag = 2) then
+    return c.n
+  return a
+
+/-- The contract of `Order`, if it returns (`//lean:may_block`). -/
+abbrev Order.spec : Prop :=
+  ∀ (xs : (Slice Int64)) (ys : (Slice Int64)) (i : Int64) (u : UInt64) (arr : (Slice Int64)) (m : (GoMap Int64 Int64)) (x : Float) (y : Float),
+    ⦃ ((0 ≤ i.toInt) ∧ (i.toInt < (xs.size : Int))) ∧ ((xs.size : Int) = (ys.size : Int)) ⦄ Order xs ys i u arr m x y ⦃ fun _ => True; fun e => e = .blocked ⦄
+
+/-- `func OrderPanic(xs []int, i int) int` (input.go:211) -/
+def OrderPanic (xs : (Slice Int64)) (i : Int64) : GoM Int64 := do
+  return (← xs.get i) + (← Down i)
+
+/-- The contract of `OrderPanic`, if it returns (`//lean:may_block`). -/
+abbrev OrderPanic.spec : Prop :=
+  ∀ (xs : (Slice Int64)) (i : Int64),
+    ⦃ True ⦄ OrderPanic xs i ⦃ fun _ => True; fun _ => True ⦄
+
+/-- `func OrderTrusted(xs []int, i int) int` (input.go:218), trusted: go2lean did not translate its body. -/
+opaque OrderTrusted (xs : (Slice Int64)) (i : Int64) : GoM Int64 :=
+  placeholder "OrderTrusted" fun _ => default
+
+/-- The contract of `OrderTrusted`, if it returns (`//lean:may_block`). -/
+abbrev OrderTrusted.spec : Prop :=
+  ∀ (xs : (Slice Int64)) (i : Int64),
+    ⦃ True ⦄ OrderTrusted xs i ⦃ fun _ => True; fun e => e = .blocked ⦄
+
+/-- The contract of `OrderTrusted` is trusted (//lean:trusted). -/
+axiom OrderTrusted.trusted : OrderTrusted.spec
+go_spec OrderTrusted.trusted
+
+/-- `func OrderMethod(c *cell, a int)` (input.go:225) -/
+def OrderMethod (c : (Option cell)) (a : Int64) : GoM (Option cell) := do
+  let mut c_1 := c
+  let r ← cell.set' c_1 (← Down a)
+  c_1 := r
+  return c_1
+
+/-- The contract of `OrderMethod`, if it returns (`//lean:may_block`). -/
+abbrev OrderMethod.spec : Prop :=
+  ∀ (c : (Option cell)) (a : Int64),
+    ⦃ c ≠ none ⦄ OrderMethod c a ⦃ fun _ => True; fun e => e = .blocked ⦄
 
 end mayblock

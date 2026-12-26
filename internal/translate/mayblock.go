@@ -25,6 +25,12 @@ import (
 // So a function with the directive can only be called by its name, and not
 // through a function value, an interface or the library.
 //
+// Go must also not panic before a call that the model stops at. The language
+// does not say if a call comes before an index, a division or a nil check of
+// the same statement, and the compiler does xs[i:][0] = f() in another order
+// than xs[i] = f(). So checkBlockOrder rejects a statement with both, unless
+// one of them needs the result of the other.
+//
 // Each caller needs the directive too: without it, the contract of the caller
 // would say that it returns. The proof of such a caller would fail, except with
 // //lean:may_panic, whose error postcondition is True. The check is here so that
@@ -149,6 +155,10 @@ func (f *funcCtx) checkMayBlock() {
 		}
 		return true
 	})
+	// With //lean:may_panic the contract permits the panic too.
+	if has && !trusted && !docHas(fd.Doc, "//lean:may_panic") {
+		t.checkBlockOrder(fd)
+	}
 }
 
 // blockingUse says what is wrong with the use of fn, a function with the
