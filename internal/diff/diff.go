@@ -1258,12 +1258,13 @@ def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
 
 // leanLits has the literals that runLit writes. Slice.ofList and
 // GoString.ofList prove the length of each literal when Lean elaborates it;
-// these check it when they run.
+// these check it when they run. The names of Lean have _root_, here and in
+// writeLeanCalls: a Go package can have its own List, Array or Nat.
 const leanLits = `
-@[noinline] def diffSlice' {α : Type} (l : List α) : Slice α :=
+@[noinline] def diffSlice' {α : Type} (l : _root_.List α) : Slice α :=
   if h : l.length < 2 ^ 63 then Slice.ofList l h else panic! "a literal is too long"
 
-@[noinline] def diffString' (l : List Nat) : GoString :=
+@[noinline] def diffString' (l : _root_.List _root_.Nat) : GoString :=
   if h : (l.map UInt8.ofNat).length < 2 ^ 63 then GoString.ofList (l.map UInt8.ofNat) h else panic! "a literal is too long"
 `
 
@@ -1358,7 +1359,7 @@ func writeLeanCalls(lean *strings.Builder, res *translate.Result, calls []call) 
 	var main strings.Builder
 	for i := 0; i < len(calls); i += partSize {
 		part := fmt.Sprintf("diffPart%d'", i/partSize)
-		fmt.Fprintf(lean, "\ndef %s : Array (%s) := #[\n", part, typ)
+		fmt.Fprintf(lean, "\ndef %s : _root_.Array (%s) := #[\n", part, typ)
 		for j, t := range terms[i:min(i+partSize, len(terms))] {
 			if j > 0 {
 				lean.WriteString(",\n")
@@ -1374,7 +1375,7 @@ func writeLeanCalls(lean *strings.Builder, res *translate.Result, calls []call) 
 	}
 	if res.State {
 		fmt.Fprintf(lean, `
-def diffRunPart' (first : Nat) (part : Array (%[1]s)) (mem0 : %[2]s) : IO %[2]s := do
+def diffRunPart' (first : _root_.Nat) (part : _root_.Array (%[1]s)) (mem0 : %[2]s) : IO %[2]s := do
   let mut mem := mem0
   let mut i := first
   for c in part do
@@ -1392,7 +1393,7 @@ def main : IO Unit := do
 		return
 	}
 	fmt.Fprintf(lean, `
-def diffRunPart' (first : Nat) (part : Array (%s)) : IO Unit := do
+def diffRunPart' (first : _root_.Nat) (part : _root_.Array (%s)) : IO Unit := do
   let mut i := first
   for c in part do
     IO.eprintln s!"%s{i}"
