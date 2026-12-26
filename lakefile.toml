@@ -72,6 +72,8 @@ roots = [
   "examples.lru.lru_proofs",
   "examples.mathfuncs.mathfuncs_gen",
   "examples.mathfuncs.mathfuncs_proofs",
+  "examples.mayblock.mayblock_gen",
+  "examples.mayblock.mayblock_proofs",
   "examples.moves.moves_gen",
   "examples.moves.moves_proofs",
   "examples.mutex.mutex_gen",
