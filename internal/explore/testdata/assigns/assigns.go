@@ -4,7 +4,9 @@
 package assigns
 
 import (
+	"context"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -527,4 +529,68 @@ func TargetIndexPanic() {
 	xs := []int64{1}
 	i := 1
 	xs[i] = n.Add(1)
+}
+
+// The index of the target comes before the key.
+//
+//lean:system
+func LookupTargetOK() {
+	var n atomic.Int64
+	xs := []int64{0, 0, 0}
+	m := map[int64]int64{1: 10, 2: 20}
+	ok := false
+	xs[n.Add(1)], ok = m[n.Add(1)]
+	if !ok || xs[1] != 20 {
+		panic("the key came first")
+	}
+}
+
+// The index of the target comes before the parent.
+//
+//lean:system
+func WithCancelTargetOK() {
+	var n atomic.Int64
+	bg := context.Background()
+	c1, cancel1 := context.WithCancel(bg)
+	cancel1()
+	parents := map[int64]context.Context{1: c1, 2: bg}
+	ctxs := map[int64]context.Context{}
+	var cancel context.CancelFunc
+	ctxs[n.Add(1)], cancel = context.WithCancel(parents[n.Add(1)])
+	if ctxs[1] == nil || ctxs[1].Err() != nil {
+		panic("the parent came first")
+	}
+	cancel()
+}
+
+// The variable on the left is also on the right.
+//
+//lean:system
+func LookupSameOK() {
+	m := map[int]int{1: 2, 2: 3}
+	x := 1
+	x, ok := m[x]
+	if x != 2 || !ok {
+		panic("not the old x")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	first := cancel
+	ctx, cancel = context.WithCancel(ctx)
+	first()
+	if ctx.Err() == nil {
+		panic("not a child of the old ctx")
+	}
+	cancel()
+}
+
+// An append to a new slice changes no other one.
+//
+//lean:system
+func AppendCloneOK() {
+	xs := []int{1, 2}
+	n := len(append(slices.Clone(xs)[:1], 9))
+	xs = append(xs, 3)
+	if n != 2 || xs[1] != 2 || len(xs) != 3 {
+		panic("the append changed xs")
+	}
 }
