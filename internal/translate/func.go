@@ -1520,11 +1520,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
 		}
-		kind := byte('i')
 		if isMap(t.info.Types[x.X].Type) {
-			kind = 'm'
+			return root, append(steps, step{kind: 'm', index: atom(i)}), ok
 		}
-		return root, append(steps, step{kind: kind, index: atom(i)}), ok
+		return root, append(steps, step{kind: 'i', index: f.toIndex(x.Index, atom(i))}), ok
 	case *ast.StarExpr:
 		root, steps, ok := f.path(x.X, ind)
 		return root, append(steps, step{kind: 'd'}), ok
@@ -1768,7 +1767,7 @@ func (f *funcCtx) swapIdiom(s *ast.AssignStmt, ind int) bool {
 		return false
 	}
 	a := f.ident(a1)
-	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, atom(f.value(i1)), atom(f.value(i2))))
+	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, f.index(i1), f.index(i2)))
 	return true
 }
 
@@ -2588,6 +2587,49 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	f.switches = saved
 	f.loops--
 	f.afterLoop(s.Body, ind)
+}
+
+// dropEndBreaks removes each break that a case of a switch ends with: it goes
+// where the end of the case goes. This is done before the translator's
+// analyses. A break before other code of the case is an error (stmt).
+func dropEndBreaks(f *ast.File) {
+	var drop func(list []ast.Stmt) []ast.Stmt
+	drop = func(list []ast.Stmt) []ast.Stmt {
+		if len(list) == 0 {
+			return list
+		}
+		last := len(list) - 1
+		switch s := list[last].(type) {
+		case *ast.BranchStmt:
+			if s.Tok == token.BREAK && s.Label == nil {
+				return drop(list[:last])
+			}
+		case *ast.BlockStmt:
+			s.List = drop(s.List)
+		case *ast.IfStmt:
+			s.Body.List = drop(s.Body.List)
+			if s.Else != nil {
+				drop([]ast.Stmt{s.Else})
+			}
+		}
+		return list
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		var body *ast.BlockStmt
+		switch n := n.(type) {
+		case *ast.SwitchStmt:
+			body = n.Body
+		case *ast.TypeSwitchStmt:
+			body = n.Body
+		default:
+			return true
+		}
+		for _, c := range body.List {
+			cc := c.(*ast.CaseClause)
+			cc.Body = drop(cc.Body)
+		}
+		return true
+	})
 }
 
 func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
