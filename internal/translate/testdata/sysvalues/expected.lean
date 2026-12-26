@@ -13,8 +13,8 @@ def Run.system : Conc.Sys := { main := 0, funcs := [
   { name := "Run", nlocals := 24,
     pos := ["input.go:38", "input.go:38", "input.go:38", "input.go:38", "input.go:38", "input.go:39", "input.go:40", "input.go:41", "input.go:42", "input.go:43", "input.go:44", "input.go:44", "input.go:44", "input.go:45", "input.go:46", "input.go:44", "input.go:44", "input.go:52", "input.go:53", "input.go:53", "input.go:53", "input.go:54", "input.go:54", "input.go:54", "input.go:55", "input.go:55", "input.go:55", "input.go:53", "input.go:53", "input.go:57", "input.go:57", "input.go:58", "input.go:59", "input.go:60", "input.go:60", "input.go:60", "input.go:60", "input.go:61", "input.go:62", "input.go:63", "input.go:62", "input.go:65", "input.go:65", "input.go:66", "input.go:66", "input.go:66", "input.go:67", "input.go:67", "input.go:67", "input.go:68", "input.go:69", "input.go:68", "input.go:67", "input.go:67", "input.go:72", "input.go:73", "input.go:72", "input.go:75"],
     code := [
-      .makeMutex 0,
       .assign 5 .nil,
+      .makeMutex 0,
       .alloc 6 [(.var 5), .nil],
       .assign 1 (.add (.var 6) (.lit 0)),
       .assign 2 (.add (.var 6) (.lit 1)),

@@ -454,3 +454,73 @@ func SamePlaceOK() {
 		panic("two places")
 	}
 }
+
+type pair struct{ a, b int64 }
+
+// Go computes the values of a literal in the order of the source, and not in
+// the order of the fields (issue #1225).
+//
+//lean:system
+func LiteralOrderOK() {
+	var n atomic.Int64
+	p := pair{b: n.Add(1), a: n.Add(1)}
+	if p.b != 1 || p.a != 2 {
+		panic("the order of the values")
+	}
+}
+
+type part struct {
+	mu   sync.Mutex
+	x, y int64
+}
+
+type whole struct {
+	mu    sync.Mutex
+	first int64
+	in    part
+	last  int64
+}
+
+// The same for a struct in shared memory, and for a struct in it.
+//
+//lean:system
+func SharedLiteralOrderOK() {
+	var n atomic.Int64
+	w := &whole{last: n.Add(1), in: part{y: n.Add(1), x: n.Add(1)}, first: n.Add(1)}
+	w.mu.Lock()
+	if w.last != 1 || w.in.y != 2 || w.in.x != 3 || w.first != 4 {
+		panic("the order of the values")
+	}
+	w.mu.Unlock()
+}
+
+// An index next to an operation, where Go has an order or no index can panic.
+//
+//lean:system
+func IndexOrderOK() {
+	var n atomic.Int64
+	xs := []int64{10, 20, 30}
+	ys := [2]int64{5, 6}
+	i := 2
+	a := xs[i] + n.Load() // the Load changes nothing
+	b := xs[n.Add(1)]     // the operand is first
+	c := n.Add(xs[0])     // the argument is first
+	xs[i] = n.Add(1)      // the index of the target is checked last
+	d := ys[1] + n.Add(1) // the compiler checks the index
+	if n.Add(1) > 100 && xs[i] > 0 {
+		panic("the right side")
+	}
+	if a != 30 || b != 20 || c != 11 || xs[2] != 12 || d != 19 || n.Load() != 14 {
+		panic("a value")
+	}
+}
+
+// Go does the Add, and then panics.
+//
+//lean:system
+func TargetIndexPanic() {
+	var n atomic.Int64
+	xs := []int64{1}
+	i := 1
+	xs[i] = n.Add(1)
+}

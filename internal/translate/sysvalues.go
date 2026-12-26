@@ -755,6 +755,31 @@ func (sf *sysFunc) assignCheck(l, r ast.Expr) {
 	sf.copyCheck(r)
 }
 
+// litValue is a value of a struct literal, and the number of its field.
+type litValue struct {
+	field int
+	e     ast.Expr
+}
+
+// litValues gives the values of a literal of the struct st in the order of the
+// source, in which Go computes them (issue #1225).
+func litValues(st *types.Struct, lit *ast.CompositeLit) []litValue {
+	var out []litValue
+	for i, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			out = append(out, litValue{i, el})
+			continue
+		}
+		for k := 0; k < st.NumFields(); k++ {
+			if st.Field(k).Name() == kv.Key.(*ast.Ident).Name {
+				out = append(out, litValue{k, kv.Value})
+			}
+		}
+	}
+	return out
+}
+
 // valueExpr translates the expressions of step 4: a literal of a struct,
 // an array, a slice or a map, len, make, append, slices.Clone, maps.Clone,
 // an element, a field of a struct value, and a part of a slice.
@@ -774,20 +799,17 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 		}
 		switch u := ty.Underlying().(type) {
 		case *types.Struct:
-			vals := map[string]ast.Expr{}
-			for i, el := range e.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					vals[kv.Key.(*ast.Ident).Name] = kv.Value
-				} else {
-					vals[u.Field(i).Name()] = el
-				}
+			// Go computes the values in the order of the source, which can be
+			// another one than the order of the fields.
+			vals := map[int]string{}
+			for _, v := range litValues(u, e) {
+				vals[v.field] = sf.exprOf(v.e, u.Field(v.field).Type())
 			}
 			out := ".nil"
 			for i := 0; i < u.NumFields(); i++ {
-				f := u.Field(i)
-				v := sf.zero(f.Type())
-				if val := vals[f.Name()]; val != nil {
-					v = sf.exprOf(val, f.Type())
+				v, ok := vals[i]
+				if !ok {
+					v = sf.zero(u.Field(i).Type())
 				}
 				out = "(.snoc " + out + " " + v + ")"
 			}
