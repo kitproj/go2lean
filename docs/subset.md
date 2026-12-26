@@ -31,7 +31,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Maps: `make` (with a size hint, constant or not: Go evaluates it and ignores its value, also a negative one), literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
-| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings (also the result of a call), `break`, `continue`, `return` | No labels, `goto` or `fallthrough`. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
+| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings (also the result of a call), `break`, `continue`, `return` | In a `switch`, a `break` only at the end of a case, also at the end of an `if` that ends the case. No labels, `goto` or `fallthrough`. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers, recursion with `//lean:decreases` | A recursive function needs a measure in its doc comment, and some recursion is an error: see "Recursion". |
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
@@ -945,6 +945,7 @@ Limits: the number of reachable states must be finite and small (the mutex examp
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet: step 6 of [design/tla.md](design/tla.md) |
 | The recursion that "Recursion" rejects | #745 |
 | Labels, `goto`, `fallthrough` | not in an issue yet |
+| A `break` in a `switch` that has other code of the case after it | not in an issue yet |
 | `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #68 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` for a slice, the value of an assertion to an interface of another package | #61 |
