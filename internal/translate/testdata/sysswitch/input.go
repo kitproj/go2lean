@@ -35,3 +35,19 @@ func Conditions() {
 		x = 2
 	}
 }
+
+// Loop has a continue that is for the loop, and a break that is not.
+//
+//lean:system
+func Loop() {
+	n := 0
+	for i := 0; i < 3; i++ {
+		switch i {
+		case 1:
+			continue
+		case 2:
+			break
+		}
+		n++
+	}
+}

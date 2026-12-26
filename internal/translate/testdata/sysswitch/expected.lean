@@ -52,4 +52,26 @@ def Conditions.system : Conc.Sys := { main := 0, funcs := [
       .jmp 10,
       .ret []] }] }
 
+/-- The concurrent program that `Loop` starts (input.go:42): a state machine. -/
+def Loop.system : Conc.Sys := { main := 0, funcs := [
+  { name := "Loop", nlocals := 3,
+    pos := ["input.go:43", "input.go:44", "input.go:44", "input.go:45", "input.go:46", "input.go:46", "input.go:48", "input.go:48", "input.go:45", "input.go:47", "input.go:46", "input.go:48", "input.go:51", "input.go:44", "input.go:44", "input.go:53"],
+    code := [
+      .assign 0 (.lit 0),
+      .assign 1 (.lit 0),
+      .jz (.lt (.var 1) (.lit 3)) 15,
+      .assign 2 (.var 1),
+      .jz (.eq (.var 2) (.lit 1)) 6,
+      .jmp 9,
+      .jz (.eq (.var 2) (.lit 2)) 8,
+      .jmp 11,
+      .jmp 12,
+      .jmp 13,
+      .jmp 12,
+      .jmp 12,
+      .assign 0 (.wrap 64 true (.add (.var 0) (.lit 1))),
+      .assign 1 (.wrap 64 true (.add (.var 1) (.lit 1))),
+      .jmp 2,
+      .ret []] }] }
+
 end sysswitch
