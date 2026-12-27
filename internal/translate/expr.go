@@ -134,6 +134,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				return val{s: f.heapNew(lit, ty, e)}
 			}
 		}
+		if ty := t.substType(t.typeOf(e.X)); isIntegerParam(ty) && (e.Op == token.SUB || e.Op == token.XOR) {
+			return val{s: t.unsupported(e, "operator "+e.Op.String()+" on "+types.TypeString(ty, t.qualifier))}
+		}
 		x := f.expr(e.X)
 		switch e.Op {
 		case token.SUB:
@@ -365,6 +368,10 @@ func (f *funcCtx) constant(tv types.TypeAndValue, at ast.Expr) string {
 			return f.floatConstant(tv, at)
 		}
 		s := tv.Value.ExactString()
+		if tv.Type != nil && isIntegerParam(f.t.substType(tv.Type)) {
+			// A constant fits in each type of the union.
+			return "(conv (" + s + " : Int64) : " + f.t.leanType(tv.Type, at) + ")"
+		}
 		if strings.HasPrefix(s, "-") {
 			return "(" + s + ")"
 		}
@@ -448,6 +455,25 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: "(" + atom(f.value(other)) + ".live = true)", prop: true}
 		}
+		if e.Op == token.EQL || e.Op == token.NEQ {
+			// err == X, for a value X of a string error type: Go compares the
+			// type and the text.
+			for i, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				ref, ok := t.stringError(t.info, pair[1])
+				if !ok || !isError(t.info.Types[pair[0]].Type) || isNil(t.info, pair[0]) {
+					continue
+				}
+				x, y := f.value(e.X), f.value(e.Y)
+				if i == 1 {
+					x, y = y, x
+				}
+				s := ref.isStringError("Err.isStr", x, y)
+				if e.Op == token.NEQ {
+					s = "(!" + s + ")"
+				}
+				return val{s: s}
+			}
+		}
 		if isError(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) && (e.Op == token.EQL || e.Op == token.NEQ) {
 			// err == ErrX: err is the sentinel ErrX.
 			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
@@ -459,7 +485,7 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 					return val{s: s}
 				}
 			}
-			return val{s: t.unsupportedIn(e, "comparison of two error values, other than with nil or a package-level variable with an errors.New value (each errors.New makes a new error)", issueErrors)}
+			return val{s: t.unsupportedIn(e, "comparison of two error values, other than with nil, a package-level variable with an errors.New value or a value of a string error type (each errors.New makes a new error)", issueErrors)}
 		}
 		if isNil(t.info, e.X) || isNil(t.info, e.Y) {
 			other := t.info.Types[e.X].Type
@@ -537,6 +563,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			op := map[token.Token]string{token.LSS: " < ", token.LEQ: " ≤ ", token.GTR: " > ", token.GEQ: " ≥ "}[e.Op]
 			return val{s: "(" + x + op + y + ")", prop: true}
+		}
+		if containsGeneric(xt, map[types.Type]bool{}) {
+			return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+" (it has a generic struct, and the model has no equality for one: compare the fields)")}
 		}
 		_, isTP := xt.(*types.TypeParam)
 		if !isInteger(xt) && !isBool(xt) && !isString(xt) && !(isTP && (e.Op == token.EQL || e.Op == token.NEQ || isOrdered(xt))) {
@@ -683,8 +712,7 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type, at ast.Node) string {
 	t := f.t
 	yt := t.typeOf(y)
-	if !isInteger(yt) || isSigned(yt) {
-		// Go panics on a negative count.
+	if !isInteger(yt) || isSigned(yt) && f.pure {
 		return t.unsupported(at, "shift by a signed value that is not a constant")
 	}
 	w := intBits(ty)
@@ -694,6 +722,10 @@ func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type,
 		lt = t.leanType(t.substType(ty).Underlying(), at)
 	}
 	ys := f.value(y)
+	if isSigned(yt) {
+		// Go panics on a negative count.
+		return fmt.Sprintf("((fun x n => %s) %s (← goShiftCount %s.toInt))", shiftIf(op, "x", "n", lt, w, isSigned(ty)), atom(xs), atom(ys))
+	}
 	if strings.Contains(xs+ys, "←") {
 		// Lean does not lift an action out of the branches of a pure if.
 		// Go evaluates x and y also for a count that is not less than the
@@ -812,6 +844,10 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 					cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
 				}
 				return val{s: cur}
+			case "copy":
+				if r, ok := f.hoisted[c]; ok {
+					return val{s: r} // n += copy(dst, src)
+				}
 			case "delete":
 				return val{s: t.unsupported(c, "delete other than as a statement on a map variable")}
 			}
@@ -1157,6 +1193,13 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	if isNil(t.info, c.Args[0]) && isSliceType(to) {
 		return f.nilOf(to, c) // []int(nil)
 	}
+	if (isIntegerParam(from) || isInteger(from)) && isIntegerParam(to) || isIntegerParam(from) && isInteger(to) {
+		x := atom(f.value(c.Args[0]))
+		if t.info.Types[c.Args[0]].Value != nil {
+			x = "(" + x + " : Int64)" // a constant fits in each type of the union
+		}
+		return fmt.Sprintf("(conv %s : %s)", x, t.leanType(to, c))
+	}
 	if !types.Identical(from, to) && (isNetipValue(from) || isNetipValue(to)) {
 		return t.unsupported(c, "a conversion to or from netip.Addr or netip.Prefix")
 	}
@@ -1221,6 +1264,11 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 		var elems []string
 		var elemType types.Type
 		if a, ok := u.(*types.Array); ok {
+			if len(e.Elts) == 0 {
+				// [N]T{} is the zero value, with no list of N elements: Lean
+				// cannot read a list of some thousands of them.
+				return fmt.Sprintf("(%s : %s)", t.zero(ty, e), t.leanType(ty, e))
+			}
 			elemType = a.Elem()
 		} else {
 			elemType = u.(*types.Slice).Elem()

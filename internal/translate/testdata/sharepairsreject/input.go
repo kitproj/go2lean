@@ -837,6 +837,35 @@ func (x *Buf) Blank() {
 	_ = shift(t, x.b)
 }
 
+// A result is a pointer to a field of the struct that the other result has, and
+// a is a second name of x (issue #1269).
+
+type Num struct{ n int }
+
+func partOf() (*int, *Num) {
+	x := &Num{}
+	a := x
+	return &x.n, a
+}
+
+func PartOf() int {
+	p, a := partOf()
+	*p = 9
+	return a.n
+}
+
+func ofPart() (*Num, *int) {
+	x := &Num{}
+	a := x
+	return x, &a.n
+}
+
+func OfPart() int {
+	a, p := ofPart()
+	a.n = 9
+	return *p
+}
+
 // copy in an assignment (issue #965).
 
 func CopyBlank() int {
