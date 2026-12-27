@@ -74,3 +74,4 @@ import Go2Lean.Sub
 import Go2Lean.Ptr
 import Go2Lean.Heap
 import Go2Lean.Tactic
+import Go2Lean.Recover
