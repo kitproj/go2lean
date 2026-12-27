@@ -1310,13 +1310,15 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 }
 
 // leanResult is showResult, which also gives the name of a recursive call
-// whose measure does not get smaller (see cutStop). The name of a definition
+// whose measure does not get smaller, and tells a slice expression past the
+// length of the slice from a panic (see cutStop). The name of a definition
 // of the harness ends with ', which no Go name has, so that a function of the
 // package cannot have the same name.
 var leanResult = `
 def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
   match x with
   | .error (.panic m) => if m.startsWith ` + strconv.Quote(translate.StopPrefix) + ` then "panic " ++ m else "panic"
+  | .error .pastLen => "panic " ++ ` + strconv.Quote(translate.StopPrefix+sliceCapacity) + `
   | x => showResult fmt x
 `
 
@@ -1469,7 +1471,7 @@ def main : IO Unit := do
 }
 
 func leanCall(fn translate.Func, args []value) string {
-	call := fn.Name
+	call := fn.PlainCall()
 	for _, a := range args {
 		call += " " + a.leanLit
 	}
@@ -1515,7 +1517,7 @@ def diffRunPlain' {α : Type} (fmt : α → String) (x : GoM α) (m : Mem) : Str
 // leanStateCall is leanCall in a package with a state: a function that
 // uses it runs from the state mem, the others as leanCall runs them.
 func leanStateCall(fn translate.Func, args []value) string {
-	call := fn.Name
+	call := fn.PlainCall()
 	for _, a := range args {
 		call += " " + a.leanLit
 	}

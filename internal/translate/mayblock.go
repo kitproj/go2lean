@@ -93,8 +93,9 @@ func (t *translator) blockingImpl(m *types.Func) *types.Func {
 }
 
 // checkMayBlock checks the uses of functions with //lean:may_block in the
-// function, and the directive of the function itself.
-func (f *funcCtx) checkMayBlock() {
+// function, and the directive of the function itself. recovers tells if the
+// function goes on after a panic of its body.
+func (f *funcCtx) checkMayBlock(recovers bool) {
 	t, fd := f.t, f.fd
 	if fd.Body == nil {
 		return
@@ -105,6 +106,14 @@ func (f *funcCtx) checkMayBlock() {
 			t.unsupportedFix(fd, "recursion in a function with "+mayBlockDirective,
 				"the proof of a recursive function shows with //lean:decreases that it ends, and "+mayBlockDirective+" says that it need not end (issue #1140)",
 				"Move the loop or the call that can block into a function that is not recursive")
+		}
+		if recovers {
+			t.unsupportedFix(fd, mayBlockDirective+" on a function that recovers a panic",
+				"the model can wait at a call where Go panics first, and then says nothing about the values that the function gives back after it recovers (issue #1140)",
+				"Recover the panic in another function, around code that does not block")
+		}
+		if docHas(fd.Doc, "//lean:on_panic") {
+			t.errorf(fd.Pos(), "%s and //lean:on_panic on %s: the model can wait at a call where Go panics first, so it does not show that the condition is true at each panic. Use //lean:may_panic", mayBlockDirective, fd.Name.Name)
 		}
 		if f.sig.Recv() != nil && calledByLibrary(fd.Name.Name) {
 			t.unsupportedFix(fd, mayBlockDirective+" on a method "+fd.Name.Name,
