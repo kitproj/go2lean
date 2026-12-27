@@ -128,21 +128,6 @@ func hasIndex(e ast.Expr) (has bool) {
 	return has
 }
 
-// hasArray tells whether a value of the type has an array in its own memory.
-func hasArray(ty types.Type) bool {
-	switch u := ty.Underlying().(type) {
-	case *types.Array:
-		return true
-	case *types.Struct:
-		for f := range u.Fields() {
-			if hasArray(f.Type()) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // shareType: a type whose copies share memory past the value, and that this
 // check follows: a slice, a map, or a struct or an array value with a
 // slice, a map or a pointer in it.
@@ -546,9 +531,8 @@ func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool 
 // a[i], a[j] = a[j], a[i] does: the places on the right are the places on
 // the left. No memory gets a second name.
 //
-// It is false for the entries of a map that hold slices, maps or pointers:
-// the pairs of names (checkPairs) stay at the old places (issue #963), so a
-// store of an entry in another entry stays an error. It is also false for
+// It is false for the entries of a map that hold slices, maps or pointers: a
+// store of an entry in another entry is an error. It is also false for
 // s[k()], s[k()] = s[k()], s[k()] if k changes the program: four elements.
 func (t *translator) permutes(a *ast.AssignStmt) bool {
 	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
