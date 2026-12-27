@@ -486,9 +486,8 @@ func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool 
 // a[i], a[j] = a[j], a[i] does: the places on the right are the places on
 // the left. No memory gets a second name.
 //
-// It is false for the entries of a map that hold slices, maps or pointers:
-// the pairs of names (checkPairs) stay at the old places (issue #963), so a
-// store of an entry in another entry stays an error. It is also false for
+// It is false for the entries of a map that hold slices, maps or pointers: a
+// store of an entry in another entry is an error. It is also false for
 // s[k()], s[k()] = s[k()], s[k()] if k changes the program: four elements.
 func (t *translator) permutes(a *ast.AssignStmt) bool {
 	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
@@ -997,7 +996,7 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 			}
 			// A result with no pointer in it shares only the elements of
 			// its slices and maps.
-			if !w.elem && noPointers(ty) {
+			if !w.elem && noPointers(ty) && !t.inElem(w.e, ty) {
 				continue
 			}
 			root := f.rootVar(w.e)
@@ -1582,6 +1581,12 @@ const (
 	sharesCapturedStorage = -3
 )
 
+// sharesArray: the result can be a slice of an array that is a part of the
+// memory of a parameter, as id(s.arr[:]) for an s *S. A slice, for the checks of
+// the callers, shares only the elements of other slices, so they do not see
+// that s.arr[0] = 1 or *s = S{} writes it.
+const sharesArray = -4
+
 // findResShares computes resShares: for each function of the package and
 // each of its results, the parameters (the receiver is 0) whose memory the
 // result can share, and the flags for storage outside the parameters. A result shares
@@ -1663,6 +1668,10 @@ func (t *translator) checkResultStorage(at ast.Node, sig *types.Signature, share
 			t.unsupportedShared(at, "a function literal result that shares memory with a captured variable (return a copy of the storage)", RuleSummary)
 			return
 		}
+		if set[sharesArray] {
+			t.unsupportedShared(at, "a result that is a slice of an array in the memory of a parameter (return a copy)", RuleSummary)
+			return
+		}
 	}
 }
 
@@ -1717,6 +1726,14 @@ func (t *translator) returnsShared(body *ast.BlockStmt, ft *ast.FuncType, sig *t
 			if mayHold(sig.Results().At(r.i).Type()) {
 				fl.shares(r.e, r.res, out[r.i], map[*types.Var]bool{})
 			}
+		}
+	}
+	for _, set := range out {
+		// No parameter: the array is new. A new //lean:heap node can still
+		// be in the memory of a parameter, as after h.next = t, so a
+		// package with such nodes keeps the flag (issue #1185).
+		if len(set) == 1 && len(t.heapStores) == 0 {
+			delete(set, sharesArray)
 		}
 	}
 	return out
@@ -1945,8 +1962,13 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 		v, _ := t.info.Uses[id].(*types.Var)
 		fl.sharesVar(v, out, busy)
 	case *ast.SliceExpr:
-		if _, array := t.typeOf(x.X).Underlying().(*types.Array); array {
+		_, array := t.typeOf(x.X).Underlying().(*types.Array)
+		if array {
 			fl.nonlocalPlace(x.X, out)
+		}
+		if array && t.behindPointer(x.X) || t.isPointer(x.X) {
+			fl.sharesPlace(x.X, out, busy)
+			out[sharesArray] = true
 		}
 		fl.shares(x.X, 0, out, busy)
 	case *ast.TypeAssertExpr:
@@ -1954,6 +1976,9 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
 			fl.nonlocalPlace(x.X, out)
+			if t.behindPointer(x.X) {
+				fl.sharesPlace(x.X, out, busy)
+			}
 			fl.shares(x.X, 0, out, busy)
 		}
 	case *ast.CompositeLit:
@@ -2018,6 +2043,41 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 	}
 }
 
+// sharesPlace adds to out what the memory of the place e belongs to. shares gives
+// nothing for a place of a type that holds no memory, as an array of bytes, but
+// a slice of the place or its address shares it.
+func (fl *shareFlow) sharesPlace(e ast.Expr, out map[int]bool, busy map[*types.Var]bool) {
+	id, _ := fl.t.placeRoot(e)
+	if id == nil {
+		out[-1] = true // a place in the result of a call
+		return
+	}
+	fl.sharesVar(fl.obj(id), out, busy)
+}
+
+// behindPointer tells whether the place e is in memory that a pointer, a slice or
+// a map gives, and not in the variable that e starts with.
+func (t *translator) behindPointer(e ast.Expr) bool {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.SelectorExpr:
+			if s := t.info.Selections[x]; s != nil && s.Indirect() {
+				return true
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			if _, array := t.typeOf(x.X).Underlying().(*types.Array); !array {
+				return true
+			}
+			e = x.X
+		case *ast.Ident, *ast.CompositeLit, *ast.CallExpr:
+			return false
+		default:
+			return true
+		}
+	}
+}
+
 // nonlocalPlace gives the alias flags for a view or address of a package
 // or captured variable. A value copy of that variable can contain no shared data
 // (for example, an array of bytes) and still have such a place.
@@ -2033,6 +2093,46 @@ func (fl *shareFlow) nonlocalPlace(e ast.Expr, out map[int]bool) {
 		if _, param := fl.index[v]; !param {
 			out[-1] = true
 			out[sharesCapturedStorage] = true
+		}
+	}
+}
+
+// inElem tells if a write of the place e can change an element of a slice or a map
+// in a value of type ty that has no pointers: x[i].f, or p.f where p can point to
+// an element.
+func (t *translator) inElem(e ast.Expr, ty types.Type) bool {
+	for {
+		var x ast.Expr
+		switch y := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			return false
+		case *ast.StarExpr:
+			x = y.X
+		case *ast.SelectorExpr:
+			// The selection of p.f stays when p is replaced by the place that
+			// it points to, so only the type tells if x is a pointer.
+			if s := t.info.Selections[y]; s == nil || len(s.Index()) > 1 {
+				return true
+			}
+			x = y.X
+		case *ast.IndexExpr:
+			x = y.X
+		default:
+			return true
+		}
+		xt := t.typeOf(x)
+		if xt == nil {
+			return true
+		}
+		switch xt.Underlying().(type) {
+		case *types.Struct, *types.Array:
+			e = x
+		case *types.Pointer:
+			can := false
+			typesIn(ty, func(part types.Type) { can = can || pointsInto(xt, part) })
+			return can
+		default:
+			return true
 		}
 	}
 }

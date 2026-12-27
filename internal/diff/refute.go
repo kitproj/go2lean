@@ -28,10 +28,15 @@ type Refutation struct {
 	// Lean is the result of the model, or "panic: <message>".
 	Lean      string
 	LeanPanic bool
+	// LeanBlocked: the model stopped a loop with no measure at its bound
+	// (//lean:may_block). Lean is "blocked", and Go is not run: it can loop
+	// without end.
+	LeanBlocked bool
 	// Holds tells if the contract holds for the input: the model returns a
 	// value for which the ensures lines are true (or it panics, and the
-	// contract has //lean:may_panic).
-	Holds bool
+	// contract has //lean:may_panic, or a //lean:on_panic that is true).
+	Holds  bool
+	permit string // the line of the contract that permits the panic
 	// Go is the result of the Go function, or "panic: <message>".
 	Go      string
 	GoPanic bool
@@ -150,6 +155,9 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	if fn.Trusted {
 		return nil, fmt.Errorf("%s is trusted (//lean:trusted): it has no model to run", name)
 	}
+	if fn.Panicking {
+		return nil, fmt.Errorf("%s calls recover, whose value depends on the function that defers it: refute the contract of that function", name)
+	}
 	sig := fn.Obj.Type().(*types.Signature)
 	if sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 {
 		return nil, fmt.Errorf("%s is generic: go2lean refute takes a function with no type parameters", name)
@@ -179,6 +187,9 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		scn = lc.scn
 		scn.showArgs(vals)
 	}
+	if fn.OnPanic != "" && (scn != nil || fn.Heap || fn.Input) {
+		return nil, fmt.Errorf("%s has //lean:on_panic, and it reads an input or uses the heap: go2lean refute does not decide its contract", name)
+	}
 	r := &Refutation{Func: name, Call: callStringAs(*fn, vals, true)}
 
 	// Lean: the requires lines, the result and the ensures lines.
@@ -202,11 +213,21 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	case !r.Requires:
 	case lines["POST"] != "":
 		r.Holds = lines["POST"] == "true"
+	case has(lines, "BLOCKED"):
+		// The model stopped a loop with no measure at its bound: the
+		// contract permits it, and Go need not return.
+		r.LeanBlocked, r.Lean, r.Go = true, "blocked", "not run"
+		r.Holds, r.Undecided = r.Placeholders == nil, r.Placeholders != nil
+		return r, nil
 	case has(lines, "PANIC") || has(lines, "EXIT"):
 		r.LeanPanic = true
 		r.Holds = fn.MayPanic
+		r.permit = "//lean:may_panic"
 		if m, ok := lines["PANIC"]; ok {
 			r.Lean = "panic: " + strings.Replace(m, translate.StopPrefix, "", 1)
+			if lines["ONPANIC"] == "true" {
+				r.Holds, r.permit = true, "//lean:on_panic"
+			}
 		} else {
 			r.Lean = "exit " + lines["EXIT"]
 		}
@@ -229,6 +250,15 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		r.Go, r.GoPanic = "panic: "+m, true
 	} else {
 		r.Go = goOut[0]
+	}
+
+	if has(lines, "PASTLEN") && (!r.GoPanic || fn.MayPanic || fn.OnPanic != "") {
+		// No contract permits the stop of the model, so its theorem would say
+		// nothing about Go: Go returns, or it panics and the contract can
+		// permit that.
+		r.Holds, r.Undecided = false, true
+		r.Placeholders = append(r.Placeholders, sliceCapacity)
+		return r, nil
 	}
 
 	tactics := []string{"decide", "native_decide"}
@@ -358,6 +388,11 @@ func leanHeader(res *translate.Result) string {
 	return fmt.Sprintf("import %s\nopen Go2Lean Std.WP\n\nnamespace %s\n", res.GenModule, res.Namespace)
 }
 
+// leanPastLen is the case of a slice expression with an end over the length.
+// Go panics there only if the end is over the capacity too, which the model
+// does not have.
+const leanPastLen = "  | .error .pastLen => do\n    IO.println \"PASTLEN true\"\n    IO.println \"PANIC slice bounds out of range\"\n"
+
 // printable tells if the Lean side can print the results of fn.
 func printable(fn translate.Func) bool {
 	sig := fn.Obj.Type().(*types.Signature)
@@ -409,8 +444,13 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	}
 	fmt.Fprintf(&b, "  match %s with\n", call)
 	fmt.Fprintf(&b, "  | .ok go2leanR => IO.println (\"POST \" ++ toString (decide ((%s) go2leanR)))\n", fn.Post)
-	b.WriteString("  | .error (.panic go2leanM) => IO.println (\"PANIC \" ++ go2leanM)\n")
+	b.WriteString("  | .error (.panic go2leanM) =>\n    IO.println (\"PANIC \" ++ go2leanM)\n")
+	if fn.OnPanic != "" {
+		fmt.Fprintf(&b, "    IO.println (\"ONPANIC \" ++ toString (decide (%s)))\n", fn.OnPanic)
+	}
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
+	b.WriteString(leanPastLen)
+	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()
 }
@@ -436,9 +476,7 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 		// (HeapM.not_triple_state).
 		b.WriteString("\n" + scn.leanMem(refuteMem, res.MemName))
 		lemma := "HeapM.not_triple_state"
-		if fn.MayPanic {
-			lemma += "_mayPanic"
-		}
+		lemma += refuteSuffix(fn)
 		var lits []string
 		for _, v := range vals {
 			lits = append(lits, v.leanLit)
@@ -450,9 +488,7 @@ func theoremFile(res *translate.Result, fn translate.Func, vals []value, r *Refu
 		return b.String()
 	}
 	lemma := "GoM.not_triple"
-	if fn.MayPanic {
-		lemma = "GoM.not_triple_mayPanic"
-	}
+	lemma += refuteSuffix(fn)
 	world := ""
 	switch {
 	case fn.Heap:
@@ -516,8 +552,23 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	fmt.Fprintf(&b, "    IO.println (\"POST \" ++ toString (decide ((%s) go2leanR)))\n", fn.Post)
 	b.WriteString("  | .error (.panic go2leanM) => IO.println (\"PANIC \" ++ go2leanM)\n")
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
+	b.WriteString(leanPastLen)
+	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()
+}
+
+// refuteSuffix names the lemma for the error postcondition of the contract.
+func refuteSuffix(fn translate.Func) string {
+	switch {
+	case fn.MayPanic:
+		return "_mayPanic"
+	case fn.OnPanic != "":
+		return "_onPanic"
+	case fn.MayBlock:
+		return "_mayBlock"
+	}
+	return ""
 }
 
 // axiomList is the text of a list of axioms.
@@ -575,8 +626,10 @@ func (r *Refutation) Print(w io.Writer) {
 		fmt.Fprintf(w, "  The model and Go give different results: run go2lean run-diff on the package.\n")
 	}
 	switch {
+	case r.Holds && r.LeanBlocked:
+		fmt.Fprintf(w, "  The model is still in a loop with no //lean:decreases after the number of turns that go2lean runs, and the contract says nothing until the function returns (//lean:may_block): the input is not a counterexample.\n")
 	case r.Holds && r.LeanPanic:
-		fmt.Fprintf(w, "  The model panics, and the contract permits it (//lean:may_panic): the input is not a counterexample.\n")
+		fmt.Fprintf(w, "  The model panics, and the contract permits it (%s): the input is not a counterexample.\n", r.permit)
 	case r.Holds:
 		fmt.Fprintf(w, "  The contract of %s holds for this input: it is not a counterexample.\n", r.Func)
 	case r.Proved:

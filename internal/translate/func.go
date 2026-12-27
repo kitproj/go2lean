@@ -3,9 +3,11 @@ package translate
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -31,9 +33,13 @@ type funcCtx struct {
 
 	names     map[types.Object]string // Lean name of each parameter and local variable
 	usedNames map[string]bool
-	mut       map[types.Object]bool // variables that are assigned after their declaration
+	// pkgReads are the package-level names that the function names
+	// (readsPackageName).
+	pkgReads map[string]bool
+	pkgNames map[string]bool       // the names of the package that usedNames must avoid (packageNames)
+	mut      map[types.Object]bool // variables that are assigned after their declaration
 
-	// hoisted gives the result of each call of errors.As that the statement
+	// hoisted gives the result of each call of errors.As or copy that the statement
 	// translated before it (hoistAs).
 	hoisted map[*ast.CallExpr]string
 	// inoutWhy says why hoistInout did not make a call before its statement.
@@ -55,10 +61,21 @@ type funcCtx struct {
 
 	paramNames map[types.Object]string // the Lean parameter names: the values at the call
 	inout      []types.Object          // slice parameters that the function writes
-	finalNames []string                // names of their final values in //lean:ensures
+	// keptParams are the pointer parameters of inout that the function sets to
+	// nil, each with the Lean variable that keeps its value for the caller
+	// (keepParam).
+	keptParams map[types.Object]string
+	finalNames []string // names of their final values in //lean:ensures
 
 	loops    int // depth of loops
 	switches int // depth of switch statements in the current loop
+	// post is the post statement of the innermost loop, or nil: a continue
+	// runs it.
+	post ast.Stmt
+	// loopFacts and labels are the contracts of the loops and of the labels
+	// around the code that is translated now (jumps.go).
+	loopFacts map[ast.Stmt]*loopFacts
+	labels    map[*ast.LabeledStmt]*labelFacts
 	// selectAt is loops and switches at the select that insideSelect looks at.
 	selectAt *[2]int
 
@@ -72,6 +89,25 @@ type funcCtx struct {
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
 	mayPanic bool
+	// onPanic are the //lean:on_panic conditions: the contract permits a
+	// panic, and each is true if the function panics.
+	onPanic []string
+	// panicking is the Lean name of the first parameter of a function that
+	// calls recover, or "". recoverCall is that call, and recoverValue the
+	// variable that has its value, or nil. recoverCalls are all the calls,
+	// also in a function that findRecover rejects (recover.go).
+	panicking string
+	// world is the world at the call, in a function that recovers and reads an
+	// input (recoverBody), or "".
+	world        string
+	kept         map[*types.Var]bool // the fields that a panic keeps (keptFields)
+	lostLength   bool                // lostMemory lost the length of an array
+	recoverCall  *ast.CallExpr
+	recoverCalls []*ast.CallExpr
+	recoverValue types.Object
+	// mayBlock: //lean:may_block, the contract says nothing if the function
+	// does not return. canBlock: something in it can block (mayblock.go).
+	mayBlock, canBlock bool
 	// io: the function reads an input and runs in GoIO (see inputs.go).
 	io bool
 	// heap: the function uses the heap of the marked types and runs in
@@ -143,8 +179,11 @@ type funcOut struct {
 	// The contract, for go2lean refute: the precondition, the
 	// postcondition as a function of the result, and //lean:may_panic.
 	// heapContract: the contract reads the heap.
+	// onPanic is the //lean:on_panic condition, or "".
 	pre, post    string
 	mayPanic     bool
+	onPanic      string
+	mayBlock     bool
 	heapContract bool
 	defs         []string
 	// The binders of the parameters and the type of the result, so that
@@ -158,6 +197,28 @@ type funcOut struct {
 	rec recParts
 }
 
+// packageNames gives the Lean names that a parameter or a local cannot have:
+// those of the functions of the package, and those of its types. A name of a
+// type would hide the type in the binders and the namespace of its methods
+// (issue #270): declare gives the variable another name. All the functions of
+// the package share the map, so do not write to it.
+func (t *translator) packageNames() map[string]bool {
+	if t.pkgNames != nil {
+		return t.pkgNames
+	}
+	t.pkgNames = map[string]bool{}
+	for n := range t.funcNames {
+		t.pkgNames[leanName(n)] = true
+	}
+	scope := t.pkg.Scope()
+	for _, n := range scope.Names() {
+		if _, ok := scope.Lookup(n).(*types.TypeName); ok {
+			t.pkgNames[leanName(n)] = true
+		}
+	}
+	return t.pkgNames
+}
+
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	obj := t.info.Defs[fd.Name].(*types.Func)
 	sig := obj.Type().(*types.Signature)
@@ -167,21 +228,11 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		sig:        sig,
 		names:      map[types.Object]string{},
 		usedNames:  map[string]bool{},
+		pkgNames:   t.packageNames(),
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
 		io:         t.inputs[obj],
 		heap:       t.heapFuncs[obj],
-	}
-	for n := range t.funcNames {
-		f.usedNames[leanName(n)] = true
-	}
-	// A parameter or a local with the name of a type of the package would
-	// hide the type in the binders and the namespace of its methods (issue
-	// #270): declare gives it another name.
-	for _, n := range t.pkg.Scope().Names() {
-		if _, ok := t.pkg.Scope().Lookup(n).(*types.TypeName); ok {
-			f.usedNames[leanName(n)] = true
-		}
 	}
 	name := t.funcLeanName(obj)
 	t.ns = recvNamed(sig)
@@ -193,22 +244,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Type parameters: implicit, with instances for the zero value and ==.
 	// An instance of a function with union constraints has none.
 	var tbinders, tparams []string
-	tpl := sig.TypeParams()
-	if sig.RecvTypeParams().Len() > 0 {
-		tpl = sig.RecvTypeParams()
-	}
-	if tpl != nil && tpl.Len() > 0 && t.typeSubst == nil {
-		var names, insts []string
-		for i := 0; i < tpl.Len(); i++ {
-			tp := tpl.At(i)
-			names = append(names, leanName(tp.Obj().Name()))
-			f.usedNames[leanName(tp.Obj().Name())] = true
-			insts = append(insts, t.constraintInstances(tp, fd)...)
-		}
-		tbinders = append([]string{"{" + strings.Join(names, " ") + " : Type}"}, insts...)
-		tparams = append(names, make([]string, len(insts))...)
-		for i := len(names); i < len(tparams); i++ {
-			tparams[i] = "_"
+	if t.typeSubst == nil {
+		tbinders, tparams = t.typeBinders(sig, fd)
+		for _, tp := range tparams {
+			if tp != "_" {
+				f.usedNames[tp] = true
+			}
 		}
 	}
 
@@ -248,6 +289,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	t.checkHeapUses(fd)
 	t.checkStateUses(fd)
 	t.checkHeapOrder(fd)
+	t.checkHeapInout(fd)
 	t.checkDefUses(fd.Body)
 	f.findMutable()
 	for _, p := range f.inout {
@@ -259,6 +301,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkReslice()
 	f.checkSortLess()
 	f.checkRecursionPanic()
+	if !docHas(fd.Doc, "//lean:trusted") {
+		f.findRecover()
+		f.checkPanicDefers()
+	}
+	recoverDefer := f.checkRecoverDefer()
+	f.checkMayBlock(recoverDefer)
 	f.checkFlags()
 	if !f.trusted {
 		// (f.trusted comes later, from the contract, so a trusted body gets here.)
@@ -269,6 +317,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
+		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedMethods()
 	} else {
@@ -298,48 +347,35 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Body. A parameter that the function changes gets a mutable copy with
 	// its own name, so that old(p) in a loop invariant can name the value at
 	// the call.
+	var mutParams []string
 	for i, p := range params {
 		if f.mut[allPs[i]] {
 			n := f.declare(allPs[i], allPs[i].Name(), i)
-			f.line(1, fmt.Sprintf("let mut %s := %s", n, p))
-		}
-	}
-	for i, r := range f.results {
-		f.line(1, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
-	}
-	f.declareDefers(fd.Body)
-	if returnInLoop(fd.Body) && len(f.inout) == 0 && !hasDefer(fd.Body) {
-		f.retVar = f.tmp("ret")
-		f.line(1, fmt.Sprintf("let mut %s : Option %s := none", f.retVar, atom(resultType)))
-		if post := conj(ensures); post != "True" {
-			if f.heapContract {
-				t.heapNeeds(fd, "a return in a loop of a function whose contract reads the heap (the invariant of the loop would need the contract at each heap; return after the loop)")
+			mutParams = append(mutParams, fmt.Sprintf("let mut %s := %s", n, p))
+			if _, ok := f.keptParams[allPs[i]]; ok {
+				kept := f.tmp(allPs[i].Name() + "_kept")
+				f.keptParams[allPs[i]] = kept
+				mutParams = append(mutParams, fmt.Sprintf("let mut %s : Option %s := none", kept, atom(t.leanType(allPs[i].Type(), fd))))
 			}
-			pats := append([]string{}, f.resultNames...)
-			pat := "()"
-			switch len(pats) {
-			case 0:
-			case 1:
-				pat = pats[0]
-			default:
-				pat = "(" + strings.Join(pats, ", ") + ")"
-			}
-			f.retPost = fmt.Sprintf("(match %s with | none => True | some %s => %s)", f.retVar, pat, post)
 		}
 	}
-	f.block(fd.Body.List, 1)
-	if sig.Results().Len() == 0 && !terminates(fd.Body.List) {
-		f.runDeferred(1)
+	if f.panicking != "" {
+		params = append([]string{f.panicking}, params...)
+		binders = append([]string{"(" + f.panicking + " : Bool)"}, binders...)
+		f.binderText = strings.Join(append(append([]string{}, tbinders...), binders...), " ")
 	}
-	if sig.Results().Len() == 0 {
-		if len(f.inout) > 0 {
-			f.line(1, "return "+tuple(f.inoutValues()))
-		} else {
-			f.line(1, "pure ()")
+	body := func(stmts []ast.Stmt, ind int) {
+		for _, l := range mutParams {
+			f.line(ind, l)
 		}
-	} else if !terminates(fd.Body.List) {
-		f.line(1, `throw (.panic "unreachable")`)
+		f.body(stmts, ind, ensures)
 	}
+	if recoverDefer {
+		f.recoverBody(func(ind int) { body(fd.Body.List[1:], ind) })
+	} else {
+		body(fd.Body.List, 1)
+	}
+	f.checkBlocks()
 
 	var b strings.Builder
 	recv := ""
@@ -372,12 +408,52 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	return f.withContract(funcOut{name: name, params: append(tparams, params...), text: b.String()}, requires, ensures)
 }
 
+// body writes the statements of the body of the function at an indent, with
+// its named results as variables, and the return at its end.
+func (f *funcCtx) body(stmts []ast.Stmt, ind int, ensures []string) {
+	t, fd := f.t, f.fd
+	for i, r := range f.results {
+		f.line(ind, fmt.Sprintf("let mut %s : %s := %s", f.resultNames[i], t.leanType(r.Type(), fd), t.zero(r.Type(), fd)))
+	}
+	recovers := t.recoverDefer(fd) != nil
+	if !recovers {
+		f.declareDefers(fd.Body)
+	}
+	if returnInLoop(fd.Body) && (!hasDefer(fd.Body) || recovers) {
+		f.retVar = f.tmp("ret")
+		f.line(ind, fmt.Sprintf("let mut %s : Option %s := none", f.retVar, atom(f.resultTypeText)))
+		if post := conj(ensures); post != "True" {
+			if f.heapContract {
+				t.heapNeeds(fd, "a return in a loop of a function whose contract reads the heap (the invariant of the loop would need the contract at each heap; return after the loop)")
+			}
+			pat := f.resultPattern(post)
+			f.retPost = fmt.Sprintf("(match %s with | none => True | some %s => %s)", f.retVar, pat, post)
+		}
+	}
+	f.block(stmts, ind)
+	if f.sig.Results().Len() == 0 && !terminates(fd.Body.List) {
+		f.runDeferred(ind)
+	}
+	if f.sig.Results().Len() == 0 {
+		if len(f.inout) > 0 {
+			f.line(ind, "return "+tuple(f.inoutValues()))
+		} else {
+			f.line(ind, "pure ()")
+		}
+	} else if !terminates(fd.Body.List) {
+		f.line(ind, `throw (.panic "unreachable")`)
+	}
+}
+
 // withContract adds the contract to the output of a function, as
 // specText writes it.
 func (f *funcCtx) withContract(out funcOut, requires, ensures []string) funcOut {
 	out.pre = conj(requires)
 	out.post = fmt.Sprintf("fun %s => %s", f.resultPattern(conj(ensures)), conj(ensures))
-	out.mayPanic = f.mayPanic
+	out.mayPanic, out.mayBlock = f.mayPanic, f.mayBlock
+	if len(f.onPanic) > 0 {
+		out.onPanic = conj(f.onPanic)
+	}
 	out.heapContract = f.heapContract
 	out.defs = f.defs
 	out.binders, out.resultType = f.binderText, f.resultTypeText
@@ -406,7 +482,15 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 		base = fmt.Sprintf("arg%d", index)
 	}
 	n := leanName(base)
-	for i := 1; f.usedNames[n] || binderName.MatchString(base) && i == 1; i++ {
+	// The model's own variables, and a Go variable of an inner block, can
+	// still be in scope in Lean where Go reads a package-level name, so none
+	// of them takes a name that the function reads (issue #1202). A parameter
+	// and a variable of the outermost block hide their own name in Go too, but
+	// not the name that they get here instead. init takes a package variable
+	// that it writes as itself.
+	body, typ := f.outermost()
+	hides := obj != nil && (obj.Parent() == f.t.info.Scopes[typ] || obj.Parent() == f.t.pkg.Scope())
+	for i := 1; f.usedNames[n] || f.pkgNames[n] || !(hides && n == leanName(obj.Name())) && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
 		n = leanName(fmt.Sprintf("%s_%d", base, i))
 	}
 	f.usedNames[n] = true
@@ -416,10 +500,78 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 	return n
 }
 
+// packageName reports whether n is the Lean name of a package-level
+// declaration.
+func (t *translator) packageName(n string) bool {
+	for _, name := range t.pkg.Scope().Names() {
+		if leanName(name) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// outermost is the code of the function, and its type: the function
+// literal of a package variable has no function around it.
+func (f *funcCtx) outermost() (ast.Node, *ast.FuncType) {
+	if f.fd != nil {
+		return f.fd, f.fd.Type
+	}
+	if f.lit != nil {
+		return f.lit, f.lit.Type
+	}
+	return nil, nil
+}
+
+// readsPackageName reports whether n is the Lean name of a package-level
+// declaration that the function names, in its code or in a comment (an
+// invariant).
+func (f *funcCtx) readsPackageName(code ast.Node, n string) bool {
+	if f.pkgReads == nil && code != nil {
+		f.pkgReads = map[string]bool{}
+		scope := f.t.pkg.Scope()
+		ast.Inspect(code, func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok {
+				if o := f.t.info.Uses[id]; o != nil && o.Parent() == scope {
+					f.pkgReads[leanName(o.Name())] = true
+				}
+			}
+			return true
+		})
+		for _, file := range f.t.files {
+			for _, group := range file.Comments {
+				if group.Pos() < code.Pos() || group.End() > code.End() {
+					continue
+				}
+				for _, word := range identWord.FindAllString(group.Text(), -1) {
+					if scope.Lookup(word) != nil {
+						f.pkgReads[leanName(word)] = true
+					}
+				}
+			}
+		}
+	}
+	return f.pkgReads[n]
+}
+
+var identWord = regexp.MustCompile(`[\p{L}_][\p{L}\p{Nd}_]*`)
+
+// lambdaName is the name of the binder of a lambda that the model writes
+// around a term of the program: it must not hide a package-level name
+// (issue #1202). A Go name has no prime.
+func (t *translator) lambdaName(depth int) string {
+	n := fmt.Sprintf("s%d", depth)
+	if t.packageName(n) {
+		n += "'"
+	}
+	return n
+}
+
 // deferStmt records a defer statement. Go evaluates the function and its
 // arguments at the defer statement, and runs the call when the function
 // returns. The model runs it before each return; it does not run it on a
-// panic, which ends the program in the model (recover is not supported).
+// panic, which ends the program in the model. A defer of a function that calls
+// recover is not here: see recoverBody.
 //
 // A defer in a nested block that is not in a loop runs at most once, so its
 // call goes to a variable of its own, which does nothing until then
@@ -553,6 +705,12 @@ func hasGoto(body *ast.BlockStmt) bool {
 func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	t := f.t
 	call := s.Call
+	if t.anyRecovers(t.callee(call)) {
+		if t.recoverDefer(f.fd) == nil {
+			t.unsupported(s, "a deferred recover in this place")
+		}
+		return // checkRecoverDefer gave the reason
+	}
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
 		if place, _ := t.lockHavoc(call); place != nil {
 			t.unsupported(s, "defer of a Lock of a mutex that another goroutine can reach (the lock makes the struct that holds it unknown, and the model has no write after the return)")
@@ -748,7 +906,11 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	// The contract.
 	pre := conj(requires)
 	post := conj(ensures)
-	fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
+	if f.mayBlock {
+		fmt.Fprintf(&b, "\n/-- The contract of `%s`, if it returns (`//lean:may_block`). -/\n", fd.Name.Name)
+	} else {
+		fmt.Fprintf(&b, "\n/-- The contract of `%s`. -/\n", fd.Name.Name)
+	}
 	fmt.Fprintf(&b, "abbrev %s.spec : Prop :=\n", name)
 	call := name
 	// Name the type arguments: Lean cannot infer a type that only the
@@ -765,8 +927,6 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 	if f.heap {
 		return b.String() + f.heapSpecText(call, tbinders, binders, pre, post, resPat)
 	}
-	// With //lean:may_panic, the error postcondition is True: the function
-	// can panic, and the postcondition is true if it returns.
 	postFn := fmt.Sprintf("fun %s => %s", resPat, post)
 	if f.io {
 		// GoIO: the assertions take the world, and the contract holds for
@@ -774,9 +934,7 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 		pre = "fun _ => " + pre
 		postFn = fmt.Sprintf("fun %s _ => %s", resPat, post)
 	}
-	if f.mayPanic {
-		postFn += "; fun _ => True"
-	}
+	postFn += f.errorPost()
 	if all := append(tbinders, binders...); len(all) > 0 {
 		fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
 		fmt.Fprintf(&b, "    ⦃ %s ⦄ %s ⦃ %s ⦄\n", pre, call, postFn)
@@ -784,6 +942,27 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 		fmt.Fprintf(&b, "  ⦃ %s ⦄ %s ⦃ %s ⦄\n", pre, call, postFn)
 	}
 	return b.String()
+}
+
+// errorPost gives the error postcondition of the contract, after the
+// postcondition. With //lean:may_panic it is True: the function can panic, and
+// the postcondition is true if it returns. If it reaches a slice expression
+// that can go past the length, a proof must exclude that (reslice.go). With
+// //lean:on_panic it is the condition, for a panic. With only //lean:may_block
+// it permits the stop at the bound of a loop, and no panic. Without them there
+// is none: the function returns.
+func (f *funcCtx) errorPost() string {
+	switch {
+	case f.mayPanic && f.t.capTaint[f.t.funcObj(f.fd)]:
+		return "; GoError.mayPanic"
+	case f.mayPanic:
+		return "; fun _ => True"
+	case len(f.onPanic) > 0:
+		return "; GoError.onPanic (" + conj(f.onPanic) + ")"
+	case f.mayBlock:
+		return "; fun e => e = .blocked"
+	}
+	return ""
 }
 
 // heapSpecText gives the triple of the contract of a function in HeapM
@@ -813,10 +992,7 @@ func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, pos
 	for _, fr := range frame {
 		fmt.Fprintf(&b, " ∧\n        %s", atom(fr))
 	}
-	if f.mayPanic {
-		b.WriteString("; fun _ => True")
-	}
-	b.WriteString(" ⦄\n")
+	b.WriteString(f.errorPost() + " ⦄\n")
 	return b.String()
 }
 
@@ -845,12 +1021,16 @@ func (f *funcCtx) trustedDecl(name string, tbinders, binders, tparams, params []
 	return f.withContract(funcOut{name: name, params: append(tparams, params...), text: b.String(), trusted: true}, requires, ensures)
 }
 
-// inoutValues gives the current values of the slice parameters that the
-// function writes.
+// inoutValues gives the values of the parameters that the function writes, for
+// the caller: the current ones, or those from before p = nil.
 func (f *funcCtx) inoutValues() []string {
 	var vs []string
 	for _, p := range f.inout {
-		vs = append(vs, f.names[p])
+		v := f.names[p]
+		if kept := f.keptParams[p]; kept != "" {
+			v = fmt.Sprintf("(%s.getD %s)", kept, v)
+		}
+		vs = append(vs, v)
 	}
 	return vs
 }
@@ -978,9 +1158,29 @@ func (f *funcCtx) block(list []ast.Stmt, ind int) {
 	}
 }
 
+// printBuiltin translates print(…) and println(…). They write to the standard
+// error, which the model does not have, give no result and do not panic. So the
+// model only evaluates the arguments, which can panic. The text of another type
+// than a basic one has an address, or Go rejects it.
+func (f *funcCtx) printBuiltin(call *ast.CallExpr, ind int) {
+	t := f.t
+	for _, a := range call.Args {
+		if _, ok := types.Default(t.info.Types[a].Type).Underlying().(*types.Basic); !ok || isNil(t.info, a) {
+			t.unsupported(a, "an argument of print or println that is not a number, a string or a bool")
+			continue
+		}
+		if v := f.value(a); containsBind(v) {
+			f.line(ind, "let _ ← pure "+atom(v))
+		}
+	}
+}
+
 func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	t := f.t
 	f.curInd = ind
+	if f.isRecoverStmt(s) {
+		return // the parameter panicking has the value
+	}
 	switch s := s.(type) {
 	case *ast.EmptyStmt:
 	case *ast.BlockStmt:
@@ -1024,6 +1224,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 				f.deleteStmt(call, ind)
 				return
 			}
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok && (b.Name() == "print" || b.Name() == "println") {
+				f.printBuiltin(call, ind)
+				return
+			}
 		}
 		if f.longestStmt(call, ind) {
 			return
@@ -1056,13 +1260,18 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		f.switchStmt(s, ind)
 	case *ast.BranchStmt:
 		switch {
+		case t.jumps.named[s]:
+			f.line(ind, "break")
 		case s.Label != nil:
-			t.unsupported(s, "labels")
+			t.unsupported(s, f.labelsWhy())
 		case s.Tok == token.BREAK && f.breaksSelect():
 			// The select around it has the error.
 		case s.Tok == token.BREAK && f.switches > 0:
 			t.unsupported(s, "break in a switch")
 		case (s.Tok == token.BREAK || s.Tok == token.CONTINUE) && f.loops > 0:
+			if s.Tok == token.CONTINUE && f.post != nil {
+				f.stmt(f.post, ind)
+			}
 			f.line(ind, s.Tok.String())
 		default:
 			t.unsupported(s, s.Tok.String())
@@ -1083,7 +1292,12 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.DeferStmt:
 		f.deferStmt(s, ind)
 	case *ast.LabeledStmt:
-		t.unsupported(s, "labels")
+		if t.jumps.why[f.fd] == "" && f.lit == nil {
+			// The label of a loop that a break in a switch leaves.
+			f.stmt(s.Stmt, ind)
+			return
+		}
+		t.unsupported(s, f.labelsWhy())
 		f.inside(func() { f.stmt(s.Stmt, ind) })
 	case *ast.TypeSwitchStmt:
 		f.typeSwitch(s, ind)
@@ -1255,6 +1469,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
 			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
+		if call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr); ok && isBuiltinCall(t.info, call, "copy") && isIdent(s.Lhs[0]) {
+			// n += copy(dst, src): copy writes no variable n, so the order of
+			// the two does not matter.
+			f.callWithWriteBack(call, nil, ind)
+			if f.hoisted == nil {
+				f.hoisted = map[*ast.CallExpr]string{}
+			}
+			f.hoisted[call] = f.lastCallResult + ".1"
+		}
 		f.bindIndexes(s.Lhs[0], ind)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
@@ -1422,7 +1645,9 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		case isNew(l) != nil:
 			f.let(isNew(l), l, f.valueAs(s.Rhs[0], isNew(l).Type()), ind)
 		default:
-			f.assign(l, f.valueAs(s.Rhs[0], t.info.Types[l].Type), ind)
+			v := f.valueAs(s.Rhs[0], t.info.Types[l].Type)
+			f.keepParam(l, ind)
+			f.assign(l, v, ind)
 		}
 		return
 	}
@@ -1452,13 +1677,25 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	vals := make([]string, len(s.Rhs))
 	for i, r := range s.Rhs {
 		tn := f.tmp("t")
-		v := f.value(r)
-		if l := s.Lhs[i]; !isBlank(l) && isNew(l) == nil {
-			if lt := t.lhsType(l); lt != nil {
-				v = f.valueAs(r, lt)
-			}
+		var lt, ty types.Type
+		if l := s.Lhs[i]; isNew(l) != nil {
+			ty = isNew(l).Type()
+		} else if !isBlank(l) {
+			lt = t.lhsType(l)
+			ty = lt
 		}
-		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
+		var v string
+		if lt != nil {
+			v = f.valueAs(r, lt) // nil has no type without the variable
+		} else {
+			v = f.value(r)
+		}
+		as := ""
+		if t.info.Types[r].Value != nil && ty != nil && isInteger(ty) {
+			// Lean can take a number with no type for a Nat.
+			as = " : " + t.leanType(ty, r)
+		}
+		f.line(ind, fmt.Sprintf("let %s%s := %s", tn, as, v))
 		vals[i] = tn
 	}
 	for i, l := range s.Lhs {
@@ -1467,6 +1704,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		case isNew(l) != nil:
 			f.let(isNew(l), l, vals[i], ind)
 		default:
+			f.keepParam(l, ind)
 			f.assign(l, vals[i], ind)
 		}
 	}
@@ -1518,11 +1756,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 			i = tn
 		}
-		kind := byte('i')
 		if isMap(t.info.Types[x.X].Type) {
-			kind = 'm'
+			return root, append(steps, step{kind: 'm', index: atom(i)}), ok
 		}
-		return root, append(steps, step{kind: kind, index: atom(i)}), ok
+		return root, append(steps, step{kind: 'i', index: f.toIndex(x.Index, atom(i))}), ok
 	case *ast.StarExpr:
 		root, steps, ok := f.path(x.X, ind)
 		return root, append(steps, step{kind: 'd'}), ok
@@ -1663,33 +1900,33 @@ func (f *funcCtx) pathRoot(e ast.Expr) (*ast.Ident, bool, bool) {
 }
 
 // update gives a GoM term that changes the part of cur at the steps to value.
-func update(cur string, steps []step, value string, depth int) string {
+func (t *translator) update(cur string, steps []step, value string, depth int) string {
 	if len(steps) == 0 {
 		return "pure " + atom(value)
 	}
 	st := steps[0]
-	v := fmt.Sprintf("s%d", depth)
+	v := t.lambdaName(depth)
 	switch st.kind {
 	case 'f':
 		if len(steps) == 1 {
 			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
 		}
-		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
+		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, t.update(cur+"."+st.name, steps[1:], value, depth+1))
 	case 'm':
 		// Go does not permit m[k].f = v: an entry is not addressable. It
 		// permits a write through a slice or a pointer in an entry,
 		// m[k].items[0] = v: the model writes the value of the entry.
 		if len(steps) > 1 {
-			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
+			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, t.update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
 		}
 		return fmt.Sprintf("%s.insert %s %s", atom(cur), st.index, atom(strip(value)))
 	case 'i':
 		if len(steps) == 1 {
 			return fmt.Sprintf("%s.set %s %s", atom(cur), st.index, atom(strip(value)))
 		}
-		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, t.update(v, steps[1:], value, depth+1))
 	default:
-		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, t.update(v, steps[1:], value, depth+1))
 	}
 }
 
@@ -1736,7 +1973,7 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 		f.line(ind, fmt.Sprintf("%s := %s", base, v))
 		return
 	}
-	f.line(ind, fmt.Sprintf("%s ← %s", base, update(base, steps, value, 0)))
+	f.line(ind, fmt.Sprintf("%s ← %s", base, f.t.update(base, steps, value, 0)))
 }
 
 // swapIdiom translates a[i], a[j] = a[j], a[i] to a swap, which keeps the
@@ -1766,7 +2003,7 @@ func (f *funcCtx) swapIdiom(s *ast.AssignStmt, ind int) bool {
 		return false
 	}
 	a := f.ident(a1)
-	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, atom(f.value(i1)), atom(f.value(i2))))
+	f.line(ind, fmt.Sprintf("%s ← %s.swap %s %s", a, a, f.index(i1), f.index(i2)))
 	return true
 }
 
@@ -1948,6 +2185,9 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
 	for k, a := range args {
+		if isNil(t.info, a) {
+			continue // nil has no memory, so the function wrote nothing to it
+		}
 		if _, isPart := ast.Unparen(a).(*ast.SliceExpr); t.stateWrite(call) != nil && !isPart {
 			// A variable, or a field of a struct: b.buf.WriteString(s).
 			f.assign(a, r+proj(nres+k, total), ind)
@@ -2161,6 +2401,8 @@ func (f *funcCtx) checkAliasing() {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
+			} else if se, ok := ast.Unparen(e).(*ast.SliceExpr); ok && f.ownedArrayMove(se) {
+				// T{b: buf[:]}, where nothing names buf after it.
 			} else if isView(e) && isSliceType(e) {
 				if rule := f.ruleOfKeptView(f.viewRoot(e), at); !copyOK(rule) || !f.localView(e) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
@@ -2236,7 +2478,7 @@ func (f *funcCtx) checkAliasing() {
 				// move (issue #87): the caller knows what the result
 				// shares (findResShares).
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					if f.ownedArrayReturn(se) {
+					if f.ownedArrayMove(se) {
 						// A full slice of an owned value array is new storage
 						// for the caller and has no spare capacity.
 					} else if f.paramView(se) {
@@ -2272,7 +2514,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2506,19 +2748,6 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	if s.Init != nil {
 		f.stmt(s.Init, ind)
 	}
-	if s.Post != nil {
-		ast.Inspect(s.Body, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
-				return false
-			case *ast.BranchStmt:
-				if n.Tok == token.CONTINUE {
-					f.t.unsupported(n, "continue in a for loop with a post statement")
-				}
-			}
-			return true
-		})
-	}
 	cond, exitCond := "true", "true"
 	if s.Cond != nil {
 		cond = f.cond(s.Cond)
@@ -2550,18 +2779,35 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// condition was evaluated without a panic, so the divisor is not zero.
 	checkInBody := strings.Contains(cond, "(←")
 	f.loopInd = ind
-	invs, dec := f.loopContracts(s, s.Body.Lbrace, false)
+	var invs []string
+	var dec string
+	if reg := f.t.jumps.regions[s]; reg != nil {
+		invs, dec = f.regionContracts(s, reg)
+	} else {
+		invs, dec = f.loopContracts(s, s.Body.Lbrace, false)
+	}
+	facts := f.enterLoop(s, invs, dec, s.Post)
+	invs = f.jumpInvariants(s, invs, s.Body, exitCond)
 	hasExit := loopHasExit(s, s.Body)
 	if !hasExit && exitCond != "" {
 		// When the loop ends, the condition is false.
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
+	invs = f.untilReturn(invs, s.Body)
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
 	invs = append(invs, f.deferInvariant(s)...)
 	inv := "True"
 	if len(invs) > 0 {
 		inv = strings.Join(invs, " ∧\n"+strings.Repeat("  ", ind+3))
+	}
+	turns := ""
+	if dec == "" {
+		// //lean:may_block: an unknown bound (mayblock.go).
+		f.canBlock = true
+		turns = f.tmp("turns")
+		dec = turns
+		f.line(ind, fmt.Sprintf("let mut %s := loopBound", turns))
 	}
 	if checkInBody {
 		f.line(ind, "while true")
@@ -2573,19 +2819,67 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
-	saved := f.switches
-	f.switches = 0
+	saved, savedPost := f.switches, f.post
+	f.switches, f.post = 0, s.Post
+	f.saveMeasure(facts, ind+1)
+	if turns != "" {
+		f.line(ind+1, fmt.Sprintf("%s ← loopTurn %s", turns, turns))
+	}
 	if checkInBody {
 		f.line(ind+1, "if ¬ "+atom(cond)+" then")
 		f.line(ind+2, "break")
 	}
 	f.block(s.Body.List, ind+1)
-	if s.Post != nil {
+	n := len(s.Body.List)
+	if s.Post != nil && (n == 0 || !isJump(s.Body.List[n-1])) {
 		f.stmt(s.Post, ind+1)
 	}
-	f.switches = saved
+	f.switches, f.post = saved, savedPost
 	f.loops--
 	f.afterLoop(s.Body, ind)
+}
+
+// dropEndBreaks removes each break that a case of a switch ends with: it goes
+// where the end of the case goes. This is done before the translator's
+// analyses. A break before other code of the case is an error (stmt).
+func dropEndBreaks(f *ast.File) {
+	var drop func(list []ast.Stmt) []ast.Stmt
+	drop = func(list []ast.Stmt) []ast.Stmt {
+		if len(list) == 0 {
+			return list
+		}
+		last := len(list) - 1
+		switch s := list[last].(type) {
+		case *ast.BranchStmt:
+			if s.Tok == token.BREAK && s.Label == nil {
+				return drop(list[:last])
+			}
+		case *ast.BlockStmt:
+			s.List = drop(s.List)
+		case *ast.IfStmt:
+			s.Body.List = drop(s.Body.List)
+			if s.Else != nil {
+				drop([]ast.Stmt{s.Else})
+			}
+		}
+		return list
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		var body *ast.BlockStmt
+		switch n := n.(type) {
+		case *ast.SwitchStmt:
+			body = n.Body
+		case *ast.TypeSwitchStmt:
+			body = n.Body
+		default:
+			return true
+		}
+		for _, c := range body.List {
+			cc := c.(*ast.CaseClause)
+			cc.Body = drop(cc.Body)
+		}
+		return true
+	})
 }
 
 func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
@@ -2594,7 +2888,6 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 	}
 	tag := ""
 	if s.Tag != nil {
-		f.checkReflectSwitch(s)
 		f.hoistAcquire(ind, nil, s.Tag)
 		f.hoistInout(ind, nil, nil, s.Tag)
 		tag = f.value(s.Tag)
@@ -2636,7 +2929,7 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 			}
 			f.hoistAs(cc.List[0], ind)
 		}
-		f.line(ind, kw+" "+f.caseCond(cc, tag)+" then")
+		f.line(ind, kw+" "+f.caseCond(cc, s.Tag, tag)+" then")
 		f.block(cc.Body, ind+1)
 	}
 	if def != nil {
@@ -2658,15 +2951,15 @@ func (f *funcCtx) switchStmt(s *ast.SwitchStmt, ind int) {
 // action in its expressions after the first, is a plain condition, and
 // the other cases test each expression after the first in a branch of
 // its own, as || does.
-func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
+func (f *funcCtx) caseCond(cc *ast.CaseClause, tag ast.Expr, tagVal string) string {
 	var conds []val
 	for _, e := range cc.List {
 		if isNil(f.t.info, e) {
 			conds = append(conds, val{s: f.t.unsupportedFix(e, "case nil in a switch", "case nil in a switch", "Write if x == nil { … } in place of the case.")})
 			continue
 		}
-		if tag != "" {
-			conds = append(conds, val{s: fmt.Sprintf("%s = %s", tag, atom(f.value(e))), prop: true})
+		if tag != nil {
+			conds = append(conds, f.binary(f.tagEquals(tag, tagVal, e)))
 		} else {
 			conds = append(conds, f.expr(e))
 		}
@@ -2696,6 +2989,20 @@ func (f *funcCtx) caseCond(cc *ast.CaseClause, tag string) string {
 		rest = val{s: fmt.Sprintf("(← if %s then pure true else (do return %s))", strip(conds[i].s), ys)}
 	}
 	return strip(rest.s)
+}
+
+// tagEquals gives the comparison tag == e that Go makes for the case e of a
+// switch, so that a case has each check that == has (issue #1142). The value
+// of the tag, tagVal, is evaluated before the cases, so a name at the place of
+// the case stands for it.
+func (f *funcCtx) tagEquals(tag ast.Expr, tagVal string, e ast.Expr) *ast.BinaryExpr {
+	id := &ast.Ident{NamePos: e.Pos(), Name: "tag"}
+	f.t.info.Types[id] = f.t.info.Types[tag]
+	if f.pre == nil {
+		f.pre = map[ast.Expr]string{}
+	}
+	f.pre[id] = tagVal
+	return &ast.BinaryExpr{X: id, OpPos: e.Pos(), Op: token.EQL, Y: e}
 }
 
 // terminates tells if a list of statements ends with a terminating statement
@@ -3013,7 +3320,14 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, true)
 	f.rangeCounter = ""
+	facts := f.enterLoop(s, invs, dec, nil)
+	invs = f.jumpInvariants(s, invs, s.Body, fmt.Sprintf("%s < %s", counter, n))
+	invs = f.untilReturn(invs, s.Body)
 	auto := []string{fmt.Sprintf("(0 ≤ %s.toInt ∧ %s.toInt ≤ %s.toInt)", counter, counter, n)}
+	if v := t.info.Types[s.X].Value; src == "" && (v == nil || constant.Sign(v) < 0) {
+		// A range over a negative number has no turns.
+		auto[0] = fmt.Sprintf("(0 ≤ %s.toInt ∧ (%s.toInt ≤ %s.toInt ∨ %s.toInt = 0))", counter, counter, n, counter)
+	}
 	if src != "" {
 		auto = append(auto, fmt.Sprintf("((%s.size : Int) = %s.toInt)", src, n))
 	}
@@ -3033,8 +3347,9 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
-	saved := f.switches
-	f.switches = 0
+	saved, savedPost := f.switches, f.post
+	f.switches, f.post = 0, nil
+	f.saveMeasure(facts, ind+1)
 	if pairs {
 		if keyObj != nil || valObj != nil {
 			e := f.tmp("e")
@@ -3070,7 +3385,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	}
 	f.line(ind+1, fmt.Sprintf("%s := %s + 1", counter, counter))
 	f.block(s.Body.List, ind+1)
-	f.switches = saved
+	f.switches, f.post = saved, savedPost
 	f.loops--
 	f.afterLoop(s.Body, ind)
 	_ = elem
@@ -3155,6 +3470,19 @@ func rangeCallOf(t *translator, e ast.Expr) *ast.CallExpr {
 			return nil
 		}
 	}
+}
+
+// untilReturn makes the invariants invs of a loop hold only until a return in
+// its body, if the function writes a parameter: the code can write it just
+// before the return, and after that only the contract matters (retPost).
+func (f *funcCtx) untilReturn(invs []string, body *ast.BlockStmt) []string {
+	if f.retVar == "" || len(f.inout) == 0 || !hasReturn(body) {
+		return invs
+	}
+	if len(invs) > 0 {
+		invs = []string{fmt.Sprintf("(%s = none → %s)", f.retVar, atom(conj(invs)))}
+	}
+	return append(invs, fmt.Sprintf("(¬ done → %s = none)", f.retVar))
 }
 
 // retInvariants gives the invariants of a loop about the return variable:

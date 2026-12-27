@@ -368,6 +368,7 @@ func (t *translator) heapDirect(n ast.Node) bool {
 // findInputs).
 func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 	t.heapFuncs = map[*types.Func]bool{}
+	t.findCodeRuns()
 	if t.opts.Imported || t.hasTrusted() {
 		t.findStateUses()
 	} else {
@@ -376,6 +377,7 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 	t.findInputs(funcs, t.unseenInputs(funcs))
 	for _, fd := range funcs {
 		if u := t.trustedState(fd); u != nil && u.uses {
+			t.openState(t.funcObj(fd), u)
 			t.heapFuncs[t.funcObj(fd)] = true // also by a call that the loop below misses
 		}
 	}
@@ -415,19 +417,33 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 // A map compares keys using Go equality, including fields and array
 // elements. Only heap pointers retain their address in the model (#336).
 func (t *translator) keyNeedsPointerIdentity(ty types.Type) bool {
+	return t.needsPointerIdentity(ty, true)
+}
+
+// hasNonHeapPointer reports whether comparing values of ty with == or !=
+// would compare a pointer that is not to a //lean:heap type (issue #1177).
+// Unlike keyNeedsPointerIdentity, it does not reject an uninstantiated type
+// parameter (#1122).
+func (t *translator) hasNonHeapPointer(ty types.Type) bool {
+	return t.needsPointerIdentity(ty, false)
+}
+
+func (t *translator) needsPointerIdentity(ty types.Type, typeParam bool) bool {
 	ty = t.substType(ty)
-	if _, ok := types.Unalias(ty).(*types.TypeParam); ok {
-		// A comparable type parameter can be instantiated with a pointer.
-		return true
+	if typeParam {
+		if _, ok := types.Unalias(ty).(*types.TypeParam); ok {
+			// A comparable type parameter can be instantiated with a pointer.
+			return true
+		}
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Pointer:
 		return !isHeapPtr(ty)
 	case *types.Array:
-		return u.Len() != 0 && t.keyNeedsPointerIdentity(u.Elem())
+		return u.Len() != 0 && t.needsPointerIdentity(u.Elem(), typeParam)
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
-			if t.keyNeedsPointerIdentity(u.Field(i).Type()) {
+			if t.needsPointerIdentity(u.Field(i).Type(), typeParam) {
 				return true
 			}
 		}
@@ -507,6 +523,7 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	}
 	walk(fd.Body, false)
 	t.checkNodeContainers(fd.Body)
+	t.checkUnseenCode(fd)
 }
 
 // nodeContainer tells if e is a slice or a map in a node of the heap: a
@@ -528,6 +545,11 @@ func (t *translator) nodeContainer(e ast.Expr) bool {
 // range, or `p.s = append(p.s, …)`. A copy of it would share the memory of
 // the node, and the model would copy it.
 func (t *translator) checkNodeContainers(body ast.Node) {
+	t.nodeContainerUses(body, func(at ast.Expr, what string) { t.heapNeeds(at, what) })
+}
+
+// nodeContainerUses calls report for each use that checkNodeContainers rejects.
+func (t *translator) nodeContainerUses(body ast.Node, report func(at ast.Expr, what string)) {
 	ok := map[ast.Expr]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -577,7 +599,7 @@ func (t *translator) checkNodeContainers(body ast.Node) {
 			return true
 		}
 		if !ok[ast.Unparen(e)] {
-			t.heapNeeds(e, "a slice or a map of a //lean:heap node used other than by an index, len, delete, a range, a comparison with nil or an append to itself (a copy would share the memory of the node)")
+			report(e, "a slice or a map of a //lean:heap node used other than by an index, len, delete, a range, a comparison with nil or an append to itself (a copy would share the memory of the node)")
 		}
 		return true
 	})
@@ -589,7 +611,7 @@ func (t *translator) checkNodeContainers(body ast.Node) {
 		}
 		for i, l := range as.Lhs {
 			if t.nodeContainer(l) && !t.freshContainer(as.Rhs[i], l) {
-				t.heapNeeds(as.Rhs[i], "a slice or a map that is not new, written to a //lean:heap node (it would share memory with the node)")
+				report(as.Rhs[i], "a slice or a map that is not new, written to a //lean:heap node (it would share memory with the node)")
 			}
 		}
 		return true
@@ -767,7 +789,8 @@ func (f *funcCtx) heapAssign(l ast.Expr, value string, ind int) bool {
 		f.line(ind, fmt.Sprintf("Heap.store %s %s", atom(p), atom(strip(value))))
 		return true
 	}
-	f.line(ind, fmt.Sprintf("Heap.modify %s (fun s0 => %s)", atom(p), update("s0", steps, value, 1)))
+	s0 := f.t.lambdaName(0)
+	f.line(ind, fmt.Sprintf("Heap.modify %s (fun %s => %s)", atom(p), s0, f.t.update(s0, steps, value, 1)))
 	return true
 }
 
@@ -983,6 +1006,8 @@ func (t *translator) heapWriteTarget(l ast.Expr) (*types.TypeName, string) {
 			}
 			e = ast.Unparen(x.X)
 		case *ast.IndexExpr:
+			e = ast.Unparen(x.X)
+		case *ast.SliceExpr:
 			e = ast.Unparen(x.X)
 		case *ast.StarExpr:
 			if tn := heapPtrElem(t.typeOf(x.X)); tn != nil {

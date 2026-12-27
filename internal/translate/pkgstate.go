@@ -11,7 +11,7 @@ package translate
 //
 //	structure Mem where
 //	  world : World := {}
-//	  count : Int64 := (GoM.valueD initVars 0)
+//	  count : Int64 := (GoM.valueD initVars (GoM.initFailed "p"))
 //
 // The initial value of a field is the value of the variable after its
 // declared value and the init functions (init.go): `{}` is the state of the
@@ -323,7 +323,7 @@ func (f *funcCtx) stateAssign(l ast.Expr, value string, ind int) bool {
 		cur := f.tmp("cur")
 		f.line(ind, fmt.Sprintf("let %s := (← get).%s", cur, fld))
 		nv := f.tmp("v")
-		f.line(ind, fmt.Sprintf("let %s ← %s", nv, update(cur, steps, value, 0)))
+		f.line(ind, fmt.Sprintf("let %s ← %s", nv, f.t.update(cur, steps, value, 0)))
 		value = nv
 	} else if containsBind(value) {
 		tn := f.tmp("v")

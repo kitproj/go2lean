@@ -807,3 +807,113 @@ func ReuseTwice() int {
 	p.a = append(p.a[:2][1:], 5)
 	return b[2]
 }
+
+type Buf struct {
+	b []int
+	n int
+}
+
+func shift(src, dst []int) int {
+	dst[0] = 1
+	dst[1] = src[0]
+	return 0
+}
+
+// The writes of a call in an assignment are not those of the assignment.
+
+func (x *Buf) Define() int {
+	t := x.b
+	n := shift(t, x.b)
+	return n
+}
+
+func (x *Buf) Assign() {
+	t := x.b
+	x.n = shift(t, x.b) + 1
+}
+
+func (x *Buf) Blank() {
+	t := x.b
+	_ = shift(t, x.b)
+}
+
+// A result is a pointer to a field of the struct that the other result has, and
+// a is a second name of x (issue #1269).
+
+type Num struct{ n int }
+
+func partOf() (*int, *Num) {
+	x := &Num{}
+	a := x
+	return &x.n, a
+}
+
+func PartOf() int {
+	p, a := partOf()
+	*p = 9
+	return a.n
+}
+
+func ofPart() (*Num, *int) {
+	x := &Num{}
+	a := x
+	return x, &a.n
+}
+
+func OfPart() int {
+	a, p := ofPart()
+	a.n = 9
+	return *p
+}
+
+// A swap moves the memory: after it, y is the second name of b and not of a.
+
+func reuseThree() ([]int, []int, []int) {
+	s := []int{1, 2}
+	return s, s, []int{3, 4}
+}
+
+func SwapRead() int {
+	a, y, b := reuseThree()
+	a, b = b, a
+	y[0] = 5
+	return b[0]
+}
+
+func RotateRead() int {
+	a, y, b := reuseThree()
+	c := []int{6, 7}
+	a, b, c = c, a, b
+	y[0] = 5
+	return b[0]
+}
+
+// If a and b are the same, r[a] and r[c] get one element.
+func RotateSame(a, b, c int) int {
+	r := [][]int{{3}, {1}, {2}}
+	r[a], r[b], r[c] = r[c], r[a], r[b]
+	r[a][0] = 9
+	return r[c][0]
+}
+
+func SwapLoop() int {
+	a, y, b := reuseThree()
+	r := [][]int{a, y, b}
+	for i := range 3 {
+		r[0], r[i] = r[i], r[0]
+	}
+	r[2][0] = 5
+	return r[0][0]
+}
+
+// The same with a result of a function (issue #963).
+func sameBytes(b []byte) []byte { return b }
+
+func SwapNew() byte {
+	b := []byte{7}
+	p := sameBytes(b)
+	q := []byte{1}
+	p, q = q, p
+	b[0]++
+	return q[0]
+}
