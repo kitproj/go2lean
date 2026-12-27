@@ -181,6 +181,15 @@ def main (args : List String) : IO UInt32 := do
     | _ => false
   let thms := env.constants.toList.filterMap fun (n, ci) =>
     if isThm ci && !n.isInternalDetail && checked n then some n else none
+  -- An axiom F.trusted is a trusted contract if go2lean made it: a module that
+  -- a person wrote, such as a proof file, can use the name too.
+  let isTrusted : Name → Bool := fun a =>
+    a.isStr && a.getString! == "trusted" &&
+      match env.getModuleIdxFor? a with
+      | some i =>
+        let m := env.header.moduleNames[i.toNat]!
+        m.isStr && m.getString!.endsWith "_gen"
+      | none => false
   let mut bad := 0
   let mut trusted : Array Name := #[]
   let mut clean : NameHashSet := {}
@@ -193,9 +202,9 @@ def main (args : List String) : IO UInt32 := do
     -- A trusted contract (//lean:trusted) is an axiom F.trusted. It is
     -- permitted, and listed below.
     for a in axs do
-      if a.isStr && a.getString! == "trusted" && !trusted.contains a then
+      if isTrusted a && !trusted.contains a then
         trusted := trusted.push a
-    let extra := axs.filter fun a => !allowedAxioms.contains a && !(a.isStr && a.getString! == "trusted")
+    let extra := axs.filter fun a => !allowedAxioms.contains a && !isTrusted a
     unless extra.isEmpty do
       IO.eprintln s!"{n} uses {extra.toList}"
       bad := bad + 1
@@ -209,7 +218,7 @@ def main (args : List String) : IO UInt32 := do
   for n in specs do
     let c := n.getPrefix ++ `correct
     -- A trusted contract has the axiom F.trusted instead of a proof.
-    unless env.contains c || env.contains (n.getPrefix ++ `trusted) do
+    unless env.contains c || isTrusted (n.getPrefix ++ `trusted) do
       IO.eprintln s!"{n} has no proof {c}"
       unproved := unproved + 1
   IO.println s!"checked {thms.length} theorems, {bad} with sorry or other axioms"

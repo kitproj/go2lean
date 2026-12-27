@@ -54,6 +54,12 @@ structure reuse where
   a : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type twoRows struct` -/
+structure twoRows where
+  a : (Slice Int64) := default
+  b : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `var Quiet` (no function changes it) -/
 def Quiet : (Option ((Slice Int64) → GoM Unit)) :=
   some (fun (v : (Slice Int64)) => do
@@ -446,7 +452,94 @@ def ReusePairRead : GoM Int64 := do
 abbrev ReusePairRead.spec : Prop :=
   ⦃ True ⦄ ReusePairRead ⦃ fun _ => True ⦄
 
-/-- `func SwapFirst() int` (input.go:262) -/
+/-- `func newRows() [][]int` (input.go:258) -/
+def newRows : GoM (Slice (Slice Int64)) := do
+  return (Slice.ofList [(Slice.ofList [0] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64))] : (Slice (Slice Int64)))
+
+/-- The contract of `newRows`. -/
+abbrev newRows.spec : Prop :=
+  ⦃ True ⦄ newRows ⦃ fun _ => True ⦄
+
+/-- `func RangeNewRows() int` (input.go:263) -/
+def RangeNewRows : GoM Int64 := do
+  let mut n : Int64 := 0
+  let xs := (← newRows)
+  let n_1 := xs.len
+  let mut i : Int64 := 0
+  while i < n_1
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+        ((xs.size : Int) = n_1.toInt) ∧
+        (done → ¬ i < n_1)
+    decreasing (n_1.toInt - i.toInt).toNat
+  do
+    let mut p : (Slice Int64) := (← xs.get i)
+    i := i + 1
+    let v := (← p.get 0) + (5 : Int64)
+    p ← p.set 0 v
+    n := n + (← p.get 0)
+  return n
+
+/-- The contract of `RangeNewRows`. -/
+abbrev RangeNewRows.spec : Prop :=
+  ⦃ True ⦄ RangeNewRows ⦃ fun _ => True ⦄
+
+/-- `func oneRow() [][]int` (input.go:272) -/
+def oneRow : GoM (Slice (Slice Int64)) := do
+  let s : (Slice Int64) := (← (Slice.make 1 : GoM (Slice Int64)))
+  return (Slice.ofList [s, s] : (Slice (Slice Int64)))
+
+/-- The contract of `oneRow`. -/
+abbrev oneRow.spec : Prop :=
+  ⦃ True ⦄ oneRow ⦃ fun _ => True ⦄
+
+/-- `func RangeRead() int` (input.go:278) -/
+def RangeRead : GoM Int64 := do
+  let mut n : Int64 := 0
+  let xs := (← oneRow)
+  let n_1 := xs.len
+  let mut i : Int64 := 0
+  while i < n_1
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+        ((xs.size : Int) = n_1.toInt) ∧
+        (done → ¬ i < n_1)
+    decreasing (n_1.toInt - i.toInt).toNat
+  do
+    let p : (Slice Int64) := (← xs.get i)
+    i := i + 1
+    n := n + (← p.get 0)
+  return n
+
+/-- The contract of `RangeRead`. -/
+abbrev RangeRead.spec : Prop :=
+  ⦃ True ⦄ RangeRead ⦃ fun _ => True ⦄
+
+/-- `func CopyInts() int` (input.go:287) -/
+def CopyInts : GoM Int64 := do
+  let a : (Slice Int64) := (Slice.ofList [1] : (Slice Int64))
+  let mut b : (Slice Int64) := (Slice.ofList [0] : (Slice Int64))
+  let r ← Go2Lean.Slice.copyInto b a
+  b := r.2
+  let n : Int64 := r.1
+  b ← b.set 0 5
+  return (← a.get 0) * n
+
+/-- The contract of `CopyInts`. -/
+abbrev CopyInts.spec : Prop :=
+  ⦃ True ⦄ CopyInts ⦃ fun _ => True ⦄
+
+/-- `func PointerTwo() int` (input.go:297) -/
+def PointerTwo : GoM Int64 := do
+  let mut t : twoRows := ({ a := (← (Slice.make 1 : GoM (Slice Int64))), b := (← (Slice.make 1 : GoM (Slice Int64))) } : twoRows)
+  t ← (do return { t with a := (← t.a.set 0 5) })
+  return (← t.b.get 0) + (← t.a.get 0)
+
+/-- The contract of `PointerTwo`. -/
+abbrev PointerTwo.spec : Prop :=
+  ⦃ True ⦄ PointerTwo ⦃ fun _ => True ⦄
+
+/-- `func SwapFirst() int` (input.go:308) -/
 def SwapFirst : GoM Int64 := do
   let mut r : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [3] : (Slice Int64)), (Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64))] : (Slice (Slice Int64)))
   let n : Int64 := 3
@@ -469,7 +562,7 @@ def SwapFirst : GoM Int64 := do
 abbrev SwapFirst.spec : Prop :=
   ⦃ True ⦄ SwapFirst ⦃ fun _ => True ⦄
 
-/-- `func BubbleSort() int` (input.go:273) -/
+/-- `func BubbleSort() int` (input.go:319) -/
 def BubbleSort : GoM Int64 := do
   let mut r : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [3] : (Slice Int64)), (Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64))] : (Slice (Slice Int64)))
   let mut i : Int64 := 0
@@ -497,7 +590,7 @@ def BubbleSort : GoM Int64 := do
 abbrev BubbleSort.spec : Prop :=
   ⦃ True ⦄ BubbleSort ⦃ fun _ => True ⦄
 
-/-- `func insertionSort(r [][]int)` (input.go:291) -/
+/-- `func insertionSort(r [][]int)` (input.go:337) -/
 def insertionSort (r : (Slice (Slice Int64))) : GoM (Slice (Slice Int64)) := do
   let mut r_1 := r
   let mut i : Int64 := 1
@@ -524,7 +617,7 @@ abbrev insertionSort.spec : Prop :=
   ∀ (r : (Slice (Slice Int64))),
     ⦃ True ⦄ insertionSort r ⦃ fun r' => (r'.size : Int) = (r.size : Int) ⦄
 
-/-- `func InsertionSort() int` (input.go:304) -/
+/-- `func InsertionSort() int` (input.go:350) -/
 def InsertionSort : GoM Int64 := do
   let mut r : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [3] : (Slice Int64)), (Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64))] : (Slice (Slice Int64)))
   let r_1 ← insertionSort r
@@ -536,7 +629,7 @@ def InsertionSort : GoM Int64 := do
 abbrev InsertionSort.spec : Prop :=
   ⦃ True ⦄ InsertionSort ⦃ fun _ => True ⦄
 
-/-- `func RotateThree(j int) int` (input.go:313) -/
+/-- `func RotateThree(j int) int` (input.go:359) -/
 def RotateThree (j : Int64) : GoM Int64 := do
   let mut r : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [3] : (Slice Int64)), (Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64)), (Slice.ofList [4] : (Slice Int64))] : (Slice (Slice Int64)))
   let t := (← r.get (j + (1 : Int64)))
@@ -553,7 +646,7 @@ abbrev RotateThree.spec : Prop :=
   ∀ (j : Int64),
     ⦃ (0 ≤ j.toInt) ∧ (j.toInt < 2) ⦄ RotateThree j ⦃ fun _ => True ⦄
 
-/-- `func SwapTwo(i int, j int) int` (input.go:322) -/
+/-- `func SwapTwo(i int, j int) int` (input.go:368) -/
 def SwapTwo (i : Int64) (j : Int64) : GoM Int64 := do
   let mut r : (Slice reuse) := (Slice.ofList [({ a := (Slice.ofList [1] : (Slice Int64)) } : reuse), ({ a := (Slice.ofList [2] : (Slice Int64)) } : reuse)] : (Slice reuse))
   let mut q : (Slice reuse) := (Slice.ofList [({ a := (Slice.ofList [3] : (Slice Int64)) } : reuse), ({ a := (Slice.ofList [4] : (Slice Int64)) } : reuse)] : (Slice reuse))

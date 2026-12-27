@@ -1084,6 +1084,9 @@ func (f *funcCtx) findMutable() {
 			if isBuiltinCall(f.t.info, s, "copy") && len(s.Args) == 2 {
 				mark(s.Args[0]) // copy(dst, src) gives the new dst
 			}
+			if isBuiltinCall(f.t.info, s, "clear") {
+				mark(s.Args[0]) // clear(s) gives the new s
+			}
 			// errors.As(err, &v) writes v.
 			if isPkgFunc(f.t.info, s, "errors", "As") && len(s.Args) == 2 {
 				if u, ok := ast.Unparen(s.Args[1]).(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -2148,6 +2151,10 @@ func (t *translator) inoutArgs(call *ast.CallExpr) []ast.Expr {
 		// new dst after the count (Slice.copyInto).
 		return []ast.Expr{call.Args[0]}
 	}
+	if isBuiltinCall(t.info, call, "clear") {
+		// clear(s) writes s: the model gives the new s (Slice.zeroed).
+		return []ast.Expr{call.Args[0]}
+	}
 	callee := t.calledFunc(call)
 	if callee == nil {
 		return nil
@@ -2517,7 +2524,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2796,7 +2803,10 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 		// When the loop ends, the condition is false.
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
-	invs = f.untilReturn(invs, s.Body)
+	// The invariants of a loop from labels (jumps.go) hold only until it is done.
+	if f.t.jumps.regions[s] == nil || len(f.inout) != 0 {
+		invs = f.untilReturn(invs, s.Body)
+	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
 	invs = append(invs, f.deferInvariant(s)...)
@@ -3476,10 +3486,11 @@ func rangeCallOf(t *translator, e ast.Expr) *ast.CallExpr {
 }
 
 // untilReturn makes the invariants invs of a loop hold only until a return in
-// its body, if the function writes a parameter: the code can write it just
-// before the return, and after that only the contract matters (retPost).
+// its body: a loop that searches returns at the element for which its invariant
+// is false, and the code can write a parameter just before the return. After
+// that only the contract matters (retPost).
 func (f *funcCtx) untilReturn(invs []string, body *ast.BlockStmt) []string {
-	if f.retVar == "" || len(f.inout) == 0 || !hasReturn(body) {
+	if f.retVar == "" || !hasReturn(body) || len(invs) == 0 && len(f.inout) == 0 {
 		return invs
 	}
 	if len(invs) > 0 {
@@ -3740,6 +3751,9 @@ func isNewPtr(info *types.Info, e ast.Expr) bool {
 func (t *translator) resultCount(call *ast.CallExpr) int {
 	if isBuiltinCall(t.info, call, "copy") {
 		return 1
+	}
+	if isBuiltinCall(t.info, call, "clear") {
+		return 0
 	}
 	if callee := t.calledFunc(call); callee != nil {
 		return callee.Type().(*types.Signature).Results().Len()
