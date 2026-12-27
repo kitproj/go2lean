@@ -240,7 +240,7 @@ abbrev C30.spec : Prop :=
 
 /-- `func C32(a []int) bool` (input.go:82) -/
 def C32 (a : (Slice Int64)) : GoIO Bool := do
-  let x : (Slice Int64) := (Slice.ofList [0, 0, 0] : (Slice Int64))
+  let x : (Slice Int64) := (Slice.ofList (List.replicate 3 0) : (Slice Int64))
   let y : (Slice Int64) := (← x.slice 0 0)
   return (← Std.sliceIsNil y)
 
