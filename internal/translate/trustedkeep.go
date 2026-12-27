@@ -39,7 +39,7 @@ func (b *bodyFlow) store(place ast.Expr, depth int, st flowState, flow flowTo) m
 		case *ast.SelectorExpr:
 			s := t.info.Selections[x]
 			if s == nil || s.Kind() != types.FieldVal {
-				return usedLost
+				return b.lost()
 			}
 			if s.Indirect() {
 				depth--
@@ -57,18 +57,18 @@ func (b *bodyFlow) store(place ast.Expr, depth int, st flowState, flow flowTo) m
 			place = x.X
 		case *ast.UnaryExpr:
 			if x.Op != token.AND {
-				return usedLost
+				return b.lost()
 			}
 			depth++
 			place = x.X
 		case *ast.Ident:
 			if v, ok := t.info.ObjectOf(x).(*types.Var); ok && depth >= 0 && b.isFresh(v) {
-				flow(v, flowState{opaque: st.opaque, whole: st.whole})
+				flow(v, flowState{opaque: st.opaque, whole: st.whole, from: st.from, other: st.other})
 				return 0
 			}
-			return usedLost
+			return b.lost()
 		default:
-			return usedLost
+			return b.lost()
 		}
 	}
 }
@@ -415,13 +415,13 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 	case *ast.FuncLit:
 		sig := t.typeOf(x).Underlying().(*types.Signature)
 		if sig.Variadic() {
-			return usedLost
+			return b.lost()
 		}
 		k := 0
 		for _, f := range x.Type.Params.List {
 			for _, id := range f.Names {
 				if v, ok := t.info.Defs[id].(*types.Var); ok && (j < 0 || k == j) && holdsVisible(v.Type()) {
-					flow(v, flowState{opaque: st.opaque, whole: st.whole && j >= 0})
+					flow(v, flowState{opaque: st.opaque, whole: st.whole && j >= 0, from: st.from, other: st.other})
 				}
 				k++
 			}
@@ -441,7 +441,7 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 				use |= t.paramUse(fn, i)
 			}
 			if use != 0 {
-				return use&usedLater | usedLost // the function has no other argument to look at
+				return use&usedLater | b.lost() // the function has no other argument to look at
 			}
 			return 0
 		}
@@ -452,7 +452,7 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 			}
 		}
 	}
-	return usedLost
+	return b.lost()
 }
 
 // lateCode is code of the body that can run after the function returns.
