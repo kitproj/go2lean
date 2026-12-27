@@ -99,7 +99,7 @@ def Fresh (n : Int64) : GoM Int64 := do
   let mut i : Int64 := 0
   while i < n_1
     invariant done =>
-      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+      (0 ≤ i.toInt ∧ (i.toInt ≤ n_1.toInt ∨ i.toInt = 0)) ∧
         (done → ¬ i < n_1)
     decreasing (n_1.toInt - i.toInt).toNat
   do
@@ -116,8 +116,8 @@ abbrev Fresh.spec : Prop :=
 /-- `func Shadow() int` (input.go:68) -/
 def Shadow : GoM Int64 := do
   let _ ← Std.mutexLock mu
-  let mu : Go2Lean.Mutex := {}
-  let _ ← Std.mutexLock mu
+  let mu_1 : Go2Lean.Mutex := {}
+  let _ ← Std.mutexLock mu_1
   let _ ← Std.mutexUnlock mu
   return 1
 

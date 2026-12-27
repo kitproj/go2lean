@@ -165,9 +165,13 @@ type Func struct {
 
 	// The contract (F.spec), as Lean terms of the parameters: Pre is the
 	// precondition, Post the postcondition as a function of the result
-	// (fun result => …), and MayPanic is //lean:may_panic.
+	// (fun result => …), MayPanic is //lean:may_panic, and MayBlock is
+	// //lean:may_block.
 	Pre, Post string
 	MayPanic  bool
+	MayBlock  bool
+	// Pos is the place of the declaration.
+	Pos token.Position
 	// Binders are the Lean binders of the parameters (type parameters
 	// first), and ResultType the type that the function returns, so that a
 	// statement can quantify over the parameters and the result.
@@ -453,6 +457,23 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	for _, f := range files {
 		dropEndBreaks(f)
+		derefArrayIndexes(f, info)
+	}
+	// Labels and goto become loops (jumps.go), before any analysis: a second
+	// Go type check gives the types of the new bodies.
+	jumps := &jumpInfo{}
+	if !opts.source {
+		var undo func(error)
+		if jumps, undo = lowerJumps(pkg, info, files); undo != nil {
+			loweredInfo := newInfo()
+			loweredConf := conf
+			loweredConf.DisableUnusedImportCheck = true
+			if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+				pkg, info = loweredPkg, loweredInfo
+			} else {
+				undo(err)
+			}
+		}
 	}
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
@@ -492,6 +513,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts:    opts,
 		used:    map[*ast.CommentGroup]bool{},
 		lifted:  lifted,
+		jumps:   jumps,
 
 		goVersion: opts.goVersion(),
 	}
@@ -523,6 +545,7 @@ type translator struct {
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed
@@ -611,21 +634,24 @@ type translator struct {
 	sysRuns []SystemRun // the systems, for the differential test
 	// The function literals of the systems, the functions of the package,
 	// and the variables that are shared memory (sysshared.go).
-	sysLits     map[*ast.FuncLit]*ast.FuncDecl
-	sysLitOf    map[*ast.FuncDecl]*ast.FuncLit
-	sysByObj    map[types.Object]*ast.FuncDecl
-	sysCells    map[types.Object]bool
-	sysAssigned map[types.Object]bool
-	sysFlat     map[types.Object]bool // struct variables with one local for each field
-	sysGiven    map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
-	sysParamObj map[types.Object]bool // the parameters of the functions of a system
-	sysStrings  map[string]int        // the number of each string constant
-	errs        []*Error
-	cur         ast.Node                   // the declaration that is translated now, for internal errors
-	scope       *scope                     // which declarations must be translated
-	used        map[*ast.CommentGroup]bool // //lean: comment groups that were read
+	sysLits            map[*ast.FuncLit]*ast.FuncDecl
+	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	contextErrsChecked bool // contextErrChanges has looked at the package
+	sysDone            bool // the concurrent program calls the method Done of a context
+	sysByObj           map[types.Object]*ast.FuncDecl
+	sysCells           map[types.Object]bool
+	sysAssigned        map[types.Object]bool
+	sysFlat            map[types.Object]bool // struct variables with one local for each field
+	sysGiven           map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
+	sysParamObj        map[types.Object]bool // the parameters of the functions of a system
+	sysStrings         map[string]int        // the number of each string constant
+	errs               []*Error
+	cur                ast.Node                   // the declaration that is translated now, for internal errors
+	scope              *scope                     // which declarations must be translated
+	used               map[*ast.CommentGroup]bool // //lean: comment groups that were read
 
 	funcNames map[string]bool // package-level function names
+	pkgNames  map[string]bool // the cache of packageNames; a change of funcNames clears it
 
 	// backwardRanges are direct ranges over slices.Backward after rewriting.
 	backwardRanges map[*ast.RangeStmt]bool
@@ -1342,7 +1368,7 @@ func (t *translator) funcDecls() []*ast.FuncDecl {
 		}
 		for _, d := range f.Decls {
 			d, ok := d.(*ast.FuncDecl)
-			if !ok || d.Body == nil || d.Name.Name == "init" || d.Name.Name == "_" {
+			if !ok || d.Body == nil || d.Recv == nil && d.Name.Name == "init" || d.Name.Name == "_" {
 				continue
 			}
 			if d.Recv != nil && !t.valueReceiver(d) {
@@ -1920,7 +1946,7 @@ func (t *translator) run() (*Result, error) {
 	var funcs []*ast.FuncDecl
 	var varDecls []*ast.GenDecl
 	var inits []*ast.FuncDecl
-	t.funcNames = map[string]bool{}
+	t.funcNames, t.pkgNames = map[string]bool{}, nil
 	for _, f := range t.files {
 		if t.fset.Position(f.Pos()).Filename == builtinsFile {
 			continue
@@ -1939,7 +1965,7 @@ func (t *translator) run() (*Result, error) {
 					continue
 				}
 
-				if d.Name.Name == "init" {
+				if d.Recv == nil && d.Name.Name == "init" {
 					inits = append(inits, d)
 					continue
 				}
@@ -1953,6 +1979,7 @@ func (t *translator) run() (*Result, error) {
 				funcs = append(funcs, d)
 				if d.Recv == nil {
 					t.funcNames[d.Name.Name] = true
+					t.pkgNames = nil
 				}
 			case *ast.GenDecl:
 				switch d.Tok {
@@ -2254,7 +2281,7 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	}
 	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
-		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
+		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, Pos: t.fset.Position(fd.Pos()), HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
 }
 
 // order sorts the functions so that each function comes after the functions
@@ -2415,6 +2442,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	} else if containsFunc(obj.Type(), map[types.Type]bool{}) {
 		// A Lean function has no Repr and no DecidableEq, and Go cannot
 		// compare such a struct either.
+	} else if containsGeneric(obj.Type(), map[types.Type]bool{}) {
+		// A generic structure derives neither (above), so a structure that
+		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
@@ -2457,8 +2487,8 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 
 // constraintInstances gives the Lean instance binders for a type parameter:
 // [Inhabited T] for the zero value, [DecidableEq T] for comparable, and
-// also [GoOrdered T] for cmp.Ordered. Other constraints are not supported
-// yet.
+// also [GoOrdered T] for cmp.Ordered. For a union of integer types it is
+// [GoInteger T], the conversions. Other constraints are not supported yet.
 func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
 	n := leanName(tp.Obj().Name())
 	out := []string{"[Inhabited " + n + "]"}
@@ -2470,8 +2500,10 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 		out = append(out, "[DecidableEq "+n+"]")
 	case isOrdered(tp):
 		out = append(out, "[DecidableEq "+n+"]", "[GoOrdered "+n+"]")
+	case isIntegerUnion(tp):
+		out = append(out, "[DecidableEq "+n+"]", "[GoInteger "+n+"]")
 	default:
-		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any, comparable and cmp.Ordered are supported)")
+		t.unsupported(at, "the constraint "+types.TypeString(tp.Constraint(), t.qualifier)+" (any, comparable, cmp.Ordered and a union of integer types are supported)")
 	}
 	return out
 }
@@ -2542,6 +2574,37 @@ func containsFunc(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsFunc(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containsGeneric tells if a type contains an instance of a generic struct,
+// also behind a pointer.
+func containsGeneric(ty types.Type, seen map[types.Type]bool) bool {
+	switch u := types.Unalias(ty).(type) {
+	case *types.Pointer:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Slice:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Array:
+		return containsGeneric(u.Elem(), seen)
+	case *types.Map:
+		return containsGeneric(u.Key(), seen) || containsGeneric(u.Elem(), seen)
+	case *types.Named:
+		if _, ok := u.Underlying().(*types.Struct); ok && u.TypeArgs().Len() > 0 {
+			return true
+		}
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		return containsGeneric(u.Underlying(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if containsGeneric(u.Field(i).Type(), seen) {
 				return true
 			}
 		}
@@ -2621,7 +2684,7 @@ func (t *translator) checkUnusedDirectives() {
 			}
 			for _, c := range g.List {
 				if strings.HasPrefix(c.Text, "//lean:") {
-					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop, or before a function literal that the code only calls by the one name of its variable")
+					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}
 			}
 		}
