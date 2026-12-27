@@ -53,3 +53,40 @@ func Fill(b []byte) { fill(&b[0], len(b)) }
 //lean:trusted
 //lean:requires 0 < len(b)
 func Wrap(b []byte) { fill(&b[0], len(b)) }
+
+var lastNames []string
+
+// names can put a in lastNames: a string holds a pointer.
+//
+//lean:trusted
+//go:noescape
+func names(a []string)
+
+// buf can return the same memory twice.
+//
+//lean:trusted
+//lean:ensures len(result) == 4
+func buf() []byte
+
+//lean:ensures result == 1
+func Twice() int {
+	a, b := buf(), buf()
+	a[0] = 1
+	b[0] = 2
+	return int(a[0])
+}
+
+var counter int
+
+// size gets only a number.
+//
+//lean:trusted
+func size(n int) int
+
+// Counts uses a variable that changes.
+//
+//lean:ensures true
+func Counts() int {
+	counter++
+	return size(3) + counter
+}
