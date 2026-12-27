@@ -18,3 +18,6 @@ func Guarded(x uint32, n int) bool { return n >= 0 && x>>n == 1 }
 //
 //lean:requires 0 <= i && i < len(a) && 0 <= n
 func Order(a []uint16, i, n int) uint16 { return a[i] << n }
+
+//lean:on_panic n < 0
+func Panics(x uint64, n int) uint64 { return x >> n }
