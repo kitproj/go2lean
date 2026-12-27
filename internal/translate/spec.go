@@ -256,6 +256,7 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		}
 		return t.errorf(d.pos, "//lean:%s: %s", d.kind, msg)
 	}
+	derefArrayIndexes(e, info)
 	if !t.checkStdUses(info.Uses, d.pos) {
 		return "sorry"
 	}
@@ -392,6 +393,8 @@ func (c *specCtx) typed(s string, ty types.Type) specVal {
 		return c.errorf("a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)")
 	}
 	switch {
+	case isIntegerParam(ty):
+		return specVal{s: "(GoInteger.toGoInt " + atom(s) + ")", kind: kInt}
 	case isBool(ty):
 		return specVal{s: "(" + s + " = true)", kind: kProp}
 	case isSigned(ty):
@@ -619,6 +622,18 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 					}
 				}
 			}
+			// err == X, for a value X of a string error type.
+			for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+				ref, ok := c.f.t.stringError(c.info, pair[1])
+				if !ok || !isError(c.info.Types[pair[0]].Type) || isNil(c.info, pair[0]) {
+					continue
+				}
+				s := "(" + ref.isStringError("Err.isStr", c.expr(pair[0]).s, c.expr(pair[1]).s) + " = true)"
+				if e.Op == token.NEQ {
+					s = "(¬ " + s + ")"
+				}
+				return specVal{s: s, kind: kProp}
+			}
 			// err == ErrX: err is the sentinel ErrX.
 			if isError(c.info.Types[e.X].Type) && isError(c.info.Types[e.Y].Type) {
 				for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
@@ -631,7 +646,7 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 					}
 				}
 				if !isNil(c.info, e.X) && !isNil(c.info, e.Y) {
-					return c.errorf("== on two errors needs nil or a package-level variable with an errors.New value")
+					return c.errorf("== on two errors needs nil, a package-level variable with an errors.New value or a value of a string error type")
 				}
 			}
 			// m == nil on a map: the map is nil.
@@ -660,6 +675,29 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 						want = ".isSome"
 					}
 					return specVal{s: "(" + atom(v.s) + want + " = true)", kind: kProp}
+				}
+			}
+			// Reject == and != where the model compares values instead of Go
+			// addresses or error/time identity (issue #1177). Type parameters
+			// stay allowed here (#1122).
+			if !isNil(c.info, e.X) && !isNil(c.info, e.Y) {
+				for _, side := range []ast.Expr{e.X, e.Y} {
+					ty := types.Unalias(c.f.t.substType(c.info.Types[side].Type))
+					if isHeapPtr(ty) {
+						continue
+					}
+					if _, isPtr := ty.Underlying().(*types.Pointer); isPtr {
+						return c.errorf("comparison of two pointers (the model has no pointer identity)")
+					}
+					if containsTime(ty, map[types.Type]bool{}) {
+						return c.errorf("comparison of %s with a time.Time in it (Go compares the location and the monotonic clock too: use Equal)", types.TypeString(ty, c.f.t.qualifier))
+					}
+					if c.f.t.hasNonHeapPointer(ty) {
+						return c.errorf("comparison of %s, which has a pointer that is not to a //lean:heap type (the value model compares the pointed-to values, not the addresses)", types.TypeString(ty, c.f.t.qualifier))
+					}
+					if containsError(ty, map[types.Type]bool{}) {
+						return c.errorf("comparison of %s with an error in it (each errors.New makes a new error)", types.TypeString(ty, c.f.t.qualifier))
+					}
 				}
 			}
 			switch {
@@ -722,13 +760,19 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if (isString(from) && isString(to)) || (isBool(from) && isBool(to)) {
 			return c.expr(e.Args[0])
 		}
-		if !isInteger(from) || !isInteger(to) {
-			return c.errorf("a conversion other than between integer types, between string types or between bool types")
+		froms := []types.Type{c.f.t.substType(from)}
+		if isIntegerParam(froms[0]) {
+			froms = unionTerms(types.Unalias(from).(*types.TypeParam))
 		}
-		fs, ts := isSigned(from), isSigned(to)
-		fb, tb := intBits(from), intBits(to)
-		if c.info.Types[e.Args[0]].Value == nil && !((fs == ts && fb <= tb) || (!fs && ts && fb < tb)) {
-			return c.errorf("a conversion that can change the value (use a wider type)")
+		for _, from := range froms {
+			if !isInteger(from) || !isInteger(to) {
+				return c.errorf("a conversion other than between integer types, between string types or between bool types")
+			}
+			fs, ts := isSigned(from), isSigned(to)
+			fb, tb := intBits(from), intBits(to)
+			if c.info.Types[e.Args[0]].Value == nil && !((fs == ts && fb <= tb) || (!fs && ts && fb < tb)) {
+				return c.errorf("a conversion that can change the value (use a wider type)")
+			}
 		}
 		return c.expr(e.Args[0])
 	}
@@ -737,6 +781,9 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		return c.defCall(e, fn)
 	}
 	if isPkgFunc(c.info, e, "errors", "Is") {
+		if ref, ok := c.f.t.stringError(c.info, e.Args[1]); ok {
+			return specVal{s: "(" + ref.isStringError("Err.hasStr", c.expr(e.Args[0]).s, c.expr(e.Args[1]).s) + " = true)", kind: kProp}
+		}
 		var target string
 		switch {
 		case isNil(c.info, e.Args[1]):
@@ -744,7 +791,7 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		default:
 			l, _, ok := c.f.t.sentinelIn(c.info, e.Args[1])
 			if !ok {
-				return c.errorf("the target of errors.Is must be nil or a package-level variable with an errors.New value")
+				return c.errorf("the target of errors.Is must be nil, a package-level variable with an errors.New value or a value of a string error type")
 			}
 			target = l
 		}
@@ -914,7 +961,7 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if !ok {
 			return c.errorf("entry(x) needs a variable of the function")
 		}
-		saved := c.f.tmp(n + "_entry")
+		saved := c.f.tmp(strings.Trim(n, "«»") + "_entry")
 		c.f.line(c.f.loopInd, fmt.Sprintf("let %s := %s", saved, n))
 		return c.typed(saved, obj.Type())
 	case "lean_iterations":
