@@ -98,7 +98,8 @@ type flowState struct {
 	// elem: the value is the address of an element of a slice, so a slice that
 	// unsafe.Slice makes from it has the elements of that slice. Else it can have a
 	// field or a variable as its element, which no slice has without unsafe: that is
-	// other too.
+	// other too. It is false for what the value points to, for a part of it, and for
+	// what a call gives.
 	elem bool
 }
 
@@ -682,7 +683,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if t.isHeapPtrExpr(e) {
 				return use // a node of the heap: trustedstate.go
 			}
-			st.shared = st.shared || s.Indirect()
+			st.shared, st.elem = st.shared || s.Indirect(), false
 			e = p
 			continue
 		case *ast.IndexExpr:
@@ -695,14 +696,14 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if _, isArray := t.typeOf(e).Underlying().(*types.Array); !isArray {
 				st.shared = true
 			}
-			st.whole = st.whole && !st.direct
+			st.whole, st.elem = st.whole && !st.direct, false
 			e = p
 			continue
 		case *ast.StarExpr:
 			if t.isHeapPtrExpr(e) {
 				return use
 			}
-			st.shared = true
+			st.shared, st.elem = true, false
 			e = p
 			continue
 		case *ast.SliceExpr:
@@ -826,6 +827,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			}
 			if !t.info.Types[p.Fun].IsType() {
 				st = st.result(t, p)
+				st.elem = false
 			}
 			e = p
 		case *ast.ReturnStmt:
@@ -860,7 +862,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			for _, x := range []ast.Expr{p.Key, p.Value} {
 				if x != nil && holdsVisible(t.typeOf(x)) {
 					// x has the type of the element, or the assignment converts it.
-					use |= b.into([]ast.Expr{x}, 0, 1, flowState{direct: st.direct && p.Tok == token.DEFINE, opaque: st.opaque, whole: st.whole && !st.direct, from: st.from, other: st.other, elem: st.elem}, flow)
+					use |= b.into([]ast.Expr{x}, 0, 1, flowState{direct: st.direct && p.Tok == token.DEFINE, opaque: st.opaque, whole: st.whole && !st.direct, from: st.from, other: st.other}, flow)
 				}
 			}
 			return use
@@ -967,7 +969,7 @@ func (b *bodyFlow) method(sel *ast.SelectorExpr, e ast.Expr, st flowState, flow 
 	}
 	use, result := b.callUse(c, e, 0, st, flow)
 	if result != 0 && use&usedKeep == 0 {
-		to := flowState{shared: true, opaque: st.opaque, whole: st.whole, from: st.from, other: st.other, elem: st.elem}
+		to := flowState{shared: true, opaque: st.opaque, whole: st.whole, from: st.from, other: st.other}
 		if resultCount(b.t.typeOf(c)) > 1 {
 			to.kinds = result
 		}
