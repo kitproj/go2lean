@@ -38,3 +38,22 @@ func Nested(n int) int {
 	}
 	return s
 }
+
+// Label has the line for its loop. The label, where i has no meaning, has a
+// line of its own.
+//
+//lean:ensures 0 <= result && result <= len(a)
+//lean:invariant 0 <= s && s <= i
+func Label(a []int, x int) int {
+	s := 0
+	for i, v := range a {
+		if v == x {
+			goto found
+		}
+		s = i
+	}
+	return len(a)
+	//lean:invariant 0 <= s && s <= len(a)
+found:
+	return s
+}
