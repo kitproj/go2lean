@@ -187,7 +187,7 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 	t := f.t
 	f.curLoop = s
 	defer func() { f.curLoop = nil }()
-	g := t.commentBefore(s)
+	g := t.commentBefore(t.loopLabel(s))
 	for _, d := range t.directives(g) {
 		switch d.kind {
 		case "invariant":
@@ -201,9 +201,14 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			t.errorf(d.pos, "//lean:%s is not permitted on a loop; use invariant or decreases", d.kind)
 		}
 	}
+	_, label := s.(*ast.LabeledStmt)
 	// A function literal has a context of its own, with no directive.
-	if dec == "" && !optionalDec && !f.mayBlock {
-		t.errorf(s.Pos(), "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates")
+	if dec == "" && !optionalDec && (label || !f.mayBlock) {
+		what := "a for loop"
+		if label {
+			what = "a label that the code jumps back to, and each label after it in its block,"
+		}
+		t.errorf(s.Pos(), "%s needs a //lean:decreases comment, so that the proof shows that it terminates", what)
 		dec = "0"
 	}
 	return invs, dec
@@ -960,6 +965,9 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		n, ok := c.f.names[obj]
 		if !ok {
 			return c.errorf("entry(x) needs a variable of the function")
+		}
+		if c.f.loopInd < 0 {
+			return c.errorf("entry(x) needs a loop, or a label that the code jumps back to")
 		}
 		saved := c.f.tmp(strings.Trim(n, "«»") + "_entry")
 		c.f.line(c.f.loopInd, fmt.Sprintf("let %s := %s", saved, n))
