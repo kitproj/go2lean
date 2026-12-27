@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -32,9 +33,13 @@ type funcCtx struct {
 
 	names     map[types.Object]string // Lean name of each parameter and local variable
 	usedNames map[string]bool
-	mut       map[types.Object]bool // variables that are assigned after their declaration
+	// pkgReads are the package-level names that the function names
+	// (readsPackageName).
+	pkgReads map[string]bool
+	pkgNames map[string]bool       // the names of the package that usedNames must avoid (packageNames)
+	mut      map[types.Object]bool // variables that are assigned after their declaration
 
-	// hoisted gives the result of each call of errors.As that the statement
+	// hoisted gives the result of each call of errors.As or copy that the statement
 	// translated before it (hoistAs).
 	hoisted map[*ast.CallExpr]string
 	// inoutWhy says why hoistInout did not make a call before its statement.
@@ -167,6 +172,28 @@ type funcOut struct {
 	rec recParts
 }
 
+// packageNames gives the Lean names that a parameter or a local cannot have:
+// those of the functions of the package, and those of its types. A name of a
+// type would hide the type in the binders and the namespace of its methods
+// (issue #270): declare gives the variable another name. All the functions of
+// the package share the map, so do not write to it.
+func (t *translator) packageNames() map[string]bool {
+	if t.pkgNames != nil {
+		return t.pkgNames
+	}
+	t.pkgNames = map[string]bool{}
+	for n := range t.funcNames {
+		t.pkgNames[leanName(n)] = true
+	}
+	scope := t.pkg.Scope()
+	for _, n := range scope.Names() {
+		if _, ok := scope.Lookup(n).(*types.TypeName); ok {
+			t.pkgNames[leanName(n)] = true
+		}
+	}
+	return t.pkgNames
+}
+
 func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	obj := t.info.Defs[fd.Name].(*types.Func)
 	sig := obj.Type().(*types.Signature)
@@ -176,21 +203,11 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		sig:        sig,
 		names:      map[types.Object]string{},
 		usedNames:  map[string]bool{},
+		pkgNames:   t.packageNames(),
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
 		io:         t.inputs[obj],
 		heap:       t.heapFuncs[obj],
-	}
-	for n := range t.funcNames {
-		f.usedNames[leanName(n)] = true
-	}
-	// A parameter or a local with the name of a type of the package would
-	// hide the type in the binders and the namespace of its methods (issue
-	// #270): declare gives it another name.
-	for _, n := range t.pkg.Scope().Names() {
-		if _, ok := t.pkg.Scope().Lookup(n).(*types.TypeName); ok {
-			f.usedNames[leanName(n)] = true
-		}
 	}
 	name := t.funcLeanName(obj)
 	t.ns = recvNamed(sig)
@@ -202,22 +219,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Type parameters: implicit, with instances for the zero value and ==.
 	// An instance of a function with union constraints has none.
 	var tbinders, tparams []string
-	tpl := sig.TypeParams()
-	if sig.RecvTypeParams().Len() > 0 {
-		tpl = sig.RecvTypeParams()
-	}
-	if tpl != nil && tpl.Len() > 0 && t.typeSubst == nil {
-		var names, insts []string
-		for i := 0; i < tpl.Len(); i++ {
-			tp := tpl.At(i)
-			names = append(names, leanName(tp.Obj().Name()))
-			f.usedNames[leanName(tp.Obj().Name())] = true
-			insts = append(insts, t.constraintInstances(tp, fd)...)
-		}
-		tbinders = append([]string{"{" + strings.Join(names, " ") + " : Type}"}, insts...)
-		tparams = append(names, make([]string, len(insts))...)
-		for i := len(names); i < len(tparams); i++ {
-			tparams[i] = "_"
+	if t.typeSubst == nil {
+		tbinders, tparams = t.typeBinders(sig, fd)
+		for _, tp := range tparams {
+			if tp != "_" {
+				f.usedNames[tp] = true
+			}
 		}
 	}
 
@@ -416,12 +423,86 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 		base = fmt.Sprintf("arg%d", index)
 	}
 	n := leanName(base)
-	for i := 1; f.usedNames[n] || binderName.MatchString(base) && i == 1; i++ {
+	// The model's own variables, and a Go variable of an inner block, can
+	// still be in scope in Lean where Go reads a package-level name, so none
+	// of them takes a name that the function reads (issue #1202). A parameter
+	// and a variable of the outermost block hide the name in Go too. init
+	// takes a package variable that it writes as itself.
+	body, typ := f.outermost()
+	inner := obj == nil || obj.Parent() != f.t.info.Scopes[typ] && obj.Parent() != f.t.pkg.Scope()
+	for i := 1; f.usedNames[n] || f.pkgNames[n] || inner && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
 		n = leanName(fmt.Sprintf("%s_%d", base, i))
 	}
 	f.usedNames[n] = true
 	if obj != nil {
 		f.names[obj] = n
+	}
+	return n
+}
+
+// packageName reports whether n is the Lean name of a package-level
+// declaration.
+func (t *translator) packageName(n string) bool {
+	for _, name := range t.pkg.Scope().Names() {
+		if leanName(name) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// outermost is the code of the function, and its type: the function
+// literal of a package variable has no function around it.
+func (f *funcCtx) outermost() (ast.Node, *ast.FuncType) {
+	if f.fd != nil {
+		return f.fd, f.fd.Type
+	}
+	if f.lit != nil {
+		return f.lit, f.lit.Type
+	}
+	return nil, nil
+}
+
+// readsPackageName reports whether n is the Lean name of a package-level
+// declaration that the function names, in its code or in a comment (an
+// invariant).
+func (f *funcCtx) readsPackageName(code ast.Node, n string) bool {
+	if f.pkgReads == nil && code != nil {
+		f.pkgReads = map[string]bool{}
+		scope := f.t.pkg.Scope()
+		ast.Inspect(code, func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok {
+				if o := f.t.info.Uses[id]; o != nil && o.Parent() == scope {
+					f.pkgReads[leanName(o.Name())] = true
+				}
+			}
+			return true
+		})
+		for _, file := range f.t.files {
+			for _, group := range file.Comments {
+				if group.Pos() < code.Pos() || group.End() > code.End() {
+					continue
+				}
+				for _, word := range identWord.FindAllString(group.Text(), -1) {
+					if scope.Lookup(word) != nil {
+						f.pkgReads[leanName(word)] = true
+					}
+				}
+			}
+		}
+	}
+	return f.pkgReads[n]
+}
+
+var identWord = regexp.MustCompile(`[\p{L}_][\p{L}\p{Nd}_]*`)
+
+// lambdaName is the name of the binder of a lambda that the model writes
+// around a term of the program: it must not hide a package-level name
+// (issue #1202). A Go name has no prime.
+func (t *translator) lambdaName(depth int) string {
+	n := fmt.Sprintf("s%d", depth)
+	if t.packageName(n) {
+		n += "'"
 	}
 	return n
 }
@@ -1003,6 +1084,23 @@ func (f *funcCtx) block(list []ast.Stmt, ind int) {
 	}
 }
 
+// printBuiltin translates print(…) and println(…). They write to the standard
+// error, which the model does not have, give no result and do not panic. So the
+// model only evaluates the arguments, which can panic. The text of another type
+// than a basic one has an address, or Go rejects it.
+func (f *funcCtx) printBuiltin(call *ast.CallExpr, ind int) {
+	t := f.t
+	for _, a := range call.Args {
+		if _, ok := types.Default(t.info.Types[a].Type).Underlying().(*types.Basic); !ok || isNil(t.info, a) {
+			t.unsupported(a, "an argument of print or println that is not a number, a string or a bool")
+			continue
+		}
+		if v := f.value(a); containsBind(v) {
+			f.line(ind, "let _ ← pure "+atom(v))
+		}
+	}
+}
+
 func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	t := f.t
 	f.curInd = ind
@@ -1047,6 +1145,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 			}
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "delete" {
 				f.deleteStmt(call, ind)
+				return
+			}
+			if b, ok := t.info.Uses[id].(*types.Builtin); ok && (b.Name() == "print" || b.Name() == "println") {
+				f.printBuiltin(call, ind)
 				return
 			}
 		}
@@ -1280,6 +1382,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			token.OR_ASSIGN: token.OR, token.XOR_ASSIGN: token.XOR, token.SHL_ASSIGN: token.SHL,
 			token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 		}[s.Tok]
+		if call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr); ok && isBuiltinCall(t.info, call, "copy") && isIdent(s.Lhs[0]) {
+			// n += copy(dst, src): copy writes no variable n, so the order of
+			// the two does not matter.
+			f.callWithWriteBack(call, nil, ind)
+			if f.hoisted == nil {
+				f.hoisted = map[*ast.CallExpr]string{}
+			}
+			f.hoisted[call] = f.lastCallResult + ".1"
+		}
 		f.bindIndexes(s.Lhs[0], ind)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
@@ -1694,33 +1805,33 @@ func (f *funcCtx) pathRoot(e ast.Expr) (*ast.Ident, bool, bool) {
 }
 
 // update gives a GoM term that changes the part of cur at the steps to value.
-func update(cur string, steps []step, value string, depth int) string {
+func (t *translator) update(cur string, steps []step, value string, depth int) string {
 	if len(steps) == 0 {
 		return "pure " + atom(value)
 	}
 	st := steps[0]
-	v := fmt.Sprintf("s%d", depth)
+	v := t.lambdaName(depth)
 	switch st.kind {
 	case 'f':
 		if len(steps) == 1 {
 			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
 		}
-		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, update(cur+"."+st.name, steps[1:], value, depth+1))
+		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, t.update(cur+"."+st.name, steps[1:], value, depth+1))
 	case 'm':
 		// Go does not permit m[k].f = v: an entry is not addressable. It
 		// permits a write through a slice or a pointer in an entry,
 		// m[k].items[0] = v: the model writes the value of the entry.
 		if len(steps) > 1 {
-			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
+			return fmt.Sprintf("(do %s.insert %s (← %s))", atom(cur), st.index, t.update(fmt.Sprintf("(%s.find %s)", atom(cur), st.index), steps[1:], value, depth+1))
 		}
 		return fmt.Sprintf("%s.insert %s %s", atom(cur), st.index, atom(strip(value)))
 	case 'i':
 		if len(steps) == 1 {
 			return fmt.Sprintf("%s.set %s %s", atom(cur), st.index, atom(strip(value)))
 		}
-		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Slice.modify %s %s (fun %s => %s)", atom(cur), st.index, v, t.update(v, steps[1:], value, depth+1))
 	default:
-		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, update(v, steps[1:], value, depth+1))
+		return fmt.Sprintf("Ptr.modify %s (fun %s => %s)", atom(cur), v, t.update(v, steps[1:], value, depth+1))
 	}
 }
 
@@ -1767,7 +1878,7 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 		f.line(ind, fmt.Sprintf("%s := %s", base, v))
 		return
 	}
-	f.line(ind, fmt.Sprintf("%s ← %s", base, update(base, steps, value, 0)))
+	f.line(ind, fmt.Sprintf("%s ← %s", base, f.t.update(base, steps, value, 0)))
 }
 
 // swapIdiom translates a[i], a[j] = a[j], a[i] to a swap, which keeps the
@@ -1979,6 +2090,9 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 	f.lastCallResult = r
 	f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
 	for k, a := range args {
+		if isNil(t.info, a) {
+			continue // nil has no memory, so the function wrote nothing to it
+		}
 		if _, isPart := ast.Unparen(a).(*ast.SliceExpr); t.stateWrite(call) != nil && !isPart {
 			// A variable, or a field of a struct: b.buf.WriteString(s).
 			f.assign(a, r+proj(nres+k, total), ind)
