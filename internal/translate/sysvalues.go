@@ -512,6 +512,26 @@ func (sf *sysFunc) sendValue(s *ast.SendStmt) string {
 	return sf.expr(s.Value)
 }
 
+// maxMakeSize is the largest constant length or capacity in make. Go panics
+// if the memory for it is too large, and the model does not know the limit.
+const maxMakeSize = 1 << 16
+
+// hugeSize rejects a make of a slice or a channel with a constant size of more
+// than maxMakeSize.
+func (sf *sysFunc) hugeSize(c *ast.CallExpr) bool {
+	for _, a := range c.Args[1:] {
+		v := sf.t.info.Types[a].Value
+		if v == nil {
+			continue
+		}
+		if n, exact := constant.Int64Val(constant.ToInt(v)); !exact || n > maxMakeSize {
+			sf.errorf(c, fmt.Sprintf("make with a size of more than %d (Go can panic: out of range)", maxMakeSize))
+			return true
+		}
+	}
+	return false
+}
+
 // isLen says that the expression is a call of the builtin len.
 func (sf *sysFunc) isLen(e ast.Expr) bool {
 	c, ok := ast.Unparen(e).(*ast.CallExpr)
@@ -920,6 +940,9 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 			ty := t.info.Types[e].Type
 			if !sysVal(ty) {
 				return "", false
+			}
+			if _, m := ty.Underlying().(*types.Map); !m && sf.hugeSize(e) {
+				return "(.lit 0)", true
 			}
 			switch u := ty.Underlying().(type) {
 			case *types.Map:

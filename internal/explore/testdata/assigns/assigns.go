@@ -594,3 +594,28 @@ func AppendCloneOK() {
 		panic("the append changed xs")
 	}
 }
+
+// The capacity is computed, and its index is out of range.
+//
+//lean:system
+func CapacityPanic() {
+	var xs [][]int
+	i := 0
+	ys := make([]int, 0, len(xs[i]))
+	_ = ys
+}
+
+// The capacity reads a slice that another goroutine changes.
+//
+//lean:system
+func CapacityRace() {
+	ys := []int{1}
+	done := make(chan int)
+	go func() {
+		ys = append(ys, 2)
+		done <- 1
+	}()
+	zs := make([]int, 0, len(ys))
+	_ = zs
+	<-done
+}
