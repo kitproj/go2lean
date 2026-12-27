@@ -34,8 +34,9 @@ type Refutation struct {
 	LeanBlocked bool
 	// Holds tells if the contract holds for the input: the model returns a
 	// value for which the ensures lines are true (or it panics, and the
-	// contract has //lean:may_panic).
-	Holds bool
+	// contract has //lean:may_panic, or a //lean:on_panic that is true).
+	Holds  bool
+	permit string // the line of the contract that permits the panic
 	// Go is the result of the Go function, or "panic: <message>".
 	Go      string
 	GoPanic bool
@@ -154,6 +155,9 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	if fn.Trusted {
 		return nil, fmt.Errorf("%s is trusted (//lean:trusted): it has no model to run", name)
 	}
+	if fn.Panicking {
+		return nil, fmt.Errorf("%s calls recover, whose value depends on the function that defers it: refute the contract of that function", name)
+	}
 	sig := fn.Obj.Type().(*types.Signature)
 	if sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 {
 		return nil, fmt.Errorf("%s is generic: go2lean refute takes a function with no type parameters", name)
@@ -182,6 +186,9 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		}
 		scn = lc.scn
 		scn.showArgs(vals)
+	}
+	if fn.OnPanic != "" && (scn != nil || fn.Heap || fn.Input) {
+		return nil, fmt.Errorf("%s has //lean:on_panic, and it reads an input or uses the heap: go2lean refute does not decide its contract", name)
 	}
 	r := &Refutation{Func: name, Call: callStringAs(*fn, vals, true)}
 
@@ -215,8 +222,12 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	case has(lines, "PANIC") || has(lines, "EXIT"):
 		r.LeanPanic = true
 		r.Holds = fn.MayPanic
+		r.permit = "//lean:may_panic"
 		if m, ok := lines["PANIC"]; ok {
 			r.Lean = "panic: " + strings.Replace(m, translate.StopPrefix, "", 1)
+			if lines["ONPANIC"] == "true" {
+				r.Holds, r.permit = true, "//lean:on_panic"
+			}
 		} else {
 			r.Lean = "exit " + lines["EXIT"]
 		}
@@ -239,6 +250,15 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		r.Go, r.GoPanic = "panic: "+m, true
 	} else {
 		r.Go = goOut[0]
+	}
+
+	if has(lines, "PASTLEN") && (!r.GoPanic || fn.MayPanic || fn.OnPanic != "") {
+		// No contract permits the stop of the model, so its theorem would say
+		// nothing about Go: Go returns, or it panics and the contract can
+		// permit that.
+		r.Holds, r.Undecided = false, true
+		r.Placeholders = append(r.Placeholders, sliceCapacity)
+		return r, nil
 	}
 
 	tactics := []string{"decide", "native_decide"}
@@ -368,6 +388,11 @@ func leanHeader(res *translate.Result) string {
 	return fmt.Sprintf("import %s\nopen Go2Lean Std.WP\n\nnamespace %s\n", res.GenModule, res.Namespace)
 }
 
+// leanPastLen is the case of a slice expression with an end over the length.
+// Go panics there only if the end is over the capacity too, which the model
+// does not have.
+const leanPastLen = "  | .error .pastLen => do\n    IO.println \"PASTLEN true\"\n    IO.println \"PANIC slice bounds out of range\"\n"
+
 // printable tells if the Lean side can print the results of fn.
 func printable(fn translate.Func) bool {
 	sig := fn.Obj.Type().(*types.Signature)
@@ -419,8 +444,12 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	}
 	fmt.Fprintf(&b, "  match %s with\n", call)
 	fmt.Fprintf(&b, "  | .ok go2leanR => IO.println (\"POST \" ++ toString (decide ((%s) go2leanR)))\n", fn.Post)
-	b.WriteString("  | .error (.panic go2leanM) => IO.println (\"PANIC \" ++ go2leanM)\n")
+	b.WriteString("  | .error (.panic go2leanM) =>\n    IO.println (\"PANIC \" ++ go2leanM)\n")
+	if fn.OnPanic != "" {
+		fmt.Fprintf(&b, "    IO.println (\"ONPANIC \" ++ toString (decide (%s)))\n", fn.OnPanic)
+	}
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
+	b.WriteString(leanPastLen)
 	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()
@@ -523,6 +552,7 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	fmt.Fprintf(&b, "    IO.println (\"POST \" ++ toString (decide ((%s) go2leanR)))\n", fn.Post)
 	b.WriteString("  | .error (.panic go2leanM) => IO.println (\"PANIC \" ++ go2leanM)\n")
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
+	b.WriteString(leanPastLen)
 	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()
@@ -533,6 +563,8 @@ func refuteSuffix(fn translate.Func) string {
 	switch {
 	case fn.MayPanic:
 		return "_mayPanic"
+	case fn.OnPanic != "":
+		return "_onPanic"
 	case fn.MayBlock:
 		return "_mayBlock"
 	}
@@ -597,7 +629,7 @@ func (r *Refutation) Print(w io.Writer) {
 	case r.Holds && r.LeanBlocked:
 		fmt.Fprintf(w, "  The model is still in a loop with no //lean:decreases after the number of turns that go2lean runs, and the contract says nothing until the function returns (//lean:may_block): the input is not a counterexample.\n")
 	case r.Holds && r.LeanPanic:
-		fmt.Fprintf(w, "  The model panics, and the contract permits it (//lean:may_panic): the input is not a counterexample.\n")
+		fmt.Fprintf(w, "  The model panics, and the contract permits it (%s): the input is not a counterexample.\n", r.permit)
 	case r.Holds:
 		fmt.Fprintf(w, "  The contract of %s holds for this input: it is not a counterexample.\n", r.Func)
 	case r.Proved:
