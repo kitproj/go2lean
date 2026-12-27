@@ -1328,19 +1328,34 @@ func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 
 // bindIndexes evaluates the base, each index and each key of the place e that
 // has a call, in order, before the statement that reads and writes e:
-// s[k()]++ and next(n).v++ call the function once.
-func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
+// s[k()]++ and next(n).v++ call the function once. rhs are the values of the
+// statement: Go reads some indexes before the calls in them, and some after.
+func (f *funcCtx) bindIndexes(e ast.Expr, ind int, rhs ...ast.Expr) {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.SelectorExpr:
-		f.bindIndexes(x.X, ind)
+		f.bindIndexes(x.X, ind, rhs...)
 	case *ast.SliceExpr:
-		f.bindIndexes(x.X, ind)
+		f.bindIndexes(x.X, ind, rhs...)
+		for _, b := range []ast.Expr{x.Low, x.High, x.Max} {
+			if b != nil && f.callWrites(rhs, b) {
+				f.unclearOrder(b)
+			}
+		}
 	case *ast.StarExpr:
-		f.bindIndexes(x.X, ind)
+		f.bindIndexes(x.X, ind, rhs...)
 	case *ast.IndexExpr:
-		f.bindIndexes(x.X, ind)
-		if hasCall(f.t.info, x.Index) {
-			f.bindIndex(x.Index, ind)
+		f.bindIndexes(x.X, ind, rhs...)
+		// Only the calls: Go reads w[0] of s[next()+w[0]] = g(w) after g.
+		ast.Inspect(x.Index, func(n ast.Node) bool {
+			e, ok := n.(ast.Expr)
+			if ok && f.boundFirst(e, rhs) {
+				f.bindIndex(e, ind)
+				return false
+			}
+			return true
+		})
+		if !f.readLast(x) && f.callWrites(rhs, x.Index) {
+			f.unclearOrder(x.Index)
 		}
 	default:
 		// Another place in the result of a call is an error (path).
@@ -1348,6 +1363,133 @@ func (f *funcCtx) bindIndexes(e ast.Expr, ind int) {
 			f.bindIndex(x, ind)
 		}
 	}
+}
+
+func (f *funcCtx) unclearOrder(e ast.Expr) {
+	f.t.unsupportedFix(e, "an index that reads what a call on the right side writes",
+		"an index that reads what a call on the right side writes: Go does not say if it reads the index before the call or after it",
+		"Write the index to a variable before the statement.")
+}
+
+// boundFirst tells if bindIndexes binds the part e of an index in a statement with the
+// values rhs.
+func (f *funcCtx) boundFirst(e ast.Expr, rhs []ast.Expr) bool {
+	return f.bindsWhole(e) || f.readFirst(e) && f.callWrites(rhs, e)
+}
+
+// bindsWhole tells if bindIndexes binds the part e of an index, and not only the
+// calls in e: e is a call, or a && or || that can leave out a call.
+func (f *funcCtx) bindsWhole(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.CallExpr:
+		return hasCall(f.t.info, &ast.CallExpr{Fun: e.Fun})
+	case *ast.BinaryExpr:
+		return (e.Op == token.LAND || e.Op == token.LOR) && hasCall(f.t.info, e)
+	}
+	return false
+}
+
+// readFirst tells if the Go compiler evaluates the part e of an index before the
+// calls on the right side, as it does for a call: a builtin function or an assertion
+// (issue #1204).
+func (f *funcCtx) readFirst(e ast.Expr) bool {
+	t := f.t
+	if t.info.Types[e].Value != nil {
+		return false
+	}
+	switch e := e.(type) {
+	case *ast.CallExpr:
+		id := identOf(e.Fun)
+		if id == nil {
+			return false
+		}
+		_, builtin := t.info.Uses[id].(*types.Builtin)
+		return builtin
+	case *ast.TypeAssertExpr:
+		_, basic := t.typeOf(e).Underlying().(*types.Basic)
+		return basic
+	}
+	return false
+}
+
+// readLast tells if the Go compiler evaluates the index of x, other than the parts
+// that bindIndexes binds, after the calls on the right side: it has only places and
+// arithmetic, and the key of a map can be used where it is.
+func (f *funcCtx) readLast(x *ast.IndexExpr) bool {
+	t := f.t
+	var last func(e ast.Expr) bool
+	place := func(e ast.Expr) bool {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return true
+		case *ast.SelectorExpr:
+			return last(e.X)
+		case *ast.StarExpr:
+			return last(e.X)
+		case *ast.IndexExpr:
+			return f.keyInPlace(e) && last(e.X) && last(e.Index)
+		}
+		return false
+	}
+	last = func(e ast.Expr) bool {
+		e = ast.Unparen(e)
+		if f.pre[e] != "" || t.info.Types[e].Value != nil {
+			return true
+		}
+		switch e := e.(type) {
+		case *ast.UnaryExpr:
+			return isInteger(t.typeOf(e)) && last(e.X)
+		case *ast.BinaryExpr:
+			return isInteger(t.typeOf(e)) && last(e.X) && last(e.Y)
+		case *ast.CallExpr:
+			return t.info.Types[e.Fun].IsType() && isInteger(t.typeOf(e)) && len(e.Args) == 1 && (isInteger(t.typeOf(e.Args[0])) || isFloat(t.typeOf(e.Args[0]))) && last(e.Args[0])
+		}
+		return place(e)
+	}
+	return f.keyInPlace(x) && last(x.Index)
+}
+
+// keyInPlace tells if the Go compiler evaluates the key of x, if x is an element of a
+// map, only when it reads or writes the element. It does for the fast functions of the
+// runtime, for a string or 8 bytes and elements of at most 128 bytes. It can copy
+// another key, such as a uint8 or a [1]int, before the calls on the right side.
+func (f *funcCtx) keyInPlace(x *ast.IndexExpr) bool {
+	m, ok := f.t.typeOf(x.X).Underlying().(*types.Map)
+	if !ok || f.pre[ast.Unparen(x.Index)] != "" || f.t.info.Types[x.Index].Value != nil {
+		return true
+	}
+	if holdsTypeParam(m.Elem()) {
+		return false // the size of the elements is not known
+	}
+	k, ok := m.Key().Underlying().(*types.Basic)
+	size := types.SizesFor("gc", "amd64").Sizeof
+	return ok && (k.Info()&types.IsString != 0 || k.Info()&types.IsInteger != 0 && size(k) == 8) && size(m.Elem()) <= 128
+}
+
+// callWrites tells if a call in rhs writes, in the model, a variable that e reads. A
+// statement that reads the heap or a package-level variable that a call in it writes is
+// an error elsewhere.
+func (f *funcCtx) callWrites(rhs []ast.Expr, e ast.Expr) (writes bool) {
+	t := f.t
+	reads := map[types.Object]bool{}
+	ast.Inspect(e, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			reads[t.info.Uses[id]] = true
+		}
+		return true
+	})
+	for _, r := range rhs {
+		ast.Inspect(r, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				for _, a := range t.inoutArgs(c) {
+					root, _, ok := f.pathRoot(a)
+					writes = writes || !ok || reads[t.info.Uses[root]]
+				}
+			}
+			return !writes
+		})
+	}
+	return writes
 }
 
 // changes tells whether the expression e calls a function that changes the
@@ -1481,7 +1623,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 			}
 			f.hoisted[call] = f.lastCallResult + ".1"
 		}
-		f.bindIndexes(s.Lhs[0], ind)
+		f.bindIndexes(s.Lhs[0], ind, s.Rhs...)
 		f.assign(s.Lhs[0], f.binop(op, s.Lhs[0], s.Rhs[0], t.info.Types[s.Lhs[0]].Type, s), ind)
 		return
 	}
@@ -1489,10 +1631,10 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	if !f.checkHeapAssign(s) {
 		return
 	}
-	if len(s.Lhs) == 1 {
-		// Go calls the functions of the target first: one can change the
-		// program, read an input, print, panic or exit (issue #1029).
-		f.bindIndexes(s.Lhs[0], ind)
+	// Go calls the functions of the targets first: one can change the program,
+	// read an input, print, panic or exit (issue #1029).
+	for _, l := range s.Lhs {
+		f.bindIndexes(l, ind, s.Rhs...)
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
@@ -1503,7 +1645,10 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		f.line(ind, "let _ ← "+f.callTerm(call))
 		return
 	}
-	if !f.hoistTargets(s, ind) {
+	// Go makes the call of a[w[0]], b = f(w) before it reads w[0].
+	call, isCall := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+	isCall = isCall && len(s.Lhs) > 1 && len(s.Rhs) == 1
+	if !isCall && !f.hoistTargets(s, ind) {
 		return
 	}
 	if len(s.Rhs) == 1 {
@@ -1611,13 +1756,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 
 	if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
 		// a, b := f(x)
-		call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-		if !ok {
+		if !isCall {
 			t.unsupported(s, "this multi-value assignment")
 			return
 		}
 		r := f.tmp("r")
 		f.line(ind, fmt.Sprintf("let %s ← %s", r, f.callTerm(call)))
+		if !f.hoistTargets(s, ind) {
+			return
+		}
 		res, _ := t.info.Types[call].Type.(*types.Tuple)
 		for i, l := range s.Lhs {
 			v := r + proj(i, len(s.Lhs))
@@ -1777,9 +1924,10 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 // key operands of its targets, as Go does (Assignment statements: the
 // operands of index expressions and pointer indirections on the left are
 // evaluated first, then the assignments happen left to right), so that
-// i, a[i] = 1, 2 indexes with the i from before. It reports false, after an
-// error, for a target whose slice, map or pointer is itself a target of the
-// statement: that operand would have to be saved too.
+// i, a[i] = 1, 2 indexes with the i from before. bindIndexes did it for
+// the calls in them. It reports false, after an error, for a target whose
+// slice, map or pointer is itself a target of the statement: that operand would
+// have to be saved too.
 func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 	if s.Tok != token.ASSIGN || len(s.Lhs) < 2 {
 		return true
@@ -1829,7 +1977,7 @@ func (f *funcCtx) hoistTargets(s *ast.AssignStmt, ind int) bool {
 				return true
 			case *ast.IndexExpr:
 				ref := walk(x.X)
-				if x.Index != nil && t.info.Types[x.Index].Value == nil && !stable(x.Index) {
+				if x.Index != nil && t.info.Types[x.Index].Value == nil && !f.boundFirst(ast.Unparen(x.Index), s.Rhs) && !stable(x.Index) {
 					f.bindIndex(x.Index, ind)
 				}
 				switch t.info.Types[x.X].Type.Underlying().(type) {
@@ -2213,7 +2361,7 @@ func (f *funcCtx) callWithWriteBack(call *ast.CallExpr, as *ast.AssignStmt, ind 
 			f.line(ind, fmt.Sprintf("%s := %s%s", f.ident(id), r, proj(nres+k, total)))
 		}
 	}
-	if as == nil {
+	if as == nil || !f.hoistTargets(as, ind) {
 		return
 	}
 	for i, l := range as.Lhs {
