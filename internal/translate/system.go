@@ -8,7 +8,9 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -92,6 +94,40 @@ func (t *translator) systemFuncs(funcs []*ast.FuncDecl) (entries []*ast.FuncDecl
 		}
 	}
 	return entries, members
+}
+
+// sysOnly gives the members of the systems with no sequential model. A member
+// with a contract has the two models, and so do the functions that it calls: a
+// contract is about the sequential model (issue #1279).
+func (t *translator) sysOnly(funcs, entries []*ast.FuncDecl, members map[*ast.FuncDecl]bool) map[*ast.FuncDecl]bool {
+	byObj := map[types.Object]*ast.FuncDecl{}
+	for _, fd := range funcs {
+		byObj[t.info.Defs[fd.Name]] = fd
+	}
+	only := maps.Clone(members)
+	var both func(fd *ast.FuncDecl)
+	both = func(fd *ast.FuncDecl) {
+		if !only[fd] || slices.Contains(entries, fd) {
+			return
+		}
+		delete(only, fd)
+		for _, callee := range t.sysCallees(fd, byObj) {
+			both(callee)
+		}
+	}
+	for _, fd := range funcs {
+		for _, d := range t.directives(fd.Doc) {
+			if !members[fd] || d.kind != "requires" && d.kind != "ensures" {
+				continue
+			}
+			if slices.Contains(entries, fd) {
+				t.unsupported(fd, "a contract on a //lean:system function (its theorems are about each run: use //lean:always or a panic)")
+				break
+			}
+			both(fd)
+		}
+	}
+	return only
 }
 
 // sysCallees gives the functions and the methods of the package that fd
