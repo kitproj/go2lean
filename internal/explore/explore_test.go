@@ -324,6 +324,10 @@ func safeAgrees(t *testing.T, dir string) {
 	src := res.Gen
 	for _, sys := range res.Systems {
 		src += fmt.Sprintf("\n#guard Go2Lean.Conc.check %s.%s.system 1000 == %t\n", res.Namespace, sys, strings.HasSuffix(sys, "OK"))
+		// The check of the certificate, which the proofs use, gives the same.
+		src += fmt.Sprintf("\n#guard (Go2Lean.Conc.certificate %[1]s 1000).map (Go2Lean.Conc.checkCert %[1]s · false) == some %[2]t\n"+
+			"\n#guard (Go2Lean.Conc.certificate %[1]s 1000).map (Go2Lean.Conc.checkCert %[1]s · true) == some (%[2]t && Go2Lean.Conc.checkTerm %[1]s 1000)\n",
+			res.Namespace+"."+sys+".system", strings.HasSuffix(sys, "OK"))
 	}
 	file := filepath.Join(t.TempDir(), "Safe.lean")
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
