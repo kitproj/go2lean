@@ -38,7 +38,7 @@ import (
 // Contracts cannot call other functions.
 
 type directive struct {
-	kind string // requires, ensures, invariant, decreases
+	kind string // requires, ensures, on_panic, invariant, decreases
 	text string
 	pos  token.Pos
 }
@@ -124,6 +124,8 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 			f.trusted = true
 		case "may_panic":
 			f.mayPanic = true
+		case "on_panic":
+			f.onPanic = append(f.onPanic, f.specExpr(d, f.fd.Body.Lbrace, resObjs, false))
 		case "may_block":
 			f.mayBlock = true
 		case "weak":
@@ -137,9 +139,13 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		case "always":
 			t.errorf(d.pos, "//lean:always is permitted only on a //lean:system function")
 		default:
-			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures, decreases, trusted, may_panic, may_block or weak", d.kind)
+			t.errorf(d.pos, "//lean:%s is not permitted on a function; use requires, ensures, decreases, trusted, may_panic, on_panic, may_block or weak", d.kind)
 		}
-	} // A captured variable that a lifted function literal gets by its address
+	}
+	if f.mayPanic && len(f.onPanic) > 0 {
+		t.errorf(f.fd.Pos(), "//lean:may_panic and //lean:on_panic on one function: //lean:on_panic permits a panic too, and says what is true then")
+	}
+	// A captured variable that a lifted function literal gets by its address
 	// (closurelift.go) is never nil: each call shows it.
 	if l := t.lifted[f.fd.Name.Name]; l != nil && f.sig.Recv() == nil {
 		for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
@@ -278,13 +284,17 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		return "sorry"
 	}
 	sc := &specCtx{f: f, info: info, res: resObjs, d: d, bound: map[types.Object]string{},
-		contract: d.kind == "requires" || d.kind == "ensures", ensures: d.kind == "ensures", axiom: d.kind == "ensures" && docHas(f.fd.Doc, "//lean:trusted")}
+		contract: d.kind == "requires" || d.kind == "ensures" || d.kind == "on_panic", ensures: d.kind == "ensures",
+		axiom: (d.kind == "ensures" || d.kind == "on_panic") && docHas(f.fd.Doc, "//lean:trusted")}
 	switch d.kind {
 	case "requires":
 		// The heap at the call: old(…) is the same heap.
 		sc.heapNow, sc.heapOld = f.heapName, f.heapName
 	case "ensures":
 		sc.heapNow, sc.heapOld = f.heapName, f.heapOldName
+	case "on_panic":
+		// The model has no heap after a panic: only old(…) can read one.
+		sc.heapOld = f.heapOldName
 	case "invariant":
 		// The heap at each iteration, and the heap at the call, which the
 		// model gets at the start of the function (let old_h ← get).
@@ -646,6 +656,14 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		}
 		if n, ok := c.bound[obj]; ok {
 			return specVal{s: n, kind: kInt}
+		}
+		if c.d.kind == "on_panic" && !c.old {
+			if _, ok := c.res[obj]; ok {
+				return c.errorf("a function that panics has no result %s", e.Name)
+			}
+			if slices.Contains(c.f.inout, obj) {
+				return c.errorf("the function writes %s, and the model does not know what it wrote before a panic: write old(%s) for the value at the call", e.Name, e.Name)
+			}
 		}
 		if n, ok := c.res[obj]; ok {
 			if c.old {
@@ -1042,14 +1060,18 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			c.errorf("len(p) of a pointer to an array is a constant in Go, so it does not give the proof the size of the array: write len(*p)")
 			return specVal{kind: kInt}
 		}
+		old := c.old
+		c.old = c.old || c.lenAtPanic(e.Args[0])
 		if a, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Array); ok && (c.constLen || c.axiom && c.canMiss(e.Args[0])) {
 			n := strconv.FormatInt(a.Len(), 10)
 			if there := c.present(e.Args[0]); there != "" && !c.constLen {
 				n = "(if " + there + " then (" + atom(c.expr(e.Args[0]).s) + ".size : Int) else " + n + ")"
 			}
+			c.old = old
 			return specVal{s: n, kind: kInt}
 		}
 		x := c.expr(e.Args[0])
+		c.old = old
 		if x.kind == kList {
 			return specVal{s: "(" + atom(x.s) + ".length : Int)", kind: kInt}
 		}
@@ -1171,6 +1193,11 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		saved := c.f.tmp(strings.Trim(n, "«»") + "_entry")
 		c.f.line(c.f.loopInd, fmt.Sprintf("let %s := %s", saved, n))
 		return c.typed(saved, obj.Type())
+	case "lean_panicking":
+		if c.f.panicking == "" || !c.contract && c.d.kind != "invariant" {
+			return c.errorf("panicking() needs a function that calls recover")
+		}
+		return specVal{s: "(" + c.f.panicking + " = true)", kind: kProp}
 	case "lean_iterations":
 		if c.f.rangeCounter == "" {
 			return c.errorf("iterations() is permitted only in an invariant of a range loop")
@@ -1296,6 +1323,7 @@ func hasIntType(binders string) bool {
 //	entry(x)               →  lean_entry(x)
 //	decimal(s)             →  lean_decimal(s)
 //	returns(f(x))          →  lean_returns(f(x))
+//	panicking()            →  lean_panicking()
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -1446,7 +1474,7 @@ func rewriteArgs(s string) (string, error) {
 }
 
 // contractFuncs are the functions that only contracts have.
-var contractFuncs = []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns"}
+var contractFuncs = []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns", "panicking"}
 
 // quantifierAt tells if s has "forall " or "exists " at i, as a word.
 func quantifierAt(s string, i int) (string, bool) {
