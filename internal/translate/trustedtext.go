@@ -409,7 +409,7 @@ func (b *bodyFlow) asks(e ast.Expr, seen map[*types.Var]bool) bool {
 // asksIn is asks for a value that the call c gives to the parameter p of fn.
 func (b *bodyFlow) asksIn(c *ast.CallExpr, fn *types.Func, p *types.Var, seen map[*types.Var]bool) bool {
 	switch {
-	case fn.Pkg() == nil || isTypeParam(p.Type()):
+	case fn.Pkg() == nil || isTypeParam(p.Type()) || fn.Name() == "UnmarshalText":
 		return false
 	case fn.Pkg() == b.t.pkg:
 		if types.IsInterface(p.Type()) || !b.t.onlyAsked(fn, p, seen) {
@@ -419,7 +419,12 @@ func (b *bodyFlow) asksIn(c *ast.CallExpr, fn *types.Func, p *types.Var, seen ma
 		return false
 	case !neverWritten(p.Type()):
 		// reflect and encoding/json can write a value that they get as an any.
-		if it, ok := p.Type().Underlying().(*types.Interface); !ok || it.NumMethods() == 0 {
+		// flag.TextVar and others write one with UnmarshalText (issue #1297).
+		it, ok := p.Type().Underlying().(*types.Interface)
+		if !ok || it.NumMethods() == 0 {
+			return false
+		}
+		if m, _, _ := types.LookupFieldOrMethod(it, false, nil, "UnmarshalText"); m != nil {
 			return false
 		}
 	}
