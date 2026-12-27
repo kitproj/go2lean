@@ -57,7 +57,8 @@ macro "go_ret" : tactic => `(tactic| (go_split_ands <;> (try subst_vars) <;>
   (try simp only [forall_const, true_implies, reduceCtorEq, false_implies] at *)))
 
 /-- `go_after_ret` proves a condition of such a loop after `go_ret`, with the
-steps of `go_verify`. -/
+steps of `go_verify`. `go_auto` does not have it: it is slow on a goal that is
+left for a proof by hand. -/
 macro "go_after_ret" : tactic => `(tactic| (go_norm <;> go_ret <;> first
   | go_nodeep (go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
       go_tmod <;> go_divmod <;> go_clean <;> omega)
@@ -80,7 +81,6 @@ macro "go_auto" : tactic => `(tactic| (
     | go_nodeep (go_norm <;> go_cases_or <;> simp_all <;> done)
     | go_nodeep (go_norm <;> go_subst_toInt <;> grind)
     | go_nodeep grind
-    | go_nodeep go_after_ret
     | skip))
 
 open Lean Elab Tactic Meta in
