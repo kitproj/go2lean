@@ -1586,6 +1586,9 @@ func (sf *sysFunc) assignTo(dst int, e ast.Expr, at ast.Node) {
 					sf.errorf(c, "a channel of channels or synchronization primitives")
 					return
 				}
+				if sf.hugeSize(c) {
+					return
+				}
 				capacity := int64(0)
 				if len(c.Args) == 2 {
 					v := t.info.Types[c.Args[1]].Value

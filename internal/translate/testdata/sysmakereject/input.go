@@ -44,6 +44,17 @@ func Sizes() {
 	_, _, _, _, _ = a, b, c, d, e
 }
 
+// Go panics: the size is out of range.
+//
+//lean:system
+func Huge() {
+	a := make([]int, 0, 1<<62)
+	b := make([]int, 1<<40)
+	c := make(chan int, 1<<62)
+	d := make([]int, 0, 65537)
+	_, _, _, _ = a, b, c, d
+}
+
 // Accepted: these are not in the errors.
 //
 //lean:system
@@ -57,5 +68,8 @@ func Accepted() {
 	c := make([]int, 1, 4)
 	d := make(map[int]int, n)
 	same := p == q
-	_, _, _, _, _ = a, b, c, d, same
+	f := make([]int, 0, 65536)
+	g := make(map[int]int, 1<<62)
+	h := make([]int, 0, 1e3)
+	_, _, _, _, _, _, _, _ = a, b, c, d, same, f, g, h
 }
