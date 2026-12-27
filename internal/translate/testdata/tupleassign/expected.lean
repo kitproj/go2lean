@@ -226,4 +226,15 @@ abbrev Ptr'.spec : Prop :=
   ∀ (p : (Option Int64)) (q : (Option Int64)),
     ⦃ True ⦄ Ptr' p q ⦃ fun _ => True ⦄
 
+/-- `func Generic[T any](m map[int]T, k int, x T)` (input.go:98) -/
+def Generic {T : Type} [Inhabited T] (m : (GoMap Int64 T)) (k : Int64) (x : T) : GoM (GoMap Int64 T) := do
+  let mut m_1 := m
+  m_1 ← m_1.insert (k + (1 : Int64)) x
+  return m_1
+
+/-- The contract of `Generic`. -/
+abbrev Generic.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (m : (GoMap Int64 T)) (k : Int64) (x : T),
+    ⦃ True ⦄ Generic (T := T) m k x ⦃ fun _ => True ⦄
+
 end tupleassign

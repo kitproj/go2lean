@@ -93,3 +93,6 @@ func ElemField(a []S, i int) {
 func Ptr(p, q *int) {
 	*p, *q = *q, *p
 }
+
+// The size of the elements is not known, which matters only for a call that writes k.
+func Generic[T any](m map[int]T, k int, x T) { m[k+1] = x }
