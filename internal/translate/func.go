@@ -89,6 +89,7 @@ type funcCtx struct {
 	// input (recoverBody), or "".
 	world        string
 	kept         map[*types.Var]bool // the fields that a panic keeps (keptFields)
+	lostLength   bool                // lostMemory lost the length of an array
 	recoverCall  *ast.CallExpr
 	recoverCalls []*ast.CallExpr
 	recoverValue types.Object
