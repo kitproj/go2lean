@@ -808,6 +808,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 					lost = opaqueUse(lost)
 				}
 				st.other = st.other || !st.elem && t.isUnsafeCall(p, "Slice")
+				st.elem = st.elem || t.isUnsafeCall(p, "SliceData")
 				e = p
 				break
 			}
