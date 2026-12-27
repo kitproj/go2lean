@@ -106,6 +106,30 @@ func TestRefute(t *testing.T) {
 		{"may_panic, refuted", []string{"./ranges.Last", "[]int{1, -4}"}, 0, []string{
 			"Lean proved Last.refuted : ¬ Last.spec, by decide.",
 		}, nil},
+		{"on_panic", []string{"./ranges.Item", "[]int{1}", "1"}, 1, []string{
+			"The model panics, and the contract permits it (//lean:on_panic): the input is not a counterexample.",
+		}, nil},
+		{"on_panic, refuted by the panic", []string{"./ranges.Item", "[]int{1}", "-1"}, 0, []string{
+			"Lean proved Item.refuted : ¬ Item.spec, by decide.",
+		}, nil},
+		{"on_panic, refuted by the result", []string{"./ranges.Item", "[]int{-4}", "0"}, 0, []string{
+			"Lean proved Item.refuted : ¬ Item.spec, by decide.",
+		}, nil},
+		{"past the length, may_panic", []string{"./ranges.Head", "[]int{1}", "5"}, 1, []string{
+			"Cannot decide: the model reaches the capacity of a slice,",
+		}, []string{"Lean proved", "holds for this input", "permits it"}},
+		{"in the length, may_panic, refuted", []string{"./ranges.Head", "[]int{1, 2}", "2"}, 0, []string{
+			"Lean proved Head.refuted : ¬ Head.spec, by decide.",
+		}, nil},
+		{"past the capacity", []string{"./ranges.Front", "[]int{1}", "5"}, 0, []string{
+			"Lean: panic: slice bounds out of range\n", "Lean proved Front.refuted : ¬ Front.spec, by decide.",
+		}, nil},
+		{"past the length, in the capacity", []string{"./ranges.Wide", "3"}, 1, []string{
+			"Go:   3\n", "Cannot decide: the model reaches the capacity of a slice,",
+		}, []string{"Lean proved"}},
+		{"recovered panic", []string{"./ranges.Div", "3", "0"}, 0, []string{
+			"Div(3, 0)\n  Lean: 0\n  Go:   0\n", "Lean proved Div.refuted : ¬ Div.spec, by decide.",
+		}, nil},
 		// Issue #1140: a stop at the bound of a loop refutes nothing, and Go
 		// does not run. A result or a panic of the model is that of Go.
 		{"may_block", []string{"./blocks.Down", "3"}, 1, []string{
