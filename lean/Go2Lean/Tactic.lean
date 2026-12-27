@@ -51,6 +51,19 @@ read them. -/
 macro "go_clean" : tactic => `(tactic| (try simp only [and_true, true_and, iff_true, true_iff,
   not_false_eq_true, iff_self] at *))
 
+/-- `go_ret` uses the fact `ret = none` of a loop that has a `return` and has not
+returned yet: an invariant `ret = none → p` becomes `p`, which `omega` reads. -/
+macro "go_ret" : tactic => `(tactic| (go_split_ands <;> (try subst_vars) <;>
+  (try simp only [forall_const, true_implies, reduceCtorEq, false_implies] at *)))
+
+/-- `go_after_ret` proves a condition of such a loop after `go_ret`, with the
+steps of `go_verify`. -/
+macro "go_after_ret" : tactic => `(tactic| (go_norm <;> go_ret <;> first
+  | go_nodeep (go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
+      go_tmod <;> go_divmod <;> go_clean <;> omega)
+  | go_nodeep (simp_all <;> done)
+  | go_nodeep (go_subst_toInt <;> grind)))
+
 /-- `go_auto` tries the automatic steps of `go_verify` on the main goal. If
 they do not prove it, the goal stays as it was, for a proof by hand. -/
 macro "go_auto" : tactic => `(tactic| (
@@ -67,6 +80,7 @@ macro "go_auto" : tactic => `(tactic| (
     | go_nodeep (go_norm <;> go_cases_or <;> simp_all <;> done)
     | go_nodeep (go_norm <;> go_subst_toInt <;> grind)
     | go_nodeep grind
+    | go_nodeep go_after_ret
     | skip))
 
 open Lean Elab Tactic Meta in
@@ -112,6 +126,7 @@ macro "go_vcs" : tactic => `(tactic| (
     | go_nodeep (go_norm <;> go_cases_or <;> simp_all <;> done)
     | go_nodeep (go_norm <;> go_subst_toInt <;> grind)
     | go_nodeep grind
+    | go_nodeep go_after_ret
     | go_nodeep bv_decide
     | ((first | go_nodeep go_norm | skip) <;> fail "go_verify could not prove this condition. \
         Write its proof by hand in the proof file, or correct the contract or the code.")))
