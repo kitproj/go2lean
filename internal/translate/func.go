@@ -3386,10 +3386,11 @@ func rangeCallOf(t *translator, e ast.Expr) *ast.CallExpr {
 }
 
 // untilReturn makes the invariants invs of a loop hold only until a return in
-// its body, if the function writes a parameter: the code can write it just
-// before the return, and after that only the contract matters (retPost).
+// its body: a loop that searches returns at the element for which its invariant
+// is false, and the code can write a parameter just before the return. After
+// that only the contract matters (retPost).
 func (f *funcCtx) untilReturn(invs []string, body *ast.BlockStmt) []string {
-	if f.retVar == "" || len(f.inout) == 0 || !hasReturn(body) {
+	if f.retVar == "" || !hasReturn(body) || len(invs) == 0 && len(f.inout) == 0 {
 		return invs
 	}
 	if len(invs) > 0 {
