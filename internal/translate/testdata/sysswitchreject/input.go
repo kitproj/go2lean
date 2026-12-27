@@ -104,3 +104,14 @@ func Locks() {
 	default:
 	}
 }
+
+//lean:system
+func LockCases() {
+	var a, b sync.Mutex
+	switch {
+	case a == b:
+	}
+	switch true {
+	case a != b:
+	}
+}

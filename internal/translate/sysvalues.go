@@ -522,6 +522,12 @@ func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 			return false
 		}
 		for _, ty := range []types.Type{xt, yt} {
+			if name := sf.lockValue(ty); name != "" {
+				// Go compares the state of the two, and reads it. The model has
+				// a number for each lock, and would compare the numbers.
+				sf.errorf(e, "a comparison of "+name)
+				return false
+			}
 			if _, ok := ty.Underlying().(*types.Slice); ok {
 				// An empty slice that is not nil is the same value as nil.
 				sf.errorf(e, "a comparison of a slice with nil (use len)")
