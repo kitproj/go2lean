@@ -455,6 +455,19 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	// An embedded struct is a field with a name (embed.go), before any analysis.
+	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
+	if undoEmbeds != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undoEmbeds()
+			embeds = nil
+		}
+	}
 	for _, f := range files {
 		dropEndBreaks(f)
 		derefArrayIndexes(f, info)
@@ -515,6 +528,8 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		lifted:  lifted,
 		jumps:   jumps,
 
+		embedLow: embeds,
+
 		goVersion: opts.goVersion(),
 	}
 	if opts.source {
@@ -546,6 +561,7 @@ type translator struct {
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
+	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed

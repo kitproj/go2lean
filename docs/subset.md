@@ -27,6 +27,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `uintptr` | 64 bits, as on the platforms of the releases. |
 | Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
 | Structs (values), struct literals, field assignment | |
+| An embedded struct of the package with no methods (`type T struct { S }`), and its promoted fields, also in a contract | A field with the name of its type: `x.f` is `x.S.f` in the model. An embedded pointer, an embedded type with methods (they are methods of `T` too) or of another package, and `unsafe.Offsetof` of a promoted field are errors. So is a field that another package promotes from an embedded field that is not exported. |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, `make([]T, n, c)`, literals, `a = append(a, …)`, `a = append(a, b...)` | A slice is a value in the model; see "Shared memory" below. The model has no capacity: `make([]T, n, c)` panics if `n` is negative or `c` is less than `n`, as Go does, and then ignores `c`. |
 | Named types that are not structs: `type ID string`, `type Kind uint8`, `type IDs []string`, `type M map[string]int`, `type Grid [3]int`, `type Op func(int) int`, their methods (value and pointer receivers), conversions, and constants (`iota`) | See "Named types" below. |
 | Maps: `make` (with a size hint, constant or not: Go evaluates it and ignores its value, also a negative one), literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
@@ -1004,7 +1005,7 @@ Limits: the number of reachable states must be finite and small (the mutex examp
 | A list of the library calls of a package that have no model | #46 |
 | For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | `recover` | not in an issue yet |
-| Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
+| Interfaces of other packages, embedded pointers and embedded types with methods, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | Timers, `context.WithTimeout` and `context.WithDeadline` in a concurrent program | #710 |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet: step 6 of [design/tla.md](design/tla.md) |

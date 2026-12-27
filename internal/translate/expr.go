@@ -186,6 +186,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			return val{s: t.unsupported(e, "the Usage callback of flag.FlagSet")}
 		}
 		if sel, ok := t.info.Selections[e]; ok && sel.Kind() == types.FieldVal {
+			if why := hiddenPromotion(sel, t.pkg); why != "" {
+				return val{s: t.unsupported(e, why)}
+			}
 			if name := noModelField(sel.Recv(), e.Sel.Name); name != "" {
 				return val{s: t.missingModel(e.Sel, "field "+name, name, 0, noModelFieldFix)}
 			}

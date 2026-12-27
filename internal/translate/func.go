@@ -1662,6 +1662,9 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			t.unsupported(x, "the Usage callback of flag.FlagSet")
 			return nil, nil, false
 		}
+		if why := hiddenPromotion(t.info.Selections[x], t.pkg); why != "" {
+			t.unsupported(x, why)
+		}
 		if name := noModelField(t.typeOf(x.X), x.Sel.Name); name != "" {
 			t.missingModel(x.Sel, "field "+name, name, 0, noModelFieldFix)
 			return nil, nil, false

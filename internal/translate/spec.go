@@ -103,6 +103,9 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 			v := types.NewVar(token.NoPos, t.pkg, name, res.At(i).Type())
 			scope.Insert(v)
 			resObjs[v] = n
+			if t.embedLow != nil {
+				t.embedLow.nameResult(f.fd, name, i)
+			}
 		}
 	}
 
@@ -254,6 +257,14 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		Defs:       map[*ast.Ident]types.Object{},
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	// The promoted fields of the source, as in the code (embed.go).
+	pkg, promoted := t.pkg, &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
+	if t.embedLow != nil {
+		pkg = t.embedLow.pkg
+	}
+	if types.CheckExpr(t.fset, pkg, scopePos, e, promoted) == nil {
+		namePromoted(pkg, promoted, e)
 	}
 	if err := types.CheckExpr(t.fset, t.pkg, scopePos, e, info); err != nil {
 		msg := err.Error()
@@ -710,6 +721,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 				return c.typed(l, v.Type())
 			}
 			return c.errorf("unsupported selector")
+		}
+		if why := hiddenPromotion(sel, c.f.t.pkg); why != "" {
+			return c.errorf("%s", why)
 		}
 		if name := noModelField(sel.Recv(), e.Sel.Name); name != "" {
 			return c.errorf("the field " + name + " has no model")
