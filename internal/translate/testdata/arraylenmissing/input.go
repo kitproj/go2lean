@@ -29,6 +29,10 @@ func Old(p *[4]int) {}
 //lean:ensures result == p[i]
 func Read(p *[4]int, i int) int { return p[i] }
 
+//lean:requires p != nil
+//lean:ensures len(*p) == len(old(*p))
+func Same(p *[4]int) { p[0] = 1 }
+
 // An array in a variable or in a field of one is there.
 //
 //lean:requires i < len(a) && i < len(t.a)

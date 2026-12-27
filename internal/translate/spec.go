@@ -306,13 +306,18 @@ func (c *specCtx) andConstLen(e ast.Expr, s string) string {
 	return s
 }
 
-// isTrue tells if Go's constants make e true, as in p == nil || len(*p) == 4.
+// isTrue tells if Go's constants make e true, as in p == nil || len(*p) == 4 and
+// len(*p) == len(old(*p)).
 func (c *specCtx) isTrue(e ast.Expr) bool {
 	if v := c.info.Types[e].Value; v != nil {
 		return v.Kind() == constant.Bool && constant.BoolVal(v)
 	}
 	switch e := ast.Unparen(e).(type) {
 	case *ast.BinaryExpr:
+		if e.Op == token.EQL {
+			x, y := c.arrayOfLen(e.X), c.arrayOfLen(e.Y)
+			return x != nil && y != nil && x.Len() == y.Len()
+		}
 		return e.Op == token.LOR && (c.isTrue(e.X) || c.isTrue(e.Y)) || e.Op == token.LAND && c.isTrue(e.X) && c.isTrue(e.Y)
 	case *ast.CallExpr:
 		id, ok := ast.Unparen(e.Fun).(*ast.Ident)
@@ -324,6 +329,19 @@ func (c *specCtx) isTrue(e ast.Expr) bool {
 		}
 	}
 	return false
+}
+
+// arrayOfLen gives the type of the array a for e = len(a), or nil.
+func (c *specCtx) arrayOfLen(e ast.Expr) *types.Array {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || c.info.Uses[id] != types.Universe.Lookup("len") {
+		return nil
+	}
+	a, _ := c.info.Types[call.Args[0]].Type.Underlying().(*types.Array)
+	return a
 }
 
 // conjuncts gives the parts of x && y && z.
