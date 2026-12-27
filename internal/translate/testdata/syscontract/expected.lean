@@ -77,10 +77,10 @@ abbrev triple.spec : Prop :=
     ⦃ True ⦄ triple n ⦃ fun result => result.toInt = ((n.toInt + n.toInt) + n.toInt) ⦄
 
 -- The strings of the package are numbers: 0 is "", 1 is "a", 2 is "b".
-/-- The concurrent program that `Run` starts (input.go:44): a state machine. -/
+/-- The concurrent program that `Run` starts (input.go:51): a state machine. -/
 def Run.system : Conc.Sys := { main := 0, funcs := [
   { name := "Run", nlocals := 6,
-    pos := ["input.go:45", "input.go:46", "input.go:47", "input.go:48", "input.go:49", "input.go:50", "input.go:51", "input.go:48", "input.go:53", "input.go:54"],
+    pos := ["input.go:52", "input.go:53", "input.go:54", "input.go:55", "input.go:56", "input.go:57", "input.go:58", "input.go:55", "input.go:60", "input.go:61"],
     code := [
       .makeChan 0 1,
       .assign 1 (.snoc (.snoc .nil (.snoc (.snoc .nil (.lit 1)) (.lit 1))) (.snoc (.snoc .nil (.lit 2)) (.lit 2))),

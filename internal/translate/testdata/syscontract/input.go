@@ -40,6 +40,13 @@ func double(n int) int { return n + n }
 //lean:ensures result == n + n + n
 func triple(n int) int { return double(n) + n }
 
+// Sequential code with no contract does not need a model of send.
+func Serve() {
+	ch := make(chan int)
+	go send(ch, 1)
+	<-ch
+}
+
 //lean:system
 func Run() {
 	ch := make(chan int, 1)

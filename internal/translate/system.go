@@ -98,30 +98,28 @@ func (t *translator) systemFuncs(funcs []*ast.FuncDecl) (entries []*ast.FuncDecl
 
 // sysOnly gives the members of the systems with no sequential model. A member
 // with a contract has the two models, and so do the functions that it calls: a
-// contract is about the sequential model (issue #1279). A member that
-// sequential code calls has the two models too.
+// contract is about the sequential model (issue #1279). So has a member that
+// sequential code with a contract calls.
 func (t *translator) sysOnly(funcs, entries []*ast.FuncDecl, members map[*ast.FuncDecl]bool) map[*ast.FuncDecl]bool {
 	byObj := map[types.Object]*ast.FuncDecl{}
 	for _, fd := range funcs {
 		byObj[t.info.Defs[fd.Name]] = fd
 	}
 	only := maps.Clone(members)
+	seen := map[*ast.FuncDecl]bool{}
 	var both func(fd *ast.FuncDecl)
 	both = func(fd *ast.FuncDecl) {
-		if !only[fd] || slices.Contains(entries, fd) {
+		if seen[fd] || slices.Contains(entries, fd) {
 			return
 		}
+		seen[fd] = true
 		delete(only, fd)
 		for _, callee := range t.sysCallees(fd, byObj) {
 			both(callee)
 		}
 	}
 	for _, fd := range funcs {
-		if !members[fd] {
-			for _, callee := range t.sysCallees(fd, byObj) {
-				both(callee)
-			}
-		} else if t.hasContract(fd) {
+		if t.hasContract(fd) {
 			both(fd)
 		}
 	}
@@ -155,10 +153,11 @@ func (t *translator) hasContract(fd *ast.FuncDecl) bool {
 	})
 }
 
-// checkSysOverlap rejects a call of a function with a contract by a function
-// that has only instructions, if two arguments can be the same memory and the
-// callee writes one of them: the contract is about a model where they are
-// two values. In sequential code, checkOverlap does this.
+// checkSysOverlap checks the calls where a function that has only
+// instructions calls one with a sequential model. That model takes each
+// argument as a separate value, and checkOverlap relies on it in the body. So
+// if the callee has a contract, or calls a function that has one, it must not
+// write memory that it can reach in two ways.
 func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDecl]bool) {
 	byObj := map[types.Object]*ast.FuncDecl{}
 	for _, fd := range funcs {
@@ -174,7 +173,7 @@ func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDe
 				return true
 			}
 			callee := t.sysTarget(call, byObj)
-			if callee == nil || only[callee] || !t.hasContract(callee) {
+			if callee == nil || only[callee] || !t.reachesContract(callee, byObj, map[*ast.FuncDecl]bool{}) {
 				return true
 			}
 			fn := t.info.Defs[callee.Name].(*types.Func)
@@ -185,14 +184,16 @@ func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDe
 			}
 			written := t.inoutOf(fn)
 			for j := range min(len(args), len(params)) {
+				if slices.Contains(written, j) && refInside(params[j].Type()) {
+					t.unsupported(args[j], "a call in a concurrent program of a function with a contract (or one that calls such a function), where the function writes an argument that holds a pointer, a slice or a map (it can point to memory that the function reaches in another way, and the contract is about separate values)")
+				}
 				for i := range j {
 					if !slices.Contains(written, i) && !slices.Contains(written, j) ||
 						!mayShare(params[i].Type()) || !mayShare(params[j].Type()) {
 						continue
 					}
-					a, b := t.sysOwnVar(args[i]), t.sysOwnVar(args[j])
-					if a == nil || b == nil || a == b {
-						t.unsupported(args[j], "a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)")
+					if !t.sysSeparate(args[i], args[j]) {
+						t.unsupported(args[j], "a call in a concurrent program of a function with a contract (or one that calls such a function), where two arguments can share memory and the function writes one of them (the contract is about separate values)")
 					}
 				}
 			}
@@ -201,25 +202,77 @@ func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDe
 	}
 }
 
-// sysOwnVar gives the variable whose memory an argument points to: x for &x,
-// &x.f, and a receiver x that is not a pointer. It is nil if that is not
-// known, or if the variable can point to other memory.
-func (t *translator) sysOwnVar(e ast.Expr) types.Object {
+// reachesContract tells whether fd has a contract, or calls a function that
+// has one.
+func (t *translator) reachesContract(fd *ast.FuncDecl, byObj map[types.Object]*ast.FuncDecl, seen map[*ast.FuncDecl]bool) bool {
+	if seen[fd] {
+		return false
+	}
+	seen[fd] = true
+	return t.hasContract(fd) || slices.ContainsFunc(t.sysCallees(fd, byObj), func(c *ast.FuncDecl) bool {
+		return t.reachesContract(c, byObj, seen)
+	})
+}
+
+// refInside tells whether an argument of type ty gives more than the one
+// reference that it is: a pointer to a struct with a pointer, for example.
+func refInside(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Pointer:
+		return mayShare(u.Elem())
+	case *types.Slice:
+		return mayShare(u.Elem())
+	case *types.Map:
+		return mayShare(u.Key()) || mayShare(u.Elem())
+	}
+	return mayShare(ty)
+}
+
+// sysSeparate tells whether two arguments point to different memory for sure:
+// to two variables, or to two different fields of one.
+func (t *translator) sysSeparate(a, b ast.Expr) bool {
+	va, pa := t.sysPlace(a)
+	vb, pb := t.sysPlace(b)
+	if va == nil || vb == nil {
+		return false
+	}
+	if va != vb {
+		return true
+	}
+	for i := range min(len(pa), len(pb)) {
+		if pa[i] != pb[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// sysPlace gives the variable whose memory an argument points to, and the
+// path of the fields in it: x and [f] for &x.f, and x for a receiver x that is
+// not a pointer. The variable is nil if that is not known, or if it can point
+// to other memory.
+func (t *translator) sysPlace(e ast.Expr) (types.Object, []int) {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
 		e = ast.Unparen(u.X)
 	}
+	var path []int
 	for {
 		if ty := t.typeOf(e); ty == nil || mayShare(ty) {
-			return nil
+			return nil, nil
 		}
 		switch x := e.(type) {
 		case *ast.Ident:
-			return t.info.Uses[x]
+			return t.info.Uses[x], path
 		case *ast.SelectorExpr:
+			sel := t.info.Selections[x]
+			if sel == nil || sel.Kind() != types.FieldVal || sel.Indirect() {
+				return nil, nil
+			}
+			path = append(slices.Clone(sel.Index()), path...)
 			e = ast.Unparen(x.X)
 		default:
-			return nil
+			return nil, nil
 		}
 	}
 }
