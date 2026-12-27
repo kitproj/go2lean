@@ -104,8 +104,6 @@ func (t *translator) collectDef(fd *ast.FuncDecl) bool {
 	switch {
 	case strings.TrimSpace(strings.Join(lines, "")) == "":
 		t.errorf(fd.Pos(), "//lean:def needs the Lean body of the definition after it, such as //lean:def (Heap.at! h p).n > 0")
-	case sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0:
-		t.unsupportedIn(fd, "//lean:def on a generic function", heapIssue)
 	case sig.Results().Len() != 1:
 		t.errorf(fd.Pos(), "a //lean:def function needs one result: it is a value in a contract")
 	case sig.Variadic():
@@ -210,7 +208,7 @@ func (t *translator) leanDefsText() string {
 	var b strings.Builder
 	for _, d := range defs {
 		sig := d.obj.Type().(*types.Signature)
-		if sig.Results().Len() != 1 || sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 || sig.Variadic() {
+		if sig.Results().Len() != 1 || sig.Variadic() {
 			continue
 		}
 		pos := t.fset.Position(d.fd.Pos())
@@ -222,6 +220,10 @@ func (t *translator) leanDefsText() string {
 			strings.TrimPrefix(types.TypeString(sig, t.qualifier), "func"), filepath.Base(pos.Filename), pos.Line)
 		t.ns = recvNamed(sig)
 		fmt.Fprintf(&b, "def %s", t.funcLeanName(d.obj))
+		tbinders, _ := t.typeBinders(sig, d.fd)
+		for _, tb := range tbinders {
+			b.WriteString(" " + tb)
+		}
 		if t.hasState() && d.usesHeap() {
 			fmt.Fprintf(&b, " (h : %s)", t.memName())
 			if d.usesOld() {
@@ -343,6 +345,11 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		}
 		if t.defList(ps[i].Type()) != "" && v.kind != kList {
 			return c.errorf("the argument %d of %s is a list of addresses: give a call of a //lean:def function that gives one", i+1, d.obj.Name())
+		}
+		if v.kind == kInt {
+			// The variable of a quantifier is a mathematical integer (see
+			// funcApp and mapKey for the same conversion).
+			v.s = "(" + t.leanType(ps[i].Type().Underlying(), a) + ".ofInt " + atom(v.s) + ")"
 		}
 		call += " " + atom(v.s)
 	}
