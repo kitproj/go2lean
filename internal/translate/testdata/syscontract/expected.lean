@@ -49,19 +49,48 @@ abbrev allSmall.spec : Prop :=
   ∀ (xs : (Slice item)) (max' : Int64),
     ⦃ True ⦄ allSmall xs max' ⦃ fun result => (result = true) ↔ (∀ (i : Int), ((0 ≤ i) ∧ (i < (xs.size : Int))) → (((xs.at! i.toNat).n.toInt) ≤ max'.toInt)) ⦄
 
+/-- `func next(n int) int` (input.go:35) -/
+def next (n : Int64) : GoM Int64 := do
+  return n + (1 : Int64)
+
+/-- The contract of `next`. -/
+abbrev next.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ n.toInt < 100 ⦄ next n ⦃ fun _ => True ⦄
+
+/-- `func double(n int) int` (input.go:38) -/
+def double (n : Int64) : GoM Int64 := do
+  return n + n
+
+/-- The contract of `double`. -/
+abbrev double.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ double n ⦃ fun _ => True ⦄
+
+/-- `func triple(n int) int` (input.go:41) -/
+def triple (n : Int64) : GoM Int64 := do
+  return (← double n) + n
+
+/-- The contract of `triple`. -/
+abbrev triple.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ triple n ⦃ fun result => result.toInt = ((n.toInt + n.toInt) + n.toInt) ⦄
+
 -- The strings of the package are numbers: 0 is "", 1 is "a", 2 is "b".
-/-- The concurrent program that `Run` starts (input.go:33): a state machine. -/
+/-- The concurrent program that `Run` starts (input.go:44): a state machine. -/
 def Run.system : Conc.Sys := { main := 0, funcs := [
-  { name := "Run", nlocals := 5,
-    pos := ["input.go:34", "input.go:35", "input.go:36", "input.go:37", "input.go:38", "input.go:37", "input.go:40", "input.go:41"],
+  { name := "Run", nlocals := 6,
+    pos := ["input.go:45", "input.go:46", "input.go:47", "input.go:48", "input.go:49", "input.go:50", "input.go:51", "input.go:48", "input.go:53", "input.go:54"],
     code := [
       .makeChan 0 1,
       .assign 1 (.snoc (.snoc .nil (.snoc (.snoc .nil (.lit 1)) (.lit 1))) (.snoc (.snoc .nil (.lit 2)) (.lit 2))),
       .call 1 [(.var 1), (.lit 2)] [2],
-      .jz (.var 2) 6,
-      .call 3 [(.var 0), (.lit 1)] [],
-      .jmp 6,
-      .recv (.var 0) 3 4,
+      .jz (.var 2) 8,
+      .call 3 [(.lit 1)] [3],
+      .call 4 [(.var 3)] [3],
+      .call 5 [(.var 0), (.var 3)] [],
+      .jmp 8,
+      .recv (.var 0) 4 5,
       .ret []] },
   { name := "allSmall", nlocals := 4,
     pos := ["input.go:16", "input.go:16", "input.go:17", "input.go:17", "input.go:17", "input.go:18", "input.go:19", "input.go:18", "input.go:16", "input.go:16", "input.go:22", "input.go:23"],
@@ -82,6 +111,16 @@ def Run.system : Conc.Sys := { main := 0, funcs := [
     pos := ["input.go:25", "input.go:25"],
     code := [
       .ret [(.lt (.var 1) (.index (.var 0) (.lit 1)))],
+      .halt] },
+  { name := "next", nlocals := 1,
+    pos := ["input.go:35", "input.go:35"],
+    code := [
+      .ret [(.wrap 64 true (.add (.var 0) (.lit 1)))],
+      .halt] },
+  { name := "double", nlocals := 1,
+    pos := ["input.go:38", "input.go:38"],
+    code := [
+      .ret [(.wrap 64 true (.add (.var 0) (.var 0)))],
       .halt] },
   { name := "send", nlocals := 2,
     pos := ["input.go:29", "input.go:30"],

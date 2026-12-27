@@ -2015,6 +2015,7 @@ func (t *translator) run() (*Result, error) {
 	t.findHeap(funcs)
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
+	t.checkSysOverlap(allFuncs, sysOnly)
 	t.checkStateSync(funcs)
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()

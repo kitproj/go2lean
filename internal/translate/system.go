@@ -98,7 +98,8 @@ func (t *translator) systemFuncs(funcs []*ast.FuncDecl) (entries []*ast.FuncDecl
 
 // sysOnly gives the members of the systems with no sequential model. A member
 // with a contract has the two models, and so do the functions that it calls: a
-// contract is about the sequential model (issue #1279).
+// contract is about the sequential model (issue #1279). A member that
+// sequential code calls has the two models too.
 func (t *translator) sysOnly(funcs, entries []*ast.FuncDecl, members map[*ast.FuncDecl]bool) map[*ast.FuncDecl]bool {
 	byObj := map[types.Object]*ast.FuncDecl{}
 	for _, fd := range funcs {
@@ -116,18 +117,111 @@ func (t *translator) sysOnly(funcs, entries []*ast.FuncDecl, members map[*ast.Fu
 		}
 	}
 	for _, fd := range funcs {
-		for _, d := range t.directives(fd.Doc) {
-			if !members[fd] || d.kind != "requires" && d.kind != "ensures" {
-				continue
+		if !members[fd] {
+			for _, callee := range t.sysCallees(fd, byObj) {
+				both(callee)
 			}
-			if slices.Contains(entries, fd) {
-				t.unsupported(fd, "a contract on a //lean:system function (its theorems are about each run: use //lean:always or a panic)")
-				break
-			}
+		} else if t.hasContract(fd) {
 			both(fd)
 		}
 	}
+	// A directive on a function with no sequential model says nothing: it
+	// must not look like a claim that go2lean checks.
+	for _, fd := range funcs {
+		if !only[fd] {
+			continue
+		}
+		entry := slices.Contains(entries, fd)
+		for _, d := range t.directives(fd.Doc) {
+			switch {
+			case d.kind == "may_block": // systemDecl reports it
+			case entry && (d.kind == "system" || d.kind == "always" || d.kind == "terminates"):
+			case entry && (d.kind == "requires" || d.kind == "ensures"):
+				t.errorf(d.pos, "//lean:%s is not permitted on a //lean:system function (its theorems are about each run: use //lean:always or a panic)", d.kind)
+			case entry:
+				t.errorf(d.pos, "//lean:%s is not permitted on a //lean:system function; use always or terminates", d.kind)
+			default:
+				t.errorf(d.pos, "//lean:%s is not permitted on %s: a //lean:system program calls it and it has no contract, so it has no sequential model", d.kind, fd.Name.Name)
+			}
+		}
+	}
 	return only
+}
+
+// hasContract tells whether fd has a //lean:requires or a //lean:ensures.
+func (t *translator) hasContract(fd *ast.FuncDecl) bool {
+	return slices.ContainsFunc(t.directives(fd.Doc), func(d directive) bool {
+		return d.kind == "requires" || d.kind == "ensures"
+	})
+}
+
+// checkSysOverlap rejects a call of a function with a contract by a function
+// that has only instructions, if two arguments can be the same memory and the
+// callee writes one of them: the contract is about a model where they are
+// two values. In sequential code, checkOverlap does this.
+func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDecl]bool) {
+	byObj := map[types.Object]*ast.FuncDecl{}
+	for _, fd := range funcs {
+		byObj[t.info.Defs[fd.Name]] = fd
+	}
+	for _, fd := range funcs {
+		if !only[fd] || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			callee := t.sysTarget(call, byObj)
+			if callee == nil || only[callee] || !t.hasContract(callee) {
+				return true
+			}
+			fn := t.info.Defs[callee.Name].(*types.Func)
+			sig := fn.Type().(*types.Signature)
+			args, params := call.Args, allParams(sig)
+			if sig.Recv() != nil {
+				args = append([]ast.Expr{ast.Unparen(call.Fun).(*ast.SelectorExpr).X}, args...)
+			}
+			written := t.inoutOf(fn)
+			for j := range min(len(args), len(params)) {
+				for i := range j {
+					if !slices.Contains(written, i) && !slices.Contains(written, j) ||
+						!mayShare(params[i].Type()) || !mayShare(params[j].Type()) {
+						continue
+					}
+					a, b := t.sysOwnVar(args[i]), t.sysOwnVar(args[j])
+					if a == nil || b == nil || a == b {
+						t.unsupported(args[j], "a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)")
+					}
+				}
+			}
+			return true
+		})
+	}
+}
+
+// sysOwnVar gives the variable whose memory an argument points to: x for &x,
+// &x.f, and a receiver x that is not a pointer. It is nil if that is not
+// known, or if the variable can point to other memory.
+func (t *translator) sysOwnVar(e ast.Expr) types.Object {
+	e = ast.Unparen(e)
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = ast.Unparen(u.X)
+	}
+	for {
+		if ty := t.typeOf(e); ty == nil || mayShare(ty) {
+			return nil
+		}
+		switch x := e.(type) {
+		case *ast.Ident:
+			return t.info.Uses[x]
+		case *ast.SelectorExpr:
+			e = ast.Unparen(x.X)
+		default:
+			return nil
+		}
+	}
 }
 
 // sysCallees gives the functions and the methods of the package that fd

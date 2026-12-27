@@ -1,0 +1,12 @@
+input.go:40:9: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:54:10: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:55:9: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:56:12: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:57:8: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:61:11: unsupported: a call of a function with a contract in a concurrent program, where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

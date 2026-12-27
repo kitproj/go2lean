@@ -29,13 +29,26 @@ func send(ch chan int, n int) {
 	ch <- n
 }
 
+// Only a precondition.
+//
+//lean:requires n < 100
+func next(n int) int { return n + 1 }
+
+// Sequential code calls it too.
+func double(n int) int { return n + n }
+
+//lean:ensures result == n + n + n
+func triple(n int) int { return double(n) + n }
+
 //lean:system
 func Run() {
 	ch := make(chan int, 1)
 	xs := []item{item{"a", 1}, item{"b", 2}}
 	ok := allSmall(xs, 2)
 	if ok {
-		send(ch, 1)
+		n := next(1)
+		n = double(n)
+		send(ch, n)
 	}
 	<-ch
 }
