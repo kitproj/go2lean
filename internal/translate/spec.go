@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -310,6 +311,7 @@ type specCtx struct {
 	res   map[types.Object]string
 	d     directive
 	bound map[types.Object]string // variables of quantifiers
+	marks int                     // the number of them so far
 
 	contract bool // requires or ensures: a parameter is its value at the call
 	ensures  bool // a slice parameter that the function writes is its final value
@@ -322,6 +324,26 @@ type specCtx struct {
 	// raw: the expression is an argument of a //lean:def function, a value
 	// of the model (defArg): typed keeps it as it is.
 	raw bool
+}
+
+// leanWord matches a Lean identifier, or a part of one, and a dot before it.
+var leanWord = regexp.MustCompile(`\.?(«[^»]*»|[\p{L}_][\p{L}\p{N}_'!?]*)`)
+
+// quantifierName gives the Lean name for the variable v of a quantifier with
+// the Lean text body. It is the name of v, if the body has no other use of that
+// name: the model can have it for another variable, such as k_1 for a parameter
+// k, and the quantifier would capture that one (issue #1264). A name after a
+// dot is a field or a part of a longer name, which a variable cannot capture.
+func quantifierName(v, body string) string {
+	used := map[string]bool{}
+	for _, w := range leanWord.FindAllString(body, -1) {
+		used[strings.Trim(w, "«»")] = true
+	}
+	n := leanName(v)
+	for i := 1; used[strings.Trim(n, "«»")]; i++ {
+		n = leanName(fmt.Sprintf("%s_%d", v, i))
+	}
+	return n
 }
 
 // heap gives the Lean name of the heap that a read of a node reads here:
@@ -838,7 +860,8 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if !ok || len(fl.Body.List) != 1 {
 			return c.errorf("bad quantifier")
 		}
-		var binders []string
+		var vars []*ast.Ident
+		var marks []string
 		for _, fld := range fl.Type.Params.List {
 			for _, n := range fld.Names {
 				obj := c.info.Defs[n]
@@ -849,11 +872,12 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 				if obj == nil || !isInteger(obj.Type()) {
 					return c.errorf("a quantifier variable must be an integer")
 				}
-				// A Go quantifier hides an outer variable of the same name,
-				// so the Lean binder can have the same name.
-				ln := leanName(n.Name)
-				c.bound[obj] = ln
-				binders = append(binders, "("+ln+" : Int)")
+				// The variable is a mark until its scope is translated. No
+				// Lean text has a NUL.
+				c.marks++
+				mark := fmt.Sprintf("\x00%d\x00", c.marks)
+				c.bound[obj] = mark
+				vars, marks = append(vars, n), append(marks, mark)
 			}
 		}
 		ret, ok := fl.Body.List[0].(*ast.ReturnStmt)
@@ -868,7 +892,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if id.Name == "lean_exists" {
 			q = "∃"
 		}
-		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
+		s := strip(body.s)
+		var binders []string
+		for i, v := range vars {
+			ln := quantifierName(v.Name, s)
+			s = strings.ReplaceAll(s, marks[i], ln)
+			binders = append(binders, "("+ln+" : Int)")
+		}
+		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + s + ")", kind: kProp}
 	case "lean_returns":
 		call, ok := ast.Unparen(e.Args[0]).(*ast.CallExpr)
 		if !ok {
