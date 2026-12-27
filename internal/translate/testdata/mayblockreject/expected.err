@@ -49,7 +49,7 @@ input.go:164:46: unsupported: a call through an interface does not show that it 
     Call the method on a value of its own type
 input.go:168:5: unsupported: package-level variables that a function changes, or with no value or a call in the value
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/61
-input.go:173:1: //lean: comment is not in the doc comment of a function or directly before a for loop, or before a function literal that the code only calls by the one name of its variable
+input.go:173:1: //lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable
 input.go:175:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates
 input.go:181:1: //lean:may_block is not permitted on a //lean:def function: it is a definition for contracts, and go2lean does not translate its body
 input.go:181:1: //lean:def needs the Lean body of the definition after it, such as //lean:def (Heap.at! h p).n > 0

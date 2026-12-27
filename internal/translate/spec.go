@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,7 +188,7 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 	t := f.t
 	f.curLoop = s
 	defer func() { f.curLoop = nil }()
-	g := t.commentBefore(s)
+	g := t.commentBefore(t.loopLabel(s))
 	for _, d := range t.directives(g) {
 		switch d.kind {
 		case "invariant":
@@ -201,9 +202,14 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			t.errorf(d.pos, "//lean:%s is not permitted on a loop; use invariant or decreases", d.kind)
 		}
 	}
+	_, label := s.(*ast.LabeledStmt)
 	// A function literal has a context of its own, with no directive.
-	if dec == "" && !optionalDec && !f.mayBlock {
-		t.errorf(s.Pos(), "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates")
+	if dec == "" && !optionalDec && (label || !f.mayBlock) {
+		what := "a for loop"
+		if label {
+			what = "a label that the code jumps back to, and each label after it in its block,"
+		}
+		t.errorf(s.Pos(), "%s needs a //lean:decreases comment, so that the proof shows that it terminates", what)
 		dec = "0"
 	}
 	return invs, dec
@@ -261,7 +267,7 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		return "sorry"
 	}
 	sc := &specCtx{f: f, info: info, res: resObjs, d: d, bound: map[types.Object]string{},
-		contract: d.kind == "requires" || d.kind == "ensures", ensures: d.kind == "ensures"}
+		contract: d.kind == "requires" || d.kind == "ensures", ensures: d.kind == "ensures", axiom: d.kind == "ensures" && docHas(f.fd.Doc, "//lean:trusted")}
 	switch d.kind {
 	case "requires":
 		// The heap at the call: old(…) is the same heap.
@@ -285,7 +291,141 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 	if v.kind != kProp {
 		return t.errorf(d.pos, "//lean:%s needs a condition", d.kind)
 	}
-	return v.s
+	if sc.axiom {
+		return v.s
+	}
+	return sc.andConstLen(e, v.s)
+}
+
+// andConstLen gives the condition s of e, and the condition with Go's constant
+// for each len(a) of an array a that can be missing, such as *p for a nil p: the
+// model reads that as an empty array, so s alone could say that its len is 0
+// (issue #1262). s stays, as it gives a proof the size of an array that is there.
+func (c *specCtx) andConstLen(e ast.Expr, s string) string {
+	for _, x := range conjuncts(e) {
+		if !c.implied(x) {
+			c.constLen = true
+			s = "(" + atom(s) + " ∧ " + atom(c.expr(x).s) + ")"
+			c.constLen = false
+		}
+	}
+	return s
+}
+
+// implied tells if the condition e implies e with Go's constants: each condition
+// of it that reads the len of an array that can be missing is true with them, as
+// len(*p) == 4 and len(*p) == len(old(*p)), and is not negated or before a ==>.
+func (c *specCtx) implied(e ast.Expr) bool {
+	if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) || !c.readsArrayLen(e, c.canMiss) {
+		return true
+	}
+	switch e := ast.Unparen(e).(type) {
+	case *ast.BinaryExpr:
+		if e.Op == token.EQL {
+			x, y := c.arrayOfLen(e.X), c.arrayOfLen(e.Y)
+			return x != nil && y != nil && x.Len() == y.Len()
+		}
+		return (e.Op == token.LAND || e.Op == token.LOR) && c.implied(e.X) && c.implied(e.Y)
+	case *ast.CallExpr:
+		id, ok := ast.Unparen(e.Fun).(*ast.Ident)
+		if ok && id.Name == "lean_implies" {
+			return !c.readsArrayLen(e.Args[0], c.canMiss) && c.implied(e.Args[1])
+		}
+		if ok && (id.Name == "lean_forall" || id.Name == "lean_exists") {
+			return c.implied(e.Args[0].(*ast.FuncLit).Body.List[0].(*ast.ReturnStmt).Results[0])
+		}
+	}
+	return false
+}
+
+// arrayOfLen gives the type of the array a for e = len(a), or nil.
+func (c *specCtx) arrayOfLen(e ast.Expr) *types.Array {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || c.info.Uses[id] != types.Universe.Lookup("len") {
+		return nil
+	}
+	a, _ := c.info.Types[call.Args[0]].Type.Underlying().(*types.Array)
+	return a
+}
+
+// conjuncts gives the parts of x && y && z.
+func conjuncts(e ast.Expr) []ast.Expr {
+	if b, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && b.Op == token.LAND {
+		return append(conjuncts(b.X), conjuncts(b.Y)...)
+	}
+	return []ast.Expr{e}
+}
+
+// canMiss tells if the array a is behind a pointer, an index or a call, and not
+// a variable or a field of one.
+func (c *specCtx) canMiss(a ast.Expr) bool {
+	for {
+		switch x := ast.Unparen(a).(type) {
+		case *ast.Ident:
+			return false
+		case *ast.SelectorExpr:
+			if sel := c.info.Selections[x]; sel == nil || sel.Indirect() {
+				return sel != nil
+			}
+			a = x.X
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); !ok || id.Name != "lean_old" {
+				return true
+			}
+			a = x.Args[0]
+		default:
+			return true
+		}
+	}
+}
+
+// present gives the condition that the array a is there, for a behind pointers
+// and indexes of slices and arrays, or "" for another a.
+func (c *specCtx) present(a ast.Expr) string {
+	raw := c.raw
+	c.raw = false
+	defer func() { c.raw = raw }()
+	var x ast.Expr
+	cond := ""
+	switch a := ast.Unparen(a).(type) {
+	case *ast.Ident:
+		return "True"
+	case *ast.StarExpr:
+		x = a.X
+	case *ast.SelectorExpr:
+		sel := c.info.Selections[a]
+		if sel == nil || len(sel.Index()) != 1 {
+			return ""
+		}
+		x = a.X
+	case *ast.IndexExpr:
+		x = a.X
+		if _, ok := c.info.Types[x].Type.Underlying().(*types.Map); ok {
+			return ""
+		}
+		i := atom(c.expr(a.Index).s)
+		cond = "0 ≤ " + i + " ∧ " + i + " < (" + atom(c.expr(x).s) + ".size : Int)"
+	default:
+		return ""
+	}
+	if ty := c.info.Types[x].Type; isHeapPtr(ty) {
+		return ""
+	} else if _, ok := ty.Underlying().(*types.Pointer); ok {
+		cond = atom(c.expr(x).s) + " ≠ none"
+	}
+	switch before := c.present(x); {
+	case before == "":
+		return ""
+	case before == "True" && cond != "":
+		return cond
+	case cond == "":
+		return before
+	default:
+		return before + " ∧ " + cond
+	}
 }
 
 type specKind int
@@ -310,6 +450,7 @@ type specCtx struct {
 	res   map[types.Object]string
 	d     directive
 	bound map[types.Object]string // variables of quantifiers
+	marks int                     // the number of them so far
 
 	contract bool // requires or ensures: a parameter is its value at the call
 	ensures  bool // a slice parameter that the function writes is its final value
@@ -322,6 +463,32 @@ type specCtx struct {
 	// raw: the expression is an argument of a //lean:def function, a value
 	// of the model (defArg): typed keeps it as it is.
 	raw bool
+	// constLen: len(a) of an array is Go's constant (andConstLen).
+	constLen bool
+	// axiom: the ensures of a //lean:trusted function, which no proof shows. The
+	// size of a missing array in the model is not Go's len, so len(*p) == 4 would
+	// be false there and prove anything. call gives a len that is right for both.
+	axiom bool
+}
+
+// leanWord matches a Lean identifier, or a part of one, and a dot before it.
+var leanWord = regexp.MustCompile(`\.?(«[^»]*»|[\p{L}_][\p{L}\p{N}_'!?]*)`)
+
+// quantifierName gives the Lean name for the variable v of a quantifier with
+// the Lean text body. It is the name of v, if the body has no other use of that
+// name: the model can have it for another variable, such as k_1 for a parameter
+// k, and the quantifier would capture that one (issue #1264). A name after a
+// dot is a field or a part of a longer name, which a variable cannot capture.
+func quantifierName(v, body string) string {
+	used := map[string]bool{}
+	for _, w := range leanWord.FindAllString(body, -1) {
+		used[strings.Trim(w, "«»")] = true
+	}
+	n := leanName(v)
+	for i := 1; used[strings.Trim(n, "«»")]; i++ {
+		n = leanName(fmt.Sprintf("%s_%d", v, i))
+	}
+	return n
 }
 
 // heap gives the Lean name of the heap that a read of a node reads here:
@@ -414,10 +581,11 @@ func (c *specCtx) typed(s string, ty types.Type) specVal {
 	return specVal{s: s, kind: kOther}
 }
 
-// readsArrayLen tells if e has len(a) for an array a. Go makes it a
-// constant, but in the model an array is a Slice, and a contract such as
-// len(cr.Delta) == 3 must state its size, not be true.
-func (c *specCtx) readsArrayLen(e ast.Expr) bool {
+// readsArrayLen tells if e has len(a) for an array a or a pointer to an
+// array. Go makes it a constant, but in the model an array is a Slice, and a
+// contract such as len(cr.Delta) == 3 must state its size, not be true. For a
+// pointer, call gives an error. If is is not nil, a is one for which it is true.
+func (c *specCtx) readsArrayLen(e ast.Expr, is func(a ast.Expr) bool) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -426,7 +594,8 @@ func (c *specCtx) readsArrayLen(e ast.Expr) bool {
 		}
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
-				if _, ok := c.info.Types[call.Args[0]].Type.Underlying().(*types.Array); ok {
+				ty := c.info.Types[call.Args[0]].Type
+				if _, ok := ty.Underlying().(*types.Array); (ok || isArrayPointer(ty)) && (is == nil || is(call.Args[0])) {
 					found = true
 				}
 			}
@@ -438,7 +607,7 @@ func (c *specCtx) readsArrayLen(e ast.Expr) bool {
 
 func (c *specCtx) expr(e ast.Expr) specVal {
 	tv := c.info.Types[e]
-	if tv.Value != nil && !c.readsArrayLen(e) {
+	if tv.Value != nil && (c.constLen || !c.readsArrayLen(e, nil)) {
 		switch tv.Value.Kind() {
 		case constant.Bool:
 			if constant.BoolVal(tv.Value) {
@@ -854,6 +1023,18 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		return c.errorf("contracts cannot call functions")
 	}
 	if b, ok := c.info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
+		// Go gives len(p) for a nil p too, so it cannot be the size of *p.
+		if isArrayPointer(c.info.Types[e.Args[0]].Type) {
+			c.errorf("len(p) of a pointer to an array is a constant in Go, so it does not give the proof the size of the array: write len(*p)")
+			return specVal{kind: kInt}
+		}
+		if a, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Array); ok && (c.constLen || c.axiom && c.canMiss(e.Args[0])) {
+			n := strconv.FormatInt(a.Len(), 10)
+			if there := c.present(e.Args[0]); there != "" && !c.constLen {
+				n = "(if " + there + " then (" + atom(c.expr(e.Args[0]).s) + ".size : Int) else " + n + ")"
+			}
+			return specVal{s: n, kind: kInt}
+		}
 		x := c.expr(e.Args[0])
 		if x.kind == kList {
 			return specVal{s: "(" + atom(x.s) + ".length : Int)", kind: kInt}
@@ -869,7 +1050,8 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if !ok || len(fl.Body.List) != 1 {
 			return c.errorf("bad quantifier")
 		}
-		var binders []string
+		var vars []*ast.Ident
+		var marks []string
 		for _, fld := range fl.Type.Params.List {
 			for _, n := range fld.Names {
 				obj := c.info.Defs[n]
@@ -880,11 +1062,12 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 				if obj == nil || !isInteger(obj.Type()) {
 					return c.errorf("a quantifier variable must be an integer")
 				}
-				// A Go quantifier hides an outer variable of the same name,
-				// so the Lean binder can have the same name.
-				ln := leanName(n.Name)
-				c.bound[obj] = ln
-				binders = append(binders, "("+ln+" : Int)")
+				// The variable is a mark until its scope is translated. No
+				// Lean text has a NUL.
+				c.marks++
+				mark := fmt.Sprintf("\x00%d\x00", c.marks)
+				c.bound[obj] = mark
+				vars, marks = append(vars, n), append(marks, mark)
 			}
 		}
 		ret, ok := fl.Body.List[0].(*ast.ReturnStmt)
@@ -899,7 +1082,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if id.Name == "lean_exists" {
 			q = "∃"
 		}
-		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + strip(body.s) + ")", kind: kProp}
+		s := strip(body.s)
+		var binders []string
+		for i, v := range vars {
+			ln := quantifierName(v.Name, s)
+			s = strings.ReplaceAll(s, marks[i], ln)
+			binders = append(binders, "("+ln+" : Int)")
+		}
+		return specVal{s: "(" + q + " " + strings.Join(binders, " ") + ", " + s + ")", kind: kProp}
 	case "lean_returns":
 		call, ok := ast.Unparen(e.Args[0]).(*ast.CallExpr)
 		if !ok {
@@ -960,6 +1150,9 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		n, ok := c.f.names[obj]
 		if !ok {
 			return c.errorf("entry(x) needs a variable of the function")
+		}
+		if c.f.loopInd < 0 {
+			return c.errorf("entry(x) needs a loop, or a label that the code jumps back to")
 		}
 		saved := c.f.tmp(strings.Trim(n, "«»") + "_entry")
 		c.f.line(c.f.loopInd, fmt.Sprintf("let %s := %s", saved, n))
