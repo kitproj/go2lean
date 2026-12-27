@@ -13,7 +13,7 @@ structure P where
   X : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func (p *P) Write(b []byte) (int, error)` (input.go:20) -/
+/-- `func (p *P) Write(b []byte) (int, error)` (input.go:19) -/
 def P.Write (p : (Option P)) (b : (Slice UInt8)) : GoM (Int64 × (Option Go2Lean.Err) × (Option P)) := do
   let mut p_1 := p
   p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with X := b.len })
@@ -24,7 +24,7 @@ abbrev P.Write.spec : Prop :=
   ∀ (p : (Option P)) (b : (Slice UInt8)),
     ⦃ True ⦄ P.Write p b ⦃ fun _ => True ⦄
 
-/-- `func Unmarshal(re *regexp.Regexp)` (input.go:25), trusted: go2lean did not translate its body. -/
+/-- `func Unmarshal(re *regexp.Regexp)` (input.go:24), trusted: go2lean did not translate its body. -/
 opaque Unmarshal (re : (Option Go2Lean.Regexp)) : GoM (Option Go2Lean.Regexp) :=
   placeholder "Unmarshal" fun _ => default
 
@@ -37,7 +37,7 @@ abbrev Unmarshal.spec : Prop :=
 axiom Unmarshal.trusted : Unmarshal.spec
 go_spec Unmarshal.trusted
 
-/-- `func Longest(re *regexp.Regexp)` (input.go:28), trusted: go2lean did not translate its body. -/
+/-- `func Longest(re *regexp.Regexp)` (input.go:27), trusted: go2lean did not translate its body. -/
 opaque Longest (re : (Option Go2Lean.Regexp)) : GoM (Option Go2Lean.Regexp) :=
   placeholder "Longest" fun _ => default
 
@@ -50,7 +50,7 @@ abbrev Longest.spec : Prop :=
 axiom Longest.trusted : Longest.spec
 go_spec Longest.trusted
 
-/-- `func TextVar(re *regexp.Regexp)` (input.go:31), trusted: go2lean did not translate its body. -/
+/-- `func TextVar(re *regexp.Regexp)` (input.go:30), trusted: go2lean did not translate its body. -/
 opaque TextVar (re : (Option Go2Lean.Regexp)) : GoIO (Option Go2Lean.Regexp) :=
   placeholder "TextVar" fun _ => default
 
@@ -63,7 +63,7 @@ abbrev TextVar.spec : Prop :=
 axiom TextVar.trusted : TextVar.spec
 go_spec TextVar.trusted
 
-/-- `func JSON(re *regexp.Regexp)` (input.go:36), trusted: go2lean did not translate its body. -/
+/-- `func JSON(re *regexp.Regexp)` (input.go:35), trusted: go2lean did not translate its body. -/
 opaque JSON (re : (Option Go2Lean.Regexp)) : GoM (Option Go2Lean.Regexp) :=
   placeholder "JSON" fun _ => default
 
@@ -76,7 +76,7 @@ abbrev JSON.spec : Prop :=
 axiom JSON.trusted : JSON.spec
 go_spec JSON.trusted
 
-/-- `func Interface(re *regexp.Regexp)` (input.go:39), trusted: go2lean did not translate its body. -/
+/-- `func Interface(re *regexp.Regexp)` (input.go:38), trusted: go2lean did not translate its body. -/
 opaque Interface (re : (Option Go2Lean.Regexp)) : GoM (Option Go2Lean.Regexp) :=
   placeholder "Interface" fun _ => default
 
@@ -89,7 +89,7 @@ abbrev Interface.spec : Prop :=
 axiom Interface.trusted : Interface.spec
 go_spec Interface.trusted
 
-/-- `func Elem(res []*regexp.Regexp)` (input.go:45), trusted: go2lean did not translate its body. -/
+/-- `func Elem(res []*regexp.Regexp)` (input.go:44), trusted: go2lean did not translate its body. -/
 opaque Elem (res : (Slice (Option Go2Lean.Regexp))) : GoM (Slice (Option Go2Lean.Regexp)) :=
   placeholder "Elem" fun _ => default
 
@@ -102,7 +102,7 @@ abbrev Elem.spec : Prop :=
 axiom Elem.trusted : Elem.spec
 go_spec Elem.trusted
 
-/-- `func Replacer(r *strings.Replacer)` (input.go:48), trusted: go2lean did not translate its body. -/
+/-- `func Replacer(r *strings.Replacer)` (input.go:47), trusted: go2lean did not translate its body. -/
 opaque Replacer (r : (Option Go2Lean.Replacer)) : GoIO (Option Go2Lean.Replacer) :=
   placeholder "Replacer" fun _ => default
 

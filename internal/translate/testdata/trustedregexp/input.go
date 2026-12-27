@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
-	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -46,7 +45,8 @@ func Elem(res []*regexp.Regexp) { res[0].Longest() }
 
 //lean:trusted
 func Replacer(r *strings.Replacer) {
-	reflect.ValueOf(r).Elem().Set(reflect.ValueOf(strings.NewReplacer("a", "c")).Elem())
+	f := func(p *strings.Replacer) { *p = *strings.NewReplacer("a", "c") }
+	f(r)
 }
 
 //lean:trusted
