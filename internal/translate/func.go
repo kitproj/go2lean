@@ -2724,7 +2724,10 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 		// When the loop ends, the condition is false.
 		invs = append(invs, fmt.Sprintf("(done → ¬ %s)", atom(exitCond)))
 	}
-	invs = f.untilReturn(invs, s.Body)
+	// The invariants of a loop from labels (jumps.go) hold only until it is done.
+	if f.t.jumps.regions[s] == nil || len(f.inout) != 0 {
+		invs = f.untilReturn(invs, s.Body)
+	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
 	invs = append(invs, f.deferInvariant(s)...)
