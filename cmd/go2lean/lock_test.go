@@ -117,6 +117,7 @@ func TestLockChanges(t *testing.T) {
 		{"removed contract", "//lean:requires n >= 0\n//lean:ensures  result >= 0\nfunc F", "func F", "the contract of F is removed", "", false},
 		{"trusted", "//lean:ensures  result >= 0\nfunc F", "//lean:trusted\n//lean:ensures  result >= 0\nfunc F", "it is now //lean:trusted", "", false},
 		{"may_panic", "//lean:ensures  result >= 0\nfunc F", "//lean:may_panic\n//lean:ensures  result >= 0\nfunc F", "it is now //lean:may_panic", "", false},
+		{"on_panic", "//lean:ensures  result >= 0\nfunc F", "//lean:on_panic n > 9\n//lean:ensures  result >= 0\nfunc F", "the line //lean:on_panic n > 9 is new", "", false},
 		{"may_block", "//lean:ensures  result >= 0\nfunc F", "//lean:may_block\n//lean:ensures  result >= 0\nfunc F", "it is now //lean:may_block", "", false},
 		{"may_block with a reason", "//lean:ensures  result >= 0\nfunc F", "//lean:may_block it polls\n//lean:ensures  result >= 0\nfunc F", "it is now //lean:may_block", "", false},
 		{"trusted body", "func T(n int) int { return n }", "func T(n int) int { return 0 }", "the body of a //lean:trusted function changed", "", false},

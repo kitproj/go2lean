@@ -45,4 +45,13 @@ abbrev Order.spec : Prop :=
   ∀ (a : (Slice UInt16)) (i : Int64) (n : Int64),
     ⦃ ((0 ≤ i.toInt) ∧ (i.toInt < (a.size : Int))) ∧ (0 ≤ n.toInt) ⦄ Order a i n ⦃ fun _ => True ⦄
 
+/-- `func Panics(x uint64, n int) uint64` (input.go:23) -/
+def Panics (x : UInt64) (n : Int64) : GoM UInt64 := do
+  return (fun x n => (if n < 64 then (x >>> UInt64.ofNat n) else 0)) x (← goShiftCount n.toInt)
+
+/-- The contract of `Panics`. -/
+abbrev Panics.spec : Prop :=
+  ∀ (x : UInt64) (n : Int64),
+    ⦃ True ⦄ Panics x n ⦃ fun _ => True; GoError.onPanic (n.toInt < 0) ⦄
+
 end signedshift
