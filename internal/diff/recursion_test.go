@@ -148,16 +148,18 @@ func Good(n int) int {
 	return Good(n - 1)
 }
 `)
-	// A slice past its length returns in Go and panics in the model (#400):
-	// each call of a function whose name starts with Diff differs.
+	// With the defect lt-as-le, resl returns in Go and panics in the model: each
+	// call of a function whose name starts with Diff differs.
 	write("app/app.go", `package app
 
 import "example.com/hid/dlib"
 
 func resl() int {
-	x := make([]int, 1, 9)
-	x = x[:4]
-	return len(x)
+	x := 4
+	if x < 4 {
+		panic("resl")
+	}
+	return x
 }
 
 func DiffBefore(n int) int { return resl() + dlib.Good(n) }
@@ -208,7 +210,7 @@ func ZSame(n int) int {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("lake build: %v\n%s", err, out)
 	}
-	r, err := Run(filepath.Join(mod, "app"), Options{LeanDir: mod, Cases: 20, Seed: 1})
+	r, err := Run(filepath.Join(mod, "app"), Options{LeanDir: mod, Cases: 20, Seed: 1, Defect: "lt-as-le"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +261,8 @@ func TestCutStop(t *testing.T) {
 func TestRecursionMark(t *testing.T) {
 	t.Parallel()
 	const cases = 5
-	r, err := Run(filepath.Join("testdata", "recursionmark"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	// With the defect, Differs panics in the model and returns in Go.
+	r, err := Run(filepath.Join("testdata", "recursionmark"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1, Defect: "lt-as-le"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,5 +337,30 @@ func TestRecursionProof(t *testing.T) {
 	got := slices.Sorted(maps.Keys(failed))
 	if want := []string{"BadA", "BadBelow", "BadLiteral", "BadSame", "BadUp"}; !slices.Equal(got, want) {
 		t.Errorf("the proofs of %v fail, want %v\n%s", got, want, out)
+	}
+}
+
+// The model has no capacity, so a call that slices past the length is unknown,
+// if Go returns or panics.
+func TestPastLength(t *testing.T) {
+	t.Parallel()
+	r, err := Run(filepath.Join("testdata", "pastlen"), Options{LeanDir: needLean(t), Cases: 20, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Mismatches)+len(r.Failed) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	returns := 0
+	for _, u := range r.Unknown {
+		if u.Lean != "panic" || !slices.Equal(u.Placeholders, []string{sliceCapacity}) {
+			t.Errorf("unexpected unknown result: %+v", u)
+		}
+		if u.Go != "panic" {
+			returns++
+		}
+	}
+	if returns == 0 || returns == len(r.Unknown) {
+		t.Errorf("Go returned in %d of %d unknown calls, want some of them", returns, len(r.Unknown))
 	}
 }
