@@ -1184,14 +1184,28 @@ def layersOf (succs : Array (List Nat)) : Array Nat := Id.run do
       if left.getD i 0 == 0 then ready := ready.push i
   return layer
 
-/-- The certificate of a system, or none if it has more than `limit` states.
-It is compiled code that no proof depends on: the kernel checks its result. -/
+def Val.size : Val → Nat
+  | .cons h t => h.size + t.size
+  | _ => 1
+
+/-- About the number of values in a state. -/
+def St.size (s : St) : Nat :=
+  let vals (vs : List Val) := vs.foldl (fun n v => n + v.size) 1
+  let n := s.procs.foldl (fun n p =>
+    p.stack.foldl (fun n f => n + vals f.locals) (n + vals p.locals)) (vals s.cells)
+  s.chans.foldl (fun n c => n + vals c.buf) n + s.wgs.length + s.mutexes.length +
+    s.rwMutexes.length + s.ctxs.length
+
+/-- The certificate of a system, or none if it has more than `limit` states, or
+if these have more than `100 * limit` values: the states of a program can grow
+without end. It is compiled code that no proof depends on: the kernel checks its result. -/
 def certificate (sys : Sys) (limit : Nat) : Option Cert := Id.run do
   let mut states := #[initial sys]
   let mut index : Std.HashMap St Nat := Std.HashMap.emptyWithCapacity.insert (initial sys) 0
   let mut succs : Array (List Nat) := #[]
+  let mut size := 0
   while h : succs.size < states.size do
-    if states.size > limit then return none
+    if states.size > limit || size > 100 * limit then return none
     let mut js := []
     for t in successors sys states[succs.size] do
       match index[t]? with
@@ -1200,6 +1214,7 @@ def certificate (sys : Sys) (limit : Nat) : Option Cert := Id.run do
         js := states.size :: js
         index := index.insert t states.size
         states := states.push t
+        size := size + t.size
     succs := succs.push js.reverse
   let layer := layersOf succs
   let entries := states.mapIdx fun i s => (s, layer.getD i 0, succs.getD i [])
@@ -1212,9 +1227,14 @@ elab "conc_cert% " sys:term : term => do
   let limit : Nat := 100000
   let sysE ← elabTerm sys (some (mkConst ``Sys))
   let certE := mkApp2 (mkConst ``certificate) sysE (toExpr limit)
-  match ← unsafe evalExpr (Option Cert) (← inferType certE) certE with
+  -- The search does not count for maxHeartbeats: that is for the elaborator.
+  let beats ← IO.getNumHeartbeats
+  let cert ← unsafe evalExpr (Option Cert) (← inferType certE) certE
+  IO.setNumHeartbeats beats
+  match cert with
   | some C => return toExpr C
-  | none => throwError "the program has more than {limit} reachable states"
+  | none => throwError "the program has more than {limit} reachable states, \
+      or its states are too large: the proof needs a smaller program"
 
 /-! ## A counterexample trace, for `go2lean explore` -/
 

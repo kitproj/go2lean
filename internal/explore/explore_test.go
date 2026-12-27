@@ -340,6 +340,32 @@ func safeAgrees(t *testing.T, dir string) {
 	}
 }
 
+// TestCertificateLimit checks that conc_cert%, which computes the states for a
+// proof, gives an error for a program with no end of them, also if the states
+// get larger and larger. Its layers must come to an end for each graph.
+func TestCertificateLimit(t *testing.T) {
+	res, err := translate.Dir(filepath.Join("testdata", "endless"), translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := res.Gen + "\nopen Go2Lean.Conc in\n#guard layersOf #[[1, 1], [0, 0, 2], [3, 3], []] == #[0, 2, 1, 0]\n"
+	for _, sys := range res.Systems {
+		src += fmt.Sprintf("\nexample : Go2Lean.Conc.Safe %[1]s :=\n  Go2Lean.Conc.cert_safe _ (conc_cert%% %[1]s) false (by decide +kernel)\n",
+			res.Namespace+"."+sys+".system")
+	}
+	file := filepath.Join(t.TempDir(), "Endless.lean")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("lake", "env", "lean", file)
+	cmd.Dir = lean(t)
+	out, _ := cmd.CombinedOutput()
+	limit := strings.Count(string(out), "error: the program has more than 100000 reachable states")
+	if limit != 2 || strings.Count(string(out), "error") != limit {
+		t.Errorf("want the error of the limit for each of the 2 programs, and no other error:\n%.3000s", out)
+	}
+}
+
 // TestSyncRules checks the rules of sync.WaitGroup (issue #933), of the
 // deferred calls, of the end of main, and of assignments and arithmetic (issues
 // #949 to #951 and #990 to #993), of named results (issue #1128), of
