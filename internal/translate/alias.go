@@ -364,6 +364,11 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 		if call, ok := f.parentOf(se).(*ast.CallExpr); ok && f.arrayReadClash(call, se) {
 			return false
 		}
+	case *types.Pointer:
+		// All of an array behind a pointer that owns it, as an argument, if the
+		// call writes no part of the array.
+		call, ok := f.parentOf(se).(*ast.CallExpr)
+		return ok && f.pointerArrayArg(call, se) && !f.arrayReadClash(call, se)
 	default:
 		return false
 	}
