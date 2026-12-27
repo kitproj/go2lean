@@ -69,6 +69,13 @@ type funcCtx struct {
 
 	loops    int // depth of loops
 	switches int // depth of switch statements in the current loop
+	// post is the post statement of the innermost loop, or nil: a continue
+	// runs it.
+	post ast.Stmt
+	// loopFacts and labels are the contracts of the loops and of the labels
+	// around the code that is translated now (jumps.go).
+	loopFacts map[ast.Stmt]*loopFacts
+	labels    map[*ast.LabeledStmt]*labelFacts
 	// selectAt is loops and switches at the select that insideSelect looks at.
 	selectAt *[2]int
 
@@ -219,22 +226,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	// Type parameters: implicit, with instances for the zero value and ==.
 	// An instance of a function with union constraints has none.
 	var tbinders, tparams []string
-	tpl := sig.TypeParams()
-	if sig.RecvTypeParams().Len() > 0 {
-		tpl = sig.RecvTypeParams()
-	}
-	if tpl != nil && tpl.Len() > 0 && t.typeSubst == nil {
-		var names, insts []string
-		for i := 0; i < tpl.Len(); i++ {
-			tp := tpl.At(i)
-			names = append(names, leanName(tp.Obj().Name()))
-			f.usedNames[leanName(tp.Obj().Name())] = true
-			insts = append(insts, t.constraintInstances(tp, fd)...)
-		}
-		tbinders = append([]string{"{" + strings.Join(names, " ") + " : Type}"}, insts...)
-		tparams = append(names, make([]string, len(insts))...)
-		for i := len(names); i < len(tparams); i++ {
-			tparams[i] = "_"
+	if t.typeSubst == nil {
+		tbinders, tparams = t.typeBinders(sig, fd)
+		for _, tp := range tparams {
+			if tp != "_" {
+				f.usedNames[tp] = true
+			}
 		}
 	}
 
@@ -436,11 +433,12 @@ func (f *funcCtx) declare(obj types.Object, goName string, index int) string {
 	// The model's own variables, and a Go variable of an inner block, can
 	// still be in scope in Lean where Go reads a package-level name, so none
 	// of them takes a name that the function reads (issue #1202). A parameter
-	// and a variable of the outermost block hide the name in Go too. init
-	// takes a package variable that it writes as itself.
+	// and a variable of the outermost block hide their own name in Go too, but
+	// not the name that they get here instead. init takes a package variable
+	// that it writes as itself.
 	body, typ := f.outermost()
-	inner := obj == nil || obj.Parent() != f.t.info.Scopes[typ] && obj.Parent() != f.t.pkg.Scope()
-	for i := 1; f.usedNames[n] || f.pkgNames[n] || inner && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
+	hides := obj != nil && (obj.Parent() == f.t.info.Scopes[typ] || obj.Parent() == f.t.pkg.Scope())
+	for i := 1; f.usedNames[n] || f.pkgNames[n] || !(hides && n == leanName(obj.Name())) && f.readsPackageName(body, n) || binderName.MatchString(base) && i == 1; i++ {
 		n = leanName(fmt.Sprintf("%s_%d", base, i))
 	}
 	f.usedNames[n] = true
@@ -1193,13 +1191,18 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		f.switchStmt(s, ind)
 	case *ast.BranchStmt:
 		switch {
+		case t.jumps.named[s]:
+			f.line(ind, "break")
 		case s.Label != nil:
-			t.unsupported(s, "labels")
+			t.unsupported(s, f.labelsWhy())
 		case s.Tok == token.BREAK && f.breaksSelect():
 			// The select around it has the error.
 		case s.Tok == token.BREAK && f.switches > 0:
 			t.unsupported(s, "break in a switch")
 		case (s.Tok == token.BREAK || s.Tok == token.CONTINUE) && f.loops > 0:
+			if s.Tok == token.CONTINUE && f.post != nil {
+				f.stmt(f.post, ind)
+			}
 			f.line(ind, s.Tok.String())
 		default:
 			t.unsupported(s, s.Tok.String())
@@ -1220,7 +1223,12 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 	case *ast.DeferStmt:
 		f.deferStmt(s, ind)
 	case *ast.LabeledStmt:
-		t.unsupported(s, "labels")
+		if t.jumps.why[f.fd] == "" && f.lit == nil {
+			// The label of a loop that a break in a switch leaves.
+			f.stmt(s.Stmt, ind)
+			return
+		}
+		t.unsupported(s, f.labelsWhy())
 		f.inside(func() { f.stmt(s.Stmt, ind) })
 	case *ast.TypeSwitchStmt:
 		f.typeSwitch(s, ind)
@@ -1600,9 +1608,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	vals := make([]string, len(s.Rhs))
 	for i, r := range s.Rhs {
 		tn := f.tmp("t")
-		var lt types.Type
-		if l := s.Lhs[i]; !isBlank(l) && isNew(l) == nil {
+		var lt, ty types.Type
+		if l := s.Lhs[i]; isNew(l) != nil {
+			ty = isNew(l).Type()
+		} else if !isBlank(l) {
 			lt = t.lhsType(l)
+			ty = lt
 		}
 		var v string
 		if lt != nil {
@@ -1610,7 +1621,12 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 		} else {
 			v = f.value(r)
 		}
-		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
+		as := ""
+		if t.info.Types[r].Value != nil && ty != nil && isInteger(ty) {
+			// Lean can take a number with no type for a Nat.
+			as = " : " + t.leanType(ty, r)
+		}
+		f.line(ind, fmt.Sprintf("let %s%s := %s", tn, as, v))
 		vals[i] = tn
 	}
 	for i, l := range s.Lhs {
@@ -2316,6 +2332,8 @@ func (f *funcCtx) checkAliasing() {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
+			} else if se, ok := ast.Unparen(e).(*ast.SliceExpr); ok && f.ownedArrayMove(se) {
+				// T{b: buf[:]}, where nothing names buf after it.
 			} else if isView(e) && isSliceType(e) {
 				if rule := f.ruleOfKeptView(f.viewRoot(e), at); !copyOK(rule) || !f.localView(e) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
@@ -2391,7 +2409,7 @@ func (f *funcCtx) checkAliasing() {
 				// move (issue #87): the caller knows what the result
 				// shares (findResShares).
 				if se, ok := ast.Unparen(r).(*ast.SliceExpr); ok && !isString(t.info.Types[se.X].Type) {
-					if f.ownedArrayReturn(se) {
+					if f.ownedArrayMove(se) {
 						// A full slice of an owned value array is new storage
 						// for the caller and has no spare capacity.
 					} else if f.paramView(se) {
@@ -2427,7 +2445,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayReturn(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2661,19 +2679,6 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	if s.Init != nil {
 		f.stmt(s.Init, ind)
 	}
-	if s.Post != nil {
-		ast.Inspect(s.Body, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
-				return false
-			case *ast.BranchStmt:
-				if n.Tok == token.CONTINUE {
-					f.t.unsupported(n, "continue in a for loop with a post statement")
-				}
-			}
-			return true
-		})
-	}
 	cond, exitCond := "true", "true"
 	if s.Cond != nil {
 		cond = f.cond(s.Cond)
@@ -2705,7 +2710,15 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// condition was evaluated without a panic, so the divisor is not zero.
 	checkInBody := strings.Contains(cond, "(←")
 	f.loopInd = ind
-	invs, dec := f.loopContracts(s, s.Body.Lbrace, false)
+	var invs []string
+	var dec string
+	if reg := f.t.jumps.regions[s]; reg != nil {
+		invs, dec = f.regionContracts(s, reg)
+	} else {
+		invs, dec = f.loopContracts(s, s.Body.Lbrace, false)
+	}
+	facts := f.enterLoop(s, invs, dec, s.Post)
+	invs = f.jumpInvariants(s, invs, s.Body, exitCond)
 	hasExit := loopHasExit(s, s.Body)
 	if !hasExit && exitCond != "" {
 		// When the loop ends, the condition is false.
@@ -2737,8 +2750,9 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
-	saved := f.switches
-	f.switches = 0
+	saved, savedPost := f.switches, f.post
+	f.switches, f.post = 0, s.Post
+	f.saveMeasure(facts, ind+1)
 	if turns != "" {
 		f.line(ind+1, fmt.Sprintf("%s ← loopTurn %s", turns, turns))
 	}
@@ -2747,10 +2761,11 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 		f.line(ind+2, "break")
 	}
 	f.block(s.Body.List, ind+1)
-	if s.Post != nil {
+	n := len(s.Body.List)
+	if s.Post != nil && (n == 0 || !isJump(s.Body.List[n-1])) {
 		f.stmt(s.Post, ind+1)
 	}
-	f.switches = saved
+	f.switches, f.post = saved, savedPost
 	f.loops--
 	f.afterLoop(s.Body, ind)
 }
@@ -3236,6 +3251,8 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.loopInd = ind
 	invs, dec := f.loopContracts(s, s.Body.Lbrace, true)
 	f.rangeCounter = ""
+	facts := f.enterLoop(s, invs, dec, nil)
+	invs = f.jumpInvariants(s, invs, s.Body, fmt.Sprintf("%s < %s", counter, n))
 	invs = f.untilReturn(invs, s.Body)
 	auto := []string{fmt.Sprintf("(0 ≤ %s.toInt ∧ %s.toInt ≤ %s.toInt)", counter, counter, n)}
 	if v := t.info.Types[s.X].Value; src == "" && (v == nil || constant.Sign(v) < 0) {
@@ -3261,8 +3278,9 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	f.line(ind+1, f.decreasing(dec))
 	f.line(ind, "do")
 	f.loops++
-	saved := f.switches
-	f.switches = 0
+	saved, savedPost := f.switches, f.post
+	f.switches, f.post = 0, nil
+	f.saveMeasure(facts, ind+1)
 	if pairs {
 		if keyObj != nil || valObj != nil {
 			e := f.tmp("e")
@@ -3298,7 +3316,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 	}
 	f.line(ind+1, fmt.Sprintf("%s := %s + 1", counter, counter))
 	f.block(s.Body.List, ind+1)
-	f.switches = saved
+	f.switches, f.post = saved, savedPost
 	f.loops--
 	f.afterLoop(s.Body, ind)
 	_ = elem
