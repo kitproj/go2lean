@@ -342,9 +342,11 @@ func safeAgrees(t *testing.T, dir string) {
 
 // TestCertificateLimit checks that conc_cert%, which computes the states for a
 // proof, gives an error for a program with no end of them, also if the states
-// get larger and larger. Its layers must come to an end for each graph.
+// get larger and larger. Its layers must come to an end for each graph. The
+// programs are not directly in testdata: TestSystems of internal/diff runs each
+// one that is, and these do not end.
 func TestCertificateLimit(t *testing.T) {
-	res, err := translate.Dir(filepath.Join("testdata", "endless"), translate.Options{})
+	res, err := translate.Dir(filepath.Join("testdata", "limit", "endless"), translate.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
