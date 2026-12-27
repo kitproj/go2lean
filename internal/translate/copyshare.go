@@ -486,9 +486,8 @@ func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool 
 // a[i], a[j] = a[j], a[i] does: the places on the right are the places on
 // the left. No memory gets a second name.
 //
-// It is false for the entries of a map that hold slices, maps or pointers:
-// the pairs of names (checkPairs) stay at the old places (issue #963), so a
-// store of an entry in another entry stays an error. It is also false for
+// It is false for the entries of a map that hold slices, maps or pointers: a
+// store of an entry in another entry is an error. It is also false for
 // s[k()], s[k()] = s[k()], s[k()] if k changes the program: four elements.
 func (t *translator) permutes(a *ast.AssignStmt) bool {
 	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
@@ -997,7 +996,7 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 			}
 			// A result with no pointer in it shares only the elements of
 			// its slices and maps.
-			if !w.elem && noPointers(ty) {
+			if !w.elem && noPointers(ty) && !t.inElem(w.e, ty) {
 				continue
 			}
 			root := f.rootVar(w.e)
@@ -2094,6 +2093,46 @@ func (fl *shareFlow) nonlocalPlace(e ast.Expr, out map[int]bool) {
 		if _, param := fl.index[v]; !param {
 			out[-1] = true
 			out[sharesCapturedStorage] = true
+		}
+	}
+}
+
+// inElem tells if a write of the place e can change an element of a slice or a map
+// in a value of type ty that has no pointers: x[i].f, or p.f where p can point to
+// an element.
+func (t *translator) inElem(e ast.Expr, ty types.Type) bool {
+	for {
+		var x ast.Expr
+		switch y := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			return false
+		case *ast.StarExpr:
+			x = y.X
+		case *ast.SelectorExpr:
+			// The selection of p.f stays when p is replaced by the place that
+			// it points to, so only the type tells if x is a pointer.
+			if s := t.info.Selections[y]; s == nil || len(s.Index()) > 1 {
+				return true
+			}
+			x = y.X
+		case *ast.IndexExpr:
+			x = y.X
+		default:
+			return true
+		}
+		xt := t.typeOf(x)
+		if xt == nil {
+			return true
+		}
+		switch xt.Underlying().(type) {
+		case *types.Struct, *types.Array:
+			e = x
+		case *types.Pointer:
+			can := false
+			typesIn(ty, func(part types.Type) { can = can || pointsInto(xt, part) })
+			return can
+		default:
+			return true
 		}
 	}
 }
