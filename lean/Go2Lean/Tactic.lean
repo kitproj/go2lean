@@ -117,6 +117,8 @@ macro "go_vcs" : tactic => `(tactic| (
     | go_nodeep (go_norm <;> go_divmod <;> go_square <;> go_nowrap <;> go_divmod <;> go_square <;> omega)
     | go_nodeep (go_norm <;> go_heap <;> go_fieldbounds <;> go_divmod <;> go_square <;> go_nowrap <;>
         go_tmod <;> go_divmod <;> go_clean <;> omega)
+    | go_nodeep (go_norm <;> go_ret <;> go_heap <;> go_fieldbounds <;> go_nowrap <;> go_tmod <;> go_divmod <;>
+        go_inst <;> go_nowrap <;> go_clean <;> omega)
     | go_nodeep (go_norm <;> go_heap <;> go_fieldbounds <;> go_nowrap <;> go_tmod <;> go_divmod <;>
         go_inst <;> go_nowrap <;> go_clean <;> omega)
     | go_nodeep (go_norm <;> simp_all <;> go_fieldbounds <;> go_divmod <;> go_nowrap <;> omega)
