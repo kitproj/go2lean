@@ -18,7 +18,7 @@ Work from the top of this list, in your areas (AGENTS.md). Skip an item that has
    - The rest of step 2: `context.WithTimeout`, `time.After`, `sync.RWMutex`.
    - Step 6: liveness with fairness, and the three open questions of section 7 of the plan.
    - A port of one of Alex's real TLA+ specs, as the review that the plan asks for after step 3.
-   - The small parts of step 4 that are left: `range` over a map, `append(a, b...)`, `cap`, value receivers, and variables of the package as cells (#134).
+   - The small parts of step 4 that are left: `append(a, b...)`, `cap`, value receivers, and variables of the package as cells (#134).
 
 ### The needs loop
 
@@ -1238,7 +1238,7 @@ If they are not, we change the encoding before we write the translator.
 - `select` (`Instr.select`, `SelCase`): each case that can run is a successor. `rendezvous` now pairs each send offer of a goroutine (a send, or a send case) with each receive offer of another (`sendOffers`, `recvOffers`), so two selects can meet. `sendSteps` and `recvSteps` are the old send and receive rules with a target, and a send or a receive is the case with the next instruction as the target. The state counts of `pool` (228), `mutex` (250) and `pipeline` (44) did not change.
 - Decided: the `default` case runs if no case can run on a buffered or a closed channel, also when another goroutine is at the other end of an unbuffered channel. The model does not know if that goroutine waits in its operation or has not started it, and Go can do both, so the model has both steps. `testdata/selects` has a system for each rule (`DefaultWithPartner`, `CaseWithPartner`, `Both`, a nil channel in a select, a send case on a closed channel, `select {}`).
 - Calls (`Instr.call`, `Instr.ret`, `Frame`, `Proc.stack`): a call and a return are local steps of `runLocal`, so they add no state. A return with no caller puts the goroutine after its last instruction, which reads as `halt`, so `mainDone` and `allDone` did not change. `SExpr.var` reads the variables of the first frame of goroutine 0 (`mainLocals`), so a condition holds while the main function is in a call (`testdata/calls`).
-- Decided: a function that calls itself is an error (`sysRecursion`), in place of the depth limit of the plan: the error is at translation time, and the model needs no error state. A call in an expression and `defer f(x)` are errors: the first needs an order of evaluation in the model, and Go computes the arguments of the second at the `defer`.
+- Decided: a function that calls itself is an error (`sysRecursion`), in place of the depth limit of the plan: the error is at translation time, and the model needs no error state. A call in an expression is an instruction before the one of the expression, and a statement where Go has no order is an error (`orderCheck`, #1224). `defer f(x)` is an error: Go computes its arguments at the `defer`.
 - Measured, for step 5: with three jobs `examples/cancel` has 769 states and its two proofs take 62 seconds; with two jobs, 305 states and 15 seconds. The kernel time grows faster than the states, as lists by index do.
 - README table: "Concurrency" is 75%. `select` is in most concurrent Go; `context`, function literals and shared memory are still missing.
 - Left of step 2: `ctx.Done()` and `cancel()`, `time.After`, `sync.RWMutex` and `sync.Once`.
@@ -1338,7 +1338,7 @@ The split proofs bound the advance and rule out returned errors under their prec
   - The rest of step 2: `context`, `time.After`, `sync.RWMutex`.
   - Step 6 (liveness with fairness), and the three open questions of section 7 of the plan.
   - The plan's review after step 3: port one of Alex's real TLA+ specs.
-  - Small parts of step 4: `range` over a map, `copy`, `append(a, b...)`, `cap`, value receivers, variables of the package as cells (issue #134).
+  - Small parts of step 4: `copy`, `append(a, b...)`, `cap`, value receivers, variables of the package as cells (issue #134).
 - Tests: goldens `sysvalues` and `sysvaluesreject`; `systemfieldwrite` and `syssharedreject` changed (a struct with no lock is a value, and a string field is accepted); `TestValues` and `TestReplicatedLog` in `internal/explore`.
 
 ### 8.76 `f == nil` for a function value (issue #241, part of #135)

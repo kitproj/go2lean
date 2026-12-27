@@ -290,3 +290,75 @@ func EitherOK() {
 		panic("a case is missing")
 	}
 }
+
+// add notes a call in log, and gives v.
+func add(log *int, digit, v int) int {
+	*log = *log*10 + digit
+	return v
+}
+
+// CallsInCasesOK calls the value once, and the cases from left to right until
+// one is equal.
+//
+//lean:system
+func CallsInCasesOK() {
+	log := 0
+	got := 0
+	switch add(&log, 1, 7) {
+	case add(&log, 2, 5), add(&log, 3, 6):
+		got = 1
+	case add(&log, 4, 7), add(&log, 5, 7):
+		got = 2
+	case add(&log, 6, 7):
+		got = 3
+	default:
+		got = 4
+	}
+	if got != 2 || log != 1234 {
+		panic("the wrong calls")
+	}
+}
+
+// ConditionCallsOK stops at the first condition that is true, and at the first
+// operand that decides it.
+//
+//lean:system
+func ConditionCallsOK() {
+	log := 0
+	switch {
+	case add(&log, 1, 0) > 0 && add(&log, 2, 1) > 0:
+		panic("the wrong case")
+	case add(&log, 3, 1) > 0 || add(&log, 4, 1) > 0:
+	case add(&log, 5, 1) > 0:
+		panic("the wrong case")
+	}
+	if log != 13 {
+		panic("the wrong calls")
+	}
+}
+
+// CallInCaseDeadlock waits in a case for a value that never comes.
+//
+//lean:system
+func CallInCaseDeadlock() {
+	ch := make(chan int)
+	switch 1 {
+	case take(ch):
+	}
+}
+
+func take(ch chan int) int {
+	v := <-ch
+	return v
+}
+
+// The call in a case reads x, and another goroutine writes it.
+//
+//lean:system
+func CallInCaseRace() {
+	x := 0
+	go func() { x = 1 }()
+	switch 1 {
+	case add(&x, 1, 1):
+	}
+}

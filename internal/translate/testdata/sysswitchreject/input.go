@@ -32,16 +32,6 @@ func Done() {
 	}
 }
 
-func one() int { return 1 }
-
-//lean:system
-func CallInCase() {
-	x := 1
-	switch x {
-	case one():
-	}
-}
-
 //lean:system
 func ReadAndReceive() {
 	n := 0

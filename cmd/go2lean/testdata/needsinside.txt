@@ -53,7 +53,7 @@ Library code with no model: 13, at 23 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=time.Timer or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Timer
        at: inside.go:20:2
 
-Unsupported constructs: 60, at 102 places
+Unsupported constructs: 54, at 94 places
 
    12  channels
        at: inside.go:19:1, inside.go:21:2, inside.go:29:14, inside.go:31:7, inside.go:58:1 and 7 more
@@ -75,9 +75,6 @@ Unsupported constructs: 60, at 102 places
 
     3  go statements
        at: inside.go:45:2, inside.go:49:2, inside.go:50:2
-
-    3  range over a map (the order is not fixed) in a concurrent program
-       at: inside.go:144:2, system.go:36:2, system.go:46:2
 
     3  the statement *ast.TypeSwitchStmt in a concurrent program
        at: inside.go:118:2, system.go:25:2, system.go:29:2
@@ -108,7 +105,7 @@ Unsupported constructs: 60, at 102 places
        at: inside.go:117:6, system.go:24:6
 
     1  a //lean:system function with parameters or results
-       and 5 uses of the names it sets, not counted
+       and 4 uses of the names it sets, not counted
        at: system.go:44:1
 
     1  a call of (*time.Timer).Stop in a concurrent program
@@ -147,12 +144,6 @@ Unsupported constructs: 60, at 102 places
     1  a call of sort.Slice in a concurrent program
        at: inside.go:136:2
 
-    1  a call of strconv.Itoa in a concurrent program
-       at: system.go:25:14
-
-    1  a call of strconv.Quote in a concurrent program
-       at: system.go:32:12
-
     1  a call of strings.Fields in a concurrent program
        at: system.go:34:12
 
@@ -162,17 +153,8 @@ Unsupported constructs: 60, at 102 places
     1  a call of strings.Title in a concurrent program
        at: system.go:31:38
 
-    1  a call of strings.ToLower in a concurrent program
-       at: system.go:31:12
-
     1  a call of strings.ToTitle in a concurrent program
        at: system.go:103:12
-
-    1  a call of strings.ToUpper in a concurrent program
-       at: system.go:25:40
-
-    1  a call of strings.TrimSpace in a concurrent program
-       at: system.go:32:26
 
     1  a call of time.After in a concurrent program
        at: inside.go:108:10
