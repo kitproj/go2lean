@@ -69,3 +69,15 @@ func SameText() {
 	m[key{1}.n] = append(m[key{2}.n], 9)
 	m[[1]int{1}[0]] = m[[1]int{2}[0]][:1]
 }
+
+// Two elements that differ only in the index.
+//
+//lean:system
+func OtherElement() {
+	s := [][]int{{1}, {2}, {3}}
+	i := 1
+	s[i+1] = append(s[i-1], 5)
+	s[0] = append(s[1], 5)
+	s[i+1] = append(s[i+1], 5) // accepted
+	s[0] = append(s[0], 5)     // accepted
+}
