@@ -28,6 +28,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | `uintptr` | 64 bits, as on the platforms of the releases. |
 | Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
 | Structs (values), struct literals, field assignment | |
+| An embedded struct of the package with no methods (`type T struct { S }`), and its promoted fields, also in a contract | A field with the name of its type: `x.f` is `x.S.f` in the model. An embedded pointer, an embedded type with methods (they are methods of `T` too) or of another package, and `unsafe.Offsetof` of a promoted field are errors. So is a field that another package promotes from an embedded field that is not exported. |
 | Slices and arrays: `len`, `a[i]`, `a[i] = v`, `make`, `make([]T, n, c)`, literals, `a = append(a, …)`, `a = append(a, b...)` | A slice is a value in the model; see "Shared memory" below. The model has no capacity: `make([]T, n, c)` panics if `n` is negative or `c` is less than `n`, as Go does, and then ignores `c`. |
 | Named types that are not structs: `type ID string`, `type Kind uint8`, `type IDs []string`, `type M map[string]int`, `type Grid [3]int`, `type Op func(int) int`, their methods (value and pointer receivers), conversions, and constants (`iota`) | See "Named types" below. |
 | Maps: `make` (with a size hint, constant or not: Go evaluates it and ignores its value, also a negative one), literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
@@ -37,7 +38,7 @@ go2lean translates the Go constructs in the first table. For any other construct
 | Functions, multiple and named results, methods with value and pointer receivers, recursion with `//lean:decreases` | A recursive function needs a measure in its doc comment, and some recursion is an error: see "Recursion". |
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. |
-| Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string`; a type argument with a float is an error. A type argument that is a fixed array (`[2]byte`, a named array, or an array of arrays) is an error too: the generic code takes the zero value of `T` (`var z T`, `make([]T, n)`, a missing key of a map) from `Inhabited T`, whose `default` for a Lean slice has no element (issue #388). A struct with an array field is fine: its `Inhabited` instance is the zero value `{}`. A union of integer types, `[T uint16 \| int32]`, is a constraint of a generic struct too: the struct, its methods and the functions that have one in the signature are translated once, with `[DecidableEq T] [GoInteger T]`. In them, a value of `T` can be moved, compared with `==`, converted (`int(x)`, `T(i)`) and used as an index, and a constant can be a `T`. Arithmetic, `<`, `min` and a call of a function that is translated once for each type are errors. In a contract, a `T` is its integer, `GoInteger.toGoInt x`. A proof does not know its range: `Go2Lean.toInt_conv` gives the value of `int(x)` from a bound in the contract. |
+| Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string`; a type argument with a float is an error. A type argument that is a fixed array (`[2]byte`, a named array, or an array of arrays) is an error too: the generic code takes the zero value of `T` (`var z T`, `make([]T, n)`, a missing key of a map) from `Inhabited T`, whose `default` for a Lean slice has no element (issue #388). A struct with an array field is fine: its `Inhabited` instance is the zero value `{}`. A union of integer types, `[T uint16 \| int32]`, is a constraint of a generic struct too: the struct, its methods and the functions that have one in the signature are translated once, with `[DecidableEq T] [GoInteger T]`. In them, a value of `T` can be moved, compared with `==`, converted (`int(x)`, `T(i)`) and used as an index, and a constant can be a `T`. Arithmetic, `<`, `min` and a call of a function that is translated once for each type are errors. In a contract, a `T` is its integer, `GoInteger.toGoInt x`. A proof does not know its range: `Go2Lean.toInt_conv` gives the value of `int(x)` from a bound in the contract. For code that depends on `T`, see "Type switches on a type parameter" below. |
 | Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. An interface that embeds others (`interface { Reader; Closer }`) has the methods of all of them, a call dispatches on the interface of the value, and a value of such an interface is a `Reader` (`var r Reader = rc`) by a match on its cases (issue #342). An interface that no struct implements has the case `nil` only (issue #339). A value with no case (a pointer, a generic struct, a named type that is not a struct, a value of another package) is an error where the code converts it to the interface. go2lean does not see that conversion in the body of a `//lean:trusted` function, so such a function cannot give an interface of the package or an `any` to the translated code (issue #867): see `//lean:trusted` below. A value given as an interface of another package is an error too. |
 | `nil` for a pointer, a map, a slice, an error, a function value, an interface of the package and `any`; `== nil` and `!= nil` on a pointer, a map, an error, a function value, an interface of the package and `any`, and on a slice (exact where the code shows what an empty one is, else an input) | See "Nil" below. |
 | `struct{}` and `struct{}{}`, also in `map[K]struct{}`, `[]struct{}` and `chan struct{}` (in `//lean:system`) | `Unit`, which has one value. A `struct{}` as an `any` (and so an argument of `fmt`), and an array of them in `==`, are errors, as is each other struct type with no name (issue #928). |
@@ -521,6 +522,34 @@ These are errors:
 - in the function with the `defer`, in one with `//lean:on_panic`, and in a function that these use: another `defer`, except of `Unlock`, `RUnlock` or `Done` of a type of `sync` or of a function that calls `recover`. Go runs the deferred call after a panic too, where it can end the program (`os.Exit`), and the model does not run it;
 - in the function with the `defer`, and in one with `//lean:on_panic`: what `//lean:may_panic` does not permit, because the model can panic there where Go returns. That is a sort with a less function (#668), a recursion (#797) and `time.Unix`. A slice expression can have an upper bound, and the proof shows that it is at most the length: `go_verify_panic` gives it a path of its own.
 
+## Type switches on a type parameter
+
+A method or function with a generic struct whose constraint is a union of integer types can choose code by its type:
+
+```go
+type position interface{ uint16 | int32 }
+
+func (t *table[T]) next(src []byte) int {
+	n := 0
+	switch t := any(t).(type) {
+	case *table[uint16]:
+		n = search16(src, &t.hash)
+	case *table[int32]:
+		n = search32(src, &t.hash)
+	}
+	return n
+}
+```
+
+The model of the function still covers all the types. It has one more instance, `[position T]`, which says which type of the union `T` is, and so has each function that calls it with a type parameter of its own. `position` is an inductive class with a constructor for each type. The default proof starts with `cases` on it, which gives a goal for each type, with no type switch in it.
+
+In a case, the variable of the switch is the same pointer as the one outside, so a write in a case is a write to `t`.
+
+- The switch is on `any(p)`, where `p` is a parameter or a local variable that is a pointer to a struct of the package with one type parameter. Each case has one type, that pointer for a type of the union. There can be a `default`, which cannot use the variable of the switch.
+- The constraint is a type of the package with a name, and its types are basic integer types that differ in size or sign: `int` and `int64` are one type in Lean.
+- A case that uses the variable of the switch cannot set it to another pointer, use the variable outside by another name, return, or have a loop or a function literal. Put such code in a function of its own.
+- No case can have a `break` (other than at its end), a `continue`, a label, a `goto`, a `defer`, a `go` statement or another type switch.
+
 ## Labels and goto
 
 go2lean rewrites `goto`, and `break` and `continue` with a label, to loops and conditions before it looks at anything else (issue #998). The rules for shared memory, `defer` and closures are the rules for those loops. The Lean model has the variables that the rewrite adds: `jump` (which jump left a loop), `skip` (the label that the code goes forward to) and `label` (the label that the code goes on at).
@@ -958,6 +987,43 @@ The translator rejects (issue #90):
 - in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
 
+## Lean modules for contracts (`//lean:import`)
+
+The Lean body of a `//lean:def` function can name the definitions of a Lean module that you wrote, for example the contract of an assembly routine that another tool proves. Name the module in a comment before the `package` clause, one line for each module:
+
+```go
+// Package lz4block compresses blocks.
+//
+//lean:import Bridge
+package lz4block
+
+// fits says that n is a position in dst.
+//
+//lean:def Bridge.within n.toInt dst.data
+func fits(dst []byte, n int) bool { return 0 <= n && n <= len(dst) }
+```
+
+`gen` writes `import Bridge` in `<pkg>_gen.lean`. Lake must know the module: put `Bridge.lean` next to `lakefile.toml` and add `"Bridge"` to its `roots` (`gen` keeps it there), or make a `[[lean_lib]]` or a `[[require]]` for it.
+
+`go_verify` stops at the name of a `//lean:def` definition. In the proof, put its meaning, and that of the definitions of the module, in its place first. For a function `F(dst []byte) int` with `//lean:ensures fits(dst, result)`:
+
+```lean
+theorem F.correct : F.spec := by
+  intro dst
+  vcgen [F]
+  all_goals simp only [fits, Bridge.within]
+  go_vcs
+```
+
+Only the `//lean:def` definitions can use the module. An import can also change what the rest of the file means: an instance of `HDiv Int64 Int64 Int64`, a coercion, a notation for `-`, or a name in the namespace of the package takes the place of the one that go2lean means. So the generated file ends with `go_check_imports`, which elaborates the file again without the modules and with an unknown value in place of each `//lean:def` definition. The build fails if a type, a function or a contract is not the same.
+
+The module can import the model of another package of yours. If a proof uses a `//lean:trusted` contract of that model, name both packages in `go2lean check`: it permits a trusted contract only in a model that it made in the same run.
+
+The translator rejects:
+
+- a line that is not the name of one Lean module, and a `_gen` or `_proofs` module: go2lean imports the models of Go packages itself,
+- a call of a package whose model has a `//lean:import`: its modules would come into the model of the caller, where `go_check_imports` cannot leave them out.
+
 ## Standard library packages from their source
 
 `std/` has copies of the Go source of `unicode/utf8`, `unicode` and `math/bits` from Go 1.27.4, with `//lean:` contracts. go2lean translates each one into the library (`go2lean gen -lib`), to `lean/Go2Lean/Gen/`, and the proofs are in `lean/Go2Lean/Proofs/`; the namespace is `Go2Lean.<Package>`. A call of one of these packages from your code is a call of the translation, and its proof uses the proved contract, as for a package of your program. A Go test in each copy checks that it gives the same results as the standard library; the differential test runs each translation in Lean.
@@ -1027,7 +1093,7 @@ A function with `//lean:system` in its doc comment starts a concurrent program. 
 
 How the proofs work: compiled Lean code computes a certificate, which is the list of all the reachable states, with the successors and a layer for each state (`conc_cert%`). The Lean kernel then checks the certificate (`Conc.checkCert`): the first state is the initial state, each successor is in the list, no state is deadlocked or panicked, and for termination each step goes to a lower layer. `Conc.cert_safe` and `Conc.cert_terminates` prove that this check is sufficient. The code that computes the certificate is not trusted: if it is wrong, the kernel check fails.
 
-Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about a minute); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels, of structs or of pointers to structs, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics). For shared memory: a struct is not copied (`d := c`, a struct parameter, a value receiver) and is not a result of a function; a field is not a string, a slice, a map or a pointer to a struct; a loop variable is not shared (no `&i`, and no function literal that uses it if the body assigns it: copy it first); a channel, a pointer or a struct pointer that a function literal uses is not assigned after its declaration; a memory cell is never freed, so a loop that declares a shared variable in each pass must end; no variables of the package (issue #134); no `sync.Map`. Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
+Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels, of structs or of pointers to structs, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics). For shared memory: a struct is not copied (`d := c`, a struct parameter, a value receiver) and is not a result of a function; a field is not a string, a slice, a map or a pointer to a struct; a loop variable is not shared (no `&i`, and no function literal that uses it if the body assigns it: copy it first); a channel, a pointer or a struct pointer that a function literal uses is not assigned after its declaration; a memory cell is never freed, so a loop that declares a shared variable in each pass must end; no variables of the package (issue #134); no `sync.Map`. Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
 
 ## Not yet
 
@@ -1041,7 +1107,7 @@ Limits: the number of reachable states must be finite and small (the mutex examp
 | A list of the library calls of a package that have no model | #46 |
 | For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
-| Interfaces of other packages, embedded structs, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
+| Interfaces of other packages, embedded pointers and embedded types with methods, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
 | The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | Timers, `context.WithTimeout` and `context.WithDeadline` in a concurrent program | #710 |
 | Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet: step 6 of [design/tla.md](design/tla.md) |
