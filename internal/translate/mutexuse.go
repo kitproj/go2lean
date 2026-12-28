@@ -37,23 +37,23 @@ import (
 //
 // A path is a path of the statements: a condition can be true and false each
 // time, so `if a { mu.Lock() }; if a { mu.Unlock() }` is an error. A mutex in
-// a new variable of the function, that nothing else can lock, is free at the
-// start (freshMutexes). The body of a function literal is followed as a
-// function of its own.
+// a new value of the function (newAt) is free (lockNew), until the function
+// calls a function after the value escapes (uses). The body of a function
+// literal is followed as a function of its own.
 //
 // It does not find a misuse through another function: a helper or a function
 // literal that locks a mutex that the caller holds, a caller that does not hold
-// the mutex that the function unlocks, or two names for one mutex.
+// the mutex that the function unlocks. Nor does it know two names for one mutex.
 // docs/trust.md has these limits, and the differential test (internal/diff,
 // TestLockMisuse) shows them.
-func (f *funcCtx) checkMutexUse(body *ast.BlockStmt) {
+func (f *funcCtx) checkMutexUse(ty *ast.FuncType, body *ast.BlockStmt) {
 	if body == nil {
 		return
 	}
 	if !f.isTrusted() {
 		f.checkMutexCopies(body)
 	}
-	w := &mutexWalk{f: f, own: f.freshMutexes(body), keys: map[string]*mutexKey{}, dropped: map[string]map[lockState]token.Pos{},
+	w := &mutexWalk{f: f, keys: map[string]*mutexKey{}, dropped: map[string]map[lockState]token.Pos{},
 		wrong: map[string]bool{}, catches: f.catchesPanic()}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok {
@@ -62,12 +62,20 @@ func (f *funcCtx) checkMutexUse(body *ast.BlockStmt) {
 		_, isLit := n.(*ast.FuncLit)
 		return !isLit
 	})
-	if st := w.stmts(body.List, mutexState{}); st != nil {
+	st := mutexState{}
+	if ty.Results != nil {
+		for _, r := range ty.Results.List {
+			for _, id := range r.Names { // it starts with the zero value
+				w.assign(id, nil, true, st)
+			}
+		}
+	}
+	if st = w.stmts(body.List, st); st != nil {
 		w.atReturn(st, body.Rbrace, "a return")
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if lit, ok := n.(*ast.FuncLit); ok {
-			f.checkMutexUse(lit.Body)
+			f.checkMutexUse(lit.Type, lit.Body)
 			return false // it looks at the literals in the literal
 		}
 		return true
@@ -92,6 +100,7 @@ type lockState int
 const (
 	lockFree    lockState = 0
 	lockHeld    lockState = -1
+	lockNew     lockState = -2 // only a start: the mutex of a new value, which is free
 	lockMaxRead lockState = 8  // go2lean counts the read locks to here
 	lockOver    lockState = 98 // more read locks than that, and the count is lost
 	lockMany    lockState = 99 // a caller has more read locks than the function unlocks
@@ -152,11 +161,18 @@ func (s lockState) after(method string) (next lockState, why string) {
 
 // mutexCase is what one or more paths to a point of the body give a mutex.
 type mutexCase struct {
-	start lockState // the state when the function starts
+	start lockState // the state when the function starts, or lockNew
 	now   lockState
 	// deferred has the methods of the deferred calls, with a space before
 	// each, in the order of the defer statements.
 	deferred string
+	// escaped tells that a function can have the new value: a call can lock it.
+	escaped bool
+}
+
+// used tells if the function changed the mutex, or will at the return.
+func (c mutexCase) used() bool {
+	return c.deferred != "" || c.now != c.start && (c.start != lockNew || c.now != lockFree)
 }
 
 // mutexState has the cases of each mutex at a point of the body, by its key.
@@ -179,10 +195,9 @@ func (s mutexState) clone() mutexState {
 // variable in them changes between the two.
 type mutexKey struct {
 	id    string
-	name  string       // the Go text
-	path  []mutexStep  // from the variable to the mutex
-	index []*types.Var // the variables in the indexes
-	fresh bool         // free at the start: see freshMutexes
+	name  string        // the Go text
+	path  []mutexStep   // from the variable to the mutex
+	index [][]mutexStep // the variables and the fields in the indexes
 }
 
 // mutexStep is one step of a path: a variable, a field, a pointer or an index.
@@ -207,9 +222,7 @@ func (s mutexStep) mayBe(o mutexStep) bool {
 }
 
 type mutexWalk struct {
-	f *funcCtx
-	// own has the variables of the body that freshMutexes finds.
-	own  map[*types.Var]bool
+	f    *funcCtx
 	keys map[string]*mutexKey
 	// dropped has the start states for which a path has a misuse, and its place.
 	dropped map[string]map[lockState]token.Pos
@@ -225,14 +238,11 @@ type jumpFrame struct {
 	brk, cont mutexState
 }
 
-// starts gives the cases of a mutex when the function starts, or when a new
-// value of a variable names a new mutex.
-func (w *mutexWalk) starts(k *mutexKey) map[mutexCase]bool {
+// starts gives the cases of a mutex that a caller can hold.
+func starts() map[mutexCase]bool {
 	out := map[mutexCase]bool{}
 	for _, s := range startStates {
-		if s == lockFree || !k.fresh {
-			out[mutexCase{start: s, now: s}] = true
-		}
+		out[mutexCase{start: s, now: s}] = true
 	}
 	return out
 }
@@ -241,7 +251,7 @@ func (w *mutexWalk) cases(st mutexState, id string) map[mutexCase]bool {
 	if c, ok := st[id]; ok {
 		return c
 	}
-	return w.starts(w.keys[id])
+	return starts()
 }
 
 // merge gives the state after two paths: the cases of both.
@@ -268,53 +278,106 @@ func equalStates(a, b mutexState) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, maps.Equal[map[mutexCase]bool, map[mutexCase]bool])
 }
 
-// freshMutexes finds the variables of the body that start with a new value
-// (var x T, T{…}, &T{…}, new(T)) and whose mutexes nothing but the calls of
-// their methods in the body uses: each use of the variable is such a call, or
-// a value with no mutex in it (s.n). A function literal, a call that gets the
-// variable, and a method of it can lock a mutex, so these are not fresh.
-func (f *funcCtx) freshMutexes(body *ast.BlockStmt) map[*types.Var]bool {
-	info := f.t.info
-	fresh := map[*types.Var]bool{}
-	declare := func(id *ast.Ident) {
-		if v, ok := info.Defs[id].(*types.Var); ok {
-			fresh[v] = true
-		}
-	}
+// uses follows the calls in a statement or an expression, and the variables that
+// escape in it. A new value that a program function, a function value or a
+// store has is one that a later call can lock: so at a call, an escaped mutex
+// that is free gets each state that a caller can give.
+func (w *mutexWalk) uses(n ast.Node, st mutexState) {
+	t := w.f.t
+	escaped := map[*types.Var]bool{}
+	call := false
 	var stack []ast.Node
-	ast.Inspect(body, func(n ast.Node) bool {
+	lits := 0
+	ast.Inspect(n, func(n ast.Node) bool {
 		if n == nil {
+			if _, ok := stack[len(stack)-1].(*ast.FuncLit); ok {
+				lits--
+			}
 			stack = stack[:len(stack)-1]
 			return true
 		}
 		stack = append(stack, n)
 		switch n := n.(type) {
-		case *ast.ValueSpec:
-			for i, id := range n.Names {
-				if len(n.Values) == 0 && !isPointerType(info.Defs[id].Type()) || len(n.Values) == len(n.Names) && f.newMutexes(n.Values[i]) {
-					declare(id)
-				}
-			}
-		case *ast.AssignStmt:
-			if n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs) {
-				for i, l := range n.Lhs {
-					if id, ok := l.(*ast.Ident); ok && f.newMutexes(n.Rhs[i]) {
-						declare(id)
-					}
-				}
-			}
+		case *ast.FuncLit:
+			lits++
 		case *ast.Ident:
-			if v, ok := info.Uses[n].(*types.Var); ok && fresh[v] && !f.plainUse(stack) {
-				delete(fresh, v)
+			if v, ok := t.info.Uses[n].(*types.Var); ok && !w.f.plainUse(stack) {
+				escaped[v] = true
+			}
+		case *ast.CallExpr:
+			if lits > 0 || t.info.Types[n.Fun].IsType() || mutexMethod(t.callee(n)) != "" {
+				break
+			}
+			if _, ok := t.info.Uses[identOf(n.Fun)].(*types.Builtin); !ok {
+				call = true
+			}
+			for _, e := range w.f.elementWrites(n) {
+				var index [][]mutexStep
+				if to, ok := w.path(e, &index); ok {
+					to = append(to, mutexStep{text: "*", kind: '*'}, mutexStep{text: "[?]", kind: 'i'})
+					w.write(n.Pos(), types.ExprString(n), to, false, nil, false, st)
+				}
 			}
 		}
 		return true
 	})
-	return fresh
+	for id := range st {
+		root := w.keys[id].path[0].v
+		cases := map[mutexCase]bool{}
+		for c := range st[id] {
+			c.escaped = c.start == lockNew && (c.escaped || escaped[root])
+			if !call || !c.escaped || c.now != lockFree {
+				cases[c] = true
+				continue
+			}
+			for _, s := range startStates {
+				cases[mutexCase{start: s, now: s, deferred: c.deferred}] = true
+			}
+		}
+		st[id] = cases
+	}
 }
 
-// plainUse tells if the use of a variable at the end of the stack cannot lock
-// a mutex of it, but in a call of a method of the mutex.
+// elementWrites gives the arguments of a call of a builtin function or of the
+// standard library whose elements the call can write.
+func (f *funcCtx) elementWrites(c *ast.CallExpr) []ast.Expr {
+	info := f.t.info
+	args := c.Args
+	switch {
+	case isBuiltinCall(info, c, "copy"):
+		args = args[:1]
+	case isBuiltinCall(info, c, "clear"), isBuiltinCall(info, c, "delete"):
+	case isBuiltinCall(info, c, "append"):
+		x, ok := ast.Unparen(args[0]).(*ast.SliceExpr)
+		if !ok {
+			return nil // it writes after the last element
+		}
+		args = []ast.Expr{x}
+	default:
+		fn := f.t.callee(c)
+		if fn == nil || fn.Pkg() == nil || !isStdPath(fn.Pkg().Path()) || slices.Contains([]string{"fmt", "log", "errors"}, fn.Pkg().Path()) {
+			return nil
+		}
+	}
+	var out []ast.Expr
+	for _, a := range args {
+		for {
+			x, ok := ast.Unparen(a).(*ast.SliceExpr)
+			if !ok {
+				break
+			}
+			a = x.X
+		}
+		switch info.TypeOf(a).Underlying().(type) {
+		case *types.Slice, *types.Map:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// plainUse tells if the use of a variable at the end of the stack cannot give
+// another function a mutex that the variable has or points to.
 func (f *funcCtx) plainUse(stack []ast.Node) bool {
 	for _, n := range stack {
 		if _, ok := n.(*ast.FuncLit); ok {
@@ -348,45 +411,104 @@ func (f *funcCtx) plainUse(stack []ast.Node) bool {
 			}
 			return false
 		case *ast.AssignStmt:
-			if slices.Contains(p.Lhs, e) && !isPointerType(f.t.info.TypeOf(e)) {
+			if slices.Contains(p.Lhs, e) {
 				return true // a write of it: see assign
+			}
+		case *ast.BinaryExpr:
+			return true // p == nil
+		case *ast.CallExpr:
+			if isBuiltinCall(f.t.info, p, "len") || isBuiltinCall(f.t.info, p, "cap") {
+				return true
 			}
 		case *ast.SliceExpr:
 			if p.X == e {
 				return false // the slice has the same mutexes
 			}
-		case *ast.RangeStmt:
-			if p.X == e {
-				return true // checkMutexCopies finds a copy of an element
-			}
-		case *ast.CallExpr:
-			if isBuiltinCall(f.t.info, p, "len") {
-				return true
-			}
 		}
 		break
 	}
-	ty := f.t.info.TypeOf(e)
-	if p, ok := ty.Underlying().(*types.Pointer); ok && e == stack[len(stack)-1] {
-		ty = p.Elem() // the variable is a pointer to the new value
-	}
-	return !hasMutex(ty)
+	return !reachesMutex(f.t.info.TypeOf(e), map[types.Type]bool{})
 }
 
-// newMutexes tells if e is T{…}, &T{…} or new(T). checkMutexCopies finds a
-// mutex in T{…} that is not new.
-func (f *funcCtx) newMutexes(e ast.Expr) bool {
-	e = ast.Unparen(e)
-	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
-		e = ast.Unparen(u.X)
+// newAt tells if the mutex at the end of the path from the value e is the
+// mutex of a new value, which nothing locked.
+func (f *funcCtx) newAt(e ast.Expr, path []mutexStep) bool {
+	info := f.t.info
+	rest := func(kinds string) ([]mutexStep, bool) {
+		if len(path) < len(kinds) {
+			return nil, false
+		}
+		for i := range kinds {
+			k := path[i].kind
+			if k == 'c' {
+				k = 'i'
+			}
+			if k != kinds[i] {
+				return nil, false
+			}
+		}
+		return path[len(kinds):], true
 	}
-	switch e := e.(type) {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		return info.Types[e].IsNil()
+	case *ast.UnaryExpr:
+		in, ok := rest("*")
+		return ok && e.Op == token.AND && f.newAt(e.X, in)
 	case *ast.CallExpr:
-		return isBuiltinCall(f.t.info, e, "new")
+		switch {
+		case isBuiltinCall(info, e, "make"):
+			return true
+		case isBuiltinCall(info, e, "new"):
+			return info.Types[e.Args[0]].IsType()
+		case info.Types[e.Fun].IsType():
+			return f.newAt(e.Args[0], path)
+		}
 	case *ast.CompositeLit:
-		return true
+		ty := info.TypeOf(e).Underlying()
+		if p, ok := ty.(*types.Pointer); ok { // {…} for &T{…} in a slice
+			if path, ok = rest("*"); !ok {
+				return false
+			}
+			ty = p.Elem().Underlying()
+		}
+		if len(path) == 0 {
+			return true
+		}
+		kinds := "*i"
+		switch ty := ty.(type) {
+		case *types.Struct:
+			for i, x := range e.Elts {
+				name := ty.Field(i).Name()
+				if kv, ok := x.(*ast.KeyValueExpr); ok {
+					name, x = kv.Key.(*ast.Ident).Name, kv.Value
+				}
+				if path[0].text == "."+name {
+					return f.newAt(x, path[1:])
+				}
+			}
+			return true
+		case *types.Array:
+			kinds = "i"
+		}
+		in, ok := rest(kinds)
+		for _, x := range e.Elts {
+			if kv, isKV := x.(*ast.KeyValueExpr); isKV {
+				x = kv.Value
+			}
+			ok = ok && f.newAt(x, in)
+		}
+		return ok
 	}
 	return false
+}
+
+// appendTo gives e if it is append(l, …), or nil.
+func (f *funcCtx) appendTo(l, e ast.Expr) *ast.CallExpr {
+	if c, ok := ast.Unparen(e).(*ast.CallExpr); ok && isBuiltinCall(f.t.info, c, "append") && types.ExprString(c.Args[0]) == types.ExprString(l) {
+		return c
+	}
+	return nil
 }
 
 // hasMutex tells if a value of type ty has a sync.Mutex or a sync.RWMutex in
@@ -408,12 +530,79 @@ func hasMutex(ty types.Type) bool {
 	return false
 }
 
-// checkMutexCopies records an error for an assignment that copies a mutex: in
-// Go the copy of a locked mutex is locked (go vet finds a copy too).
+// reachesMutex is hasMutex, also through a pointer, a slice or a map.
+func reachesMutex(ty types.Type, seen map[types.Type]bool) bool {
+	if hasMutex(ty) {
+		return true
+	}
+	if seen[ty] {
+		return false
+	}
+	seen[ty] = true
+	switch u := ty.Underlying().(type) {
+	case *types.Pointer:
+		return reachesMutex(u.Elem(), seen)
+	case *types.Slice:
+		return reachesMutex(u.Elem(), seen)
+	case *types.Array:
+		return reachesMutex(u.Elem(), seen)
+	case *types.Map:
+		return reachesMutex(u.Elem(), seen)
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if reachesMutex(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkMutexCopies records an error for a copy of a mutex in an assignment, a
+// literal, a conversion or an argument: in Go the copy of a locked mutex is
+// locked (go vet finds a copy too). A call of a builtin function or of the
+// standard library that gets a slice or a map of mutexes can copy or overwrite
+// them, so it is an error too, but for len, cap and x = append(x, T{…}).
 func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
+	grows := map[*ast.CallExpr]bool{}
+	call := func(c *ast.CallExpr, check func(ast.Expr)) {
+		if isBuiltinCall(f.t.info, c, "len") || isBuiltinCall(f.t.info, c, "cap") {
+			return
+		}
+		for _, a := range c.Args {
+			check(a)
+		}
+		_, builtin := f.t.info.Uses[identOf(c.Fun)].(*types.Builtin)
+		if fn := f.t.callee(c); !builtin && (fn == nil || fn.Pkg() == nil || !isStdPath(fn.Pkg().Path())) {
+			return // a function of the program
+		}
+		for i, a := range c.Args {
+			tv := f.t.info.Types[a]
+			if !tv.IsValue() || tv.IsNil() || i == 0 && isBuiltinCall(f.t.info, c, "append") && (grows[c] || f.newAt(a, []mutexStep{{kind: '*'}, {kind: 'i'}})) {
+				continue
+			}
+			var elem types.Type
+			switch u := tv.Type.Underlying().(type) {
+			case *types.Slice:
+				elem = u.Elem()
+			case *types.Map:
+				elem = u.Elem()
+			case *types.Pointer:
+				elem = u.Elem() // a pointer to an array
+				if _, ok := elem.Underlying().(*types.Array); !ok {
+					continue
+				}
+			default:
+				continue
+			}
+			if hasMutex(elem) {
+				f.t.errorf(a.Pos(), "a call that gets %s, whose elements have a mutex: it can copy or overwrite a locked one (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a slice of pointers, or a loop over the index)", types.ExprString(a))
+			}
+		}
+	}
 	check := func(e ast.Expr) {
 		switch ast.Unparen(e).(type) {
-		case *ast.Ident, *ast.SelectorExpr, *ast.StarExpr, *ast.IndexExpr:
+		case *ast.Ident, *ast.SelectorExpr, *ast.StarExpr, *ast.IndexExpr, *ast.TypeAssertExpr:
 		default:
 			return // a new value, or the result of a call
 		}
@@ -427,6 +616,11 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 			return false // checkMutexUse looks at its body
 		case *ast.AssignStmt:
 			for i, e := range n.Rhs {
+				if len(n.Lhs) == len(n.Rhs) {
+					if c := f.appendTo(n.Lhs[i], e); c != nil {
+						grows[c] = true
+					}
+				}
 				if len(n.Lhs) == len(n.Rhs) && isBlank(n.Lhs[i]) {
 					continue
 				}
@@ -436,6 +630,8 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 			for _, e := range n.Values {
 				check(e)
 			}
+		case *ast.CallExpr:
+			call(n, check) // a conversion too
 		case *ast.CompositeLit:
 			for _, e := range n.Elts {
 				if kv, ok := e.(*ast.KeyValueExpr); ok {
@@ -499,15 +695,6 @@ func (w *mutexWalk) mutexOp(e ast.Expr) (*mutexKey, string) {
 	if old := w.keys[k.id]; old != nil {
 		return old, method
 	}
-	// What a new value points to is not new.
-	pointers := 0
-	for _, s := range k.path {
-		if s.kind == '*' {
-			pointers++
-		}
-	}
-	root := k.path[0].v
-	k.fresh = w.own[root] && (pointers == 0 || pointers == 1 && isPointerType(root.Type()))
 	w.keys[k.id] = k
 	return k, method
 }
@@ -532,8 +719,8 @@ func noAddress(e ast.Expr) ast.Expr {
 
 // path gives the steps from a variable to e, or ok false if e is not a
 // variable, or a field, a pointer or an element of one. index gets the
-// variables in the indexes.
-func (w *mutexWalk) path(e ast.Expr, index *[]*types.Var) (path []mutexStep, ok bool) {
+// paths of the variables and the fields in the indexes.
+func (w *mutexWalk) path(e ast.Expr, index *[][]mutexStep) (path []mutexStep, ok bool) {
 	info := w.f.t.info
 	deref := func(ty types.Type) types.Type {
 		if p, isPtr := ty.Underlying().(*types.Pointer); isPtr {
@@ -597,19 +784,20 @@ func (w *mutexWalk) path(e ast.Expr, index *[]*types.Var) (path []mutexStep, ok 
 }
 
 // indexText names an index that has one value until a variable in it changes:
-// a variable or a field, a constant, or an operation or a conversion of them.
-func (w *mutexWalk) indexText(e ast.Expr, index *[]*types.Var) (string, bool) {
+// a variable or a field, a constant, or an operation, a conversion or the len
+// of them.
+func (w *mutexWalk) indexText(e ast.Expr, index *[][]mutexStep) (string, bool) {
 	if v := w.f.t.info.Types[e].Value; v != nil {
 		return v.ExactString(), true
 	}
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident, *ast.SelectorExpr:
 		if p, ok := w.path(x, index); ok {
-			*index = append(*index, p[0].v)
+			*index = append(*index, p)
 			return pathID(p), true
 		}
 	case *ast.CallExpr:
-		if w.f.t.info.Types[x.Fun].IsType() && len(x.Args) == 1 {
+		if (w.f.t.info.Types[x.Fun].IsType() || isBuiltinCall(w.f.t.info, x, "len")) && len(x.Args) == 1 {
 			text, ok := w.indexText(x.Args[0], index)
 			return types.ExprString(x.Fun) + "(" + text + ")", ok
 		}
@@ -642,6 +830,7 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 			w.op(s.X.Pos(), k, m, st)
 			break
 		}
+		w.uses(s, st)
 		switch w.ends(s.X) {
 		case "panic":
 			w.atReturn(st, s.Pos(), "a panic")
@@ -652,24 +841,32 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 	case *ast.DeferStmt:
 		if k, m := w.mutexOp(s.Call); k != nil {
 			w.deferOp(s, k, m, st)
+		} else {
+			w.uses(s, st)
 		}
+	case *ast.GoStmt, *ast.SendStmt:
+		w.uses(s, st)
 	case *ast.DeclStmt:
+		w.uses(s, st)
 		if g, ok := s.Decl.(*ast.GenDecl); ok {
 			for _, spec := range g.Specs {
 				if v, ok := spec.(*ast.ValueSpec); ok {
-					for _, id := range v.Names {
-						w.assign(id, st)
+					for i, id := range v.Names {
+						w.assign(id, valueAt(v.Values, i, len(v.Names)), len(v.Values) == 0, st)
 					}
 				}
 			}
 		}
 	case *ast.AssignStmt:
-		for _, l := range s.Lhs {
-			w.assign(l, st)
+		w.uses(s, st)
+		for i, l := range s.Lhs {
+			w.assign(l, valueAt(s.Rhs, i, len(s.Lhs)), false, st)
 		}
 	case *ast.IncDecStmt:
-		w.assign(s.X, st)
+		w.uses(s, st)
+		w.assign(s.X, nil, false, st)
 	case *ast.ReturnStmt:
+		w.uses(s, st)
 		w.atReturn(st, s.Pos(), "a return")
 		return nil
 	case *ast.BranchStmt:
@@ -680,6 +877,7 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 		return w.stmt(s.Stmt, st)
 	case *ast.IfStmt:
 		st = w.init(s.Init, st)
+		w.uses(s.Cond, st)
 		then := w.stmts(s.Body.List, st.clone())
 		if s.Else != nil {
 			st = w.stmt(s.Else, st)
@@ -687,21 +885,35 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 		return w.merge(then, st)
 	case *ast.ForStmt:
 		st = w.init(s.Init, st)
-		return w.loop(st, s.Cond == nil, func(st mutexState) mutexState { return w.stmts(s.Body.List, st) },
+		cond := func(st mutexState) {
+			if s.Cond != nil {
+				w.uses(s.Cond, st)
+			}
+		}
+		return w.loop(st, s.Cond == nil, cond, func(st mutexState) mutexState { return w.stmts(s.Body.List, st) },
 			func(st mutexState) mutexState { return w.init(s.Post, st) })
 	case *ast.RangeStmt:
-		return w.loop(st, false, func(st mutexState) mutexState {
+		if s.Value != nil && !isBlank(s.Value) || !w.named(s.X) {
+			w.uses(s.X, st)
+		}
+		return w.loop(st, false, func(mutexState) {}, func(st mutexState) mutexState {
 			for _, e := range []ast.Expr{s.Key, s.Value} {
 				if e != nil {
-					w.assign(e, st)
+					w.assign(e, nil, false, st)
 				}
 			}
 			return w.stmts(s.Body.List, st)
 		}, nil)
 	case *ast.SwitchStmt:
-		return w.clauses(s.Body, w.init(s.Init, st), false)
+		st = w.init(s.Init, st)
+		if s.Tag != nil {
+			w.uses(s.Tag, st)
+		}
+		return w.clauses(s.Body, st, false)
 	case *ast.TypeSwitchStmt:
-		return w.clauses(s.Body, w.init(s.Init, st), false)
+		st = w.init(s.Init, st)
+		w.uses(s.Assign, st)
+		return w.clauses(s.Body, st, false)
 	case *ast.SelectStmt:
 		return w.clauses(s.Body, st, true)
 	}
@@ -762,61 +974,119 @@ func (w *mutexWalk) jump(s *ast.BranchStmt, st mutexState) mutexState {
 	return nil
 }
 
-// assign follows a write of the variable, the field or the element l: a mutex
-// in it is a new one, and an expression of a mutex that uses l can name another
-// mutex after it.
-func (w *mutexWalk) assign(l ast.Expr, st mutexState) {
-	var index []*types.Var
+// valueAt gives the value of the variable i of n, or nil if one call gives them
+// all.
+func valueAt(values []ast.Expr, i, n int) ast.Expr {
+	if len(values) != n {
+		return nil
+	}
+	return values[i]
+}
+
+// named tells if path gives a name to e.
+func (w *mutexWalk) named(e ast.Expr) bool {
+	var index [][]mutexStep
+	_, ok := w.path(e, &index)
+	return ok
+}
+
+// assign follows a write of the value e (nil if it is not known, or zero) to the
+// variable, the field or the element l.
+func (w *mutexWalk) assign(l, e ast.Expr, zero bool, st mutexState) {
+	var index [][]mutexStep
 	to, ok := w.path(l, &index)
 	if !ok || isBlank(l) {
 		return
 	}
 	ident, isIdent := l.(*ast.Ident)
 	isNew := isIdent && w.f.t.info.Defs[ident] != nil
+	w.write(l.Pos(), types.ExprString(l), to, isNew, e, zero, st)
+}
+
+// write follows a write of e to the path to: a mutex in it is another one, and
+// an expression of a mutex that uses the path can name another mutex after it.
+// isNew tells that the path is a new variable.
+func (w *mutexWalk) write(at token.Pos, name string, to []mutexStep, isNew bool, e ast.Expr, zero bool, st mutexState) {
+	begins := func(path []mutexStep) bool {
+		return len(to) <= len(path) && slices.EqualFunc(to, path[:len(to)], mutexStep.mayBe)
+	}
 	for _, id := range slices.Sorted(maps.Keys(w.keys)) {
 		k := w.keys[id]
-		in := len(to) <= len(k.path)
-		for i := 0; in && i < len(to); i++ {
-			in = to[i].mayBe(k.path[i])
-		}
-		value := in && !slices.ContainsFunc(k.path[len(to):], func(s mutexStep) bool { return s.kind == '*' })
-		if in && isNew && (value || k.fresh) {
-			st[id] = w.starts(k) // a new mutex, which no deferred call uses
+		in := begins(k.path)
+		if !in && !slices.ContainsFunc(k.index, begins) {
 			continue
 		}
-		if value { // the mutex is a part of l
+		var rest []mutexStep
+		if in {
+			rest = k.path[len(to):]
+		}
+		value := in && !slices.ContainsFunc(rest, func(s mutexStep) bool { return s.kind == '*' })
+		fresh := map[mutexCase]bool{{start: lockNew, now: lockFree}: true}
+		isFresh := in && (zero || e != nil && w.f.newAt(e, rest))
+		if isNew && in && (isFresh || value) {
+			st[id] = fresh // a new mutex, which no deferred call uses
+			if !isFresh {
+				st[id] = starts()
+			}
+			continue
+		}
+		same := in && pathID(to) == pathID(k.path[:len(to)])
+		if value { // the mutex is a part of the path
 			cases := map[mutexCase]bool{}
 			for c := range w.cases(st, id) {
+				if !same {
+					cases[c] = true // perhaps another element
+				}
 				c.now = lockFree
 				cases[c] = true
 			}
-			if pathID(to) != pathID(k.path[:len(to)]) {
-				maps.Copy(cases, w.cases(st, id)) // perhaps another element
-			}
 			st[id] = cases
-			continue
-		}
-		if !in && !slices.ContainsFunc(k.index, func(v *types.Var) bool { return v == to[0].v }) {
 			continue
 		}
 		// The expression can name another mutex after the write, or the same one.
 		for c := range w.cases(st, id) {
 			_, dropped := w.dropped[id][c.start]
-			if !dropped && !w.wrong[id] && (c.now != c.start || c.deferred != "") {
+			if !dropped && !w.wrong[id] && c.used() {
 				w.wrong[id] = true
-				w.f.t.errorf(l.Pos(), "a write of %s, so that %s can name another mutex, after a call or a defer of a method of the mutex that it names here (the model of a mutex has no state, and go2lean does not follow the two mutexes; use another variable, or unlock the mutex first)", types.ExprString(l), k.name)
+				w.f.t.errorf(at, "a write of %s, so that %s can name another mutex, after a call or a defer of a method of the mutex that it names here (the model of a mutex has no state, and go2lean does not follow the two mutexes; use another variable, or unlock the mutex first)", name, k.name)
 			}
 		}
+		if !in {
+			continue
+		}
+		cases := starts()
+		if isFresh {
+			cases = fresh
+		}
+		if !same || w.grows(e, to) {
+			maps.Copy(cases, w.cases(st, id)) // or the old mutex
+		}
+		st[id] = cases
 	}
+}
+
+// grows tells if e is append(x, …) for the x with the path to.
+func (w *mutexWalk) grows(e ast.Expr, to []mutexStep) bool {
+	if e == nil {
+		return false
+	}
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !isBuiltinCall(w.f.t.info, c, "append") {
+		return false
+	}
+	var index [][]mutexStep
+	base, ok := w.path(c.Args[0], &index)
+	return ok && pathID(base) == pathID(to)
 }
 
 // loop follows the body of a loop until one more run of it gives no new case.
 // It runs any number of times.
-func (w *mutexWalk) loop(st mutexState, forever bool, body, post func(mutexState) mutexState) mutexState {
+func (w *mutexWalk) loop(st mutexState, forever bool, cond func(mutexState), body, post func(mutexState) mutexState) mutexState {
 	t := &jumpFrame{loop: true}
 	w.targets = append(w.targets, t)
 	defer func() { w.targets = w.targets[:len(w.targets)-1] }()
 	for {
+		cond(st)
 		end := w.merge(body(st.clone()), t.cont.clone())
 		if post != nil {
 			end = post(end)
@@ -839,17 +1109,26 @@ func (w *mutexWalk) clauses(body *ast.BlockStmt, st mutexState, hasDefault bool)
 	t := &jumpFrame{}
 	w.targets = append(w.targets, t)
 	defer func() { w.targets = w.targets[:len(w.targets)-1] }()
+	for _, c := range body.List {
+		if c, ok := c.(*ast.CaseClause); ok {
+			for _, e := range c.List {
+				w.uses(e, st)
+			}
+		}
+	}
 	var out, prev mutexState
 	for _, c := range body.List {
 		var list []ast.Stmt
+		in := w.merge(st.clone(), prev)
 		switch c := c.(type) {
 		case *ast.CaseClause:
 			list = c.Body
 			hasDefault = hasDefault || c.List == nil
 		case *ast.CommClause:
 			list = c.Body
+			in = w.init(c.Comm, in)
 		}
-		res := w.stmts(list, w.merge(st.clone(), prev))
+		res := w.stmts(list, in)
 		prev = nil
 		if len(list) > 0 {
 			if b, ok := list[len(list)-1].(*ast.BranchStmt); ok && b.Tok == token.FALLTHROUGH {
@@ -880,7 +1159,7 @@ func (w *mutexWalk) step(at token.Pos, k *mutexKey, st mutexState, next func(mut
 	}
 	in := maps.Clone(w.cases(st, k.id))
 	maps.DeleteFunc(in, func(c mutexCase, _ bool) bool { _, ok := dropped[c.start]; return ok })
-	out := map[mutexCase]bool{}
+	out, isNew := map[mutexCase]bool{}, false
 	for _, from := range slices.SortedFunc(maps.Keys(in), mutexCase.compare) {
 		to, reason := next(from)
 		if reason == "" {
@@ -890,7 +1169,9 @@ func (w *mutexWalk) step(at token.Pos, k *mutexKey, st mutexState, next func(mut
 		if why == "" || c.fromCaller() && !from.fromCaller() {
 			c, why = from, reason
 		}
-		if _, ok := dropped[from.start]; !ok {
+		if from.start == lockNew {
+			isNew = true // no other start can be right
+		} else if _, ok := dropped[from.start]; !ok {
 			dropped[from.start] = at
 		}
 	}
@@ -899,8 +1180,8 @@ func (w *mutexWalk) step(at token.Pos, k *mutexKey, st mutexState, next func(mut
 	if why == "" {
 		return
 	}
-	for s := range w.starts(k) {
-		if _, ok := dropped[s.start]; !ok {
+	for _, s := range startStates {
+		if _, ok := dropped[s]; !ok && !isNew {
 			return
 		}
 	}
@@ -923,7 +1204,13 @@ func (c mutexCase) compare(o mutexCase) int {
 	if d := int(c.now) - int(o.now); d != 0 {
 		return d
 	}
-	return strings.Compare(c.deferred, o.deferred)
+	if d := strings.Compare(c.deferred, o.deferred); d != 0 || c.escaped == o.escaped {
+		return d
+	}
+	if c.escaped {
+		return 1
+	}
+	return -1
 }
 
 // op follows a call of a method of a mutex.
@@ -998,7 +1285,7 @@ func (w *mutexWalk) sameMutex(at token.Pos, k *mutexKey, method string, st mutex
 			continue
 		}
 		for c := range st[id] {
-			if c.now != c.start || c.deferred != "" {
+			if c.used() {
 				w.wrong[k.id] = true
 				w.f.t.errorf(at, "%s %s of %s after a call of a method of %s, which can be the same mutex (in Go a second Lock or Unlock is a deadlock or a fatal error; the model of a mutex has no state)", article(method), method, k.name, o.name)
 				break
