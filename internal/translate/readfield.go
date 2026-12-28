@@ -247,7 +247,7 @@ func (fl *pairFlow) viaReads(r sharePair, p sharePlace) bool {
 		return false
 	}
 	// The flow lost the field, as after a call that writes the struct.
-	if slot || len(path) == len(r.a.path) && t.allReadFields(ty) {
+	if len(path) == len(r.a.path) && t.allReadFields(ty) {
 		return true
 	}
 	// The other place has only elements of slices of numbers.
