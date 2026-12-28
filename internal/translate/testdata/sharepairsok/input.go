@@ -254,3 +254,122 @@ func ReusePairRead() int {
 var Quiet = func(v []int) {}
 
 var Steps = map[string]func(int) int{"a": func(n int) int { return n + 1 }}
+
+func newRows() [][]int { return [][]int{{0}, {0}} }
+
+// The write is to the row of this pass only.
+//
+//lean:ensures true
+func RangeNewRows() int {
+	n := 0
+	for _, p := range newRows() {
+		p[0] += 5
+		n += p[0]
+	}
+	return n
+}
+
+func oneRow() [][]int {
+	s := make([]int, 1)
+	return [][]int{s, s}
+}
+
+//lean:ensures true
+func RangeRead() int {
+	n := 0
+	for _, p := range oneRow() {
+		n += p[0]
+	}
+	return n
+}
+
+//lean:ensures true
+func CopyInts() int {
+	a, b := []int{1}, []int{0}
+	n := copy(b, a)
+	b[0] = 5
+	return a[0] * n
+}
+
+type twoRows struct{ a, b []int }
+
+//lean:ensures true
+func PointerTwo() int {
+	t := twoRows{make([]int, 1), make([]int, 1)}
+	u := &t
+	u.a[0] = 5
+	return t.b[0] + u.a[0]
+}
+
+// A swap in a loop moves the elements, and gives no memory a second name, also
+// if both indexes are the same.
+//
+//lean:ensures true
+func SwapFirst() int {
+	r := [][]int{{3}, {1}, {2}}
+	//lean:invariant len(r) == 3
+	for i := range 3 {
+		r[0], r[i] = r[i], r[0]
+	}
+	r[0][0]++
+	return r[0][0]*10 + r[1][0]
+}
+
+//lean:ensures true
+func BubbleSort() int {
+	r := [][]int{{3}, {1}, {2}}
+	//lean:invariant 0 <= i && i <= 3 && len(r) == 3
+	//lean:decreases 3 - i
+	for i := 0; i < 3; i++ {
+		//lean:invariant 0 <= j && j <= 2 && len(r) == 3
+		//lean:decreases 2 - j
+		for j := 0; j < 2; j++ {
+			if len(r[j]) > len(r[j+1]) {
+				r[j], r[j+1] = r[j+1], r[j]
+			}
+		}
+	}
+	r[0][0] = 7
+	return r[1][0]
+}
+
+//lean:ensures len(r) == len(old(r))
+func insertionSort(r [][]int) {
+	//lean:invariant 1 <= i && len(r) == len(old(r))
+	//lean:decreases len(r) - i
+	for i := 1; i < len(r); i++ {
+		//lean:invariant 0 <= j && j <= i && len(r) == len(old(r))
+		//lean:decreases j
+		for j := i; j > 0; j-- {
+			r[j], r[j-1] = r[j-1], r[j]
+		}
+	}
+}
+
+//lean:ensures true
+func InsertionSort() int {
+	r := [][]int{{3}, {1}, {2}}
+	insertionSort(r)
+	r[0][0] = 7
+	return r[1][0]
+}
+
+//lean:requires 0 <= j && j < 2
+//lean:ensures true
+func RotateThree(j int) int {
+	r := [][]int{{3}, {1}, {2}, {4}}
+	r[j], r[j+1], r[j+2] = r[j+1], r[j+2], r[j]
+	r[0][0] = 7
+	return r[1][0]
+}
+
+//lean:requires 0 <= i && i < 2 && 0 <= j && j < 2
+//lean:ensures true
+func SwapTwo(i, j int) int {
+	r := []reuse{{a: []int{1}}, {a: []int{2}}}
+	q := []reuse{{a: []int{3}}, {a: []int{4}}}
+	r[i].a, r[j].a, q[i].a, q[j].a = r[j].a, r[i].a, q[j].a, q[i].a
+	r[0].a[0] = 7
+	q[0].a[0] = 8
+	return r[1].a[0] + q[1].a[0]
+}

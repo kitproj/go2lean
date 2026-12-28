@@ -14,6 +14,11 @@ registry is read from `internal/libstatus/status.tsv` under the current
 directory or its parent, or the file named by `--status FILE`. `--all-status`
 lists every row (by default at most 25 of each kind).
 
+A trusted contract (`//lean:trusted`) is an axiom `F.trusted` in a model.
+`--generated MODULE` names a model that go2lean made in this run (`go2lean check`
+names each one), and then the check permits `F.trusted` of these modules only.
+Without it, a module is a model if its name ends in `_gen`.
+
 An argument that ends in `.lean` is a file, relative to the project root: the
 module of `examples/abs/abs_gen.lean` is `examples.abs.abs_gen`. Another
 argument is a module name, such as `Go2Lean`. The script imports them and
@@ -118,15 +123,46 @@ partial def reachModels (env : Environment) (watch : NameMap Nat) (n : Name) : A
       stack := stack ++ libraryUses env ci
   return out
 
+/-- Does all that the constant `n` reaches use only the allowed axioms? `clean`
+has constants that are known to. The result is `clean` with all that `n`
+reaches, or none if `n` reaches another axiom or a name that is not in the
+environment.
+
+A constant is added to `clean` only when all that it reaches was walked and is
+clean. So do not keep a part of a walk that fails, nor the cache of
+`Lean.CollectAxioms`: an inductive type and its constructors use each other,
+and in that cache one of them can lack the axioms of the other. -/
+partial def onlyAllowed (env : Environment) (clean : NameHashSet) (n : Name) : Option NameHashSet := Id.run do
+  let mut seen := clean
+  let mut stack := #[n]
+  while !stack.isEmpty do
+    let c := stack.back!
+    stack := stack.pop
+    if seen.contains c then continue
+    seen := seen.insert c
+    match env.find? c with
+    | none => return none
+    | some ci =>
+      if ci matches .axiomInfo _ then
+        unless allowedAxioms.contains c do return none
+      stack := stack ++ ci.type.getUsedConstants
+      if let some v := ci.value? (allowOpaque := true) then
+        stack := stack ++ v.getUsedConstants
+      if let .inductInfo v := ci then
+        stack := stack ++ v.ctors
+  return some seen
+
 def main (args : List String) : IO UInt32 := do
   let mut statusFile : Option String := none
   let mut allStatus := false
+  let mut generated : List Name := []
   let mut rest : List String := []
   let mut it := args
   while !it.isEmpty do
     match it with
     | "--status" :: f :: tl => statusFile := some f; it := tl
     | "--all-status" :: tl => allStatus := true; it := tl
+    | "--generated" :: m :: tl => generated := m.toName :: generated; it := tl
     | a :: tl => rest := rest ++ [a]; it := tl
     | [] => pure ()
   let args := rest
@@ -152,17 +188,30 @@ def main (args : List String) : IO UInt32 := do
     | _ => false
   let thms := env.constants.toList.filterMap fun (n, ci) =>
     if isThm ci && !n.isInternalDetail && checked n then some n else none
+  -- An axiom F.trusted is a trusted contract if go2lean made it: a module that
+  -- a person wrote can use the name too, and its own name can end in _gen.
+  let isTrusted : Name → Bool := fun a =>
+    a.isStr && a.getString! == "trusted" &&
+      match env.getModuleIdxFor? a with
+      | some i =>
+        let m := env.header.moduleNames[i.toNat]!
+        if generated.isEmpty then m.isStr && m.getString!.endsWith "_gen" else generated.contains m
+      | none => false
   let mut bad := 0
   let mut trusted : Array Name := #[]
+  let mut clean : NameHashSet := {}
   for n in thms do
+    if let some c := onlyAllowed env clean n then
+      clean := c
+      continue
     let axs ← (collectAxioms n : CoreM (Array Name)).toIO'
       { fileName := "CheckAxioms", fileMap := default } { env }
     -- A trusted contract (//lean:trusted) is an axiom F.trusted. It is
     -- permitted, and listed below.
     for a in axs do
-      if a.isStr && a.getString! == "trusted" && !trusted.contains a then
+      if isTrusted a && !trusted.contains a then
         trusted := trusted.push a
-    let extra := axs.filter fun a => !allowedAxioms.contains a && !(a.isStr && a.getString! == "trusted")
+    let extra := axs.filter fun a => !allowedAxioms.contains a && !isTrusted a
     unless extra.isEmpty do
       IO.eprintln s!"{n} uses {extra.toList}"
       bad := bad + 1
@@ -176,7 +225,7 @@ def main (args : List String) : IO UInt32 := do
   for n in specs do
     let c := n.getPrefix ++ `correct
     -- A trusted contract has the axiom F.trusted instead of a proof.
-    unless env.contains c || env.contains (n.getPrefix ++ `trusted) do
+    unless env.contains c || isTrusted (n.getPrefix ++ `trusted) do
       IO.eprintln s!"{n} has no proof {c}"
       unproved := unproved + 1
   IO.println s!"checked {thms.length} theorems, {bad} with sorry or other axioms"
@@ -185,15 +234,18 @@ def main (args : List String) : IO UInt32 := do
   | none => IO.println "no internal/libstatus/status.tsv: the models that the proofs reach are not listed"
   | some f =>
     let rows := parseStatus (← IO.FS.readFile f)
+    -- The rows of each module, by its index: only these can match a constant
+    -- of the module, and most modules have none.
+    let rowsOf : Array (Array Nat) := env.header.moduleNames.map fun m =>
+      (Array.range rows.size).filter fun i => rows[i]!.module == m && rows[i]!.fidelity != "exact"
     let mut watch : NameMap Nat := {}
     for (n, ci) in env.constants.toList do
       match env.getModuleIdxFor? n with
       | some mi =>
-        let m := env.header.moduleNames[mi.toNat]!
-        if n.isInternalDetail || ci.isUnsafe then continue
-        for h : i in [0:rows.size] do
-          let r := rows[i]
-          if r.module == m && isSymbol n r.symbol && r.fidelity != "exact" then
+        let candidates := rowsOf[mi.toNat]!
+        if candidates.isEmpty || n.isInternalDetail || ci.isUnsafe then continue
+        for i in candidates do
+          if isSymbol n rows[i]!.symbol then
             watch := watch.insert n i
       | none => pure ()
     let mut theoremsOf : Array Nat := Array.replicate rows.size 0

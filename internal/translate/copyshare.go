@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 )
 
@@ -84,6 +85,49 @@ type writeAt struct {
 	call bool
 }
 
+// readParam tells whether v is a slice or a map parameter of the function, whose
+// memory the function does not write: a new value of v is a value of the
+// function alone, as that of a local is.
+func (f *funcCtx) readParam(v *types.Var) bool {
+	if f.lit != nil || f.fd == nil {
+		return false
+	}
+	switch v.Type().Underlying().(type) {
+	case *types.Slice, *types.Map:
+	default:
+		return false
+	}
+	fn := f.t.funcObj(f.fd)
+	i := slices.Index(allParams(fn.Type().(*types.Signature)), v)
+	return i >= 0 && !slices.Contains(f.t.inoutOf(fn), i) && f.appendParam() != v
+}
+
+// writesFields tells whether the call writes only fields of the struct that its
+// in-out argument a gives: no element of a slice or a map, and no array, whose
+// memory a slice can share. The struct is not an element itself: another name of
+// the slice has its fields too, as a range over it does.
+func (t *translator) writesFields(call *ast.CallExpr, a ast.Expr) bool {
+	if t.argLevel(call, a) >= deepLevels || hasIndex(a) {
+		return false
+	}
+	ty := t.typeOf(a)
+	if p, ok := ty.Underlying().(*types.Pointer); ok {
+		ty = p.Elem()
+	}
+	st, ok := ty.Underlying().(*types.Struct)
+	return ok && !hasArray(st)
+}
+
+// hasIndex tells whether the expression has an index expression in it.
+func hasIndex(e ast.Expr) (has bool) {
+	ast.Inspect(e, func(n ast.Node) bool {
+		_, ok := n.(*ast.IndexExpr)
+		has = has || ok
+		return !has
+	})
+	return has
+}
+
 // shareType: a type whose copies share memory past the value, and that this
 // check follows: a slice, a map, or a struct or an array value with a
 // slice, a map or a pointer in it.
@@ -133,7 +177,7 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 		if !ok {
 			v, _ = t.info.Uses[id].(*types.Var)
 		}
-		if v == nil || lits > 0 || !lc.declared(v) || !shareType(v.Type()) {
+		if v == nil || lits > 0 || !lc.declared(v) && !f.readParam(v) || !shareType(v.Type()) {
 			return nil
 		}
 		return v
@@ -216,7 +260,7 @@ func (f *funcCtx) checkSharedCopies(lc *localCopies) {
 				return true
 			}
 			for _, a := range t.inoutArgs(n) {
-				addWrite(a, a, stmt(), t.argLevel(n, a), true)
+				addWrite(a, a, stmt(), t.argLevel(n, a), !t.writesFields(n, a))
 			}
 			for _, a := range t.callGrowth(n) {
 				if e := t.inoutArg(a.e); a.appends {
@@ -352,10 +396,11 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 		}
 		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
 			v, _ := t.info.Uses[id].(*types.Var)
-			if v == nil || sc.lc.declared(v) || f.isNamedResult(v) {
+			if v == nil || sc.lc.declared(v) || f.isNamedResult(v) || f.readParam(v) {
 				// A new or a local variable, or a named result, which
 				// the function returns: its callers know what it
-				// shares (findResShares).
+				// shares (findResShares). A parameter that the function
+				// only reads is a variable of its own too.
 				return false, false
 			}
 			return true, isGlobalVar(v)
@@ -486,9 +531,8 @@ func (sc *sharedCopies) selfStore(e ast.Expr, at ast.Node, own *types.Var) bool 
 // a[i], a[j] = a[j], a[i] does: the places on the right are the places on
 // the left. No memory gets a second name.
 //
-// It is false for the entries of a map that hold slices, maps or pointers:
-// the pairs of names (checkPairs) stay at the old places (issue #963), so a
-// store of an entry in another entry stays an error. It is also false for
+// It is false for the entries of a map that hold slices, maps or pointers: a
+// store of an entry in another entry is an error. It is also false for
 // s[k()], s[k()] = s[k()], s[k()] if k changes the program: four elements.
 func (t *translator) permutes(a *ast.AssignStmt) bool {
 	if a.Tok != token.ASSIGN || len(a.Lhs) < 2 || len(a.Lhs) != len(a.Rhs) {
@@ -997,7 +1041,7 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 			}
 			// A result with no pointer in it shares only the elements of
 			// its slices and maps.
-			if !w.elem && noPointers(ty) {
+			if !w.elem && noPointers(ty) && !t.inElem(w.e, ty) {
 				continue
 			}
 			root := f.rootVar(w.e)
@@ -1730,8 +1774,11 @@ func (t *translator) returnsShared(body *ast.BlockStmt, ft *ast.FuncType, sig *t
 		}
 	}
 	for _, set := range out {
-		if len(set) == 1 {
-			delete(set, sharesArray) // no parameter: the array is new
+		// No parameter: the array is new. A new //lean:heap node can still
+		// be in the memory of a parameter, as after h.next = t, so a
+		// package with such nodes keeps the flag (issue #1185).
+		if len(set) == 1 && len(t.heapStores) == 0 {
+			delete(set, sharesArray)
 		}
 	}
 	return out
@@ -2091,6 +2138,46 @@ func (fl *shareFlow) nonlocalPlace(e ast.Expr, out map[int]bool) {
 		if _, param := fl.index[v]; !param {
 			out[-1] = true
 			out[sharesCapturedStorage] = true
+		}
+	}
+}
+
+// inElem tells if a write of the place e can change an element of a slice or a map
+// in a value of type ty that has no pointers: x[i].f, or p.f where p can point to
+// an element.
+func (t *translator) inElem(e ast.Expr, ty types.Type) bool {
+	for {
+		var x ast.Expr
+		switch y := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			return false
+		case *ast.StarExpr:
+			x = y.X
+		case *ast.SelectorExpr:
+			// The selection of p.f stays when p is replaced by the place that
+			// it points to, so only the type tells if x is a pointer.
+			if s := t.info.Selections[y]; s == nil || len(s.Index()) > 1 {
+				return true
+			}
+			x = y.X
+		case *ast.IndexExpr:
+			x = y.X
+		default:
+			return true
+		}
+		xt := t.typeOf(x)
+		if xt == nil {
+			return true
+		}
+		switch xt.Underlying().(type) {
+		case *types.Struct, *types.Array:
+			e = x
+		case *types.Pointer:
+			can := false
+			typesIn(ty, func(part types.Type) { can = can || pointsInto(xt, part) })
+			return can
+		default:
+			return true
 		}
 	}
 }

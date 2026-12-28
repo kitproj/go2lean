@@ -29,14 +29,24 @@ type depModel struct {
 	kept map[string]bool
 	// why gives the reason that a declaration is left out, by name.
 	why map[string]string
-	// capTaint gives the functions that can reach a reslice (reslice.go).
-	capTaint map[string]bool
+	// capTaint gives the functions that can reach a reslice, and capHidden
+	// those where the model can lose its error (reslice.go).
+	capTaint, capHidden map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
+	// deferTaint gives the functions that can reach a deferred call that Go
+	// runs after a panic, and the model does not (recover.go).
+	deferTaint map[string]bool
 	// recTaint gives the functions that can reach a recursive function
 	// (recursion.go).
 	recTaint map[string]bool
+	// recovers gives the functions that call recover, and if the model of the
+	// function has the parameter panicking (recover.go).
+	recovers map[string]bool
+	// mayBlock gives the functions with //lean:may_block (mayblock.go), also
+	// if the model does not have them.
+	mayBlock map[string]bool
 	// heap gives the functions that run in the state of their package
 	// (HeapM Mem: package-level variables that change, or a marked type).
 	heap  map[string]bool
@@ -63,8 +73,12 @@ type depModel struct {
 	// types of embedded fields and the types that have one, by typeKey
 	// (translator.embeds).
 	inputs, embeds map[string]bool
+	// leanImports are the modules of the //lean:import lines of the package.
+	leanImports []string
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
+	// codeRuns gives translator.codeRuns, by funcKey.
+	codeRuns map[string]*codeRun
 	// consts are the package-level variables that the model has as
 	// constants (no package of the module changes them, issue #721), and
 	// sentinels gives, for the ones of them that are sentinel errors, their
@@ -72,6 +86,9 @@ type depModel struct {
 	// path and the name, issue #776).
 	consts    map[string]bool
 	sentinels map[string]string
+	// stringErrors are the named string types of the package that its model
+	// has as error types, with an ErrType dictionary.
+	stringErrors map[string]bool
 	// varWhy gives the reason that a package-level variable is not a
 	// constant of the model, by name.
 	varWhy map[string]string
@@ -256,7 +273,13 @@ type depFacts struct {
 	noMemError bool
 	// noErrorsMade is the same for translator.makesErrors.
 	noErrorsMade bool
-	onlyCalls    map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	// noRetypes has each function that gives no memory another type
+	// (translator.retypes).
+	noRetypes map[string]bool
+	// contextErrs says why the package can change context.Canceled or
+	// context.DeadlineExceeded, or is "" (contextErrChanges).
+	contextErrs string
+	onlyCalls   map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -271,10 +294,14 @@ type factsKey struct {
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read"} // not known
 		}
 	}()
-	d = &depFacts{noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}}
+	d = &depFacts{noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.noRetypes[funcKey(fn)] = !t.retypes(fn) })
+	if ws := t.ownContextErrWrites(); len(ws) > 0 {
+		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
+	}
 	if t.opts.source {
 		return d
 	}
@@ -297,7 +324,7 @@ func (t *translator) depFactsOf(p *types.Package) *depFacts {
 	if d := t.opts.depFacts[key]; d != nil {
 		return d
 	}
-	d := &depFacts{}
+	d := &depFacts{contextErrs: "the package " + p.Path() + ", which go2lean cannot read"}
 	// Set first, so that a cycle that go list would reject cannot loop.
 	t.opts.depFacts[key] = d
 	if srcs, err := t.opts.readPackage(p.Path()); err == nil {
@@ -369,6 +396,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for fn := range dt.syncFuncs {
 		m.sync[funcKey(fn)] = true
 	}
+	m.mayBlock = dt.mayBlockNames()
 	m.stateUses = map[string]*stateUse{}
 	for fn, u := range dt.stateUses {
 		m.stateUses[funcKey(fn)] = u
@@ -382,6 +410,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			m.embeds[typeKey(n.Obj())] = true
 		}
 	}
+	m.leanImports = dt.leanImports()
 	if key := (factsKey{path: p.Path()}); t.opts.depFacts[key] == nil {
 		t.opts.depFacts[key] = dt.findFacts()
 	}
@@ -391,6 +420,10 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {
 		m.handOut[funcKey(fn)] = fl
+	}
+	m.codeRuns = map[string]*codeRun{}
+	for fn, r := range dt.codeRuns {
+		m.codeRuns[funcKey(fn)] = r
 	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {
@@ -413,7 +446,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return m
 	}
-	m.kept, m.why, m.capTaint, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.sortTaint, res.recTaint
+	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.recTaint
+	m.recovers, m.deferTaint = res.recovers, res.deferTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
 		if strings.Contains(res.Gen, "def "+l+" :") {
@@ -421,6 +455,12 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			if dt.sentinels[obj] {
 				m.sentinels[obj.Name()] = dt.sentinelID(obj)
 			}
+		}
+	}
+	m.stringErrors = map[string]bool{}
+	for tn := range dt.errMethods() {
+		if isString(tn.Type()) && strings.Contains(res.Gen, "\ndef "+leanName(tn.Name())+".errType :") {
+			m.stringErrors[tn.Name()] = true
 		}
 	}
 	m.mem, m.slots = res.MemName, dt.packageSlots

@@ -1,6 +1,7 @@
 import Go2Lean.Monad
 import Go2Lean.Int
 import Go2Lean.Ops
+import Go2Lean.Shift
 import Go2Lean.Bounded
 import Go2Lean.GoSpec
 import Go2Lean.Show
@@ -20,6 +21,7 @@ import Go2Lean.HttpHeader
 import Go2Lean.NetIP
 import Go2Lean.NetIPText
 import Go2Lean.NetCIDR
+import Go2Lean.NetipValues
 import Go2Lean.CsvRead
 import Go2Lean.CsvWrite
 import Go2Lean.HashState
@@ -72,3 +74,5 @@ import Go2Lean.Sub
 import Go2Lean.Ptr
 import Go2Lean.Heap
 import Go2Lean.Tactic
+import Go2Lean.ImportCheck
+import Go2Lean.Recover

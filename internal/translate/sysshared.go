@@ -212,7 +212,7 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 				}
 				// c.M() for a method of *T: the same as (&c).M().
 				if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
-					if s, ok := t.info.Selections[sel]; ok && s.Kind() == types.MethodVal {
+					if s, ok := t.info.Selections[sel]; ok && s.Kind() == types.MethodVal && !types.IsInterface(s.Recv()) {
 						if obj := root(sel.X); obj != nil {
 							t.sysFlat[obj] = true
 						}
@@ -455,7 +455,7 @@ func (sf *sysFunc) addr(e ast.Expr) (string, bool) {
 				return fmt.Sprintf("(.var %d)", slot), true
 			}
 			if kind == "bad" {
-				sf.errorf(e, "the field "+e.Sel.Name+" (a field is an integer, a boolean, a string, a channel, an array, a slice, a map, a pointer to an integer, a sync.Mutex, a sync.RWMutex, a sync.WaitGroup, an atomic type or a struct of these)")
+				sf.errorf(e, "the field "+e.Sel.Name+" (a field is an integer, a boolean, a string, a channel, an array, a slice, a map, a context, a CancelFunc, an error, a pointer to an integer, a sync.Mutex, a sync.RWMutex, a sync.WaitGroup, an atomic type or a struct of these)")
 				return "(.lit 0)", true
 			}
 		}
@@ -601,27 +601,48 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 // allocStruct makes the cells and the handles of a new struct, and sets
 // the locals of its fields. lit gives the values of the fields, or is nil.
 func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit, at ast.Node) {
+	// Go computes the values in the order of the source, also those of a struct
+	// in the literal, and that can be another order than the one of the fields.
+	vals := map[ast.Expr]string{}
+	var compute func(st *types.Struct, lit *ast.CompositeLit)
+	compute = func(st *types.Struct, lit *ast.CompositeLit) {
+		for _, v := range litValues(st, lit) {
+			ty := st.Field(v.field).Type()
+			switch sf.fieldKind(ty) {
+			case "struct":
+				if sub, ok := ast.Unparen(v.e).(*ast.CompositeLit); ok {
+					compute(sysStruct(ty), sub)
+				}
+			case "cell":
+				if sf.t.info.Types[v.e].IsNil() {
+					vals[v.e] = sf.nilOf(ty, v.e)
+					continue
+				}
+				sf.copyCheck(v.e)
+				tmp := sf.tmp()
+				sf.assignTo(tmp, v.e, at)
+				vals[v.e] = fmt.Sprintf("(.var %d)", tmp)
+			}
+		}
+	}
+	if lit != nil {
+		compute(st, lit)
+	}
 	var inits []string
 	var cells []int
 	var walk func(base int, st *types.Struct, lit *ast.CompositeLit)
 	walk = func(base int, st *types.Struct, lit *ast.CompositeLit) {
 		// The value of each field in the literal.
-		vals := map[string]ast.Expr{}
+		given := map[int]ast.Expr{}
 		if lit != nil {
-			for i, el := range lit.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					if k, ok := kv.Key.(*ast.Ident); ok {
-						vals[k.Name] = kv.Value
-					}
-				} else if i < st.NumFields() {
-					vals[st.Field(i).Name()] = el
-				}
+			for _, v := range litValues(st, lit) {
+				given[v.field] = v.e
 			}
 		}
 		off := 0
 		for i := 0; i < st.NumFields(); i++ {
 			f := st.Field(i)
-			val := vals[f.Name()]
+			val := given[i]
 			switch sf.fieldKind(f.Type()) {
 			case "struct":
 				var sub *ast.CompositeLit
@@ -646,13 +667,8 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 						init = sf.zero(f.Type()) // a nil channel is -1
 					}
 				}
-				if val != nil && sf.t.info.Types[val].IsNil() {
-					init = sf.nilOf(f.Type(), val)
-				} else if val != nil {
-					sf.copyCheck(val)
-					tmp := sf.tmp()
-					sf.assignTo(tmp, val, at)
-					init = fmt.Sprintf("(.var %d)", tmp)
+				if val != nil {
+					init = vals[val]
 				}
 				inits = append(inits, init)
 				cells = append(cells, base+off)
@@ -748,7 +764,7 @@ func (sf *sysFunc) captureArgs(lit *ast.FuncLit, at ast.Node) []string {
 			continue
 		}
 		if sf.t.sysAssigned[obj] && !sf.isCell(obj) {
-			sf.errorf(at, "the variable "+obj.Name()+" in a function literal, which the program assigns after its declaration (only an integer, a boolean, a string, an array, a slice or a map can be shared this way)")
+			sf.errorf(at, "the variable "+obj.Name()+" in a function literal, which the program assigns after its declaration (only an integer, a boolean, a string, an array, a slice, a map, a context, a CancelFunc or an error can be shared this way)")
 		}
 		if sysHasRef(obj.Type()) && sf.t.sysParamObj[obj] && !sf.flat(obj) {
 			// The caller of the function has the elements too.

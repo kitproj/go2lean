@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"strings"
 )
 
 // The order of evaluation in a concurrent program.
@@ -15,16 +16,28 @@ import (
 // and also has one of these is an error, except where Go has an order: an
 // operand is computed before its own call or receive, and the left side of &&
 // and || before the right side.
+//
+// The same is true of an index that can panic: in xs[i] + n.Add(1) the Go
+// compiler often makes the Add first, and the model would panic without it
+// (issue #1225). The two orders are the same only if the operation changes
+// nothing and does not wait: n.Load() and ctx.Err().
 
 // sysEffects says what an expression does: a read of shared memory that is not
 // atomic, and an operation that Go puts in an order: a call of a function of
-// the system, a receive or an atomic operation.
-type sysEffects struct{ read, op bool }
+// the system, a receive, an atomic operation, ctx.Err() or context.WithCancel.
+// change is an op that can change something or wait, and panics is an index
+// that can be out of range.
+type sysEffects struct{ read, op, change, panics bool }
+
+func (a sysEffects) or(b sysEffects) sysEffects {
+	return sysEffects{a.read || b.read, a.op || b.op, a.change || b.change, a.panics || b.panics}
+}
 
 // sysOrder checks one statement.
 type sysOrder struct {
-	sf  *sysFunc
-	bad bool
+	sf       *sysFunc
+	bad      bool // a read and an op with no order
+	badPanic bool // an index that can panic and a change with no order
 }
 
 // orderCheck checks the expressions of a statement, without the statements in
@@ -84,6 +97,14 @@ func (sf *sysFunc) orderCheck(s ast.Stmt) {
 		o.join(parts...)
 	case *ast.IfStmt:
 		o.expr(s.Cond)
+	case *ast.SwitchStmt:
+		// Go computes the value first, and then one case after the other.
+		o.expr(s.Tag)
+		for _, c := range s.Body.List {
+			for _, e := range c.(*ast.CaseClause).List {
+				o.expr(e)
+			}
+		}
 	case *ast.ForStmt:
 		if s.Cond != nil {
 			o.expr(s.Cond)
@@ -94,6 +115,9 @@ func (sf *sysFunc) orderCheck(s ast.Stmt) {
 	if o.bad {
 		sf.errorf(s, "a read of shared memory in a statement that also has a call, a receive or an atomic operation (Go does not say which one is first: give one of them to a variable in a statement of its own)")
 	}
+	if o.badPanic {
+		sf.errorf(s, "an index that can be out of range in a statement that also has a call, a receive or an atomic operation (Go does not say which one is first: give one of them to a variable in a statement of its own)")
+	}
 }
 
 // join gives the effects of parts that Go computes in no fixed order.
@@ -103,7 +127,10 @@ func (o *sysOrder) join(parts ...sysEffects) sysEffects {
 		if out.read && p.op || out.op && p.read {
 			o.bad = true
 		}
-		out = sysEffects{out.read || p.read, out.op || p.op}
+		if out.panics && p.change || out.change && p.panics {
+			o.badPanic = true
+		}
+		out = out.or(p)
 	}
 	return out
 }
@@ -142,20 +169,24 @@ func (o *sysOrder) expr(e ast.Expr) sysEffects {
 			return o.place(e.X)
 		case token.ARROW:
 			x := o.expr(e.X)
-			x.op = true
+			x.op, x.change = true, true
 			return x
 		}
 		return o.expr(e.X)
 	case *ast.BinaryExpr:
 		x, y := o.expr(e.X), o.expr(e.Y)
 		if e.Op == token.LAND || e.Op == token.LOR {
-			return sysEffects{x.read || y.read, x.op || y.op}
+			return x.or(y)
 		}
 		return o.join(x, y)
 	case *ast.IndexExpr:
-		return o.join(o.expr(e.X), o.expr(e.Index))
+		x := o.join(o.expr(e.X), o.expr(e.Index))
+		x.panics = x.panics || o.indexPanics(e)
+		return x
 	case *ast.SliceExpr:
-		return o.join(o.expr(e.X), o.expr(e.Low), o.expr(e.High), o.expr(e.Max))
+		x := o.join(o.expr(e.X), o.expr(e.Low), o.expr(e.High), o.expr(e.Max))
+		x.panics = true
+		return x
 	case *ast.CompositeLit:
 		_, isMap := sf.t.info.TypeOf(e).Underlying().(*types.Map)
 		var parts []sysEffects
@@ -172,20 +203,44 @@ func (o *sysOrder) expr(e ast.Expr) sysEffects {
 	case *ast.CallExpr:
 		var parts []sysEffects
 		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && sf.t.info.Selections[sel] != nil {
-			parts = append(parts, o.place(sel.X)) // the receiver
+			if types.IsInterface(sf.t.info.TypeOf(sel.X)) {
+				parts = append(parts, o.expr(sel.X)) // the value of ctx is read
+			} else {
+				parts = append(parts, o.place(sel.X)) // the receiver
+			}
 		}
 		out := o.join(append(parts, o.all(e.Args))...)
 		fn := sf.t.callee(e)
 		if sf.callee(e) != nil || fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync/atomic" {
 			out.op = true
+			out.change = out.change || sf.callee(e) != nil || !strings.HasPrefix(fn.Name(), "Load")
+		}
+		if _, name := sf.contextMethod(e); name == "Err" {
+			out.op = true
+		}
+		if sf.contextFunc(e) == "WithCancel" {
+			out.op, out.change = true, true
 		}
 		return out
 	}
 	return sysEffects{}
 }
 
+// indexPanics says that x[i] can be out of range: not for a map, and not for
+// an array with a constant index, which the compiler checks.
+func (o *sysOrder) indexPanics(e *ast.IndexExpr) bool {
+	switch o.sf.t.info.TypeOf(e.X).Underlying().(type) {
+	case *types.Map:
+		return false
+	case *types.Array:
+		return o.sf.t.info.Types[e.Index].Value == nil
+	}
+	return true
+}
+
 // place gives the effects of an expression that an assignment writes, or whose
-// address the program takes: the place itself is not read.
+// address the program takes: the place itself is not read. An assignment checks
+// the index of its target after it computes the values, and so does the model.
 func (o *sysOrder) place(e ast.Expr) sysEffects {
 	sf := o.sf
 	switch e := ast.Unparen(e).(type) {
@@ -202,7 +257,7 @@ func (o *sysOrder) place(e ast.Expr) sysEffects {
 		}
 		// The slice or the map is a value that Go reads.
 		return o.join(o.expr(e.X), o.expr(e.Index))
-	case *ast.CompositeLit:
+	case *ast.CompositeLit, *ast.CallExpr:
 		return o.expr(e)
 	}
 	return sysEffects{}

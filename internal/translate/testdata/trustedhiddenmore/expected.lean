@@ -70,7 +70,7 @@ axiom Encoder.trusted : Encoder.spec
 go_spec Encoder.trusted
 
 /-- `func Data(s []int) bool` (input.go:48), trusted: go2lean did not translate its body. -/
-opaque Data (s : (Slice Int64)) : GoIO (Bool × (Slice Int64)) :=
+opaque Data (s : (Slice Int64)) : GoIO Bool :=
   placeholder "Data" fun _ => default
 
 /-- The contract of `Data`. -/
@@ -451,8 +451,8 @@ abbrev Field.spec : Prop :=
 axiom Field.trusted : Field.spec
 go_spec Field.trusted
 
-/-- `func Zero(b []byte) string` (input.go:244), trusted: go2lean did not translate its body. -/
-opaque Zero (b : (Slice UInt8)) : GoM (GoString × (Slice UInt8)) :=
+/-- `func Zero(b []byte) byte` (input.go:244), trusted: go2lean did not translate its body. -/
+opaque Zero (b : (Slice UInt8)) : GoM (UInt8 × (Slice UInt8)) :=
   placeholder "Zero" fun _ => default
 
 /-- The contract of `Zero`. -/

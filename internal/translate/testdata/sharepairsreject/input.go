@@ -836,3 +836,186 @@ func (x *Buf) Blank() {
 	t := x.b
 	_ = shift(t, x.b)
 }
+
+// A result is a pointer to a field of the struct that the other result has, and
+// a is a second name of x (issue #1269).
+
+type Num struct{ n int }
+
+func partOf() (*int, *Num) {
+	x := &Num{}
+	a := x
+	return &x.n, a
+}
+
+func PartOf() int {
+	p, a := partOf()
+	*p = 9
+	return a.n
+}
+
+func ofPart() (*Num, *int) {
+	x := &Num{}
+	a := x
+	return x, &a.n
+}
+
+func OfPart() int {
+	a, p := ofPart()
+	a.n = 9
+	return *p
+}
+
+// copy in an assignment (issue #965).
+
+func CopyBlank() int {
+	a := [][]int{{0}}
+	b := make([][]int, 1)
+	_ = copy(b, a)
+	b[0][0] = 5
+	return a[0][0]
+}
+
+func CopyCount() int {
+	a := [][]int{{0}}
+	b := make([][]int, 1)
+	n := copy(b, a)
+	b[0][0] = 5
+	return a[0][0] * n
+}
+
+func CopyIf() int {
+	a := [][]int{{0}}
+	b := make([][]int, 1)
+	if n := copy(b, a); n > 0 {
+		b[0][0] = 5
+	}
+	return a[0][0]
+}
+
+// The elements of a value with no name can be one memory (issue #966).
+
+func sameRows() [][]int {
+	s := make([]int, 1)
+	return [][]int{s, s}
+}
+
+func RangeCall() int {
+	n := 0
+	for _, p := range sameRows() {
+		p[0] += 5
+		n = p[0]
+	}
+	return n
+}
+
+func RangeCopy() int {
+	n := 0
+	for _, p := range sameRows() {
+		n += p[0]
+		copy(p, []int{5})
+	}
+	return n
+}
+
+func sameEntries() map[int][]int {
+	s := make([]int, 1)
+	return map[int][]int{1: s, 2: s}
+}
+
+func RangeMap() int {
+	n := 0
+	for _, p := range sameEntries() {
+		p[0]++
+		n = p[0]
+	}
+	return n
+}
+
+// A pointer to the variable, or to the element, that has the two names (issue
+// #967).
+
+func PointerVar() int {
+	p := fields()
+	u := &p
+	u.a[0] = 5
+	return p.b[0]
+}
+
+func PointerElem() int {
+	ps := []P{fields()}
+	u := &ps[0]
+	u.a[0]++
+	return u.b[0]
+}
+
+func setFirst(s []int) { s[0] = 5 }
+
+func PointerCall() int {
+	p := fields()
+	u := &p
+	setFirst(u.a)
+	return u.b[0]
+}
+
+type holder struct{ in P }
+
+func PointerField() int {
+	h := holder{in: fields()}
+	u := &h
+	v := &u.in
+	v.a[0] = 5
+	return h.in.b[0]
+}
+
+// A swap moves the memory: after it, y is the second name of b and not of a.
+
+func reuseThree() ([]int, []int, []int) {
+	s := []int{1, 2}
+	return s, s, []int{3, 4}
+}
+
+func SwapRead() int {
+	a, y, b := reuseThree()
+	a, b = b, a
+	y[0] = 5
+	return b[0]
+}
+
+func RotateRead() int {
+	a, y, b := reuseThree()
+	c := []int{6, 7}
+	a, b, c = c, a, b
+	y[0] = 5
+	return b[0]
+}
+
+// If a and b are the same, r[a] and r[c] get one element.
+func RotateSame(a, b, c int) int {
+	r := [][]int{{3}, {1}, {2}}
+	r[a], r[b], r[c] = r[c], r[a], r[b]
+	r[a][0] = 9
+	return r[c][0]
+}
+
+func SwapLoop() int {
+	a, y, b := reuseThree()
+	r := [][]int{a, y, b}
+	for i := range 3 {
+		r[0], r[i] = r[i], r[0]
+	}
+	r[2][0] = 5
+	return r[0][0]
+}
+
+// The same with a result of a function (issue #963).
+func sameBytes(b []byte) []byte { return b }
+
+func SwapNew() byte {
+	b := []byte{7}
+	p := sameBytes(b)
+	q := []byte{1}
+	p, q = q, p
+	b[0]++
+	return q[0]
+}

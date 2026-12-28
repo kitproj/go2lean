@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -49,6 +50,7 @@ type pairFlow struct {
 	gotos   bool                  // labels changed
 	nloop   map[ast.Stmt]int
 	overs   map[ast.Stmt]*types.Var // the value of X of each range statement
+	noName  map[*types.Var]int      // the loop of each value of overs whose X is not a place
 	sumIDs  *shareIDs
 	pass    map[*types.Var]int // the index of the running loop that each loop variable gives
 	addr    map[*types.Var]bool
@@ -75,7 +77,7 @@ const (
 )
 
 func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *ast.FuncType, inout []int) *pairFlow {
-	fl := &pairFlow{t: t, ids: newShareIDs(), sumIDs: newShareIDs(), overs: map[ast.Stmt]*types.Var{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
+	fl := &pairFlow{t: t, ids: newShareIDs(), sumIDs: newShareIDs(), overs: map[ast.Stmt]*types.Var{}, noName: map[*types.Var]int{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
 		labels: map[string]shareState{}, nloop: map[ast.Stmt]int{}, pass: map[*types.Var]int{}, addr: map[*types.Var]bool{},
 		sum: newShareState(), used: map[*types.Func]bool{}}
 	fl.params = allParams(sig)
@@ -254,7 +256,9 @@ func (fl *pairFlow) fieldSteps(x *ast.SelectorExpr) ([]string, bool) {
 	if !ok || sel.Kind() != types.FieldVal {
 		return nil, false
 	}
-	out, _, ok := stepsOf(sel.Recv(), sel.Index())
+	// Not sel.Recv(): after u := &t, u.f is now t.f, with the selection of u.f
+	// (rewriteAlias, issue #967).
+	out, _, ok := stepsOf(fl.t.typeOf(x.X), sel.Index())
 	return out, ok
 }
 
@@ -798,9 +802,13 @@ func (fl *pairFlow) instance(c *ast.CallExpr, sum shareState, args []shareVal) s
 		}
 		v := args[k].part(r.b.path[1:]...)
 		for _, l := range v.leaves {
+			if !r.cell {
+				// The result is a copy of the place in the argument, but
+				// q := id(&x) still points to x.
+				l = l.copied()
+			}
 			l.dst = joinPath(r.a.path, l.dst)
 			l.exact = l.exact && r.exact
-			l.cell = l.cell && r.cell
 			l.dstLong = l.dstLong || r.aLong
 			l.srcLong = l.srcLong || r.bLong
 			l.old = kind == sumOld && fl.writesArg(c, k)
@@ -1066,13 +1074,13 @@ func (fl *pairFlow) assign(s shareState, dests map[int]pairDest, v shareVal) sha
 			if gone(m.y) {
 				continue
 			}
-			r := sharePair{a: at, b: m.y, exact: l.exact && m.pair.exact, cell: l.cell && m.pair.cell, param: m.pair.param,
+			r := sharePair{a: at, b: m.y, exact: l.exact && m.pair.exact, cell: l.cell && (m.pair.cell || m.behind), param: m.pair.param,
 				aLong: l.dstLong || m.pair.aLong, bLong: l.srcLong || m.pair.bLong}
 			if l.exact {
 				r.a = at.at(m.rest...)
 			}
-			if refSteps(m.rest) > 0 {
-				r.cell = m.pair.cell
+			if refSteps(m.rest) > 0 || !m.pair.exact {
+				r.cell = r.cell || m.pair.cell
 			}
 			add(r)
 		}
@@ -1238,9 +1246,75 @@ func (fl *pairFlow) set(s shareState, lhs, rhs []ast.Expr, at ast.Node) shareSta
 			v = v.under(sumRes + "0") // v, ok := m[k]
 		}
 	}
+	if st, ok := at.(*ast.AssignStmt); ok && fl.t.permutes(st) {
+		// a, b = b, a: each target has the pairs of the value that it takes. No
+		// value stays where it was, so it is not a pair with its old place.
+		group := 0
+		if fl.oneEach(st, dests) {
+			fl.group++
+			group = fl.group
+		}
+		for i := range v.leaves {
+			v.leaves[i].old, v.leaves[i].group = true, group
+		}
+	}
 	out := fl.assign(s, dests, v)
 	fl.checkGlobals(out, dests, at)
 	return out
+}
+
+// oneEach tells if no value gets into two places in st, which permutes its
+// targets, also where two targets are one place: each two targets that can be
+// one place swap, as in a[i], a[j] = a[j], a[i], or have indexes that differ, as
+// a[i] and a[i+1]. In a[i], a[j], a[k] = a[k], a[i], a[j] with i == j, the value
+// of a[i] gets into a[i] and a[k].
+func (fl *pairFlow) oneEach(st *ast.AssignStmt, dests map[int]pairDest) bool {
+	if len(dests) != len(st.Lhs) {
+		return false
+	}
+	for i, x := range st.Lhs {
+		for j, y := range st.Lhs[:i] {
+			a, b := dests[i].at, dests[j].at
+			if a.v != b.v || !comparablePaths(a.path, b.path) {
+				continue
+			}
+			swap := types.ExprString(st.Rhs[i]) == types.ExprString(y) && types.ExprString(st.Rhs[j]) == types.ExprString(x)
+			if len(a.path) != len(b.path) || !swap && !fl.t.indexesDiffer(x, y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// indexesDiffer tells if x and y are two elements of one value, a[i+c] and
+// a[i+d] with constants c and d that are not equal. The constants are small, so
+// i+c and i+d differ also if they wrap.
+func (t *translator) indexesDiffer(x, y ast.Expr) bool {
+	split := func(e ast.Expr) (base string, off int64, ok bool) {
+		ix, ok := ast.Unparen(e).(*ast.IndexExpr)
+		if !ok || hasCall(t.info, e) {
+			return "", 0, false
+		}
+		i := ast.Unparen(ix.Index)
+		if b, isSum := i.(*ast.BinaryExpr); isSum && (b.Op == token.ADD || b.Op == token.SUB) {
+			c := t.info.Types[b.Y].Value
+			if c == nil {
+				return "", 0, false
+			}
+			if off, ok = constant.Int64Val(constant.ToInt(c)); !ok || off < -32 || off > 32 {
+				return "", 0, false
+			}
+			if b.Op == token.SUB {
+				off = -off
+			}
+			i = ast.Unparen(b.X)
+		}
+		return types.ExprString(ix.X) + "[" + types.ExprString(i), off, true
+	}
+	a, c, ok := split(x)
+	b, d, ok2 := split(y)
+	return ok && ok2 && a == b && c != d
 }
 
 // block runs a list of statements. The variables that it declares end with
@@ -1425,7 +1499,7 @@ func (fl *pairFlow) stmt(st ast.Stmt, s shareState, label string) shareState {
 	case *ast.AssignStmt:
 		fl.writes(st, s)
 		s = fl.calls(st, s)
-		if fl.t.permutes(st) || st.Tok != token.ASSIGN && st.Tok != token.DEFINE {
+		if st.Tok != token.ASSIGN && st.Tok != token.DEFINE {
 			return s
 		}
 		return fl.set(s, st.Lhs, st.Rhs, st)
@@ -1495,9 +1569,6 @@ func (fl *pairFlow) stmt(st ast.Stmt, s shareState, label string) shareState {
 		if c, ok := ast.Unparen(st.X).(*ast.CallExpr); ok {
 			if isBuiltinCall(fl.t.info, c, "panic") {
 				return nil
-			}
-			if isBuiltinCall(fl.t.info, c, "copy") && len(c.Args) == 2 {
-				return fl.copyElems(s, c)
 			}
 		}
 		return s
@@ -1584,6 +1655,9 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 	s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: over}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
 	if _, ok := fl.nloop[st]; !ok {
 		fl.nloop[st] = len(fl.nloop) + 1
+	}
+	if _, ok := fl.place(st.X); !ok {
+		fl.noName[over] = fl.nloop[st]
 	}
 	this := "@" + strconv.Itoa(fl.nloop[st])
 	key, val := shareVal{}, shareVal{}
@@ -1761,6 +1835,18 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 		s = fl.stores(c, s)
 		return true
 	})
+	// After the calls in the arguments of copy.
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit, *ast.BlockStmt:
+			return false
+		case *ast.CallExpr:
+			if isBuiltinCall(fl.t.info, n, "copy") && len(n.Args) == 2 {
+				s = fl.copyElems(s, n)
+			}
+		}
+		return true
+	})
 	if st, ok := n.(ast.Stmt); ok && count > 1 {
 		fl.writes(st, s) // a call can write what another call shared
 	}
@@ -1898,6 +1984,194 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 	}
 	fl.sum = fl.sum.bound(fl.sumIDs, 1) // the first step is the result or the parameter
 	fl.checkLeave(s, at)
+}
+
+// addHidden adds to the summary of a trusted function what its body can do in a
+// way that the flow does not follow: each result can have the memory of each
+// parameter that bodyFlow does not keep out of the results.
+func (fl *pairFlow) addHidden(fd *ast.FuncDecl, fn *types.Func) {
+	if !docHas(fd.Doc, "//lean:trusted") || fl.t.pairsFollow(fd.Body, map[*ast.BlockStmt]bool{}) {
+		return
+	}
+	t := fl.t
+	res := func(i int) sharePlace { return sharePlace{path: []string{sumRes + strconv.Itoa(i)}} }
+	for i, r := range fl.results {
+		if !fl.holds(r.Type()) || isError(r.Type()) {
+			continue
+		}
+		for k, p := range fl.params {
+			if !fl.holds(p.Type()) || t.paramUse(fn, k)&(usedResult|usedHidden|usedKeep) == 0 {
+				continue
+			}
+			for _, name := range []string{sumOld, sumNew} {
+				if name == sumOld || fl.inout[p] {
+					fl.sum.add(fl.sumIDs, sharePair{a: res(i), b: sharePlace{path: []string{name + "#" + strconv.Itoa(k)}}, aLong: true, bLong: true})
+				}
+			}
+		}
+		// Two results, or two parts of one, can have the same memory.
+		for j, q := range fl.results[:i] {
+			if fl.holds(q.Type()) && t.memPlaces(types.NewPointer(r.Type())).takes(t.memPlaces(types.NewPointer(q.Type()))) {
+				fl.sum.add(fl.sumIDs, sharePair{a: res(i), b: res(j), aLong: true, bLong: true})
+			}
+		}
+		parts := t.sharedParts(r.Type(), nil, 3)
+		for n, x := range parts {
+			for _, y := range parts[:n+1] {
+				if !t.partsShare(x, y) {
+					continue
+				}
+				fl.sum.add(fl.sumIDs, sharePair{a: res(i).at(x.path...), b: res(i).at(y.path...), aLong: true, bLong: true})
+			}
+		}
+	}
+}
+
+// sharedPart is a place in a value that can hold memory. cut: the part stands
+// for all places below it too.
+type sharedPart struct {
+	path []string
+	ty   types.Type
+	cut  bool
+}
+
+// partsShare tells if x and y, two parts of one value, can have the same
+// memory. A cut part can also have it twice (two fields of a struct).
+func (t *translator) partsShare(x, y sharedPart) bool {
+	if x.cut || y.cut {
+		// The places of a value of type ty, with the value itself.
+		below := func(ty types.Type) memShape { return t.memPlaces(types.NewPointer(ty)) }
+		if samePath(x.path, y.path) {
+			return below(x.ty).selfShares()
+		}
+		return below(x.ty).takes(below(y.ty)) || below(y.ty).takes(below(x.ty))
+	}
+	return !samePath(x.path, y.path) && (pointsInto(x.ty, y.ty) || pointsInto(y.ty, x.ty))
+}
+
+// sharedParts gives the places of a value of type ty that are at most depth
+// steps from it. A place at that depth is cut, and so is one whose type does
+// not say what is below it.
+func (t *translator) sharedParts(ty types.Type, path []string, depth int) (out []sharedPart) {
+	if !mayHold(ty) {
+		return nil
+	}
+	if depth == 0 {
+		return []sharedPart{{path, ty, true}}
+	}
+	step := func(s string, ty types.Type) {
+		out = append(out, t.sharedParts(ty, joinPath(path, []string{s}), depth-1)...)
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Struct:
+		for i := range u.NumFields() {
+			step("."+u.Field(i).Name(), u.Field(i).Type())
+		}
+	case *types.Array:
+		step("a[]", u.Elem())
+	case *types.Pointer:
+		out = append(out, sharedPart{path, ty, false})
+		step("*", u.Elem())
+	case *types.Slice:
+		out = append(out, sharedPart{path, ty, false})
+		step("s[]", u.Elem())
+	case *types.Map:
+		out = append(out, sharedPart{path, ty, false})
+		step("s[]", u.Elem())
+	default:
+		out = append(out, sharedPart{path, ty, true})
+	}
+	return out
+}
+
+// sumFuncOf gives the function fn of the program and the translator of its
+// package, or nil if go2lean does not have its body.
+func (t *translator) sumFuncOf(fn *types.Func) (*translator, *sumFunc) {
+	fn = fn.Origin()
+	if !t.isDep(fn.Pkg()) {
+		return t, t.shareSums.byFn[fn]
+	}
+	t.depInOut(fn) // analyses the package
+	ss := t.opts.depPairs[fn.Pkg().Path()]
+	if ss == nil {
+		return nil, nil
+	}
+	return ss.t, ss.byKey[funcKey(fn)]
+}
+
+// pairsFollow tells if a body, and those of the functions of the program that
+// it calls, have only code whose memory the flow follows: no unsafe.Pointer,
+// channel, function value, defer or go, no call of a method of an interface,
+// and no call that can put the memory of one argument in another where go2lean
+// does not see it.
+func (t *translator) pairsFollow(body *ast.BlockStmt, seen map[*ast.BlockStmt]bool) bool {
+	if seen[body] {
+		return true
+	}
+	seen[body] = true
+	follows := true
+	names := map[ast.Expr]bool{} // the names of the functions that body calls
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.DeferStmt, *ast.GoStmt:
+			follows = false
+		case *ast.CallExpr:
+			fn := t.callee(n)
+			if fn == nil {
+				break // a conversion, a builtin, or a function value (below)
+			}
+			for e := n.Fun; e != nil; {
+				names[e] = true
+				switch x := e.(type) {
+				case *ast.ParenExpr:
+					e = x.X
+				case *ast.IndexExpr:
+					e = x.X
+				case *ast.IndexListExpr:
+					e = x.X
+				case *ast.SelectorExpr:
+					e = x.Sel
+				default:
+					e = nil
+				}
+			}
+			if in, f := t.sumFuncOf(fn); f != nil {
+				follows = follows && in.pairsFollow(f.fd.Body, seen)
+			} else if r := fn.Type().(*types.Signature).Recv(); r != nil && t.isProgramFunc(fn) && types.IsInterface(r.Type()) {
+				follows = false // a method of an interface: it can be any method
+			} else if fn.Pkg() != nil && !putsNone(fn) {
+				held := 0
+				if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
+					held++
+				}
+				for _, a := range n.Args {
+					if ty := t.typeOf(a); ty != nil && mayHold(ty) {
+						held++
+					}
+				}
+				follows = follows && held < 2
+			}
+		}
+		if e, ok := n.(ast.Expr); ok && !names[e] && !t.info.Types[e].IsType() && !t.info.Types[e].IsBuiltin() {
+			if ty := t.typeOf(e); ty != nil {
+				switch u := ty.Underlying().(type) {
+				case *types.Chan, *types.Signature:
+					follows = false
+				case *types.Basic:
+					follows = follows && u.Kind() != types.UnsafePointer
+				}
+			}
+		}
+		return follows
+	})
+	return follows
+}
+
+// putsNone tells if fn is a function of the standard library that keeps none of
+// its arguments, and calls no method that can.
+func putsNone(fn *types.Func) bool {
+	r, ok := stdReadsOf(fn)
+	return ok && r.from == 0 && r.to == 0 && r.calls == nil && fn.Type().(*types.Signature).Recv() == nil
 }
 
 // findShareSums computes shareSums, the summary of each function of the
@@ -2112,6 +2386,7 @@ func (ss *shareSums) run(group []*sumFunc) {
 				ss.cur = f
 				fl := t.newPairFlow(f.fd.Body, f.fn.Type().(*types.Signature), f.fd.Type, t.inout[f.fn])
 				fl.run(nil)
+				fl.addHidden(f.fd, f.fn)
 				ss.runs++
 				f.uses = fl.used
 				if ss.missed {

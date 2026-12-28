@@ -7,7 +7,7 @@ This guide is for a coding agent, or a person, who adds contracts and proofs to 
 1. **Set up once.** Run `go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest`, then `go tool go2lean init`.
 2. **Choose what to verify.** Pick small functions where a bug is costly: parsing, validation, authorization checks, arithmetic on sizes and offsets, state machines. Don't start with the whole program.
 3. **Check what go2lean can translate.** Run `go tool go2lean needs ./...` (see below) before you write proofs.
-4. **Write the contract from the intent, not from the code.** Base it on the doc comment, the documentation or the tests. A contract copied from the code proves nothing. Start with `//lean:requires` and `//lean:ensures`. Add a `//lean:invariant` and a `//lean:decreases` to each `for` loop, and a `//lean:decreases` to the doc comment of each function that calls itself.
+4. **Write the contract from the intent, not from the code.** Base it on the doc comment, the documentation or the tests. A contract copied from the code proves nothing. Start with `//lean:requires` and `//lean:ensures`. Add a `//lean:invariant` and a `//lean:decreases` to each `for` loop, and a `//lean:decreases` to the doc comment of each function that calls itself. Use `//lean:may_block` only for a loop that polls or waits by design, and not to skip a measure that you can't find: the contract then says nothing about a run that doesn't end.
 5. **Run `go tool go2lean check ./...`.** The default proof often succeeds with no change.
 6. **When a proof fails, find out why** (see below). The contract can be wrong, the code can be wrong, or the proof can need help.
 7. **When you think the code is wrong, prove it** with `go2lean refute` (see below), and report the input.
@@ -87,16 +87,16 @@ Strengthen the contract from the intent, as in step 4. Don't copy the code into 
 
 ## The contract lock
 
-`check` fails when the code breaks its contract, and also when a contract differs from `contracts.lock`. The lock is next to `go.mod`, and a person makes it with `go tool go2lean lock ./...` and commits it. It holds, for each function with a contract, its signature and the text of each `//lean:requires`, `ensures`, `always`, `may_panic`, `trusted` and `weak` line, and the hash of the body of each `//lean:trusted` function. `//lean:invariant` and `//lean:decreases` are not locked.
+`check` fails when the code breaks its contract, and also when a contract differs from `contracts.lock`. The lock is next to `go.mod`, and a person makes it with `go tool go2lean lock ./...` and commits it. It holds, for each function with a contract, its signature and the text of each `//lean:requires`, `ensures`, `always`, `may_panic`, `on_panic`, `may_block`, `trusted`, `slice` and `weak` line, and the hash of the body of each `//lean:trusted` function. `//lean:invariant` and `//lean:decreases` are not locked.
 
 `check` lists each difference with its Go position:
 
 - a `requires` or `ensures` line that is changed, added or removed: `check` accepts it if the new contract is at least as strong as the locked one (see below), and otherwise the build fails;
-- a function or contract that is gone, a changed signature, a changed `//lean:always` line, or a function that is now `//lean:trusted`, `//lean:may_panic` or `//lean:weak`: the build fails;
+- a function or contract that is gone, a changed signature, a changed `//lean:always`, `//lean:on_panic` or `//lean:slice` line, or a function that is now `//lean:trusted`, `//lean:may_panic`, `//lean:may_block` or `//lean:weak`: the build fails;
 - a changed body of a `//lean:trusted` function: the build fails, because its proofs rest on it;
 - a contract on a function that had none, or on a new function: a note, and the build passes.
 
-A new contract is at least as strong as the locked one when `old.requires → new.requires` and `old.requires ∧ new.ensures → old.ensures`. Then code that meets the new contract meets the old one, so nothing that a caller relied on breaks. `check` puts the old lines back in the package as it is now, translates both, states the two implications in Lean about the parameters and the result (not the body), and tries `omega`, `simp_all` and `grind`. So these pass without a new lock: a weaker `requires`, a new `ensures` line, an `ensures` line that implies the old one, a rewording, and `//lean:may_panic` removed. These fail: a stronger `requires`, a deleted or weaker `ensures`, a different contract, `//lean:may_panic` or `//lean:trusted` added. `check` says which implication it could not prove, and prints the Lean statement.
+A new contract is at least as strong as the locked one when `old.requires → new.requires` and `old.requires ∧ new.ensures → old.ensures`. Then code that meets the new contract meets the old one, so nothing that a caller relied on breaks. `check` puts the old lines back in the package as it is now, translates both, states the two implications in Lean about the parameters and the result (not the body), and tries `omega`, `simp_all` and `grind`. So these pass without a new lock: a weaker `requires`, a new `ensures` line, an `ensures` line that implies the old one, a rewording, and `//lean:may_panic`, `//lean:may_block`, or all `//lean:on_panic` lines, removed. These fail: a stronger `requires`, a deleted or weaker `ensures`, a different contract, `//lean:may_panic`, `//lean:may_block` or `//lean:trusted` added. `check` says which implication it could not prove, and prints the Lean statement.
 
 The check can reject a stronger contract by mistake. It never accepts a weaker one: when it cannot compare two contracts, they count as weaker. It compares only a function whose parameters and results are basic types, slices, arrays and maps, with no type parameters, pointers or inputs (not a method, nor a named type: such a type can change while its name stays), and whose contracts name only parameters, results and quantified variables (not a constant, a `//lean:def` function or an imported package: its value can change). Any other function needs a new lock from a person, as before. `//lean:invariant` and `//lean:decreases` are ignored. A `//lean:trusted` function is locked as it is: any change needs a new lock.
 
@@ -119,6 +119,40 @@ contracts.lock @your-team
 - with a contract that is obviously true of the body, such as a range of results or the absence of a panic. Don't use it for the behaviour you most want to prove.
 
 Each trusted contract shows up in the axiom check. Say which ones there are when you report the work, because a person must accept each of them.
+
+### Assembly
+
+A function in assembly has no body in Go. Put `//lean:trusted` and the contract on its declaration, and write there what the assembly needs and promises. Each parameter needs a name, and a method needs a small `//lean:trusted` function that calls it. go2lean proves that the callers that it translates meet the `requires` lines, and takes the `ensures` lines as true. It does not read the assembly.
+
+```go
+//lean:trusted
+//lean:requires table != nil
+//lean:ensures table != nil && 0 <= n && n <= len(dst) && len(dst) == len(old(dst))
+//
+//go:noescape
+func block(src, dst []byte, table *[1024]uint16) (n int)
+```
+
+The model takes the assembly to write each argument, so the contract must also say what stays the same (`src`). Without `//go:noescape`, go2lean takes it to keep each argument too, and rejects it if a parameter or a package-level variable, such as a `sync.Pool`, can hold the argument. With it, a slice of numbers and a pointer to numbers are not kept. The line is a promise that Go trusts too: false, it breaks the program.
+
+You also promise that the assembly writes no package-level variable of a Go package. go2lean rejects a variable that an assembly file of the package writes by name, but it does not see a write through an address. If assembly returns memory, call it in a `//lean:trusted` function that returns a copy: go2lean takes the memory that a trusted function returns as new. A function that uses the heap (`//lean:heap`) or a package-level variable that changes cannot call assembly in most cases. Make the call in a function of its own, and give the result to the other one.
+
+Assembly often gets a pointer to the first element of a slice, and not the slice. Name such parameters in a `//lean:slice` line. They are slices in the contract, and the caller still gives `&src[0]`:
+
+```go
+//lean:trusted
+//lean:slice src
+//lean:requires 0 < len(src) && n == len(src)
+//lean:ensures len(src) == len(old(src))
+//go:noescape
+func sum(src *byte, n int) (s int)
+```
+
+The assembly can have a proof of its own, about its instructions. [Verified Garbage](https://github.com/pyca/verified-garbage) has Lean models of the instructions of x86-64, ARM64 and other architectures, and conventions for contracts, memory and the stack. For amd64 and arm64 it also [writes Go packages](https://github.com/pyca/verified-garbage/blob/main/go/README.md), with stubs for Go's calling convention. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/tree/v4/proofs) use its models for assembly that comes from another generator.
+
+go2lean does not compare the two contracts, but Lean can. State that a call of the function is a run of its machine code, with the arguments where Go's calling convention puts them. Then prove `F.spec`, the contract that go2lean takes for an axiom, from the theorem about the assembly. A reviewer then has to accept only that statement, not the whole contract. [The proofs of pierrec/lz4](https://github.com/pierrec/lz4/blob/v4/proofs/Lz4/Go/Trusted.lean) do this. Without such a proof, change the two contracts together.
+
+A go2lean contract has no addresses, so it cannot say that two buffers must not overlap: say that in the doc comment.
 
 ## When the work is done
 

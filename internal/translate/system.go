@@ -8,7 +8,9 @@ import (
 	"go/scanner"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,8 +40,9 @@ type sysFunc struct {
 	params  map[types.Object]bool // the parameters
 	invEnv  []types.Object        // the variables of the quantifiers around a condition
 	nlocals int
-	freeze  bool // placeOf copies each index to a new local
-	depth   int  // the number of statement lists around a statement: 1 at the top level of the body
+	freeze  bool                   // placeOf copies each index to a new local
+	appends map[*ast.CallExpr]bool // each append of x = append(x, v)
+	depth   int                    // the number of statement lists around a statement: 1 at the top level of the body
 	loops   []loopLabels
 	defers  []sysDefer
 	t       *translator
@@ -48,8 +51,8 @@ type sysFunc struct {
 	nextLbl int
 }
 
-// loopLabels are the targets of break and continue in a loop. A select has
-// a target for break only (cont is 0): continue is for the loop around it.
+// loopLabels are the targets of break and continue in a loop. A select or a
+// switch has a target for break only (cont is 0): continue is for the loop around it.
 type loopLabels struct{ brk, cont int }
 
 type sysDefer struct {
@@ -91,6 +94,187 @@ func (t *translator) systemFuncs(funcs []*ast.FuncDecl) (entries []*ast.FuncDecl
 		}
 	}
 	return entries, members
+}
+
+// sysOnly gives the members of the systems with no sequential model. A member
+// with a contract has the two models, and so do the functions that it calls: a
+// contract is about the sequential model (issue #1279). So has a member that
+// sequential code with a contract calls.
+func (t *translator) sysOnly(funcs, entries []*ast.FuncDecl, members map[*ast.FuncDecl]bool) map[*ast.FuncDecl]bool {
+	byObj := map[types.Object]*ast.FuncDecl{}
+	for _, fd := range funcs {
+		byObj[t.info.Defs[fd.Name]] = fd
+	}
+	only := maps.Clone(members)
+	seen := map[*ast.FuncDecl]bool{}
+	var both func(fd *ast.FuncDecl)
+	both = func(fd *ast.FuncDecl) {
+		if seen[fd] || slices.Contains(entries, fd) {
+			return
+		}
+		seen[fd] = true
+		delete(only, fd)
+		for _, callee := range t.sysCallees(fd, byObj) {
+			both(callee)
+		}
+	}
+	for _, fd := range funcs {
+		if t.hasContract(fd) {
+			both(fd)
+		}
+	}
+	// A directive on a function with no sequential model says nothing: it
+	// must not look like a claim that go2lean checks.
+	for _, fd := range funcs {
+		if !only[fd] {
+			continue
+		}
+		entry := slices.Contains(entries, fd)
+		for _, d := range t.directives(fd.Doc) {
+			switch {
+			case d.kind == "may_block": // systemDecl reports it
+			case entry && (d.kind == "system" || d.kind == "always" || d.kind == "terminates"):
+			case entry && (d.kind == "requires" || d.kind == "ensures"):
+				t.errorf(d.pos, "//lean:%s is not permitted on a //lean:system function (its theorems are about each run: use //lean:always or a panic)", d.kind)
+			case entry:
+				t.errorf(d.pos, "//lean:%s is not permitted on a //lean:system function; use always or terminates", d.kind)
+			default:
+				t.errorf(d.pos, "//lean:%s is not permitted on %s: a //lean:system program calls it and it has no contract, so it has no sequential model", d.kind, fd.Name.Name)
+			}
+		}
+	}
+	return only
+}
+
+// hasContract tells whether fd has a //lean:requires or a //lean:ensures.
+func (t *translator) hasContract(fd *ast.FuncDecl) bool {
+	return slices.ContainsFunc(t.directives(fd.Doc), func(d directive) bool {
+		return d.kind == "requires" || d.kind == "ensures"
+	})
+}
+
+// checkSysOverlap checks the calls where a function that has only
+// instructions calls one with a sequential model. That model takes each
+// argument as a separate value, and checkOverlap relies on it in the body. So
+// if the callee has a contract, or calls a function that has one, it must not
+// write memory that it can reach in two ways.
+func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDecl]bool) {
+	byObj := map[types.Object]*ast.FuncDecl{}
+	for _, fd := range funcs {
+		byObj[t.info.Defs[fd.Name]] = fd
+	}
+	for _, fd := range funcs {
+		if !only[fd] || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			callee := t.sysTarget(call, byObj)
+			if callee == nil || only[callee] || !t.reachesContract(callee, byObj, map[*ast.FuncDecl]bool{}) {
+				return true
+			}
+			fn := t.info.Defs[callee.Name].(*types.Func)
+			sig := fn.Type().(*types.Signature)
+			args, params := call.Args, allParams(sig)
+			if sig.Recv() != nil {
+				args = append([]ast.Expr{ast.Unparen(call.Fun).(*ast.SelectorExpr).X}, args...)
+			}
+			written := t.inoutOf(fn)
+			for j := range min(len(args), len(params)) {
+				if slices.Contains(written, j) && refInside(params[j].Type()) {
+					t.unsupported(args[j], "a call in a concurrent program of a function with a contract (or one that calls such a function), where the function writes an argument that holds a pointer, a slice or a map (it can point to memory that the function reaches in another way, and the contract is about separate values)")
+				}
+				for i := range j {
+					if !slices.Contains(written, i) && !slices.Contains(written, j) ||
+						!mayShare(params[i].Type()) || !mayShare(params[j].Type()) {
+						continue
+					}
+					if !t.sysSeparate(args[i], args[j]) {
+						t.unsupported(args[j], "a call in a concurrent program of a function with a contract (or one that calls such a function), where two arguments can share memory and the function writes one of them (the contract is about separate values)")
+					}
+				}
+			}
+			return true
+		})
+	}
+}
+
+// reachesContract tells whether fd has a contract, or calls a function that
+// has one.
+func (t *translator) reachesContract(fd *ast.FuncDecl, byObj map[types.Object]*ast.FuncDecl, seen map[*ast.FuncDecl]bool) bool {
+	if seen[fd] {
+		return false
+	}
+	seen[fd] = true
+	return t.hasContract(fd) || slices.ContainsFunc(t.sysCallees(fd, byObj), func(c *ast.FuncDecl) bool {
+		return t.reachesContract(c, byObj, seen)
+	})
+}
+
+// refInside tells whether an argument of type ty gives more than the one
+// reference that it is: a pointer to a struct with a pointer, for example.
+func refInside(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Pointer:
+		return mayShare(u.Elem())
+	case *types.Slice:
+		return mayShare(u.Elem())
+	case *types.Map:
+		return mayShare(u.Key()) || mayShare(u.Elem())
+	}
+	return mayShare(ty)
+}
+
+// sysSeparate tells whether two arguments point to different memory for sure:
+// to two variables, or to two different fields of one.
+func (t *translator) sysSeparate(a, b ast.Expr) bool {
+	va, pa := t.sysPlace(a)
+	vb, pb := t.sysPlace(b)
+	if va == nil || vb == nil {
+		return false
+	}
+	if va != vb {
+		return true
+	}
+	for i := range min(len(pa), len(pb)) {
+		if pa[i] != pb[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// sysPlace gives the variable whose memory an argument points to, and the
+// path of the fields in it: x and [f] for &x.f, and x for a receiver x that is
+// not a pointer. The variable is nil if that is not known, or if it can point
+// to other memory.
+func (t *translator) sysPlace(e ast.Expr) (types.Object, []int) {
+	e = ast.Unparen(e)
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = ast.Unparen(u.X)
+	}
+	var path []int
+	for {
+		if ty := t.typeOf(e); ty == nil || mayShare(ty) {
+			return nil, nil
+		}
+		switch x := e.(type) {
+		case *ast.Ident:
+			return t.info.Uses[x], path
+		case *ast.SelectorExpr:
+			sel := t.info.Selections[x]
+			if sel == nil || sel.Kind() != types.FieldVal || sel.Indirect() {
+				return nil, nil
+			}
+			path = append(slices.Clone(sel.Index()), path...)
+			e = ast.Unparen(x.X)
+		default:
+			return nil, nil
+		}
+	}
 }
 
 // sysCallees gives the functions and the methods of the package that fd
@@ -198,6 +382,8 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.sysByObj = byObj
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
+	t.ctxTypes(order)
+	t.sysText = t.sysBuildsText(order)
 	if entry.Recv != nil {
 		t.unsupported(entry, "//lean:system on a method (nothing gives it a receiver: use a function that makes the value)")
 	}
@@ -209,9 +395,21 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	var invs []sysInvariant
 	var main *sysFunc
 	for _, fd := range order {
+		if docHas(fd.Doc, mayBlockDirective) {
+			t.errorf(fd.Pos(), "%s is not permitted on %s, a function of a //lean:system program: its proofs are about each run of the program, also one that does not end", mayBlockDirective, fd.Name.Name)
+		}
 		sf := &sysFunc{fd: fd, lit: t.sysLitOf[fd], fid: index[fd], index: index, locals: map[types.Object]int{}, params: map[types.Object]bool{}, t: t, labelAt: map[int]int{}}
 		if fd == entry {
 			invs = sf.invariants()
+			if t.sysText || t.sysRangesMap(order) {
+				// Channel 0, the first one, is closed: see choice.
+				first := sf.tmp()
+				sf.emit(fd.Body, fmt.Sprintf(".makeChan %d 0", first))
+				sf.emit(fd.Body, fmt.Sprintf(".close (.var %d)", first))
+			}
+		}
+		if t.sysText {
+			sf.textCheck()
 		}
 		sf.compile(index)
 		if fd == entry {
@@ -453,6 +651,12 @@ func (sf *sysFunc) stateExpr(e ast.Expr, info *types.Info, d directive) string {
 			if xt := info.Types[e.X].Type; !sysVal(xt) || sysHasRef(xt) || sf.kind(xt) == "chan" || info.Types[e.X].IsNil() || info.Types[e.Y].IsNil() {
 				return bad("a comparison of " + info.Types[e.X].Type.String())
 			}
+			if sf.sameDone(info.Types[e.X], info.Types[e.Y]) {
+				return bad(sameDoneMsg)
+			}
+			if t.sysText && sysHasText(info.Types[e.X].Type) {
+				return bad("a comparison of strings or errors, in a program that builds one (fmt.Sprintf, s + t),")
+			}
 		} else if e.Op != token.LAND && e.Op != token.LOR {
 			if !sysIntBool(info.Types[e.X].Type) || !sysIntBool(info.Types[e.Y].Type) {
 				return bad("the operator " + e.Op.String() + " for " + info.Types[e.X].Type.String())
@@ -641,7 +845,7 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 // ret runs the deferred calls, the last one first, and returns the values
 // to the caller. With no caller, the goroutine is at its end. In Go the
 // values of a return are computed before the deferred calls run; the
-// deferred calls of the model (wait group and mutex methods)
+// deferred calls of the model (wait group and mutex methods, a CancelFunc)
 // do not change a variable, so the order makes no difference.
 func (sf *sysFunc) ret(at token.Pos, vals []string) {
 	n := &ast.Ident{NamePos: at}
@@ -859,13 +1063,26 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 			call.Args = append(call.Args, atDefer(a))
 		}
 		switch fn := ast.Unparen(s.Call.Fun).(type) {
+		case *ast.IndexExpr:
+			if sf.cancelValue(fn) {
+				call.Fun = atDefer(fn)
+			}
 		case *ast.Ident:
 			if b, ok := t.info.Uses[fn].(*types.Builtin); ok && b.Name() == "delete" {
 				// The model would delete from a copy of the map.
 				sf.errorf(s, "defer of delete")
 				return
 			}
+			if sf.cancelValue(fn) {
+				// Go takes the function at the defer, and calls it at the
+				// return: a nil one panics there.
+				call.Fun = atDefer(fn)
+			}
 		case *ast.SelectorExpr:
+			if sf.cancelValue(fn) {
+				call.Fun = atDefer(fn)
+				break
+			}
 			// The receiver is the one at the defer, also if the function
 			// assigns the pointer after it.
 			if !sf.pointerMoves(fn.X) {
@@ -929,6 +1146,8 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 		sf.ret(s.Pos(), vals)
 	case *ast.SelectStmt:
 		sf.selectStmt(s, index)
+	case *ast.SwitchStmt:
+		sf.switchStmt(s, index)
 	case *ast.IfStmt:
 		if s.Init != nil {
 			sf.stmt(s.Init, index)
@@ -978,10 +1197,10 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 		}
 		switch s.Tok {
 		case token.BREAK:
-			// The innermost loop or select.
+			// The innermost loop, select or switch.
 			sf.jmp(s, sf.loops[len(sf.loops)-1].brk)
 		case token.CONTINUE:
-			// The innermost loop: a select has no continue.
+			// The innermost loop: a select and a switch have no continue.
 			for i := len(sf.loops) - 1; i >= 0; i-- {
 				if sf.loops[i].cont != 0 {
 					sf.jmp(s, sf.loops[i].cont)
@@ -1228,9 +1447,7 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		sf.rangeList(s, index)
 		return
 	case *types.Map:
-		// Go gives the entries in an order that is not fixed.
-		sf.errorf(s, "range over a map (the order is not fixed)")
-		sf.insideRange(s)
+		sf.rangeMap(s, index)
 		return
 	default:
 		sf.errorf(s, "range over this type")
@@ -1384,10 +1601,11 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok {
 			if m, ok := sf.t.info.Types[ix.X].Type.Underlying().(*types.Map); ok && sysVal(m) {
 				sf.copyCheck(ix)
+				// The operands of the targets come before the map and the key.
+				d, flush := sf.dsts(s.Lhs, s)
 				mv, k := sf.tmp(), sf.tmp()
 				sf.emit(s, fmt.Sprintf(".assign %d %s", mv, sf.expr(ix.X)))
 				sf.emit(s, fmt.Sprintf(".assign %d %s", k, sf.expr(ix.Index)))
-				d, flush := sf.dsts(s.Lhs, s)
 				sf.emit(s, fmt.Sprintf(".assign %d (.mapGet (.var %d) (.var %d) %s)", d[0], mv, k, sf.zero(m.Elem())))
 				sf.emit(s, fmt.Sprintf(".assign %d (.mapHas (.var %d) (.var %d))", d[1], mv, k))
 				flush()
@@ -1408,8 +1626,12 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 		flush()
 		return
 	}
+	if len(s.Lhs) == 2 && len(s.Rhs) == 1 && sf.contextFunc(s.Rhs[0]) == "WithCancel" {
+		sf.withCancel(s.Lhs, ast.Unparen(s.Rhs[0]).(*ast.CallExpr), s)
+		return
+	}
 	if len(s.Lhs) != len(s.Rhs) {
-		// ctx, cancel := context.WithCancel(parent)
+		// ctx, cancel := context.WithTimeout(parent, d)
 		if c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr); ok && sf.libraryCall(c) {
 			return
 		}
@@ -1547,6 +1769,9 @@ func (sf *sysFunc) assignTo(dst int, e ast.Expr, at ast.Node) {
 					sf.errorf(c, "a channel of channels or synchronization primitives")
 					return
 				}
+				if sf.hugeSize(c) {
+					return
+				}
 				capacity := int64(0)
 				if len(c.Args) == 2 {
 					v := t.info.Types[c.Args[1]].Value
@@ -1613,16 +1838,16 @@ func (sf *sysFunc) nilOf(ty types.Type, at ast.Node) string {
 		switch ty.Underlying().(type) {
 		case *types.Slice:
 			return ".nil"
-		case *types.Map:
+		case *types.Map, *types.Interface, *types.Signature:
 			return "(.lit 0)"
 		}
 	}
-	sf.errorf(at, "this nil (only a nil channel, slice or map, and a nil pointer to an integer or a boolean, in an assignment or a comparison)")
+	sf.errorf(at, "this nil (only a nil channel, slice, map, context, CancelFunc or error, and a nil pointer to an integer or a boolean, in an assignment or a comparison)")
 	return "(.lit 0)"
 }
 
-// callStmt translates a call statement: close, panic, <-ch, and the methods of
-// sync.WaitGroup, sync.Mutex and sync.RWMutex.
+// callStmt translates a call statement: close, panic, <-ch, a CancelFunc, and
+// the methods of sync.WaitGroup, sync.Mutex and sync.RWMutex.
 func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	t := sf.t
 	if u, ok := ast.Unparen(e).(*ast.UnaryExpr); ok && u.Op == token.ARROW {
@@ -1639,6 +1864,16 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 		return
 	}
 	if _, ok := sf.atomicCall(c); ok {
+		return
+	}
+	if _, ok := sf.contextCall(c); ok {
+		return
+	}
+	if _, ok := sf.textCall(c, true); ok {
+		return
+	}
+	if sf.cancelValue(c.Fun) {
+		sf.emit(at, fmt.Sprintf(".cancel %s", sf.expr(c.Fun)))
 		return
 	}
 	switch fn := ast.Unparen(c.Fun).(type) {
@@ -1696,7 +1931,7 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	if sf.libraryCall(c) {
 		return
 	}
-	sf.errorf(at, "a call other than go, close, panic, delete, a function of the package and the methods of sync.WaitGroup, sync.Mutex, sync.RWMutex and the atomic types")
+	sf.errorf(at, "a call other than go, close, panic, delete, a function of the package, a CancelFunc and the methods of sync.WaitGroup, sync.Mutex, sync.RWMutex and the atomic types")
 }
 
 // expr translates an expression to a Conc.Expr. A condition is 1 or 0.
@@ -1714,10 +1949,29 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
 		if sf.callee(e) != nil {
-			sf.errorf(e, "a call in an expression (give its result to a variable first: v := f(x))")
-			return "(.lit 0)"
+			// The call is an instruction before the one of the expression, and
+			// its result is in a new local. orderCheck has the statements
+			// where Go does not say what comes first.
+			if _, many := tv.Type.(*types.Tuple); many {
+				sf.errorf(e, "a call with more than one result in an expression (give the results to variables first)")
+				return "(.lit 0)"
+			}
+			if flatType(tv.Type) {
+				// A pointer to a struct is more than one value.
+				sf.errorf(e, "a call in an expression that gives a pointer to a struct or a struct with a lock in it")
+				return "(.lit 0)"
+			}
+			dst := sf.tmp()
+			sf.call(e, []int{dst}, e)
+			return fmt.Sprintf("(.var %d)", dst)
 		}
 		if r, ok := sf.atomicCall(e); ok {
+			return r
+		}
+		if r, ok := sf.contextCall(e); ok {
+			return r
+		}
+		if r, ok := sf.textCall(e, false); ok {
 			return r
 		}
 		if !sf.cloneCall(e) && sf.libraryCall(e) {
@@ -1745,6 +1999,9 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return sf.load(e, a)
 		}
 	case *ast.SelectorExpr:
+		if name := t.contextErr(e); name != "" {
+			return fmt.Sprintf("(.lit %d)", contextErrs[name])
+		}
 		if slot, ft, kind, ok := sf.field(e); ok {
 			switch {
 			case kind == "handle":
@@ -1815,8 +2072,22 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		} else {
 			y = sf.expr(e.Y)
 		}
+		if e.Op == token.ADD && sysIsString(tv.Type) {
+			return unknownText // the operands are computed
+		}
 		if !sf.operands(e, t.info) {
 			return "(.lit 0)"
+		}
+		if xt, yt := t.info.Types[e.X], t.info.Types[e.Y]; (e.Op == token.EQL || e.Op == token.NEQ) && (sysHasText(xt.Type) || sysHasText(yt.Type)) {
+			if !sysIsString(xt.Type) && !sysError(xt.Type) && !xt.IsNil() && !yt.IsNil() && t.sysText {
+				sf.errorf(e, "a comparison of values with strings in them, in a program that builds a string or an error (compare the strings)")
+				return "(.lit 0)"
+			}
+			eq := sf.textEq(x, y, xt.IsNil() || yt.IsNil(), e)
+			if e.Op == token.NEQ {
+				return "(.not " + eq + ")"
+			}
+			return eq
 		}
 		switch e.Op {
 		case token.ADD:

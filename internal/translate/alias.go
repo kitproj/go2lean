@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"reflect"
+	"slices"
 )
 
 // Aliases to a known place (issue #86, docs/design/shared-memory.md 3.2).
@@ -333,6 +334,103 @@ func holdsInlineArray(ty types.Type) bool {
 	return false
 }
 
+// advancedParam tells whether se is the part in a = a[i:j], where a is a
+// parameter that the function only reads, of elements that hold no memory. The
+// caller keeps its own slice, so the new a is a local. Each other use of a must
+// read it at once: its length or its elements, a range, the source of a copy, or
+// an argument of a call that gives back no memory. The rules for a parameter
+// apply to those as they do without the assignment.
+func (f *funcCtx) advancedParam(se *ast.SliceExpr) bool {
+	t := f.t
+	v, _ := t.info.Uses[identOf(ast.Unparen(se.X))].(*types.Var)
+	fn := t.funcObj(f.fd)
+	if v == nil || fn == nil || se.Slice3 || docHas(f.fd.Doc, "//lean:trusted") {
+		return false
+	}
+	i := slices.Index(allParams(fn.Type().(*types.Signature)), v)
+	s, ok := v.Type().Underlying().(*types.Slice)
+	if !ok || i < 0 || slices.Contains(t.inout[fn], i) || mayShare(s.Elem()) {
+		return false
+	}
+	advances := func(e ast.Expr) bool {
+		as, ok := f.parentOf(e).(*ast.AssignStmt)
+		if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != len(as.Rhs) {
+			return false
+		}
+		k := slices.IndexFunc(as.Rhs, func(r ast.Expr) bool { return ast.Unparen(r) == e })
+		return k >= 0 && t.info.Uses[identOf(ast.Unparen(as.Lhs[k]))] == v
+	}
+	// reads tells if the value e, which is a or a part of it, is read at once.
+	reads := func(e ast.Expr) bool {
+		switch p := f.parentOf(e).(type) {
+		case *ast.IndexExpr:
+			u, addr := f.parentOf(p).(*ast.UnaryExpr)
+			return ast.Unparen(p.X) == e && !(addr && u.Op == token.AND)
+		case *ast.RangeStmt:
+			return ast.Unparen(p.X) == e
+		case *ast.CallExpr:
+			switch f.parentOf(p).(type) {
+			case *ast.GoStmt, *ast.DeferStmt:
+				return false
+			}
+			if b, ok := t.info.Uses[identOf(p.Fun)].(*types.Builtin); ok {
+				return b.Name() == "len" || (b.Name() == "copy" || b.Name() == "append") && len(p.Args) == 2 && ast.Unparen(p.Args[1]) == e
+			}
+			results, ok := t.typeOf(p).(*types.Tuple)
+			if !ok {
+				results = types.NewTuple(types.NewVar(token.NoPos, nil, "", t.typeOf(p)))
+			}
+			for r := range results.Variables() {
+				if _, ok := r.Type().Underlying().(*types.Basic); !ok {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	good := advances(se)
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok || t.info.Uses[id] != v {
+			return true
+		}
+		if f.litOf(id) != nil {
+			good = false
+		}
+		switch p := f.parentOf(id).(type) {
+		case *ast.AssignStmt:
+			k := slices.IndexFunc(p.Lhs, func(l ast.Expr) bool { return ast.Unparen(l) == id })
+			if k < 0 || len(p.Lhs) != len(p.Rhs) {
+				good = false
+				break
+			}
+			r, ok := ast.Unparen(p.Rhs[k]).(*ast.SliceExpr)
+			good = good && ok && advances(r) && t.info.Uses[identOf(ast.Unparen(r.X))] == v
+		case *ast.SliceExpr:
+			good = good && ast.Unparen(p.X) == id && (advances(p) || reads(p))
+		default:
+			good = good && reads(id)
+		}
+		return true
+	})
+	return good
+}
+
+// trustedRange tells whether se is the X of a range in a //lean:trusted function,
+// over elements that hold no memory. The body has no model, so a write in the loop
+// is no problem, and no variable has the slice, so nothing keeps it. The other uses
+// of a slice expression stay errors there: a = a[1:] on a parameter gives the
+// contract another a than the caller has.
+func (f *funcCtx) trustedRange(se *ast.SliceExpr) bool {
+	r, ok := f.parentOf(se).(*ast.RangeStmt)
+	if !ok || ast.Unparen(r.X) != se || !docHas(f.fd.Doc, "//lean:trusted") {
+		return false
+	}
+	s, ok := f.t.typeOf(se).Underlying().(*types.Slice)
+	return ok && !mayShare(s.Elem())
+}
+
 // consumedView tells whether the slice expression se, in a function that
 // writes a slice, is used at once and not kept, so that its copy in the
 // model is the same as the memory that Go shares: a[i:j][k] (an element),
@@ -364,6 +462,11 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 		if call, ok := f.parentOf(se).(*ast.CallExpr); ok && f.arrayReadClash(call, se) {
 			return false
 		}
+	case *types.Pointer:
+		// All of an array behind a pointer that owns it, as an argument, if the
+		// call writes no part of the array.
+		call, ok := f.parentOf(se).(*ast.CallExpr)
+		return ok && f.pointerArrayArg(call, se) && !f.arrayReadClash(call, se)
 	default:
 		return false
 	}
@@ -381,8 +484,15 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 			// (issue #94).
 			return true
 		}
-		if ast.Unparen(p.Fun) == se || p.Ellipsis.IsValid() {
+		if ast.Unparen(p.Fun) == se {
 			return false
+		}
+		if p.Ellipsis.IsValid() {
+			// f(a[i:j]...) gives the parameter the slice itself, as f(a[i:j])
+			// does without the dots. A model of the library has rules of its own.
+			if fn := t.calledFunc(p); fn == nil || fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()) {
+				return false
+			}
 		}
 		if tv, ok := t.info.Types[p.Fun]; ok && tv.IsType() {
 			return isString(tv.Type) // string(a[i:j]) copies the bytes
@@ -390,11 +500,19 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 		if id, ok := ast.Unparen(p.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok {
 				if b.Name() == "copy" && len(p.Args) == 2 && ast.Unparen(p.Args[1]) == se {
-					_, array := t.typeOf(se.X).Underlying().(*types.Array)
 					root := f.rootVar(se.X)
-					// The array check above excludes a destination rooted
-					// in the same array. Copy reads the source synchronously.
-					return array && root != nil && !isGlobalVar(root)
+					if root == nil || isGlobalVar(root) {
+						return false
+					}
+					// Copy reads the source synchronously, and the model reads
+					// it as a value before the write, as memmove does for a
+					// source that overlaps dst. The array check above excludes
+					// a destination rooted in the same array. The elements of a
+					// slice that hold memory would have a second name in dst.
+					if s, ok := t.typeOf(se.X).Underlying().(*types.Slice); ok {
+						return !mayHold(s.Elem())
+					}
+					return true
 				}
 				return b.Name() == "len"
 			}
