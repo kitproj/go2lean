@@ -12,3 +12,15 @@ func Twice(b []byte) {
 	Fill(b, 1)
 	fill(b, 2)
 }
+
+func wipe(dst []byte)
+
+//lean:trusted
+//lean:ensures len(dst) == len(old(dst))
+func Wipe(dst []byte) { wipe(dst) }
+
+// helper has no contract, but Reached has one and calls it.
+func helper(b []byte) { wipe(b) }
+
+//lean:ensures len(b) == len(old(b))
+func Reached(b []byte) { helper(b) }
