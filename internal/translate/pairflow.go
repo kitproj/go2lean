@@ -1260,6 +1260,7 @@ func (fl *pairFlow) set(s shareState, lhs, rhs []ast.Expr, at ast.Node) shareSta
 	}
 	out := fl.assign(s, dests, v)
 	fl.checkGlobals(out, dests, at)
+	fl.checkReadStores(out, dests, at)
 	return out
 }
 
@@ -1899,6 +1900,7 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 			d := map[int]pairDest{0: {at: l.src}}
 			s = fl.assign(s, d, from.under(sumRes+"0"))
 			fl.checkGlobals(s, d, c)
+			fl.checkReadStores(s, d, c)
 		}
 	}
 	return s
