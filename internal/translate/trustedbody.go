@@ -60,6 +60,10 @@ const (
 	// usedAway: it can put it in a place that go2lean does not follow (lost). It comes
 	// with usedLost, which unsafe.Slice(&b[0], n) gives too.
 	usedAway
+	// usedOffset: it reads or writes a number at an offset in the memory of a slice of
+	// numbers. An argument that is another slice, such as one of an array next to a
+	// pointer, can have an address there (offsetUse).
+	usedOffset
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -101,6 +105,10 @@ type flowState struct {
 	// other too. It is false for what the value points to, for a part of it, and for
 	// what a call gives.
 	elem bool
+	// numbers: elem, and that slice is the parameter or a part of it, and has no
+	// memory in its elements. Else a number that the body reads near there can be
+	// an address (issue #1217).
+	numbers bool
 }
 
 // convert gives the state of a value of type from after a conversion to the
@@ -260,31 +268,115 @@ func (t *translator) hasTrusted() (found bool) {
 	return found
 }
 
-// onlyTrustedUses tells if the package uses fn, a function with no body such
-// as one in assembly, and only in the bodies of //lean:trusted functions. They
-// are not translated, and a call of fn there counts as one that go2lean cannot
-// follow: it writes its arguments and reads inputs (paramUse, findStateUses). It
-// can keep an argument too, if it has no //go:noescape line (noEscape).
-func (t *translator) onlyTrustedUses(fn types.Object) bool {
+// trustedUses tells if the bodies of //lean:trusted functions use fn, a function
+// with no body such as one in assembly, and no other code that a contract
+// reaches does. They are not translated, and a call of fn there counts as one
+// that go2lean cannot follow: it writes its arguments and reads inputs (paramUse,
+// findStateUses). It can keep an argument too, if it has no //go:noescape line
+// (noEscape). Other functions that use fn are left out, but not one that runs
+// before the functions of the package do (runsFirst): initVars would lose what
+// it writes. The same can happen in a package that imports this one, which the
+// error does not reach, so there no function is left out.
+func (t *translator) trustedUses(fn types.Object) bool {
 	uses := 0
 	for _, o := range t.info.Uses {
 		if o == fn {
 			uses++
 		}
 	}
-	trusted := 0
-	t.eachFunc(func(fd *ast.FuncDecl, _ *types.Func) {
-		if fd.Body == nil || !docHas(fd.Doc, "//lean:trusted") {
+	trusted, seen := 0, 0
+	others := map[types.Object]*ast.Ident{}
+	t.eachFunc(func(fd *ast.FuncDecl, user *types.Func) {
+		if fd.Body == nil {
 			return
 		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && t.info.Uses[id] == fn {
-				trusted++
+				switch {
+				case docHas(fd.Doc, "//lean:trusted"):
+					trusted, seen = trusted+1, seen+1
+				case t.scope.skippable(user):
+					others[user], seen = id, seen+1
+				}
 			}
 			return true
 		})
 	})
-	return uses > 0 && uses == trusted
+	if trusted == 0 || seen != uses {
+		return false
+	}
+	if len(others) == 0 {
+		return true
+	}
+	if t.opts.Imported {
+		return false
+	}
+	first := t.runsFirst()
+	for user := range others {
+		if first[user] {
+			return false
+		}
+	}
+	for user, id := range others {
+		t.drop(user, t.fset.Position(id.Pos()), "it uses "+id.Name+", which has no body")
+	}
+	return true
+}
+
+// runsFirst gives the init functions, and the declarations that they and the
+// initial values of the package-level variables name, directly or through other
+// declarations. A type that they name counts with all its methods, because an
+// interface or a function of another package can call them.
+func (t *translator) runsFirst() map[types.Object]bool {
+	nodes, methods := map[types.Object]ast.Node{}, map[string][]types.Object{}
+	first := map[types.Object]bool{}
+	var walk func(n ast.Node)
+	mark := func(obj types.Object) {
+		if n := nodes[obj]; n != nil && !first[obj] {
+			first[obj] = true
+			walk(n)
+		}
+	}
+	walk = func(n ast.Node) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				switch o := t.info.Uses[id].(type) {
+				case *types.Func:
+					mark(o.Origin())
+				case *types.Var:
+					mark(o)
+				case *types.TypeName:
+					if nodes[o] != nil && !first[o] {
+						mark(o)
+						for _, m := range methods[o.Name()] {
+							mark(m)
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	var roots []types.Object
+	for _, d := range t.scope.decls {
+		nodes[d.obj] = d.node
+		switch n := d.node.(type) {
+		case *ast.FuncDecl:
+			if n.Recv != nil {
+				methods[recvTypeName(d.obj)] = append(methods[recvTypeName(d.obj)], d.obj)
+			} else if n.Name.Name == "init" {
+				roots = append(roots, d.obj)
+			}
+		case *ast.ValueSpec:
+			if len(n.Values) > 0 {
+				roots = append(roots, d.obj)
+			}
+		}
+	}
+	for _, r := range roots {
+		mark(r)
+	}
+	return first
 }
 
 // checkTrustedWrites rejects a trusted function that can write memory in a
@@ -771,6 +863,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if p.Op == token.AND {
 				ix, ok := ast.Unparen(p.X).(*ast.IndexExpr)
 				st.elem = ok && isSliceType(t.typeOf(ix.X))
+				st.numbers = st.elem && b.isNumbers(st)
 				st.shared = true
 				e = p
 				continue
@@ -857,6 +950,16 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if t.isUnsafeCall(p, "String") {
 				return use | usedLost | b.text(p)
 			}
+			if slices.Index(p.Args, e) == 0 && t.isUnsafeCall(p, "SliceData") && b.isNumbers(st) {
+				st.elem, st.numbers = true, true // as &s[0]
+				e = p
+				break
+			}
+			if slices.Index(p.Args, e) == 0 && st.elem && st.numbers && t.isUnsafeCall(p, "Add") && b.usesNumber(p) {
+				lost |= usedOffset
+				e = p
+				break
+			}
 			if slices.Index(p.Args, e) == 0 && (t.isUnsafeCall(p, "Slice") || t.isUnsafeCall(p, "SliceData") || t.isUnsafeCall(p, "Add")) {
 				// The body can reach all the memory from here. What it does
 				// with the result says only if another place has the memory
@@ -865,7 +968,9 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 					lost = opaqueUse(lost)
 				}
 				st.other = st.other || !st.elem && t.isUnsafeCall(p, "Slice")
-				st.elem = st.elem || t.isUnsafeCall(p, "SliceData")
+				if t.isUnsafeCall(p, "SliceData") {
+					st.elem, st.numbers = true, false
+				}
 				e = p
 				break
 			}
@@ -941,6 +1046,55 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		st.shared = true
 		st.direct = false
 	}
+}
+
+// isNumbers tells if a slice with the state st is the parameter, or a part of it,
+// and its elements hold no memory.
+func (b *bodyFlow) isNumbers(st flowState) bool {
+	if !st.direct || b.followed == nil {
+		return false
+	}
+	s, ok := b.followed.Underlying().(*types.Slice)
+	return ok && !holdsVisible(s.Elem())
+}
+
+// offsetUse gives the use of an argument that a function uses as use says, if go2lean
+// does not know that the argument is a slice of numbers.
+func offsetUse(use memUse) memUse {
+	if use&usedOffset != 0 {
+		use |= usedLost
+	}
+	return use
+}
+
+// usesNumber tells if the only use of the unsafe.Pointer c is *(*T)(c), for a T
+// with no memory: the body reads or writes a number there, and keeps nothing.
+func (b *bodyFlow) usesNumber(c *ast.CallExpr) bool {
+	up := func(e ast.Expr) ast.Node {
+		for {
+			p, ok := b.parent[e].(*ast.ParenExpr)
+			if !ok {
+				return b.parent[e]
+			}
+			e = p
+		}
+	}
+	conv, ok := up(c).(*ast.CallExpr)
+	if !ok || !b.t.info.Types[conv.Fun].IsType() {
+		return false
+	}
+	star, ok := up(conv).(*ast.StarExpr)
+	if !ok || holdsVisible(b.t.typeOf(star)) {
+		return false
+	}
+	// Not &*(*T)(c), nor a slice of an array there.
+	switch p := up(star).(type) {
+	case *ast.UnaryExpr:
+		return p.Op != token.AND
+	case *ast.SelectorExpr, *ast.IndexExpr, *ast.SliceExpr:
+		return false
+	}
+	return true
 }
 
 // into gives the use of the value i of n values, for an assignment to lhs:
@@ -1207,7 +1361,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		if recv != nil && types.IsInterface(recv.Type()) {
 			use = b.dynamicUse(c, fn, j)
 		} else {
-			use = t.paramUse(fn, j)
+			if use = t.paramUse(fn, j); !b.isNumbers(st) {
+				use = offsetUse(use)
+			}
 			if use&usedDynamic != 0 && fn.Pkg() != t.pkg {
 				return use&^bothKinds | b.importedDynamic(c), use & bothKinds
 			}
@@ -1438,7 +1594,7 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 	use := usedWrite
 	for _, m := range t.allMethods() {
 		for i := range allParams(m.Type().(*types.Signature)) {
-			use |= t.paramUse(m, i) & (methodUse &^ usedWrite)
+			use |= offsetUse(t.paramUse(m, i)) & (methodUse &^ usedWrite)
 			if t.paramUse(m, i)&usedGiven != 0 {
 				use |= b.lost()
 			}
@@ -1451,7 +1607,7 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 // package sees can do with their argument j.
 func (t *translator) namedUse(name string, j int) (use memUse) {
 	for _, m := range t.namedMethods(name) {
-		use |= t.paramUse(m, j)
+		use |= offsetUse(t.paramUse(m, j))
 	}
 	return use
 }
@@ -1682,7 +1838,7 @@ func (b *bodyFlow) callsBack(c *ast.CallExpr, e ast.Expr, st flowState, flow flo
 func (t *translator) methodUses(ty types.Type, known bool) (use memUse) {
 	visit := func(m *types.Func) {
 		if !known || libraryCalls[m.Name()] {
-			use |= t.paramUse(m, 0) & methodUse
+			use |= offsetUse(t.paramUse(m, 0)) & methodUse
 		}
 	}
 	t.dynMethods(ty, visit)
