@@ -146,12 +146,17 @@ type Options struct {
 // Func is a translated function, for the proof stubs and the differential
 // test.
 type Func struct {
-	Name    string      // Lean name: F, or T.M for a method
-	Params  []string    // Lean parameter names, with the receiver first
-	Obj     *types.Func // the Go function
-	InOut   []int       // the slice parameters that it writes (see findInOut)
-	HasLoop bool        // the body has a loop
-	Trusted bool        // //lean:trusted: no Lean body, and the contract is an axiom
+	Name   string   // Lean name: F, or T.M for a method
+	Params []string // Lean parameter names, with the receiver first
+	// Switches are the indexes in Params of the instances ("_") that say which
+	// type a type parameter is, for the type switches of the body, and SwitchDefs
+	// the Lean functions that these use (unionswitch.go).
+	Switches   []int
+	SwitchDefs []string
+	Obj        *types.Func // the Go function
+	InOut      []int       // the slice parameters that it writes (see findInOut)
+	HasLoop    bool        // the body has a loop
+	Trusted    bool        // //lean:trusted: no Lean body, and the contract is an axiom
 	// Lifted is the name of the Go function that has the function literal that
 	// this function is made from, or "" (closurelift.go). The Go package has
 	// no function with this name.
@@ -477,9 +482,35 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	// An embedded struct is a field with a name (embed.go), before any analysis.
+	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
+	if undoEmbeds != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undoEmbeds()
+			embeds = nil
+		}
+	}
 	for _, f := range files {
 		dropEndBreaks(f)
 		derefArrayIndexes(f, info)
+	}
+	elements, memory := elementPointers(info, files), asmMemory(info, files)
+	// A trusted function with no body calls the assembly (asm.go).
+	if opts.source {
+	} else if undo := lowerAsm(files); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
 	}
 	// Labels and goto become loops (jumps.go), before any analysis: a second
 	// Go type check gives the types of the new bodies.
@@ -496,6 +527,12 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 				undo(err)
 			}
 		}
+	}
+	// A type switch on a type parameter is an if on the same pointer, before
+	// any analysis (unionswitch.go).
+	unions := &unionSwitches{}
+	if !opts.source {
+		unions = lowerUnionSwitches(pkg, info, files)
 	}
 	if opts.depFuncs == nil {
 		opts.depFuncs = map[string]map[string][]int{}
@@ -536,11 +573,24 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		used:    map[*ast.CommentGroup]bool{},
 		lifted:  lifted,
 		jumps:   jumps,
+		unions:  unions,
+
+		embedLow: embeds,
 
 		goVersion: opts.goVersion(),
 	}
 	if opts.source {
 		return t, nil
+	}
+	for _, e := range elements {
+		t.unsupportedFix(e, "a pointer to an element, given to a function with no body",
+			"a pointer to an element, given to a function with no body: the function can use the elements after it, and the model has only the one",
+			"Call it in a //lean:trusted function that gets the slice, or give a pointer to the array.")
+	}
+	for _, e := range memory {
+		t.unsupportedFix(e, "memory that a function with no body returns",
+			"memory that a function with no body returns: another result, or a variable, can hold the same memory, and the model does not know that they share it",
+			"Have it write a slice that it gets, or call it in a //lean:trusted function that returns a copy.")
 	}
 	// The types marked //lean:heap (issue #90): a pointer to one is an
 	// address, which no rule of the value model follows.
@@ -568,12 +618,16 @@ type translator struct {
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
+	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
+	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
 	csv        *csvInfo               // the idioms of encoding/csv (csv.go)
+	// unionNeeds has the instances of unionNeedsOf, once computed.
+	unionNeeds map[*types.Func][]unionNeed
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
 	flagSiteList *[]flagSite
 	flagUseMap   map[types.Object][]flagUse
@@ -1970,6 +2024,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
+	t.checkAsmVars()
 
 	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
@@ -1990,7 +2045,9 @@ func (t *translator) run() (*Result, error) {
 					}
 				}
 				if d.Body == nil {
-					t.report(t.info.Defs[d.Name], d, "functions without a body")
+					if !t.onlyTrustedUses(t.info.Defs[d.Name]) {
+						t.report(t.info.Defs[d.Name], d, "functions without a body, other than in the body of a //lean:trusted function")
+					}
 					continue
 				}
 
@@ -2320,7 +2377,7 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
 		outer = l.outer
 	}
-	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Obj: fobj,
+	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, OnPanic: fn.onPanic, Pos: t.fset.Position(fd.Pos()),
 		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
