@@ -2135,6 +2135,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkSysOverlap(allFuncs, sysOnly)
 	t.checkStateSync(funcs)
 	t.checkReadVars(varDecls)
+	t.checkReadKeepers()
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
