@@ -127,9 +127,13 @@ func (b *codeBody) handed(from func(*types.Var) bool, table bool, visit func(ast
 func (m *memFlow) give(at ast.Node, u codeUse) {
 	m.visit(at, u)
 	called := map[*ast.Ident]bool{}
+	away := m.elsewhere(at)
 	ast.Inspect(m.body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
+			if away[n] {
+				return true
+			}
 			ps := m.t.typeOf(n).(*types.Signature).Params()
 			for i := range ps.Len() {
 				m.hold(ps.At(i))
@@ -149,6 +153,38 @@ func (m *memFlow) give(at ast.Node, u codeUse) {
 		}
 		return true
 	})
+}
+
+// elsewhere gives the literals of the body that the call at cannot run: each is the only
+// value of a local variable, which the body only calls, and not in at.
+func (m *memFlow) elsewhere(at ast.Node) map[*ast.FuncLit]bool {
+	lits := map[types.Object]*ast.FuncLit{}
+	for o, vs := range m.vals {
+		if _, param := m.params[o]; !param && len(vs) == 1 && vs[0] != nil {
+			if lit, ok := ast.Unparen(vs[0]).(*ast.FuncLit); ok {
+				lits[o] = lit
+			}
+		}
+	}
+	calls := map[*ast.Ident]bool{}
+	ast.Inspect(m.body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && n != at {
+				calls[id] = true
+			}
+		case *ast.Ident:
+			if o := m.t.info.Uses[n]; !calls[n] {
+				delete(lits, o)
+			}
+		}
+		return true
+	})
+	out := map[*ast.FuncLit]bool{}
+	for _, lit := range lits {
+		out[lit] = true
+	}
+	return out
 }
 
 // calls looks at a call of a function that itself gives the memory of a package-level
