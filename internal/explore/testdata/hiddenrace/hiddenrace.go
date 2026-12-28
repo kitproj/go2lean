@@ -1,8 +1,8 @@
 // Package hiddenrace has programs where the default case of a select runs
 // because a buffered channel is full or empty (issue #941). In Go, this puts no
 // order between the goroutines. The end of the name of each program says what
-// the search must find, and Go's race detector agrees, but for NeverFull and
-// LateReader.
+// the search must find, and Go's race detector agrees, but for NeverFull,
+// LateDefault and LateReader.
 package hiddenrace
 
 import (
@@ -660,6 +660,174 @@ func LateReader() {
 		mu.Unlock()
 	}
 	<-done
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// LateDefault has no data race in Go: the default case runs only in the second
+// pass, after the receive that orders x. The search lets it run in the first
+// pass too, and finds a race.
+//
+//lean:system
+func LateDefault() {
+	x := 0
+	ch := make(chan int, 1)
+	ready := make(chan int, 1)
+	go func() {
+		x = 1
+		ready <- 1
+	}()
+	r := 0
+	for range 2 {
+		select {
+		case ch <- 2:
+			<-ready
+		default:
+			r = x
+		}
+	}
+	if r != 1 {
+		panic("r is not 1")
+	}
+}
+
+// BothRace needs the rule for the default case and the rule for the first Add
+// (issue #952): the Add of the goroutine can be the first one, the counter is
+// not 0 before it has run, and only the full channel says that it has.
+//
+//lean:system
+func BothRace() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	added := make(chan int, 1)
+	release := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		wg.Add(1)
+		added <- 1
+		ch <- 1
+		<-release
+		wg.Done()
+		done <- 1
+	}()
+	wg.Add(1)
+	select {
+	case ch <- 2:
+		<-ch
+		release <- 1
+	default:
+		go func() {
+			<-added
+			wg.Done()
+			release <- 1
+		}()
+		wg.Wait()
+	}
+	<-done
+}
+
+// BothOK: the same, and the Wait comes after a receive that orders the Add.
+//
+//lean:system
+func BothOK() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	added := make(chan int, 1)
+	release := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		wg.Add(1)
+		added <- 1
+		ch <- 1
+		<-release
+		wg.Done()
+		done <- 1
+	}()
+	wg.Add(1)
+	select {
+	case ch <- 2:
+		<-ch
+		release <- 1
+	default:
+		<-added
+		go func() {
+			wg.Done()
+			release <- 1
+		}()
+		wg.Wait()
+	}
+	<-done
+}
+
+// MarkOK: the search can run the large Add before the first Add of the
+// goroutine, which then goes on. Its next Add is not the first one, and can run
+// next to the Wait.
+//
+//lean:system
+func MarkOK() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	begin := make(chan int, 1)
+	added := make(chan int, 1)
+	go func() {
+		wg.Add(1)
+		ch <- 1
+		<-begin
+		added <- 1
+		wg.Add(-5)
+		wg.Add(1)
+		wg.Add(-2147483643)
+	}()
+	select {
+	case ch <- 2:
+		<-ch
+		<-ch
+	default:
+	}
+	wg.Add(-1)
+	wg.Add(2147483647)
+	begin <- 1
+	<-added
+	wg.Wait()
+}
+
+// MisusePanic: the race after the panic is none of the program, so run-diff can
+// compare it (TestSystemsHiddenRace of internal/diff).
+//
+//lean:system
+func MisusePanic() {
+	x := 0
+	var wg sync.WaitGroup
+	wg.Done()
+	go func() { x = 1 }()
+	x = 2
+	if x == 0 {
+		panic("x is 0")
+	}
+}
+
+// RoomPanic has a panic in some schedules, and in the others a race that the
+// default case hides.
+//
+//lean:system
+func RoomPanic() {
+	x := 0
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		panic("the channel has room")
+	default:
+		r = x
+	}
 	<-done
 	if r > 1 {
 		panic("r")
