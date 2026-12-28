@@ -95,6 +95,12 @@ type flowState struct {
 	// the memory: (*byte)(unsafe.Pointer(&s.n)).
 	from  types.Type
 	other bool
+	// elem: the value is the address of an element of a slice, so a slice that
+	// unsafe.Slice makes from it has the elements of that slice. Else it can have a
+	// field or a variable as its element, which no slice has without unsafe: that is
+	// other too. It is false for what the value points to, for a part of it, and for
+	// what a call gives.
+	elem bool
 }
 
 // convert gives the state of a value of type from after a conversion to the
@@ -692,7 +698,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if t.isHeapPtrExpr(e) {
 				return use // a node of the heap: trustedstate.go
 			}
-			st.shared = st.shared || s.Indirect()
+			st.shared, st.elem = st.shared || s.Indirect(), false
 			e = p
 			continue
 		case *ast.IndexExpr:
@@ -705,14 +711,14 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if _, isArray := t.typeOf(e).Underlying().(*types.Array); !isArray {
 				st.shared = true
 			}
-			st.whole = st.whole && !st.direct
+			st.whole, st.elem = st.whole && !st.direct, false
 			e = p
 			continue
 		case *ast.StarExpr:
 			if t.isHeapPtrExpr(e) {
 				return use
 			}
-			st.shared = true
+			st.shared, st.elem = true, false
 			e = p
 			continue
 		case *ast.SliceExpr:
@@ -727,6 +733,8 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			continue
 		case *ast.UnaryExpr:
 			if p.Op == token.AND {
+				ix, ok := ast.Unparen(p.X).(*ast.IndexExpr)
+				st.elem = ok && isSliceType(t.typeOf(ix.X))
 				st.shared = true
 				e = p
 				continue
@@ -802,7 +810,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			}
 			for _, cc := range sw.Body.List {
 				if v, ok := t.info.Implicits[cc].(*types.Var); ok {
-					flow(v, flowState{opaque: st.opaque, whole: st.whole, from: st.from, other: st.other})
+					flow(v, flowState{opaque: st.opaque, whole: st.whole, from: st.from, other: st.other, elem: st.elem})
 				}
 			}
 			return use
@@ -820,6 +828,8 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 				if lost |= usedLost; st.opaque {
 					lost = opaqueUse(lost)
 				}
+				st.other = st.other || !st.elem && t.isUnsafeCall(p, "Slice")
+				st.elem = st.elem || t.isUnsafeCall(p, "SliceData")
 				e = p
 				break
 			}
@@ -836,6 +846,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			}
 			if !t.info.Types[p.Fun].IsType() {
 				st = st.result(t, p)
+				st.elem = false
 			}
 			e = p
 		case *ast.ReturnStmt:
@@ -844,7 +855,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			}
 			// A deferred function literal can use a named result after this.
 			res := t.funcObj(b.fd).Type().(*types.Signature).Results()
-			to := flowState{opaque: st.opaque, whole: st.whole, from: st.from, other: st.other}
+			to := flowState{opaque: st.opaque, whole: st.whole, from: st.from, other: st.other, elem: st.elem}
 			if i := slices.Index(p.Results, e); len(p.Results) == res.Len() {
 				flow(res.At(i), to)
 				return use | resultKinds(res.At(i).Type())
