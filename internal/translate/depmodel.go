@@ -73,6 +73,8 @@ type depModel struct {
 	// types of embedded fields and the types that have one, by typeKey
 	// (translator.embeds).
 	inputs, embeds map[string]bool
+	// leanImports are the modules of the //lean:import lines of the package.
+	leanImports []string
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// codeRuns gives translator.codeRuns, by funcKey.
@@ -271,6 +273,9 @@ type depFacts struct {
 	noMemError bool
 	// noErrorsMade is the same for translator.makesErrors.
 	noErrorsMade bool
+	// noRetypes has each function that gives no memory another type
+	// (translator.retypes).
+	noRetypes map[string]bool
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
 	contextErrs string
@@ -292,7 +297,8 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read"} // not known
 		}
 	}()
-	d = &depFacts{noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}}
+	d = &depFacts{noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.noRetypes[funcKey(fn)] = !t.retypes(fn) })
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}
@@ -404,6 +410,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			m.embeds[typeKey(n.Obj())] = true
 		}
 	}
+	m.leanImports = dt.leanImports()
 	if key := (factsKey{path: p.Path()}); t.opts.depFacts[key] == nil {
 		t.opts.depFacts[key] = dt.findFacts()
 	}

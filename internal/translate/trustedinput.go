@@ -243,12 +243,16 @@ func isArrayOf(ty types.Type, n int64) bool {
 
 // isUnsafeCall tells if c calls the function name of the package unsafe.
 func (t *translator) isUnsafeCall(c *ast.CallExpr, name string) bool {
-	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	fun := ast.Unparen(c.Fun)
+	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		fun = sel.Sel
+	}
+	id, ok := fun.(*ast.Ident) // unsafe can have a dot import
 	if !ok {
 		return false
 	}
-	b, ok := t.info.Uses[sel.Sel].(*types.Builtin)
-	return ok && b.Name() == name
+	b, ok := t.info.Uses[id].(*types.Builtin)
+	return ok && b.Pkg() == types.Unsafe && b.Name() == name
 }
 
 // keepsPointer tells if the pointer that c gives is only the first argument of
@@ -573,7 +577,7 @@ func (b *bodyFlow) printsAddress(c *ast.CallExpr) bool {
 		typesIn(ty, func(ty types.Type) {
 			switch u := ty.Underlying().(type) {
 			case *types.Pointer:
-				found = found || !t.hasTextMethod(ty) && !neverWritten(ty)
+				found = found || !t.hasTextMethod(ty) && !neverWritten(ty) && !isFixed(ty)
 			case *types.Chan, *types.Signature:
 				found = true
 			case *types.Basic:
@@ -628,7 +632,7 @@ func (t *translator) holdsAny(ty types.Type) (found bool) {
 // a *sql.DB. The model of such a value does not change.
 func isStateful(t *translator, ty types.Type) (found bool) {
 	typesIn(ty, func(ty types.Type) {
-		if neverWritten(ty) || isContext(ty) || isError(ty) {
+		if neverWritten(ty) || isFixed(ty) || isContext(ty) || isError(ty) {
 			return
 		}
 		elem := ty
