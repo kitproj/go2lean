@@ -104,3 +104,10 @@ func OnPanic(s []int, n int) int { return len(s[:n]) }
 //lean:on_panic n < 0
 //lean:ensures result == n
 func OnPanicBounded(s []int, n int) int { return len(s[:n]) }
+
+// CopyPart copies a part.
+//
+//lean:requires n <= len(src)
+//lean:on_panic n < 0
+//lean:ensures result <= n
+func CopyPart(dst, src []byte, n int) int { return copy(dst, src[:n]) }
