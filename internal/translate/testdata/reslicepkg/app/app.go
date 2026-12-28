@@ -68,3 +68,17 @@ func newGetter() getter { return three{1} }
 //lean:may_panic
 //lean:ensures result == 3
 func OwnGetter() int { return newGetter().Get() }
+
+type cutter interface{ Cut(s []int, n int) int }
+
+// A value of package lib is not a cutter in the model, also with a conversion.
+//
+//lean:may_panic
+//lean:ensures result == 99
+func Converted() int {
+	s := make([]int, 1, 4)
+	return cutter(lib.NewCutter()).Cut(s, 3)
+}
+
+//lean:ensures true
+func ToLib() lib.Cutter { return lib.Cutter(newHalf()) }
