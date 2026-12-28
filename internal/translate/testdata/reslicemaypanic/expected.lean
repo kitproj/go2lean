@@ -160,4 +160,16 @@ abbrev OnPanicBounded.spec : Prop :=
   ∀ (s : (Slice Int64)) (n : Int64),
     ⦃ n.toInt ≤ (s.size : Int) ⦄ OnPanicBounded s n ⦃ fun result => result.toInt = n.toInt; GoError.onPanic (n.toInt < 0) ⦄
 
+/-- `func CopyPart(dst []byte, src []byte, n int) int` (input.go:113) -/
+def CopyPart (dst : (Slice UInt8)) (src : (Slice UInt8)) (n : Int64) : GoM (Int64 × (Slice UInt8)) := do
+  let mut dst_1 := dst
+  let r ← Go2Lean.Slice.copyInto dst_1 (← src.slice 0 n)
+  dst_1 := r.2
+  return (r.1, dst_1)
+
+/-- The contract of `CopyPart`. -/
+abbrev CopyPart.spec : Prop :=
+  ∀ (dst : (Slice UInt8)) (src : (Slice UInt8)) (n : Int64),
+    ⦃ n.toInt ≤ (src.size : Int) ⦄ CopyPart dst src n ⦃ fun (result, dst') => result.toInt ≤ n.toInt; GoError.onPanic (n.toInt < 0) ⦄
+
 end reslicemaypanic
