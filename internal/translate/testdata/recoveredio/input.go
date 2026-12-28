@@ -1,4 +1,4 @@
-// Package recoveredio reads inputs in functions that recover.
+// Package recoveredio reads inputs and calls assembly in functions that recover.
 package recoveredio
 
 import (
@@ -83,4 +83,54 @@ func ignore() { _ = recover() }
 func NameLen() (r int) {
 	defer ignore()
 	return nameLen()
+}
+
+type match struct{ off, n int }
+
+type table struct {
+	hash [16]uint32
+	n    int
+}
+
+// next finds matches, and writes them to seqs.
+//
+//lean:trusted
+//lean:requires t != nil && 0 <= si && si <= len(src)
+//lean:ensures t != nil && len(seqs) == len(old(seqs)) && len(src) == len(old(src))
+//lean:ensures 0 <= n && n <= len(seqs) && si < end && end <= len(src) + 1
+//go:noescape
+func next(t *table, src []byte, seqs []match, si int) (n, end int)
+
+// put writes n bytes.
+//
+//lean:requires 0 <= di
+//lean:on_panic len(dst) <= di
+//lean:ensures len(dst) == len(old(dst)) && result == di + 1 && di < len(dst)
+func put(dst []byte, di int, seqs ...match) int {
+	dst[di] = byte(len(seqs))
+	return di + 1
+}
+
+// Compress has the shape of lz4's compressBlockHC.
+//
+//lean:requires len(dst) < 1<<40 && len(src) < 1<<40
+//lean:ensures len(dst) == len(old(dst))
+//lean:ensures err == nil ==> 0 <= n && n <= len(dst)
+//lean:ensures err != nil ==> n == 0
+func Compress(dst, src []byte) (n int, err error) {
+	defer rec(&err)
+	var t table
+	var seqs [4]match
+	di, si := 0, 0
+	//lean:invariant 0 <= si && si <= len(src) + 1 && 0 <= di && di <= len(dst) && len(dst) == len(old(dst)) && len(seqs) == 4
+	//lean:decreases len(src) + 1 - si
+	for si < len(src) {
+		var k int
+		k, si = next(&t, src, seqs[:], si)
+		if k == 0 {
+			return di, nil
+		}
+		di = put(dst, di, seqs[:k]...)
+	}
+	return di, nil
 }
