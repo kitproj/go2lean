@@ -20,6 +20,13 @@ structure decoder where
   count : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type bufReader struct` -/
+structure bufReader where
+  «in» : (Slice UInt8) := default
+  buf : (Slice UInt8) := default
+  off : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func (b *reader) init(in []byte) error` (input.go:19) -/
 def reader.init (b : (Option reader)) («in» : (Slice UInt8)) : GoM ((Option Go2Lean.Err) × (Option reader)) := do
   let mut b_1 := b
@@ -397,5 +404,47 @@ def Many (src : (Slice UInt8)) : GoM UInt8 := do
 abbrev Many.spec : Prop :=
   ∀ (src : (Slice UInt8)),
     ⦃ True ⦄ Many src ⦃ fun _ => True ⦄
+
+/-- `func (b *bufReader) init(in []byte)` (input.go:269) -/
+def bufReader.init (b : (Option bufReader)) («in» : (Slice UInt8)) : GoM (Option bufReader) := do
+  let mut b_1 := b
+  let t := «in»
+  let t_1 := «in».len
+  b_1 ← Ptr.modify b_1 (fun s0 => pure { s0 with «in» := t })
+  b_1 ← Ptr.modify b_1 (fun s0 => pure { s0 with off := t_1 })
+  return b_1
+
+/-- The contract of `init`. -/
+abbrev bufReader.init.spec : Prop :=
+  ∀ (b : (Option bufReader)) («in» : (Slice UInt8)),
+    ⦃ b ≠ none ⦄ bufReader.init b «in» ⦃ fun b' => (b' ≠ none) ∧ ((((b'.getD default).«in»).size : Int) = («in».size : Int)) ⦄
+
+/-- `func (b *bufReader) step()` (input.go:273) -/
+def bufReader.step (b : (Option bufReader)) : GoM (Option bufReader) := do
+  let mut b_1 := b
+  if ((← Ptr.get b_1).off) > 0 then
+    let v := ((← Ptr.get b_1).off) - 1
+    b_1 ← Ptr.modify b_1 (fun s0 => pure { s0 with off := v })
+  return b_1
+
+/-- The contract of `step`. -/
+abbrev bufReader.step.spec : Prop :=
+  ∀ (b : (Option bufReader)),
+    ⦃ b ≠ none ⦄ bufReader.step b ⦃ fun b' => b' ≠ none ⦄
+
+/-- `func DropWithBuffer(src []byte) byte` (input.go:285) -/
+def DropWithBuffer (src : (Slice UInt8)) : GoM UInt8 := do
+  let mut b : (Option bufReader) := some ({} : bufReader)
+  let r ← bufReader.init b src
+  b := r
+  let r_1 ← bufReader.step b
+  b := r_1
+  b ← Ptr.modify b (fun s0 => pure { s0 with «in» := (default : (Slice UInt8)) })
+  return (← src.get 0)
+
+/-- The contract of `DropWithBuffer`. -/
+abbrev DropWithBuffer.spec : Prop :=
+  ∀ (src : (Slice UInt8)),
+    ⦃ 0 < (src.size : Int) ⦄ DropWithBuffer src ⦃ fun result => (result.toNat : Int) = ((src.at! (Int.toNat 0)).toNat : Int) ⦄
 
 end readfield

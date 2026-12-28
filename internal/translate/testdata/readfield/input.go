@@ -257,3 +257,35 @@ func Many(src []byte) byte {
 	rewind(rs)
 	return rs[1].get()
 }
+
+type bufReader struct {
+	in  []byte //lean:reads
+	buf []byte
+	off int
+}
+
+//lean:requires b != nil
+//lean:ensures b != nil && len(b.in) == len(in)
+func (b *bufReader) init(in []byte) { b.in, b.off = in, len(in) }
+
+//lean:requires b != nil
+//lean:ensures b != nil
+func (b *bufReader) step() {
+	if b.off > 0 {
+		b.off--
+	}
+}
+
+// DropWithBuffer is Drop for a struct with another field that holds memory. After step
+// go2lean does not know which of the two has the memory of src, but the assignment writes
+// no element.
+//
+//lean:requires 0 < len(src)
+//lean:ensures result == src[0]
+func DropWithBuffer(src []byte) byte {
+	b := new(bufReader)
+	b.init(src)
+	b.step()
+	b.in = nil
+	return src[0]
+}
