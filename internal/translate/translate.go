@@ -481,6 +481,19 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		dropEndBreaks(f)
 		derefArrayIndexes(f, info)
 	}
+	elements, memory := elementPointers(info, files), asmMemory(info, files)
+	// A trusted function with no body calls the assembly (asm.go).
+	if opts.source {
+	} else if undo := lowerAsm(files); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
+	}
 	// Labels and goto become loops (jumps.go), before any analysis: a second
 	// Go type check gives the types of the new bodies.
 	jumps := &jumpInfo{}
@@ -541,6 +554,16 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	if opts.source {
 		return t, nil
+	}
+	for _, e := range elements {
+		t.unsupportedFix(e, "a pointer to an element, given to a function with no body",
+			"a pointer to an element, given to a function with no body: the function can use the elements after it, and the model has only the one",
+			"Call it in a //lean:trusted function that gets the slice, or give a pointer to the array.")
+	}
+	for _, e := range memory {
+		t.unsupportedFix(e, "memory that a function with no body returns",
+			"memory that a function with no body returns: another result, or a variable, can hold the same memory, and the model does not know that they share it",
+			"Have it write a slice that it gets, or call it in a //lean:trusted function that returns a copy.")
 	}
 	// The types marked //lean:heap (issue #90): a pointer to one is an
 	// address, which no rule of the value model follows.
@@ -1970,6 +1993,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
+	t.checkAsmVars()
 
 	var structs, ifaces []*ast.TypeSpec
 	var funcs []*ast.FuncDecl
@@ -1990,7 +2014,9 @@ func (t *translator) run() (*Result, error) {
 					}
 				}
 				if d.Body == nil {
-					t.report(t.info.Defs[d.Name], d, "functions without a body")
+					if !t.onlyTrustedUses(t.info.Defs[d.Name]) {
+						t.report(t.info.Defs[d.Name], d, "functions without a body, other than in the body of a //lean:trusted function")
+					}
 					continue
 				}
 
