@@ -135,23 +135,29 @@ func MethodRace() {
 	}
 }
 
-// AddRace: the default case hides that the first Add has no order with the Wait.
+// AddRace: the default case hides that the first Add has no order with the
+// Wait. The Done waits for release, so that the Wait has to wait in most runs:
+// Go's race detector looks only at such a Wait.
 //
 //lean:system
 func AddRace() {
 	var wg sync.WaitGroup
 	ch := make(chan int, 1)
+	release := make(chan int, 1)
 	done := make(chan int, 1)
 	go func() {
 		wg.Add(1)
 		ch <- 1
+		<-release
 		wg.Done()
 		done <- 1
 	}()
 	select {
 	case ch <- 2:
 		<-ch
+		release <- 1
 	default:
+		go func() { release <- 1 }()
 		wg.Wait()
 	}
 	<-done
