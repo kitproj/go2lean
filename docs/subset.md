@@ -956,7 +956,7 @@ The translator knows:
 - **A slice, a map or a pointer parameter.** go2lean follows the parameter, and each local variable, struct, interface, error or address (`uintptr`) that takes a value from it. The parameter is the same after the call only if each use on these paths is one of these: an index, a slice expression, a `range`, `len`, a comparison, a call of a function of the program that only reads it, or a call of a function of the standard library that go2lean has a model for or that is in its list of functions that only read (`stdReads` in `internal/translate/trustedbody.go`: most of `bytes`, `slices`, `maps` and `sort` that do not write, the print functions of `fmt`, `log` and `log/slog`, `json.Marshal`, the bytes of `json.Unmarshal`, `bytes.NewReader`, the hashes, `os.WriteFile`). After each other use (an argument of a function literal, `panic`, an iterator over the memory such as `bytes.Lines`, a write through `reflect` or `unsafe`, `template.Execute`, a function of another module) the caller knows only what the contract says of the final value. This is also so for a `*regexp.Regexp`, a `*strings.Replacer` and a `*time.Location`: their methods only read them, except `Longest` and `UnmarshalText` of a `Regexp` (issue #1297). If the body does not write it, say so: `//lean:ensures len(xs) == old(len(xs))` and `//lean:ensures forall i :: 0 <= i && i < len(xs) ==> xs[i] == old(xs[i])`.
 - **A result with the memory of a parameter** counts as a second name for it, so a later write of one name is an error if the other is read after it. Where the body, or a function of the package that it calls, has `unsafe.Pointer`, a channel, a function value (a literal, `m.Store` without a call, an iterator), `defer`, `go`, or a call of the library or through an interface that can put one argument in another (`m.Store(k, v)`), go2lean does not see which part of the parameter the result has: it takes any part of each parameter that can reach a result, and takes two results, or two parts of one, to share memory if their types can.
 - **A slice expression** in a body that writes a slice follows the rules of a function that go2lean translates, except in `for _, t := range c.tok[k:end]`, if the elements hold no memory: no variable has the slice. `a = a[1:]` on a parameter is an error, because the contract would speak of another `a` than the caller has.
-- **A parameter that the body keeps** (issue #911) is an error: the body can put a slice, a map or a pointer of the parameter in another parameter, in another part of the same one (`a[0] = a[1]`), or in a package-level variable, and that place has a type that can hold it. go2lean does not see each way to do this (below). The model would not know that the two share memory. go2lean follows the memory through the local variables, function literals, the functions of the program, channels, and the functions of the library that keep an argument (`container/*`, `reflect`, `sync.Pool`, `sync.Map`, `sync/atomic`, `maps.Copy`, `context.WithValue`); if it does not know where the memory goes, it takes the worst case. So a body that uses `reflect` or `unsafe` on a parameter can be an error although it keeps nothing. Store a copy (`p.X = slices.Clone(s)`), or do the assignment in code that go2lean translates. A function with no body keeps each argument, unless it has a `//go:noescape` line and the argument is a slice of, or a pointer to, numbers and booleans.
+- **A parameter that the body keeps** (issue #911) is an error: the body can put a slice, a map or a pointer of the parameter in another parameter, in another part of the same one (`a[0] = a[1]`), or in a package-level variable, and that place has a type that can hold it. go2lean does not see each way to do this (below). The model would not know that the two share memory. go2lean follows the memory through the local variables, function literals, the functions of the program, channels, and the functions of the library that keep an argument (`container/*`, `reflect`, `sync.Pool`, `sync.Map`, `sync/atomic`, `maps.Copy`, `context.WithValue`); if it does not know where the memory goes, it takes the worst case. So a body that uses `reflect` or `unsafe` on a parameter can be an error although it keeps nothing. A load or a store of a number at an offset is not one, if the slice is a parameter, or a part of one, or is in a struct that the caller gave (`r.in`), and its elements hold no memory: `*(*uint64)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(b)), i))` for a `b []byte`. For a slice of an array in a struct (`h.a[:]`), a slice whose type `unsafe` changed, or one in a variable that `:=` declares, it is an error: a number near it can be an address. Store a copy (`p.X = slices.Clone(s)`), or do the assignment in code that go2lean translates. A function with no body keeps each argument, unless it has a `//go:noescape` line and the argument is a slice of, or a pointer to, numbers and booleans.
 - **A package-level variable that assembly writes** is an error if the model uses it: an instruction in an assembly file of the package that has `·name(SB)` as the operand that it writes, a use in a macro that go2lean does not know, and a `DATA` line, which gives the variable its first value. An instruction that reads it, or takes its address, as for a table, is accepted. You trust that the assembly writes nothing through that address.
 - **Memory that assembly returns** (a slice, a pointer) is an error for a function with no body that has `//lean:trusted`: two results can be the same memory. A `//lean:trusted` Go function can call the assembly and return a copy.
 - **A write after the return** (issue #906) is an error: a `go` statement, or a function that go2lean knows the library calls later (`time.AfterFunc`, `context.AfterFunc`, `http.HandleFunc`, `runtime.SetFinalizer`, a flag variable), that writes a parameter, the state or the memory of a result. go2lean accepts a goroutine that writes only if it sees that the body waits for it, in one of these forms: a local `var w sync.WaitGroup` with `w.Add(1)` just before `go func() { defer w.Done(); … }()` (or `w.Add(len(xs))` just before `for … := range xs`, for a slice `xs`, with one such `go` statement in each pass), and `w.Wait()` as a statement of the function body with no `return` before it; `w.Go(func() { … })`; or `defer close(c)` first in the goroutine and `<-c`. After a panic the body does not wait, so it is also an error if the body calls `recover`, or if the function has `//lean:may_panic`. A goroutine that only reads is accepted.
@@ -1007,6 +1007,43 @@ The translator rejects (issue #90):
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
 - in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
+
+## Lean modules for contracts (`//lean:import`)
+
+The Lean body of a `//lean:def` function can name the definitions of a Lean module that you wrote, for example the contract of an assembly routine that another tool proves. Name the module in a comment before the `package` clause, one line for each module:
+
+```go
+// Package lz4block compresses blocks.
+//
+//lean:import Bridge
+package lz4block
+
+// fits says that n is a position in dst.
+//
+//lean:def Bridge.within n.toInt dst.data
+func fits(dst []byte, n int) bool { return 0 <= n && n <= len(dst) }
+```
+
+`gen` writes `import Bridge` in `<pkg>_gen.lean`. Lake must know the module: put `Bridge.lean` next to `lakefile.toml` and add `"Bridge"` to its `roots` (`gen` keeps it there), or make a `[[lean_lib]]` or a `[[require]]` for it.
+
+`go_verify` stops at the name of a `//lean:def` definition. In the proof, put its meaning, and that of the definitions of the module, in its place first. For a function `F(dst []byte) int` with `//lean:ensures fits(dst, result)`:
+
+```lean
+theorem F.correct : F.spec := by
+  intro dst
+  vcgen [F]
+  all_goals simp only [fits, Bridge.within]
+  go_vcs
+```
+
+Only the `//lean:def` definitions can use the module. An import can also change what the rest of the file means: an instance of `HDiv Int64 Int64 Int64`, a coercion, a notation for `-`, or a name in the namespace of the package takes the place of the one that go2lean means. So the generated file ends with `go_check_imports`, which elaborates the file again without the modules and with an unknown value in place of each `//lean:def` definition. The build fails if a type, a function or a contract is not the same.
+
+The module can import the model of another package of yours. If a proof uses a `//lean:trusted` contract of that model, name both packages in `go2lean check`: it permits a trusted contract only in a model that it made in the same run.
+
+The translator rejects:
+
+- a line that is not the name of one Lean module, and a `_gen` or `_proofs` module: go2lean imports the models of Go packages itself,
+- a call of a package whose model has a `//lean:import`: its modules would come into the model of the caller, where `go_check_imports` cannot leave them out.
 
 ## Standard library packages from their source
 

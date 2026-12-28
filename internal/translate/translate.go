@@ -499,17 +499,20 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		dropEndBreaks(f)
 		derefArrayIndexes(f, info)
 	}
-	elements, memory := elementPointers(info, files), asmMemory(info, files)
+	memory := asmMemory(info, files)
 	// A trusted function with no body calls the assembly (asm.go).
-	if opts.source {
-	} else if undo := lowerAsm(files); undo != nil {
-		loweredInfo := newInfo()
-		loweredConf := conf
-		loweredConf.DisableUnusedImportCheck = true
-		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
-			pkg, info = loweredPkg, loweredInfo
-		} else {
-			undo()
+	var asmErrs []*asmError
+	if !opts.source {
+		var undo func()
+		if undo, asmErrs = lowerAsm(info, files); undo != nil {
+			loweredInfo := newInfo()
+			loweredConf := conf
+			loweredConf.DisableUnusedImportCheck = true
+			if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+				pkg, info = loweredPkg, loweredInfo
+			} else {
+				undo()
+			}
 		}
 	}
 	// Labels and goto become loops (jumps.go), before any analysis: a second
@@ -582,10 +585,12 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.source {
 		return t, nil
 	}
-	for _, e := range elements {
-		t.unsupportedFix(e, "a pointer to an element, given to a function with no body",
-			"a pointer to an element, given to a function with no body: the function can use the elements after it, and the model has only the one",
-			"Call it in a //lean:trusted function that gets the slice, or give a pointer to the array.")
+	for _, e := range asmErrs {
+		if e.what == "" {
+			t.errorf(e.at.Pos(), "%s", e.msg)
+		} else {
+			t.unsupportedFix(e.at, e.what, e.msg, e.fix)
+		}
 	}
 	for _, e := range memory {
 		t.unsupportedFix(e, "memory that a function with no body returns",
@@ -2048,7 +2053,7 @@ func (t *translator) run() (*Result, error) {
 					}
 				}
 				if d.Body == nil {
-					if !t.onlyTrustedUses(t.info.Defs[d.Name]) {
+					if !t.trustedUses(t.info.Defs[d.Name]) {
 						t.report(t.info.Defs[d.Name], d, "functions without a body, other than in the body of a //lean:trusted function")
 					}
 					continue
@@ -2290,6 +2295,11 @@ func (t *translator) run() (*Result, error) {
 	for i := range res.SystemRuns {
 		res.SystemRuns[i].Strings = t.sysStrings
 	}
+	modules := t.leanImports()
+	t.checkDepImports()
+	if len(modules) > 0 && len(t.errs) == 0 {
+		b.WriteString("\n" + t.checkImportsText(modules))
+	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
 	t.checkUnusedDirectives()
@@ -2329,6 +2339,9 @@ func (t *translator) run() (*Result, error) {
 	for _, l := range libs {
 		// The proofs register the contracts for the proofs of the callers.
 		imports += "import " + LibRoot + ".Proofs." + l + "\n"
+	}
+	for _, m := range modules {
+		imports += "import " + m + "\n"
 	}
 	res.Deps = deps
 	res.State = len(t.stateFields()) > 0 || len(t.packageViews) > 0
@@ -2777,7 +2790,12 @@ func (t *translator) checkUnusedDirectives() {
 				continue
 			}
 			for _, c := range g.List {
-				if strings.HasPrefix(c.Text, "//lean:") {
+				if _, ok := importLine(f, g, c); ok {
+					continue
+				}
+				if strings.HasPrefix(c.Text, "//lean:import") {
+					t.errorf(c.Pos(), "//lean:import is permitted only before the package clause")
+				} else if strings.HasPrefix(c.Text, "//lean:") {
 					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}
 			}
