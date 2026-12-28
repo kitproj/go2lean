@@ -2086,7 +2086,7 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 				return fmt.Sprintf("(.var %d)", res)
 			}
 			// No read on the right side: one expression, as before.
-			sf.code, sf.pos, sf.fixups = sf.code[:at], sf.pos[:at], sf.fixups[:fixups-1]
+			sf.code, sf.pos, sf.at, sf.fixups = sf.code[:at], sf.pos[:at], sf.at[:at], sf.fixups[:fixups-1]
 			sf.nlocals = locals
 			if e.Op == token.LAND {
 				return "(.mul (.not (.not " + x + ")) (.not (.not " + y + ")))"

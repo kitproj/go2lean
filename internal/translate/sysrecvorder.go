@@ -26,6 +26,10 @@ import (
 // no result, and there is room for it: the receive that made the room is
 // before it. The default case of a select is issue #941.)
 //
+// A send and a close of one channel that only such a result orders are not found
+// (issue #1378): Go's race detector reports them, and they are no race on a
+// variable.
+//
 // So a program is an error if it has all of these:
 //
 //   - a receive from a buffered channel whose value is used, or whose ok is
@@ -176,6 +180,11 @@ type sysCode struct {
 	defs  map[int][]sysTerm // the values of each variable; the head is "" for one that is not known
 	made  map[int][]int     // the instructions that make a thing for a variable
 	read  map[int]bool      // the variables that the function reads
+}
+
+// buffers says that the function makes a channel with a buffer.
+func (c *sysCode) buffers() bool {
+	return slices.ContainsFunc(c.code, func(x sysTerm) bool { return x.head == ".makeChan" && x.num(1) > 0 })
 }
 
 // sysEnv is a function at one way to it, with what its arguments are.
@@ -462,9 +471,12 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 		}
 		o.nodes = append(o.nodes, at)
 	}
+	if !slices.ContainsFunc(o.fns, (*sysCode).buffers) {
+		return
+	}
 	o.walk(0, nil, nil, []int{0})
 	if o.paths > maxSysPaths {
-		t.unsupported(fns[0].fd, "a concurrent program with so many calls of functions in functions")
+		t.unsupported(fns[0].fd, "a concurrent program with a channel that has a buffer and with so many calls of functions in functions")
 		return
 	}
 	any := func(*sysThing) bool { return true }
@@ -473,14 +485,30 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 			return slices.ContainsFunc(bs, func(b sysUse) bool { return conflict(a, b) && o.parallel(a, b, kind, any) })
 		})
 	}
-	if !race(o.cells, o.cells, "cell", func(a, b sysUse) bool { return a.write && !(a.atomic && b.atomic) }) &&
-		!race(o.adds, o.waits, "wg", func(a, b sysUse) bool { return true }) {
+	cells := race(o.cells, o.cells, "cell", func(a, b sysUse) bool { return a.write && !(a.atomic && b.atomic) })
+	wgs := race(o.adds, o.waits, "wg", func(a, b sysUse) bool { return true })
+	var with, fix string
+	switch {
+	case cells && wgs:
+		with = "shared memory, and with an Add and a Wait of a WaitGroup in two goroutines"
+		fix = "share the memory with sync/atomic operations only and call Add before the go statement of the goroutine that calls Wait"
+	case cells:
+		with = "shared memory"
+		fix = "share the memory with sync/atomic operations only"
+	case wgs:
+		with = "an Add and a Wait of a WaitGroup in two goroutines"
+		fix = "call Add before the go statement of the goroutine that calls Wait"
+	default:
 		return
 	}
 	closed := func(th *sysThing) bool {
 		return slices.ContainsFunc(o.closes, func(c sysUse) bool {
 			return c.h.any || o.all || slices.ContainsFunc(c.h.refs, func(r sysRef) bool { return r.thing == th })
 		})
+	}
+	known := func(u sysUse) sysUse {
+		u.h.any = false
+		return u
 	}
 	var seen []ast.Node
 	for _, r := range o.recvs {
@@ -489,8 +517,15 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 			continue
 		}
 		seen = append(seen, r.at)
-		t.unsupportedFix(r.at, "the result of a receive from a buffered channel that another goroutine receives from too, in a concurrent program with shared memory",
-			"the result of this receive (its value, its ok, or the end of a range), in a concurrent program with shared memory: the channel has a buffer, and another goroutine receives from it too. The result can show that the other goroutine has received before, and Go does not order the two receives, so there can be a data race that go2lean does not see",
-			"Use a channel with no buffer, or receive from it in one goroutine only, or do not use the result, or share the memory with sync/atomic operations only. See https://github.com/kitproj/go2lean/issues/1348")
+		other := "the channel has a buffer, and another goroutine receives from it too"
+		one := "receive from it in one goroutine only"
+		if !slices.ContainsFunc(o.recvs, func(q sysUse) bool { return o.parallel(known(r), known(q), "chan", shows) }) {
+			// One of the two channels can be each channel.
+			other = "the channel can have a buffer, and another goroutine can receive from it too (this channel or the other one comes from a field, a slice, a map or a result of a function, so go2lean takes it as each channel with a buffer in the program)"
+			one = "receive from the variable that make gives, or from a parameter that gets it, and not from the field, in one goroutine only"
+		}
+		t.unsupportedFix(r.at, "the result of a receive from a buffered channel that another goroutine receives from too, in a concurrent program with "+with,
+			"the result of this receive (its value, its ok, or the end of a range), in a concurrent program with "+with+": "+other+". The result can show that the other goroutine has received before, and Go does not order the two receives, so there can be a data race that go2lean does not see",
+			"Use a channel with no buffer, or "+one+", or do not use the result, or "+fix+". See "+IssueURL(1348))
 	}
 }

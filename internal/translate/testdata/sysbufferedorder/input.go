@@ -297,3 +297,25 @@ func Context() {
 		panic("1")
 	}
 }
+
+type pipe struct{ in, out chan int }
+
+// FieldVariables: each goroutine receives from the variable of the channel, and
+// not from the field.
+//
+//lean:system
+func FieldVariables() {
+	x := 0
+	in, out := make(chan int, 1), make(chan int, 1)
+	p := &pipe{in: in, out: out}
+	go func() {
+		v := <-in
+		x = v
+		p.out <- v
+	}()
+	p.in <- 1
+	v := <-out
+	if v != x {
+		panic("x")
+	}
+}

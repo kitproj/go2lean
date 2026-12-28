@@ -388,4 +388,39 @@ def Context.system : Conc.Sys := { main := 0, funcs := [
       .send (.var 3) (.lit 1),
       .ret []] }] }
 
+/-- The concurrent program that `FieldVariables` starts (input.go:307): a state machine. -/
+def FieldVariables.system : Conc.Sys := { main := 0, funcs := [
+  { name := "FieldVariables", nlocals := 15,
+    pos := ["input.go:308", "input.go:308", "input.go:309", "input.go:309", "input.go:309", "input.go:309", "input.go:310", "input.go:310", "input.go:310", "input.go:310", "input.go:310", "input.go:311", "input.go:316", "input.go:316", "input.go:317", "input.go:318", "input.go:318", "input.go:319", "input.go:318", "input.go:321"],
+    code := [
+      .assign 1 (.lit 0),
+      .alloc 0 [(.var 1)],
+      .makeChan 2 1,
+      .makeChan 3 1,
+      .assign 4 (.var 2),
+      .assign 5 (.var 3),
+      .assign 8 (.var 4),
+      .assign 9 (.var 5),
+      .alloc 10 [(.var 8), (.var 9)],
+      .assign 6 (.add (.var 10) (.lit 0)),
+      .assign 7 (.add (.var 10) (.lit 1)),
+      .spawn 1 [(.var 4), (.var 0), (.var 6), (.var 7)],
+      .load 11 (.var 6) false,
+      .send (.var 11) (.lit 1),
+      .recv (.var 5) 12 13,
+      .load 14 (.var 0) false,
+      .jz (.not (.eq (.var 12) (.var 14))) 19,
+      .panic,
+      .jmp 19,
+      .ret []] },
+  { name := "func", nlocals := 8,
+    pos := ["input.go:312", "input.go:313", "input.go:313", "input.go:314", "input.go:314", "input.go:315"],
+    code := [
+      .recv (.var 0) 4 5,
+      .assign 6 (.var 4),
+      .store (.var 1) (.var 6) false,
+      .load 7 (.var 3) false,
+      .send (.var 7) (.var 4),
+      .ret []] }] }
+
 end sysbufferedorder

@@ -531,3 +531,105 @@ func PoolWithLock() {
 	<-done
 	<-done
 }
+
+// AfterCondition: the error is at the receive, also after conditions with &&
+// and || that the model has in one expression.
+//
+//lean:system
+func AfterCondition() {
+	x := 0
+	a, b := 1, 2
+	ch := make(chan int, 2)
+	done := make(chan int)
+	if a == 1 && b == 2 || a == 3 {
+		ch <- 1
+	}
+	ch <- 2
+	go func() {
+		x = 1
+		<-ch
+		done <- 1
+	}()
+	r := 0
+	v := <-ch
+	if v == 2 {
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// AddVariable: the number of the Add is not a constant.
+//
+//lean:system
+func AddVariable() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 2)
+	done := make(chan int)
+	ch <- 1
+	ch <- 2
+	n := 0
+	for i := 0; i < 1; i++ {
+		n++
+	}
+	go func() {
+		wg.Add(n)
+		<-ch
+		wg.Done()
+		done <- 1
+	}()
+	if v := <-ch; v == 2 {
+		wg.Wait()
+	}
+	<-done
+}
+
+type source struct{ in chan int }
+
+// CloseField: the program closes the channel through a field.
+//
+//lean:system
+func CloseField() {
+	x := 0
+	ch := make(chan int, 1)
+	s := &source{in: ch}
+	done := make(chan int)
+	ch <- 1
+	close(s.in)
+	go func() {
+		x = 1
+		<-ch
+		done <- 1
+	}()
+	r := 0
+	if _, ok := <-ch; !ok {
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+type pipe struct{ in, out chan int }
+
+// TwoFields has no data race: each channel has one receiver, but the program
+// receives from the fields.
+//
+//lean:system
+func TwoFields() {
+	x := 0
+	p := &pipe{in: make(chan int, 1), out: make(chan int, 1)}
+	go func() {
+		v := <-p.in
+		x = v
+		p.out <- v
+	}()
+	p.in <- 1
+	v := <-p.out
+	if v != x {
+		panic("x")
+	}
+}
