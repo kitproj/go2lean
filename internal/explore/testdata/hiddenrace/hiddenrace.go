@@ -1,7 +1,8 @@
 // Package hiddenrace has programs where the default case of a select runs
 // because a buffered channel is full or empty (issue #941). In Go, this puts no
 // order between the goroutines. The end of the name of each program says what
-// the search must find, and Go's race detector agrees, but for NeverFull.
+// the search must find, and Go's race detector agrees, but for NeverFull and
+// LateReader.
 package hiddenrace
 
 import (
@@ -329,5 +330,338 @@ func NoRaceOK() {
 	<-done
 	if bad != 0 {
 		panic("bad")
+	}
+}
+
+// UnlockRace: the default case unlocks what the goroutine has locked. Go orders
+// no Lock before the Unlock of another goroutine.
+//
+//lean:system
+func UnlockRace() {
+	x := 0
+	var mu sync.Mutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.Lock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		mu.Unlock()
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// UnlockOK: the same, and the default case waits for the goroutine.
+//
+//lean:system
+func UnlockOK() {
+	x := 0
+	var mu sync.Mutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.Lock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+		<-done
+	default:
+		mu.Unlock()
+		<-done
+		r = x
+	}
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// RWUnlockRace: the same as UnlockRace with the writer of an RWMutex.
+//
+//lean:system
+func RWUnlockRace() {
+	x := 0
+	var mu sync.RWMutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.Lock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		mu.Unlock()
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// RWUnlockOK: the same, and the default case waits for the goroutine.
+//
+//lean:system
+func RWUnlockOK() {
+	x := 0
+	var mu sync.RWMutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.Lock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+		<-done
+	default:
+		mu.Unlock()
+		<-done
+		r = x
+	}
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// RUnlockRace: the same as UnlockRace with a reader of an RWMutex.
+//
+//lean:system
+func RUnlockRace() {
+	x := 0
+	var mu sync.RWMutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.RLock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		mu.RUnlock()
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// RUnlockOK: the same, and the default case waits for the goroutine.
+//
+//lean:system
+func RUnlockOK() {
+	x := 0
+	var mu sync.RWMutex
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		mu.RLock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+		<-done
+	default:
+		mu.RUnlock()
+		<-done
+		r = x
+	}
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// DoneRace: the default case has the Done for the Add of the goroutine. Go
+// orders no Add before a Done.
+//
+//lean:system
+func DoneRace() {
+	x := 0
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		wg.Add(1)
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		wg.Done()
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// DoneOK: the same, and the default case waits for the goroutine.
+//
+//lean:system
+func DoneOK() {
+	x := 0
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		wg.Add(1)
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+		<-done
+	default:
+		wg.Done()
+		<-done
+		r = x
+	}
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// AddBackRace: the default case takes back the Add of the goroutine and its own
+// one, so the counter is 0 at the Wait.
+//
+//lean:system
+func AddBackRace() {
+	x := 0
+	var wg sync.WaitGroup
+	wg.Add(1)
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		wg.Add(1)
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		wg.Add(-2)
+		wg.Wait()
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// AddMoreRace: the counter has room for the last Add only after the Add of the
+// goroutine.
+//
+//lean:system
+func AddMoreRace() {
+	x := 0
+	var wg sync.WaitGroup
+	wg.Add(2147483647)
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		wg.Add(-2147483647)
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		wg.Add(1)
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// LateReader has a data race in the memory model of Go, and the race detector
+// does not report it: the RUnlock is ordered before the Lock of the second
+// goroutine, but that Lock is not ordered before the Unlock in the default case,
+// so nothing orders the RUnlock before the last Lock.
+//
+//lean:system
+func LateReader() {
+	x := 0
+	var mu sync.RWMutex
+	ch := make(chan int, 1)
+	reading := make(chan int, 1)
+	done := make(chan int, 2)
+	go func() {
+		mu.RLock()
+		reading <- 1
+		x = 1
+		mu.RUnlock()
+		done <- 1
+	}()
+	<-reading
+	go func() {
+		mu.Lock()
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		mu.Unlock()
+		mu.Lock()
+		r = x
+		mu.Unlock()
+	}
+	<-done
+	<-done
+	if r > 1 {
+		panic("r")
 	}
 }

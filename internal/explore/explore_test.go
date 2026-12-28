@@ -415,15 +415,16 @@ func TestSyncRules(t *testing.T) {
 
 // TestHiddenRace checks the data races that only the default case of a select
 // shows (issue #941): the end of the name of each program says what the search
-// must find. NeverFull has no race in Go, and the check rejects it.
+// must find. NeverFull has no race in Go, and the check rejects it. LateReader
+// has one that the race detector does not report.
 func TestHiddenRace(t *testing.T) {
 	dir := filepath.Join("testdata", "hiddenrace")
 	res, err := Run(dir, lean(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 12 {
-		t.Errorf("%d programs, want 12", len(res))
+	if len(res) != 23 {
+		t.Errorf("%d programs, want 23", len(res))
 	}
 	for _, r := range res {
 		want := "DATA RACE\nthat the default case of a select hides"

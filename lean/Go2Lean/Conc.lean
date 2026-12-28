@@ -722,13 +722,38 @@ nothing. So in `go func() { x = 1; ch <- 1 }()` with
 and in the states of `Reachable` the write is always before the read.
 
 Take a run with two conflicting uses that Go does not order, and keep only the
-operations that Go orders before one of them. That is a run too, if a `default`
-case can run though the send that filled the channel is not in it. Here it can. A
-program that never has the full channel can then have a race here and none in
-Go: the check rejects it. -/
+operations that Go orders before one of them. The search has to find that run
+too. An operation that is not kept can be one that the run needs in the model:
+
+- The send (or the receive) of another goroutine that filled (or emptied) the
+  channel before a `default` case. So here the `default` case can run without it.
+- The `Lock`, `RLock` or `Add` of another goroutine before an `Unlock`,
+  `RUnlock` or `Done`: Go orders an `Unlock` before the next `Lock`, and not a
+  `Lock` before its `Unlock`. So here an operation that has no `Lock` goes on,
+  and is no panic. After an `Unlock` of an `RWMutex` no reader has the lock, also
+  if the `RUnlock` of a reader is not kept: Go orders it only before the `Lock`
+  that this `Unlock` ends. A counter of a `WaitGroup` does not go below 0.
+- A `Done` of another goroutine before an `Add`: the counter can then be too
+  large here, and that is no panic.
+
+In a program with no panic, the last two can come only after such a `default`
+case. A program that never has the full channel can then have a race here and
+none in Go: the check rejects it. -/
 def hiddenStep (sys : Sys) (s : St) (i : Nat) (p : Proc) : List St :=
+  let ev := fun (e : Expr) => idx (e.int p.locals)
   match instrOf sys p with
   | .select cases (some t) => if hidesDefault sys s i p cases then [setProc s i (goto sys p t)] else []
+  | .unlock mu => if s.mutexes.getD (ev mu) false then [] else [setProc s i (advanceIn sys p)]
+  | .rwUnlock mu =>
+    if (s.rwMutexes.getD (ev mu) default).writer == .held then []
+    else [setProc { s with rwMutexes := s.rwMutexes.set (ev mu) default } i (advanceIn sys p)]
+  | .runlock mu =>
+    if (s.rwMutexes.getD (ev mu) default).readers = 0 then [setProc s i (advanceIn sys p)] else []
+  | .wgAdd wg n =>
+    let v := s.wgs.getD (ev wg) 0 + n.int p.locals
+    if v < 0 || 2147483647 < v then
+      [setProc { s with wgs := s.wgs.set (ev wg) (max v 0) } i (advanceIn sys p)]
+    else []
   | _ => []
 
 /-- The steps of `hiddenStep` for each goroutine. -/
