@@ -709,8 +709,7 @@ type translator struct {
 	// reslice, and capHidden of those where the model can lose its error
 	// (reslice.go), once they are computed.
 	capTaint, capHidden map[types.Object]bool
-	// capByName gives the methods of the package by name.
-	capByName      map[string][]types.Object
+	// capTypeMethods gives the methods of each type of the package.
 	capTypeMethods map[types.Object][]types.Object
 	fset           *token.FileSet
 	files          []*ast.File
@@ -1664,7 +1663,7 @@ func (t *translator) hasMember(named *types.Named, name string) bool {
 
 // leanMadeNames are the names that Lean makes in the namespace of a
 // structure (a struct) or of an inductive type (the sum type of an
-// interface), as Lean 4.36 makes them. The names with a number
+// interface), as Lean 4.37 makes them. The names with a number
 // (`rec_1`, `below_1`, `brecOn_1`, `_sizeOf_1`) are in madeName.
 var leanMadeNames = map[string]bool{
 	"mk": true, "rec": true, "recOn": true, "casesOn": true, "noConfusion": true, "noConfusionType": true,
