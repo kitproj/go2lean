@@ -26,7 +26,7 @@ import (
 // so paramUses reads the body of each function of the program in this way.
 
 // memUse is what a function can do with the memory of a parameter.
-type memUse uint32
+type memUse uint16
 
 const (
 	usedWrite  memUse = 1 << iota // it can write it
@@ -64,11 +64,6 @@ const (
 	// numbers that the parameter is, or has in it. An argument with another slice there,
 	// such as one of an array next to a pointer, can have an address there (offsetUse).
 	usedOffset
-	// usedReads: the function has no body, and its //lean:reads line names the parameter.
-	// The line says nothing of a call that breaks the requires lines, and no proof shows
-	// that a body that go2lean only reads has no such call. So there it is a write
-	// (calleeUse).
-	usedReads
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -220,12 +215,6 @@ func (t *translator) findParamUses() {
 		uses := make([]memUse, len(ps))
 		if fd.Body != nil {
 			flows = append(flows, t.newBodyFlow(fd))
-			reads := namesIn(fd, "reads")
-			for i, p := range ps {
-				if reads[p.Name()] != nil {
-					uses[i] = usedReads
-				}
-			}
 		} else {
 			for i, p := range ps {
 				uses[i] = t.paramUse(fn, i) // not known: fn has no uses yet
@@ -1399,9 +1388,6 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		if use&usedAway != 0 {
 			use |= b.lost() // this body can take it from there
-		}
-		if use&usedReads != 0 {
-			use |= usedWrite
 		}
 		// An opaque part of the parameter holds the memory of e, if e is not a
 		// parameter with the same type.
