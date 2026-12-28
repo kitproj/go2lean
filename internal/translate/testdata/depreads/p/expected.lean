@@ -54,4 +54,16 @@ abbrev CallsNext.spec : Prop :=
   ∀ (src : (Slice UInt8)),
     ⦃ fun _ => 0 < (src.size : Int) ⦄ CallsNext src ⦃ fun src' _ => ((src'.at! (Int.toNat 0)).toNat : Int) = ((src.at! (Int.toNat 0)).toNat : Int) ⦄
 
+/-- `func AnyWrap(src []byte)` (p.go:32) -/
+def AnyWrap (src : (Slice UInt8)) : GoIO (Slice UInt8) := do
+  let mut src_1 := src
+  let r ← wrap src_1
+  src_1 := r
+  return src_1
+
+/-- The contract of `AnyWrap`. -/
+abbrev AnyWrap.spec : Prop :=
+  ∀ (src : (Slice UInt8)),
+    ⦃ fun _ => 0 < (src.size : Int) ⦄ AnyWrap src ⦃ fun src' _ => 0 < (src'.size : Int); GoError.mayPanic ⦄
+
 end p
