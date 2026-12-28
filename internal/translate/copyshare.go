@@ -435,6 +435,8 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 					continue
 				}
 				switch {
+				case len(n.Lhs) == len(n.Rhs) && t.readStore(l, n.Rhs[i]):
+					// The pairs follow it (readfield.go).
 				case len(n.Lhs) == len(n.Rhs):
 					store(n.Rhs[i], 0, n, l, nil, global)
 				case len(n.Rhs) == 1:
@@ -1446,6 +1448,9 @@ func (sc *sharedCopies) check(w writeAt) (rule string, through bool) {
 		for _, c := range sc.originsOf(v) {
 			if c.root != root || w.level <= c.level || !overlaps(c.path, path) || !sc.after(v, c, w) {
 				continue
+			}
+			if !c.call && c.src != nil && t.readSelector(unslice(c.src)) {
+				continue // v := b.in: nothing writes the elements through b
 			}
 			// An append writes past the length of the place: only a copy
 			// that can be longer sees it (b := append(a, v), or the

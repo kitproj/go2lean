@@ -626,6 +626,7 @@ type translator struct {
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
+	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
@@ -725,8 +726,11 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
-	contextErrsChecked bool // contextErrChanges has looked at the package
-	sysDone            bool // the concurrent program calls the method Done of a context
+	contextErrsChecked bool           // contextErrChanges has looked at the package
+	httpErrsChecked    bool           // httpErrChanges has looked at the package
+	httpEnvChecked     bool           // httpEnvChanges has looked at the package
+	sysHTTP            sysHTTPProgram // checked local HTTP servers
+	sysDone            bool           // the concurrent program calls the method Done of a context
 	sysByObj           map[types.Object]*ast.FuncDecl
 	sysCells           map[types.Object]bool
 	sysAssigned        map[types.Object]bool

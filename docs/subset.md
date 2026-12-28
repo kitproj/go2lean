@@ -273,6 +273,37 @@ The same rules apply to maps: a copy of a map variable, a return of a map parame
 
 `docs/design/shared-memory.md` is the design that will accept most of these uses. `go2lean needs` gives, for each use, the rule of the design that would accept it (see section 3 of `docs/tutorial.md`).
 
+## A field that is only read
+
+A reader often keeps the slice that it gets: `b.in = in`. In Go the two are one memory, and the model has two copies, so this is an error unless go2lean knows that the copies stay equal. With `//lean:reads` on the field it checks that:
+
+```go
+type bitReader struct {
+	in  []byte //lean:reads
+	off uint
+}
+
+//lean:requires b != nil
+//lean:ensures b != nil && len(b.in) == len(in)
+func (b *bitReader) init(in []byte) {
+	b.in = in
+	b.off = uint(len(in))
+}
+```
+
+- **Nothing writes the elements through the field.** Reads are permitted: `b.in[i]`, `len`, `range`, a part of it with a new name (`v := b.in[i:]`), an argument of a function that only reads it, and the source of `copy` and `append`. These are errors: a write (`b.in[0] = 1`, `clear(b.in)`, `append(b.in, 1)`), a store of the slice in another place, and a return of it. So is the address of an element, except in a new local pointer that the function only reads through (`p := &b.in[0]`).
+- **Nothing writes them through another name while the field can be read.** `r.init(src); src[0] = 1; r.next()` is an error. After the last read of `r`, a write of `src` is permitted. The caller of `init` has the same check, and so has a copy of the struct, a struct that holds it, and a slice of them.
+- **In a `//lean:trusted` function**, the body can give the field, an address in it, or the struct to assembly. The line is then a promise: no call of the assembly writes the elements. Go code in the body can read an element through such an address, also at an offset (`*(*byte)(unsafe.Add(unsafe.Pointer(&b.in[0]), i))`). A write is an error, and so is a store of the address in a variable.
+
+The field must be a slice of numbers or booleans, with a name that is not exported. go2lean follows it only in its package, so these are errors too:
+
+- an exported function, a method that an interface can call, or a function literal that is used as a value, if it puts the memory of a parameter in the field of another one, and an exported function that gives back a value with that memory: make it a method that is not exported, or copy the slice there;
+- a value with such a field in an interface, a channel, a `go` or `defer` statement, a function literal, a type argument, a panic, or a call of the library, and a conversion of it to a type with other fields;
+- a variable of the package that shares memory with the field;
+- a package with `//lean:system` or `//lean:heap`.
+
+A copy of a pointer to the struct (`s.br = br`) has the usual rules: the line is about the elements, and not about the struct.
+
 ## Function values
 
 A function type `func(A, B) C` is `Option (A → B → GoM C)`: `none` is nil, `some g` is a function `g` of Lean that can panic, and a call of nil panics (see "Nil"). A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result, a local variable and a field of a struct (see "Function values in structs" below). It cannot be an element of a slice, a map, an array or a pointer.
@@ -571,6 +602,8 @@ These are errors:
 ## Loops
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done.
+
+An invariant must hold before the loop, after each pass, and at a plain `break`. At a `break` it speaks of the values that the variables have there, without the post statement. If a fact does not hold at a `break`, give the invariant the condition under which it holds (`!found ==> i <= n`), or make it a fact that is true at both ends. An invariant need not hold at a `return` in the loop (see below), or at a jump out of an outer loop (see "Labels and goto").
 
 **Range over a call** (issue #68). `for i, v := range f(x)` calls `f` one time, before the loop, as Go does, and the loop reads the slice, the array, the map or the string that it gives (or a part of it, `f(x)[1:]`). In Go the loop reads the elements from the memory of the result at each pass, and in the model from the value of the result. These differ only if the result shares memory with an argument (`t.Items()`, where `Items` returns `t.items`) and the body writes it. So these are errors when the result can share memory with an argument (the check of "Copies that share memory" finds this): a write in the body to the memory of the argument (`t.items[1] = 9`, `fill(t.items)`, `delete(t.m, k)`), and, if the value can share memory (a pointer, or a slice, a map or a struct with one), a write through the value (`v.x = 1`, `v.Set(1)`) or a use of it, or of a part of it, that can share memory, other than `==`, `!=`, `len` and `cap` (`q := v`, `t.last = v`, `return v`). A read through the value (`v.x`, `v.items[0]`) is not an error. The result of a function of the standard library (`strings.Fields(s)`) is new memory, so its loop has no such rule.
 
@@ -1093,6 +1126,10 @@ A function with `//lean:system` in its doc comment starts a concurrent program. 
   - Panics, as in Go: `Done` and `Err` of a nil context, `WithCancel` of a nil parent, and a call of a nil `CancelFunc` (for `defer cancel()`, at the return).
   - An error is `nil`, `ctx.Err()`, `context.Canceled` or `context.DeadlineExceeded`, and can be used with `==`, `!=` and `errors.Is`. Another error is not accepted (`errors.New`, a type of the program with an `Error` method in a concurrent program that has values of the type `error`), and nor is `err.Error()` or a change of `context.Canceled` in the package, in a package that it imports or in another file of the module.
   - Not accepted: `WithTimeout` and `WithDeadline` (#710), `WithValue`, `WithoutCancel`, `WithCancelCause`, `Cause`, `AfterFunc`, `ctx.Value`, `ctx.Deadline`, a context type of the program, a function literal as a `CancelFunc`, and `go cancel()` (use `go func() { cancel() }()`). A context in a `//lean:always` condition can only be compared with another context.
+- **Local HTTP servers** (#928). In a concurrent function, use `mux := http.NewServeMux()`, optional `mux.HandleFunc` registrations, and `s := &http.Server{Handler: mux}` in that order in the top-level block. Patterns are constant literal path segments, optionally ending in one named wildcard, or `"/"`. Handler arguments are literals. `Addr` and an inline `BaseContext` that returns an unchanged local context are optional. Call `s.ListenAndServe()` once in that block. Call `s.Shutdown(ctx)` at most once there or in a direct `go func() { … }()`. The mux and server can only be used in these operations.
+  - An already shut down server returns `http.ErrServerClosed`. Otherwise listen can fail, wait for shutdown, or run requests before it returns. Shutdown before listener registration succeeds even with a cancelled context. A registered server can return nil, return a listener error, or wait on active connections and return the context error. The model can report a deadlock while waiting for the network and cannot prove `//lean:terminates` for a system with a server.
+  - Each handler uses its server-provided writer directly. It can set constant headers, write constant text with `w.Write` or `fmt.Fprintf`, and call `http.Error` with a constant error status. A write can succeed or fail independently. Its count must be discarded. A fresh local write error can be tested against nil and its message can be passed to `http.Error` under a non-nil guard. The model runs the handler's branches and returns, with zero or more requests. A proof cannot inspect the wire response, request fields or route selection. Captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
+  - The listener and server use the standard resolver, logger and response values. Programs that can install callbacks through `net.DefaultResolver`, `log.Default`, `log.SetOutput`, `slog.SetDefault`, or replacements for the supported response error variables and `io.Discard` are rejected. A direct `log.SetOutput` to a standard file such as `os.Stdout` is allowed in setup outside the system. Assigning or taking the address of `http.ErrServerClosed` is also an error. For other system-level setup the same trust assumptions apply as elsewhere in the standard library model.
 - `go func() { … }()` starts a function literal. The literal can use the variables of the function around it. A variable that no code assigns after its declaration is given to the literal as a value, so it costs no state; a loop variable is one of these (Go 1.22 makes a new one for each iteration).
 - **Integers** wrap at the size of their type (`int` and `uint` have 64 bits), as in Go. The operators are `+`, `-` and `*`, and the comparisons. The arithmetic of a `//lean:always` condition is exact, and does not wrap.
 - **Assignments.** `_ = e` computes `e`: `_ = <-ch` waits, and `_ = x` is a read of `x`. `i, xs[i] = 1, 2` uses the `i` of before the assignment, also with a call, a receive or a map lookup on the right side (`i, xs[i] = f()`), for an `i` that no other goroutine and no pointer can reach: for a shared one, see the order of evaluation below. An assignment that replaces a slice or a map and then writes a part of it (`xs, xs[0] = ys, 1`, where Go writes the old slice) is an error, and so is a case of a `select` with a part of a variable as its second target (`case i, xs[i] = <-ch:`), or with an index or a pointer from shared memory. A `range` computes its value once: a body that changes the loop variable, or the variable of the channel, changes no iteration. `range` over a string, `range` over a slice that the loop changes (also `delete(m, k)` in a `range` over `m[k]`), and a loop variable that is a struct with a lock in it or a shared one are errors. `+=` is for integers only, and not for strings.
