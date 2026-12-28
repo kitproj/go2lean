@@ -2953,7 +2953,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 			case *ast.SliceExpr:
 				impure = true
 			case *ast.BinaryExpr:
-				impure = impure || f.t.nilInput(n)
+				impure = impure || f.t.inputCompare(n)
 			}
 			return !impure
 		})
