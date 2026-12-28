@@ -147,6 +147,22 @@ func Find(s []int, x int) (at int, err error) {
 	}
 }
 
+// Labels has a goto after the defer.
+//
+//lean:ensures err == nil ==> 0 <= at && at < len(s) && s[at] == x
+func Labels(s []int, x int) (at int, err error) {
+	defer recoverBlock(&err)
+	i := 0
+	//lean:invariant 0 <= i && i <= len(s)
+	//lean:decreases len(s) - i
+again:
+	if s[i] != x {
+		i++
+		goto again
+	}
+	return i, nil
+}
+
 type tables struct {
 	hash  [4]uint16
 	n     int
@@ -174,6 +190,51 @@ func Outer(i int) int {
 		return int(t.hash[3])
 	}
 	return t.n
+}
+
+// Until copies to the first zero, and returns in the loop.
+//
+//lean:ensures len(dst) == len(old(dst))
+//lean:ensures err == nil ==> 0 <= n && n <= len(src) && n <= len(dst)
+//lean:ensures err == nil ==> forall k int :: 0 <= k && k < n ==> dst[k] == src[k] && src[k] != 0
+//lean:ensures err != nil ==> n == 0 && len(src) > len(dst)
+func Until(dst, src []byte) (n int, err error) {
+	defer recoverBlock(&err)
+	//lean:invariant 0 <= i && i <= len(src) && i <= len(dst) && len(dst) == len(old(dst))
+	//lean:invariant forall k int :: 0 <= k && k < i ==> dst[k] == src[k] && src[k] != 0
+	//lean:decreases len(src) - i
+	for i := 0; i < len(src); i++ {
+		if src[i] == 0 {
+			return i, nil
+		}
+		dst[i] = src[i]
+	}
+	return len(src), nil
+}
+
+// Grid jumps out of an outer loop.
+//
+//lean:ensures err == nil ==> n >= 0
+func Grid(a, b []int) (n int, err error) {
+	defer recoverBlock(&err)
+	c := 0
+	//lean:invariant 0 <= c && c <= i && 0 <= i && i <= len(a)
+	//lean:decreases len(a) - i
+outer:
+	for i := 0; i < len(a); i++ {
+		//lean:invariant 0 <= c && c <= i && 0 <= i && i < len(a) && 0 <= j
+		//lean:decreases 10 - j
+		for j := 0; j < 10; j++ {
+			if a[i] == b[j] {
+				c++
+				continue outer
+			}
+			if b[j] == 7 {
+				break outer
+			}
+		}
+	}
+	return c, nil
 }
 
 // hashes is a generic struct: a panic keeps the length of slots, and the

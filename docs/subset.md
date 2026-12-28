@@ -273,6 +273,37 @@ The same rules apply to maps: a copy of a map variable, a return of a map parame
 
 `docs/design/shared-memory.md` is the design that will accept most of these uses. `go2lean needs` gives, for each use, the rule of the design that would accept it (see section 3 of `docs/tutorial.md`).
 
+## A field that is only read
+
+A reader often keeps the slice that it gets: `b.in = in`. In Go the two are one memory, and the model has two copies, so this is an error unless go2lean knows that the copies stay equal. With `//lean:reads` on the field it checks that:
+
+```go
+type bitReader struct {
+	in  []byte //lean:reads
+	off uint
+}
+
+//lean:requires b != nil
+//lean:ensures b != nil && len(b.in) == len(in)
+func (b *bitReader) init(in []byte) {
+	b.in = in
+	b.off = uint(len(in))
+}
+```
+
+- **Nothing writes the elements through the field.** Reads are permitted: `b.in[i]`, `len`, `range`, a part of it with a new name (`v := b.in[i:]`), an argument of a function that only reads it, and the source of `copy` and `append`. These are errors: a write (`b.in[0] = 1`, `clear(b.in)`, `append(b.in, 1)`), a store of the slice in another place, and a return of it. So is the address of an element, except in a new local pointer that the function only reads through (`p := &b.in[0]`).
+- **Nothing writes them through another name while the field can be read.** `r.init(src); src[0] = 1; r.next()` is an error. After the last read of `r`, a write of `src` is permitted. The caller of `init` has the same check, and so has a copy of the struct, a struct that holds it, and a slice of them.
+- **In a `//lean:trusted` function**, the body can give the field, an address in it, or the struct to assembly. The line is then a promise: no call of the assembly writes the elements. Go code in the body can read an element through such an address, also at an offset (`*(*byte)(unsafe.Add(unsafe.Pointer(&b.in[0]), i))`). A write is an error, and so is a store of the address in a variable.
+
+The field must be a slice of numbers or booleans, with a name that is not exported. go2lean follows it only in its package, so these are errors too:
+
+- an exported function, a method that an interface can call, or a function literal that is used as a value, if it puts the memory of a parameter in the field of another one, and an exported function that gives back a value with that memory: make it a method that is not exported, or copy the slice there;
+- a value with such a field in an interface, a channel, a `go` or `defer` statement, a function literal, a type argument, a panic, or a call of the library, and a conversion of it to a type with other fields;
+- a variable of the package that shares memory with the field;
+- a package with `//lean:system` or `//lean:heap`.
+
+A copy of a pointer to the struct (`s.br = br`) has the usual rules: the line is about the elements, and not about the struct.
+
 ## Function values
 
 A function type `func(A, B) C` is `Option (A → B → GoM C)`: `none` is nil, `some g` is a function `g` of Lean that can panic, and a call of nil panics (see "Nil"). A function with no parameters takes a `Unit`. A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements). A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic. A function value can be a parameter, a result, a local variable and a field of a struct (see "Function values in structs" below). It cannot be an element of a slice, a map, an array or a pointer.
@@ -571,6 +602,8 @@ These are errors:
 ## Loops
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done.
+
+An invariant must hold before the loop, after each pass, and at a plain `break`. At a `break` it speaks of the values that the variables have there, without the post statement. If a fact does not hold at a `break`, give the invariant the condition under which it holds (`!found ==> i <= n`), or make it a fact that is true at both ends. An invariant need not hold at a `return` in the loop (see below), or at a jump out of an outer loop (see "Labels and goto").
 
 **Range over a call** (issue #68). `for i, v := range f(x)` calls `f` one time, before the loop, as Go does, and the loop reads the slice, the array, the map or the string that it gives (or a part of it, `f(x)[1:]`). In Go the loop reads the elements from the memory of the result at each pass, and in the model from the value of the result. These differ only if the result shares memory with an argument (`t.Items()`, where `Items` returns `t.items`) and the body writes it. So these are errors when the result can share memory with an argument (the check of "Copies that share memory" finds this): a write in the body to the memory of the argument (`t.items[1] = 9`, `fill(t.items)`, `delete(t.m, k)`), and, if the value can share memory (a pointer, or a slice, a map or a struct with one), a write through the value (`v.x = 1`, `v.Set(1)`) or a use of it, or of a part of it, that can share memory, other than `==`, `!=`, `len` and `cap` (`q := v`, `t.last = v`, `return v`). A read through the value (`v.x`, `v.items[0]`) is not an error. The result of a function of the standard library (`strings.Fields(s)`) is new memory, so its loop has no such rule.
 

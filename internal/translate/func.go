@@ -320,6 +320,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for _, p := range f.inout {
 		f.mut[p] = true
 	}
+	f.checkReadFields()
 	f.checkAliasing()
 	f.checkPackageResults()
 	f.checkNetInterfaceWrites()
@@ -2611,6 +2612,9 @@ func (f *funcCtx) checkAliasing() {
 				if len(n.Lhs) == len(n.Rhs) {
 					lhs = n.Lhs[i]
 				}
+				if t.readStore(lhs, r) && f.litOf(n) == nil {
+					continue // the pairs follow it (readfield.go)
+				}
 				if isSliceVar(r) {
 					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
@@ -2699,7 +2703,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
