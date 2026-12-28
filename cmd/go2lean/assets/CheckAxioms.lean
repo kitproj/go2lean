@@ -182,7 +182,7 @@ def main (args : List String) : IO UInt32 := do
   let thms := env.constants.toList.filterMap fun (n, ci) =>
     if isThm ci && !n.isInternalDetail && checked n then some n else none
   -- An axiom F.trusted is a trusted contract if go2lean made it: a module that
-  -- a person wrote, such as a proof file, can use the name too.
+  -- a person wrote (//lean:import, or a proof file) can use the name too.
   let isTrusted : Name → Bool := fun a =>
     a.isStr && a.getString! == "trusted" &&
       match env.getModuleIdxFor? a with
