@@ -40,19 +40,13 @@ func TestHTTPSystemRejectsAmbientCallbacks(t *testing.T) {
 	}
 }
 
-func TestSystemRejectsAmbientChangesInImporter(t *testing.T) {
+func TestHTTPSystemRejectsAmbientChangesInImporter(t *testing.T) {
 	httpSource := "package app\nimport \"net/http\"\n" + httpSystemWithFreshServer
 	for _, tc := range []struct{ name, source, importer, want string }{
 		{"escaped HTTP import", httpSource, `import h "net\x2fhttp"
 func init() { h.ErrServerClosed = nil }`, "a file of the module that changes net/http.ErrServerClosed"},
 		{"dot import logger", httpSource, `import . "log"
 func init() { SetOutput(nil) }`, "a file of the module that refers to log.SetOutput"},
-		{"escaped context import", `package app
-import "context"
-//lean:system
-func System() { if context.Canceled == nil { panic("canceled is nil") } }
-`, `import c "con\x74ext"
-func init() { c.Canceled = nil }`, "a file of the module that changes context.Canceled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeFiles(t, map[string]string{

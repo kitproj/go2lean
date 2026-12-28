@@ -12,6 +12,21 @@ structure word where
   k : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type match struct` -/
+structure «match» where
+  off : Int64 := 0
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type table struct` -/
+structure table where
+  hash : (Slice UInt32) := Slice.ofList (List.replicate 16 0)
+  n : Int64 := 0
+  deriving Repr, DecidableEq
+
+/-- The zero value of `table`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
+instance : Inhabited table := ⟨{}⟩
+
 /-- `type namer interface`: the struct types of the package that implement it, or nil. -/
 inductive namer where
   | nil
@@ -178,5 +193,83 @@ def NameLen : GoM Int64 := do
 /-- The contract of `NameLen`. -/
 abbrev NameLen.spec : Prop :=
   ⦃ True ⦄ NameLen ⦃ fun r => (r.toInt = 3) ∨ (r.toInt = 0) ⦄
+
+/-- `func next(t *table, src []byte, seqs []match, si int) (n int, end int)` (input.go:102), trusted: go2lean did not translate its body. -/
+opaque next (t : (Option table)) (src : (Slice UInt8)) (seqs : (Slice «match»)) (si : Int64) : GoIO (Int64 × Int64 × (Option table) × (Slice UInt8) × (Slice «match»)) :=
+  placeholder "next" fun _ => default
+
+/-- The contract of `next`. -/
+abbrev next.spec : Prop :=
+  ∀ (t : (Option table)) (src : (Slice UInt8)) (seqs : (Slice «match»)) (si : Int64),
+    ⦃ fun _ => ((t ≠ none) ∧ (0 ≤ si.toInt)) ∧ (si.toInt ≤ (src.size : Int)) ⦄ next t src seqs si ⦃ fun (n, «end», t', src', seqs') _ => (((t' ≠ none) ∧ ((seqs'.size : Int) = (seqs.size : Int))) ∧ ((src'.size : Int) = (src.size : Int))) ∧ ((((0 ≤ n.toInt) ∧ (n.toInt ≤ (seqs'.size : Int))) ∧ (si.toInt < «end».toInt)) ∧ («end».toInt ≤ ((src'.size : Int) + 1))) ⦄
+
+/-- The contract of `next` is trusted (//lean:trusted). -/
+axiom next.trusted : next.spec
+go_spec next.trusted
+
+/-- `func put(dst []byte, di int, seqs ...match) int` (input.go:109) -/
+def put (dst : (Slice UInt8)) (di : Int64) (seqs : (Slice «match»)) : GoM (Int64 × (Slice UInt8)) := do
+  let mut dst_1 := dst
+  dst_1 ← dst_1.set di (conv seqs.len : UInt8)
+  return ((di + (1 : Int64)), dst_1)
+
+/-- The contract of `put`. -/
+abbrev put.spec : Prop :=
+  ∀ (dst : (Slice UInt8)) (di : Int64) (seqs : (Slice «match»)),
+    ⦃ 0 ≤ di.toInt ⦄ put dst di seqs ⦃ fun (result, dst') => (((dst'.size : Int) = (dst.size : Int)) ∧ (result.toInt = (di.toInt + 1))) ∧ (di.toInt < (dst'.size : Int)); GoError.onPanic ((dst.size : Int) ≤ di.toInt) ⦄
+
+/-- `func Compress(dst []byte, src []byte) (n int, err error)` (input.go:120) -/
+def Compress (dst : (Slice UInt8)) (src : (Slice UInt8)) : GoIO (Int64 × (Option Go2Lean.Err) × (Slice UInt8) × (Slice UInt8)) := do
+  let world ← get
+  match (← GoIO.recovering "recoveredio.Compress.world" (α := (Int64 × (Option Go2Lean.Err) × (Slice UInt8) × (Slice UInt8))) (do
+        let mut dst_1 := dst
+        let mut src_1 := src
+        let mut n : Int64 := 0
+        let mut err : (Option Go2Lean.Err) := none
+        let mut ret : Option (Int64 × (Option Go2Lean.Err) × (Slice UInt8) × (Slice UInt8)) := none
+        let mut t : table := {}
+        let mut seqs : (Slice «match») := Slice.ofList (List.replicate 4 {})
+        let mut di : Int64 := 0
+        let mut si : Int64 := 0
+        while si < src_1.len
+          invariant done _w =>
+            (ret = none → ((((((0 ≤ si.toInt) ∧ (si.toInt ≤ ((src_1.size : Int) + 1))) ∧ (0 ≤ di.toInt)) ∧ (di.toInt ≤ (dst_1.size : Int))) ∧ ((dst_1.size : Int) = (dst.size : Int))) ∧ ((seqs.size : Int) = 4))) ∧
+              (¬ done → ret = none) ∧
+              (match ret with | none => True | some (n, err, dst', src') => ((dst'.size : Int) = (dst.size : Int)) ∧ ((err = none) → ((0 ≤ n.toInt) ∧ (n.toInt ≤ (dst'.size : Int)))) ∧ ((err ≠ none) → (n.toInt = 0))) ∧
+              (done → ret = none → ¬ (si < src_1.len))
+          decreasing (((src_1.size : Int) + 1) - si.toInt).toNat
+        do
+          let mut k : Int64 := 0
+          let r ← next (some t) src_1 (← seqs.extract 0 seqs.len) si
+          t := r.2.2.1.getD default
+          src_1 := r.2.2.2.1
+          seqs := (← seqs.splice 0 seqs.len r.2.2.2.2)
+          k := r.1
+          si := r.2.1
+          if k = 0 then
+            ret := some (di, (none : Option Go2Lean.Err), dst_1, src_1)
+            break
+          let r_1 ← put dst_1 di (← seqs.slice 0 k)
+          dst_1 := r_1.2
+          di := r_1.1
+        match ret with
+        | some retv => return retv
+        | none => pure ()
+        return (di, (none : Option Go2Lean.Err), dst_1, src_1))) with
+  | some (rv, rv_1, dst_2, src_2) =>
+    let r_2 ← «rec» false (some rv_1)
+    return (rv, (r_2.getD default), dst_2, src_2)
+  | none =>
+    let rv_2 : Int64 := 0
+    let rv_3 : (Option Go2Lean.Err) := none
+    let dst_3 : (Slice UInt8) := Slice.lost "recoveredio.Compress.dst" (dst, src, world.tick) dst
+    let src_3 : (Slice UInt8) := Slice.lost "recoveredio.Compress.src" (dst, src, world.tick) src
+    let r_3 ← «rec» true (some rv_3)
+    return (rv_2, (r_3.getD default), dst_3, src_3)
+
+/-- The contract of `Compress`. -/
+abbrev Compress.spec : Prop :=
+  ∀ (dst : (Slice UInt8)) (src : (Slice UInt8)),
+    ⦃ fun _ => ((dst.size : Int) < 1099511627776) ∧ ((src.size : Int) < 1099511627776) ⦄ Compress dst src ⦃ fun (n, err, dst', src') _ => ((dst'.size : Int) = (dst.size : Int)) ∧ ((err = none) → ((0 ≤ n.toInt) ∧ (n.toInt ≤ (dst'.size : Int)))) ∧ ((err ≠ none) → (n.toInt = 0)) ⦄
 
 end recoveredio
