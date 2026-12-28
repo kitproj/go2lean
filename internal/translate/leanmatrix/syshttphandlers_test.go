@@ -55,12 +55,6 @@ func Run() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testing.Short() {
-		return
-	}
-	if _, err := exec.LookPath("lake"); err != nil {
-		t.Skip("lake is not installed")
-	}
 	var lean strings.Builder
 	lean.WriteString(res.Gen)
 	lean.WriteString(`
@@ -80,13 +74,59 @@ open Go2Lean.Conc
 		line := strings.Count(before, "\n") + 1
 		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", line, name != "unreachable", name)
 	}
+	checkHTTPSystemLean(t, lean.String())
+}
+
+func TestHTTPBindBeforeBaseContext(t *testing.T) {
+	const src = `package handlers
+import (
+	"context"
+	"net"
+	"net/http"
+)
+//lean:system
+func BindBeforeBase() {
+	var base context.Context
+	m := http.NewServeMux()
+	s := &http.Server{
+		Addr: "localhost:-1",
+		Handler: m,
+		BaseContext: func(net.Listener) context.Context { return base },
+	}
+	_ = s.ListenAndServe()
+}`
+	res, err := translate.Sources(map[string][]byte{"server.go": []byte(src)}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go returns on bind failure before invoking BaseContext. If the
+	// model dropped that transition, the nil callback would always panic.
+	checkHTTPSystemLean(t, res.Gen+`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.BindBeforeBase.system
+  let (states, edges) := graph sys 1000
+  unless edges.isSome do throw (IO.userError "too many states")
+  unless states.any (fun st => mainDone sys st && !st.panicked) do
+    throw (IO.userError "bind failure must return before BaseContext")
+`)
+}
+
+func checkHTTPSystemLean(t *testing.T, lean string) {
+	t.Helper()
+	if testing.Short() {
+		return
+	}
+	if _, err := exec.LookPath("lake"); err != nil {
+		t.Skip("lake is not installed")
+	}
 	file := filepath.Join(t.TempDir(), "handler.lean")
-	if err := os.WriteFile(file, []byte(lean.String()), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(lean), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("lake", "env", "lean", file)
 	cmd.Dir = "../../.."
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("Lean reachability: %v\n%s\n%s", err, out, lean.String())
+		t.Fatalf("Lean reachability: %v\n%s\n%s", err, out, lean)
 	}
 }
