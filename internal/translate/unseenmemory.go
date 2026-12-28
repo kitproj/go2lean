@@ -527,14 +527,15 @@ func (t *translator) checkUnseenMemory(fd *ast.FuncDecl) {
 }
 
 // unseenCallers tells if code that go2lean does not translate can call fn: it is exported,
-// an interface can have it, or a //lean:trusted function or code that can be left out of
-// the model names it.
+// an interface can have it, or a //lean:trusted function, code that can be left out of the
+// model, or the first value of a package-level variable names it (var h = each).
 func (t *translator) unseenCallers(fn *types.Func) bool {
 	if t.unseenNames == nil {
 		t.unseenNames = map[types.Object]bool{}
 		for _, d := range t.scope.decls {
 			fd, ok := d.node.(*ast.FuncDecl)
-			if !(ok && docHas(fd.Doc, "//lean:trusted")) && !t.scope.skippable(d.obj) {
+			_, isVar := d.obj.(*types.Var)
+			if !(ok && docHas(fd.Doc, "//lean:trusted")) && !isVar && !t.scope.skippable(d.obj) {
 				continue
 			}
 			ast.Inspect(d.node, func(n ast.Node) bool {

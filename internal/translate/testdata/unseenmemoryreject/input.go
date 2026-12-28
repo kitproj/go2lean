@@ -281,8 +281,18 @@ func open[S any](x S, visit func(S, []byte)) {
 	}
 }
 
+// inVar is the first value of a package-level variable, which set calls (issue #1377).
+func inVar(f func([]byte)) {
+	if f != nil {
+		f(arr[:])
+	}
+}
+
+var hook = inVar
+
 //lean:trusted
 func set() {
+	hook(write)
 	open(1, func(_ int, s []byte) { s[0] = 7 })
 	wrapped(write)
 	wrappedArg(write)
@@ -330,6 +340,7 @@ func F() (r byte) {
 	fromTrusted()
 	named()
 	picked()
+	inVar(func(s []byte) { _ = len(s) })
 	direct{}.run(nil)
 	return arr[0]
 }
