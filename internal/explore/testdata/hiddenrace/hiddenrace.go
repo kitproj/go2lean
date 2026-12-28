@@ -1,0 +1,327 @@
+// Package hiddenrace has programs where the default case of a select runs
+// because a buffered channel is full or empty (issue #941). In Go, this puts no
+// order between the goroutines. The end of the name of each program says what
+// the search must find, and Go's race detector agrees, but for NeverFull.
+package hiddenrace
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+// FullRace: the channel is full, so the goroutine has written x. The write and
+// the read are a data race all the same.
+//
+//lean:system
+func FullRace() {
+	x := 0
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		ch <- 1
+		done <- 1
+	}()
+	r := 0
+	select {
+	case ch <- 2:
+		r = 2
+	default:
+		r = x
+	}
+	if r == 2 {
+		<-ch
+	}
+	<-done
+}
+
+// EmptyRace: the same with a receive from a channel that the goroutine empties.
+//
+//lean:system
+func EmptyRace() {
+	x := 0
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	ch <- 1
+	go func() {
+		x = 1
+		<-ch
+		done <- 1
+	}()
+	r := 0
+	select {
+	case <-ch:
+		ch <- 1
+	default:
+		r = x
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// AfterRace: the use is after the select, and it is a write. The channel has
+// room for two values, and the select has another case, which never runs.
+//
+//lean:system
+func AfterRace() {
+	x := 0
+	ch := make(chan int, 2)
+	never := make(chan int)
+	done := make(chan int, 1)
+	go func() {
+		ch <- 1
+		x = 1
+		ch <- 2
+		done <- 1
+	}()
+	full := false
+	select {
+	case ch <- 3:
+	case <-never:
+	default:
+		full = true
+	}
+	if full {
+		x = 2
+	}
+	if !full {
+		<-ch
+	}
+	<-done
+	if x == 0 {
+		panic("x is 0")
+	}
+}
+
+type box struct {
+	n  int
+	ch chan int
+}
+
+func (b *box) try() bool {
+	select {
+	case b.ch <- 2:
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *box) fill(done chan<- int) {
+	b.n = 1
+	b.ch <- 1
+	done <- 1
+}
+
+// MethodRace: the select is in a method, and the variable is a field.
+//
+//lean:system
+func MethodRace() {
+	b := &box{ch: make(chan int, 1)}
+	done := make(chan int, 1)
+	go b.fill(done)
+	sent := b.try()
+	r := 0
+	if sent {
+		<-b.ch
+	} else {
+		r = b.n
+	}
+	<-done
+	if r > 1 {
+		panic("r")
+	}
+}
+
+// AddRace: the default case hides that the first Add has no order with the Wait.
+//
+//lean:system
+func AddRace() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		wg.Add(1)
+		ch <- 1
+		wg.Done()
+		done <- 1
+	}()
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		wg.Wait()
+	}
+	<-done
+}
+
+// NeverFull has no data race in Go: the channel has room for each value, so the
+// default case never runs. The search finds a race: it does not know which
+// default cases can run.
+//
+//lean:system
+func NeverFull() {
+	x := 0
+	ch := make(chan int, 2)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		ch <- 1
+		done <- 1
+	}()
+	select {
+	case ch <- 2:
+	default:
+		x = 2
+	}
+	<-done
+	if x == 0 {
+		panic("x is 0")
+	}
+}
+
+// WaitOK: the default case waits for the goroutine before it reads x.
+//
+//lean:system
+func WaitOK() {
+	x := 0
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x = 1
+		ch <- 1
+		done <- 1
+	}()
+	select {
+	case ch <- 2:
+		<-ch
+		<-done
+	default:
+		<-done
+		if x != 1 {
+			panic("x is not 1")
+		}
+	}
+}
+
+// AtomicOK: the variable is atomic.
+//
+//lean:system
+func AtomicOK() {
+	var x atomic.Int64
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	go func() {
+		x.Store(1)
+		ch <- 1
+		done <- 1
+	}()
+	select {
+	case ch <- 2:
+		<-ch
+	default:
+		x.Store(2)
+	}
+	<-done
+}
+
+// TokenOK: the channel is a lock, and a goroutine that does not get it goes on.
+//
+//lean:system
+func TokenOK() {
+	x := 0
+	sem := make(chan int, 1)
+	done := make(chan int, 2)
+	for range 2 {
+		go func() {
+			select {
+			case sem <- 1:
+				x++
+				<-sem
+			default:
+			}
+			done <- 1
+		}()
+	}
+	<-done
+	<-done
+	if x < 1 || x > 2 {
+		panic("x")
+	}
+}
+
+// ClosedOK: a closed channel stays closed, so the default case never runs. The
+// channel is not empty.
+//
+//lean:system
+func ClosedOK() {
+	x := 0
+	ch := make(chan int, 1)
+	done := make(chan int, 1)
+	ch <- 1
+	close(ch)
+	go func() {
+		x = 1
+		done <- 1
+	}()
+	select {
+	case <-ch:
+	default:
+		x = 2
+	}
+	<-done
+	if x == 0 {
+		panic("x is 0")
+	}
+}
+
+// AloneOK: no other goroutine is there that could empty the channel, so the
+// default case never runs.
+//
+//lean:system
+func AloneOK() {
+	x := 0
+	ch := make(chan int, 1)
+	ch <- 1
+	if x != 0 {
+		panic("x is not 0")
+	}
+	select {
+	case <-ch:
+	default:
+		go func() { x = 1 }()
+		x = 2
+	}
+}
+
+// NoRaceOK: only a data race counts after a default case that cannot run. It
+// is no panic, no deadlock, and the condition is true in each state.
+//
+//lean:system
+//lean:always bad == 0
+func NoRaceOK() {
+	bad := 0
+	ch := make(chan int, 2)
+	never := make(chan int)
+	done := make(chan int, 1)
+	go func() {
+		ch <- 1
+		done <- 1
+	}()
+	select {
+	case ch <- 2:
+	default:
+		bad = 1
+		select {
+		case <-never:
+		case <-done:
+			panic("the channel has room")
+		}
+	}
+	<-done
+	if bad != 0 {
+		panic("bad")
+	}
+}
