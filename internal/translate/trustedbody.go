@@ -26,7 +26,7 @@ import (
 // so paramUses reads the body of each function of the program in this way.
 
 // memUse is what a function can do with the memory of a parameter.
-type memUse uint16
+type memUse uint32
 
 const (
 	usedWrite  memUse = 1 << iota // it can write it
@@ -64,6 +64,10 @@ const (
 	// numbers that the parameter is, or has in it. An argument with another slice there,
 	// such as one of an array next to a pointer, can have an address there (offsetUse).
 	usedOffset
+	// usedHeld: something can read it after the function returns: a function literal or
+	// a go statement that uses it, or a value of the library that has it (libraryHolds).
+	// That matters for the memory of a pool (findPools).
+	usedHeld
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -71,7 +75,7 @@ const usedLost = usedWrite | usedKeep
 
 // methodUse is what a method that a call finds in an interface can do with the memory,
 // except what the results of the call show.
-const methodUse = usedLost | usedLater | usedRetyped | usedAway | textLost
+const methodUse = usedLost | usedLater | usedRetyped | usedAway | textLost | usedHeld
 
 // opaqueUse gives use for memory in an opaque value.
 func opaqueUse(use memUse) memUse {
@@ -1335,18 +1339,28 @@ func (b *bodyFlow) callUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flo
 	if fn := b.t.callee(c); fn != nil && fn.FullName() == "(reflect.Value).Convert" {
 		use |= usedRetyped // a *S as a *T, for two structs with the same fields
 	}
+	if b.libraryHolds(c, e, j) {
+		use |= usedHeld
+	}
 	if result != 0 {
 		ty := b.t.typeOf(c)
 		for i, n := 0, resultCount(ty); i < n; i++ {
 			if _, ok := resultType(ty, i).Underlying().(*types.Signature); ok && result&usedHidden != 0 {
-				if r, ok := b.parent[c].(*ast.RangeStmt); ok && r.X == c && n == 1 {
-					return use, result // for x := range bytes.Lines(s)
+				if b.ranged(c) {
+					return use, result
 				}
 				return use | b.lost(), 0 // an iterator over the memory
 			}
 		}
 	}
 	return use, result
+}
+
+// ranged tells if the result of the call c is only the iterator of a loop: for x := range
+// bytes.Lines(s).
+func (b *bodyFlow) ranged(c *ast.CallExpr) bool {
+	r, ok := b.parent[c].(*ast.RangeStmt)
+	return ok && r.X == c
 }
 
 func resultCount(ty types.Type) int {

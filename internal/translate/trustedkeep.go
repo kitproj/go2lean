@@ -440,10 +440,10 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 			for i := range allParams(fn.Origin().Type().(*types.Signature)) {
 				use |= t.paramUse(fn, i)
 			}
-			if use != 0 {
-				return use&usedLater | b.lost() // the function has no other argument to look at
+			if use&^usedHeld != 0 {
+				return use&(usedLater|usedHeld) | b.lost() // the function has no other argument to look at
 			}
-			return 0
+			return use
 		}
 		if v, ok := t.info.Uses[id].(*types.Var); ok {
 			if _, ok := b.paramIndex(id); ok && !slices.ContainsFunc(b.uses[v], b.assigned) {
@@ -479,6 +479,12 @@ func (b *bodyFlow) at(e ast.Expr, use memUse) memUse {
 	}
 	if when != runsNow && b.givesFunc() {
 		use |= usedHidden // the literal reads the memory when the caller calls it
+	}
+	for n := ast.Node(e); n != nil; n = b.parent[n] {
+		switch n.(type) {
+		case *ast.FuncLit, *ast.GoStmt:
+			use |= usedHeld
+		}
 	}
 	return use
 }
@@ -667,6 +673,52 @@ func (t *translator) keepsArgs(fn *types.Func) bool {
 	return slices.Contains([]string{"sync.Pool.Put", "sync.Map.Store", "sync.Map.LoadOrStore", "sync.Map.Swap", "sync.Map.CompareAndSwap",
 		"maps.Copy", "maps.Insert", "slices.Insert", "slices.Replace", "slices.AppendSeq", "bufio.Scanner.Buffer", "math/big.Int.SetBits",
 		"text/template.Template.Funcs", "html/template.Template.Funcs"}, key)
+}
+
+// libraryWrites are the functions of the standard library that write numbers in the
+// memory of an argument, and keep none of it.
+var libraryWrites = []string{"encoding/binary.PutUvarint", "encoding/binary.PutVarint",
+	"encoding/binary.littleEndian.PutUint16", "encoding/binary.littleEndian.PutUint32", "encoding/binary.littleEndian.PutUint64",
+	"encoding/binary.bigEndian.PutUint16", "encoding/binary.bigEndian.PutUint32", "encoding/binary.bigEndian.PutUint64",
+	"encoding/hex.Decode", "encoding/hex.Encode", "slices.Reverse", "slices.Sort", "slices.SortFunc", "slices.SortStableFunc",
+	"sort.Float64s", "sort.Ints"}
+
+// libraryHolds tells if the call c of a function of the standard library or of
+// another module can leave its argument e, with the index j, where the library, or a
+// method or a function of the program that the library calls, uses it later. That is so
+// for each function that go2lean does not know: the types of the library do not tell,
+// because a model can have no memory (a *log.Logger has its writer) and a function can
+// keep an argument in a variable of its package (runtime/trace.Start). A result with
+// the memory of e has its own uses (stdResults).
+func (b *bodyFlow) libraryHolds(c *ast.CallExpr, e ast.Expr, j int) bool {
+	t := b.t
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+		return false
+	}
+	if t.otherModule(fn.Pkg()) {
+		return true
+	}
+	if fn.FullName() == "bytes.NewReader" || fn.Pkg().Path() == "log/slog" {
+		return true // the reader has the slice, and a slog.Handler can keep the values
+	}
+	if r, ok := stdReadsOf(fn); ok {
+		if _, ok := t.typeOf(c).Underlying().(*types.Signature); ok && !b.ranged(c) {
+			return true // the iterator of slices.Values has the slice
+		}
+		return j < r.from || r.to > 0 && j >= r.to
+	}
+	switch fn.Name() {
+	case "Read", "ReadAt", "ReadFull", "ReadAtLeast", "Write", "WriteAt":
+		// The library keeps nothing, but a method of the program that it calls can. A
+		// cipher.StreamReader calls XORKeyStream.
+		use := t.namedUse("XORKeyStream", 1) | t.namedUse("XORKeyStream", 2)
+		for _, name := range []string{"Read", "ReadAt", "Write", "WriteAt"} {
+			use |= t.namedUse(name, 1)
+		}
+		return use&methodUse&^usedWrite != 0
+	}
+	return !slices.Contains(libraryWrites, fn.Pkg().Path()+"."+funcKey(fn))
 }
 
 // stdResults gives which results of the call c of a function of the standard
