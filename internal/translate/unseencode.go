@@ -118,7 +118,6 @@ func (t *translator) findCodeRuns() {
 			}
 		}
 	}
-	t.findCodeGets(bodies)
 }
 
 // codeRunOf gives the summary of a function of the program, or nil.

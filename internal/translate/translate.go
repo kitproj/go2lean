@@ -2138,6 +2138,7 @@ func (t *translator) run() (*Result, error) {
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
 	t.findPackageViews(funcs)
+	t.findCodeGets()
 
 	var b strings.Builder
 	b.WriteString(GenHeader)

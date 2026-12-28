@@ -30,10 +30,17 @@ type memFlow struct {
 	visit func(at ast.Node, u codeUse)
 }
 
-// findCodeGets computes codeRun.gets and codeRun.table: a least fixed point, after
-// findCodeRuns. A function that runs only code that go2lean knows has none.
-func (t *translator) findCodeGets(bodies []*codeBody) {
-	bodies = slices.DeleteFunc(slices.Clone(bodies), func(b *codeBody) bool { return !t.runsUnseen(b.fn) })
+// findCodeGets computes codeRun.gets and codeRun.table: a least fixed point. A function
+// that runs only code that go2lean knows has none. It is not a part of findCodeRuns, since
+// it needs the summaries of the functions (callKeeps), which can report errors: they must
+// come after dropFailedUnreachable.
+func (t *translator) findCodeGets() {
+	var bodies []*codeBody
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		if fd.Body != nil && t.runsUnseen(fn) {
+			bodies = append(bodies, t.newCodeBody(fn, fd.Type, fd.Body))
+		}
+	})
 	for changed := true; changed; {
 		changed = false
 		for _, b := range bodies {
