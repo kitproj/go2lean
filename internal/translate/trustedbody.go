@@ -101,6 +101,9 @@ type flowState struct {
 	// other too. It is false for what the value points to, for a part of it, and for
 	// what a call gives.
 	elem bool
+	// numbers: elem, and the elements of that slice hold no memory. If they do, a
+	// number that the body reads there can be an address (issue #1217).
+	numbers bool
 }
 
 // convert gives the state of a value of type from after a conversion to the
@@ -771,6 +774,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if p.Op == token.AND {
 				ix, ok := ast.Unparen(p.X).(*ast.IndexExpr)
 				st.elem = ok && isSliceType(t.typeOf(ix.X))
+				st.numbers = st.elem && !b.elemsHold(ix.X)
 				st.shared = true
 				e = p
 				continue
@@ -857,6 +861,15 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if t.isUnsafeCall(p, "String") {
 				return use | usedLost | b.text(p)
 			}
+			if slices.Index(p.Args, e) == 0 && t.isUnsafeCall(p, "SliceData") && !b.elemsHold(e) {
+				st.elem, st.numbers = true, true // as &s[0]
+				e = p
+				break
+			}
+			if slices.Index(p.Args, e) == 0 && st.elem && st.numbers && t.isUnsafeCall(p, "Add") && b.usesNumber(p) {
+				e = p
+				break
+			}
 			if slices.Index(p.Args, e) == 0 && (t.isUnsafeCall(p, "Slice") || t.isUnsafeCall(p, "SliceData") || t.isUnsafeCall(p, "Add")) {
 				// The body can reach all the memory from here. What it does
 				// with the result says only if another place has the memory
@@ -865,7 +878,9 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 					lost = opaqueUse(lost)
 				}
 				st.other = st.other || !st.elem && t.isUnsafeCall(p, "Slice")
-				st.elem = st.elem || t.isUnsafeCall(p, "SliceData")
+				if t.isUnsafeCall(p, "SliceData") {
+					st.elem, st.numbers = true, false // of a slice with memory in its elements
+				}
 				e = p
 				break
 			}
@@ -941,6 +956,36 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		st.shared = true
 		st.direct = false
 	}
+}
+
+// usesNumber tells if the only use of the unsafe.Pointer c is *(*T)(c), for a T
+// with no memory: the body reads or writes a number there, and keeps nothing.
+func (b *bodyFlow) usesNumber(c *ast.CallExpr) bool {
+	up := func(e ast.Expr) ast.Node {
+		for {
+			p, ok := b.parent[e].(*ast.ParenExpr)
+			if !ok {
+				return b.parent[e]
+			}
+			e = p
+		}
+	}
+	conv, ok := up(c).(*ast.CallExpr)
+	if !ok || !b.t.info.Types[conv.Fun].IsType() {
+		return false
+	}
+	star, ok := up(conv).(*ast.StarExpr)
+	if !ok || holdsVisible(b.t.typeOf(star)) {
+		return false
+	}
+	// Not &*(*T)(c), nor a slice of an array there.
+	switch p := up(star).(type) {
+	case *ast.UnaryExpr:
+		return p.Op != token.AND
+	case *ast.SelectorExpr, *ast.IndexExpr, *ast.SliceExpr:
+		return false
+	}
+	return true
 }
 
 // into gives the use of the value i of n values, for an assignment to lhs:

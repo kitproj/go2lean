@@ -55,3 +55,40 @@ func (s *S) Literal() []byte {
 	f := func(p *uint64) []byte { return unsafe.Slice((*byte)(unsafe.Pointer(p)), 8) }
 	return f(&s.n)
 }
+
+var last []byte
+
+// ByValue writes the memory in a struct, which the model does not give back.
+//
+//lean:trusted
+func ByValue(q Q, i int) {
+	*(*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(q.b)), i)) = 1
+}
+
+// Bytes gives a slice of the array at an offset.
+//
+//lean:trusted
+func Bytes(x []uint64, i int) []byte {
+	return (*(*[4]byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(x)), i)))[:]
+}
+
+// Keep puts the memory at an offset in a variable of the package.
+//
+//lean:trusted
+func Keep(b []byte, i int) {
+	last = unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(b)), i)), 1)
+}
+
+// KeepData puts all the memory there.
+//
+//lean:trusted
+func KeepData(b []byte) { last = unsafe.Slice(unsafe.SliceData(b), 1) }
+
+func Last() int { return len(last) }
+
+// Repoint makes the first pointer the second one, as a number.
+//
+//lean:trusted
+func Repoint(b []*uint64) {
+	*(*uint64)(unsafe.Add(unsafe.Pointer(&b[0]), 0)) = *(*uint64)(unsafe.Add(unsafe.Pointer(&b[0]), 8))
+}
