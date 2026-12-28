@@ -19,6 +19,11 @@ structure P where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Q struct` -/
+structure Q where
+  xs : (Slice S) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func lock(s *S)` (input.go:17) -/
 def lock (s : (Option S)) : GoIO (Option S) := do
   let mut s_1 := s
@@ -337,5 +342,34 @@ def InLiteral : GoM Int64 := do
 /-- The contract of `InLiteral`. -/
 abbrev InLiteral.spec : Prop :=
   ⦃ True ⦄ InLiteral ⦃ fun _ => True ⦄
+
+/-- `func Delete(m map[string]S, k string) int` (input.go:175) -/
+def Delete (m : (GoMap GoString S)) (k : GoString) : GoM (Int64 × (GoMap GoString S)) := do
+  let mut m_1 := m
+  m_1 := m_1.erase k
+  let r := (m_1.find k, m_1.has k)
+  let ok : Bool := r.2
+  if ok then
+    return (1, m_1)
+  return (0, m_1)
+
+/-- The contract of `Delete`. -/
+abbrev Delete.spec : Prop :=
+  ∀ (m : (GoMap GoString S)) (k : GoString),
+    ⦃ True ⦄ Delete m k ⦃ fun _ => True ⦄
+
+/-- `func UnlockOld(p *Q, i int)` (input.go:188) -/
+def UnlockOld (p : (Option Q)) (i : Int64) : GoM (Option Q) := do
+  let mut p_1 := p
+  let v := ({} : S)
+  let v_1 := (← ((← Ptr.get p_1).xs).push v)
+  p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with xs := v_1 })
+  let _ ← Std.mutexUnlock ((← ((← Ptr.get p_1).xs).get i).mu)
+  return p_1
+
+/-- The contract of `UnlockOld`. -/
+abbrev UnlockOld.spec : Prop :=
+  ∀ (p : (Option Q)) (i : Int64),
+    ⦃ True ⦄ UnlockOld p i ⦃ fun _ => True ⦄
 
 end mutexnew

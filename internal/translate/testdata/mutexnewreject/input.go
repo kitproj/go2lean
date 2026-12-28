@@ -378,3 +378,136 @@ func LabelInLiteral(n int) int {
 		return 1
 	})
 }
+
+// A deferred call has not run.
+
+func read(s *S) {}
+
+func DeferAfterEscape() int {
+	s := &S{}
+	defer read(s)
+	s.mu.Unlock()
+	return 1
+}
+
+func DeferLiteral() int {
+	s := &S{}
+	defer func() { read(s) }()
+	s.mu.Unlock()
+	return 1
+}
+
+// A copy from a map or an interface, with ok.
+
+func MapCommaOk() int {
+	m := map[string]S{}
+	x, _ := m["a"]
+	x.mu.Unlock()
+	return 1
+}
+
+func AssertCommaOk() int {
+	v := any(S{})
+	x, _ := v.(S)
+	x.mu.Unlock()
+	return 1
+}
+
+func VarCommaOk() int {
+	m := map[string]S{}
+	var x, _ = m["a"]
+	x.mu.Unlock()
+	return 1
+}
+
+func TypeSwitch() int {
+	v := any(S{})
+	switch x := v.(type) {
+	case S:
+		x.mu.Unlock()
+	}
+	return 1
+}
+
+// The new element of a slice, and a field of a new value.
+
+type Q struct {
+	xs []S
+}
+
+func AppendedElement(p *Q) int {
+	p.xs = append(p.xs, S{})
+	p.xs[len(p.xs)-1].mu.Unlock()
+	return 1
+}
+
+func FieldOfLiteral() int {
+	s := P{s: &S{}}.s
+	s.mu.Unlock()
+	return 1
+}
+
+func FieldOfPointer() int {
+	s := (&P{s: &S{}}).s
+	s.mu.Unlock()
+	return 1
+}
+
+// A method with a value receiver cannot lock the mutex of the caller.
+
+func (s S) get() int { return s.n }
+
+func ValueReceiver() int {
+	s := &S{n: 1}
+	n := s.get()
+	s.mu.Unlock()
+	return n
+}
+
+// Right in Go, and right for the mutex check: each has another error only.
+
+type R struct {
+	xs []*S
+}
+
+func lock(s *S) { s.mu.Lock() }
+
+func take(s *S) bool {
+	s.mu.Lock()
+	return true
+}
+
+func DeferArgument() int {
+	s := &S{n: 1}
+	defer ignore(take(s))
+	s.mu.Unlock()
+	return 1
+}
+
+func ignore(ok bool) {}
+
+func CallAfterDefer() int {
+	s := &S{n: 1}
+	defer read(s)
+	lock(s)
+	s.mu.Unlock()
+	return 1
+}
+
+// AppendOld is right for a caller that holds the mutex of the last element.
+func AppendOld(p *R, s *S) {
+	p.xs = append(p.xs, s)
+	p.xs[len(p.xs)-1].mu.Unlock()
+}
+
+func (p P) lockInner() int {
+	p.s.mu.Lock()
+	return p.n
+}
+
+func ValueReceiverInner() int {
+	p := &P{s: &S{n: 1}}
+	n := p.lockInner()
+	p.s.mu.Unlock()
+	return n
+}

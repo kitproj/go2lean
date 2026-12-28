@@ -171,3 +171,21 @@ func InLiteral() int {
 	mu.Unlock()
 	return n
 }
+
+func Delete(m map[string]S, k string) int {
+	delete(m, k)
+	if _, ok := m[k]; ok {
+		return 1
+	}
+	return 0
+}
+
+type Q struct {
+	xs []S
+}
+
+// UnlockOld is right for a caller that holds the mutex of the element i.
+func UnlockOld(p *Q, i int) {
+	p.xs = append(p.xs, S{})
+	p.xs[i].mu.Unlock()
+}

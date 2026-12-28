@@ -281,7 +281,8 @@ func equalStates(a, b mutexState) bool {
 // uses follows the calls in a statement or an expression, and the variables that
 // escape in it. A new value that a program function, a function value or a
 // store has is one that a later call can lock: so at a call, an escaped mutex
-// that is free gets each state that a caller can give.
+// that is free gets each state that a caller can give. A deferred call has not
+// run: only its arguments have.
 func (w *mutexWalk) uses(n ast.Node, st mutexState) {
 	t := w.f.t
 	escaped := map[*types.Var]bool{}
@@ -307,6 +308,11 @@ func (w *mutexWalk) uses(n ast.Node, st mutexState) {
 		case *ast.CallExpr:
 			if lits > 0 || t.info.Types[n.Fun].IsType() || mutexMethod(t.callee(n)) != "" {
 				break
+			}
+			if len(stack) > 1 {
+				if _, ok := stack[len(stack)-2].(*ast.DeferStmt); ok {
+					break
+				}
 			}
 			if _, ok := t.info.Uses[identOf(n.Fun)].(*types.Builtin); !ok {
 				call = true
@@ -409,6 +415,10 @@ func (f *funcCtx) plainUse(stack []ast.Node) bool {
 					return true
 				}
 			}
+			if fn, ok := f.t.info.Uses[p.Sel].(*types.Func); ok && fn.Signature().Recv() != nil {
+				recv := fn.Signature().Recv().Type()
+				return !types.IsInterface(recv) && !sharesMutex(recv) // the method gets a copy
+			}
 			return false
 		case *ast.AssignStmt:
 			if slices.Contains(p.Lhs, e) {
@@ -417,7 +427,7 @@ func (f *funcCtx) plainUse(stack []ast.Node) bool {
 		case *ast.BinaryExpr:
 			return true // p == nil
 		case *ast.CallExpr:
-			if isBuiltinCall(f.t.info, p, "len") || isBuiltinCall(f.t.info, p, "cap") {
+			if isBuiltinCall(f.t.info, p, "len") || isBuiltinCall(f.t.info, p, "cap") || isBuiltinCall(f.t.info, p, "delete") {
 				return true
 			}
 		case *ast.SliceExpr:
@@ -455,6 +465,26 @@ func (f *funcCtx) newAt(e ast.Expr, path []mutexStep) bool {
 	case *ast.UnaryExpr:
 		in, ok := rest("*")
 		return ok && e.Op == token.AND && f.newAt(e.X, in)
+	case *ast.SelectorExpr: // a field of a new value
+		s := info.Selections[e]
+		if s == nil || s.Kind() != types.FieldVal {
+			return false
+		}
+		var in []mutexStep
+		ty := info.TypeOf(e.X)
+		for _, i := range s.Index() { // the embedded fields too
+			if p, ok := ty.Underlying().(*types.Pointer); ok {
+				in = append(in, mutexStep{text: "*", kind: '*'})
+				ty = p.Elem()
+			}
+			st, ok := ty.Underlying().(*types.Struct)
+			if !ok {
+				return false
+			}
+			in = append(in, mutexStep{text: "." + st.Field(i).Name(), kind: 'f'})
+			ty = st.Field(i).Type()
+		}
+		return f.newAt(e.X, append(in, path...))
 	case *ast.CallExpr:
 		switch {
 		case isBuiltinCall(info, e, "make"):
@@ -558,11 +588,28 @@ func reachesMutex(ty types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
+// sharesMutex tells if a copy of a value of type ty reaches a mutex of the
+// value itself, through a pointer, a slice or a map in it.
+func sharesMutex(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Array:
+		return sharesMutex(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if sharesMutex(u.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
+	}
+	return reachesMutex(ty, map[types.Type]bool{})
+}
+
 // checkMutexCopies records an error for a copy of a mutex in an assignment, a
 // literal, a conversion or an argument: in Go the copy of a locked mutex is
 // locked (go vet finds a copy too). A call of a builtin function or of the
 // standard library that gets a slice or a map of mutexes can copy or overwrite
-// them, so it is an error too, but for len, cap and x = append(x, T{…}).
+// them, so it is an error too, but for len, cap, delete and x = append(x, T{…}).
 func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 	grows := map[*ast.CallExpr]bool{}
 	call := func(c *ast.CallExpr, check func(ast.Expr)) {
@@ -575,6 +622,9 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 		_, builtin := f.t.info.Uses[identOf(c.Fun)].(*types.Builtin)
 		if fn := f.t.callee(c); !builtin && (fn == nil || fn.Pkg() == nil || !isStdPath(fn.Pkg().Path())) {
 			return // a function of the program
+		}
+		if isBuiltinCall(f.t.info, c, "delete") {
+			return // it copies nothing, and a mutex in a map has no address to lock
 		}
 		for i, a := range c.Args {
 			tv := f.t.info.Types[a]
@@ -606,7 +656,15 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 		default:
 			return // a new value, or the result of a call
 		}
-		if tv := f.t.info.Types[e]; tv.IsValue() && hasMutex(tv.Type) {
+		tv := f.t.info.Types[e]
+		if !tv.IsValue() {
+			return
+		}
+		ty := tv.Type
+		if two, ok := ty.(*types.Tuple); ok { // x, ok := m[k]
+			ty = two.At(0).Type()
+		}
+		if hasMutex(ty) {
 			f.t.errorf(e.Pos(), "a copy of %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)", types.ExprString(e))
 		}
 	}
@@ -621,7 +679,7 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 						grows[c] = true
 					}
 				}
-				if len(n.Lhs) == len(n.Rhs) && isBlank(n.Lhs[i]) {
+				if isBlank(n.Lhs[i]) {
 					continue
 				}
 				check(e)
@@ -638,6 +696,10 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 					e = kv.Value
 				}
 				check(e)
+			}
+		case *ast.CaseClause:
+			if v := f.t.info.Implicits[n]; v != nil && hasMutex(v.Type()) { // switch x := v.(type)
+				f.t.errorf(n.Pos(), "a copy to %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)", v.Name())
 			}
 		case *ast.RangeStmt:
 			if id, ok := n.Value.(*ast.Ident); ok && id.Name != "_" {
@@ -1058,7 +1120,9 @@ func (w *mutexWalk) write(at token.Pos, name string, to []mutexStep, isNew bool,
 		if isFresh {
 			cases = fresh
 		}
-		if !same || w.grows(e, to) {
+		if grows := w.grows(e, to); grows && w.f.newLast(e, to, rest) {
+			cases = fresh
+		} else if !same || grows {
 			maps.Copy(cases, w.cases(st, id)) // or the old mutex
 		}
 		st[id] = cases
@@ -1077,6 +1141,14 @@ func (w *mutexWalk) grows(e ast.Expr, to []mutexStep) bool {
 	var index [][]mutexStep
 	base, ok := w.path(c.Args[0], &index)
 	return ok && pathID(base) == pathID(to)
+}
+
+// newLast tells if the append e to the slice with the path to makes a new mutex
+// at the end of the path rest from the slice: x[len(x)-1].
+func (f *funcCtx) newLast(e ast.Expr, to, rest []mutexStep) bool {
+	c := ast.Unparen(e).(*ast.CallExpr)
+	return len(c.Args) > 1 && !c.Ellipsis.IsValid() && len(rest) > 1 &&
+		rest[1].text == "[(len("+pathID(to)+")-1)]" && f.newAt(c.Args[len(c.Args)-1], rest[2:])
 }
 
 // loop follows the body of a loop until one more run of it gives no new case.
