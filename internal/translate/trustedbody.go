@@ -60,6 +60,10 @@ const (
 	// usedAway: it can put it in a place that go2lean does not follow (lost). It comes
 	// with usedLost, which unsafe.Slice(&b[0], n) gives too.
 	usedAway
+	// usedOffset: it reads or writes a number at an offset in the memory of a slice of
+	// numbers. An argument that is another slice, such as one of an array next to a
+	// pointer, can have an address there (offsetUse).
+	usedOffset
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -101,8 +105,9 @@ type flowState struct {
 	// other too. It is false for what the value points to, for a part of it, and for
 	// what a call gives.
 	elem bool
-	// numbers: elem, and the elements of that slice hold no memory. If they do, a
-	// number that the body reads there can be an address (issue #1217).
+	// numbers: elem, and that slice is the parameter or a part of it, and has no
+	// memory in its elements. Else a number that the body reads near there can be
+	// an address (issue #1217).
 	numbers bool
 }
 
@@ -774,7 +779,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if p.Op == token.AND {
 				ix, ok := ast.Unparen(p.X).(*ast.IndexExpr)
 				st.elem = ok && isSliceType(t.typeOf(ix.X))
-				st.numbers = st.elem && !b.elemsHold(ix.X)
+				st.numbers = st.elem && b.isNumbers(st)
 				st.shared = true
 				e = p
 				continue
@@ -861,12 +866,13 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if t.isUnsafeCall(p, "String") {
 				return use | usedLost | b.text(p)
 			}
-			if slices.Index(p.Args, e) == 0 && t.isUnsafeCall(p, "SliceData") && !b.elemsHold(e) {
+			if slices.Index(p.Args, e) == 0 && t.isUnsafeCall(p, "SliceData") && b.isNumbers(st) {
 				st.elem, st.numbers = true, true // as &s[0]
 				e = p
 				break
 			}
 			if slices.Index(p.Args, e) == 0 && st.elem && st.numbers && t.isUnsafeCall(p, "Add") && b.usesNumber(p) {
+				lost |= usedOffset
 				e = p
 				break
 			}
@@ -879,7 +885,7 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 				}
 				st.other = st.other || !st.elem && t.isUnsafeCall(p, "Slice")
 				if t.isUnsafeCall(p, "SliceData") {
-					st.elem, st.numbers = true, false // of a slice with memory in its elements
+					st.elem, st.numbers = true, false
 				}
 				e = p
 				break
@@ -956,6 +962,25 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		st.shared = true
 		st.direct = false
 	}
+}
+
+// isNumbers tells if a slice with the state st is the parameter, or a part of it,
+// and its elements hold no memory.
+func (b *bodyFlow) isNumbers(st flowState) bool {
+	if !st.direct || b.followed == nil {
+		return false
+	}
+	s, ok := b.followed.Underlying().(*types.Slice)
+	return ok && !holdsVisible(s.Elem())
+}
+
+// offsetUse gives the use of an argument that a function uses as use says, if go2lean
+// does not know that the argument is a slice of numbers.
+func offsetUse(use memUse) memUse {
+	if use&usedOffset != 0 {
+		use |= usedLost
+	}
+	return use
 }
 
 // usesNumber tells if the only use of the unsafe.Pointer c is *(*T)(c), for a T
@@ -1252,7 +1277,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		if recv != nil && types.IsInterface(recv.Type()) {
 			use = b.dynamicUse(c, fn, j)
 		} else {
-			use = t.paramUse(fn, j)
+			if use = t.paramUse(fn, j); !b.isNumbers(st) {
+				use = offsetUse(use)
+			}
 			if use&usedDynamic != 0 && fn.Pkg() != t.pkg {
 				return use&^bothKinds | b.importedDynamic(c), use & bothKinds
 			}
@@ -1483,7 +1510,7 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 	use := usedWrite
 	for _, m := range t.allMethods() {
 		for i := range allParams(m.Type().(*types.Signature)) {
-			use |= t.paramUse(m, i) & (methodUse &^ usedWrite)
+			use |= offsetUse(t.paramUse(m, i)) & (methodUse &^ usedWrite)
 			if t.paramUse(m, i)&usedGiven != 0 {
 				use |= b.lost()
 			}
@@ -1496,7 +1523,7 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 // package sees can do with their argument j.
 func (t *translator) namedUse(name string, j int) (use memUse) {
 	for _, m := range t.namedMethods(name) {
-		use |= t.paramUse(m, j)
+		use |= offsetUse(t.paramUse(m, j))
 	}
 	return use
 }
@@ -1727,7 +1754,7 @@ func (b *bodyFlow) callsBack(c *ast.CallExpr, e ast.Expr, st flowState, flow flo
 func (t *translator) methodUses(ty types.Type, known bool) (use memUse) {
 	visit := func(m *types.Func) {
 		if !known || libraryCalls[m.Name()] {
-			use |= t.paramUse(m, 0) & methodUse
+			use |= offsetUse(t.paramUse(m, 0)) & methodUse
 		}
 	}
 	t.dynMethods(ty, visit)
