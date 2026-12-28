@@ -708,8 +708,7 @@ type translator struct {
 	// (reslice.go), once they are computed. readTaint is the set of those that
 	// reach assembly with a //lean:reads line (findReadTaint).
 	capTaint, capHidden, readTaint map[types.Object]bool
-	// capByName gives the methods of the package by name.
-	capByName      map[string][]types.Object
+	// capTypeMethods gives the methods of each type of the package.
 	capTypeMethods map[types.Object][]types.Object
 	fset           *token.FileSet
 	files          []*ast.File

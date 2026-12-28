@@ -1,6 +1,10 @@
 package reslicecallmaypanic
 
-import "sort"
+import (
+	"fmt"
+	"io"
+	"sort"
+)
 
 // Issue #407: Take is fine without //lean:may_panic (its proof shows that
 // n <= len(s), and then Go does not panic either). In a //lean:may_panic
@@ -109,3 +113,34 @@ func SortAll(x [][]int) { sort.Sort(byLen(x)) }
 
 //lean:may_panic
 func ViaSortAll(x [][]int) { SortAll(x) }
+
+// named has its method from an interface of the standard library.
+type named interface{ fmt.Stringer }
+
+type part struct{ n int }
+
+//lean:requires 0 <= p.n && p.n <= 1
+func (p part) String() string {
+	s := make([]byte, 1, 4)
+	return string(s[:p.n])
+}
+
+func newNamed() named { return part{3} }
+
+// Go returns 3.
+//
+//lean:may_panic
+//lean:ensures result == 99
+func CallsStringer() int { return len(newNamed().String()) }
+
+// Write does not run in CallsWriter: the model of an io.Writer has no type of
+// the program.
+//
+//lean:requires 0 <= p.n && p.n <= len(b)
+func (p part) Write(b []byte) (int, error) { return len(b[:p.n]), nil }
+
+//lean:may_panic
+func CallsWriter(w io.Writer, b []byte) int {
+	n, _ := w.Write(b)
+	return n
+}
