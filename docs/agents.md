@@ -137,6 +137,8 @@ The model takes the assembly to write each argument, so the contract must also s
 
 You also promise that the assembly writes no package-level variable of a Go package. go2lean rejects a variable that an assembly file of the package writes by name, but it does not see a write through an address. If assembly returns memory, call it in a `//lean:trusted` function that returns a copy: go2lean takes the memory that a trusted function returns as new. A function that uses the heap (`//lean:heap`) or a package-level variable that changes cannot call assembly in most cases. Make the call in a function of its own, and give the result to the other one.
 
+A struct that keeps a slice that it only reads, such as the input of a bit reader, can have `//lean:reads` on the field: `in []byte //lean:reads`. Then `b.in = in` needs no copy ([the rules](subset.md#a-field-that-is-only-read)). If a trusted function gives the field to assembly, the line also promises that the assembly does not write its elements.
+
 Assembly often gets a pointer to the first element of a slice, and not the slice. Name such parameters in a `//lean:slice` line. They are slices in the contract, and the caller still gives `&src[0]`:
 
 ```go
