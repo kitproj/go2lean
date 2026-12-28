@@ -384,7 +384,11 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
 	t.ctxTypes(order)
-	t.sysText = t.sysBuildsText(order)
+	t.sysHTTP = t.httpServers(order)
+	if len(t.sysHTTP.servers) != 0 && docHas(entry.Doc, "//lean:terminates") {
+		t.unsupported(entry, "//lean:terminates on a system with an HTTP server (Go may still have active connections after Shutdown returns)")
+	}
+	t.sysText = len(t.sysHTTP.servers) > 0 || t.sysBuildsText(order)
 	if entry.Recv != nil {
 		t.unsupported(entry, "//lean:system on a method (nothing gives it a receiver: use a function that makes the value)")
 	}
@@ -896,6 +900,10 @@ func (sf *sysFunc) block(list []ast.Stmt, index map[*ast.FuncDecl]int) {
 func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 	t := sf.t
 	sf.orderCheck(s)
+	if server := t.sysHTTP.setup[s]; server != nil {
+		sf.httpSetup(server, s)
+		return
+	}
 	switch s := s.(type) {
 	case *ast.EmptyStmt:
 	case *ast.BlockStmt:
@@ -1874,6 +1882,10 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	if _, ok := sf.atomicCall(c); ok {
 		return
 	}
+	if server := t.sysHTTP.calls[c]; server != nil {
+		sf.httpCall(c, server)
+		return
+	}
 	if _, ok := sf.contextCall(c); ok {
 		return
 	}
@@ -1954,6 +1966,10 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 	if tv.IsNil() {
 		return sf.nilOf(tv.Type, e)
 	}
+	if t.httpClosedErr(e) {
+		t.httpErrChanges(e)
+		return fmt.Sprintf("(.lit %d)", sysHTTPClosed)
+	}
 	switch e := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
 		if sf.callee(e) != nil {
@@ -1975,6 +1991,9 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		}
 		if r, ok := sf.atomicCall(e); ok {
 			return r
+		}
+		if server := t.sysHTTP.calls[e]; server != nil {
+			return sf.httpCall(e, server)
 		}
 		if r, ok := sf.contextCall(e); ok {
 			return r
