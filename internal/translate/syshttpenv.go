@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -162,25 +163,22 @@ func (t *translator) httpModuleHook() string {
 	}
 	files, fset := t.moduleFiles(root)
 	for _, f := range files {
+		resolved := false
+		if slices.ContainsFunc(f.Imports, func(imp *ast.ImportSpec) bool {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			return path == "log"
+		}) {
+			// Resolve local shadowing before accepting os.Stdout. A
+			// //line directive must not change the file we check.
+			filename := fset.PositionFor(f.Pos(), false).Filename
+			if parsed, err := parser.ParseFile(fset, filename, nil, 0); err == nil {
+				f, resolved = parsed, true
+			}
+		}
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
 			if names := sysHTTPHooks[path]; len(names) != 0 {
-				file, spec := f, imp
-				resolved := false
-				if path == "log" {
-					// Resolve local shadowing before accepting os.Stdout.
-					filename := fset.Position(f.Pos()).Filename
-					if parsed, err := parser.ParseFile(fset, filename, nil, 0); err == nil {
-						file, resolved = parsed, true
-						for i, candidate := range f.Imports {
-							if candidate == imp {
-								spec = parsed.Imports[i]
-								break
-							}
-						}
-					}
-				}
-				if id := httpHookIn(file, spec, path, names, nil, resolved); id != nil {
+				if id := httpHookIn(f, imp, path, names, nil, resolved); id != nil {
 					pos := fset.Position(id.Pos())
 					if rel, err := filepath.Rel(root, pos.Filename); err == nil {
 						pos.Filename = rel

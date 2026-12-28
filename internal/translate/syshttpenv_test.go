@@ -97,3 +97,25 @@ func (writer) Write(p []byte) (int, error) { return len(p), nil }`,
 		})
 	}
 }
+
+func TestHTTPSystemRejectsLogHookWithLineDirective(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"go.mod":        "module example.com/http-logger\n\ngo 1.24\n",
+		"app/server.go": "package app\nimport \"net/http\"\n" + httpSystemWithFreshServer,
+		"main/source.go": `package main
+import "example.com/http-logger/app"
+func main() { app.Serve() }
+`,
+		"main/setup.go": `//line source.go:1
+package main
+import "log"
+type writer struct{}
+func (writer) Write(p []byte) (int, error) { return len(p), nil }
+func init() { log.SetOutput(writer{}) }
+`,
+	})
+	_, err := Dir(filepath.Join(root, "app"), Options{})
+	if err == nil || !strings.Contains(err.Error(), "a file of the module that refers to log.SetOutput") {
+		t.Fatalf("translate = %v, want rejection of the log hook in setup.go", err)
+	}
+}
