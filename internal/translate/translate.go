@@ -636,6 +636,8 @@ type translator struct {
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
 	csv        *csvInfo               // the idioms of encoding/csv (csv.go)
+	// sumsFor is the function that findSummaries looks at (keeps.go).
+	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
 	unionNeeds map[*types.Func][]unionNeed
 	// flagSiteList and flagUseMap are the facts of flagcheck.go, once computed.
@@ -2137,6 +2139,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkSysOverlap(allFuncs, sysOnly)
 	t.checkStateSync(funcs)
 	t.checkReadVars(varDecls)
+	t.checkReadKeepers()
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
