@@ -568,6 +568,8 @@ func (f *funcCtx) ownedView(se *ast.SliceExpr) bool {
 	if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 		return !t.callKeeps(call, se)
 	}
+	// sharedArgs knows by name which library functions give back a part of an
+	// argument. Here a result that could hold one is enough, also for a copy.
 	for r := range fn.Type().(*types.Signature).Results().Variables() {
 		if _, basic := r.Type().Underlying().(*types.Basic); !basic {
 			return false
@@ -743,8 +745,8 @@ func (f *funcCtx) aliasOf(def ast.Stmt, lhs ast.Expr, e ast.Expr) *alias {
 		return nil
 	}
 	v, ok := t.info.Defs[id].(*types.Var)
-	if !ok {
-		return nil
+	if !ok || types.IsInterface(v.Type()) && fillable(t.typeOf(e), true) {
+		return nil // var i I = &x: a method of i can put a function in x (checkTrustedGive)
 	}
 	a := &alias{v: v, id: id, def: def, value: ast.Unparen(e)}
 	switch x := a.value.(type) {
