@@ -145,3 +145,24 @@ func TestHTTPLoggerOutputFromAnotherModule(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPSystemRejectsStandardFileOverwriteInImporter(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"go.mod":        "module example.com/http-logger\n\ngo 1.24\n",
+		"app/server.go": "package app\nimport \"net/http\"\n" + httpSystemWithFreshServer,
+		"main/main.go": `package main
+import (
+	"os"
+	"example.com/http-logger/app"
+)
+func main() {
+	*os.Stderr = os.File{}
+	app.Serve()
+}
+`,
+	})
+	_, err := Dir(filepath.Join(root, "app"), Options{})
+	if err == nil || !strings.Contains(err.Error(), "a file of the module that changes os.Stderr") {
+		t.Fatalf("translate = %v, want rejection of the standard-file overwrite in the importer", err)
+	}
+}
