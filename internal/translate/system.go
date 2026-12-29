@@ -2018,6 +2018,9 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return sf.load(e, a)
 		}
 	case *ast.SelectorExpr:
+		if server := t.sysHTTP.addresses[e]; server != nil {
+			return sf.httpPart(server, 3)
+		}
 		if name := t.contextErr(e); name != "" {
 			return fmt.Sprintf("(.lit %d)", contextErrs[name])
 		}
