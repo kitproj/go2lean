@@ -651,11 +651,12 @@ func (t *translator) checkLitPanic(lit *ast.FuncLit, from func(*types.Var) bool)
 	})
 }
 
-// panicsWithArg tells if fn can panic with the memory of an argument or of its receiver.
+// panicsWithArg tells if fn can panic with the memory of an argument or of its receiver. An
+// error is no such argument, as in checkLitPanic.
 func (t *translator) panicsWithArg(fn *types.Func) bool {
 	if r := t.codeRunOf(fn); r != nil {
-		for _, u := range r.gets {
-			if u.panics {
+		for i, u := range r.gets {
+			if u.panics && (i < 0 || !isError(fn.Type().(*types.Signature).Params().At(i).Type())) {
 				return true
 			}
 		}
