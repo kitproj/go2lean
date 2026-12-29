@@ -123,6 +123,7 @@ func TestHTTPLoggerOutputFromAnotherModule(t *testing.T) {
 	}{
 		{"zero file", "&os.File{}", "", "log.SetOutput"},
 		{"aliased file", "out", "out := &os.File{}", "log.SetOutput"},
+		{"lookalike field", "file.Stdout", "file := struct{ Stdout *os.File }{&os.File{}}", "log.SetOutput"},
 		{"standard file", "os.Stdout", "", ""},
 		{"replaced standard file", "os.Stdout", "os.Stdout = &os.File{}", "os.Stdout"},
 	} {
