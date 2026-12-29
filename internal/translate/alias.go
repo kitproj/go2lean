@@ -456,17 +456,25 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 		// come from the caller (arrays are values). A write cannot happen
 		// between the slice expression and its use, and the call that uses it
 		// writes no part of the same array (see arrayReadClash).
-		if why := f.arrayPartPlace(se.X); why != "" {
+		if why := f.arrayPartPlace(se.X); why != "" && !f.ownedView(se) {
 			return false
 		}
 		if call, ok := f.parentOf(se).(*ast.CallExpr); ok && f.arrayReadClash(call, se) {
 			return false
 		}
 	case *types.Pointer:
-		// All of an array behind a pointer that owns it, as an argument, if the
-		// call writes no part of the array.
+		// An array behind a pointer that owns it, if the call writes no part of
+		// the array.
 		call, ok := f.parentOf(se).(*ast.CallExpr)
-		return ok && f.pointerArrayArg(call, se) && !f.arrayReadClash(call, se)
+		if ok && f.arrayReadClash(call, se) {
+			return false
+		}
+		if ok && f.pointerArrayArg(call, se) {
+			return true
+		}
+		if !f.ownedView(se) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -536,6 +544,38 @@ func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 	return false
 }
 
+// ownedView tells if se is a part of an array behind a pointer that owns it, and
+// its use cannot keep it: an index, a conversion, a built-in function, a function
+// of the program that does not keep it, or one of a library that writes no
+// argument and gives back only values of basic types.
+func (f *funcCtx) ownedView(se *ast.SliceExpr) bool {
+	t := f.t
+	if _, ok := f.ownedArray(se); !ok {
+		return false
+	}
+	call, ok := f.parentOf(se).(*ast.CallExpr)
+	if !ok || t.info.Types[call.Fun].IsType() || t.info.Types[call.Fun].IsBuiltin() {
+		return true
+	}
+	switch f.parentOf(call).(type) {
+	case *ast.GoStmt, *ast.DeferStmt:
+		return false
+	}
+	fn := t.calledFunc(call)
+	if fn == nil {
+		return false
+	}
+	if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+		return !t.callKeeps(call, se)
+	}
+	for r := range fn.Type().(*types.Signature).Results().Variables() {
+		if _, basic := r.Type().Underlying().(*types.Basic); !basic {
+			return false
+		}
+	}
+	return len(t.inoutArgs(call)) == 0
+}
+
 // rewriteAliases rewrites the aliases to a known place in each function of
 // the package (see above). It runs before the analyses of the package, so
 // that they see the places.
@@ -547,12 +587,64 @@ func (t *translator) rewriteAliases() {
 	for pass := 0; pass < 2; pass++ {
 		t.findInOut(funcs)
 		for _, fd := range funcs {
+			t.dropSelfSlices(fd)
 			for t.rewriteOneAlias(fd) {
 			}
 		}
 	}
 	t.inout = nil
 	t.shared = nil
+}
+
+// dropSelfSlices removes s = s[:len(s)] and s = s[:len(s):len(s)] for a parameter s
+// of a function that writes a slice (issue #1385). The statement keeps the memory, the start and the
+// length of s, and never panics. It can only make the capacity smaller, so that a later
+// append does not write behind s. The model has no capacity, and the checks take each
+// append as one that can write there or can make new memory.
+func (t *translator) dropSelfSlices(fd *ast.FuncDecl) {
+	f := t.newAliasCtx(fd)
+	self := func(st ast.Stmt) bool {
+		as, ok := st.(*ast.AssignStmt)
+		if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			return false
+		}
+		id, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident)
+		se, ok2 := ast.Unparen(as.Rhs[0]).(*ast.SliceExpr)
+		if !ok || !ok2 || se.High == nil || !isSliceType(t.typeOf(id)) {
+			return false
+		}
+		v := t.info.Uses[id]
+		is := func(e ast.Expr) bool {
+			x, ok := ast.Unparen(e).(*ast.Ident)
+			return ok && v != nil && t.info.Uses[x] == v
+		}
+		length := func(e ast.Expr) bool {
+			c, ok := ast.Unparen(e).(*ast.CallExpr)
+			return ok && isBuiltinCall(t.info, c, "len") && is(c.Args[0])
+		}
+		_, param := f.paramNames[v]
+		return param && is(se.X) && se.Low == nil && length(se.High) && (se.Max == nil || length(se.Max))
+	}
+	var lists []*[]ast.Stmt
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.BlockStmt:
+			lists = append(lists, &n.List)
+		case *ast.CaseClause:
+			lists = append(lists, &n.Body)
+		case *ast.CommClause:
+			lists = append(lists, &n.Body)
+		}
+		return true
+	})
+	for _, l := range lists {
+		if slices.ContainsFunc(*l, self) {
+			if writes, _ := f.writesSliceOrArrayMem(); !writes {
+				return
+			}
+			*l = slices.DeleteFunc(slices.Clone(*l), self)
+		}
+	}
 }
 
 // newAliasCtx makes the context of a function for the checks of
