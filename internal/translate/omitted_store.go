@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 )
@@ -18,7 +19,7 @@ func (t *translator) storedStorage(n ast.Node, visit func(id *ast.Ident)) {
 			return true
 		}
 		for i, l := range as.Lhs {
-			if t.stateRoot(l) == nil || !sharesMemory(t.typeOf(l)) {
+			if t.stateRoot(l) == nil || !sharesMemory(t.typeOf(l)) && !errorIn(t.typeOf(l)) {
 				continue
 			}
 			if b == nil {
@@ -29,6 +30,9 @@ func (t *translator) storedStorage(n ast.Node, visit func(id *ast.Ident)) {
 			}
 			id, _ := t.placeRoot(l)
 			switch {
+			case errorIn(t.typeOf(l)) && b.errorShares(as.Rhs[min(i, len(as.Rhs)-1)]):
+				visit(id)
+			case !sharesMemory(t.typeOf(l)):
 			case len(as.Lhs) != len(as.Rhs):
 				if !b.fromLibrary(as.Rhs[0]) {
 					visit(id)
@@ -50,6 +54,68 @@ func (t *translator) enclosing(n ast.Node) *ast.FuncDecl {
 		}
 	})
 	return decl
+}
+
+// errorShares tells if an error in the value of e can hold memory that other code has: a
+// slice in E{b}, or the pointer &E{n} of a variable (issue #1439).
+func (b *bodyFlow) errorShares(e ast.Expr) bool {
+	t := b.t
+	e = ast.Unparen(e)
+	ty := t.typeOf(e)
+	if isNil(t.info, e) {
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.UnaryExpr:
+		if lit, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok && x.Op == token.AND {
+			return b.errorShares(lit)
+		}
+	case *ast.CompositeLit:
+		return slices.ContainsFunc(x.Elts, func(el ast.Expr) bool {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			return b.errorShares(el)
+		})
+	case *ast.CallExpr:
+		if t.info.Types[x.Fun].IsType() {
+			return (sharesMemory(ty) || errorIn(ty)) && b.errorShares(x.Args[0]) // string(b) is new
+		}
+		if isPkgFunc(t.info, x, "errors", "New") {
+			return false
+		}
+		if isPkgFunc(t.info, x, "fmt", "Errorf") || isPkgFunc(t.info, x, "errors", "Join") {
+			return x.Ellipsis.IsValid() && t.sharingErrors() || slices.ContainsFunc(x.Args, func(a ast.Expr) bool {
+				return (types.IsInterface(t.typeOf(a)) || t.isErrorType(t.typeOf(a))) && b.errorShares(a)
+			})
+		}
+	}
+	if tup, ok := ty.(*types.Tuple); ok {
+		return errorIn(tup) && t.sharingErrors()
+	}
+	if !types.IsInterface(ty) && !errorIn(ty) {
+		return sharesMemory(ty) && !b.detached(e)
+	}
+	return t.sharingErrors() // an error that go2lean does not know
+}
+
+// errorIn tells if a value of type ty is or has an error.
+func errorIn(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isError(ty) })
+	return found
+}
+
+// sharingErrors tells if the program can have an error that shares memory: with a slice or
+// the like in it, or a pointer to a struct with a field.
+func (t *translator) sharingErrors() bool {
+	return t.errorsMade() || slices.ContainsFunc(t.methodTypes(), func(m methodType) bool {
+		p, ok := m.ty.(*types.Pointer)
+		if !ok || !m.implements(errorIface()) {
+			return false
+		}
+		st, ok := p.Elem().Underlying().(*types.Struct)
+		return ok && st.NumFields() > 0
+	})
 }
 
 // detached tells if no other code has the memory of e after an assignment of e. The type of a
