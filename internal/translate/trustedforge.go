@@ -23,7 +23,7 @@ import (
 //     as in unsafe.Pointer(uintptr(p) + 8);
 //   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer where a has a number, or the other
 //     way round if the code can write through it: see trustedlayout.go;
-//   - an offset that is no constant from a nil pointer: unsafe.Add(nil, a) is a.
+//   - an offset from a nil pointer: unsafe.Add(nil, a) is a.
 //
 // A write of the bytes of a string is an error in the same way: *(*string)(unsafe.Pointer(&s))
 // has the memory of s, and the model gives a string no memory.
@@ -259,7 +259,11 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 			from, to := t.typeOf(n.Args[0]), t.typeOf(n)
 			switch {
 			case isUnsafePointer(to) && isUintptr(from):
-				if t.info.Types[n.Args[0]].Value == nil && !t.fromPointer(n.Args[0], src, map[types.Object]bool{}) {
+				if v := t.info.Types[n.Args[0]].Value; v != nil {
+					if constant.Sign(v) != 0 {
+						found(n, "unsafe.Pointer of a number") // an index can go anywhere from there
+					}
+				} else if !t.fromPointer(n.Args[0], src, map[types.Object]bool{}) {
 					found(n, "unsafe.Pointer of a number")
 				} else if t.fromNil(n.Args[0], src) {
 					found(n, "an offset from a nil pointer")

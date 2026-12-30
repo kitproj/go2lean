@@ -44,28 +44,42 @@ func (t *translator) onlyAddress(e ast.Expr, b *bodyFlow) bool {
 
 // onlyReadsBytes tells if the code only reads numbers through the pointer e, also at an offset
 // and with another type: *(*uint64)(unsafe.Add(unsafe.Pointer(e), i)).
-func (t *translator) onlyReadsBytes(e ast.Expr, b *bodyFlow) bool {
+func (t *translator) onlyReadsBytes(e ast.Expr, b *bodyFlow, seen map[*types.Var]bool) bool {
 	if t.readsOnlyNumbers(e, b.fd.Body, b.parent) {
 		return true
 	}
 	switch p := b.parent[e].(type) {
 	case *ast.ParenExpr:
-		return t.onlyReadsBytes(p, b)
+		return t.onlyReadsBytes(p, b, seen)
 	case *ast.CallExpr:
 		if t.isUnsafeCall(p, "Add") && p.Args[0] == e {
-			return t.onlyReadsBytes(p, b)
+			return t.onlyReadsBytes(p, b, seen)
 		}
 		if t.info.Types[p.Fun].IsType() {
 			_, ptr := t.typeOf(p).Underlying().(*types.Pointer)
-			return (ptr || isUnsafePointer(t.typeOf(p))) && t.onlyReadsBytes(p, b)
+			return (ptr || isUnsafePointer(t.typeOf(p))) && t.onlyReadsBytes(p, b, seen)
 		}
 	case *ast.AssignStmt:
+		if slices.Contains(p.Lhs, e) {
+			return p.Tok == token.ASSIGN // the variable gets another value
+		}
 		i := slices.Index(p.Rhs, e)
-		if p.Tok != token.DEFINE || i < 0 || len(p.Lhs) != len(p.Rhs) {
+		if i < 0 || len(p.Lhs) != len(p.Rhs) {
 			return false
 		}
-		v, ok := t.info.Defs[p.Lhs[i].(*ast.Ident)].(*types.Var)
-		return ok && !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool { return !t.onlyReadsBytes(id, b) })
+		id, ok := p.Lhs[i].(*ast.Ident)
+		if !ok {
+			return false
+		}
+		v, ok := t.info.ObjectOf(id).(*types.Var)
+		if !ok || isGlobalVar(v) || b.results[v] || b.litResults[v] {
+			return false
+		}
+		if seen[v] {
+			return true
+		}
+		seen[v] = true
+		return !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool { return !t.onlyReadsBytes(id, b, seen) })
 	}
 	return false
 }
@@ -119,7 +133,7 @@ func (t *translator) findTextBytes() {
 					if up, ok := b.parent[n].(*ast.CallExpr); ok && t.isUnsafeCall(up, "Slice") && up.Args[0] == e {
 						e = up
 					}
-					if t.onlyAddress(n, b) || t.onlyReadsBytes(n, b) {
+					if t.onlyAddress(n, b) || t.onlyReadsBytes(n, b, map[*types.Var]bool{}) {
 						return true
 					}
 					use := b.memory(e, flowState{shared: true, other: true})

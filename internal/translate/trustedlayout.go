@@ -212,7 +212,7 @@ type placeFinder struct {
 	src  map[types.Object][]ast.Expr // of valueSources
 	path map[types.Object]bool
 	none bool // the pointer can be nil, or a constant
-	away bool // the code adds a number that is no constant to a pointer that can be nil
+	away bool // the code adds a number to a pointer that can be nil
 	loop bool // a variable gets its value from itself, so each offset is possible
 }
 
@@ -249,6 +249,9 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 	case *ast.CallExpr:
 		if t.info.Types[x.Fun].IsType() && len(x.Args) == 1 {
 			return p.at(x.Args[0])
+		}
+		if t.isUnsafeCall(x, "SliceData") {
+			p.none = p.none || t.isNilSlice(x.Args[0])
 		}
 		if t.isUnsafeCall(x, "Add") {
 			off, mod := p.offset(x.Args[1])
@@ -289,6 +292,7 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 			}
 			out = append(out, p.at(v)...)
 		}
+		p.away = p.away || p.none && p.loop // u = u + uintptr(a), from nil
 		if !typed && !isUnsafePointer(t.typeOf(x)) {
 			out = move(out, 0, 1) // valueSources leaves out u += 8
 			p.away = p.away || p.none && t.steppedVars[o]
@@ -301,18 +305,29 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 	return unknown
 }
 
+// isNilSlice tells if e is nil with a type, or a variable that starts as a nil slice.
+func (t *translator) isNilSlice(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CallExpr:
+		return t.info.Types[x.Fun].IsType() && len(x.Args) == 1 && t.isNilSlice(x.Args[0])
+	case *ast.Ident:
+		return isNil(t.info, x) || t.zeroVars[t.info.Uses[x]]
+	}
+	return false
+}
+
 // step gives the places at an offset from the pointer e.
 func (p *placeFinder) step(e ast.Expr, off, mod int64) []memPlace {
 	none := p.none
 	p.none = false
 	out := move(p.at(e), off, mod)
-	p.away = p.away || p.none && mod != 0
+	p.away = p.away || p.none && (off != 0 || mod != 0)
 	p.none = p.none || none
 	return out
 }
 
-// fromNil tells if the pointer e, or the number e of one, can be a number that is no constant
-// and that the code added to a nil pointer. It does not see that a field or a parameter is nil.
+// fromNil tells if the pointer e, or the number e of one, can be a number that the code added
+// to a nil pointer. It does not see that a field or a parameter is nil.
 func (t *translator) fromNil(e ast.Expr, src map[types.Object][]ast.Expr) bool {
 	p := &placeFinder{t: t, src: src, path: map[types.Object]bool{}}
 	p.at(e)
