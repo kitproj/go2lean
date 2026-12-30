@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Fetch the data of the site from GitHub into a directory: site/fetch.sh <dir>
+# It only reads. It needs gh (with GH_TOKEN, or signed in) and jq.
+set -euo pipefail
+out=${1:?usage: site/fetch.sh <dir>}
+R=repos/${GITHUB_REPOSITORY:-kitproj/go2lean}
+status_comment=8211727195 # the status comment on #255
+mkdir -p "$out"
+date -u +%FT%TZ > "$out/at"
+
+# Every issue and pull request. The list must end with an empty page, so that a
+# short answer is an error and not a short list.
+: > "$out/pages"
+done=0
+for p in $(seq 1 300); do
+  gh api "$R/issues?state=all&sort=created&direction=asc&per_page=100&page=$p" --jq \
+    '[.[]|{n:.number,t:.title,s:.state,c:.created_at,x:.closed_at,pr:(.pull_request!=null),m:.pull_request.merged_at}]' > "$out/page"
+  if [ "$(jq length "$out/page")" = 0 ]; then done=1; break; fi
+  cat "$out/page" >> "$out/pages"
+done
+[ "$done" = 1 ] || { echo "site/fetch.sh: the list of issues does not end" >&2; exit 1; }
+jq -s add "$out/pages" > "$out/issues.json"
+rm "$out/page" "$out/pages"
+
+gh api "$R/issues/255" --jq '{at:.updated_at,body}' > "$out/bars.json"
+gh api "$R/issues/comments/$status_comment" --jq '{at:.updated_at,body}' > "$out/status.json"
+gh api "$R/issues/1468" --jq '{at:.updated_at,body}' > "$out/order.json"
+
+# The last nightly run that ended, and its job that runs make corpus.
+gh api "$R/actions/workflows/nightly-corpus.yml/runs?status=completed&per_page=1" --jq \
+  '.workflow_runs[0]|{id,at:.created_at,sha:.head_sha}' > "$out/run"
+gh api "$R/actions/runs/$(jq .id "$out/run")/jobs" --jq '[.jobs[]|{name,conclusion}]' > "$out/jobs"
+jq -s '.[0]+{jobs:.[1]}' "$out/run" "$out/jobs" > "$out/nightly.json"
+rm "$out/run" "$out/jobs"
