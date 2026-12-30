@@ -1,8 +1,5 @@
 name: CI
 
-# EXPERIMENT, for one run of #1492, and removed by the next commit: the lean
-# jobs run on this draft, with a cache key of their own to test a cold cache.
-
 on:
   push:
     branches: [main]
@@ -38,7 +35,7 @@ jobs:
   # docs_only=true, or on a draft. Only a pull request can be docs_only: main and the merge queue
   # run every job.
   changes:
-    if: ${{ (!github.event.pull_request.draft || github.head_ref == 'claude/faster-ci-7c31e0') }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.files.outputs.docs_only }}
@@ -146,7 +143,7 @@ jobs:
   # Lean, in parallel shards, and lean reports the result of both.
   lean-build:
     needs: changes
-    if: ${{ !cancelled() && (!github.event.pull_request.draft || github.head_ref == 'claude/faster-ci-7c31e0') && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -162,8 +159,8 @@ jobs:
             ~/.elan/toolchains
             lean/.lake
             .lake
-          key: lean-experiment-1492-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
-          restore-keys: lean-experiment-1492-${{ hashFiles('lean/lean-toolchain') }}-
+          key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
+          restore-keys: lean-${{ hashFiles('lean/lean-toolchain') }}-
       - name: Build the library and check its proofs
         working-directory: lean
         run: lake build
@@ -218,8 +215,8 @@ jobs:
             ~/.elan/toolchains
             lean/.lake
             .lake
-          key: lean-experiment-1492-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
-          restore-keys: lean-experiment-1492-${{ hashFiles('lean/lean-toolchain') }}-
+          key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
+          restore-keys: lean-${{ hashFiles('lean/lean-toolchain') }}-
       # They build nothing when the cache has the build of lean-build. Without
       # it, the tests still run on a build of this commit.
       - name: The library is built
@@ -260,7 +257,7 @@ jobs:
   lean:
     name: ${{ github.event.pull_request.draft && 'lean (draft, not run)' || 'lean' }}
     needs: [changes, lean-build, lean-test]
-    if: ${{ always() && (!github.event.pull_request.draft || github.head_ref == 'claude/faster-ci-7c31e0') && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ always() && !github.event.pull_request.draft && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Fail unless the build and each shard of the tests succeeded
