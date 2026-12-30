@@ -17,6 +17,7 @@ import (
 func TestStdSentinelWrites(t *testing.T) {
 	for _, pkg := range []string{
 		"stdsentinel/imp", "stdsentinel/read", "stdsentinel/contract", "stdsentinel/none", "stdsentinel/apart",
+		"stdsentinel/isnotexist", "stdsentinel/scan",
 		"stdsentinelmain/app", "stdsentinelok/app",
 	} {
 		t.Run(pkg, func(t *testing.T) {

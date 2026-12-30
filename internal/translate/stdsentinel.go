@@ -18,7 +18,7 @@ import (
 // func init() { io.EOF = nil }. Then a proof that io.EOF is not nil, or that a
 // Read at the end gives an error, does not hold for Go. So in a program that
 // writes one of them, a function that uses one, or that uses a function of the
-// standard library that gives an error, is an error of the translator.
+// standard library that can read one, is an error of the translator.
 //
 // The writes that count are those of contextErrWrites, in the package and in each
 // package that can be in one program with it (sharedNodes): of the module, and of
@@ -232,14 +232,29 @@ func (t *translator) sharedNodes(root string) map[string]bool {
 	return reach(reach(map[string]bool{realPath(t.opts.Dir): true}, importers), imports)
 }
 
-// givesStdError tells if fn is a function of the standard library that can give
-// one of these variables: it has a result of the type error. The functions of
-// errors and fmt that the model has make an error, or give that of a writer.
-func givesStdError(fn *types.Func) bool {
+// noSentinelStd is the packages of the standard library whose functions read none
+// of the variables of stdSentinels, but for those that give an error. A function
+// of another package can read one and give something else: os.IsNotExist compares
+// with fs.ErrNotExist, and Scan of a bufio.Scanner with io.EOF.
+var noSentinelStd = map[string]bool{
+	"bytes": true, "cmp": true, "errors": true, "fmt": true, "html": true, "maps": true, "math": true, "math/bits": true,
+	"path": true, "path/filepath": true, "slices": true, "sort": true, "strconv": true, "strings": true,
+	"sync": true, "sync/atomic": true, "time": true, "unicode": true, "unicode/utf16": true, "unicode/utf8": true,
+}
+
+// readsStdSentinel tells if the result of fn, a function of the standard library,
+// can depend on one of these variables: it is not of a package of noSentinelStd, or
+// it gives an error. The functions of errors and fmt that the model has make an
+// error, or give that of a writer.
+func readsStdSentinel(fn *types.Func) bool {
 	if fn.Pkg() == nil || !isStdPath(fn.Pkg().Path()) {
 		return false
 	}
-	if path := fn.Pkg().Path(); path == "errors" || path == "fmt" {
+	path := fn.Pkg().Path()
+	if !noSentinelStd[path] {
+		return true
+	}
+	if path == "errors" || path == "fmt" {
 		return false
 	}
 	res := fn.Type().(*types.Signature).Results()
@@ -267,8 +282,8 @@ func (t *translator) checkStdSentinels() {
 				obj := t.info.Uses[id]
 				if key := stdSentinelKey(obj); key != "" {
 					t.rejectStdSentinel(id, key)
-				} else if fn, ok := obj.(*types.Func); ok && givesStdError(fn) {
-					t.rejectStdSentinel(id, "an error of "+fn.FullName())
+				} else if fn, ok := obj.(*types.Func); ok && readsStdSentinel(fn) {
+					t.rejectStdSentinel(id, "a use of "+fn.FullName())
 				}
 				return true
 			})
