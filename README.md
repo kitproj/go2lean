@@ -159,6 +159,13 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,921 of 6,133 calls to the standard library (63.93%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (at commit a6b0ce7), and we show the count here and not in the bar:
+
+- **Pointers and shared state:** 66.8%. Of the 2,123 functions that only this area can stop, 1,418 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.0% translate.
+- **Multi-package programs:** 23.0%. Of the 3,057 uses of a declaration from another package of the same module, 705 have a model. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+
+A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
+
 ## Commands
 
 ```sh
