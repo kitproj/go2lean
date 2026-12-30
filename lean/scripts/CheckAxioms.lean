@@ -228,6 +228,21 @@ def readProject (sysroot : System.FilePath) (roots : List Name) : IO (Array Proj
       stack := stack ++ pm.imports
   return (project, library)
 
+/-- A name that two modules of the project have, or none. Only two theorems with one
+statement can share a name, as when Lean imports both: Lean makes such theorems in
+each module that needs them (`f.hcongr_2`). Without this rule, a file could define
+the contract `F.spec` again, or an axiom with the name of a trusted contract. -/
+def sameName (ms : Array ProjectModule) : Option (Name × Name × Name) := Id.run do
+  let mut seen : Std.HashMap Name (Name × ConstantInfo) := {}
+  for m in ms do
+    for (n, ci) in m.constants do
+      match seen[n]? with
+      | none => seen := seen.insert n (m.name, ci)
+      | some (other, old) =>
+        unless ci matches .thmInfo _ && old matches .thmInfo _ && ci.type == old.type && ci.levelParams == old.levelParams do
+          return some (n, other, m.name)
+  return none
+
 /-- The modules in groups: two modules are in one group if one imports the other,
 directly or not. -/
 def importGroups (ms : Array ProjectModule) : Array (Array ProjectModule) := Id.run do
@@ -266,8 +281,8 @@ structure Group where
 file can add a declaration that the kernel did not check, and an import does not
 check it (issue #1300). So the script does not import the modules of the project:
 all that it looks at is what the kernel accepted here. Groups are checked at the
-same time. Two modules can have one theorem that Lean made in each (`f.hcongr_2`):
-a group has one of them, and the kernel checks that one. -/
+same time. If two modules have one theorem (sameName), a group has one of them, and
+the kernel checks that one. -/
 def replayProject (base : Environment) (groups : Array (Array ProjectModule)) : IO (Array Group) := do
   let kernelEnv := base.toKernelEnv
   let tasks ← groups.mapM fun ms => IO.asTask do
@@ -302,6 +317,9 @@ def main (args : List String) : IO UInt32 := do
   let sysroot ← findSysroot
   initSearchPath sysroot
   let (project, library) ← readProject sysroot roots
+  if let some (n, a, b) := sameName project then
+    IO.eprintln s!"two modules of the project have the name {n}: {a} and {b}"
+    return 1
   let base ← if library.isEmpty then mkEmptyEnvironment
     else importModules (library.map fun m => { module := m }) {} (trustLevel := 1024)
   let groups ← replayProject base (importGroups project)

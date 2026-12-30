@@ -128,6 +128,24 @@ func TestCheckGroups(t *testing.T) {
 	}
 }
 
+// TestCheckSameName runs the axiom check on two files that have one name for two
+// things: one defines the contract of the other again, or has an axiom with the name
+// of its trusted contract. Lean cannot import both, and the check does not import them.
+func TestCheckSameName(t *testing.T) {
+	script, dir, lean := axiomCheck(t)
+	for _, m := range []string{"Base", "Contract_gen", "SpecAgain", "AxiomAgain"} {
+		buildAxioms(t, dir, m, lean)
+	}
+	for again, name := range map[string]string{"SpecAgain": "P.F.spec", "AxiomAgain": "P.X.trusted"} {
+		for _, order := range [][]string{{"Contract_gen", again}, {again, "Contract_gen"}} {
+			out, err := lean(append([]string{"--run", script, "--generated", "Contract_gen"}, order...)...)
+			if w := "two modules of the project have the name " + name; err == nil || !strings.Contains(out, w) {
+				t.Errorf("%q: %v, want %q in:\n%s", order, err, w, out)
+			}
+		}
+	}
+}
+
 // TestCheckAxioms runs the axiom check on testdata/axioms/Axioms.lean. The
 // check walks what many theorems use one time only, so the file has theorems
 // that a wrong way to share the walk does not report.
