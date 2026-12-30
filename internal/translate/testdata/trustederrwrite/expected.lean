@@ -106,18 +106,18 @@ abbrev wrap.spec : Prop :=
 axiom wrap.trusted : wrap.spec
 go_spec wrap.trusted
 
-/-- `func assert(err error) bool` (input.go:37), trusted: go2lean did not translate its body. -/
-opaque assert (err : (Option Go2Lean.Err)) : GoM Bool :=
-  placeholder "assert" fun _ => default
+/-- `func holds(err error) bool` (input.go:37), trusted: go2lean did not translate its body. -/
+opaque holds (err : (Option Go2Lean.Err)) : GoM Bool :=
+  placeholder "holds" fun _ => default
 
-/-- The contract of `assert`. -/
-abbrev assert.spec : Prop :=
+/-- The contract of `holds`. -/
+abbrev holds.spec : Prop :=
   ∀ (err : (Option Go2Lean.Err)),
-    ⦃ True ⦄ assert err ⦃ fun _ => True ⦄
+    ⦃ True ⦄ holds err ⦃ fun _ => True ⦄
 
-/-- The contract of `assert` is trusted (//lean:trusted). -/
-axiom assert.trusted : assert.spec
-go_spec assert.trusted
+/-- The contract of `holds` is trusted (//lean:trusted). -/
+axiom holds.trusted : holds.spec
+go_spec holds.trusted
 
 /-- `func fresh(n byte) error` (input.go:42), trusted: go2lean did not translate its body. -/
 opaque fresh (n : UInt8) : GoM (Option Go2Lean.Err) :=
@@ -135,7 +135,7 @@ go_spec fresh.trusted
 /-- `func F(err error) bool` (input.go:46) -/
 def F (err : (Option Go2Lean.Err)) : GoIO Bool := do
   let _ ← print (← wrap (← fresh (← as err)))
-  return (← if (← if (← is err) then pure true else (do return (← assert err))) then pure true else (do return decide ((← text err) = (default : GoString))))
+  return (← if (← if (← is err) then pure true else (do return (← holds err))) then pure true else (do return decide ((← text err) = (default : GoString))))
 
 /-- The contract of `F`. -/
 abbrev F.spec : Prop :=

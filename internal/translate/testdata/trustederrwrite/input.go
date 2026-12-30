@@ -34,7 +34,7 @@ func is(err error) bool { return errors.Is(err, errors.ErrUnsupported) }
 func wrap(err error) error { return fmt.Errorf("a: %w", err) }
 
 //lean:trusted
-func assert(err error) bool { e, ok := err.(*E); return ok && e.n == 1 }
+func holds(err error) bool { e, ok := err.(*E); return ok && e.n == 1 }
 
 // fresh writes only an error that it made.
 //
@@ -45,5 +45,5 @@ func fresh(n byte) error { e := &E{}; e.n = n; return e }
 //lean:ensures true
 func F(err error) bool {
 	print(wrap(fresh(as(err))))
-	return is(err) || assert(err) || text(err) == ""
+	return is(err) || holds(err) || text(err) == ""
 }
