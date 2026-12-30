@@ -437,8 +437,8 @@ func TestMapPointers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 30 {
-		t.Fatalf("got %d systems, want 30", len(rep.Systems))
+	if len(rep.Systems) != 32 {
+		t.Fatalf("got %d systems, want 32", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

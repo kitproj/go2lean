@@ -434,3 +434,31 @@ func KeyOncePanic() {
 	i := 0
 	m[next(&i)].mu.Lock()
 }
+
+// The two keys have one node, so the unlock is right with each of them, and
+// only the panic shows how many calls of the key there are (issue #1599).
+//
+//lean:system
+func KeyOnceAliasPanic() {
+	i := 0
+	p := &node{}
+	m := map[int]*node{0: p, 1: p}
+	m[0].mu.Lock()
+	defer m[next(&i)].mu.Unlock()
+	if i == 1 {
+		panic(1)
+	}
+}
+
+func deferMissing(m map[int]*node, i *int) {
+	defer m[next(i)].mu.Unlock()
+	select {}
+}
+
+// The entry 0 is missing: Go panics at the defer, also if the entry 1 is there.
+//
+//lean:system
+func KeyOnceNilPanic() {
+	i := 0
+	deferMissing(map[int]*node{1: {}}, &i)
+}
