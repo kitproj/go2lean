@@ -190,7 +190,7 @@ jobs:
     if: ${{ !cancelled() && needs.lean-build.result == 'success' }}
     runs-on: ubuntu-latest
     env:
-      SLOW: ^(TestSystems|TestRefute|TestLeanImport)$
+      SLOW: ^(TestSystems|TestRefute|TestLeanImport|TestSyncRules)$
     strategy:
       # A failure in one shard does not hide those of the others.
       fail-fast: false
