@@ -715,6 +715,12 @@ func (b *bodyFlow) memory(e ast.Expr, st flowState) (use memUse) {
 	return use
 }
 
+// holdsNode tells if a value of type ty can reach a //lean:heap node.
+func holdsNode(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) })
+	return found
+}
+
 // holdsVisible tells if a value of type ty can hold memory that a caller
 // sees: a slice, a map or a pointer, also as an integer (uintptr) or in a
 // struct, an array or an interface. An address of the heap is not
@@ -1243,6 +1249,9 @@ func (b *bodyFlow) arg(c *ast.CallExpr, e ast.Expr, st flowState, flow flowTo) (
 	if tv := t.info.Types[c.Fun]; tv.IsType() {
 		if isUintptr(t.typeOf(e)) && !holdsVisible(tv.Type) {
 			return b.lost(), 0 // the address as another integer
+		}
+		if isUnsafePointer(t.typeOf(e)) && holdsNode(tv.Type) {
+			return b.lost(), 0 // (*P)(x) for a //lean:heap type P: no use of a node is followed (issue #1168)
 		}
 		return 0, bothKinds
 	}
