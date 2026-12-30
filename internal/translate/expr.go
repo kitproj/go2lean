@@ -800,6 +800,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				return val{s: t.unsupported(c, "len of this type")}
 			case "new":
+				if !isNewOfType(t.info, c) {
+					return val{s: t.unsupportedFix(c, "new(x) of a value (Go 1.26)", "new(x) of a value x, which is a pointer to a copy of x (Go 1.26)", "Use v := x and &v, or &T{…}")}
+				}
 				et := t.info.Types[c.Args[0]].Type
 				if heapNamed(et) != nil {
 					return val{s: f.heapNew(nil, et, c)}
