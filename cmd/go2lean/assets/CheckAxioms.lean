@@ -107,7 +107,7 @@ def libraryUses (env : Environment) (ci : ConstantInfo) : Array Name :=
     | some i =>
       let root := (env.header.moduleNames[i.toNat]!).getRoot
       !(root == `Init || root == `Std || root == `Lean || root == `Lake)
-    | none => false
+    | none => true -- of the project
 
 /-- The constants of the models in `watch` that the constant `n` reaches. -/
 partial def reachModels (env : Environment) (watch : NameMap Nat) (n : Name) : Array Nat := Id.run do
@@ -185,64 +185,113 @@ def isLibrary (sysroot : System.FilePath) (go2lean : Option System.FilePath) (ro
     if m.getRoot == `Go2Lean && under dir f then return true
   return under ((← IO.currentDir) / ".lake" / "packages") f
 
-/-- The groups of the modules `ms` (indexes) that import each other, directly or not. -/
-def importGroups (env : Environment) (ms : Array Nat) : Array (Array Nat) := Id.run do
-  let names := env.header.moduleNames
-  let mut index : Std.HashMap Name Nat := {}
-  for m in ms do index := index.insert names[m]! m
-  let mut next : Std.HashMap Nat (Array Nat) := {}
+/-- A module of the project: one that is not of a library. -/
+structure ProjectModule where
+  name : Name
+  imports : Array Name
+  constants : Array (Name × ConstantInfo)
+  deriving Inhabited
+
+/-- Read the compiled file of a module, with its private part if it has one. -/
+def readModule (m : Name) : IO ProjectModule := do
+  let file ← findOLean m
+  unless ← file.pathExists do
+    throw <| IO.userError s!"the module {m} is not built: there is no {file}"
+  let mut files := #[file]
+  for level in [OLeanLevel.server, OLeanLevel.private] do
+    let f := level.adjustFileName file
+    if ← f.pathExists then files := files.push f
+  let parts ← readModuleDataParts files
+  -- The last part has all the constants of the ones before it.
+  let (some (first, _), some (last, _)) := (parts[0]?, parts.back?)
+    | throw <| IO.userError s!"cannot read {file}"
+  return { name := m, imports := first.imports.map (·.module), constants := last.constNames.zip last.constants }
+
+/-- The modules of the project that the roots import, and the modules of the
+libraries that these import. -/
+def readProject (sysroot : System.FilePath) (roots : List Name) : IO (Array ProjectModule × Array Name) := do
+  let go2lean ← try pure (← findOLean `Go2Lean).parent catch _ => pure none
+  let mut seen : NameHashSet := {}
+  let mut project := #[]
+  let mut library := #[]
+  let mut stack := roots.toArray
+  while !stack.isEmpty do
+    let m := stack.back!
+    stack := stack.pop
+    if seen.contains m then continue
+    seen := seen.insert m
+    if ← isLibrary sysroot go2lean roots m then
+      library := library.push m
+    else
+      let pm ← readModule m
+      project := project.push pm
+      stack := stack ++ pm.imports
+  return (project, library)
+
+/-- A name that two modules of the project have, or none. Only two theorems with one
+statement can share a name, as when Lean imports both: Lean makes such theorems in
+each module that needs them (`f.hcongr_2`). Without this rule, a file could define
+the contract `F.spec` again, or an axiom with the name of a trusted contract. -/
+def sameName (ms : Array ProjectModule) : Option (Name × Name × Name) := Id.run do
+  let mut seen : Std.HashMap Name (Name × ConstantInfo) := {}
   for m in ms do
-    for imp in env.header.moduleData[m]!.imports do
-      if let some d := index[imp.module]? then
-        next := (next.insert m ((next.getD m #[]).push d))
-        next := (next.insert d ((next.getD d #[]).push m))
+    for (n, ci) in m.constants do
+      match seen[n]? with
+      | none => seen := seen.insert n (m.name, ci)
+      | some (other, old) =>
+        unless ci matches .thmInfo _ && old matches .thmInfo _ && ci.type == old.type && ci.levelParams == old.levelParams do
+          return some (n, other, m.name)
+  return none
+
+/-- The modules in groups: two modules are in one group if one imports the other,
+directly or not. -/
+def importGroups (ms : Array ProjectModule) : Array (Array ProjectModule) := Id.run do
+  let mut index : Std.HashMap Name Nat := {}
+  for m in ms, i in [0:ms.size] do index := index.insert m.name i
+  let mut next : Array (Array Nat) := Array.replicate ms.size #[]
+  for m in ms, i in [0:ms.size] do
+    for d in m.imports do
+      if let some j := index[d]? then
+        next := next.modify i (·.push j)
+        next := next.modify j (·.push i)
   let mut seen : Std.HashSet Nat := {}
   let mut out := #[]
-  for m in ms do
-    if seen.contains m then continue
+  for i in [0:ms.size] do
+    if seen.contains i then continue
     let mut group := #[]
-    let mut stack := #[m]
+    let mut stack := #[i]
     while !stack.isEmpty do
       let x := stack.back!
       stack := stack.pop
       if seen.contains x then continue
       seen := seen.insert x
-      group := group.push x
-      stack := stack ++ next.getD x #[]
+      group := group.push ms[x]!
+      stack := stack ++ next[x]!
     out := out.push group
   return out
 
-/-- Give each declaration of the modules that are not of a library to the kernel
-again, on top of the libraries. The result has the errors of the kernel. A file can
-add a declaration that the kernel did not check, and the import does not check it
-(issue #1300). Modules that do not import each other are checked at the same time. -/
-def replayProject (env : Environment) (sysroot : System.FilePath) (roots : List Name) :
-    IO (Array String) := do
-  let names := env.header.moduleNames
-  let go2lean ← if names.contains `Go2Lean then pure (← findOLean `Go2Lean).parent else pure none
-  let library ← names.mapM (isLibrary sysroot go2lean roots)
-  let base := (names.zip library).filterMap fun (m, l) => if l then some ({ module := m } : Import) else none
-  let baseEnv ← if base.isEmpty then mkEmptyEnvironment else importModules base {} (trustLevel := 1024)
-  let groups := importGroups env ((Array.range names.size).filter fun i => !library[i]!)
-  let mut groupOf : Std.HashMap Nat Nat := {}
-  for g in groups, i in [0:groups.size] do
-    for m in g do groupOf := groupOf.insert m i
-  let mut new : Array (Std.HashMap Name ConstantInfo) := Array.replicate groups.size {}
-  for (n, ci) in env.constants.toList do
-    if let some m := env.getModuleIdxFor? n then
-      if let some g := groupOf[m.toNat]? then new := new.modify g (·.insert n ci)
-  -- Two modules can have one theorem that Lean made in each (`f.hcongr_2`). The
-  -- environment has it for one of them, and each group needs it.
-  for g in groups, i in [0:groups.size] do
-    for m in g do
-      for n in env.header.moduleData[m]!.constNames do
-        if let some ci := env.find? n then new := new.modify i (·.insert n ci)
-  let kernelEnv := baseEnv.toKernelEnv
-  let tasks ← new.mapM fun cs => IO.asTask do discard <| kernelEnv.replay cs
-  let mut errors := #[]
-  for t in tasks do
-    if let .error e := t.get then errors := errors.push e.toString
-  return errors
+/-- A group of modules, and the environment that the kernel made of it: the
+libraries and the declarations of the group, each of which the kernel checked. It
+is the error of the kernel if it rejects one. -/
+structure Group where
+  modules : Array ProjectModule
+  env : Except String Environment
+
+/-- Give each declaration of the project to the kernel, on top of the libraries. A
+file can add a declaration that the kernel did not check, and an import does not
+check it (issue #1300). So the script does not import the modules of the project:
+all that it looks at is what the kernel accepted here. Groups are checked at the
+same time. If two modules have one theorem (sameName), a group has one of them, and
+the kernel checks that one. -/
+def replayProject (base : Environment) (groups : Array (Array ProjectModule)) : IO (Array Group) := do
+  let kernelEnv := base.toKernelEnv
+  let tasks ← groups.mapM fun ms => IO.asTask do
+    let mut new : Std.HashMap Name ConstantInfo := {}
+    for m in ms do
+      for (n, ci) in m.constants do new := new.insertIfNew n ci
+    return Environment.ofKernelEnv (← kernelEnv.replay new)
+  return (groups.zip tasks).map fun (ms, t) =>
+    { modules := ms, env := match t.get with | .ok e => .ok e | .error e => .error e.toString }
 
 def main (args : List String) : IO UInt32 := do
   let mut statusFile : Option String := none
@@ -267,107 +316,123 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let sysroot ← findSysroot
   initSearchPath sysroot
-  let imports : Array Import := (roots.map fun r => ({ module := r } : Import)).toArray
-  let env ← importModules imports {} (trustLevel := 1024)
-  -- A declaration is checked if its module is one of the roots or a submodule.
-  let checked : Name → Bool := fun n =>
-    match env.getModuleIdxFor? n with
-    | some i =>
-      let m := env.header.moduleNames[i.toNat]!
-      roots.any (·.isPrefixOf m)
-    | none => false
-  let isThm : ConstantInfo → Bool
-    | .thmInfo _ => true
-    | _ => false
-  let specs := env.constants.toList.filterMap fun (n, ci) =>
-    match ci with
-    | .defnInfo _ =>
-      if n.isStr && n.getString! == "spec" && checked n then some ci else none
-    | _ => none
-  -- Lean makes theorems of its own, with internal names. But the proof of a
-  -- contract counts with any name: that of a function _f is internal too.
-  let proofs : NameHashSet := specs.foldl (fun s ci => s.insert (ci.name.getPrefix ++ `correct)) {}
-  let thms := env.constants.toList.filterMap fun (n, ci) =>
-    if isThm ci && checked n && (!n.isInternalDetail || proofs.contains n) then some n else none
+  let (project, library) ← readProject sysroot roots
+  if let some (n, a, b) := sameName project then
+    IO.eprintln s!"two modules of the project have the name {n}: {a} and {b}"
+    return 1
+  let base ← if library.isEmpty then mkEmptyEnvironment
+    else importModules (library.map fun m => { module := m }) {} (trustLevel := 1024)
+  let groups ← replayProject base (importGroups project)
+  let mut moduleOf : NameMap Name := {}
+  -- The names that two groups have: what they use can differ.
+  let mut shared : NameSet := {}
+  for m in project do
+    for (n, _) in m.constants do
+      if moduleOf.contains n then shared := shared.insert n
+      else moduleOf := moduleOf.insert n m.name
   -- An axiom F.trusted is a trusted contract if go2lean made it: a module that
   -- a person wrote can use the name too, and its own name can end in _gen.
   let isTrusted : Name → Bool := fun a =>
     a.isStr && a.getString! == "trusted" &&
-      match env.getModuleIdxFor? a with
-      | some i =>
-        let m := env.header.moduleNames[i.toNat]!
-        if generated.isEmpty then m.isStr && m.getString!.endsWith "_gen" else generated.contains m
+      match moduleOf.find? a with
+      | some m => if generated.isEmpty then m.isStr && m.getString!.endsWith "_gen" else generated.contains m
       | none => false
-  let mut bad := 0
-  let mut trusted : Array Name := #[]
-  let mut clean : NameHashSet := {}
-  for n in thms do
-    if let some c := onlyAllowed env clean n then
-      clean := c
-      continue
-    let axs ← (collectAxioms n : CoreM (Array Name)).toIO'
-      { fileName := "CheckAxioms", fileMap := default } { env }
-    -- A trusted contract (//lean:trusted) is an axiom F.trusted. It is
-    -- permitted, and listed below.
-    for a in axs do
-      if isTrusted a && !trusted.contains a then
-        trusted := trusted.push a
-    let extra := axs.filter fun a => !allowedAxioms.contains a && !isTrusted a
-    unless extra.isEmpty do
-      IO.eprintln s!"{n} uses {extra.toList}"
-      bad := bad + 1
-  -- Each generated contract F.spec needs a proof F.correct.
-  let mut unproved := 0
-  for spec in specs do
-    let f := spec.name.getPrefix
-    -- A trusted contract has the axiom F.trusted instead of a proof.
-    if env.contains (f ++ `trusted) && isTrusted (f ++ `trusted) then continue
-    if let some why := notProof env spec (f ++ `correct) then
-      IO.eprintln why
-      unproved := unproved + 1
-  let unchecked ← replayProject env sysroot roots
-  for why in unchecked do
-    IO.eprintln s!"the kernel of Lean rejects a declaration of the project: {why}"
-  IO.println s!"checked {thms.length} theorems, {bad} with sorry or other axioms"
   -- The models of the library that the proofs reach (issue #558).
-  match ← findStatus statusFile with
-  | none => IO.println "no internal/libstatus/status.tsv: the models that the proofs reach are not listed"
-  | some f =>
-    let rows := parseStatus (← IO.FS.readFile f)
+  let status ← findStatus statusFile
+  let rows ← match status with
+    | none => pure #[]
+    | some f => pure (parseStatus (← IO.FS.readFile f))
+  let mut watch : NameMap Nat := {}
+  unless rows.isEmpty do
+    let inexact (m : Name) : Array Nat :=
+      (Array.range rows.size).filter fun i => rows[i]!.module == m && rows[i]!.fidelity != "exact"
+    let find (watch : NameMap Nat) (candidates : Array Nat) (n : Name) (ci : ConstantInfo) : NameMap Nat :=
+      if n.isInternalDetail || ci.isUnsafe then watch
+      else candidates.foldl (fun w i => if isSymbol n rows[i]!.symbol then w.insert n i else w) watch
     -- The rows of each module, by its index: only these can match a constant
     -- of the module, and most modules have none.
-    let rowsOf : Array (Array Nat) := env.header.moduleNames.map fun m =>
-      (Array.range rows.size).filter fun i => rows[i]!.module == m && rows[i]!.fidelity != "exact"
-    let mut watch : NameMap Nat := {}
-    for (n, ci) in env.constants.toList do
-      match env.getModuleIdxFor? n with
-      | some mi =>
+    let rowsOf := base.header.moduleNames.map inexact
+    for (n, ci) in base.constants.toList do
+      if let some mi := base.getModuleIdxFor? n then
         let candidates := rowsOf[mi.toNat]!
-        if candidates.isEmpty || n.isInternalDetail || ci.isUnsafe then continue
-        for i in candidates do
-          if isSymbol n rows[i]!.symbol then
-            watch := watch.insert n i
-      | none => pure ()
-    let mut theoremsOf : Array Nat := Array.replicate rows.size 0
-    for n in thms do
-      for i in (reachModels env watch n).toList.eraseDups do
-        theoremsOf := theoremsOf.modify i (· + 1)
-    -- One row can have several constants (a type and its helpers): count the
-    -- theorems that reach any of them once.
-    let report (title : String) (pick : StatusRow → Bool) : IO Unit := do
-      let hit := (List.range rows.size).filter fun i => theoremsOf[i]! > 0 && pick rows[i]!
-      unless hit.isEmpty do
-        IO.println s!"{title}: {hit.length}"
-        let shown := if allStatus then hit else hit.take 25
-        for i in shown do
-          let r := rows[i]!
-          IO.println s!"  {r.key} ({theoremsOf[i]!} theorems): {r.reason}"
-        if shown.length < hit.length then
-          IO.println s!"  and {hit.length - shown.length} more (--all-status lists them)"
-    report "the proofs rest on these havoc models (the value is unknown)" fun r => r.fidelity == "havoc"
-    report "the proofs rest on these assumptions about Go" fun r => r.fidelity == "assumption" && r.status != "not yet"
-    report "the proofs use these library helpers that no translation dispatches to yet (not a supported call)" fun r => r.status == "not yet"
+        unless candidates.isEmpty do watch := find watch candidates n ci
+    for m in project do
+      let candidates := inexact m.name
+      unless candidates.isEmpty do
+        for (n, ci) in m.constants do watch := find watch candidates n ci
+  let mut theoremsOf : Array Nat := Array.replicate rows.size 0
+  let mut theorems : NameSet := {}
+  let mut contracts := 0
+  let mut bad := 0
+  let mut unproved := 0
+  let mut rejected := 0
+  let mut trusted : Array Name := #[]
+  let mut clean : NameHashSet := {}
+  for g in groups do
+    -- A declaration is checked if its module is one of the roots or a submodule.
+    let constants := (g.modules.filter fun m => roots.any (·.isPrefixOf m.name)).flatMap (·.constants)
+    let specs := constants.filterMap fun (n, ci) =>
+      if ci matches .defnInfo _ && n.isStr && n.getString! == "spec" then some ci else none
+    contracts := contracts + specs.size
+    -- Lean makes theorems of its own, with internal names. But the proof of a
+    -- contract counts with any name: that of a function _f is internal too.
+    let proofs : NameHashSet := specs.foldl (fun s ci => s.insert (ci.name.getPrefix ++ `correct)) {}
+    let mut thms : NameSet := {}
+    for (n, ci) in constants do
+      if ci matches .thmInfo _ && (!n.isInternalDetail || proofs.contains n) then thms := thms.insert n
+    let new := thms.toArray.filter fun n => !theorems.contains n
+    for n in new do theorems := theorems.insert n
+    match g.env with
+    | .error why =>
+      IO.eprintln s!"the kernel of Lean rejects a declaration of the project: {why}"
+      rejected := rejected + 1
+      unproved := unproved + specs.size
+    | .ok env =>
+      for n in thms do
+        if let some c := onlyAllowed env clean n then
+          clean := shared.foldl (·.erase ·) c
+          continue
+        let axs ← (collectAxioms n : CoreM (Array Name)).toIO'
+          { fileName := "CheckAxioms", fileMap := default } { env }
+        -- A trusted contract (//lean:trusted) is an axiom F.trusted. It is
+        -- permitted, and listed below.
+        for a in axs do
+          if isTrusted a && !trusted.contains a then
+            trusted := trusted.push a
+        let extra := axs.filter fun a => !allowedAxioms.contains a && !isTrusted a
+        unless extra.isEmpty do
+          IO.eprintln s!"{n} uses {extra.toList}"
+          bad := bad + 1
+      -- Each generated contract F.spec needs a proof F.correct.
+      for spec in specs do
+        let f := spec.name.getPrefix
+        -- A trusted contract has the axiom F.trusted instead of a proof.
+        if env.contains (f ++ `trusted) && isTrusted (f ++ `trusted) then continue
+        if let some why := notProof env spec (f ++ `correct) then
+          IO.eprintln why
+          unproved := unproved + 1
+      for n in new do
+        for i in (reachModels env watch n).toList.eraseDups do
+          theoremsOf := theoremsOf.modify i (· + 1)
+  IO.println s!"checked {theorems.size} theorems, {bad} with sorry or other axioms"
+  if status.isNone then
+    IO.println "no internal/libstatus/status.tsv: the models that the proofs reach are not listed"
+  -- One row can have several constants (a type and its helpers): count the
+  -- theorems that reach any of them once.
+  let report (title : String) (pick : StatusRow → Bool) : IO Unit := do
+    let hit := (List.range rows.size).filter fun i => theoremsOf[i]! > 0 && pick rows[i]!
+    unless hit.isEmpty do
+      IO.println s!"{title}: {hit.length}"
+      let shown := if allStatus then hit else hit.take 25
+      for i in shown do
+        let r := rows[i]!
+        IO.println s!"  {r.key} ({theoremsOf[i]!} theorems): {r.reason}"
+      if shown.length < hit.length then
+        IO.println s!"  and {hit.length - shown.length} more (--all-status lists them)"
+  report "the proofs rest on these havoc models (the value is unknown)" fun r => r.fidelity == "havoc"
+  report "the proofs rest on these assumptions about Go" fun r => r.fidelity == "assumption" && r.status != "not yet"
+  report "the proofs use these library helpers that no translation dispatches to yet (not a supported call)" fun r => r.status == "not yet"
   unless trusted.isEmpty do
     IO.println s!"the proofs trust these contracts (//lean:trusted): {trusted.toList}"
-  IO.println s!"checked {specs.length} contracts, {unproved} without a proof"
-  return if bad == 0 && unproved == 0 && unchecked.isEmpty then 0 else 1
+  IO.println s!"checked {contracts} contracts, {unproved} without a proof"
+  return if bad == 0 && unproved == 0 && rejected == 0 then 0 else 1

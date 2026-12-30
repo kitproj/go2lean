@@ -373,3 +373,25 @@ func SwapTwo(i, j int) int {
 	q[0].a[0] = 8
 	return r[1].a[0] + q[1].a[0]
 }
+
+// The elements of the part share no memory, or nothing writes them (issue #968).
+func tailApart() [][]int { t := [][]int{{1}, {0}, {0}}[1:]; return t }
+
+//lean:ensures true
+func TailApart() int {
+	t := tailApart()
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func tailRead() [][]int {
+	s := make([]int, 2)
+	t := [][]int{{1}, s, s}[1:]
+	return t
+}
+
+//lean:ensures true
+func TailRead() int {
+	t := tailRead()
+	return t[1][0]
+}
