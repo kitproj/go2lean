@@ -221,6 +221,7 @@ func (sf *sysFunc) pack(e ast.Expr, ty types.Type) string {
 		from, _, ok := sf.tupleOf(e)
 		if !ok {
 			sf.errorf(e, "this value of a pointer to a struct (only &T{...}, new(T), &c, an entry of a map and another pointer variable)")
+			sf.insideExpr(e) // the library calls in it are gaps too
 			return "(.lit 0)"
 		}
 		sf.nilCheck(e)
