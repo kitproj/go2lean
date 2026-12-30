@@ -462,3 +462,20 @@ func KeyOnceNilPanic() {
 	i := 0
 	deferMissing(map[int]*node{1: {}}, &i)
 }
+
+type base struct{ k int }
+
+func (*base) nothing() {}
+
+type derived struct {
+	n int
+	base
+}
+
+// Go goes through the nil pointer to get the embedded struct.
+//
+//lean:system
+func PromotedPanic() {
+	m := map[int]*derived{}
+	m[1].nothing()
+}

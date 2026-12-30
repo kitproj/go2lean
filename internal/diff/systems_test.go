@@ -437,8 +437,8 @@ func TestMapPointers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 32 {
-		t.Fatalf("got %d systems, want 32", len(rep.Systems))
+	if len(rep.Systems) != 33 {
+		t.Fatalf("got %d systems, want 33", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)
@@ -462,5 +462,20 @@ func TestAliasPointer(t *testing.T) {
 		if want := missingOutcome(r); want != "" {
 			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
 		}
+	}
+}
+
+// TestMapPointersRange: a nil pointer from a range, with no m[k] (#928).
+func TestMapPointersRange(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "mapptrrange"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 1 {
+		t.Fatalf("got %d systems, want 1", len(rep.Systems))
+	}
+	checkSystem(t, rep.Systems[0])
+	if want := missingOutcome(rep.Systems[0]); want != "" {
+		t.Errorf("missing %s in %v", want, rep.Systems[0].Seen)
 	}
 }
