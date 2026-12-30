@@ -12,9 +12,10 @@ it has no entries, and a write to it panics, as in Go.
 
 `range` over a map uses `order`, which is a permutation of the entries that
 the proofs do not know: its only property is `order_perm`. So a proof of a
-function with `range` over a map is a proof for each order of the entries,
-as Go requires. The compiled code (for the differential test) uses the
-order of the entries.
+function with one `range` over a map is a proof for each order of the entries,
+as Go requires. But `order` is a function of the map: two loops over one map
+have one order here, and Go can give them two (a known gap, issue #953). The
+compiled code (for the differential test) uses the order of the entries.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
