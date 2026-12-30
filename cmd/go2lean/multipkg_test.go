@@ -114,6 +114,17 @@ func TestMultiPkg(t *testing.T) {
 		t.Fatalf("check ./usegens = %d:\n%s", code, out)
 	}
 
+	// Instances of the generic named types of another package that are not
+	// structs, and calls of their methods.
+	out, code = go2lean("check", "-no-lock", "./usenamed")
+	if code != 0 || !strings.Contains(out, "checked 3 contracts, 0 without a proof") {
+		t.Fatalf("check ./usenamed = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "./usenamed")
+	if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, "skipped") {
+		t.Errorf("run-diff ./usenamed = %d:\n%s", code, out)
+	}
+
 	// A sentinel or an error type of a package in a directory named as a
 	// package of the standard library is not that package's (issue #776).
 	out, code = go2lean("check", "-no-lock", "./io", "./flag", "./bufio", "./strconv", "./sub/sent")

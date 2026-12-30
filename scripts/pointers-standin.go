@@ -4,6 +4,10 @@
 //
 //	scripts/needs-survey.sh OUT && go run scripts/pointers-standin.go OUT
 //
+// The stand-in is a pair: a share, and the number of functions that translate. The
+// share alone can go up when functions stop translating for a reason of another
+// area, because they leave both counts.
+//
 // It reads the raw output of needs-survey.sh for the pinned modules, and counts
 // functions, not places: one function can have many places, and a place that gets
 // another error is still an error.
@@ -14,13 +18,18 @@
 //   - stopped: it is in the area, and each of its places is one of the area
 //     (areaPlace), so nothing else stops it.
 //
-// The stand-in is passes / (passes + stopped). A function with a place of another
+// The share is passes / (passes + stopped). A function with a place of another
 // area (a library call with no model, an interface, a type of another module, a loop
-// with no //lean:decreases) is in neither: it says nothing about pointers. So the stand-in is not the share of functions that translate; the
-// script prints passes / in the area too, which work on each area moves.
+// with no //lean:decreases) is in neither: it says nothing about pointers. So it
+// is not the share of functions that translate: that is passes / in the area.
 //
 // A function that passes has a model, and not a proof. The modules have no
 // //lean:heap, so a list that go2lean accepts with the mark counts as stopped.
+//
+// scripts/pointers-standin.tsv has the functions that passed at the baseline, one on
+// a line. The script names each one that does not pass now, and the new ones. A
+// function that go2lean refuses on purpose has the issue of the soundness fix in the
+// last column. Each other one that is lost is a regression: the exit status is 1.
 package main
 
 import (
@@ -31,10 +40,12 @@ import (
 	"go/parser"
 	"go/token"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -65,6 +76,10 @@ type report struct {
 	}
 }
 
+// baselineFile has the module, the file, the function and the issue of the soundness
+// fix that refuses it, if there is one.
+const baselineFile = "scripts/pointers-standin.tsv"
+
 type counts struct{ total, lifted, area, passes, stopped, mixed, other int }
 
 func main() {
@@ -76,17 +91,71 @@ func main() {
 		log.Fatal(err)
 	}
 	var sum counts
+	pass := map[string]bool{}
 	fmt.Printf("%-34s %6s %6s %7s %8s %7s\n", "module", "funcs", "area", "passes", "stopped", "share")
 	for _, m := range regexp.MustCompile(`(?m)^(?:modules=')?([\w./-]+\.[\w./-]+@v[\w.-]+)'?$`).FindAllStringSubmatch(string(script), -1) {
-		c := module(os.Args[1], m[1])
+		c := module(os.Args[1], m[1], pass)
 		show(strings.SplitN(m[1], "/", 2)[1], c)
 		sum = counts{sum.total + c.total, sum.lifted + c.lifted, sum.area + c.area, sum.passes + c.passes, sum.stopped + c.stopped, sum.mixed + c.mixed, sum.other + c.other}
 	}
 	show("all", sum)
-	fmt.Printf("\nstand-in: %d of %d = %.2f%%\n", sum.passes, sum.passes+sum.stopped, share(sum.passes, sum.passes+sum.stopped))
-	fmt.Printf("in the area with no blocker: %d of %d = %.2f%%\n", sum.passes, sum.area, share(sum.passes, sum.area))
+	fmt.Printf("\nshare: %d of %d = %.2f%%\n", sum.passes, sum.passes+sum.stopped, share(sum.passes, sum.passes+sum.stopped))
+	fmt.Printf("functions that translate: %d of %d = %.2f%%\n", sum.passes, sum.area, share(sum.passes, sum.area))
 	fmt.Printf("function literals counted with their function: %d\n", sum.lifted)
 	fmt.Printf("stopped by the area and by something else: %d; only by something else: %d\n", sum.mixed, sum.other)
+	if compare(pass) > 0 {
+		os.Exit(1)
+	}
+}
+
+// compare prints the difference between the functions that pass and those of the
+// baseline, and gives the number that is lost with no issue.
+func compare(pass map[string]bool) int {
+	text, err := os.ReadFile(baselineFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	base, refused := map[string]bool{}, map[string]int{}
+	var lost, back []string
+	for line := range strings.Lines(string(text)) {
+		line = strings.TrimRight(line, "\n")
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		i := strings.LastIndex(line, "\t")
+		id, issue := line[:i], line[i+1:]
+		base[id] = true
+		switch {
+		case pass[id] && issue != "":
+			back = append(back, id+" ("+issue+")")
+		case pass[id]:
+		case issue != "":
+			refused[issue]++
+		default:
+			lost = append(lost, id)
+		}
+	}
+	var gained []string
+	for id := range pass {
+		if !base[id] {
+			gained = append(gained, id)
+		}
+	}
+	slices.Sort(gained)
+	fmt.Printf("\nbaseline: %d functions translate\n", len(base))
+	for _, issue := range slices.Sorted(maps.Keys(refused)) {
+		fmt.Printf("  %d refused on purpose since then: %s\n", refused[issue], issue)
+	}
+	list := func(what string, ids []string) {
+		fmt.Printf("  %d %s\n", len(ids), what)
+		for _, id := range ids {
+			fmt.Printf("    %s\n", strings.ReplaceAll(id, "\t", " "))
+		}
+	}
+	list("new", gained)
+	list("translate again, but have an issue in "+baselineFile, back)
+	list("lost with no issue: a regression", lost)
+	return len(lost)
 }
 
 func share(a, b int) float64 {
@@ -104,9 +173,10 @@ func show(name string, c counts) {
 type fn struct {
 	from, to                    token.Position
 	inArea, blocked, area, rest bool
+	name                        string // T.M for a method
 }
 
-func module(out, mod string) counts {
+func module(out, mod string, pass map[string]bool) counts {
 	name, _, _ := strings.Cut(mod, "@")
 	raw, err := os.ReadFile(filepath.Join(out, "raw", strings.ReplaceAll(name, "/", "_")+".json"))
 	if err != nil {
@@ -166,7 +236,7 @@ func module(out, mod string) counts {
 	for _, o := range rep.Other {
 		at(o.Position, func(f *fn) { f.rest = true })
 	}
-	for _, fns := range files {
+	for file, fns := range files {
 		for _, f := range fns {
 			if !f.inArea {
 				continue
@@ -175,6 +245,7 @@ func module(out, mod string) counts {
 			switch {
 			case !f.blocked:
 				c.passes++
+				pass[name+"\t"+file+"\t"+f.name] = true
 			case f.area && !f.rest:
 				c.stopped++
 			case f.area:
@@ -203,15 +274,36 @@ func functions(root, dir string) map[string][]*fn {
 			log.Fatal(err)
 		}
 		key := filepath.Clean(filepath.Join(dir, name))
+		seen := map[string]int{}
 		for _, d := range file.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {
 				continue
 			}
-			out[key] = append(out[key], &fn{from: fset.Position(fd.Pos()), to: fset.Position(fd.End()), inArea: inArea(fd)})
+			out[key] = append(out[key], &fn{from: fset.Position(fd.Pos()), to: fset.Position(fd.End()), inArea: inArea(fd), name: funcName(fd, seen)})
 		}
 	}
 	return out
+}
+
+// funcName names a function of a file: T.M for a method, and init#2 for the second
+// init.
+func funcName(fd *ast.FuncDecl, seen map[string]int) string {
+	name := fd.Name.Name
+	if fd.Recv != nil {
+		ast.Inspect(fd.Recv.List[0].Type, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if ok && !strings.Contains(name, ".") {
+				name = id.Name + "." + name
+			}
+			return !strings.Contains(name, ".")
+		})
+	}
+	seen[name]++
+	if n := seen[name]; n > 1 {
+		name += "#" + strconv.Itoa(n)
+	}
+	return name
 }
 
 // inArea tells if the function has a pointer, a slice or a map, as far as its
