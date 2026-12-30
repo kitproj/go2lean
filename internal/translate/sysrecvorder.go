@@ -26,9 +26,8 @@ import (
 // no result, and there is room for it: the receive that made the room is
 // before it. The default case of a select is issue #941.)
 //
-// A send and a close of one channel that only such a result orders are not found
-// (issue #1378): Go's race detector reports them, and they are no race on a
-// variable.
+// A send and a close of one channel that only such a result orders are a race
+// too, for Go's race detector (issue #1378). See syscloseorder.go.
 //
 // So a program is an error if it has all of these:
 //
@@ -38,7 +37,8 @@ import (
 //     statement orders the two;
 //   - two uses of one cell of shared memory, or an Add and a Wait of one
 //     WaitGroup, that can be a data race: in two goroutines, at least one is a
-//     write, not both are atomic, and no go statement orders the two.
+//     write, not both are atomic, and no go statement orders the two; or a send
+//     and a close of one channel that nothing orders (closeOrder).
 //
 // The search is over the instructions, so it has each receive and each use of
 // memory that the model has. It follows each call and each go statement from
@@ -171,6 +171,9 @@ type sysUse struct {
 	at            ast.Node
 	value, ok     bool // a receive: the program uses this result
 	write, atomic bool // a use of a cell
+	// n is what a wgAdd adds, if it is known: a constant.
+	n     int
+	known bool
 }
 
 // sysCode is the code of a function for this search.
@@ -202,12 +205,17 @@ type sysRecvFlow struct {
 	fns    []*sysCode
 	nodes  [][]ast.Node
 	things []*sysThing
+	envs   []*sysEnv
 	recvs  []sysUse
 	closes []sysUse
+	sends  []sysUse
+	dones  []sysUse // a wgAdd that is not an Add of a constant that is not negative
 	cells  []sysUse
 	adds   []sysUse
 	waits  []sysUse
-	paths  int
+	// defaults are the channels of the cases of each select with a default case.
+	defaults []sysUse
+	paths    int
 	// all: the search does not know each goroutine or each value, so each
 	// handle can be each thing, and no go statement orders two uses.
 	all bool
@@ -335,6 +343,7 @@ func (o *sysRecvFlow) walk(f int, path sysPath, args []sysHandle, on []int) {
 		return
 	}
 	e := &sysEnv{sysCode: o.fns[f], path: path, things: map[int]*sysThing{}, args: args}
+	o.envs = append(o.envs, e)
 	to := func(i int, kind byte) sysPath {
 		return append(append(slices.Clone(path), e.loops[i]...), sysStep{kind, i, i})
 	}
@@ -365,8 +374,15 @@ func (o *sysRecvFlow) walk(f int, path sysPath, args []sysHandle, on []int) {
 			for _, s := range x.args[0].args {
 				if s.head == ".recv" {
 					recv(s)
+				} else {
+					use(&o.sends, s.args[0], sysUse{})
+				}
+				if x.args[1].head == "some" {
+					use(&o.defaults, s.args[0], sysUse{})
 				}
 			}
+		case ".send":
+			use(&o.sends, x.args[0], sysUse{})
 		case ".close":
 			use(&o.closes, x.args[0], sysUse{})
 		case ".load":
@@ -377,8 +393,15 @@ func (o *sysRecvFlow) walk(f int, path sysPath, args []sysHandle, on []int) {
 			use(&o.cells, x.args[1], sysUse{write: true, atomic: true})
 		case ".wgAdd":
 			// Done is not in a race with a Wait.
-			if n := x.args[1]; n.head != ".lit" || n.num(0) >= 0 {
-				use(&o.adds, x.args[0], sysUse{})
+			u := sysUse{}
+			if n := x.args[1]; n.head == ".lit" {
+				u.n, u.known = n.num(0), true
+			}
+			if !u.known || u.n >= 0 {
+				use(&o.adds, x.args[0], u)
+			}
+			if !u.known || u.n < 0 {
+				use(&o.dones, x.args[0], u)
 			}
 		case ".wgWait":
 			use(&o.waits, x.args[0], sysUse{})
@@ -487,7 +510,12 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 	}
 	cells := race(o.cells, o.cells, "cell", func(a, b sysUse) bool { return a.write && !(a.atomic && b.atomic) })
 	wgs := race(o.adds, o.waits, "wg", func(a, b sysUse) bool { return true })
+	closes := o.closeRace()
+	if closes {
+		t.sysHiddenClose(o)
+	}
 	var with, fix string
+	issue := 1348
 	switch {
 	case cells && wgs:
 		with = "shared memory, and with an Add and a Wait of a WaitGroup in two goroutines"
@@ -498,6 +526,10 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 	case wgs:
 		with = "an Add and a Wait of a WaitGroup in two goroutines"
 		fix = "call Add before the go statement of the goroutine that calls Wait"
+	case closes:
+		with = "a send and a close of one channel in two goroutines, with no order that go2lean knows"
+		fix = closeOrderFix
+		issue = 1378
 	default:
 		return
 	}
@@ -526,6 +558,6 @@ func (t *translator) sysRecvOrder(fns []*sysFunc) {
 		}
 		t.unsupportedFix(r.at, "the result of a receive from a buffered channel that another goroutine receives from too, in a concurrent program with "+with,
 			"the result of this receive (its value, its ok, or the end of a range), in a concurrent program with "+with+": "+other+". The result can show that the other goroutine has received before, and Go does not order the two receives, so there can be a data race that go2lean does not see",
-			"Use a channel with no buffer, or "+one+", or do not use the result, or "+fix+". See "+IssueURL(1348))
+			"Use a channel with no buffer, or "+one+", or do not use the result, or "+fix+". See "+IssueURL(issue))
 	}
 }
