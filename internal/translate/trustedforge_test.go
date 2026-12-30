@@ -232,6 +232,8 @@ func TestTrustedTextBytes(t *testing.T) {
 		{"func T(s []byte) { " + x + "p := unsafe.Pointer(unsafe.StringData(x)); for range s { *(*byte)(p) = 7; p = unsafe.Add(p, 1) } }", true},
 		{"func T(s []byte) { " + x + "p := unsafe.StringData(x); q := &p; **q = 7; p = nil }", true},
 		{"func T(s []byte) { " + x + "last = unsafe.Pointer(unsafe.StringData(x)); *(*byte)(last) = 7 }\n\nvar last unsafe.Pointer", true},
+		{"func T(s []byte) { " + x + "last = unsafe.StringData(x); poke() }\n\nvar last *byte\n\nfunc poke() { *last = 7 }", true},
+		{"func T(s []byte) { " + x + "*give(x) = 7 }\n\nfunc give(x string) (p *byte) { p = unsafe.StringData(x); return }", true},
 		{"func T(s string) byte { return *unsafe.StringData(s) }", false},
 		{"func T(s string) byte { return unsafe.Slice(unsafe.StringData(s), len(s))[0] }", false},
 		{"func T(s string) uint64 { b := unsafe.Slice(unsafe.StringData(s), len(s)); h := uint64(0); for _, c := range b { h = h*31 + uint64(c) }; return h }", false},
