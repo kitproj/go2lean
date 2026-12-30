@@ -384,6 +384,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
 	t.ctxTypes(order)
+	t.checkStartup(entry)
 	t.sysHTTP = t.httpServers(order)
 	if len(t.sysHTTP.servers) != 0 && docHas(entry.Doc, "//lean:terminates") {
 		t.unsupported(entry, "//lean:terminates on a system with an HTTP server (Go may still have active connections after Shutdown returns)")
