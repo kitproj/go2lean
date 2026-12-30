@@ -1,5 +1,12 @@
+/-
+Proofs of the contracts of package semver, and the headline theorems of the
+go2lean corpus (`corpus/masterminds-semver`): `compare_refl`,
+`compare_antisymm`, `compare_trans` and `NewVersion_valid`.
+-/
 import semver_gen
+
 open Go2Lean Std.WP
+
 namespace semver
 open Strconv (digitVal digitsValue isNumeral)
 
@@ -846,7 +853,6 @@ theorem coerceNewVersion_spec (v : GoString) (hv : v.data.size + 1 < 2 ^ 63) :
          rename validatePrerelease _ = pure _ => hr
          rw [hr]
          exact congrArg pure (Option.not_isSome_iff_eq_none.mp (by assumption)))
-go_spec coerceNewVersion_spec
 
 /-- **`NewVersion` does not panic, on any string, and a version that it returns
 has a valid prerelease.** The model takes the exported variable
@@ -876,4 +882,224 @@ theorem newVersion_antisymm (s t : GoString) (a b : Version)
     obtain ⟨sv, h1, h2⟩ := hp rfl
     cases h1; exact h2
   exact compare_antisymm a b (key s a ha) (key t b hb)
+
+/-! ## The other contracts -/
+
+theorem Collection.Len.correct : Collection.Len.spec := by
+  intro c
+  go_verify [Collection.Len]
+go_spec Collection.Len.correct
+
+theorem compareSegment.correct : compareSegment.spec := by
+  intro v o
+  go_verify [compareSegment]
+go_spec compareSegment.correct
+
+theorem Version.Major.correct : Version.Major.spec := by
+  intro v
+  go_verify [Version.Major]
+go_spec Version.Major.correct
+
+theorem Version.Minor.correct : Version.Minor.spec := by
+  intro v
+  go_verify [Version.Minor]
+go_spec Version.Minor.correct
+
+theorem Version.Patch.correct : Version.Patch.spec := by
+  intro v
+  go_verify [Version.Patch]
+go_spec Version.Patch.correct
+
+theorem Version.Prerelease.correct : Version.Prerelease.spec := by
+  intro v
+  go_verify [Version.Prerelease]
+go_spec Version.Prerelease.correct
+
+theorem comparePrePart.correct : comparePrePart.spec := by
+  intro s o
+  go_verify [comparePrePart]
+go_spec comparePrePart.correct
+
+theorem comparePrerelease.correct : comparePrerelease.spec := by
+  intro v o
+  go_verify [comparePrerelease]
+go_spec comparePrerelease.correct
+
+theorem Version.Compare.correct : Version.Compare.spec := by
+  intro v o
+  go_verify [Version.Compare]
+go_spec Version.Compare.correct
+
+theorem Version.LessThan.correct : Version.LessThan.spec := by
+  intro v o
+  go_verify [Version.LessThan]
+go_spec Version.LessThan.correct
+
+theorem Collection.Less.correct : Collection.Less.spec := by
+  intro c i j
+  go_verify [Collection.Less]
+go_spec Collection.Less.correct
+
+theorem Collection.Swap.correct : Collection.Swap.spec := by
+  intro c i j
+  go_verify [Collection.Swap]
+go_spec Collection.Swap.correct
+
+theorem isX.correct : isX.spec := by
+  intro x
+  go_verify [isX]
+go_spec isX.correct
+
+theorem containsOnly.correct : containsOnly.spec := by
+  intro s set'
+  apply Std.triple_of
+  intro h
+  obtain ⟨r, hr, -⟩ := GoM.ok_of_triple (containsOnly_num s set') trivial
+  exact ⟨r, hr, trivial⟩
+go_spec containsOnly.correct
+
+theorem validatePrerelease.correct : validatePrerelease.spec := by
+  intro p
+  apply Std.triple_of
+  intro h
+  obtain ⟨r, hr, -⟩ := GoM.ok_of_triple (validatePrerelease_spec p) (by have : p.size = p.data.size := rfl; omega)
+  exact ⟨r, hr, trivial⟩
+go_spec validatePrerelease.correct
+
+theorem validateMetadata.correct : validateMetadata.spec := by
+  intro m
+  apply Std.triple_of
+  intro h
+  obtain ⟨r, hr, -⟩ := GoM.ok_of_triple (validateMetadata_any m) (by have : m.size = m.data.size := rfl; omega)
+  exact ⟨r, hr, trivial⟩
+go_spec validateMetadata.correct
+
+theorem coerceNewVersion.correct : coerceNewVersion.spec := by
+  intro v
+  apply Std.triple_of
+  intro h
+  obtain ⟨r, hr, -⟩ := GoM.ok_of_triple (coerceNewVersion_spec v (by have : v.size = v.data.size := rfl; omega)) trivial
+  exact ⟨r, hr, trivial⟩
+go_spec coerceNewVersion.correct
+
+theorem validateVersion.correct : validateVersion.spec := by
+  intro m
+  exact GoM.triple_true _
+go_spec validateVersion.correct
+
+theorem NewVersion.correct : NewVersion.spec := by
+  intro v
+  apply Std.triple_of
+  intro _
+  obtain ⟨r, hr, h⟩ := NewVersion_valid v
+  refine ⟨r, hr, fun e => ?_⟩
+  obtain ⟨sv, hsv, -⟩ := h e
+  rw [hsv]; simp
+go_spec NewVersion.correct
+
+theorem StrictNewVersion.correct : StrictNewVersion.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec StrictNewVersion.correct
+
+theorem constraint.string.correct : constraint.string.spec := by
+  intro c
+  exact GoM.triple_true _
+go_spec constraint.string.correct
+
+theorem Constraints.String.correct : Constraints.String.spec := by
+  intro cs
+  exact GoM.triple_true _
+go_spec Constraints.String.correct
+
+theorem Constraints.MarshalText.correct : Constraints.MarshalText.spec := by
+  intro cs
+  exact GoM.triple_true _
+go_spec Constraints.MarshalText.correct
+
+theorem Version.String.correct : Version.String.spec := by
+  intro v
+  go_verify [Version.String]
+go_spec Version.String.correct
+
+theorem New.correct : New.spec := by
+  intro major minor patch pre metadata
+  go_verify [New]
+go_spec New.correct
+
+theorem MustParse.correct : MustParse.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec MustParse.correct
+
+theorem Version.Original.correct : Version.Original.spec := by
+  intro v
+  go_verify [Version.Original]
+go_spec Version.Original.correct
+
+theorem Version.Metadata.correct : Version.Metadata.spec := by
+  intro v
+  go_verify [Version.Metadata]
+go_spec Version.Metadata.correct
+
+theorem Version.originalVPrefix.correct : Version.originalVPrefix.spec := by
+  intro v
+  go_verify [Version.originalVPrefix]
+go_spec Version.originalVPrefix.correct
+
+theorem Version.IncPatch.correct : Version.IncPatch.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec Version.IncPatch.correct
+
+theorem Version.IncMinor.correct : Version.IncMinor.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec Version.IncMinor.correct
+
+theorem Version.IncMajor.correct : Version.IncMajor.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec Version.IncMajor.correct
+
+theorem Version.SetPrerelease.correct : Version.SetPrerelease.spec := by
+  intro v prerelease
+  exact GoM.triple_true _
+go_spec Version.SetPrerelease.correct
+
+theorem Version.SetMetadata.correct : Version.SetMetadata.spec := by
+  intro v metadata
+  exact GoM.triple_true _
+go_spec Version.SetMetadata.correct
+
+theorem Version.LessThanEqual.correct : Version.LessThanEqual.spec := by
+  intro v o
+  go_verify [Version.LessThanEqual]
+go_spec Version.LessThanEqual.correct
+
+theorem Version.GreaterThan.correct : Version.GreaterThan.spec := by
+  intro v o
+  go_verify [Version.GreaterThan]
+go_spec Version.GreaterThan.correct
+
+theorem Version.GreaterThanEqual.correct : Version.GreaterThanEqual.spec := by
+  intro v o
+  go_verify [Version.GreaterThanEqual]
+go_spec Version.GreaterThanEqual.correct
+
+theorem Version.UnmarshalText.correct : Version.UnmarshalText.spec := by
+  intro v text
+  go_verify [Version.UnmarshalText]
+go_spec Version.UnmarshalText.correct
+
+theorem Version.MarshalText.correct : Version.MarshalText.spec := by
+  intro v
+  go_verify [Version.MarshalText]
+go_spec Version.MarshalText.correct
+
+theorem Version.Value.correct : Version.Value.spec := by
+  intro v
+  go_verify [Version.Value]
+go_spec Version.Value.correct
+
 end semver
