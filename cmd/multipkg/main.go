@@ -24,7 +24,8 @@ import (
 // and not for its line.
 func boundary(name string) bool {
 	for _, s := range []string{
-		"a cross-package heap call",
+		"a cross-package heap ",
+		"defer of a cross-package heap call",
 		"a method of another package as a value",
 		"a method or a function of another package as a value",
 		"calls of methods of interfaces of other packages",

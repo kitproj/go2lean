@@ -13,6 +13,8 @@
 #             about package boundaries refuses the line of the use
 #   left-out  the model of the other package does not have the declaration
 #   refused   it has it, but a rule about package boundaries refuses the line
+# A use that is ok can become refused later: the translator can skip a rule in a
+# function that has another error.
 # Test files are not counted, as go2lean does not read them.
 #
 # Writes OUT_DIR/uses.tsv (module, position, kind, name, verdict, reason) and
