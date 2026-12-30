@@ -454,8 +454,9 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 		if !gets || isHeapPtr(recv) || !t.inNode(recv) || u.paramSafe(m, 0) {
 			return
 		}
-		if _, ok := types.Unalias(recv).(*types.Pointer); ok {
+		if p, ok := types.Unalias(recv).(*types.Pointer); ok {
 			u.expose(recv)
+			u.shares = u.shares || copyShares(p.Elem()) && u.keepsIn(m)
 		} else if copyShares(recv) {
 			u.shares = true
 		}
@@ -477,6 +478,46 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 			}
 		})
 	}
+}
+
+// keepsIn tells if the method m can put memory of other code in its receiver, a pointer:
+// UnmarshalJSON can keep its input, which the library got from the caller (issue #1165). It
+// puts none there if it keeps none of its parameters, reads no package-level variable with
+// memory, and runs no other code of the program.
+func (u *nodeUses) keepsIn(m *types.Func) bool {
+	t := u.t
+	b := u.body(m)
+	if b == nil {
+		return true
+	}
+	for i, p := range allParams(m.Type().(*types.Signature)) {
+		if i == 0 {
+			continue
+		}
+		reads := usedWrite | usedHeld
+		if sl, ok := p.Type().Underlying().(*types.Slice); ok && !mayShare(sl.Elem()) {
+			reads |= usedAway | opaqueWrite // of the elements, which hold no memory
+		}
+		if t.paramUse(m, i)&^reads != 0 {
+			return true
+		}
+	}
+	keeps := false
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.GoStmt, *ast.FuncLit:
+			keeps = true
+		case *ast.CallExpr:
+			tv := t.info.Types[n.Fun]
+			fn := t.callee(n)
+			keeps = keeps || !tv.IsType() && !tv.IsBuiltin() && (fn == nil || !t.isStd(fn))
+		case *ast.Ident:
+			v, ok := t.info.Uses[n].(*types.Var)
+			keeps = keeps || ok && isGlobalVar(v) && holdsVisible(v.Type())
+		}
+		return !keeps
+	})
+	return keeps
 }
 
 // isForeign tells if go2lean does not see the code of p, and p is not in the standard
