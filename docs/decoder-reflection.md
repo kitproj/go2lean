@@ -204,7 +204,7 @@ executes an allocation and stores the pointer.
   summaries can carry a field path. Confirm available hooks for closed call
   specialization, interface boxing, alias checking and differential tests
   before relaxing any guards. Coordinate translator-core and `internal/diff`
-  changes on the Claude claim. The phase can land for local or heap-backed
+  changes on the claim PR for them. The phase can land for local or heap-backed
   roots while cross-package roots and retained handles remain restricted.
 
 The decoder entry points still need a plan for unrestricted `any`,
