@@ -30,6 +30,7 @@ var sysTextFuncs = map[string]string{
 	"fmt.Sprintf": "text", "fmt.Sprint": "text", "fmt.Sprintln": "text",
 	"fmt.Errorf": "text", "errors.New": "text",
 	"fmt.Printf": "print", "fmt.Print": "print", "fmt.Println": "print",
+	"log.Printf": "print", "log.Print": "print", "log.Println": "print",
 	"strings.Join": "text", "strings.Replace": "text", "strings.ReplaceAll": "text",
 	"strings.ToLower": "text", "strings.ToUpper": "text",
 	"strings.Trim": "text", "strings.TrimLeft": "text", "strings.TrimRight": "text",
@@ -188,7 +189,10 @@ func (sf *sysFunc) textCall(c *ast.CallExpr, stmt bool) (string, bool) {
 		sf.errorf(c, "a call of "+sf.t.callee(c).FullName()+" with a slice of arguments (args...)")
 		return "(.lit 0)", true
 	}
-	isFmt := sf.t.callee(c).Pkg().Path() == "fmt"
+	path := sf.t.callee(c).Pkg().Path()
+	if path == "log" {
+		sf.t.httpEnvChanges(c, "concurrent logging")
+	}
 	for _, a := range c.Args {
 		tv := sf.t.info.Types[a]
 		// A constant of a type with methods, as Value(1), has them in the
@@ -196,7 +200,11 @@ func (sf *sysFunc) textCall(c *ast.CallExpr, stmt bool) (string, bool) {
 		if tv.IsNil() || tv.Value != nil && !hasMethods(tv.Type) {
 			continue
 		}
-		if isFmt && !fmtPlain(tv.Type) {
+		if path == "log" && !sysLogArg(tv.Type) {
+			sf.errorf(a, "an argument of the type "+types.TypeString(tv.Type, types.RelativeTo(sf.t.pkg))+" of a function of log (only integers, booleans, strings and modeled errors, with no formatting methods of the program)")
+			continue
+		}
+		if path == "fmt" && !fmtPlain(tv.Type) {
 			sf.errorf(a, "an argument of the type "+types.TypeString(tv.Type, types.RelativeTo(sf.t.pkg))+" of a function of fmt (only integers, booleans, strings, errors, and arrays, slices, maps and structs of these, with no methods)")
 			continue
 		}
@@ -208,6 +216,13 @@ func (sf *sysFunc) textCall(c *ast.CallExpr, stmt bool) (string, bool) {
 		return sf.choice(c), true
 	}
 	return unknownText, true
+}
+
+func sysLogArg(ty types.Type) bool {
+	// Limit logging to scalar values. Formatting a composite can read
+	// storage reachable from the argument after its evaluation.
+	_, scalar := ty.Underlying().(*types.Basic)
+	return (scalar || sysError(ty)) && fmtPlain(ty)
 }
 
 // fmtPlain says that fmt prints a value of the type with no call of a method of

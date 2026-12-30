@@ -143,29 +143,30 @@ func isHTTPStream(info *types.Info, id *ast.Ident) bool {
 		(v.Name() == "Stdout" || v.Name() == "Stderr")
 }
 
-func (t *translator) httpEnvChanges(at ast.Node) {
+// The checked logger uses the same environment assumptions as the HTTP server.
+func (t *translator) httpEnvChanges(at ast.Node, use string) {
 	if t.httpEnvChecked {
 		return
 	}
 	t.httpEnvChecked = true
 	if hook, node := t.ownHTTPHook(); node != nil {
-		t.unsupported(node, "a use of "+hook+" that can install a callback in a concurrent HTTP server")
+		t.unsupported(node, "a use of "+hook+" that can install a callback in "+use)
 		return
 	}
 	for _, p := range t.importsOf(t.pkg) {
 		if why := t.depFactsOf(p).httpEnv; why != "" {
-			t.unsupported(at, "a concurrent HTTP server and "+why)
+			t.unsupported(at, use+" and "+why)
 			return
 		}
 	}
 	for _, path := range []string{"io", "net/http", "os"} {
 		if why := t.systemErrModuleWrite(path, sysHTTPVars[path]); why != "" {
-			t.unsupported(at, "a concurrent HTTP server and "+why)
+			t.unsupported(at, use+" and "+why)
 			return
 		}
 	}
 	if why := t.httpModuleHook(); why != "" {
-		t.unsupported(at, "a concurrent HTTP server and "+why)
+		t.unsupported(at, use+" and "+why)
 	}
 }
 
