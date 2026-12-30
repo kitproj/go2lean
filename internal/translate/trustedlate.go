@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 )
 
@@ -106,8 +107,8 @@ func (b *bodyFlow) exits(n ast.Node) (found bool) {
 
 // endsEarly gives the functions of the program that a goroutine of the body calls which
 // recovers from a panic: if one of them waits for its own goroutine, a panic can end it before
-// the wait, and the body goes on. It tells too if the goroutine calls a function value or a
-// method of an interface, which can be each function.
+// the wait, and the body goes on. It tells too if the goroutine calls a function value, which
+// can be each function.
 func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
 	t := b.t
 	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
@@ -127,10 +128,11 @@ func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
 		ast.Inspect(g, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.Ident:
-				if fn, ok := t.info.Uses[n].(*types.Func); ok && fn.Pkg() != nil {
+				if fn, ok := t.info.Uses[n].(*types.Func); ok {
 					recv := fn.Type().(*types.Signature).Recv()
-					any = any || recv != nil && types.IsInterface(recv.Type())
-					if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+					if recv != nil && types.IsInterface(recv.Type()) {
+						calls = append(calls, t.namedMethods(fn.Name())...) // Error of an error has no package
+					} else if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 						calls = append(calls, fn.Origin())
 					}
 				}
@@ -138,12 +140,31 @@ func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
 				_, isLit := ast.Unparen(n.Fun).(*ast.FuncLit)
 				tv := t.info.Types[n.Fun]
 				any = any || t.callee(n) == nil && !isLit && !tv.IsBuiltin() && !tv.IsType()
+				if !tv.IsType() {
+					calls = append(calls, t.libraryMethods(n)...)
+				}
 			}
 			return true
 		})
 		return true
 	})
 	return calls, any
+}
+
+// libraryMethods gives the methods of the program that the library can call in the call c,
+// because it gets a value that has them: Less in sort.Sort(x).
+func (t *translator) libraryMethods(c *ast.CallExpr) (out []*types.Func) {
+	u := newStateUse()
+	t.argsState(u, c)
+	if len(u.dynamic) > 0 {
+		t.namedMethods("") // finds them all
+		for name, ms := range t.methodsNamed {
+			if canCall(u.dynamic, name) {
+				out = append(out, ms...)
+			}
+		}
+	}
+	return slices.AppendSeq(out, maps.Keys(u.calls))
 }
 
 // outsidePlace tells if the assignment target e can be a place of the standard

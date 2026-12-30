@@ -38,14 +38,16 @@ func TestTrustedLateForms(t *testing.T) {
 		{"f := inn; " + c + "defer func() { recover() }(); f(s) }(); <-c }" + inn, true},
 		{"var i inner = list(s); " + c + "defer func() { recover() }(); i.inn() }(); <-c }\n\ntype inner interface{ inn() }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) inn() { inn(l) }" + inn, true},
 		{"var e error = list(s); " + c + "defer func() { recover() }(); _ = e.Error() }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Error() string { inn(l); return \"\" }" + inn, true},
+		{c + "defer func() { recover() }(); sort.Sort(list(s)) }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Len() int { inn(l); return 0 }\n\n//lean:trusted\nfunc (l list) Less(i, j int) bool { return true }\n\n//lean:trusted\nfunc (l list) Swap(i, j int) {}" + inn, true},
+		{c + "defer func() { if r := recover(); r != nil { println(fmt.Sprint(r)) } }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }", false},
 		{c + "inn(s) }(); <-c }" + inn, false},
 		{c + "defer func() { recover() }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }", false},
 		// A function of the library that runs code later.
 		{"var h http.Server; h.RegisterOnShutdown(q.Do) }", true},
 		{"c := exec.Command(\"echo\"); c.Stdout = q; c.Start() }", true},
 	} {
-		src := "package p\n\nimport (\n\t\"net/http\"\n\t\"os/exec\"\n\t\"runtime\"\n\t\"sort\"\n\t\"sync\"\n\t\"time\"\n)\n\n" +
-			"var (\n\t_ http.Server\n\t_ exec.Cmd\n\t_ = runtime.GC\n\t_ = sort.Ints\n\t_ sync.Mutex\n\t_ time.Time\n)\n\n" +
+		src := "package p\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n\t\"os/exec\"\n\t\"runtime\"\n\t\"sort\"\n\t\"sync\"\n\t\"time\"\n)\n\n" +
+			"var (\n\t_ = fmt.Sprint\n\t_ http.Server\n\t_ exec.Cmd\n\t_ = runtime.GC\n\t_ = sort.Ints\n\t_ sync.Mutex\n\t_ time.Time\n)\n\n" +
 			"type Q struct{ n int }\n\nfunc (q *Q) Do() { q.n = 7 }\n\nfunc (q *Q) Write(b []byte) (int, error) { q.n = 7; return len(b), nil }\n\ntype Doer interface{ Do() }\n\n" +
 			"//lean:trusted\n//lean:requires q != nil && len(s) > 0\n//lean:ensures q != nil\nfunc F(q *Q, s []int) { " + tc.body + "\n"
 		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
