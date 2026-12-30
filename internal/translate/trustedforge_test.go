@@ -153,6 +153,13 @@ func TestTrustedForge(t *testing.T) {
 		{"func T(s []byte) byte { p := unsafe.Pointer(&s[0]); r := byte(0); for range s { r += *(*byte)(p); p = unsafe.Add(p, 1) }; return r }", false},
 		{"func T(s []byte) { p := unsafe.Pointer(unsafe.SliceData(s)); *(*byte)(unsafe.Add(p, 1)) = 7 }", false},
 
+		// A copy of a pointer as a number (issue #1324).
+		{"func T(b []*uint64) { bb := *(*[]uint64)(unsafe.Pointer(&b)); bb[0] = bb[1] }", true},
+		{"func T(b []*uint64) { bb := unsafe.Slice((*uint64)(unsafe.Pointer(&b[0])), len(b)); bb[0] = bb[1] }", true},
+		{"func T(b []*uint64) { bb := unsafe.Slice((*uint64)(unsafe.Pointer(&b[0])), len(b)); copy(bb, bb[1:]) }", true},
+		{"func T(b *[2]*uint64) { x := *(*[2]uint64)(unsafe.Pointer(b)); *(*[2]uint64)(unsafe.Pointer(b)) = [2]uint64{x[1], x[1]} }", true},
+		{"func T(b []*uint64) { *(*uint64)(unsafe.Pointer(&b[0])) = *(*uint64)(unsafe.Pointer(&b[1])) }", true},
+
 		{"func T(f float64) uint64 { return *(*uint64)(unsafe.Pointer(&f)) }", false},
 	} {
 		src := "package p\n\nimport (\n\t\"log\"\n\t\"reflect\"\n\t\"sort\"\n\t\"sync/atomic\"\n\t\"unsafe\"\n)\n\nvar _ = reflect.ValueOf\n\nvar _ = sort.Ints\n\nvar _ = log.Print\n\nvar _ atomic.Uintptr\n\nvar _ unsafe.Pointer\n\nvar keep uint64\n\n" +
