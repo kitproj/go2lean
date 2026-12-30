@@ -1453,6 +1453,9 @@ func (b *bodyFlow) paramIndex(e ast.Expr) (int, bool) {
 // of e.
 func (b *bodyFlow) callUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flow flowTo) (use, result memUse) {
 	use, result = b.calleeUse(c, e, j, st, flow)
+	if m, _ := b.t.acquired(c); m != nil && j == 0 {
+		use |= usedWrite // another goroutine can have written what the sync.Once guards (acquire.go)
+	}
 	if fn := b.t.callee(c); fn != nil && st.whole {
 		recv := fn.Type().(*types.Signature).Recv()
 		arg, past := pastEnd[fn.Origin().FullName()]
