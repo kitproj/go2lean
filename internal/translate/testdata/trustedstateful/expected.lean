@@ -237,7 +237,20 @@ abbrev add.spec : Prop :=
 axiom add.trusted : add.spec
 go_spec add.trusted
 
-/-- `func fresh(g func(func(int))) func() int` (input.go:127), trusted: go2lean did not translate its body. -/
+/-- `func keep(g func(func(int))) int` (input.go:127), trusted: go2lean did not translate its body. -/
+opaque keep (g : (Option ((Option (Int64 → GoM Unit)) → GoM Unit))) : GoM Int64 :=
+  placeholder "keep" fun _ => default
+
+/-- The contract of `keep`. -/
+abbrev keep.spec : Prop :=
+  ∀ (g : (Option ((Option (Int64 → GoM Unit)) → GoM Unit))),
+    ⦃ True ⦄ keep g ⦃ fun _ => True ⦄
+
+/-- The contract of `keep` is trusted (//lean:trusted). -/
+axiom keep.trusted : keep.spec
+go_spec keep.trusted
+
+/-- `func fresh(g func(func(int))) func() int` (input.go:141), trusted: go2lean did not translate its body. -/
 opaque fresh (g : (Option ((Option (Int64 → GoM Unit)) → GoM Unit))) : GoM (Option (Unit → GoM Int64)) :=
   placeholder "fresh" fun _ => default
 
@@ -250,7 +263,7 @@ abbrev fresh.spec : Prop :=
 axiom fresh.trusted : fresh.spec
 go_spec fresh.trusted
 
-/-- `func order(s []int, less func(int, int) bool)` (input.go:136), trusted: go2lean did not translate its body. -/
+/-- `func order(s []int, less func(int, int) bool)` (input.go:150), trusted: go2lean did not translate its body. -/
 opaque order (s : (Slice Int64)) (less : (Option (Int64 → Int64 → GoM Bool))) : GoM (Slice Int64) :=
   placeholder "order" fun _ => default
 
@@ -263,7 +276,7 @@ abbrev order.spec : Prop :=
 axiom order.trusted : order.spec
 go_spec order.trusted
 
-/-- `func Twice() bool` (input.go:144) -/
+/-- `func Twice() bool` (input.go:158) -/
 def Twice : GoM Bool := do
   let f : (Option (Unit → GoM Int64)) := (← number 3)
   let a : Int64 := (← GoFunc.call0 f)
@@ -274,7 +287,7 @@ def Twice : GoM Bool := do
 abbrev Twice.spec : Prop :=
   ⦃ True ⦄ Twice ⦃ fun result => result = true; fun _ => True ⦄
 
-/-- `func Uses() int` (input.go:154) -/
+/-- `func Uses() int` (input.go:168) -/
 def Uses : GoM Int64 := do
   let mut s : (Slice Int64) := (Slice.ofList [2, 1] : (Slice Int64))
   let r ← order s (some (fun (a : Int64) (b : Int64) => do
@@ -284,8 +297,11 @@ def Uses : GoM Int64 := do
   if (← if (← GoFunc.call1 (← «match») (GoString.ofList [97])) then (do return (← GoFunc.call1 (← «matches») (GoString.ofList [97]))) else pure false) then
     n := n + 1
   let _ := (← values s)
-  n := n + (← GoFunc.call0 (← fresh (some (fun (add_1 : (Option (Int64 → GoM Unit))) => do
+  n := n + (← keep (some (fun (add_1 : (Option (Int64 → GoM Unit))) => do
       let _ ← GoFunc.call1 add_1 1
+      pure ())))
+  n := n + (← GoFunc.call0 (← fresh (some (fun (add_2 : (Option (Int64 → GoM Unit))) => do
+      let _ ← GoFunc.call1 add_2 1
       pure ()))))
   let r_1 ← add (some (fun (yield : (Option (Int64 → GoM Bool))) => do
       let _ := (← GoFunc.call1 yield 1)

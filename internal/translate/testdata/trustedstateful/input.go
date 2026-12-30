@@ -121,6 +121,20 @@ func add(g func(func(int) bool)) (n, count int, all []int, last int) {
 	return n, count, all, last
 }
 
+// keep collects in a new slice, and reads it after the call.
+//
+//lean:trusted
+func keep(g func(func(int))) int {
+	all := make([]int, 0, 4)
+	all = append(all, 1)
+	g(func(x int) { all = append(all, x) })
+	n := all[0]
+	for _, x := range all {
+		n += x
+	}
+	return n + len(all)
+}
+
 // fresh gives a function with a new variable for each call.
 //
 //lean:trusted
@@ -159,6 +173,7 @@ func Uses() int {
 		n++
 	}
 	_ = values(s)
+	n += keep(func(add func(int)) { add(1) })
 	n += fresh(func(add func(int)) { add(1) })()
 	_, _, _, _ = add(func(yield func(int) bool) { _ = yield(1) })
 	return n + sum(func(yield func(int) bool) { _ = yield(1) })

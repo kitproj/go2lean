@@ -267,7 +267,7 @@ func (b *bodyFlow) silentVars() map[*types.Var]bool {
 		silent[v] = !addressed[v] && !slices.ContainsFunc(ids, func(id *ast.Ident) bool {
 			lit := b.litAround(id)
 			return lit != nil && (v.Pos() < lit.Pos() || lit.End() <= v.Pos()) && !b.onlyAdds(id)
-		})
+		}) && (!slices.ContainsFunc(ids, b.appended) || b.ownArray(v))
 	}
 	return silent
 }
@@ -299,6 +299,118 @@ func (b *bodyFlow) onlyAdds(id *ast.Ident) bool {
 		return ok && b.t.info.Uses[l] == b.t.info.Uses[id]
 	}
 	return false
+}
+
+// appended tells if the use id of a variable is the first argument of an append.
+func (b *bodyFlow) appended(id *ast.Ident) bool {
+	c, ok := b.parent[id].(*ast.CallExpr)
+	return ok && isBuiltinCall(b.t.info, c, "append") && c.Args[0] == ast.Expr(id)
+}
+
+// ownArray tells if no other slice can have the array of the slice v, which a function
+// literal appends to: an append writes the array after the length of v, and
+// all := make([]int, 0, 8); return box{func(x int) { all = append(all, x) }, all[:1]} shows
+// it. So v starts with a new array or with none, each value that it gets is an append to v,
+// and the code out of the literals only returns it, or reads its elements or its length. A
+// literal that appends must be an argument of a function that the caller gave: no other
+// place has it after the call.
+func (b *bodyFlow) ownArray(v *types.Var) bool {
+	t := b.t
+	fresh := b.results[v]
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		start := func(names []ast.Expr, values []ast.Expr) {
+			for i, l := range names {
+				id, ok := l.(*ast.Ident)
+				if !ok || t.info.Defs[id] != types.Object(v) {
+					continue
+				}
+				if len(values) == 0 {
+					fresh = true
+				} else if len(values) == len(names) {
+					switch x := ast.Unparen(values[i]).(type) {
+					case *ast.CompositeLit:
+						fresh = true
+					case *ast.CallExpr:
+						fresh = isBuiltinCall(t.info, x, "make")
+					}
+				}
+			}
+		}
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			start(n.Lhs, n.Rhs)
+		case *ast.ValueSpec:
+			names := make([]ast.Expr, len(n.Names))
+			for i, id := range n.Names {
+				names[i] = id
+			}
+			start(names, n.Values)
+		}
+		return true
+	})
+	return fresh && !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
+		if as, ok := b.parent[id].(*ast.AssignStmt); ok && slices.Contains(as.Lhs, ast.Expr(id)) {
+			// all = append(all, x)
+			if len(as.Rhs) != 1 || len(as.Lhs) != 1 {
+				return true
+			}
+			c, ok := as.Rhs[0].(*ast.CallExpr)
+			if !ok || !isBuiltinCall(t.info, c, "append") {
+				return true
+			}
+			first, ok := c.Args[0].(*ast.Ident)
+			return !ok || t.info.Uses[first] != types.Object(v)
+		}
+		if b.appended(id) {
+			as, ok := b.parent[b.parent[id]].(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != 1 {
+				return true
+			}
+			if l, ok := as.Lhs[0].(*ast.Ident); !ok || t.info.ObjectOf(l) != types.Object(v) {
+				return true
+			}
+			if lit := b.litAround(id); lit != nil {
+				c, ok := b.parent[lit].(*ast.CallExpr)
+				if !ok || !slices.Contains(c.Args, ast.Expr(lit)) {
+					return true
+				}
+				f := rootOf(t.info, c.Fun)
+				return f == nil || t.callee(c) != nil || !isParamOf(t.funcObj(b.fd).Type().(*types.Signature), f) || slices.ContainsFunc(b.uses[f], b.assigned)
+			}
+			return false
+		}
+		switch p := b.parent[id].(type) {
+		case *ast.ReturnStmt:
+			return false
+		case *ast.RangeStmt:
+			return p.X != ast.Expr(id)
+		case *ast.CallExpr:
+			return !isBuiltinCall(t.info, p, "len")
+		case *ast.IndexExpr:
+			return p.X != ast.Expr(id) || b.isTarget(id) || b.addressOf(p)
+		}
+		return true
+	})
+}
+
+// addressOf tells if the code takes the address of e.
+func (b *bodyFlow) addressOf(e ast.Expr) bool {
+	for {
+		switch p := b.parent[e].(type) {
+		case *ast.ParenExpr:
+			e = p
+		case *ast.SelectorExpr:
+			e = p
+		case *ast.IndexExpr:
+			e = p
+		case *ast.SliceExpr:
+			return true // a[0][:], for an element that is an array
+		case *ast.UnaryExpr:
+			return p.Op == token.AND
+		default:
+			return false
+		}
+	}
 }
 
 // onlyCalled tells if the body, out of its function literals, only calls the function in
@@ -390,7 +502,8 @@ func (t *translator) rangesStd(x ast.Expr) bool {
 	return ok && t.isStdCall(c)
 }
 
-// leavesLoop tells if the body of the loop can stop the loop before its end.
+// leavesLoop tells if the body of the loop can stop the loop before its end, also with a
+// panic.
 func leavesLoop(loop *ast.RangeStmt) (found bool) {
 	var stack []ast.Node
 	ast.Inspect(loop.Body, func(n ast.Node) bool {
@@ -405,6 +518,9 @@ func leavesLoop(loop *ast.RangeStmt) (found bool) {
 		switch n := n.(type) {
 		case *ast.ReturnStmt:
 			found = true
+		case *ast.CallExpr:
+			id, ok := ast.Unparen(n.Fun).(*ast.Ident)
+			found = found || ok && id.Name == "panic"
 		case *ast.BranchStmt:
 			inner := slices.ContainsFunc(stack, func(n ast.Node) bool {
 				switch n.(type) {

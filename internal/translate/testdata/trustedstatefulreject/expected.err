@@ -92,13 +92,47 @@ input.go:213:48: unsupported: the //lean:trusted function Limit can give the tra
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
 input.go:218:50: unsupported: the //lean:trusted function Shift can give the translated code a function with a state, because of a function literal that can write n, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
-input.go:224:2: unsupported: the //lean:trusted function Break can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+input.go:230:14: unsupported: the //lean:trusted function Append can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
-input.go:235:2: unsupported: the //lean:trusted function Return can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+input.go:236:9: unsupported: the //lean:trusted function AppendTwo can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
-input.go:245:3: unsupported: the //lean:trusted function Label can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+input.go:244:9: unsupported: the //lean:trusted function AppendWhole can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
-input.go:259:1: unsupported: the //lean:trusted function NoBody reads an input (or which empty slice it has), and it can give a function value that does: a function value of the model gives the same result for the same arguments
+input.go:252:11: unsupported: the //lean:trusted function AppendPart can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:252:49: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:260:9: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:261:11: unsupported: the //lean:trusted function AppendOther can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:270:8: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:271:11: unsupported: the //lean:trusted function AppendLater can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:280:11: unsupported: the //lean:trusted function AppendAddress can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:288:23: unsupported: the //lean:trusted function AppendOnce can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:301:8: unsupported: the //lean:trusted function AppendStore can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:312:4: unsupported: the //lean:trusted function AppendLocal can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:321:6: unsupported: the //lean:trusted function AppendSet can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:330:7: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:331:11: unsupported: the //lean:trusted function Whole2 can give the translated code a function with a state, because of a function literal that can write a, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:338:2: unsupported: the //lean:trusted function Panic can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:351:2: unsupported: the //lean:trusted function Break can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:362:2: unsupported: the //lean:trusted function Return can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:372:3: unsupported: the //lean:trusted function Label can give the translated code a function with a state, because of the body of a loop over a function, which can stop: a function value of the model gives the same result for the same arguments (issue #1077)
+    Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
+input.go:386:1: unsupported: the //lean:trusted function NoBody reads an input (or which empty slice it has), and it can give a function value that does: a function value of the model gives the same result for the same arguments
     Give the values, not a function, or make the function value in code that go2lean translates.
-input.go:259:15: unsupported: memory that a function with no body returns: another result, or a variable, can hold the same memory, and the model does not know that they share it
+input.go:386:15: unsupported: memory that a function with no body returns: another result, or a variable, can hold the same memory, and the model does not know that they share it
     Have it write a slice that it gets, or call it in a //lean:trusted function that returns a copy.

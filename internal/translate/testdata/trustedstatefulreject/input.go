@@ -217,6 +217,133 @@ func Limit(g func(func(int) bool)) (n int) { g(func(x int) bool { n += x; return
 //lean:trusted
 func Shift(g func(func(int))) (n int) { n = 5; g(func(x int) { n /= x; n = 10 / n }); return n }
 
+type kept struct {
+	f func(int)
+	s []int
+}
+
+// Append writes the array of the slice that it gives.
+//
+//lean:trusted
+func Append() kept {
+	all := make([]int, 0, 8)
+	return kept{func(x int) { all = append(all, x) }, all[:1]}
+}
+
+//lean:trusted
+func AppendTwo() (func(int), []int) {
+	all := make([]int, 0, 8)
+	return func(x int) { all = append(all, x) }, all[:1]
+}
+
+// AppendWhole gives the slice itself, and an append of the caller has the same array.
+//
+//lean:trusted
+func AppendWhole() (func(int), []int) {
+	all := make([]int, 0, 8)
+	return func(x int) { all = append(all, x) }, all
+}
+
+// AppendPart gives g the function and a part of the array.
+//
+//lean:trusted
+func AppendPart(g func(func(int), []int) bool) bool {
+	all := make([]int, 0, 8)
+	return g(func(x int) { all = append(all, x) }, all[:1])
+}
+
+// AppendOther has another name for the array.
+//
+//lean:trusted
+func AppendOther(g func(func(int), []int) bool) bool {
+	s := make([]int, 8)
+	all := s[:0]
+	return g(func(x int) { all = append(all, x) }, s)
+}
+
+// AppendLater gets it later.
+//
+//lean:trusted
+func AppendLater(g func(func(int), []int) bool) bool {
+	var all []int
+	s := make([]int, 8)
+	all = s[:0]
+	return g(func(x int) { all = append(all, x) }, s)
+}
+
+// AppendAddress has the address of an element.
+//
+//lean:trusted
+func AppendAddress(g func(func(int), *int) bool) bool {
+	all := []int{1}
+	p := &all[0]
+	return g(func(x int) { all = append(all, x) }, p)
+}
+
+// AppendOnce gives the literal to the library, which gives a function that calls it.
+//
+//lean:trusted
+func AppendOnce() (func(), []int) {
+	var all []int
+	return sync.OnceFunc(func() { all = append(all, 1) }), all
+}
+
+type holder struct{ f func(int) }
+
+func (h *holder) set(f func(int)) { h.f = f }
+
+// AppendStore gives it to a method that keeps it.
+//
+//lean:trusted
+func AppendStore() (holder, []int) {
+	all := make([]int, 0, 8)
+	h := &holder{}
+	h.set(func(x int) { all = append(all, x) })
+	return *h, all
+}
+
+// AppendLocal gives it to a function of the body that keeps it.
+//
+//lean:trusted
+func AppendLocal(g func(func(int))) (func(int), []int) {
+	var r func(int)
+	g = func(f func(int)) { r = f }
+	all := make([]int, 0, 8)
+	g(func(x int) { all = append(all, x) })
+	return r, all
+}
+
+// AppendSet has a function that is no parameter.
+//
+//lean:trusted
+func AppendSet() (r func(int), all []int) {
+	set := func(f func(int)) { r = f }
+	set(func(x int) { all = append(all, x) })
+	return
+}
+
+// Whole2 writes an array that has another name.
+//
+//lean:trusted
+func Whole2(g func(func(int), []int) bool) bool {
+	var a [2]int
+	s := a[:]
+	return g(func(x int) { a = [2]int{x, x} }, s)
+}
+
+// Panic has a loop that a panic stops.
+//
+//lean:trusted
+func Panic(g func(func(int) bool)) (n int) {
+	for x := range g {
+		if n > 3 {
+			panic("stop")
+		}
+		n += x
+	}
+	return n
+}
+
 // Break gives the iterator a function that must not run after it gives false.
 //
 //lean:trusted
