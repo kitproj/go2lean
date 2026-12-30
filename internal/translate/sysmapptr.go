@@ -37,7 +37,7 @@ func sysMapPtr(ty types.Type) bool {
 
 // sysPtr says that the type is a pointer to a struct with a cell in it.
 func sysPtr(ty types.Type) bool {
-	if _, ok := ty.(*types.Pointer); !ok {
+	if _, ok := types.Unalias(ty).(*types.Pointer); !ok {
 		return false
 	}
 	st := sysStruct(ty)

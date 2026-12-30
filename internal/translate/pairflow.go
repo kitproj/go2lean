@@ -400,6 +400,33 @@ func (fl *pairFlow) address(x ast.Expr) shareVal {
 	return fl.inside(fl.value(x))
 }
 
+// moved gives the value of a slice with the elements of v at other indexes, which are
+// not known: v[i:] (issue #968), or slices.Delete(v, i, j) (issue #964).
+func (v shareVal) moved() shareVal {
+	var out shareVal
+	for _, l := range v.leaves {
+		if len(l.dst) == 0 {
+			l.srcLong, l.exact = true, false
+		}
+		l.dst, l.text = movedElem(l.dst), ""
+		out.leaves = append(out.leaves, l)
+	}
+	for _, r := range v.rels {
+		r.a, r.b = sharePlace{path: movedElem(r.a.path)}, sharePlace{path: movedElem(r.b.path)}
+		r.exact, r.aLong, r.bLong = false, true, true
+		out.rels = append(out.rels, r)
+	}
+	return out
+}
+
+// movedElem gives the path of an element after a move.
+func movedElem(path []string) []string {
+	if len(path) == 0 || !isIndexStep(path[0]) {
+		return path
+	}
+	return joinPath([]string{"s[]"}, path[1:])
+}
+
 // slice gives the value of a slice expression.
 func (fl *pairFlow) slice(x *ast.SliceExpr) shareVal {
 	ty := fl.t.typeOf(x.X)
@@ -421,16 +448,15 @@ func (fl *pairFlow) slice(x *ast.SliceExpr) shareVal {
 		steps = []string{"*"}
 	default:
 		v := fl.value(x.X)
+		if !fromStart {
+			return v.moved()
+		}
 		for i := range v.leaves {
 			l := &v.leaves[i]
 			l.text = ""
-			if len(l.dst) == 0 {
-				l.srcLong = true
-				l.exact = l.exact && fromStart
-			}
+			l.srcLong = l.srcLong || len(l.dst) == 0
 		}
 		for i := range v.rels {
-			v.rels[i].exact = v.rels[i].exact && fromStart
 			v.rels[i].aLong, v.rels[i].bLong = true, true
 		}
 		return v
@@ -909,7 +935,11 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	var out shareVal
 	all := func(related bool) shareVal { return fl.insides(args, held, related) }
 	if t.isStdAppend(c) {
-		return fl.appendTo(c.Args[0], c.Args[1:], c.Ellipsis.IsValid()).under(sumRes + "0")
+		v := fl.appendTo(c.Args[0], c.Args[1:], c.Ellipsis.IsValid())
+		if movesElems[fn.Name()] {
+			v = v.moved()
+		}
+		return v.under(sumRes + "0")
 	}
 	if _, ok := t.aliasCall(c); ok {
 		return all(true) // bytes.Cut
@@ -946,6 +976,10 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	}
 	return shareVal{}
 }
+
+// movesElems are the append functions of slices whose result has the elements of the
+// argument at other indexes.
+var movesElems = map[string]bool{"Insert": true, "Delete": true, "DeleteFunc": true, "Compact": true, "CompactFunc": true, "Replace": true}
 
 // appendTo gives the value of append(a, xs...), or of a function such as
 // slices.Insert, whose result has the elements of a and of the others.

@@ -619,7 +619,7 @@ func (sf *sysFunc) stateExpr(e ast.Expr, info *types.Info, d directive) string {
 		// n.Load() for an atomic value.
 		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Load" && len(e.Args) == 0 {
 			if xt, ok := info.Types[sel.X]; ok && sysAtomic(xt.Type) {
-				if _, ptr := xt.Type.(*types.Pointer); !ptr {
+				if _, ptr := types.Unalias(xt.Type).(*types.Pointer); !ptr {
 					if a, ok := sf.addr(sel.X); ok {
 						return "(.cell " + a + ")"
 					}
@@ -784,7 +784,7 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 	// The locals of the arguments, in the order that a call gives them: the
 	// receiver, the parameters, and the variables that a literal uses.
 	if recv := sig.Recv(); recv != nil {
-		if _, ptr := recv.Type().(*types.Pointer); !ptr || sysStruct(recv.Type()) == nil {
+		if _, ptr := types.Unalias(recv.Type()).(*types.Pointer); !ptr || sysStruct(recv.Type()) == nil {
 			sf.errorf(sf.fd, "a method with a receiver that is not a pointer to a struct")
 		}
 		sf.local(recv)
@@ -795,7 +795,7 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 		if name := sf.lockValue(p.Type()); name != "" {
 			sf.errorf(sf.fd, name+" passed by value (use a pointer)")
 		}
-		if _, ptr := p.Type().(*types.Pointer); !ptr && sysStruct(p.Type()) != nil && sf.flat(p) {
+		if _, ptr := types.Unalias(p.Type()).(*types.Pointer); !ptr && sysStruct(p.Type()) != nil && sf.flat(p) {
 			sf.errorf(sf.fd, "a parameter that is a struct with a lock in it, or one that the function shares (use a pointer to it)")
 		}
 		sf.local(p)
@@ -942,7 +942,7 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 					continue
 				}
 				if st := sysStruct(obj.Type()); st != nil && sf.flat(obj) {
-					if _, ptr := obj.Type().(*types.Pointer); ptr {
+					if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); ptr {
 						// In Go the pointer is nil. The model has no nil
 						// pointer to a struct.
 						sf.errorf(s, "a pointer to a struct with no value")
@@ -974,7 +974,7 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 					sf.makeSync(s, sf.kind(obj.Type()), sf.local(obj))
 				default:
 					z := "(.lit 0)"
-					if _, ptr := obj.Type().(*types.Pointer); !ptr {
+					if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); !ptr {
 						z = sf.zero(obj.Type())
 					}
 					sf.emit(s, fmt.Sprintf(".assign %d %s", sf.local(obj), z))
@@ -1517,7 +1517,7 @@ func (sf *sysFunc) kind(ty types.Type) string {
 		return ""
 	}
 	ty = types.Unalias(ty)
-	if p, ok := ty.(*types.Pointer); ok {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		ty = types.Unalias(p.Elem())
 	}
 	if _, ok := ty.Underlying().(*types.Chan); ok {
@@ -1871,7 +1871,7 @@ func (sf *sysFunc) nilOf(ty types.Type, at ast.Node) string {
 	if _, ok := ty.Underlying().(*types.Chan); ok {
 		return "(.lit (-1))"
 	}
-	if p, ok := ty.(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem())) {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem())) {
 		return "(.lit 0)"
 	}
 	if sysVal(ty) {

@@ -2,6 +2,8 @@
 // write that a second name can see (issue #913): go2lean accepts them.
 package sharepairsok
 
+import "slices"
+
 type box struct{ a, b []int }
 
 type node struct {
@@ -372,4 +374,52 @@ func SwapTwo(i, j int) int {
 	r[0].a[0] = 7
 	q[0].a[0] = 8
 	return r[1].a[0] + q[1].a[0]
+}
+
+// The elements of the part share no memory, or nothing writes them (issue #968).
+func tailApart() [][]int { t := [][]int{{1}, {0}, {0}}[1:]; return t }
+
+//lean:ensures true
+func TailApart() int {
+	t := tailApart()
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func tailRead() [][]int {
+	s := make([]int, 2)
+	t := [][]int{{1}, s, s}[1:]
+	return t
+}
+
+//lean:ensures true
+func TailRead() int {
+	t := tailRead()
+	return t[1][0]
+}
+
+// The elements that move share no memory, or nothing writes them (issue #964).
+//
+//lean:ensures true
+func DeleteApart() int {
+	t := [][]int{{1}, {0}, {0}}
+	t = slices.Delete(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+//lean:ensures true
+func InsertApart() int {
+	t := [][]int{{1}, {0}, {0}}
+	t = slices.Insert(t, 0, []int{3})
+	t[0][0] = 5
+	return t[2][0]
+}
+
+//lean:ensures true
+func DeleteRead() int {
+	s := make([]int, 2)
+	t := [][]int{{1}, s, s}
+	t = slices.Delete(t, 0, 1)
+	return t[1][0]
 }

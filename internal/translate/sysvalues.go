@@ -71,7 +71,7 @@ func sysValSeen(ty types.Type, seen map[types.Type]bool) bool {
 // and any(int64(5)) differ in Go.
 func sysVarType(ty types.Type) bool {
 	ty = types.Unalias(ty)
-	if p, ok := ty.(*types.Pointer); ok {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		ty = types.Unalias(p.Elem())
 		return sysIntBool(ty) || sysAtomic(ty) || sysSync(ty) || sysStruct(ty) != nil
 	}
@@ -204,7 +204,7 @@ func (sf *sysFunc) flat(obj types.Object) bool {
 	if sf.t.sysHTTP.servers[obj] || sysStruct(obj.Type()) == nil {
 		return false
 	}
-	if _, ptr := obj.Type().(*types.Pointer); ptr {
+	if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); ptr {
 		return true
 	}
 	return !sysVal(obj.Type()) || sf.t.sysFlat[obj]
@@ -215,7 +215,7 @@ func flatType(ty types.Type) bool {
 	if sysStruct(ty) == nil {
 		return false
 	}
-	_, ptr := ty.(*types.Pointer)
+	_, ptr := types.Unalias(ty).(*types.Pointer)
 	return ptr || !sysVal(ty)
 }
 
