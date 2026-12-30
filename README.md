@@ -89,7 +89,7 @@ The bars are rough estimates of how much everyday Go code in each area go2lean h
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 4,994 of 6,133 calls target such a declaration. The bar excludes 1,079 restricted `reflect` calls, 14 restricted `flag.FlagSet.Var` calls, one restricted `os.ProcessState.ExitCode` call and one restricted `io.MultiWriter` call, leaving 3,899 calls (63.57%). The bar includes two restricted `hash.Hash.Write` calls. The scan misses most other unsupported argument shapes, so the bar is an upper bound. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
+The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 5,010 of 6,133 calls target such a declaration. The bar excludes 1,079 restricted `reflect` calls, 16 `sync.Pool` calls (none of the pools holds arrays of numbers), 14 restricted `flag.FlagSet.Var` calls, one restricted `os.ProcessState.ExitCode` call and one restricted `io.MultiWriter` call, leaving 3,899 calls (63.57%). The bar includes two restricted `hash.Hash.Write` calls. The scan misses most other unsupported argument shapes, so the bar is an upper bound. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
 
 ## Documentation
 
