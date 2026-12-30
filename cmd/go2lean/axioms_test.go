@@ -73,20 +73,20 @@ func TestCheckContracts(t *testing.T) {
 }
 
 // TestCheckReplay runs the axiom check on a proof that uses a theorem of another
-// file, which the kernel did not check (issue #1300). The proof next to it, with a
-// theorem of a third file, is right.
+// file, which the kernel did not check (issue #1300).
 func TestCheckReplay(t *testing.T) {
 	script, dir, lean := axiomCheck(t)
-	buildAxioms(t, dir, "Base", lean)
-	buildAxioms(t, dir, "Skip", lean)
-	buildAxioms(t, dir, "UsesSkip", lean)
+	for _, m := range []string{"Base", "Other", "Skip", "UsesSkip"} {
+		buildAxioms(t, dir, m, lean)
+	}
 	out, err := lean("--run", script, "UsesSkip")
 	if err == nil {
 		t.Errorf("the check passed:\n%s", out)
 	}
 	for _, w := range []string{
 		"the kernel of Lean rejects a declaration of the project: while replaying declaration 'skipped'",
-		"checked 2 contracts, 0 without a proof",
+		// The check knows nothing of a file that the kernel rejects.
+		"checked 2 contracts, 2 without a proof",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in:\n%s", w, out)
@@ -94,6 +94,37 @@ func TestCheckReplay(t *testing.T) {
 	}
 	if n := strings.Count(out, "the kernel of Lean rejects"); n != 1 {
 		t.Errorf("%d errors of the kernel, want 1:\n%s", n, out)
+	}
+	// A file with no contract fails too.
+	if out, err := lean("--run", script, "Skip"); err == nil {
+		t.Errorf("the check of Skip passed:\n%s", out)
+	}
+}
+
+// TestCheckGroups runs the axiom check on files that do not import each other: each
+// has an environment of its own (issue #1554).
+func TestCheckGroups(t *testing.T) {
+	script, dir, lean := axiomCheck(t)
+	for _, m := range []string{"Base", "Other", "Right", "SameGood", "SameBad"} {
+		buildAxioms(t, dir, m, lean)
+	}
+	if out, err := lean("--run", script, "Right"); err != nil || !strings.Contains(out, "checked 1 contracts, 0 without a proof") {
+		t.Errorf("the check of a right proof: %v\n%s", err, out)
+	}
+	// Both files have a theorem `same`. The order of the files must not matter.
+	for _, order := range [][]string{{"Right", "SameGood", "SameBad"}, {"SameBad", "SameGood", "Right"}} {
+		out, err := lean(append([]string{"--run", script}, order...)...)
+		if err == nil {
+			t.Errorf("%q: the check passed:\n%s", order, out)
+		}
+		for _, w := range []string{"J.correct uses [sorryAx]\n", "same uses [sorryAx]\n", "checked 4 theorems, 2 with sorry", "checked 3 contracts, 0 without a proof"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q: no %q in:\n%s", order, w, out)
+			}
+		}
+		if strings.Contains(out, "I.correct uses") || strings.Contains(out, "H.correct uses") {
+			t.Errorf("%q: an error for a right proof:\n%s", order, out)
+		}
 	}
 }
 
