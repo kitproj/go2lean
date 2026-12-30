@@ -60,4 +60,4 @@ To translate a copy of a standard library package in `std/` into the library: `g
 
 ## Who must approve what
 
-An agent reviews each pull request with [the pr-review skill](.claude/skills/pr-review/SKILL.md), and the maintainer must also approve a change to a path in [.github/CODEOWNERS](.github/CODEOWNERS).
+An agent reviews each pull request with [the pr-review skill](.claude/skills/pr-review/SKILL.md). No path needs the maintainer's approval as well: [.github/CODEOWNERS](.github/CODEOWNERS) names no owner.
