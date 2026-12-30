@@ -670,9 +670,14 @@ func (f *funcCtx) sharedPlaces(e ast.Expr) []ast.Expr {
 		}
 		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok {
-				if b.Name() == "append" {
-					for _, a := range x.Args {
-						add(a)
+				if b.Name() == "append" && len(x.Args) > 0 {
+					// The result has the memory of the first argument, and
+					// copies the elements, which can hold memory.
+					add(x.Args[0])
+					if st, ok := t.typeOf(x).Underlying().(*types.Slice); !ok || mayHold(st.Elem()) {
+						for _, a := range x.Args[1:] {
+							add(a)
+						}
 					}
 				}
 				break // the others give new memory or a number
