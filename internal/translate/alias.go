@@ -754,13 +754,15 @@ func (f *funcCtx) aliasOf(def ast.Stmt, lhs ast.Expr, e ast.Expr) *alias {
 		return nil
 	}
 	v, ok := t.info.Defs[id].(*types.Var)
-	if !ok || types.IsInterface(v.Type()) {
-		// var i any = p.next: i holds a type, so it is not nil when p.next is
-		// nil, and the place p.next would be (issue #1436). A method of i can
-		// also put a function in x with var i I = &x (checkTrustedGive).
-		return nil
+	if !ok || types.IsInterface(v.Type()) && fillable(t.typeOf(e), true) {
+		return nil // var i I = &x: a method of i can put a function in x (checkTrustedGive)
 	}
 	a := &alias{v: v, id: id, def: def, value: ast.Unparen(e)}
+	if u, ok := a.value.(*ast.UnaryExpr); types.IsInterface(v.Type()) && (!ok || u.Op != token.AND) {
+		// var i any = p.next: i holds a type, so it is not nil when p.next is
+		// nil, and the place p.next would be (issue #1436). &x is never nil.
+		return nil
+	}
 	switch x := a.value.(type) {
 	case *ast.UnaryExpr:
 		if x.Op != token.AND {

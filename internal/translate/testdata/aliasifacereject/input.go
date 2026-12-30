@@ -44,14 +44,3 @@ func Err() bool {
 	var err error = p.e
 	return err != nil
 }
-
-type S struct{ n int }
-
-func (s *S) M() int { return s.n }
-
-// Addr: go2lean has no pointer in an interface.
-func Addr() int {
-	x := S{n: 1}
-	var i I = &x
-	return i.M()
-}
