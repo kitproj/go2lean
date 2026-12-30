@@ -164,7 +164,8 @@ type mutexCase struct {
 	start lockState // the state when the function starts, or lockNew
 	now   lockState
 	// deferred has the methods of the deferred calls, with a space before
-	// each, in the order of the defer statements.
+	// each, in the order of the defer statements, and deferredCall for another
+	// call that can lock or unlock the mutex.
 	deferred string
 	// escaped tells that a function can have the new value: a call can lock it.
 	escaped bool
@@ -465,6 +466,20 @@ func (f *funcCtx) newAt(e ast.Expr, path []mutexStep) bool {
 	case *ast.UnaryExpr:
 		in, ok := rest("*")
 		return ok && e.Op == token.AND && f.newAt(e.X, in)
+	case *ast.IndexExpr: // an element of a new value
+		in := []mutexStep{{text: "*", kind: '*'}, {text: "[?]", kind: 'i'}}
+		switch info.TypeOf(e.X).Underlying().(type) {
+		case *types.Array:
+			in = in[1:]
+		case *types.Slice:
+		default:
+			return false
+		}
+		return f.newAt(e.X, append(in, path...))
+	case *ast.StarExpr:
+		return f.newAt(e.X, append([]mutexStep{{text: "*", kind: '*'}}, path...))
+	case *ast.SliceExpr:
+		return f.newAt(e.X, path) // of a slice or a pointer to an array
 	case *ast.SelectorExpr: // a field of a new value
 		s := info.Selections[e]
 		if s == nil || s.Kind() != types.FieldVal {
@@ -702,10 +717,11 @@ func (f *funcCtx) checkMutexCopies(body *ast.BlockStmt) {
 				f.t.errorf(n.Pos(), "a copy to %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)", v.Name())
 			}
 		case *ast.RangeStmt:
-			if id, ok := n.Value.(*ast.Ident); ok && id.Name != "_" {
-				if ty := f.t.info.TypeOf(id); ty != nil && hasMutex(ty) {
-					f.t.errorf(id.Pos(), "a copy of an element of %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use the index)", types.ExprString(n.X))
-				}
+			if n.Key != nil && !isBlank(n.Key) && hasMutex(f.t.info.TypeOf(n.Key)) {
+				f.t.errorf(n.Key.Pos(), "a copy of a key or a value of %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use pointers)", types.ExprString(n.X))
+			}
+			if n.Value != nil && !isBlank(n.Value) && hasMutex(f.t.info.TypeOf(n.Value)) {
+				f.t.errorf(n.Value.Pos(), "a copy of an element of %s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use the index)", types.ExprString(n.X))
 			}
 		}
 		return true
@@ -905,6 +921,7 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 			w.deferOp(s, k, m, st)
 		} else {
 			w.uses(s, st)
+			w.deferCall(st)
 		}
 	case *ast.GoStmt, *ast.SendStmt:
 		w.uses(s, st)
@@ -959,10 +976,11 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 			w.uses(s.X, st)
 		}
 		return w.loop(st, false, func(mutexState) {}, func(st mutexState) mutexState {
-			for _, e := range []ast.Expr{s.Key, s.Value} {
-				if e != nil {
-					w.assign(e, nil, false, st)
-				}
+			if s.Key != nil {
+				w.assign(s.Key, nil, false, st)
+			}
+			if s.Value != nil {
+				w.assign(s.Value, &ast.IndexExpr{X: s.X}, false, st)
 			}
 			return w.stmts(s.Body.List, st)
 		}, nil)
@@ -1386,6 +1404,51 @@ func (w *mutexWalk) deferOp(at *ast.DeferStmt, k *mutexKey, method string, st mu
 	w.mayPanic(at.Pos(), st)
 }
 
+// deferredCall is a deferred call of a function in mutexCase.deferred.
+const deferredCall = "call"
+
+// deferCall adds a deferred call of a function to the cases of the new values
+// that escaped: the function can lock them, as in uses. It runs before the calls
+// that are deferred already, so it does not matter if there are none.
+func (w *mutexWalk) deferCall(st mutexState) {
+	if slices.ContainsFunc(w.targets, func(t *jumpFrame) bool { return t.loop }) {
+		return // as in deferOp
+	}
+	for id := range st {
+		cases := map[mutexCase]bool{}
+		for c := range st[id] {
+			if c.escaped && c.deferred != "" && !strings.HasSuffix(c.deferred, " "+deferredCall) {
+				c.deferred += " " + deferredCall
+			}
+			cases[c] = true
+		}
+		st[id] = cases
+	}
+}
+
+// runDeferred runs the deferred calls from the state now, the last one first,
+// and gives the one that is wrong, and why. A function that can have a free
+// mutex can give it each state (uses), so one that is right is enough.
+func runDeferred(now lockState, calls []string) (method, why string) {
+	for i, m := range slices.Backward(calls) {
+		if m != deferredCall {
+			if now, why = now.after(m); why != "" {
+				return m, why
+			}
+			continue
+		}
+		if now != lockFree {
+			continue
+		}
+		for _, s := range startStates {
+			if _, w := runDeferred(s, calls[:i]); w == "" {
+				return "", ""
+			}
+		}
+	}
+	return "", ""
+}
+
 // mayPanic checks the deferred calls at a point where a later panic would run
 // them, if a contract can say what is true after the panic.
 func (w *mutexWalk) mayPanic(at token.Pos, st mutexState) {
@@ -1400,15 +1463,11 @@ func (w *mutexWalk) atReturn(st mutexState, at token.Pos, what string) {
 	for _, id := range slices.Sorted(maps.Keys(st)) {
 		k, call := w.keys[id], map[mutexCase]string{}
 		c, why, paths, bad := w.step(at, k, st, func(c mutexCase) (mutexCase, string) {
-			now := c.now
-			for _, m := range slices.Backward(strings.Fields(c.deferred)) {
-				var why string
-				if now, why = now.after(m); why != "" {
-					call[c] = m
-					return c, why
-				}
+			m, why := runDeferred(c.now, strings.Fields(c.deferred))
+			if why != "" {
+				call[c] = m
 			}
-			return c, ""
+			return c, why
 		})
 		if !bad {
 			continue

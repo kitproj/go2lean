@@ -372,4 +372,119 @@ abbrev UnlockOld.spec : Prop :=
   ∀ (p : (Option Q)) (i : Int64),
     ⦃ True ⦄ UnlockOld p i ⦃ fun _ => True ⦄
 
+/-- `func lockMutex(mu *sync.Mutex)` (input.go:196) -/
+def lockMutex (mu : (Option Go2Lean.Mutex)) : GoM Unit := do
+  let _ ← Std.mutexLock (← Ptr.get mu)
+  pure ()
+
+/-- The contract of `lockMutex`. -/
+abbrev lockMutex.spec : Prop :=
+  ∀ (mu : (Option Go2Lean.Mutex)),
+    ⦃ True ⦄ lockMutex mu ⦃ fun _ => True ⦄
+
+/-- `func DeferLock() int` (input.go:198) -/
+def DeferLock : GoM Int64 := do
+  let mu : (Option Go2Lean.Mutex) := some ({} : Go2Lean.Mutex)
+  let d := (← Ptr.get mu)
+  let d_1 := mu
+  let rv : Int64 := 1
+  let _ ← lockMutex d_1
+  let _ ← Std.mutexUnlock d
+  return rv
+
+/-- The contract of `DeferLock`. -/
+abbrev DeferLock.spec : Prop :=
+  ⦃ True ⦄ DeferLock ⦃ fun _ => True ⦄
+
+/-- `func DeferLockTwice() int` (input.go:205) -/
+def DeferLockTwice : GoM Int64 := do
+  let mu : (Option Go2Lean.Mutex) := some ({} : Go2Lean.Mutex)
+  let d := (← Ptr.get mu)
+  let d_1 := (← Ptr.get mu)
+  let d_2 := (← Ptr.get mu)
+  let d_3 := mu
+  let rv : Int64 := 1
+  let _ ← lockMutex d_3
+  let _ ← Std.mutexUnlock d_2
+  let _ ← Std.mutexLock d_1
+  let _ ← Std.mutexUnlock d
+  return rv
+
+/-- The contract of `DeferLockTwice`. -/
+abbrev DeferLockTwice.spec : Prop :=
+  ⦃ True ⦄ DeferLockTwice ⦃ fun _ => True ⦄
+
+/-- `func IndexOfShared(s *S) int` (input.go:217) -/
+def IndexOfShared (s : (Option S)) : GoM Int64 := do
+  let t : (Option S) := (← (Slice.ofList [s] : (Slice (Option S))).get 0)
+  let _ ← Std.mutexUnlock ((← Ptr.get t).mu)
+  return 1
+
+/-- The contract of `IndexOfShared`. -/
+abbrev IndexOfShared.spec : Prop :=
+  ∀ (s : (Option S)),
+    ⦃ True ⦄ IndexOfShared s ⦃ fun _ => True ⦄
+
+/-- `func RangeOfNew() int` (input.go:223) -/
+def RangeOfNew : GoIO Int64 := do
+  let xs := (Slice.ofList [some ({ n := 1 } : S), some ({ n := 2 } : S)] : (Slice (Option S)))
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done _w =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let mut t : (Option S) := (← xs.get i)
+    i := i + 1
+    let r ← Std.lockSharedPtr ((← Ptr.get t).mu) t
+    t := r
+    let _ ← Std.mutexUnlock ((← Ptr.get t).mu)
+  return 1
+
+/-- The contract of `RangeOfNew`. -/
+abbrev RangeOfNew.spec : Prop :=
+  ⦃ fun _ => True ⦄ RangeOfNew ⦃ fun _ _ => True ⦄
+
+/-- `func RangeBlank(xs []S) int` (input.go:231) -/
+def RangeBlank (xs : (Slice S)) : GoM Int64 := do
+  let mut n : Int64 := 0
+  let n_1 := xs.len
+  let mut i : Int64 := 0
+  while i < n_1
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+        ((xs.size : Int) = n_1.toInt) ∧
+        (done → ¬ i < n_1)
+    decreasing (n_1.toInt - i.toInt).toNat
+  do
+    let i_1 : Int64 := i
+    i := i + 1
+    n := i_1
+  return n
+
+/-- The contract of `RangeBlank`. -/
+abbrev RangeBlank.spec : Prop :=
+  ∀ (xs : (Slice S)),
+    ⦃ True ⦄ RangeBlank xs ⦃ fun _ => True ⦄
+
+/-- `func DeferElement() int` (input.go:240) -/
+def DeferElement : GoM Int64 := do
+  let xs : (Slice (Option Go2Lean.Mutex)) := (Slice.ofList [some ({} : Go2Lean.Mutex), some ({} : Go2Lean.Mutex)] : (Slice (Option Go2Lean.Mutex)))
+  let i : Int64 := 1
+  let _ ← Std.mutexLock (← Ptr.get (← xs.get 0))
+  let _ ← Std.mutexUnlock (← Ptr.get (← xs.get 0))
+  let d := (← xs.get 0)
+  let _ ← Std.mutexLock (← Ptr.get (← xs.get i))
+  let _ ← Std.mutexUnlock (← Ptr.get (← xs.get i))
+  let rv : Int64 := 1
+  let _ ← lockMutex d
+  return rv
+
+/-- The contract of `DeferElement`. -/
+abbrev DeferElement.spec : Prop :=
+  ⦃ True ⦄ DeferElement ⦃ fun _ => True ⦄
+
 end mutexnew

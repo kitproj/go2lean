@@ -189,3 +189,61 @@ func UnlockOld(p *Q, i int) {
 	p.xs = append(p.xs, S{})
 	p.xs[i].mu.Unlock()
 }
+
+// Issue #1353: the deferred calls run from the last one to the first, and one of
+// them can lock the mutex.
+
+func lockMutex(mu *sync.Mutex) { mu.Lock() }
+
+func DeferLock() int {
+	mu := &sync.Mutex{}
+	defer mu.Unlock()
+	defer lockMutex(mu)
+	return 1
+}
+
+func DeferLockTwice() int {
+	mu := &sync.Mutex{}
+	defer mu.Unlock()
+	defer mu.Lock()
+	defer mu.Unlock()
+	defer lockMutex(mu)
+	return 1
+}
+
+// A mutex in an element of a literal that a caller can hold, or that the
+// function locks.
+
+func IndexOfShared(s *S) int {
+	t := []*S{s}[0]
+	t.mu.Unlock()
+	return 1
+}
+
+func RangeOfNew() int {
+	for _, t := range []*S{&S{n: 1}, &S{n: 2}} {
+		t.mu.Lock()
+		t.mu.Unlock()
+	}
+	return 1
+}
+
+func RangeBlank(xs []S) int {
+	n := 0
+	for i, _ := range xs {
+		n = i
+	}
+	return n
+}
+
+// The deferred call has another mutex than the calls after it.
+func DeferElement() int {
+	xs := []*sync.Mutex{&sync.Mutex{}, &sync.Mutex{}}
+	i := 1
+	xs[0].Lock()
+	xs[0].Unlock()
+	defer lockMutex(xs[0])
+	xs[i].Lock()
+	xs[i].Unlock()
+	return 1
+}

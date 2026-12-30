@@ -511,3 +511,105 @@ func ValueReceiverInner() int {
 	p.s.mu.Unlock()
 	return n
 }
+
+// Issue #1353: a mutex in the key of a range, and in an element of a literal.
+
+func RangeKey(m map[S]int) int { // fatal for a map with one key
+	for k := range m {
+		k.mu.Unlock()
+		k.mu.Lock()
+	}
+	return 1
+}
+
+func RangeSeqCopy(xs []S) int { // right in Go if each mutex is free
+	n := 0
+	for s := range slices.Values(xs) {
+		n += s.n
+	}
+	return n
+}
+
+func IndexOfLiteral() int {
+	s := []*S{&S{n: 1}}[0]
+	s.mu.Unlock()
+	return s.n
+}
+
+func IndexOfArrayLiteral() int {
+	s := [1]*S{&S{n: 1}}[0]
+	s.mu.Unlock()
+	return s.n
+}
+
+func IndexOfArrayPointer() int {
+	s := (&[1]*S{&S{n: 1}})[0]
+	s.mu.Unlock()
+	return s.n
+}
+
+func SliceOfLiteral() int {
+	s := []*S{&S{n: 1}, &S{n: 2}}[1:][0]
+	s.mu.Unlock()
+	return s.n
+}
+
+func SliceOfArrayPointer() int {
+	s := (&[2]*S{&S{n: 1}, &S{n: 2}})[1:][0]
+	s.mu.Unlock()
+	return s.n
+}
+
+func RangeOfLiteral() int {
+	for _, s := range []*S{&S{n: 1}} {
+		s.mu.Unlock()
+		s.mu.Lock()
+	}
+	return 1
+}
+
+// The deferred calls run from the last one to the first.
+
+func lockMutex(mu *sync.Mutex) { mu.Lock() }
+
+func nothing() {}
+
+func DeferLockLate() int { // the Unlock runs before the Lock
+	mu := &sync.Mutex{}
+	defer lockMutex(mu)
+	defer mu.Unlock()
+	return 1
+}
+
+func DeferNoLock() int { // the function has no mutex
+	mu := &sync.Mutex{}
+	defer mu.Unlock()
+	defer nothing()
+	return 1
+}
+
+func DeferTwoUnlocks() int { // one Lock is not enough
+	mu := &sync.Mutex{}
+	defer mu.Unlock()
+	defer mu.Unlock()
+	defer lockMutex(mu)
+	return 1
+}
+
+func DeferHeld() int { // the second Lock waits forever
+	mu := &sync.Mutex{}
+	mu.Lock()
+	defer mu.Lock()
+	defer lockMutex(mu)
+	return 1
+}
+
+func lockRW(mu *sync.RWMutex) { mu.Lock() }
+
+func DeferTwoKinds() int { // no state of the mutex is right for the two
+	mu := &sync.RWMutex{}
+	defer mu.RUnlock()
+	defer mu.Unlock()
+	defer lockRW(mu)
+	return 1
+}
