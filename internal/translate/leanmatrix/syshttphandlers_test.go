@@ -77,8 +77,8 @@ open Go2Lean.Conc
 	checkHTTPSystemLean(t, lean.String())
 }
 
-// A flush always returns: the code after it is reached, and it neither
-// panics nor ends the handler. A write after it still has both outcomes.
+// The code after a flush is reached, and a flush neither panics nor ends the
+// handler. A write after it still has both outcomes.
 func TestHTTPHandlerFlush(t *testing.T) {
 	const src = `package handlers
 import (
@@ -203,6 +203,120 @@ open Go2Lean.Conc
 			t.Fatal(c.name)
 		}
 		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, c.want, c.name)
+	}
+	checkHTTPSystemLean(t, lean.String())
+}
+
+// The control flow of the streaming handlers of Kit. A break in a select ends
+// the select, and one in a loop ends the loop. The error of an iteration does
+// not reach the next one. The server can still shut down.
+func TestHTTPHandlerLoops(t *testing.T) {
+	const src = `package handlers
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+)
+//lean:system
+func Run() {
+	m := http.NewServeMux()
+	m.HandleFunc("/logs/{task}", func(w http.ResponseWriter, r *http.Request) {
+		task := r.PathValue("task")
+		_, err := fmt.Fprintf(w, "%s", task)
+		for {
+			_, inner := w.Write([]byte(task))
+			if inner != nil {
+				http.Error(w, task, 500)
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				_, gone := w.Write([]byte("x"))
+				if gone != nil { return }
+				return
+			case <-time.After(1 * time.Second):
+				if err != nil { break }
+				_, tick := w.Write([]byte("x"))
+				if tick != nil { continue }
+			}
+			_, after := w.Write([]byte("x"))
+			if after != nil { continue }
+			if err == nil {
+				_, err = w.Write([]byte("x"))
+				if err != nil {
+					_, again := w.Write([]byte("x"))
+					if again != nil { return }
+				}
+			}
+		}
+		_, ended := w.Write([]byte("x"))
+		if ended != nil { return }
+		if err != nil {
+			_, kept := w.Write([]byte("x"))
+			if kept != nil { return }
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		default:
+		}
+		<-r.Context().Done()
+		for {
+			return
+		}
+	})
+	m.HandleFunc("/spin", func(w http.ResponseWriter, r *http.Request) {
+		for {
+			for {
+				break
+			}
+			_, nested := w.Write([]byte("x"))
+			if nested != nil { continue }
+			select {
+			case <-r.Context().Done():
+				break
+			case <-time.After(1):
+				for {
+				}
+			}
+		}
+		_, never := w.Write([]byte("x"))
+		if never != nil { return }
+	})
+	s := &http.Server{Handler: m}
+	go func() {
+		_ = s.Shutdown(context.Background())
+	}()
+	_ = s.ListenAndServe()
+}`
+	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lean strings.Builder
+	lean.WriteString(res.Gen)
+	lean.WriteString(`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.Run.system
+  let (states, edges) := graph sys 4000
+  if states.size > 400 then throw (IO.userError s!"{states.size} states: a local of an iteration stays")
+  unless edges.isSome do throw (IO.userError "too many states")
+  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a handler reached a bad state")
+  unless states.any (mainDone sys) do throw (IO.userError "the server cannot end")
+  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
+    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
+`)
+	line := func(at string) int {
+		before, _, ok := strings.Cut(src, at)
+		if !ok {
+			t.Fatal(at)
+		}
+		return strings.Count(before, "\n") + 1
+	}
+	for _, name := range []string{"inner", "gone", "tick", "after", "again", "ended", "kept", "nested", "never"} {
+		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", line("_, "+name+" :="), name != "never", name)
 	}
 	checkHTTPSystemLean(t, lean.String())
 }

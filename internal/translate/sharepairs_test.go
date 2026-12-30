@@ -68,6 +68,46 @@ func TestSharePairCut(t *testing.T) {
 	}
 }
 
+// TestShareReduced: a summary for a call has no pair that an inexact pair of the
+// values around the two places has in it, and keeps each one that says more.
+func TestShareReduced(t *testing.T) {
+	x, y := shareVar("x"), shareVar("y")
+	at := func(v *types.Var, path ...string) sharePlace { return sharePlace{v: v, path: path} }
+	wide := sharePair{a: at(x, "*"), b: at(y), aLong: true, bLong: true}
+	for _, c := range []struct {
+		name    string
+		wide, p sharePair
+		stays   bool
+	}{
+		{"parts of both", wide, sharePair{a: at(x, "*", ".f"), b: at(y, ".g"), aLong: true}, false},
+		{"an exact pair of parts", wide, sharePair{a: at(x, "*", ".f"), b: at(y, ".f"), exact: true}, false},
+		{"the other order", wide, sharePair{a: at(y, ".g"), b: at(x, "*", ".f"), bLong: true}, false},
+		{"the first place is not a part", wide, sharePair{a: at(x), b: at(y, ".g")}, true},
+		{"the second place is not a part", sharePair{a: at(x), b: at(y, "*"), aLong: true, bLong: true}, sharePair{a: at(x, ".f"), b: at(y)}, true},
+		{"another second variable", wide, sharePair{a: at(x, "*", ".f"), b: at(x, "*", ".g")}, true},
+		{"another first variable", wide, sharePair{a: at(y, "*", ".f"), b: at(y, ".g")}, true},
+		{"one variable by two names", wide, sharePair{a: at(x, "*", ".f"), b: at(y, ".g"), cell: true}, true},
+		{"one variable next to one variable", sharePair{a: at(x), b: at(y), cell: true, aLong: true, bLong: true}, sharePair{a: at(x, ".f"), b: at(y, ".g"), cell: true}, true},
+		{"next to an exact pair", sharePair{a: at(x, "*"), b: at(y), exact: true, aLong: true, bLong: true}, sharePair{a: at(x, "*", ".f"), b: at(y, ".g")}, true},
+		{"exact next to an exact pair", sharePair{a: at(x, "*"), b: at(y), exact: true, aLong: true, bLong: true}, sharePair{a: at(x, "*", ".f"), b: at(y, ".g"), exact: true}, true},
+		{"next to one of a type parameter", sharePair{a: at(x, "*"), b: at(y), param: true, aLong: true, bLong: true}, sharePair{a: at(x, "*", ".f"), b: at(y, ".g")}, true},
+		{"a longer slice", sharePair{a: at(x, "*"), b: at(y), aLong: true}, sharePair{a: at(x, "*", ".f"), b: at(y, ".g"), bLong: true}, true},
+		{"parts of one variable", sharePair{a: at(x), b: at(x, ".f"), aLong: true, bLong: true}, sharePair{a: at(x, ".f", ".q"), b: at(x, ".g")}, false},
+		{"a longer slice in one variable", sharePair{a: at(x), b: at(x, ".f"), aLong: true}, sharePair{a: at(x, ".f", ".q"), b: at(x, ".g"), aLong: true}, true},
+		{"a longer slice in the other order", sharePair{a: at(x, "*"), b: at(y), aLong: true}, sharePair{a: at(y, ".g"), b: at(x, "*", ".f"), aLong: true}, true},
+	} {
+		ids, s := newShareIDs(), newShareState()
+		s.add(ids, c.wide)
+		s.add(ids, c.p)
+		if got := s.reduced().size() == 2; got != c.stays {
+			t.Errorf("%s: the pair stays: %v, want %v", c.name, got, c.stays)
+		}
+		if s.size() != 2 {
+			t.Errorf("%s: reduced changed the state", c.name)
+		}
+	}
+}
+
 func TestSameStep(t *testing.T) {
 	for _, c := range []struct {
 		a, b string

@@ -44,7 +44,7 @@ To get a lane before its lease ends, comment "handoff requested". The owner fini
 
 Search the open PRs first. If two PRs claim the same work, the lower number wins. Then open a draft PR from one empty commit, before the work starts (the example below has the commands). `[skip ci]` in its message stops GitHub from running the tests for it. Never push another empty commit.
 
-Work on one item at a time in each agent, and finish the PRs you have open before you claim more.
+Work on one item at a time in each agent, and finish the PRs you have open before you claim more. Merge `main` into your branch once, just before you ask for the review, or earlier only for a conflict: each merge costs a CI run.
 
 ## Review and merge
 
@@ -61,7 +61,8 @@ Your own agents can review each other's work before you ask, and that helps. It 
 ## Questions and problems
 
 - **A question must not stop the work.** Ask it on the PR or on your lane's issue: one question, the options, and what you recommend. Go on with another item meanwhile. The maintainer decides.
-- **A security problem in another project**, such as a library you are proving things about: don't describe it anywhere on GitHub. Ask the maintainer for a private channel, without details. It then goes to that project through its own private process.
+- **A security problem in another project**, such as a library you are proving things about: don't describe it in public. Report it to that project, through its own private process.
+- **A security problem in go2lean itself:** report it privately, as [SECURITY.md](../SECURITY.md) says.
 - **A refused command or permission:** report it, and don't work around it.
 
 ## Example: one item, from issue to merge
@@ -80,7 +81,11 @@ gh pr create --repo kitproj/go2lean --draft --title "Claim: test clear on a nil 
 make test
 git commit -am "Test clear on a nil map" && git push
 
-# 3. Ask for a review (say that the PR is #2001)
+# 3. Merge main once, give the PR its real title, and ask for a review
+#    (say that the PR is #2001)
+git fetch upstream && git merge upstream/main && git push
+gh pr edit 2001 --repo kitproj/go2lean --title "Test clear on a nil map" \
+  --body "Closes #2000. make test passes. I did not run the corpus."
 gh pr ready 2001 --repo kitproj/go2lean
 gh pr comment 2001 --repo kitproj/go2lean --body "Ready for a review at $(git rev-parse HEAD)."
 ```
