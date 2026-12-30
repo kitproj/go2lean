@@ -807,6 +807,15 @@ func (t *translator) keepsArgs(fn *types.Func) bool {
 		"text/template.Template.Funcs", "html/template.Template.Funcs"}, key)
 }
 
+// methodKeeps tells if fn, a function of the standard library, is a method that can keep an
+// argument in its receiver, if that has a place for it: r.Reset(b) of a *bytes.Reader. The
+// name of a method that only copies says so.
+func methodKeeps(fn *types.Func) bool {
+	return fn.Type().(*types.Signature).Recv() != nil && !types.IsInterface(typeOfRecv(fn)) &&
+		!slices.ContainsFunc([]string{"Write", "Read", "Load", "Append", "Encode", "Decode", "Marshal", "Unmarshal", "Sum", "Print", "Equal", "Compare", "Cmp"},
+			func(p string) bool { return strings.HasPrefix(fn.Name(), p) })
+}
+
 // libraryWrites are the functions of the standard library that write numbers in the
 // memory of an argument, and keep none of it.
 var libraryWrites = []string{"encoding/binary.PutUvarint", "encoding/binary.PutVarint",
