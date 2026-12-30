@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,10 +19,13 @@ var sysHTTPHooks = map[string]map[string]bool{
 	"net":      {"DefaultResolver": true},
 }
 
+// http.ServeFile reads rand.Reader for the boundary of a response of several
+// ranges.
 var sysHTTPVars = map[string]map[string]int{
-	"io":       {"Discard": 1},
-	"os":       {"Stdout": 1, "Stderr": 1},
-	"net/http": {"ErrBodyNotAllowed": 1, "ErrContentLength": 1, "ErrHijacked": 1},
+	"crypto/rand": {"Reader": 1},
+	"io":          {"Discard": 1},
+	"os":          {"Stdout": 1, "Stderr": 1},
+	"net/http":    {"ErrBodyNotAllowed": 1, "ErrContentLength": 1, "ErrHijacked": 1},
 }
 
 func (t *translator) ownHTTPHook() (string, ast.Node) {
@@ -158,7 +162,7 @@ func (t *translator) httpEnvChanges(at ast.Node) {
 			return
 		}
 	}
-	for _, path := range []string{"io", "net/http", "os"} {
+	for _, path := range slices.Sorted(maps.Keys(sysHTTPVars)) {
 		if why := t.systemErrModuleWrite(path, sysHTTPVars[path]); why != "" {
 			t.unsupported(at, "a concurrent HTTP server and "+why)
 			return
