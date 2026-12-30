@@ -28,6 +28,11 @@ func TestOmittedNode(t *testing.T) {
 		{"func Get(p *node) []byte { return p.b }", true},
 		{"func Local(p *node) []byte { x := p.b; return x }", true},
 		{"func Addr(p *node) *int { return &p.n }", true},
+		{"func Fill(ps ...*node) { x := make([]byte, 1); for _, p := range ps { p.b = x } }", true},
+		{"func Fill(p, q *node) { x := make([]byte, 1); set := func(r *node) { r.b = x }; set(p); set(q) }", true},
+		// go2lean does not look for the other uses of x.
+		{"func Make(p *node) { x := make([]byte, 1); x[0] = 1; p.b = x }", true},
+		{"func Part(p *node) { p.b = append(p.next.b[:0], 1) }", true},
 		{"func Dup(p *node) node { return *p }", true},
 		{"func Swap(p, q *node) { *p = *q }", true},
 		// Another name for all of the node.
@@ -48,7 +53,7 @@ func TestOmittedNode(t *testing.T) {
 		{"func Text(p *node) string { return string(p.b) }", false},
 		{"func Next(p *node) *node { return p.next }", false},
 		{"func Equal(p, q *node) bool { return bytes.Equal(p.b, q.b) }", false},
-		{"func Make(p *node) { x := make([]byte, 1); x[0] = 1; p.b = x }", false},
+		{"func New(ps ...*node) { for _, p := range ps { p.b = append(make([]byte, 0, 4), 1) } }", false},
 		{"func Copy(p *node) { p.b = append([]byte(nil), p.b...) }", false},
 		{"func Fill(p *node, b []byte) { copy(p.b, b); copy(b, p.b) }", false},
 	} {

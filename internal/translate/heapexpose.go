@@ -204,7 +204,7 @@ func (u *nodeUses) write(b *bodyFlow, l, r ast.Expr) {
 		return
 	}
 	if !t.nodeStruct(ty) && !isTypeParam(ty) {
-		u.shares = u.shares || r == nil || !t.freshContainer(r, l) && !(u.fn == nil && (b.newCall(r) || b.detached(r)))
+		u.shares = u.shares || r == nil || !t.freshContainer(r, l) && !(u.fn == nil && (b.newCall(r) || b.newAppend(r)))
 		return
 	}
 	// *p = v

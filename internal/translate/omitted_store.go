@@ -55,7 +55,7 @@ func (t *translator) sharedNode(n ast.Node) ast.Node {
 	b := t.newBodyFlow(fd)
 	var at ast.Node
 	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
-		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.detached(e) {
+		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.newAppend(e) {
 			at = e
 		}
 	})
@@ -100,6 +100,32 @@ func (b *bodyFlow) onlyRead(e ast.Expr) bool {
 	}
 	r, known := stdReadsOf(fn)
 	return known && r.calls == nil
+}
+
+// newAppend tells if e is an append to nil, to make(…) or to an empty literal, which gives new
+// memory each time that it runs. A variable with such a value does not: a loop can put it in
+// two nodes.
+func (b *bodyFlow) newAppend(e ast.Expr) bool {
+	i := b.t.info
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !isBuiltinCall(i, c, "append") {
+		return false
+	}
+	to := ast.Unparen(c.Args[0])
+	for {
+		c, ok := to.(*ast.CallExpr)
+		if !ok || !i.Types[c.Fun].IsType() {
+			break
+		}
+		to = ast.Unparen(c.Args[0]) // []byte(nil)
+	}
+	switch x := to.(type) {
+	case *ast.CompositeLit:
+		return len(x.Elts) == 0
+	case *ast.CallExpr:
+		return isBuiltinCall(i, x, "make")
+	}
+	return isNil(i, to)
 }
 
 // enclosing gives the function that has the node n, or varCode.
