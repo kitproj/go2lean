@@ -179,10 +179,6 @@ These are not errors: a function that returns such a pair, and a caller that onl
 
 The check does not compare the bounds of two parts of a slice, so `l, r := Split(s)` with `return s[:i:i], s[i:]` and then `l = append(l, x)` or `l[0] = 1` is an error if `r` is read after it. It knows that two elements differ only for constant indexes, and for the index variable of a loop that nothing else changes. Use one name, or copy the memory (`slices.Clone`).
 
-**Shapes that this check misses.** go2lean still accepts these, and the model has two copies, so a proof can be false (issue #913 stays open for them). Do not use them with memory that has two names:
-
-- a function that moves the parts of its argument (`t.xs = t.xs[1:]`, `t.a, t.c = t.c, t.a`), when two of those parts share memory: the pairs stay at their old places (issue #963).
-
 **Appends of a slice (issue #94).** `a = append(a, b...)` appends the elements of `b` to `a`. The result goes back to the same place, as for `a = append(a, v)`: a local, a field or an element (`x.f = append(x.f, b...)`, `rows[i] = append(rows[i], b...)`). In an append function, `return append(p, b...)` is the same for its parameter `p`. `b` is a slice of the element type of `a`, or a string for a `[]byte` (`p = append(p, s...)`, the bytes of `s`). In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element). Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
 Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append. If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above). These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), unless the function is an append function for it (see below), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
@@ -205,7 +201,7 @@ These are still errors: a function that returns something other than `p` or an a
 **Moves and copies that are not written (issue #87).** Some copies are the same in Go and in the model, and the translator accepts them:
 
 - a move: the first name is not used after the copy. `b := a` where `a` is not used after it, `s.items = items` where `items` is a local that is not used after it, `return S{items: items}`, `out := append(base, v)` where `base` is a local that is not used after it, and `s.items = s.items[:n]` (the field takes a part of its own value). Only one name is left, so it is the one owner, as in the model. A full slice of a local array is a move too in `return buf[:]` and in a struct literal for a new local, `r := reader{b: buf[:]}`, if nothing names `buf` after that, in a write either;
-- a copy that is not written: neither name is written while both are used. `b := a; return a[0] + b[len(b)-1]` is the same in Go and in the model, because no write can be seen through the other name.
+- a copy that is not written: neither name is written while both are used. `b := a; return a[0] + b[len(b)-1]` is the same in Go and in the model, because no write can be seen through the other name. The first name can be a parameter that the function does not use again (`rest := src`).
 
 A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, and a use in a function literal. A use past a `return` that follows the copy does not count, if no `break`, `continue` or `goto` is between them. A use in the other branch of an `if` does not count. An `append` writes past the length of the slice, so it is a write only for a copy that can see it: the result of an `append` or of a call. The check is in one place, `internal/translate/liveness.go`, and the checks of #98, #100 and #104 use it too.
 
@@ -238,6 +234,7 @@ The check is Go code on the text, in `internal/translate/alias.go`, before the o
 - a method with a pointer receiver on a value that is a variable or a place, if the method does not keep the receiver: `c.Next()` with `c Counter`;
 - `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move;
 - a return of a place of a parameter: `return l.head`, `return p.items`, `return a[1:]` for a slice parameter `a`;
+- the same through a variable, in a function that writes no slice, map or pointer: `a = a[1:]; return a`, `rest := bytes.TrimSpace(b); return rest`, `b := a; return b`. The elements must hold no slice, map or pointer. If the function writes a slice, it is an error: the caller gets a parameter that a function writes back, and after `a = a[1:]` that would be the part;
 - the result of a call that gives new memory, as a new value: `c := NewCounter(); c.n = 5`.
 
 The caller of a function whose result is a place of a parameter takes the result as a copy of the argument: a read through it is the same in Go and in the model, and a write through it, or through the argument while the result is used, is an error (level 2). These are errors too:

@@ -1133,3 +1133,64 @@ func ReplaceMoves() int {
 	t[0][0] = 5
 	return t[1][0]
 }
+
+// A function moves the parts of its argument (issue #963).
+type rowsT struct{ xs [][]int }
+
+func (t *rowsT) pop() { t.xs = t.xs[1:] }
+
+func (t *rowsT) popTwo() {
+	t.pop()
+	t.pop()
+}
+
+func PopMoves() int {
+	t := rowsT{threeRows()}
+	t.pop()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+func PopTwoMoves() int {
+	s := make([]int, 2)
+	t := rowsT{[][]int{{1}, {1}, s, s}}
+	t.popTwo()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+type stackOf[E any] struct{ xs []E }
+
+func (t *stackOf[E]) pop() { t.xs = t.xs[1:] }
+
+func PopGenericMoves() int {
+	t := stackOf[[]int]{threeRows()}
+	t.pop()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+type threeFields struct{ a, b, c []int }
+
+func newFields() threeFields {
+	s := make([]int, 2)
+	return threeFields{a: s, b: s, c: []int{0, 0}}
+}
+
+func (t *threeFields) swap() { t.b, t.c = t.c, t.b }
+
+func (t *threeFields) rotate() { t.a, t.b, t.c = t.c, t.a, t.b }
+
+func SwapMoves() int {
+	t := newFields()
+	t.swap()
+	t.c[0] = 5
+	return t.a[0]
+}
+
+func RotateMoves() int {
+	t := newFields()
+	t.rotate()
+	t.c[0] = 5
+	return t.b[0]
+}
