@@ -55,9 +55,7 @@ func (t *translator) sharedNode(n ast.Node) ast.Node {
 	b := t.newBodyFlow(fd)
 	var at ast.Node
 	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
-		c, _ := b.outer(e).(*ast.CallExpr)
-		text := c != nil && t.info.Types[c.Fun].IsType() && isString(t.typeOf(c)) // string(p.b)
-		if at == nil && !text && !b.newCall(e) {
+		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.detached(e) {
 			at = e
 		}
 	})
@@ -66,10 +64,42 @@ func (t *translator) sharedNode(n ast.Node) ast.Node {
 	}
 	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}}
 	u.lookAt(b, n, func(*types.Func) {})
-	if u.shares || u.copied || len(u.exposed) > 0 {
+	// (*node)(u) and reflect.ValueOf(p) give the node another name too.
+	if u.shares || u.copied || u.converted || u.unseen != "" || len(u.exposed) > 0 {
 		return n
 	}
 	return nil
+}
+
+// onlyRead tells if the code around e, a slice or a map, is a call that only reads or writes
+// its elements, which hold no memory: string(e), bytes.Equal(e, x), copy(e, x), or
+// append([]byte(nil), e...).
+func (b *bodyFlow) onlyRead(e ast.Expr) bool {
+	t := b.t
+	c, ok := b.outer(e).(*ast.CallExpr)
+	if !ok || mayShare(elemOf(t.typeOf(e))) {
+		return false
+	}
+	if t.info.Types[c.Fun].IsType() {
+		return isString(t.typeOf(c))
+	}
+	if isBuiltinCall(t.info, c, "copy") {
+		return true
+	}
+	if isBuiltinCall(t.info, c, "append") {
+		return c.Ellipsis.IsValid() && ast.Unparen(c.Args[0]) != ast.Unparen(e)
+	}
+	fn := t.callee(c)
+	if fn == nil || !t.isStd(fn) {
+		return false
+	}
+	for v := range fn.Type().(*types.Signature).Results().Variables() {
+		if _, ok := v.Type().Underlying().(*types.Basic); !ok {
+			return false
+		}
+	}
+	r, known := stdReadsOf(fn)
+	return known && r.calls == nil
 }
 
 // enclosing gives the function that has the node n, or varCode.

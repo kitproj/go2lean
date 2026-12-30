@@ -29,6 +29,15 @@ func TestOmittedNode(t *testing.T) {
 		{"func Local(p *node) []byte { x := p.b; return x }", true},
 		{"func Addr(p *node) *int { return &p.n }", true},
 		{"func Swap(p, q *node) { *p = *q }", true},
+		// Another name for all of the node.
+		{"type plain struct {\n\tb    []byte\n\tm    map[int]int\n\tn    int\n\tnext *node\n}\n\nfunc Set(u *plain) { top = (*node)(u) }", true},
+		{"func Set(b []byte) { x := &node{}; reflect.ValueOf(x).Elem().Field(0).SetBytes(b); top = x }", true},
+		{"func Set(b []byte) { x := &node{}; reflect.ValueOf(x).Elem().Field(0).Set(reflect.ValueOf(b)); top = x }", true},
+		{"func Set(b []byte) { x := &node{}; v := reflect.Indirect(reflect.ValueOf(x)); v.Field(0).SetBytes(b); top = x }", true},
+		{"var keep []byte\n\nfunc Make(p *node) { x := make([]byte, 1); p.b = x; keep = x }\n\n//lean:ensures true\nfunc Keep() { keep = nil }", true},
+		{"func Make(p *node) []byte { x := make([]byte, 1); p.b = x; return x }", true},
+		{"func Same(p, q *node) []byte { return append(p.b, q.b...) }", true},
+		{"func Trim(p *node) []byte { return bytes.TrimSpace(p.b) }", true},
 
 		{"func Set(b []byte) { top = &node{b: slices.Clone(b)} }", false},
 		{"func Put(p *node, b []byte) { p.b = slices.Clone(b) }", false},
@@ -37,10 +46,18 @@ func TestOmittedNode(t *testing.T) {
 		{"func Sum(p *node) (n int) { for _, x := range p.b { n += int(x) }; return }", false},
 		{"func Text(p *node) string { return string(p.b) }", false},
 		{"func Next(p *node) *node { return p.next }", false},
+		{"func Equal(p, q *node) bool { return bytes.Equal(p.b, q.b) }", false},
+		{"func Make(p *node) { x := make([]byte, 1); x[0] = 1; p.b = x }", false},
+		{"func Copy(p *node) { p.b = append([]byte(nil), p.b...) }", false},
+		{"func Fill(p *node, b []byte) { copy(p.b, b); copy(b, p.b) }", false},
 	} {
 		src := `package p
 
-import "slices"
+import (
+	"bytes"
+	"reflect"
+	"slices"
+)
 
 //lean:heap
 type node struct {
@@ -52,7 +69,11 @@ type node struct {
 
 var top *node
 
-var _ = slices.Clone[[]byte]
+var (
+	_ bytes.Buffer
+	_ reflect.Kind
+	_ = slices.Clone[[]byte]
+)
 
 ` + tc.code + `
 

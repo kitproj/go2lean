@@ -204,7 +204,7 @@ func (u *nodeUses) write(b *bodyFlow, l, r ast.Expr) {
 		return
 	}
 	if !t.nodeStruct(ty) && !isTypeParam(ty) {
-		u.shares = u.shares || r == nil || !t.freshContainer(r, l) && !(u.fn == nil && b.newCall(r))
+		u.shares = u.shares || r == nil || !t.freshContainer(r, l) && !(u.fn == nil && (b.newCall(r) || b.detached(r)))
 		return
 	}
 	// *p = v
@@ -284,7 +284,7 @@ func (u *nodeUses) container(b *bodyFlow, e ast.Expr) {
 			return
 		}
 	}
-	if !u.safePlace(b, e) {
+	if !u.safePlace(b, e) && !(u.fn == nil && b.onlyRead(e)) {
 		u.expose(ty)
 	}
 }
