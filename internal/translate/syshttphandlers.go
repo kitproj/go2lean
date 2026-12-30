@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -18,11 +19,13 @@ import (
 type sysHTTPHandler struct {
 	*sysFunc
 	writer *types.Var
+	req    *types.Var
 	done   int
-	// A write error is immutable and can only be tested against nil.
-	// The expression is a boolean (1 for a non-nil error), not an error
-	// value that the program can compare with other errors.
-	writes map[types.Object]string
+	// The error of a write or of os.Stat, in a variable of the handler,
+	// can only be tested against nil. The local of the model is a boolean
+	// (1 for a non-nil error), not an error value that the program can
+	// compare with other errors. An assignment changes it.
+	errs map[types.Object]int
 }
 
 func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
@@ -30,8 +33,9 @@ func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 	h := sysHTTPHandler{
 		sysFunc: sf,
 		writer:  sig.Params().At(0),
+		req:     sig.Params().At(1),
 		done:    sf.newLabel(),
-		writes:  map[types.Object]string{},
+		errs:    map[types.Object]int{},
 	}
 	h.body(lit.Body, nil)
 	sf.setLabel(h.done)
@@ -77,6 +81,22 @@ func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 		}
 	}
 	return true
+}
+
+// stat matches os.Stat of a constant path. It changes nothing, and any
+// result is possible: another program can change the file at any time. The
+// caller discards the os.FileInfo.
+func (h *sysHTTPHandler) stat(c *ast.CallExpr) bool {
+	return len(c.Args) == 1 && isPkgFunc(h.t.info, c, "os", "Stat") && h.text(c.Args[0])
+}
+
+// serveFile matches http.ServeFile of a constant path. It only reads the
+// file and the request, writes the response and gives no error. The server
+// made the request, and no other statement of a handler can use it, so none
+// of its methods is code of the program.
+func (h *sysHTTPHandler) serveFile(c *ast.CallExpr) bool {
+	return len(c.Args) == 3 && isPkgFunc(h.t.info, c, "net/http", "ServeFile") &&
+		h.variable(c.Args[0]) == h.writer && h.variable(c.Args[1]) == h.req && h.text(c.Args[2])
 }
 
 // Header.Set and http.Error write only to the response. In particular,
@@ -126,20 +146,42 @@ func (h *sysHTTPHandler) assign(s *ast.AssignStmt) bool {
 	n, _ := ast.Unparen(s.Lhs[0]).(*ast.Ident)
 	err, _ := ast.Unparen(s.Lhs[1]).(*ast.Ident)
 	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-	if n == nil || n.Name != "_" || err == nil || !ok || !h.write(c) {
+	if n == nil || n.Name != "_" || err == nil || !ok || !h.write(c) && !h.stat(c) {
 		return false
 	}
 	if err.Name == "_" {
 		return true
 	}
-	// A fresh name on each write keeps the non-nil guard valid inside
-	// its branch. In particular, no assignment to a captured variable.
-	obj := h.t.info.Defs[err]
-	if s.Tok != token.DEFINE || obj == nil {
+	if s.Tok == token.DEFINE {
+		obj := h.t.info.Defs[err]
+		if obj == nil {
+			return false
+		}
+		h.errs[obj] = h.choiceVar(c)
+		return true
+	}
+	// Only a variable that the handler itself declared: no assignment to a
+	// captured variable. See body for the guards that this ends.
+	v, ok := h.errs[h.t.info.Uses[err]]
+	if !ok {
 		return false
 	}
-	h.writes[obj] = h.choice(c)
+	h.emit(s, fmt.Sprintf(".assign %d %s", v, h.choice(c)))
 	return true
+}
+
+// assigns tells if code in st, at any depth, assigns the variable obj.
+func (h *sysHTTPHandler) assigns(st ast.Stmt, obj types.Object) bool {
+	found := false
+	ast.Inspect(st, func(n ast.Node) bool {
+		if s, ok := n.(*ast.AssignStmt); ok {
+			for _, l := range s.Lhs {
+				found = found || h.variable(l) == obj
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
@@ -149,10 +191,11 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 		return false
 	}
 	err := h.variable(test.X)
-	cond, ok := h.writes[err]
+	v, ok := h.errs[err]
 	if !ok || test.Op != token.EQL && test.Op != token.NEQ {
 		return false
 	}
+	cond := fmt.Sprintf("(.var %d)", v)
 	var yes, no types.Object = err, nil
 	if test.Op == token.EQL {
 		cond = "(.not " + cond + ")"
@@ -173,8 +216,13 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 	return true
 }
 
+// body translates a block. nonnil is an error variable that a test around the
+// block showed not to be nil, until a statement assigns it again.
 func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
-	for _, st := range block.List {
+	for i, st := range block.List {
+		if i > 0 && nonnil != nil && h.assigns(block.List[i-1], nonnil) {
+			nonnil = nil
+		}
 		switch s := st.(type) {
 		case *ast.EmptyStmt:
 			continue
@@ -182,7 +230,7 @@ func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
 			h.jmp(s, h.done)
 			continue
 		case *ast.ExprStmt:
-			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c)) {
+			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c)) {
 				continue
 			}
 		case *ast.AssignStmt:
@@ -194,6 +242,6 @@ func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error or w.(http.Flusher).Flush(), a local write error tested against nil, and return)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, a local error of a write or of os.Stat tested against nil, and return)")
 	}
 }
