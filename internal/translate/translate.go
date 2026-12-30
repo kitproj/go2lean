@@ -681,6 +681,7 @@ type translator struct {
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
+	hasSystem     bool // the package has a //lean:system function
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
@@ -2127,6 +2128,7 @@ func (t *translator) run() (*Result, error) {
 
 	// The functions of concurrent programs are translated to state machines.
 	sysEntries, sysMembers := t.systemFuncs(funcs)
+	t.hasSystem = len(sysEntries) > 0
 	sysOnly := t.sysOnly(funcs, sysEntries, sysMembers)
 	structs = t.seqStructs(structs, t.files, sysOnly)
 	var seq []*ast.FuncDecl
