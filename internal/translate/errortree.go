@@ -177,6 +177,9 @@ func (w *treeWalk) wrapsLess(e ast.Expr) bool {
 		return true
 	}
 	ty := t.typeOf(e)
+	if tup, ok := ty.(*types.Tuple); ok {
+		ty = tup.At(0).Type() // x, ok := any(e).(error)
+	}
 	if _, isSlice := ty.Underlying().(*types.Slice); !isSlice && !types.IsInterface(ty) {
 		m, _, _ := types.LookupFieldOrMethod(ty, true, t.pkg, "Unwrap")
 		return m == nil

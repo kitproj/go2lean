@@ -51,6 +51,11 @@ func TestTreeEffect(t *testing.T) {
 		{"func (e *E) Unwrap() []error { return []error{ErrX, e} }", "(issue #1531)"},
 		{"func (e E) Unwrap() error { return e }", "(issue #1531)"},
 		{"func (e E) Unwrap() error { return &e }", "it"},
+		{unwrap + "if x, ok := any(e).(error); ok { return x }; return nil }", "(issue #1531)"},
+		{unwrap + "x, _ := error(e).(interface{ error }); return x }", "(issue #1531)"},
+		{unwrap + "x, _ := any(e).(*E); return x }", "(issue #1531)"},
+		{unwrap + "var x, _ = any(e).(error); return x }", "does not know to have no effect"},
+		{unwrap + "x, ok := e.err.(*E); if !ok { return nil }; return x }", ""},
 		{"func (e *E) Unwrap() []error { return e.errs }", ""},
 		// Another method with the name: package errors does not call it.
 		{"func (e *E) Is(n int) bool { N++; return false }", ""},
