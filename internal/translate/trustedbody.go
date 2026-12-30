@@ -955,9 +955,6 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			e = p
 		case *ast.TypeAssertExpr:
 			if p.Type != nil {
-				if holdsNode(t.typeOf(p)) && t.retypes(t.funcObj(b.fd)) {
-					return use | b.lost() // reflect.ValueOf(z).Convert(ty).Interface().(*P)
-				}
 				e = p
 				st.direct = false
 				continue
