@@ -38,6 +38,7 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | Module | Version | Headline theorems | Status |
 |---|---|---|---|
 | [`google/uuid`](google-uuid/README.md) | v1.6.0 | `Parse` never panics: **proved**. `Parse(u.String()) == u`: **proved** with nil error | both proved |
+| [`blang/semver`](blang-semver/README.md) | v4.0.0 | `Parse` never panics: **proved**. `Compare` is a total order: **proved** (a preorder on versions that differ only in build metadata) | both proved |
 | `Masterminds/semver` | | `Compare` is a total order; `NewVersion` never panics | not started |
 | `hashicorp/go-version` | | the same order properties | not started |
 | [`dustin/go-humanize`](go-humanize/README.md) | v1.1.0 | `ParseBytes` never panics, up to 2^60 bytes: **proved**. It round-trips on whole units: **proved** (no claim on a decimal point) | both proved |
