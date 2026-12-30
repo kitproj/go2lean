@@ -105,6 +105,20 @@ func (h *sysHTTPHandler) output(c *ast.CallExpr, nonnil types.Object) bool {
 	return ok && nonnil != nil && h.variable(h.method(msg, "Error")) == nonnil
 }
 
+// flush matches w.(http.Flusher).Flush(). The writers of net/http all have
+// the method, for HTTP/1 and HTTP/2, so the assertion cannot panic. Like a
+// write, a flush can only commit and send the response; it reports no error,
+// and a later write has both outcomes anyway. Only this form is accepted: a
+// flusher in a variable would be another name of the writer.
+func (h *sysHTTPHandler) flush(c *ast.CallExpr) bool {
+	a, ok := h.method(c, "Flush").(*ast.TypeAssertExpr)
+	if !ok || a.Type == nil || h.variable(a.X) != h.writer {
+		return false
+	}
+	path, name, ptr := sysNamed(h.t.info.TypeOf(a.Type))
+	return path == "net/http" && name == "Flusher" && !ptr
+}
+
 func (h *sysHTTPHandler) assign(s *ast.AssignStmt) bool {
 	if len(s.Lhs) != 2 || len(s.Rhs) != 1 {
 		return false
@@ -168,7 +182,7 @@ func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
 			h.jmp(s, h.done)
 			continue
 		case *ast.ExprStmt:
-			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c)) {
+			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c)) {
 				continue
 			}
 		case *ast.AssignStmt:
@@ -180,6 +194,6 @@ func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf or http.Error, a local write error tested against nil, and return)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error or w.(http.Flusher).Flush(), a local write error tested against nil, and return)")
 	}
 }
