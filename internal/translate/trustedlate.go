@@ -27,18 +27,19 @@ func (b *bodyFlow) findLate() {
 			if b.joined(n, n.Call) {
 				b.waited = append(b.waited, n)
 			} else {
-				b.late = append(b.late, lateCode{n.Pos(), n.End(), false})
+				b.late = append(b.late, lateCode{from: n.Pos(), to: n.End()})
 			}
 		case *ast.AssignStmt:
 			if slices.ContainsFunc(n.Lhs, b.outsidePlace) {
-				b.late = append(b.late, lateCode{n.Pos(), n.End(), true}) // http.DefaultTransport = x
+				own := !slices.ContainsFunc(n.Lhs, b.ofLibrary)
+				b.late = append(b.late, lateCode{from: n.Pos(), to: n.End(), store: true, own: own}) // http.DefaultTransport = x
 			}
 		case *ast.CallExpr:
 			if fn := b.t.callee(n); b.t.runsLater(fn) {
 				if b.joined(n, n) {
 					b.waited = append(b.waited, n)
 				} else {
-					b.late = append(b.late, lateCode{n.Pos(), n.End(), false})
+					b.late = append(b.late, lateCode{from: n.Pos(), to: n.End()})
 				}
 			}
 		}
@@ -104,6 +105,42 @@ func (b *bodyFlow) canRunLate() bool {
 	return b.givesLate == 2
 }
 
+// startsLate tells if the body has late code, for the functions that call it: an assignment to a
+// field of a type of the program is none (h.F = f), since no library has the value.
+func (b *bodyFlow) startsLate() bool {
+	return slices.ContainsFunc(b.late, func(l lateCode) bool { return !l.own })
+}
+
+// ofLibrary tells if the place e is in a variable or in a value of a type of the standard
+// library or of another module.
+func (b *bodyFlow) ofLibrary(e ast.Expr) (found bool) {
+	t := b.t
+	ast.Inspect(e, func(n ast.Node) bool {
+		x, ok := n.(ast.Expr)
+		if !ok || found {
+			return !found
+		}
+		ty := t.typeOf(x)
+		if ty == nil {
+			return true
+		}
+		if p, ok := ty.Underlying().(*types.Pointer); ok {
+			ty = p.Elem()
+		}
+		outside := func(p *types.Package) bool { return p != nil && p != t.pkg && !t.isDep(p) }
+		if n, ok := types.Unalias(ty).(*types.Named); ok && outside(n.Obj().Pkg()) {
+			found = true
+		}
+		if id, ok := x.(*ast.Ident); ok {
+			if v, ok := t.info.Uses[id].(*types.Var); ok && isGlobalVar(v) && outside(v.Pkg()) {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
+}
+
 // anyLate tells if some function of the program has late code, also a literal in a package-level
 // variable.
 func (t *translator) anyLate() bool {
@@ -113,7 +150,7 @@ func (t *translator) anyLate() bool {
 			return true
 		}
 	}
-	if fd := t.varCode(); fd != nil && len(t.newBodyFlow(fd).late) > 0 {
+	if fd := t.varCode(); fd != nil && t.newBodyFlow(fd).startsLate() {
 		return true
 	}
 	return slices.ContainsFunc(t.programImports(), func(p *types.Package) bool {
@@ -209,7 +246,7 @@ func (t *translator) findLateFuncs() {
 			if fd.Body == nil {
 				return
 			}
-			t.lateFuncs[fn] = len(t.newBodyFlow(fd).late) > 0
+			t.lateFuncs[fn] = t.newBodyFlow(fd).startsLate()
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				var gs []*types.Func
 				switch n := n.(type) {

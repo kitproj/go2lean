@@ -591,6 +591,7 @@ func (b *bodyFlow) valuesOf(v *types.Var) (vals []ast.Expr, all bool) {
 type lateCode struct {
 	from, to token.Pos
 	store    bool // an assignment that gives a value to the library (outsidePlace)
+	own      bool // a store in a value of the program: no type or variable of the library is in the place
 }
 
 // at adds to the use of the memory at e that code there can run later: it
