@@ -28,6 +28,7 @@ func TestOmittedNode(t *testing.T) {
 		{"func Get(p *node) []byte { return p.b }", true},
 		{"func Local(p *node) []byte { x := p.b; return x }", true},
 		{"func Addr(p *node) *int { return &p.n }", true},
+		{"func Dup(p *node) node { return *p }", true},
 		{"func Swap(p, q *node) { *p = *q }", true},
 		// Another name for all of the node.
 		{"type plain struct {\n\tb    []byte\n\tm    map[int]int\n\tn    int\n\tnext *node\n}\n\nfunc Set(u *plain) { top = (*node)(u) }", true},
@@ -113,6 +114,7 @@ func TestOmittedNodeNoVar(t *testing.T) {
 		bad  bool
 	}{
 		{"var count int", false},
+		{"var count int\n\nvar top *node", false},
 		{"var count int\n\nvar top *node\n\n//lean:ensures true\nfunc Reset() { top = &node{} }", true},
 	} {
 		src := `package p
