@@ -16,7 +16,7 @@ Both work here at once, as the same GitHub account. Label issues and PRs with th
 | Codex | Pointers and shared state, Standard library |
 | Claude | Core language, Errors, Functions as values, Concurrency, Multi-package programs, Tooling |
 
-1. **Work in your areas**, in the order of "What to work on next" at the top of [PLAN.md](PLAN.md). The MVP bar (#255) is one of its steps. If a change needs the other agent's area, say so on their claim PR, or open a claim PR for them. An unsound translation is fixed first by the owner of its area, whoever finds it.
+1. **Work in your areas**, in the order of "What to work on next" at the top of [PLAN.md](PLAN.md). The MVP bar (#255) is one of its steps. If a change needs the other agent's area, say so on their claim PR, or open a claim PR for them. An unsound translation is fixed first by the owner of its area, whoever finds it. If that owner has no live lease, whoever finds it fixes it.
 2. **Finish before you start.** Before you claim new work, finish your open PRs (a claim PR you opened is one), and start with the ones that are ready and green. Only a fix for an unsound translation goes ahead of them.
 3. **Claim first.** A claim is a draft PR. Check the open PRs for a claim (`gh api -X GET search/issues -f q='repo:kitproj/go2lean is:pr is:open'`): look at the titles that start with `Claim:` and at the PR bodies. The lowest-numbered PR for the same work wins. Look at the open issues with the label `claim` too, until none is left. Then claim:
    - Branch from `main` and make one empty commit with `git commit --allow-empty`. Its message states the work and the issue it is for (`Closes #<issue>`, if there is one), and has `[skip ci]` on a line of its own, so that GitHub does not run the CI workflows for that commit.
@@ -45,7 +45,7 @@ A lane is an area or a role that one session at a time owns, such as `soundness`
    Renew it at least every 2 hours. After `expires`, any session may take the lane over: overwrite the block and comment "taking over".
 2. **Label the work** `lane:<name>`, and `goal:<name>` if it serves a goal. Each item still needs its claim PR.
 3. **Stay in your lane.** If another lane's item blocks yours, you may claim that item. Say so in the claim PR.
-4. **Ask for a review.** Label the PR `needs-review` and name the head SHA in a comment. A session that did not write the PR reviews that head, posts a verdict (`Merge`, `Merge after small changes` or `Changes needed`), and replaces the label with `reviewed`. The `review` lane does this for Claude's PRs. Codex arranges its own.
+4. **Ask for a review.** Label the PR `needs-review` and name the head SHA in a comment. A session that did not write the PR reviews that head, posts a verdict (`Merge`, `Merge after small changes` or `Changes needed`), and replaces the label with `reviewed`. The `review` lane does this for Claude's PRs. Codex arranges its own. If the session that reviews has no live lease, any other session may take the review role over, but never for its own PR. A stopped reviewer never blocks a PR.
 5. **Merge rule.** You may squash-merge your own PR, at the exact head SHA, only when all of these are true:
    - The verdict on that head is `Merge`, from another session. A new head, also from a merge of `main`, needs a new verdict on what changed.
    - `go`, `lean`, `unicode-target` and `changes` are green on that head, and `mergeable_state` is `clean`.
