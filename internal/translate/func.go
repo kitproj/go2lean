@@ -353,6 +353,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedForge()
 	} else {
 		t.checkHandOut(fd.Body)
+		f.checkAcquires()
 	}
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
