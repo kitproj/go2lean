@@ -1406,6 +1406,7 @@ func (b *bodyFlow) lenOf(e ast.Expr) bool {
 // to its capacity, or that give a slice with that memory: the argument (the receiver is 0).
 var pastEnd = map[string]int{
 	"bytes.NewBuffer": 0, "(*bufio.Scanner).Buffer": 1, "(*math/big.Int).SetBits": 1,
+	"(*regexp.Regexp).Expand": 1, "(*regexp.Regexp).ExpandString": 1,
 	"slices.Insert": 0, "slices.Replace": 0,
 	"reflect.Append": 0, "reflect.AppendSlice": 0, "(reflect.Value).Slice": 0, "(reflect.Value).Slice3": 0, "(reflect.Value).SetLen": 0,
 	"(crypto/cipher.AEAD).Seal": 1, "(crypto/cipher.AEAD).Open": 1,
@@ -1432,7 +1433,14 @@ func (b *bodyFlow) callUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flo
 	use, result = b.calleeUse(c, e, j, st, flow)
 	if fn := b.t.callee(c); fn != nil && st.whole {
 		recv := fn.Type().(*types.Signature).Recv()
-		if arg, ok := pastEnd[fn.Origin().FullName()]; ok && arg == j || j > 0 && recv != nil && types.IsInterface(recv.Type()) && appendsByName(fn) {
+		arg, past := pastEnd[fn.Origin().FullName()]
+		if !past && fn.Pkg() != nil && fn.Pkg() != b.t.pkg && !b.t.isDep(fn.Pkg()) && strings.HasPrefix(fn.Name(), "Append") {
+			past = true // slices.AppendSeq(b, …), t.AppendFormat(b, …)
+			if recv != nil {
+				arg = 1
+			}
+		}
+		if past && arg == j || j > 0 && recv != nil && types.IsInterface(recv.Type()) && appendsByName(fn) {
 			use |= usedWrite | usedAppend
 		}
 	}

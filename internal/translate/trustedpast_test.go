@@ -46,6 +46,13 @@ func TestTrustedPastLen(t *testing.T) {
 		{"w := bytes.NewBuffer(b[:0]); w.WriteString(\"9999\")", true},
 		{"s := bufio.NewScanner(strings.NewReader(\"9999999\")); s.Buffer(b, 100); s.Scan()", true},
 		{"slices.Insert(b, 0, 9)", true},
+		{"slices.AppendSeq(b, slices.Values([]byte{9, 9, 9}))", true},
+		{"slices.AppendSeq(b[:0:len(b)], slices.Values([]byte{9, 9, 9}))", false},
+		{"f := slices.AppendSeq[[]byte]; f(b, slices.Values([]byte{9}))", true},
+		{"regexp.MustCompile(\"a\").Expand(b, []byte(\"999\"), []byte(\"a\"), []int{0, 1})", true},
+		{"regexp.MustCompile(\"a\").ExpandString(b, \"999\", \"a\", []int{0, 1})", true},
+		{"regexp.MustCompile(\"a\").Expand(nil, b, []byte(\"a\"), []int{0, 1})", false},
+		{"time.Time{}.AppendFormat(b, \"2006\")", true},
 		{"slices.Replace(b, 0, 1, 9, 9)", true},
 		{"var x cipher.AEAD; x.Seal(b, nil, nil, nil)", true},
 		{"reflect.ValueOf(b).Slice(0, 4).Index(3).SetUint(9)", true},
@@ -100,11 +107,15 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var (
+	_ regexp.Regexp
+	_ time.Time
 	_ bufio.Scanner
 	_ bytes.Buffer
 	_ cipher.AEAD
