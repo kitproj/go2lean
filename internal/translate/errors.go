@@ -141,6 +141,9 @@ func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, 
 	}
 	key := obj.Pkg().Path() + "." + obj.Name()
 	if ss, ok := stdSentinels[key]; ok {
+		if info != t.info && t.cur != nil { // in a contract (checkStdSentinels has the code)
+			t.rejectStdSentinel(t.cur, "a contract with "+key)
+		}
 		return ss.lean, ss.id, true
 	}
 	// A sentinel of another package of the program, which the model of
