@@ -15,7 +15,7 @@
 | `examples/<dir>/<pkg>_gen.lean` | The Lean model of each example, made by the translator |
 | `examples/<dir>/<pkg>_proofs.lean` | The proofs of its contracts |
 | `lakefile.toml`, `lean-toolchain` | The Lake project of this Go module, which builds the Lean files of the examples. It requires the library in `lean/` |
-| `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, or if a contract has no proof; lists the havoc and assumption models of `internal/libstatus/status.tsv` that the proofs reach |
+| `lean/scripts/CheckAxioms.lean` | Fails if a proof uses `sorry` or an axiom other than the standard three, if a contract has no proof with its statement, or if the kernel rejects a declaration; lists the havoc and assumption models of `internal/libstatus/status.tsv` that the proofs reach |
 | `corpus/` | Popular Go modules at pinned versions, with contracts as patches and proofs ([corpus/README.md](corpus/README.md)). `make corpus` checks them; it is not a part of `make test` |
 | `scripts/corpus.sh` | The runner of `make corpus` |
 | `scripts/needs-survey.sh` | The baseline of the needs loop: runs `go2lean needs -all ./...` on the 25 pinned survey modules of `cmd/stdinventory/USAGE.md` (the same download and preparation) and writes the raw output of each, `places.tsv` and `summary.tsv` (each gap: owner `translator` or `library`, places, modules affected; rank by modules, then places) and `failures.tsv`. A demand signal for the translator and the standard library models, not a proof about those modules. About 2 to 4 minutes (the first run downloads the modules). Not a part of `make test`; output goes to `needs-survey.out/` (ignored) |
