@@ -2747,6 +2747,29 @@ func containsGeneric(ty types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
+// comparesFloat tells if == on ty compares a float: ty is a float, or an array
+// or a struct with one in it. Unlike containsFloat, it does not look behind a
+// pointer.
+func (t *translator) comparesFloat(ty types.Type) bool {
+	ty = types.Unalias(t.substType(ty))
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsFloat|types.IsComplex) != 0
+	case *types.Array:
+		return u.Len() != 0 && t.comparesFloat(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if t.comparesFloat(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // containsFloat tells if a type contains a float: Lean has no DecidableEq
 // for a Float, and Go compares floats by value (NaN != NaN), so the model
 // cannot compare such a struct either.
