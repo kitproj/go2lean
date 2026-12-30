@@ -1019,3 +1019,55 @@ func SwapNew() byte {
 	b[0]++
 	return q[0]
 }
+
+// A slice expression of a call or of a literal gives each element another index
+// (issue #968).
+func threeRows() [][]int {
+	s := make([]int, 2)
+	return [][]int{{1}, s, s}
+}
+
+func tailOfCall() [][]int { t := threeRows()[1:]; return t }
+
+func TailOfCall() int {
+	t := tailOfCall()
+	t[0][0] = 5
+	return t[1][0]
+}
+
+type tailRow struct{ a []int }
+
+func tailOfLit() []tailRow {
+	s := make([]int, 2)
+	t := []tailRow{{}, {a: s}, {a: s}}[1:]
+	return t
+}
+
+func TailOfLit() int {
+	t := tailOfLit()
+	t[0].a[0] = 5
+	return t[1].a[0]
+}
+
+func tailFrom(n int) [][]int {
+	if n < 0 || n > 3 {
+		return nil
+	}
+	t := threeRows()[n:][0:]
+	return t
+}
+
+func TailFrom() int {
+	t := tailFrom(1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func tailOfParam(a []int) [][]int { t := [][]int{{1}, a}[1:]; return t }
+
+func TailOfParam() int {
+	a := make([]int, 2)
+	t := tailOfParam(a)
+	a[0] = 5
+	return t[0][0]
+}
