@@ -966,11 +966,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if t.floatTypeArg(c) {
-		return t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+	if !t.checkGenericCall(c, fn) {
+		return "sorry"
 	}
-	t.checkCallTypeArgs(c)
-	t.checkLibElems(c, fn)
 	s := t.callableLeanName(fn)
 	if it, m := t.ifaceCall(c); it != nil && m == fn {
 		// A method that the interface embeds (issue #342): the dispatcher
@@ -1473,6 +1471,20 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 		return t.unsupported(c, "conversion of a float to "+types.TypeString(to, t.qualifier))
 	}
 	return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
+}
+
+// checkGenericCall refuses a call of fn with a type argument, or with elements of
+// a library function, that the model does not have. It gives false if the call has
+// no term. Each place that makes the term of a call must use it (issue #1575: a
+// defer statement did not).
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
+	if t.floatTypeArg(c) {
+		t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+		return false
+	}
+	t.checkCallTypeArgs(c)
+	t.checkLibElems(c, fn)
+	return true
 }
 
 // checkCallTypeArgs refuses a call of a generic function with a type argument
