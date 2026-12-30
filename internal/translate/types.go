@@ -54,7 +54,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		return t.unsupported(at, "type "+ty.String())
 	case *types.TypeParam:
-		return leanName(ty.Obj().Name())
+		return typeParamName(ty)
 	case *types.Named:
 		if l, ok := sysType(ty); ok {
 			if isSyncMap(ty) {
@@ -94,14 +94,14 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		}
 		if plainNamed(ty) {
 			if ty.Obj().Pkg() == t.pkg {
-				return t.typeRef(ty.Obj().Name())
+				return t.instance(t.typeRef(ty.Obj().Name()), ty, at)
 			}
 			if t.isDep(ty.Obj().Pkg()) {
 				if t.depLeftOut(at, ty.Obj()) {
 					return "sorry"
 				}
 				t.useDep(ty.Obj().Pkg())
-				return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
+				return t.instance(t.depModule(ty.Obj().Pkg())+"."+leanName(ty.Obj().Name()), ty, at)
 			}
 		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && t.isDep(ty.Obj().Pkg()) {
@@ -193,6 +193,31 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		return t.unsupported(at, "channels")
 	}
 	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
+}
+
+// instance gives the Lean type of ty, a named type that is not a struct, from
+// the Lean name of its declaration. An instance of a generic type is an
+// abbreviation of its underlying type, so it has the rules of that type too,
+// which the declaration cannot check: Mapper[string, *T] is a map of pointers,
+// and Mapper[float64, int] a map with float keys.
+func (t *translator) instance(name string, ty *types.Named, at ast.Node) string {
+	if ty.TypeArgs().Len() == 0 {
+		return name
+	}
+	t.checkTypeArgs(ty, at)
+	t.leanType(ty.Underlying(), at)
+	args := []string{name}
+	for arg := range ty.TypeArgs().Types() {
+		args = append(args, atom(t.leanType(arg, at)))
+	}
+	return "(" + strings.Join(args, " ") + ")"
+}
+
+// checkTypeArgs is checkTypeArg for each type argument of ty.
+func (t *translator) checkTypeArgs(ty *types.Named, at ast.Node) {
+	for i := range ty.TypeArgs().Len() {
+		t.checkTypeArg(ty.TypeArgs().At(i), ty.TypeParams().At(i), at)
+	}
 }
 
 // unitValue is struct{}{} in the model. It is not (), of which strip would
