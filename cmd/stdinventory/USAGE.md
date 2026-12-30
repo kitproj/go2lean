@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 839 of 11,123 declarations have mappings.
-The table counts 77 translations, 657 hand models and 105 entries with
-unknown results. In the survey below, 4,994 of 6,133 direct call sites
-target a mapped declaration (81.42%). Of those same 6,133 calls, 1,534
+With the pinned toolchain, 842 of 11,123 declarations have mappings.
+The table counts 77 translations, 657 hand models and 108 entries with
+unknown results. In the survey below, 5,021 of 6,133 direct call sites
+target a mapped declaration (81.86%). Of those same 6,133 calls, 1,534
 target entries marked exact after excluding known restrictions (25.01%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
@@ -48,7 +48,7 @@ Closed concrete metadata admits 18 more `reflect.TypeOf` calls and one
 One of the two `os.ProcessState.ExitCode` sites is restricted: it is not the
 promoted method of an `*exec.ExitError`.
 The one `io.MultiWriter` site is restricted: it gives a slice of writers.
-The README uses 3,899 sites (63.57%) after subtracting the restricted
+The README uses 3,926 sites (64.01%) after subtracting the restricted
 `reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
