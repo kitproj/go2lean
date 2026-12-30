@@ -25,6 +25,8 @@ var contextErrPkgs = []string{
 // build tag, go2lean cannot read it, or it is right (syscontextmainok).
 var outsideErrPkgs = []string{
 	"syscontextmaindeep/app", "syscontextmaintag/app", "syscontextmaingone/app", "syscontextmainok/app",
+	// The import is in a file that a build constraint leaves out (issue #1477).
+	"syscontexttagged/app", "syscontextplatform/app", "syscontexttool/app",
 }
 
 // TestContextErrChanges translates concurrent programs that use an error of the

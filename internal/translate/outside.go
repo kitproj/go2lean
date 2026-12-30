@@ -2,6 +2,8 @@ package translate
 
 import (
 	"go/ast"
+	"go/build/constraint"
+	"go/parser"
 	"go/token"
 	"path/filepath"
 	"slices"
@@ -68,16 +70,37 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 		// go list would look for a module for each path and add it to go.mod.
 		args = append(args, "-mod=readonly")
 	}
-	pkgs, err := runGoList(root, nil, append(append(args, "--"), paths...)...)
-	if err != nil {
-		out.unread = "the packages that the files of the module import, which go2lean cannot read (" + err.Error() + ")"
-		return out
+	var pkgs []listedPackage
+	asked, seen := map[string]bool{}, map[string]bool{}
+	for len(paths) > 0 {
+		list, err := runGoList(root, nil, slices.Concat(args, []string{"--"}, paths)...)
+		if err != nil {
+			out.unread = "the packages that the files of the module import, which go2lean cannot read (" + err.Error() + ")"
+			return out
+		}
+		for _, p := range paths {
+			asked[p] = true
+		}
+		// -deps follows the imports of the files in the build of the host. The
+		// program can be for another platform or have other tags, so the others
+		// count too (issue #1477): list what they import until nothing is new.
+		var next []string
+		for _, p := range list {
+			if seen[p.ImportPath] || p.Standard {
+				continue
+			}
+			seen[p.ImportPath] = true
+			pkgs = append(pkgs, p)
+			for _, name := range p.IgnoredGoFiles {
+				next = append(next, taggedImports(filepath.Join(p.Dir, name), name)...)
+			}
+		}
+		paths = slices.DeleteFunc(next, func(p string) bool { return asked[p] || seen[p] })
+		slices.Sort(paths)
+		paths = slices.Compact(paths)
 	}
 	fset := token.NewFileSet()
 	for _, p := range pkgs {
-		if p.Standard {
-			continue
-		}
 		if p.Dir == "" {
 			if out.unread == "" && (modMod || p.Error == nil || !notInBuild(p.Error.Err)) {
 				out.unread = "the package " + p.ImportPath + ", which a file of the module imports, directly or not, and which go2lean cannot read"
@@ -91,6 +114,36 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 				out.files = append(out.files, f)
 				out.pkgs = append(out.pkgs, p.ImportPath)
 			}
+		}
+	}
+	return out
+}
+
+// taggedImports gives the imports, not of the standard library, of a file that a
+// build constraint leaves out. A file that needs the tag ignore is of no package:
+// go mod tidy skips its imports too, so the build need not have them.
+func taggedImports(path, name string) []string {
+	if !isProgramFile(name) {
+		return nil
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly|parser.ParseComments)
+	if err != nil {
+		return nil // go build rejects it
+	}
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			if g.Pos() > f.Package || !constraint.IsGoBuild(c.Text) {
+				continue
+			}
+			if x, err := constraint.Parse(c.Text); err == nil && !x.Eval(func(tag string) bool { return tag != "ignore" }) && x.Eval(func(string) bool { return true }) {
+				return nil
+			}
+		}
+	}
+	var out []string
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p != "C" && !isStdPath(p) && listable(p) {
+			out = append(out, p)
 		}
 	}
 	return out
