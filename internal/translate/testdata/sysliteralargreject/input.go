@@ -23,3 +23,27 @@ func Race() {
 	go write(&box{xs: xs, m: map[int]int{}})
 	xs[0]++
 }
+
+type pair struct{ x, y int }
+
+func check(_ any, n int) {
+	if n == 0 {
+		panic(1)
+	}
+}
+
+func count(p *pair, ns ...int) {
+	if len(ns) != 0 {
+		panic(1)
+	}
+}
+
+//lean:system
+func Layout() {
+	p := &pair{}
+	check(p, 0)
+	check(&pair{}, 0)
+	go count(p, 7, 8)
+	go count(&pair{}, 7, 8)
+	go func(p *pair, ns ...int) { p.x = len(ns) }(&pair{}, 7, 8)
+}

@@ -696,6 +696,18 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 // receiver of a method, and then each argument. A pointer to a struct is
 // the locals of its fields.
 func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
+	// Match the declaration's slots, including for a go of a literal.
+	// A variadic tail needs packing into one slice (#1482).
+	var sig *types.Signature
+	if lit := sf.t.sysLitOf[fd]; lit != nil {
+		sig = sf.t.info.Types[lit].Type.(*types.Signature)
+	} else {
+		sig = sf.t.info.Defs[fd.Name].Type().(*types.Signature)
+	}
+	if sig.Variadic() {
+		sf.errorf(c, "a call of a variadic function")
+		return nil
+	}
 	var out []string
 	tuple := func(e ast.Expr, path []int) {
 		from, st, ok := sf.tupleOf(e)
@@ -737,6 +749,12 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 		if flatType(ty) {
 			if _, ptr := ty.(*types.Pointer); !ptr {
 				sf.errorf(a, "a copy of a struct (use a pointer to it)")
+				continue
+			}
+			// An interface parameter has one slot. Expanding a pointer
+			// into it would shift the arguments that follow (#1482).
+			if i >= sig.Params().Len() || !types.Identical(ty, sig.Params().At(i).Type()) {
+				sf.errorf(a, "a pointer to a struct for a parameter of another type")
 				continue
 			}
 			// A direct &T{...} argument needs the same fresh cells and
