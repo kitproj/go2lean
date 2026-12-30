@@ -945,6 +945,8 @@ type translator struct {
 	globalBusy  map[*types.Var]bool // globalCode
 	stateOrder  []types.Object
 	stateInit   map[types.Object]string
+	// regexpVars are the variables that constRegexps gives.
+	regexpVars map[types.Object]bool
 	// stateRejected are the declarations of variables that change that
 	// findStateVars rejected: pkgVars gives no second error.
 	stateRejected map[*ast.ValueSpec]bool
