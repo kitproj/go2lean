@@ -28,7 +28,7 @@ import (
 // does with the nodes of the heap.
 type nodeUses struct {
 	t         *translator
-	fn        *types.Func // the trusted function
+	fn        *types.Func // the trusted function, or nil in sharedNode
 	bodies    map[*types.Func]*bodyFlow
 	safe      map[*types.Var]bool // see safeUses
 	uses      bool                // the code uses a node, or gets a value that can hold one
@@ -102,12 +102,17 @@ func (u *nodeUses) visit(fn *types.Func) {
 
 // look records what the body b does. It calls visit for the functions that it can run.
 func (u *nodeUses) look(b *bodyFlow, visit func(*types.Func)) {
+	if u.t.funcObj(b.fd) != u.fn { // else checkNodeContainers gives the error
+		u.t.nodeContainerUses(b.fd.Body, func(ast.Expr, string) { u.shares = true })
+	}
+	u.lookAt(b, b.fd, visit)
+}
+
+// lookAt is look for the node root of the body b.
+func (u *nodeUses) lookAt(b *bodyFlow, root ast.Node, visit func(*types.Func)) {
 	t := u.t
 	called := map[*ast.Ident]bool{}
-	if t.funcObj(b.fd) != u.fn { // else checkNodeContainers gives the error
-		t.nodeContainerUses(b.fd.Body, func(ast.Expr, string) { u.shares = true })
-	}
-	ast.Inspect(b.fd, func(n ast.Node) bool {
+	ast.Inspect(root, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok {
 			if tv, ok := t.info.Types[e]; ok && tv.IsType() {
 				return false
@@ -171,7 +176,7 @@ func (u *nodeUses) look(b *bodyFlow, visit func(*types.Func)) {
 				if kv, ok := el.(*ast.KeyValueExpr); ok {
 					el = kv.Value
 				}
-				u.shares = u.shares || mayShare(t.typeOf(el)) && !t.freshContainer(el, nil)
+				u.shares = u.shares || mayShare(t.typeOf(el)) && !t.freshContainer(el, nil) && !(u.fn == nil && b.newCall(el))
 			}
 		case *ast.CallExpr:
 			if id := identOf(n.Fun); id != nil {
@@ -199,7 +204,7 @@ func (u *nodeUses) write(b *bodyFlow, l, r ast.Expr) {
 		return
 	}
 	if !t.nodeStruct(ty) && !isTypeParam(ty) {
-		u.shares = u.shares || r == nil || !t.freshContainer(r, l)
+		u.shares = u.shares || r == nil || !t.freshContainer(r, l) && !(u.fn == nil && b.newCall(r))
 		return
 	}
 	// *p = v
@@ -245,6 +250,9 @@ func (u *nodeUses) exposeAddr(b *bodyFlow, e ast.Expr) {
 // value that lives after the call, or to a goroutine that does. The error then says more.
 func (u *nodeUses) give(b *bodyFlow, use memUse, ty types.Type) {
 	t := u.t
+	if u.fn == nil {
+		return // sharedNode
+	}
 	u.given = u.given || use&(usedResult|usedHidden|opaqueResult|usedLater) != 0 ||
 		use&usedKeep != 0 && t.keepsShared(u.fn.Type().(*types.Signature), types.NewVar(b.fd.Pos(), t.pkg, "", ty)) != ""
 }

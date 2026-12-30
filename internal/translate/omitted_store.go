@@ -41,6 +41,37 @@ func (t *translator) storedStorage(n ast.Node, visit func(id *ast.Ident)) {
 	})
 }
 
+// sharedNode gives a place in the function or the declaration n, which nothing verified
+// uses, that gives a slice, a map or the address of a place of a //lean:heap node a second
+// name, or nil (issue #1434). The code of the functions that it calls has its own check.
+func (t *translator) sharedNode(n ast.Node) ast.Node {
+	if t.paramUses == nil {
+		t.findParamUses()
+	}
+	fd := t.enclosing(n)
+	if fd == nil {
+		return nil // a declaration with no code
+	}
+	b := t.newBodyFlow(fd)
+	var at ast.Node
+	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
+		c, _ := b.outer(e).(*ast.CallExpr)
+		text := c != nil && t.info.Types[c.Fun].IsType() && isString(t.typeOf(c)) // string(p.b)
+		if at == nil && !text && !b.newCall(e) {
+			at = e
+		}
+	})
+	if at != nil {
+		return at
+	}
+	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}}
+	u.lookAt(b, n, func(*types.Func) {})
+	if u.shares || u.copied || len(u.exposed) > 0 {
+		return n
+	}
+	return nil
+}
+
 // enclosing gives the function that has the node n, or varCode.
 func (t *translator) enclosing(n ast.Node) *ast.FuncDecl {
 	decl := t.varCode()
