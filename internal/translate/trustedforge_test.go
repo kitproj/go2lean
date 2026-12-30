@@ -162,9 +162,10 @@ func TestTrustedForgeDep(t *testing.T) {
 		"r/r.go":   "package r\n\nimport \"m/dep\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.New().Poke(uintptr(a)) }\n",
 		"dep/s.go": "package dep\n\ntype S interface{ Hit() }\n\nfunc Do(s S) { s.Hit() }\n",
 		"s/s.go":   "package s\n\nimport (\n\t\"m/dep\"\n\t\"unsafe\"\n)\n\ntype H int\n\n\nfunc (h H) Hit() { *(*byte)(unsafe.Pointer(uintptr(h))) = 7 }\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.Do(H(a)) }\n",
+		"u/u.go":   "package u\n\nimport (\n\t\"m/dep\"\n\t\"unsafe\"\n)\n\ntype H int\n\nfunc (h H) Hit() { *(*byte)(unsafe.Pointer(uintptr(h))) = 7 }\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { var x dep.S = H(a); dep.Do(x) }\n",
 		"p/p.go":   "package p\n\nimport \"m/dep\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.Poke(uintptr(a)) }\n",
 	})
-	for _, p := range []string{"p", "q", "r", "s"} {
+	for _, p := range []string{"p", "q", "r", "s", "u"} {
 		_, err := Dir(filepath.Join(dir, p), Options{})
 		if err == nil || !strings.Contains(err.Error(), "(unsafe.Pointer of a number at ") {
 			t.Errorf("%s: error = %v", p, err)

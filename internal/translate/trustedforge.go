@@ -308,6 +308,9 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 // it gets a value that has them: Less in sort.Sort(x), or MarshalJSON in json.Marshal(x). If it
 // gets an interface, the value can have each type.
 func (t *translator) argMethods(c *ast.CallExpr) []*types.Func {
+	if t.info.Types[c.Fun].IsType() {
+		return nil // a conversion calls nothing
+	}
 	u := newStateUse()
 	if fn := t.callee(c); fn != nil && t.isDep(fn.Pkg()) {
 		// The other package does not know the types of this one.
