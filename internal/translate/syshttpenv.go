@@ -3,6 +3,7 @@ package translate
 import (
 	"go/ast"
 	"go/parser"
+	"go/token"
 	"go/types"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,10 @@ func (t *translator) httpEnvChanges(at ast.Node) {
 	}
 }
 
+// httpModuleHook says where the program can use one of the hooks, or is "": in a
+// file of the module, or in a package of another module that can be in one program
+// with this one (sharedNodes, issue #1477). Many packages use log.Default, so one
+// that no program has together with this one does not count.
 func (t *translator) httpModuleHook() string {
 	if t.opts.Dir == "" {
 		return ""
@@ -178,30 +183,52 @@ func (t *translator) httpModuleHook() string {
 	}
 	files, fset := t.moduleFiles(root)
 	for _, f := range files {
-		resolved := false
-		if slices.ContainsFunc(f.Imports, func(imp *ast.ImportSpec) bool {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			return path == "log"
-		}) {
-			// Resolve local shadowing before accepting os.Stdout. A
-			// //line directive must not change the file we check.
-			filename := fset.PositionFor(f.Pos(), false).Filename
-			if parsed, err := parser.ParseFile(fset, filename, nil, 0); err == nil {
-				f, resolved = parsed, true
+		if hook, id := httpFileHook(f, fset); id != nil {
+			pos := fset.Position(id.Pos())
+			if rel, err := filepath.Rel(root, pos.Filename); err == nil {
+				pos.Filename = rel
 			}
+			return "a file of the module that refers to " + hook + " (" + pos.String() + ")"
 		}
-		for _, imp := range f.Imports {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			if names := sysHTTPHooks[path]; len(names) != 0 {
-				if id := httpHookIn(f, imp, path, names, nil, resolved); id != nil {
-					pos := fset.Position(id.Pos())
-					if rel, err := filepath.Rel(root, pos.Filename); err == nil {
-						pos.Filename = rel
-					}
-					return "a file of the module that refers to " + path + "." + id.Name + " (" + pos.String() + ")"
-				}
-			}
+	}
+	outside := t.outsideFiles(root)
+	var shared map[string]bool
+	for i, f := range outside.files {
+		hook, id := httpFileHook(f, outside.fset)
+		if id == nil {
+			continue
+		}
+		if shared == nil {
+			shared = t.sharedNodes(root)
+		}
+		if path := outside.pkgs[i]; shared[realPath(outside.nodes[path].dir)] {
+			return "the package " + path + ", which can be in one program with it and which refers to " + hook
 		}
 	}
 	return ""
+}
+
+// httpFileHook gives the hook that a file with no types uses, and its place, or nil.
+func httpFileHook(f *ast.File, fset *token.FileSet) (string, *ast.Ident) {
+	resolved := false
+	if slices.ContainsFunc(f.Imports, func(imp *ast.ImportSpec) bool {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		return path == "log"
+	}) {
+		// Resolve local shadowing before accepting os.Stdout. A
+		// //line directive must not change the file we check.
+		filename := fset.PositionFor(f.Pos(), false).Filename
+		if parsed, err := parser.ParseFile(fset, filename, nil, 0); err == nil {
+			f, resolved = parsed, true
+		}
+	}
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		if names := sysHTTPHooks[path]; len(names) != 0 {
+			if id := httpHookIn(f, imp, path, names, nil, resolved); id != nil {
+				return path + "." + id.Name, id
+			}
+		}
+	}
+	return "", nil
 }

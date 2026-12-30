@@ -1,7 +1,8 @@
 /-
 Fail if a theorem in the checked modules uses `sorry` or an axiom other than
 the three standard axioms of Lean, or if a contract `F.spec` has no theorem
-`F.correct`.
+`F.correct` that states it. It also gives each declaration of the project to the
+kernel again: a file can tell Lean to skip the kernel (`debug.skipKernelTC`).
 
 Run: lake env lean --run CheckAxioms.lean [module or file…]
 
@@ -28,6 +29,7 @@ argument, it checks the files that go2lean makes next to the Go code: each
 directory whose name starts with a dot or is `vendor` or `testdata`.
 -/
 import Lean
+import Lean.Replay
 
 open Lean
 
@@ -152,6 +154,96 @@ partial def onlyAllowed (env : Environment) (clean : NameHashSet) (n : Name) : O
         stack := stack ++ v.ctors
   return some seen
 
+/-- Why the constant `c` is not a proof of the contract `spec`, or none. A proof is
+a theorem, and its statement is `spec`, up to unfolding: a constant with the name
+only, or a definition with a `sorry`, proves nothing (issue #1300). -/
+def notProof (env : Environment) (spec : ConstantInfo) (c : Name) : Option String :=
+  match env.find? c with
+  | none => some s!"{spec.name} has no proof {c}"
+  | some (.thmInfo t) =>
+    let levels := if spec.levelParams.isEmpty then [] else t.levelParams.map Level.param
+    let want := mkConst spec.name levels
+    if levels.length != spec.levelParams.length then
+      some s!"{spec.name} has no proof: {c} has other universe levels"
+    else if t.type.consumeMData == want then none
+    else match Kernel.isDefEq env {} t.type want with
+      | .ok true => none
+      | _ => some s!"{spec.name} has no proof: {c} is a theorem with another statement"
+  | some _ => some s!"{spec.name} has no proof: {c} is not a theorem"
+
+/-- Is the module a part of Lean, of the library Go2Lean, or of another Lake
+package that Lake fetched? These are trusted as they are built. The library is not
+when it is what the script checks. -/
+def isLibrary (sysroot : System.FilePath) (go2lean : Option System.FilePath) (roots : List Name)
+    (m : Name) : IO Bool := do
+  if roots.any (·.isPrefixOf m) then return false
+  let under (dir : System.FilePath) (f : System.FilePath) : Bool :=
+    f.normalize.toString.startsWith (dir.normalize.toString ++ System.FilePath.pathSeparator.toString)
+  let f ← findOLean m
+  if under sysroot f then return true
+  if let some dir := go2lean then
+    if m.getRoot == `Go2Lean && under dir f then return true
+  return under ((← IO.currentDir) / ".lake" / "packages") f
+
+/-- The groups of the modules `ms` (indexes) that import each other, directly or not. -/
+def importGroups (env : Environment) (ms : Array Nat) : Array (Array Nat) := Id.run do
+  let names := env.header.moduleNames
+  let mut index : Std.HashMap Name Nat := {}
+  for m in ms do index := index.insert names[m]! m
+  let mut next : Std.HashMap Nat (Array Nat) := {}
+  for m in ms do
+    for imp in env.header.moduleData[m]!.imports do
+      if let some d := index[imp.module]? then
+        next := (next.insert m ((next.getD m #[]).push d))
+        next := (next.insert d ((next.getD d #[]).push m))
+  let mut seen : Std.HashSet Nat := {}
+  let mut out := #[]
+  for m in ms do
+    if seen.contains m then continue
+    let mut group := #[]
+    let mut stack := #[m]
+    while !stack.isEmpty do
+      let x := stack.back!
+      stack := stack.pop
+      if seen.contains x then continue
+      seen := seen.insert x
+      group := group.push x
+      stack := stack ++ next.getD x #[]
+    out := out.push group
+  return out
+
+/-- Give each declaration of the modules that are not of a library to the kernel
+again, on top of the libraries. The result has the errors of the kernel. A file can
+add a declaration that the kernel did not check, and the import does not check it
+(issue #1300). Modules that do not import each other are checked at the same time. -/
+def replayProject (env : Environment) (sysroot : System.FilePath) (roots : List Name) :
+    IO (Array String) := do
+  let names := env.header.moduleNames
+  let go2lean ← if names.contains `Go2Lean then pure (← findOLean `Go2Lean).parent else pure none
+  let library ← names.mapM (isLibrary sysroot go2lean roots)
+  let base := (names.zip library).filterMap fun (m, l) => if l then some ({ module := m } : Import) else none
+  let baseEnv ← if base.isEmpty then mkEmptyEnvironment else importModules base {} (trustLevel := 1024)
+  let groups := importGroups env ((Array.range names.size).filter fun i => !library[i]!)
+  let mut groupOf : Std.HashMap Nat Nat := {}
+  for g in groups, i in [0:groups.size] do
+    for m in g do groupOf := groupOf.insert m i
+  let mut new : Array (Std.HashMap Name ConstantInfo) := Array.replicate groups.size {}
+  for (n, ci) in env.constants.toList do
+    if let some m := env.getModuleIdxFor? n then
+      if let some g := groupOf[m.toNat]? then new := new.modify g (·.insert n ci)
+  -- Two modules can have one theorem that Lean made in each (`f.hcongr_2`). The
+  -- environment has it for one of them, and each group needs it.
+  for g in groups, i in [0:groups.size] do
+    for m in g do
+      for n in env.header.moduleData[m]!.constNames do
+        if let some ci := env.find? n then new := new.modify i (·.insert n ci)
+  let kernelEnv := baseEnv.toKernelEnv
+  let tasks ← new.mapM fun cs => IO.asTask do discard <| kernelEnv.replay cs
+  let mut errors := #[]
+  for t in tasks do
+    if let .error e := t.get then errors := errors.push e.toString
+  return errors
+
 def main (args : List String) : IO UInt32 := do
   let mut statusFile : Option String := none
   let mut allStatus := false
@@ -173,7 +265,8 @@ def main (args : List String) : IO UInt32 := do
   if roots.isEmpty then
     IO.eprintln "no modules to check"
     return 1
-  initSearchPath (← findSysroot)
+  let sysroot ← findSysroot
+  initSearchPath sysroot
   let imports : Array Import := (roots.map fun r => ({ module := r } : Import)).toArray
   let env ← importModules imports {} (trustLevel := 1024)
   -- A declaration is checked if its module is one of the roots or a submodule.
@@ -186,8 +279,16 @@ def main (args : List String) : IO UInt32 := do
   let isThm : ConstantInfo → Bool
     | .thmInfo _ => true
     | _ => false
+  let specs := env.constants.toList.filterMap fun (n, ci) =>
+    match ci with
+    | .defnInfo _ =>
+      if n.isStr && n.getString! == "spec" && checked n then some ci else none
+    | _ => none
+  -- Lean makes theorems of its own, with internal names. But the proof of a
+  -- contract counts with any name: that of a function _f is internal too.
+  let proofs : NameHashSet := specs.foldl (fun s ci => s.insert (ci.name.getPrefix ++ `correct)) {}
   let thms := env.constants.toList.filterMap fun (n, ci) =>
-    if isThm ci && !n.isInternalDetail && checked n then some n else none
+    if isThm ci && checked n && (!n.isInternalDetail || proofs.contains n) then some n else none
   -- An axiom F.trusted is a trusted contract if go2lean made it: a module that
   -- a person wrote can use the name too, and its own name can end in _gen.
   let isTrusted : Name → Bool := fun a =>
@@ -216,18 +317,17 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"{n} uses {extra.toList}"
       bad := bad + 1
   -- Each generated contract F.spec needs a proof F.correct.
-  let specs := env.constants.toList.filterMap fun (n, ci) =>
-    match ci with
-    | .defnInfo _ =>
-      if n.isStr && n.getString! == "spec" && checked n then some n else none
-    | _ => none
   let mut unproved := 0
-  for n in specs do
-    let c := n.getPrefix ++ `correct
+  for spec in specs do
+    let f := spec.name.getPrefix
     -- A trusted contract has the axiom F.trusted instead of a proof.
-    unless env.contains c || isTrusted (n.getPrefix ++ `trusted) do
-      IO.eprintln s!"{n} has no proof {c}"
+    if env.contains (f ++ `trusted) && isTrusted (f ++ `trusted) then continue
+    if let some why := notProof env spec (f ++ `correct) then
+      IO.eprintln why
       unproved := unproved + 1
+  let unchecked ← replayProject env sysroot roots
+  for why in unchecked do
+    IO.eprintln s!"the kernel of Lean rejects a declaration of the project: {why}"
   IO.println s!"checked {thms.length} theorems, {bad} with sorry or other axioms"
   -- The models of the library that the proofs reach (issue #558).
   match ← findStatus statusFile with
@@ -270,4 +370,4 @@ def main (args : List String) : IO UInt32 := do
   unless trusted.isEmpty do
     IO.println s!"the proofs trust these contracts (//lean:trusted): {trusted.toList}"
   IO.println s!"checked {specs.length} contracts, {unproved} without a proof"
-  return if bad == 0 && unproved == 0 then 0 else 1
+  return if bad == 0 && unproved == 0 && unchecked.isEmpty then 0 else 1
