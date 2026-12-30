@@ -161,9 +161,9 @@ jobs:
             .lake
           key: lean-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('**/*.lean', 'lakefile.toml', 'lean/lakefile.toml') }}
           restore-keys: lean-${{ hashFiles('lean/lean-toolchain') }}-
-      - name: Build the library and check its proofs
+      - name: Build the library and check its proofs, with no warning (a user sees each one in each check)
         working-directory: lean
-        run: lake build
+        run: lake build --wfail
       - name: Fail on sorry and on axioms other than the standard three, in the library
         working-directory: lean
         run: lake env lean --run scripts/CheckAxioms.lean Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8 Go2Lean.Proofs.Url
