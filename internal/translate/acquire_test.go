@@ -149,7 +149,11 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var wg *sync.WaitGroup\n\nfunc k(w *sync.WaitGroup) { w.Wait() }\n\n" + tr + "func h() { k(wg) }", true},
 		{"var c = make(chan int)\n\nfunc k(c chan int) { <-c }\n\n" + tr + "func h() { k(c) }", true},
 		{"type T struct{ c chan int }\n\nvar v T\n\nfunc k(c T) { <-c.c }\n\n" + tr + "func h() { k(v) }", true},
+		{"var l = list.New()\n\n" + tr + "func h() { l.Front().Value.(func())() }", true},
 		// accepted
+		{"var w sync.WaitGroup\n\n" + tr + "func h() { w.Add(1); w.Done() }", false},
+		{"func k(m *sync.Map) { m.Load(1) }\n\n" + tr + "func h() { n := &sync.Map{}; k(n) }", false},
+		{"type L interface{ Load() *int; Store(*string) }\n\ntype E struct{}\n\nfunc (E) Load() *int { return nil }\n\nfunc (E) Store(*string) {}\n\nvar l L = E{}\n\n" + tr + "func h() { l.Load() }", false},
 		{"type B struct{ n int }\n\nfunc (b *B) Write(p []byte) (int, error) { return 0, nil }\n\nvar out io.Writer = &B{}\n\n" + tr + "func h() { out.Write(nil) }", false},
 		{"var now = time.Now\n\n" + tr + "func h() { now() }", false},
 		{"var f func()\n\nvar fs []func()\n\n" + tr + "func h() { println(f == nil, len(fs), cap(fs)) }", false},
@@ -205,6 +209,8 @@ func TestAcquiresGiven(t *testing.T) {
 		{"m *atomic.Int32", "func K(m *atomic.Int32) { for m.Load() == 0 { } }", "sig.K(m)"},
 		{"m context.Context", "func K(m context.Context) { for m.Err() == nil { } }", "sig.K(m)"},
 		{"m context.Context", "func K(m context.Context) { <-m.Done() }", "sig.K(m)"},
+		{"m *io.PipeReader", "func K(m *io.PipeReader) { m.Read(nil) }", "sig.K(m)"},
+		{"m *io.PipeWriter", "func K(m *io.PipeWriter) { m.Write(nil) }", "sig.K(m)"},
 		{"m context.Context", "func K(m any) { for m.(interface{ Err() error }).Err() == nil { } }", "sig.K(m)"},
 		{"m context.Context", "func K() {}", "for m.Err() == nil { }"},
 		{"m *int32", "func K(m *int32) { for atomic.LoadInt32(m) == 0 { } }", "sig.K(m)"},
@@ -226,7 +232,7 @@ func TestAcquiresGiven(t *testing.T) {
 		{"m *sync.Mutex", "func K(m []sync.Locker) { for _, m := range m { m.Unlock(); m.Lock() } }", "sig.K([]sync.Locker{m})"},
 	} {
 		imp := func(code string) (out string) {
-			for _, path := range []string{"context", "sync", "sync/atomic", "time", "unsafe", "m/sig"} {
+			for _, path := range []string{"context", "io", "sync", "sync/atomic", "time", "unsafe", "m/sig"} {
 				if strings.Contains(code, path[strings.LastIndex(path, "/")+1:]+".") {
 					out += "import \"" + path + "\"\n\n"
 				}

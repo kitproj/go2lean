@@ -160,7 +160,7 @@ func (t *translator) isKnownFunc(v *types.Var) bool {
 					if t.info.Defs[id] == v && len(n.Values) == len(n.Names) {
 						if sel, ok := ast.Unparen(n.Values[i]).(*ast.SelectorExpr); ok && t.info.Selections[sel] == nil {
 							fn, ok := t.info.Uses[sel.Sel].(*types.Func)
-							known = ok && !t.ofProgram(fn.Pkg()) && fn.Pkg().Path() != "sync" && fn.Pkg().Path() != "sync/atomic"
+							known = ok && !t.ofProgram(fn.Pkg()) && fn.Pkg().Path() != "sync/atomic"
 						}
 					}
 				}
