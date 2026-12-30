@@ -136,8 +136,152 @@ func (t *translator) treeEffect(fn *types.Func) string {
 	if fd == nil || fd.Body == nil {
 		return "its body is not known"
 	}
-	w := &treeWalk{t: t, fd: fd, sig: fn.Type().(*types.Signature), cast: map[types.Object]bool{}, ok: map[types.Object]types.Object{}, elem: map[types.Object]bool{}}
-	return w.block(fd.Body)
+	w := &treeWalk{t: t, fd: fd, sig: fn.Type().(*types.Signature), cast: map[types.Object]bool{}, ok: map[types.Object]types.Object{}, elem: map[types.Object]bool{}, busy: map[types.Object]bool{}}
+	if why := w.block(fd.Body); why != "" || fn.Name() != "Unwrap" {
+		return why
+	}
+	return w.ends()
+}
+
+// endless is why an Unwrap can make errors.Is run for ever.
+const endless = "it can give back its receiver, or a new error with an Unwrap, so the chain of errors can have no end, and then the call never returns (issue #1531)"
+
+// ends gives why the errors that the Unwrap method gives back can unwrap for ever, or ""
+// (issue #1531): each one must be nil, a part of the receiver, or an error that wraps
+// nothing. A part of the receiver can still be the receiver (e.err = e): see docs/trust.md.
+func (w *treeWalk) ends() (why string) {
+	res := w.sig.Results().At(0)
+	ast.Inspect(w.fd.Body, func(n ast.Node) bool {
+		r, ok := n.(*ast.ReturnStmt)
+		if !ok || why != "" {
+			return why == ""
+		}
+		if len(r.Results) == 0 {
+			if !w.each(res, w.wrapsLess) {
+				why = w.no(r, endless)
+			}
+		} else if !w.wrapsLess(r.Results[0]) {
+			why = w.no(r, endless)
+		}
+		return true
+	})
+	return why
+}
+
+// wrapsLess tells if the error e, or each error in the slice e, is nil, a part of the
+// receiver, or an error that wraps nothing.
+func (w *treeWalk) wrapsLess(e ast.Expr) bool {
+	t := w.t
+	e = ast.Unparen(e)
+	if isNil(t.info, e) || w.part(e) {
+		return true
+	}
+	ty := t.typeOf(e)
+	if _, isSlice := ty.Underlying().(*types.Slice); !isSlice && !types.IsInterface(ty) {
+		m, _, _ := types.LookupFieldOrMethod(ty, true, t.pkg, "Unwrap")
+		return m == nil
+	}
+	switch x := e.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		id := identOf(x.(ast.Expr))
+		o := t.info.Uses[id]
+		if w.local(o) {
+			return w.each(o, w.wrapsLess)
+		}
+		// variable has seen that it is a sentinel, if its type is error.
+		return isError(ty)
+	case *ast.CompositeLit:
+		return !slices.ContainsFunc(x.Elts, func(el ast.Expr) bool {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			return !w.wrapsLess(el)
+		})
+	case *ast.CallExpr:
+		if t.info.Types[x.Fun].IsType() {
+			return w.wrapsLess(x.Args[0])
+		}
+		return isPkgFunc(t.info, x, "errors", "New")
+	}
+	return false
+}
+
+// part tells if e is a field of the receiver, a part of one, or a local variable that only
+// has such a value.
+func (w *treeWalk) part(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		if s := w.t.info.Selections[x]; s == nil || s.Kind() != types.FieldVal {
+			return false
+		}
+		to := ast.Unparen(x.X)
+		if star, ok := to.(*ast.StarExpr); ok {
+			to = star.X // (*e).err
+		}
+		if id := w.ident(to); id != nil {
+			recv := w.fd.Recv.List[0].Names
+			if len(recv) == 1 && w.t.info.Defs[recv[0]] == w.t.info.Uses[id] {
+				return !w.t.assignsVar(w.fd.Body, w.t.info.Uses[id])
+			}
+		}
+		return w.part(to)
+	case *ast.IndexExpr:
+		return w.part(x.X)
+	case *ast.SliceExpr:
+		return w.part(x.X)
+	case *ast.TypeAssertExpr:
+		return w.part(x.X)
+	case *ast.Ident:
+		o := w.t.info.Uses[x]
+		return w.elem[o] || w.local(o) && w.each(o, w.part)
+	}
+	return false
+}
+
+// each tells if is holds for each value that the method gives the local variable o, which
+// has one other than its zero value or is a named result.
+func (w *treeWalk) each(o types.Object, is func(ast.Expr) bool) bool {
+	if w.busy[o] {
+		return true // the assignment that is on the way answers for it
+	}
+	w.busy[o] = true
+	defer delete(w.busy, o)
+	n, all := 0, true
+	set := func(l, r ast.Expr) {
+		if id := w.ident(l); id != nil && w.t.info.ObjectOf(id) == o {
+			n++
+			all = all && r != nil && is(r)
+		}
+	}
+	ast.Inspect(w.fd.Body, func(m ast.Node) bool {
+		switch m := m.(type) {
+		case *ast.AssignStmt:
+			for i, l := range m.Lhs {
+				switch {
+				case len(m.Lhs) == len(m.Rhs):
+					set(l, m.Rhs[i])
+				case i == 0:
+					set(l, m.Rhs[0]) // x, ok := e.err.(T)
+				default:
+					set(l, nil)
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range m.Names {
+				if len(m.Values) == len(m.Names) {
+					set(id, m.Values[i])
+				} else if len(m.Values) == 0 && w.t.info.Defs[id] == o {
+					n++
+				}
+			}
+		case *ast.UnaryExpr:
+			if m.Op == token.AND {
+				set(m.X, nil)
+			}
+		}
+		return true
+	})
+	return all && (n > 0 || w.sig.Results().At(0) == o)
 }
 
 // treeWalk reads the body of one method.
@@ -154,6 +298,7 @@ type treeWalk struct {
 	cast map[types.Object]bool
 	ok   map[types.Object]types.Object
 	elem map[types.Object]bool // the elements of a slice of the receiver
+	busy map[types.Object]bool // see each
 }
 
 // ident gives the name that e is, or nil.
