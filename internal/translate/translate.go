@@ -847,7 +847,8 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool // of retypes
+	retyping     map[*types.Func]bool   // of retypes
+	forging      map[*types.Func]forged // forges
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection

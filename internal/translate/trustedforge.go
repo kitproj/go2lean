@@ -1,0 +1,260 @@
+package translate
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"slices"
+)
+
+// Pointers that a //lean:trusted function makes from a number (issue #910).
+//
+// go2lean follows the memory of the arguments of a trusted function by the types. A number
+// has no memory. So if one trusted function gives an address as a number, and another one
+// makes a pointer from it, the model does not see that the second one can write the memory of
+// the first. The first one alone does no harm, and code that hashes or prints an address, or
+// that reads the header of a slice, is one. So the second one is the error:
+//
+//   - unsafe.Pointer(u) for a number u, unless u comes from a pointer in the same function,
+//     as in unsafe.Pointer(uintptr(p) + 8);
+//   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer in it, if a has none.
+
+// forged is a place that makes a pointer from a number.
+type forged struct {
+	at  string // its position, or ""
+	why string
+}
+
+// checkTrustedForge rejects a trusted function that can make a pointer from a number.
+func (f *funcCtx) checkTrustedForge() {
+	t := f.t
+	g := t.forges(t.funcObj(f.fd))
+	if g.why == "" {
+		return
+	}
+	what := "the //lean:trusted function " + f.fd.Name.Name + " can make a pointer from a number"
+	t.unsupportedFix(f.fd, what,
+		what+" ("+g.why+" at "+g.at+"): the model does not know which memory has that address, so it does not see a write there (issue #910)",
+		"Give the function the pointer or the slice. A number that comes from a pointer in the same function is accepted: unsafe.Pointer(uintptr(p) + n).")
+}
+
+// forges gives a place in fn, or in a function of the program that it can run, that makes a
+// pointer from a number.
+func (t *translator) forges(fn *types.Func) forged {
+	if t.forging == nil {
+		t.forging = map[*types.Func]forged{}
+		names := map[*types.Func][]*types.Func{}
+		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+			t.forging[fn], names[fn] = t.forgesHere(fd)
+		})
+		for changed := true; changed; {
+			changed = false
+			for fn, gs := range names {
+				if t.forging[fn].why != "" {
+					continue
+				}
+				// The first in the order of the source, so that the message is the same in each run.
+				for _, g := range gs {
+					if t.forging[g].why != "" {
+						t.forging[fn], changed = t.forging[g], true
+						break
+					}
+				}
+			}
+		}
+	}
+	return t.forging[fn.Origin()]
+}
+
+// forgesHere is forges for the code of fd itself. It also gives the functions of the package
+// that fd names; a call of a method of an interface names each method with that name.
+func (t *translator) forgesHere(fd *ast.FuncDecl) (out forged, names []*types.Func) {
+	if fd.Body == nil {
+		return // assembly: see docs/trust.md
+	}
+	found := func(n ast.Node, why string) {
+		if out.why == "" {
+			out = forged{t.shortPos(n.Pos()), why}
+		}
+	}
+	name := func(n ast.Node, fn *types.Func) {
+		if fn = fn.Origin(); fn.Pkg() == t.pkg {
+			names = append(names, fn)
+		} else if fn.Pkg() != nil && t.isDep(fn.Pkg()) {
+			if g, ok := t.depFactsOf(fn.Pkg()).forges[funcKey(fn)]; !ok {
+				found(n, "a call of "+fn.Name()+", which go2lean cannot read,")
+			} else if g.why != "" && out.why == "" {
+				out = g
+			}
+		}
+	}
+	src := t.valueSources(fd)
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if !t.info.Types[n.Fun].IsType() || len(n.Args) != 1 {
+				break
+			}
+			from, to := t.typeOf(n.Args[0]), t.typeOf(n)
+			switch {
+			case isUnsafePointer(to) && isUintptr(from):
+				if t.info.Types[n.Args[0]].Value == nil && !t.fromPointer(n.Args[0], src, map[types.Object]bool{}) {
+					found(n, "unsafe.Pointer of a number")
+				}
+			case isUnsafePointer(from):
+				p, ok := to.Underlying().(*types.Pointer)
+				if ok && hasPointers(p.Elem()) && !t.pointsToPointers(n.Args[0], src, map[types.Object]bool{}) {
+					found(n, "a read of a pointer from memory that has none")
+				}
+			}
+		case *ast.Ident:
+			fn, ok := t.info.Uses[n].(*types.Func)
+			if !ok {
+				break
+			}
+			if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
+				for _, m := range t.namedMethods(fn.Name()) {
+					name(n, m)
+				}
+			} else {
+				name(n, fn)
+			}
+		}
+		return true
+	})
+	return out, names
+}
+
+// valueSources gives the values that the body of fd assigns to each local variable. A
+// variable that gets a value in another way has a nil in the list.
+func (t *translator) valueSources(fd *ast.FuncDecl) map[types.Object][]ast.Expr {
+	out := map[types.Object][]ast.Expr{}
+	add := func(l, r ast.Expr) {
+		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+			if o := t.info.ObjectOf(id); o != nil {
+				out[o] = append(out[o], r)
+			}
+		}
+	}
+	params := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, f := range fl.List {
+			for _, id := range f.Names {
+				add(id, nil)
+			}
+		}
+	}
+	params(fd.Recv)
+	params(fd.Type.Params)
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i, l := range n.Lhs {
+				switch {
+				case n.Tok != token.ASSIGN && n.Tok != token.DEFINE:
+					// u += 8 keeps what u is.
+				case len(n.Lhs) == len(n.Rhs):
+					add(l, n.Rhs[i])
+				default:
+					add(l, nil)
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if len(n.Names) == len(n.Values) {
+					add(id, n.Values[i])
+				} else if len(n.Values) > 0 {
+					add(id, nil)
+				}
+			}
+		case *ast.RangeStmt:
+			for _, l := range []ast.Expr{n.Key, n.Value} {
+				if l != nil {
+					add(l, nil)
+				}
+			}
+		case *ast.FuncLit:
+			params(n.Type.Params)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				add(n.X, nil) // other code can write it
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// each tells if the variable id has a value in src, and is holds for each one.
+func (t *translator) each(id *ast.Ident, src map[types.Object][]ast.Expr, seen map[types.Object]bool, is func(ast.Expr) bool) bool {
+	o := t.info.Uses[id]
+	if o == nil || len(src[o]) == 0 {
+		return false
+	}
+	if seen[o] {
+		return true // the assignment that is on the way answers for it
+	}
+	seen[o] = true
+	return !slices.ContainsFunc(src[o], func(r ast.Expr) bool { return r == nil || !is(r) })
+}
+
+// fromPointer tells if the number e comes from a pointer that the function has.
+func (t *translator) fromPointer(e ast.Expr, src map[types.Object][]ast.Expr, seen map[types.Object]bool) bool {
+	is := func(e ast.Expr) bool { return t.fromPointer(e, src, seen) }
+	switch x := ast.Unparen(e).(type) {
+	case *ast.BinaryExpr:
+		return is(x.X) || x.Op == token.ADD && is(x.Y)
+	case *ast.CallExpr:
+		if t.info.Types[x.Fun].IsType() && len(x.Args) == 1 {
+			return isUnsafePointer(t.typeOf(x.Args[0])) || is(x.Args[0])
+		}
+		fn := t.callee(x)
+		return fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Pointer", "UnsafeAddr"}, fn.Name())
+	case *ast.Ident:
+		return t.each(x, src, seen, is)
+	}
+	return false
+}
+
+// pointsToPointers tells if the unsafe.Pointer e is the address of memory whose type has a
+// pointer in it, so that a read of a pointer there is not a read of a number.
+func (t *translator) pointsToPointers(e ast.Expr, src map[types.Object][]ast.Expr, seen map[types.Object]bool) bool {
+	is := func(e ast.Expr) bool { return t.pointsToPointers(e, src, seen) }
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CallExpr:
+		if t.info.Types[x.Fun].IsType() && len(x.Args) == 1 {
+			p, ok := t.typeOf(x.Args[0]).Underlying().(*types.Pointer)
+			return ok && hasPointers(p.Elem()) || !ok && is(x.Args[0])
+		}
+		if t.isUnsafeCall(x, "Add") {
+			return is(x.Args[0])
+		}
+	case *ast.Ident:
+		return t.each(x, src, seen, is)
+	}
+	return false
+}
+
+// hasPointers tells if a value of type ty has a pointer in its own memory: a string and a
+// slice do.
+func hasPointers(ty types.Type) bool {
+	if isTypeParam(ty) {
+		return true
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() == types.UnsafePointer || u.Info()&types.IsString != 0
+	case *types.Array:
+		return u.Len() != 0 && hasPointers(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if hasPointers(u.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}

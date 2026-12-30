@@ -280,6 +280,8 @@ type depFacts struct {
 	// noRetypes has each function that gives no memory another type
 	// (translator.retypes).
 	noRetypes map[string]bool
+	// forges has each function (translator.forges). It is nil if this is not known.
+	forges map[string]forged
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
 	contextErrs string
@@ -306,8 +308,11 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
-	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.noRetypes[funcKey(fn)] = !t.retypes(fn) })
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}}
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
+		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
+		d.forges[funcKey(fn)] = t.forges(fn)
+	})
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}

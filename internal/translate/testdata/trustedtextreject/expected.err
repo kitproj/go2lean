@@ -30,6 +30,8 @@ input.go:91:1: unsupported: the //lean:trusted function LiteralNamed can put the
     Give a copy, or give the numbers that the caller needs.
 input.go:99:1: unsupported: the //lean:trusted function LiteralLater can put the memory of its parameter b, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
     Give a copy, or give the numbers that the caller needs.
+input.go:99:1: unsupported: the //lean:trusted function LiteralLater can make a pointer from a number (a read of a pointer from memory that has none at input.go:101): the model does not know which memory has that address, so it does not see a write there (issue #910)
+    Give the function the pointer or the slice. A number that comes from a pointer in the same function is accepted: unsafe.Pointer(uintptr(p) + n).
 input.go:105:1: unsupported: the //lean:trusted function LiteralText can put the memory of its parameter b, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
     Give a copy, or give the numbers that the caller needs.
 input.go:111:1: unsupported: the //lean:trusted function Bare can put the memory of its parameter b, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe

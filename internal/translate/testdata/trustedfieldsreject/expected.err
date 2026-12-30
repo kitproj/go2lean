@@ -10,6 +10,8 @@ input.go:94:7: unsupported: a write to memory that has a second name, hist: in G
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:111:7: unsupported: a write to memory that has a second name, hist: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:118:1: unsupported: the //lean:trusted function before can make a pointer from a number (a read of a pointer from memory that has none at input.go:119): the model does not know which memory has that address, so it does not see a write there (issue #910)
+    Give the function the pointer or the slice. A number that comes from a pointer in the same function is accepted: unsafe.Pointer(uintptr(p) + n).
 input.go:127:7: unsupported: a write to memory that has a second name, hist: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:143:7: unsupported: a write to memory that has a second name, hist: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
