@@ -92,7 +92,7 @@ func (t *translator) handsFuncs(fd *ast.FuncDecl) bool {
 			if as, ok := n.(*ast.AssignStmt); ok {
 				for _, l := range as.Lhs {
 					v := rootOf(t.info, l)
-					found = found || v != nil && isGlobalVar(v) && holdsFuncOnly(t.typeOf(l))
+					found = found || (v == nil || isGlobalVar(v)) && holdsFuncOnly(t.typeOf(l))
 				}
 			}
 			return !found
@@ -105,31 +105,6 @@ func (t *translator) handsFuncs(fd *ast.FuncDecl) bool {
 func holdsHeapPtr(ty types.Type) (found bool) {
 	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) })
 	return found
-}
-
-// rootOf gives the variable x of the place x.f[i], or nil.
-func rootOf(info *types.Info, e ast.Expr) *types.Var {
-	for {
-		switch x := ast.Unparen(e).(type) {
-		case *ast.Ident:
-			v, _ := info.ObjectOf(x).(*types.Var)
-			return v
-		case *ast.SelectorExpr:
-			if info.Selections[x] == nil { // pkg.V
-				v, _ := info.Uses[x.Sel].(*types.Var)
-				return v
-			}
-			e = x.X
-		case *ast.IndexExpr:
-			e = x.X
-		case *ast.SliceExpr:
-			e = x.X
-		case *ast.StarExpr:
-			e = x.X
-		default:
-			return nil
-		}
-	}
 }
 
 // statefulFuncs calls visit for each function value in the body of fd that can have a
