@@ -419,6 +419,7 @@ net/url.Values.Get	modelled	unreviewed	UrlValues.lean:urlValuesGet	Dispatched (#
 net/url.Values.Has	modelled	unreviewed	UrlValues.lean:urlValuesHas	Dispatched (#475); the map is an in-out variable, no second name for it
 net/url.Values.Set	modelled	unreviewed	UrlValues.lean:urlValuesSet	Dispatched (#475); the map is an in-out variable, no second name for it
 os.Args	havoc	havoc	Os.lean:osArgs	Opaque initial command line, mutation unsupported
+os.Chdir	havoc	havoc	Os.lean:osChdir	Fresh error input, no relation to later working directory or file observations
 os.Create	havoc	havoc	Os.lean:osCreate	External input or effect
 os.Environ	havoc	havoc	Os.lean:osEnviron	External input or effect
 os.ErrClosed	modelled	exact	Errors.lean:errClosed	Package sentinel identity for the supported error tree

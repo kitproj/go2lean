@@ -515,7 +515,7 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 				return "Std.ioReadAllResult " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
 			}
 			return "Std.ioReadAll " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
-		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Remove":
+		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Chdir", "os.Remove":
 			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "os.OpenFile":
 			f.constArgs(c, 1, 2)
