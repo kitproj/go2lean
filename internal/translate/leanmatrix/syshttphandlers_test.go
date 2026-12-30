@@ -85,7 +85,6 @@ import (
 	"fmt"
 	web "net/http"
 )
-type flusher = web.Flusher
 //lean:system
 func Run() {
 	m := web.NewServeMux()
@@ -95,7 +94,7 @@ func Run() {
 		_, err := fmt.Fprintf(w, "%s", "data")
 		if err != nil {
 			web.Error(w, err.Error(), 500)
-			((w).(flusher)).Flush()
+			((w).(web.Flusher)).Flush()
 			_, failed := w.Write([]byte("x"))
 			if failed != nil { return }
 			return
