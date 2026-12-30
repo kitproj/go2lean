@@ -15,8 +15,8 @@
 //     (areaPlace), so nothing else stops it.
 //
 // The stand-in is passes / (passes + stopped). A function with a place of another
-// area (a library call with no model, an interface) is in neither: it says nothing
-// about pointers. So the stand-in is not the share of functions that translate; the
+// area (a library call with no model, an interface, a type of another module, a loop
+// with no //lean:decreases) is in neither: it says nothing about pointers. So the stand-in is not the share of functions that translate; the
 // script prints passes / in the area too, which work on each area moves.
 //
 // A function that passes has a model, and not a proof. The modules have no
@@ -40,7 +40,9 @@ import (
 )
 
 // areaPlace are the errors of the area with no rule of shared memory in the
-// output of go2lean needs. An error with a rule is always one of the area.
+// output of go2lean needs. An error with a rule is always one of the area. A call of
+// a function value that go2lean does not see is one if it can change, or gets, a
+// package-level variable: without the shared state there is no error.
 var areaPlace = regexp.MustCompile(`package-level variable|^a call of a function that writes an argument|^a type that contains itself|^return f\(\) in a function that writes|^defer of a call that writes`)
 
 type need struct {
@@ -52,8 +54,11 @@ type need struct {
 type report struct {
 	Unsupported []need `json:"unsupported"`
 	Models      []need `json:"models"`
-	Other       []struct{ Position string }
-	Functions   []struct {
+	// OtherModules are types of a third-party module, and Other are errors of
+	// another kind, almost all a missing //lean:decreases.
+	OtherModules []need `json:"otherModules"`
+	Other        []struct{ Position string }
+	Functions    []struct {
 		Dir              string
 		Total            int
 		BlockedFunctions []struct{ Position string }
@@ -153,10 +158,13 @@ func module(out, mod string) counts {
 			at(pos, func(f *fn) { f.area, f.rest = f.area || mine, f.rest || !mine })
 		}
 	}
-	for _, u := range rep.Models {
+	for _, u := range append(rep.Models, rep.OtherModules...) {
 		for _, pos := range u.Positions {
 			at(pos, func(f *fn) { f.rest = true })
 		}
+	}
+	for _, o := range rep.Other {
+		at(o.Position, func(f *fn) { f.rest = true })
 	}
 	for _, fns := range files {
 		for _, f := range fns {
