@@ -220,6 +220,21 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 	return found
 }
 
+// readsOther tells if n is a call that acquires a mutex or the like that another goroutine can
+// have: what that goroutine wrote is an input.
+func (b *bodyFlow) readsOther(n ast.Node) bool {
+	c, ok := n.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	m, _ := b.t.acquired(c)
+	if m == nil {
+		return false
+	}
+	v := rootOf(b.t.info, m)
+	return v == nil || isGlobalVar(v) || (b.t.isPointer(m) || b.t.sharedPlace(m)) && !b.isFresh(v)
+}
+
 // rootOf gives the variable that the place e starts from, or nil.
 func rootOf(info *types.Info, e ast.Expr) *types.Var {
 	for {

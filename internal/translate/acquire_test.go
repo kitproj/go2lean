@@ -87,7 +87,7 @@ func TestAcquiresStruct(t *testing.T) {
 			" }\n\n//lean:trusted\nfunc k(s *S) { s.mu.Unlock(); s.mu.Lock() }\n\n//lean:requires s != nil\nfunc Same(s *S) bool { x := s.n; hh(s); return x == s.n }\n"
 		r, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
 		if err != nil || !strings.Contains(r.Gen, "opaque hh (s : (Option S)) : GoIO (Option S)") {
-			t.Errorf("%s: the model does not give s back (error %v)", body, err)
+			t.Errorf("%s: the model does not give s back (error %v)\n%s", body, err, r.Gen)
 		}
 	}
 }
