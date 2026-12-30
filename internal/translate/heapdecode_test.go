@@ -28,6 +28,12 @@ func TestHeapDecode(t *testing.T) {
 		{decode + " { *x = bytes.TrimSpace(b); return nil }", true},
 		{decode + " { r := &R{}; bytes.NewBuffer(b).WriteTo(r); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
 		{decode + " { r := &R{}; fmt.Fprint(r, string(b)); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { r := &R{}; var w io.Writer = r; bytes.NewBuffer(b).WriteTo(w); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { r := &R{}; bytes.NewBuffer(b).WriteTo(struct{ io.Writer }{r}); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { r := &Q{}; l := io.LimitedReader{R: r, N: 9}; l.Read(b); *x = r.b; return nil }\n\ntype Q struct{ b []byte }\n\nfunc (r *Q) Read(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { var l io.LimitedReader; r := &Q{}; l.N = 9; l.R = r; l.Read(b); *x = r.b; return nil }\n\ntype Q struct{ b []byte }\n\nfunc (r *Q) Read(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { var w io.Writer = x; bytes.NewBuffer(b).WriteTo(w); return nil }\n\nfunc (x *BS) Write(b []byte) (int, error) { *x = b; return len(b), nil }", true},
+		{decode + " { bytes.NewBuffer(b).WriteTo(x); return nil }\n\nfunc (x *BS) Write(b []byte) (int, error) { *x = b; return len(b), nil }", true},
 		{decode + " { *x = BS(flag.Args()[0]); return nil }", true},
 		{"func (x *BS) Scan(s any) error { *x = s.([]byte); return nil }", true},
 
@@ -37,6 +43,9 @@ func TestHeapDecode(t *testing.T) {
 		{decode + " { *x = make(BS, len(b)); copy(*x, b); return nil }", false},
 		{decode + " { *x = nil; return errors.New(\"a\") }", false},
 		{text + " { *x = BS(string(b)); return nil }", false},
+		{decode + " { var s string; if err := json.Unmarshal(b, &s); err != nil { return err }; *x = BS(s); return nil }", false},
+		{decode + " { type plain BS; return json.Unmarshal(b, (*plain)(x)) }", false},
+		{decode + " { v := struct{ A []byte }{}; if err := json.Unmarshal(b, &v); err != nil { return fmt.Errorf(\"bs: %w\", err) }; *x = v.A; return nil }", false},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			t.Parallel()
@@ -48,6 +57,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"slices"
 )
 
@@ -55,6 +65,7 @@ var (
 	_ = bytes.Equal
 	_ = errors.New
 	_ = flag.Args
+	_ = io.EOF
 	_ = slices.Clone[[]byte]
 )
 
