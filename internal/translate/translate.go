@@ -425,7 +425,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	var files []*ast.File
 	pkgName := ""
 	for _, n := range names {
-		f, err := parser.ParseFile(fset, n, srcs[n], parser.ParseComments)
+		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
@@ -681,6 +681,7 @@ type translator struct {
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
+	treeCalls     map[string]string // treeCallEffect, by the function of package errors
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string

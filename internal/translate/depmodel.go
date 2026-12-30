@@ -60,6 +60,7 @@ type depModel struct {
 	// panics gives methodPanic for the same methods, and varies textVaries.
 	panics map[string]string
 	varies map[string]string
+	tree   map[string]string // treeFuncs
 	// clean gives the results that have no effect in any program
 	// (cleanResults), stdErrWrite tells if the package can change an error of
 	// the standard library (stdErrorWrites), and inert has the functions of
@@ -127,7 +128,9 @@ type localType struct {
 	// panic is textPanic.
 	panic   foundHook
 	methods map[string]bool // the names of the methods of ty
-	unknown bool            // the types are not known: it can implement any interface
+	// tree is treeEffects (issue #872).
+	tree    map[string]string
+	unknown bool // the types are not known: it can implement any interface
 }
 
 // foundHook is a method that fmt calls on a value, or on a value inside it
@@ -198,6 +201,7 @@ func (dt *translator) findLocalTypes(err error) (out []localType) {
 		if name, why := dt.textPanic(m.ty); name != "" {
 			l.panic = foundHook{name, m.ty, why}
 		}
+		l.tree = dt.treeEffects(m.ty)
 		ms := types.NewMethodSet(m.ty)
 		for i := 0; i < ms.Len(); i++ {
 			l.methods[ms.At(i).Obj().Name()] = true
@@ -251,6 +255,7 @@ func (m *depModel) forFmt(dt *translator) {
 	m.impure = dt.depPurity()
 	m.panics = dt.depTextMethods(dt.methodPanic)
 	m.varies = dt.depTextMethods(dt.textVaries)
+	m.tree = dt.treeFuncs()
 	m.clean = dt.cleanResults()
 	m.stdErrWrite = dt.stdErrorWrites()
 	m.inert = map[string]bool{}
