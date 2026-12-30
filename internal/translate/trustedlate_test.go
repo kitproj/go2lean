@@ -36,7 +36,7 @@ func TestTrustedLateForms(t *testing.T) {
 		{"var g goer = &W{q.Do}; g.Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }\n\ntype goer interface{ Go() }", true},
 		{"w := &W{q.Do}; w.now() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) now() { w.f() }", false},
 		{"w := &W{q.Do}; w.f(); other() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc other() { go println(1) }", false},
-		{"start(&W{q.Do}) }\n\n//lean:trusted\nfunc start(x any) { x.(*W).Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
+		{"var x any = &W{q.Do}; start(x) }\n\n//lean:trusted\nfunc start(x any) { x.(*W).Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
 		{"}\n\n//lean:trusted\n//lean:ensures r != nil\nfunc Make() (r *Q) { r = &Q{}; w := &W{r.Do}; w.Go(); return r }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
 		{"f := q.Do; f() }", false},
 		{"f := q.Do; defer f() }", false},
