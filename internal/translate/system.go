@@ -384,6 +384,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
 	t.ctxTypes(order)
+	t.checkStartup(entry)
 	t.sysHTTP = t.httpServers(order)
 	if len(t.sysHTTP.servers) != 0 && docHas(entry.Doc, "//lean:terminates") {
 		t.unsupported(entry, "//lean:terminates on a system with an HTTP server (Go may still have active connections after Shutdown returns)")
@@ -1825,20 +1826,9 @@ func (sf *sysFunc) newLock(e ast.Expr) bool {
 		_, lit := ast.Unparen(e.X).(*ast.CompositeLit)
 		return e.Op == token.AND && lit && sf.newLock(e.X)
 	case *ast.CallExpr:
-		return sf.newOfType(e)
+		return isNewOfType(sf.t.info, e)
 	}
 	return false
-}
-
-// newOfType says that the call is new(T) for a type T: a pointer to a zero
-// value. From Go 1.26, new(x) for a value x is a pointer to a copy of x.
-func (sf *sysFunc) newOfType(c *ast.CallExpr) bool {
-	id, ok := ast.Unparen(c.Fun).(*ast.Ident)
-	if !ok || len(c.Args) != 1 {
-		return false
-	}
-	b, ok := sf.t.info.Uses[id].(*types.Builtin)
-	return ok && b.Name() == "new" && sf.t.info.Types[c.Args[0]].IsType()
 }
 
 // nilOf gives the nil of a type: the nil channel is -1 and the nil pointer
@@ -1903,7 +1893,9 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 			return
 		}
 		if b, ok := t.info.Uses[fn].(*types.Builtin); ok && b.Name() == "panic" {
-			// The value of the panic is not in the model.
+			// The value of the panic is not in the model, but what Go does to
+			// compute it is.
+			sf.panicArg(c.Args[0], at)
 			sf.emit(at, ".panic")
 			return
 		}

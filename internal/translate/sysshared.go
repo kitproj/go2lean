@@ -579,7 +579,7 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		sf.allocStruct(base, st, lit, at)
 		return
 	}
-	if c, ok := r.(*ast.CallExpr); ok && sf.newOfType(c) {
+	if c, ok := r.(*ast.CallExpr); ok && isNewOfType(sf.t.info, c) {
 		sf.allocStruct(base, st, nil, at)
 		return
 	}
