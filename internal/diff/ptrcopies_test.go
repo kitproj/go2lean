@@ -462,7 +462,8 @@ func TestPointerCopies(t *testing.T) {
 	n, from := envInt("GO2LEAN_PTR_N", 1000), envInt("GO2LEAN_PTR_FROM", 0)
 	var cases []aliasCase
 	for i := from; i < from+n; i++ {
-		cases = append(cases, ptrCase(strconv.Itoa(i), int64(i)))
+		// The p: Go builds a file case_386.go only for that architecture.
+		cases = append(cases, ptrCase("p"+strconv.Itoa(i), int64(i)))
 	}
 	dir := t.TempDir()
 	writePtrPkg(t, dir, cases)
