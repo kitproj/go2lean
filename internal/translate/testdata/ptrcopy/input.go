@@ -64,3 +64,26 @@ func New(l *List, t *Tag) int {
 	l.n = n.v
 	return n.tag.id
 }
+
+func two() (*Tag, *Tag) {
+	t := &Tag{id: 1}
+	return t, t
+}
+
+func set(t *Tag, id int) int {
+	t.id = 7
+	return id
+}
+
+func read(t *Tag) int { return t.id }
+
+// Number: the call gets a number of the second name, and not the name.
+func Number() int {
+	a, b := two()
+	return set(a, b.id)
+}
+
+func Called() int {
+	a, b := two()
+	return set(a, read(b))
+}

@@ -112,3 +112,35 @@ func Trusted(l *List) int {
 	l.n++
 	return p.v
 }
+
+func two() (*Node, *Node) {
+	n := &Node{v: 1}
+	return n, n
+}
+
+func set(n *Node, f func() int) int {
+	n.v = 7
+	return f()
+}
+
+// Closure: the function value reads the other name in the call.
+//
+//lean:ensures true
+func Closure() int {
+	a, b := two()
+	return set(a, func() int { return b.v })
+}
+
+func (n *Node) add(k int) int {
+	n.v++
+	return n.v + k
+}
+
+// Beside: the other name is in the statement, and not in the call.
+//
+//lean:ensures true
+func Beside() int {
+	a, b := two()
+	x := a.add(1) + b.v
+	return x
+}

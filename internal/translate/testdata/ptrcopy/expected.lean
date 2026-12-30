@@ -109,4 +109,59 @@ abbrev New.spec : Prop :=
   ∀ (l : (Option List)) (t : (Option Tag)),
     ⦃ True ⦄ New l t ⦃ fun _ => True ⦄
 
+/-- `func two() (*Tag, *Tag)` (input.go:68) -/
+def two : GoM ((Option Tag) × (Option Tag)) := do
+  let t : (Option Tag) := some ({ id := 1 } : Tag)
+  return (t, t)
+
+/-- The contract of `two`. -/
+abbrev two.spec : Prop :=
+  ⦃ True ⦄ two ⦃ fun _ => True ⦄
+
+/-- `func set(t *Tag, id int) int` (input.go:73) -/
+def set' (t : (Option Tag)) (id : Int64) : GoM (Int64 × (Option Tag)) := do
+  let mut t_1 := t
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with id := 7 })
+  return (id, t_1)
+
+/-- The contract of `set`. -/
+abbrev set'.spec : Prop :=
+  ∀ (t : (Option Tag)) (id : Int64),
+    ⦃ True ⦄ set' t id ⦃ fun _ => True ⦄
+
+/-- `func read(t *Tag) int` (input.go:78) -/
+def read (t : (Option Tag)) : GoM Int64 := do
+  return (← Ptr.get t).id
+
+/-- The contract of `read`. -/
+abbrev read.spec : Prop :=
+  ∀ (t : (Option Tag)),
+    ⦃ True ⦄ read t ⦃ fun _ => True ⦄
+
+/-- `func Number() int` (input.go:81) -/
+def Number : GoM Int64 := do
+  let r ← two
+  let mut a : (Option Tag) := r.1
+  let b : (Option Tag) := r.2
+  let r_1 ← set' a ((← Ptr.get b).id)
+  a := r_1.2
+  return r_1.1
+
+/-- The contract of `Number`. -/
+abbrev Number.spec : Prop :=
+  ⦃ True ⦄ Number ⦃ fun _ => True ⦄
+
+/-- `func Called() int` (input.go:86) -/
+def Called : GoM Int64 := do
+  let r ← two
+  let mut a : (Option Tag) := r.1
+  let b : (Option Tag) := r.2
+  let r_1 ← set' a (← read b)
+  a := r_1.2
+  return r_1.1
+
+/-- The contract of `Called`. -/
+abbrev Called.spec : Prop :=
+  ⦃ True ⦄ Called ⦃ fun _ => True ⦄
+
 end ptrcopy
