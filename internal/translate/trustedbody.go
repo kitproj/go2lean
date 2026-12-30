@@ -1138,6 +1138,15 @@ func (b *bodyFlow) usesNumber(c *ast.CallExpr) bool {
 	return true
 }
 
+// localAddr gives x if e is &x for a local variable x, or nil.
+func (b *bodyFlow) localAddr(e ast.Expr) ast.Expr {
+	u, ok := ast.Unparen(e).(*ast.UnaryExpr)
+	if !ok || u.Op != token.AND || b.localVar(u.X) == nil {
+		return nil
+	}
+	return ast.Unparen(u.X)
+}
+
 // into gives the use of the value i of n values, for an assignment to lhs:
 // a local variable takes it, or a field of one. Any other place keeps it.
 func (b *bodyFlow) into(lhs []ast.Expr, i, n int, st flowState, flow flowTo) (use memUse) {
@@ -1610,6 +1619,8 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		return use | usedWrite, result
 	case ok && j == 0 && recv != nil && types.IsInterface(recv.Type()):
 		return use | usedWrite, result // what the method does with its value is not known
+	case fn.FullName() == "errors.As" && j == 1 && b.localAddr(e) != nil:
+		return use, 0 // an assignment to the variable, and not to what it points to
 	case fn.FullName() == "errors.As" && j == 0:
 		return use | b.sink(c.Args[1], st, flow), result
 	case fn.FullName() == "fmt.Errorf":
@@ -2098,6 +2109,7 @@ var stdReads = map[string]readOnly{
 	"encoding/json.Valid":                     {},
 	"encoding/xml.Marshal":                    {},
 	"encoding/xml.MarshalIndent":              {},
+	"errors.Is":                               {},
 	"errors.Join":                             {elems: true},
 	"fmt.Errorf":                              {},
 	"fmt.Fprint":                              {from: 1},

@@ -425,3 +425,5 @@ chanbad.go:324:14: unsupported: an argument of fmt.Println of type error can be 
     Make the method pure (reads of its receiver and arguments, locals, and calls of strings, strconv, fmt.Sprintf and the like; no variable of the package, no write through a pointer), or format the value yourself
 chanbad.go:324:14: unsupported: channels
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+chanbad.go:328:1: unsupported: the //lean:trusted function mut can write the memory of an error in its parameter err: the model of an error is a value, so the caller would keep the old one (issue #1392)
+    Only read the error, or give back a new one.
