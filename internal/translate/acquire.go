@@ -161,7 +161,7 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 			return true
 		case slices.Contains(params, v):
 			if place, _ := t.guardedStruct(e); guards && place != nil {
-				return false // the struct is new after the call: see callUse
+				return false // the struct is new after the call: bodyFlow takes a Lock or a Load for a write
 			}
 			// The translated code has no channel, so a parameter is one of a trusted function.
 			_, whole := ast.Unparen(e).(*ast.Ident)
