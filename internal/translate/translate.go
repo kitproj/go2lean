@@ -678,10 +678,16 @@ type translator struct {
 	// nodeParents has the node around each node of the declaration nodeDecl
 	// (nodeParent, fmtlast.go).
 	nodeParents map[ast.Node]ast.Node
+	hasSystem   bool // the package has a //lean:system function
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
 	treeCalls     map[string]string // treeCallEffect, by the function of package errors
+
+	// libraryValues are the types of the functions of the library that the code of the
+	// package uses as values (canBeLibrary).
+	libraryValues *[]types.Type
+	behind        map[*types.Func]bool // libraryBehind
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
@@ -849,7 +855,13 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool // of retypes
+	retyping     map[*types.Func]bool   // of retypes
+	forging      map[*types.Func]forged // forges
+	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool  // those with u += n
+	textWrites   map[ast.Expr]bool      // of findTextBytes
+	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
@@ -939,6 +951,8 @@ type translator struct {
 	globalBusy  map[*types.Var]bool // globalCode
 	stateOrder  []types.Object
 	stateInit   map[types.Object]string
+	// regexpVars are the variables that constRegexps gives.
+	regexpVars map[types.Object]bool
 	// stateRejected are the declarations of variables that change that
 	// findStateVars rejected: pkgVars gives no second error.
 	stateRejected map[*ast.ValueSpec]bool
@@ -2130,6 +2144,7 @@ func (t *translator) run() (*Result, error) {
 
 	// The functions of concurrent programs are translated to state machines.
 	sysEntries, sysMembers := t.systemFuncs(funcs)
+	t.hasSystem = len(sysEntries) > 0
 	sysOnly := t.sysOnly(funcs, sysEntries, sysMembers)
 	structs = t.seqStructs(structs, t.files, sysOnly)
 	var seq []*ast.FuncDecl

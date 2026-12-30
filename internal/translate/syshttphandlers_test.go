@@ -31,6 +31,19 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"different error", "_, e := w.Write([]byte(\"x\")); _, f := w.Write([]byte(\"y\")); if e != nil { http.Error(w, f.Error(), 500) }"},
 		{"overwrite error", "_, e := w.Write([]byte(\"x\")); if e != nil { _, e = w.Write([]byte(\"y\")); http.Error(w, e.Error(), 500) }"},
 		{"hidden in branch", "_, e := w.Write([]byte(\"x\")); if e != nil { return } else { status++ }"},
+		{"flusher in a variable", "f := w.(http.Flusher); f.Flush()"},
+		{"flusher with ok", "if f, ok := w.(http.Flusher); ok { f.Flush() }"},
+		{"flush another writer", "other.(http.Flusher).Flush()"},
+		{"flush a shadowed writer", "{ w := other; w.(http.Flusher).Flush() }"},
+		{"flush through a local type", "w.(Flusher).Flush()"},
+		{"flush through a literal type", "w.(interface{ Flush() }).Flush()"},
+		{"flush through a concrete type", "w.(*fake).Flush()"},
+		{"flush with an error", "_ = w.(interface{ FlushError() error }).FlushError()"},
+		{"assertion alone", "_ = w.(http.Flusher)"},
+		{"flush method value", "f := w.(http.Flusher).Flush; f()"},
+		{"defer flush", "defer w.(http.Flusher).Flush()"},
+		{"flush in a goroutine", "go w.(http.Flusher).Flush()"},
+		{"hijack", "w.(http.Hijacker).Hijack()"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -41,6 +54,9 @@ import "fmt"
 var other http.ResponseWriter
 var status int
 type text string
+type Flusher interface { Flush(); Missing() }
+type fake struct { http.ResponseWriter }
+func (*fake) Flush() { status++ }
 func (t text) String() string { status++; return "x" }
 func message() string { status++; return "x" }
 //lean:system

@@ -38,6 +38,46 @@ import (
 // function fails. The differential test checks that the values are the same
 // as in Go.
 
+// lostInit looks at the declaration d, an init function or a variable with an initial
+// value, that the model leaves out. Go runs its code, and the functions that it names, before
+// main. So the model has the wrong value of each variable that this code writes: one that a
+// reachable function uses is an error, and another one is left out too (issue #1321). A
+// variable that a function of the package changes is not wrong, if no other init code uses it
+// and the package has no //lean:system function: the contracts are about each value of it.
+func (t *translator) lostInit(d scopeDecl, at ast.Node) {
+	what := "an init function that is left out of the model"
+	if _, ok := d.node.(*ast.ValueSpec); ok {
+		what = "the initial value of a variable that is left out of the model"
+	}
+	runs := t.namedFrom(func(o scopeDecl) bool { return o.node == d.node })
+	lost := map[types.Object]bool{}
+	for _, o := range t.scope.decls {
+		if !runs[o.obj] {
+			continue
+		}
+		if fd, ok := o.node.(*ast.FuncDecl); ok && fd.Body == nil {
+			continue
+		}
+		for v := range t.writtenVars(o.node) {
+			lost[v] = true
+		}
+	}
+	others := t.namedFrom(func(o scopeDecl) bool { return o.node != d.node && isInit(o) })
+	for _, o := range t.scope.decls {
+		v, ok := o.obj.(*types.Var)
+		if !ok || !lost[v] || o.node == d.node || t.isStateObj(v) && !t.hasSystem && !others[v] {
+			continue
+		}
+		if !t.scope.skippable(v) {
+			t.unsupportedFix(at, what+", and that can write a variable of the model",
+				what+", and that can write the variable "+v.Name()+", which a function with a contract uses: Go runs this code first, and the model has the value from before it (issue #1321)",
+				"Write the variable in an init function that go2lean can translate, or in its declaration.")
+			return
+		}
+		t.drop(v, t.fset.Position(at.Pos()), what+" can write it")
+	}
+}
+
 // initSection translates the init functions, and the variables that they
 // write. It comes after the other package-level variables, which the init
 // functions can read.
@@ -49,6 +89,11 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 		}
 	}
 	t.stateInit = map[types.Object]string{}
+	for _, d := range t.scope.decls {
+		if vs, ok := d.node.(*ast.ValueSpec); ok && isInit(d) && (t.scope.dropped[d.obj] || d.obj.Name() == "_") {
+			t.lostInit(d, vs)
+		}
+	}
 	if len(inits) == 0 && len(objs) == 0 {
 		return ""
 	}
@@ -69,6 +114,7 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 				}
 				return true
 			})
+			t.lostInit(scopeDecl{obj, fd}, fd.Name)
 			continue
 		}
 		b.WriteString("\n")

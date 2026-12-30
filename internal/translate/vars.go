@@ -119,7 +119,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 					value := vs.Values[i]
 					_, reflectInit := t.reflectInitializer(obj, value)
 					_, headerInit := httpHeaderKeyInit(t.info, n, value)
-					if hasCall(t.info, value) && !isSentinelInit(t.info, value) && !isReplacerInit(t.info, value) && !reflectInit && !headerInit {
+					if hasCall(t.info, value) && !isSentinelInit(t.info, value) && !isReplacerInit(t.info, value) && !t.constRegexps()[obj] && !reflectInit && !headerInit {
 						ok = false
 					}
 				}
@@ -134,6 +134,15 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			}
 			if refersTo(t.info, vs.Values, changing) {
 				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that a function changes (Go gives it the value before)", issuePkgState)
+				continue
+			}
+			badPattern := false
+			for i, n := range vs.Names {
+				if t.constRegexps()[t.info.Defs[n]] && t.checkRegexpVar(vs.Values[i]) {
+					badPattern = true
+				}
+			}
+			if badPattern {
 				continue
 			}
 			for i, n := range vs.Names {
@@ -294,6 +303,16 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			}
 			fmt.Fprintf(&b, "/-- `var %s = strings.NewReplacer(…)` (no function changes it) -/\n", n.Name)
 			fmt.Fprintf(&b, "@[go_simp] def %s : %s :=\n  some (Strings.replacerOf [%s])\n", leanName(n.Name), t.leanType(obj.Type(), n), strings.Join(args, ", "))
+			continue
+		}
+		if t.constRegexps()[obj] {
+			// The proof in the definition shows that the model compiles the
+			// pattern, so a pattern that it does not know fails the build.
+			pattern, _ := regexpInit(t.info, value)
+			name := leanName(n.Name)
+			fmt.Fprintf(&b, "/-- `var %s = regexp.MustCompile(…)` (nothing changes it): the pattern is %s -/\n", n.Name, docPattern(pattern))
+			fmt.Fprintf(&b, "def %s : %s :=\n  Std.regexpConst %s (by decide +kernel)\n", name, t.leanType(obj.Type(), n), atom(stringLit(pattern)))
+			fmt.Fprintf(&b, "\n@[go_simp] theorem %s.ne_nil : %s ≠ none := Std.regexpConst_ne_none _ _\n", name, name)
 			continue
 		}
 		if descriptor, ok := t.reflectInitializer(obj, value); ok {

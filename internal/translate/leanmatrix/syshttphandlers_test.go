@@ -77,6 +77,67 @@ open Go2Lean.Conc
 	checkHTTPSystemLean(t, lean.String())
 }
 
+// A flush always returns: the code after it is reached, and it neither
+// panics nor ends the handler. A write after it still has both outcomes.
+func TestHTTPHandlerFlush(t *testing.T) {
+	const src = `package handlers
+import (
+	"fmt"
+	web "net/http"
+)
+//lean:system
+func Run() {
+	m := web.NewServeMux()
+	m.HandleFunc("/events", func(w web.ResponseWriter, r *web.Request) {
+		w.(web.Flusher).Flush()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, err := fmt.Fprintf(w, "%s", "data")
+		if err != nil {
+			web.Error(w, err.Error(), 500)
+			((w).(web.Flusher)).Flush()
+			_, failed := w.Write([]byte("x"))
+			if failed != nil { return }
+			return
+		}
+		w.(web.Flusher).Flush()
+		_, again := w.Write([]byte("x"))
+		if again != nil {
+			_, lost := w.Write([]byte("x"))
+			if lost != nil { return }
+		} else {
+			_, kept := w.Write([]byte("x"))
+			if kept != nil { return }
+		}
+	})
+	s := &web.Server{Handler: m}
+	_ = s.ListenAndServe()
+}`
+	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lean strings.Builder
+	lean.WriteString(res.Gen)
+	lean.WriteString(`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.Run.system
+  let (states, edges) := graph sys 1000
+  unless edges.isSome do throw (IO.userError "too many states")
+  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a flush reached a bad state")
+  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
+    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
+`)
+	for _, name := range []string{"err", "failed", "again", "lost", "kept"} {
+		before, _, ok := strings.Cut(src, "_, "+name+" :=")
+		if !ok {
+			t.Fatal(name)
+		}
+		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" do throw (IO.userError \"%s is not reached\")\n", strings.Count(before, "\n")+1, name)
+	}
+	checkHTTPSystemLean(t, lean.String())
+}
+
 func TestHTTPBindBeforeBaseContext(t *testing.T) {
 	const src = `package handlers
 import (
@@ -129,4 +190,25 @@ func checkHTTPSystemLean(t *testing.T, lean string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Lean reachability: %v\n%s\n%s", err, out, lean)
 	}
+}
+
+func TestHTTPServerAddress(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "testdata", "syshttpaddr", "input.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := translate.Sources(map[string][]byte{"input.go": src}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHTTPSystemLean(t, res.Gen+`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  for sys in [p.ReadServerAddress.system, p.ReadDefaultAddress.system] do
+    let (states, edges) := graph sys 1000
+    unless edges.isSome do throw (IO.userError "too many states")
+    unless states.any (mainDone sys) do throw (IO.userError "no completed read")
+    if states.any (fun st => st.panicked || deadlocked sys st || cellRaced sys st) then
+      throw (IO.userError "an address read reached a bad state")
+`)
 }
