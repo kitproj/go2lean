@@ -70,7 +70,9 @@ func (t *translator) newNodeUses(fn *types.Func) *nodeUses {
 			u.converted = u.converted || a != b
 		}
 	}
-	u.converted = u.converted || u.reflected && u.retypes && len(t.markedTypes()) > 1
+	// Two types that go into an unsafe.Pointer can be a copy of one pointer over the other. A
+	// node goes into one inside reflect too: reflect.ValueOf(p).UnsafePointer().
+	u.converted = u.converted || len(u.into) > 1 || u.reflected && (u.retypes || len(u.from) > 0) && len(t.markedTypes()) > 1
 	if u.hookCall && u.hookValue {
 		u.unseen = "a function value"
 	}
@@ -324,11 +326,17 @@ func (u *nodeUses) selector(b *bodyFlow, e *ast.SelectorExpr) {
 	}
 }
 
-// markedIn adds to out the marked types whose nodes a value of type ty can reach.
-func markedIn(ty types.Type, out map[*types.TypeName]bool) {
+// markedIn adds to out the marked types whose nodes a value of type ty can reach. An
+// interface can have a node of each type of the package.
+func (t *translator) markedIn(ty types.Type, out map[*types.TypeName]bool) {
 	typesIn(ty, func(ty types.Type) {
 		if n := heapNamed(ty); n != nil {
 			out[n.Obj()] = true
+		}
+		if types.IsInterface(ty) && !isError(ty) {
+			for _, n := range t.markedTypes() {
+				out[n] = true
+			}
 		}
 	})
 }
@@ -389,9 +397,9 @@ func (u *nodeUses) call(b *bodyFlow, c *ast.CallExpr, visit func(*types.Func)) b
 			u.converted = true
 		}
 		if isUnsafePointer(t.typeOf(c)) {
-			markedIn(t.typeOf(c.Args[0]), u.into)
+			t.markedIn(t.typeOf(c.Args[0]), u.into)
 		} else if isUnsafePointer(t.typeOf(c.Args[0])) {
-			markedIn(t.typeOf(c), u.from)
+			t.markedIn(t.typeOf(c), u.from)
 		}
 		if k, ok := t.typeOf(c).Underlying().(*types.Basic); ok && (k.Kind() == types.UnsafePointer || k.Kind() == types.Uintptr) {
 			u.wild = true
