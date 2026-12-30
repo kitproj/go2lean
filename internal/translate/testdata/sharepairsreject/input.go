@@ -1298,3 +1298,43 @@ func SwapGenericMoves() int {
 	t.a[0] = 5
 	return t.c[0]
 }
+
+// The argument of len can read an element, and a function literal reads what its body
+// does (issue #982).
+func AppendThenLenElem() int {
+	a := []string{"a"}
+	x, y := append(a[:0], "ccc"), len(a[0])
+	return len(x) + y
+}
+
+func AppendThenLenIndex() int {
+	a, b := sameInts()
+	r := [][]int{{}, {1}}
+	x, y := append(a[:0], 0), len(r[b[0]])
+	return len(x) + y
+}
+
+func AppendThenLit() int {
+	a := []int{1, 2, 3}
+	x, y := append(a[:0], 5), func() int { return a[0] }()
+	return len(x) + y
+}
+
+func LitThenAppend() int {
+	a, b := sameInts()
+	f, x := func() int { return firstOf(b) }, append(a[:0], 5)
+	return x[0]*10 + f()
+}
+
+func zeros(n int) []int {
+	if n < 0 {
+		return nil
+	}
+	return make([]int, n)
+}
+
+func AppendThenLenCall() int {
+	a := []int{1, 2, 3}
+	x, y := append(a[:0], 5), len(zeros(a[0]))
+	return len(x) + y
+}

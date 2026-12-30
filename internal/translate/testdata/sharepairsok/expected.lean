@@ -79,6 +79,11 @@ structure pairsT where
   r : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type listT struct` -/
+structure listT where
+  a : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `var Quiet` (no function changes it) -/
 def Quiet : (Option ((Slice Int64) → GoM Unit)) :=
   some (fun (v : (Slice Int64)) => do
@@ -982,5 +987,30 @@ def AppendOtherField : GoM Int64 := do
 /-- The contract of `AppendOtherField`. -/
 abbrev AppendOtherField.spec : Prop :=
   ⦃ True ⦄ AppendOtherField ⦃ fun _ => True ⦄
+
+/-- `func AppendAndLenField() int` (input.go:577) -/
+def AppendAndLenField : GoM Int64 := do
+  let t : (Option listT) := some ({ a := (Slice.ofList [1] : (Slice Int64)) } : listT)
+  let x : (Slice Int64) := (← (← ((← Ptr.get t).a).slice 0 0).push 5)
+  let y : Int64 := ((← Ptr.get t).a).len
+  return ((← x.get 0) * (10 : Int64)) + y
+
+/-- The contract of `AppendAndLenField`. -/
+abbrev AppendAndLenField.spec : Prop :=
+  ⦃ True ⦄ AppendAndLenField ⦃ fun _ => True ⦄
+
+/-- `func LitCallThenAppend() int` (input.go:584) -/
+def LitCallThenAppend : GoM Int64 := do
+  let r ← sameInts
+  let a : (Slice Int64) := r.1
+  let b : (Slice Int64) := r.2
+  let y : Int64 := (← (fun (_ : Unit) => do
+      return (← b.get 0)) ())
+  let x : (Slice Int64) := (← (← a.slice 0 0).push 5)
+  return ((← x.get 0) * (10 : Int64)) + y
+
+/-- The contract of `LitCallThenAppend`. -/
+abbrev LitCallThenAppend.spec : Prop :=
+  ⦃ True ⦄ LitCallThenAppend ⦃ fun _ => True ⦄
 
 end sharepairsok

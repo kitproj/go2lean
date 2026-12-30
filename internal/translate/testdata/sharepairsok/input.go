@@ -567,3 +567,22 @@ func AppendOtherField() int {
 	x, y := append(a[:0], 5), t.b[0]
 	return x[0]*10 + y
 }
+
+type listT struct{ a []int }
+
+// The length of a slice is not in its elements, and a literal that is called on the
+// left has run.
+//
+//lean:ensures true
+func AppendAndLenField() int {
+	t := &listT{a: []int{1}}
+	x, y := append(t.a[:0], 5), len(t.a)
+	return x[0]*10 + y
+}
+
+//lean:ensures true
+func LitCallThenAppend() int {
+	a, b := sameInts()
+	y, x := func() int { return b[0] }(), append(a[:0], 5)
+	return x[0]*10 + y
+}
