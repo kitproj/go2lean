@@ -74,7 +74,16 @@ const (
 	sumRes = "#" // a result: "#0"
 	sumOld = "o" // a parameter at the call: "o#0"
 	sumNew = "n" // a parameter that the function writes, after the call: "n#0"
+	// A pair of sumTo and sumFrom is a move in one parameter: after the call, the
+	// memory that was at "f#0" is at "t#0" (issue #963).
+	sumTo   = "t"
+	sumFrom = "f"
 )
+
+// isMove tells if the pair r of a summary is a move in a parameter.
+func isMove(r sharePair) bool {
+	return r.a.path[0][:1] == sumTo || r.a.path[0][:1] == sumFrom
+}
 
 func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *ast.FuncType, inout []int) *pairFlow {
 	fl := &pairFlow{t: t, ids: newShareIDs(), sumIDs: newShareIDs(), overs: map[ast.Stmt]*types.Var{}, noName: map[*types.Var]int{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
@@ -811,7 +820,7 @@ func (fl *pairFlow) instance(c *ast.CallExpr, sum shareState, args []shareVal) s
 	var parts []part
 	generic := fl.genericHolds(c)
 	for _, r := range sum.sorted() {
-		if r.param && !generic {
+		if r.param && !generic || isMove(r) {
 			continue
 		}
 		if !strings.HasPrefix(r.a.path[0], sumRes) {
@@ -1873,6 +1882,7 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 		}
 		if len(fl.t.inoutArgs(c)) > 0 {
 			count++
+			fl.moves(c, s)
 		}
 		s = fl.stores(c, s)
 		return true
@@ -1895,6 +1905,91 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 	return s
 }
 
+// moves adds to s the pairs of two parts of one argument after the call c, which
+// writes the argument and can move the parts: func (t *T) pop() { t.xs = t.xs[1:] }
+// (issue #963). The old pairs stay.
+func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
+	type move struct {
+		to, from sharePlace
+		exact    bool
+	}
+	var ms []move
+	var sum shareState
+	known := false
+	if fn := fl.t.callee(c); fn != nil {
+		sig, _ := fn.Origin().Type().(*types.Signature)
+		if sum, known = fl.summary(c, fn.Origin(), sig); known {
+			var args []shareVal
+			for _, r := range sum.sorted() {
+				if !isMove(r) || r.param && !fl.genericHolds(c) {
+					continue
+				}
+				if r.a.path[0][:1] != sumTo {
+					r = r.flip()
+				}
+				if args == nil {
+					args = fl.args(c, sig)
+				}
+				_, num, _ := strings.Cut(r.a.path[0], "#")
+				k, _ := strconv.Atoi(num)
+				if k >= len(args) {
+					continue
+				}
+				for _, to := range args[k].part(r.a.path[1:]...).leaves {
+					for _, from := range args[k].part(r.b.path[1:]...).leaves {
+						ms = append(ms, move{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0})
+					}
+				}
+			}
+		}
+	}
+	if !known {
+		for _, a := range fl.t.inoutArgs(c) {
+			if p, ok := fl.writePlace(a); ok && fl.holds(fl.typeAt(p)) {
+				ms = append(ms, move{p, p, false})
+			}
+		}
+	}
+	seen := map[*types.Var]bool{}
+	for _, m := range ms {
+		if seen[m.from.v] {
+			continue
+		}
+		seen[m.from.v] = true
+		// after gives the places where the memory at p can be.
+		after := func(p sharePlace) []sharePlace {
+			out := []sharePlace{p}
+			for _, m := range ms {
+				if m.from.v != p.v || !comparablePaths(m.from.path, p.path) {
+					continue
+				}
+				if m.exact && len(p.path) >= len(m.from.path) {
+					out = append(out, m.to.at(p.path[len(m.from.path):]...))
+				} else {
+					out = append(out, m.to)
+				}
+			}
+			return out
+		}
+		for _, r := range s.sortedOf(m.from.v) {
+			if r.a.v != r.b.v {
+				continue // calls has these
+			}
+			r.param = fl.onlyParam(r)
+			as, bs := after(r.a), after(r.b)
+			r.exact, r.aLong, r.bLong = false, true, true
+			for i, a := range as {
+				for j, b := range bs {
+					if i+j > 0 {
+						r.a, r.b = a, b
+						s.add(fl.ids, r)
+					}
+				}
+			}
+		}
+	}
+}
+
 // stores gives the state after the call c of a function that puts the memory
 // of a parameter into another one, as Push of a Stack[T] does. The function
 // itself is not translated if it does so for a type that holds memory
@@ -1911,7 +2006,7 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 	}
 	var args []shareVal
 	for _, r := range sum.sorted() {
-		if r.a.path[0][0] == '#' || r.b.path[0][0] == '#' || r.param && !fl.genericHolds(c) {
+		if r.a.path[0][0] == '#' || r.b.path[0][0] == '#' || isMove(r) || r.param && !fl.genericHolds(c) {
 			continue // the results: see instance
 		}
 		if args == nil {
@@ -2022,6 +2117,12 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 		r.param = fl.onlyParam(r)
 		if a[0] == '#' || b[0] == '#' || (a[0] == 'n' || b[0] == 'n') && !own(r.a.v, r.b.v) && !own(r.b.v, r.a.v) {
 			r.a, r.b = sharePlace{path: joinPath([]string{a}, r.a.path)}, sharePlace{path: joinPath([]string{b}, r.b.path)}
+			fl.sum.add(fl.sumIDs, r)
+		} else if (a[0] == 'n' || b[0] == 'n') && !(r.exact && samePath(r.a.path, r.b.path)) {
+			if a[0] != 'n' {
+				r, a, b = r.flip(), b, a
+			}
+			r.a, r.b = sharePlace{path: joinPath([]string{sumTo + a[1:]}, r.a.path)}, sharePlace{path: joinPath([]string{sumFrom + b[1:]}, r.b.path)}
 			fl.sum.add(fl.sumIDs, r)
 		}
 	}

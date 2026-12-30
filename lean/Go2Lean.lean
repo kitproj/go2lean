@@ -47,6 +47,7 @@ import Go2Lean.FmtError
 import Go2Lean.ParseLiteral
 import Go2Lean.Sys
 import Go2Lean.Os
+import Go2Lean.Host
 import Go2Lean.NotExist
 import Go2Lean.FilepathAbs
 import Go2Lean.LogInputs

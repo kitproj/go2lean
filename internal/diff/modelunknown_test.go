@@ -161,10 +161,10 @@ func TestFixedPlaceholders(t *testing.T) {
 	slices.Sort(fixed)
 	// Only the constants: a stand-in that ignores the arguments of its
 	// function uses placeholderOn, which is printed at each call (#660).
-	if want := []string{"environList", "flagArgList", "flagParseExit", "osArgs"}; !slices.Equal(fixed, want) {
+	if want := []string{"cpuCount", "environList", "flagArgList", "flagParseExit", "goVersionText", "osArgs"}; !slices.Equal(fixed, want) {
 		t.Errorf("fixed placeholders %v, want %v", fixed, want)
 	}
-	for _, p := range []string{"parseFloatError", "parseFloatValue", "envText", "nanBits64", "extremeDate", "erfValue", "bytes.Buffer.Grow", "sprintfOther", "sprintOther", "sprintlnOther", "errorfOther", "powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest", "readerAbort", "fileBytes"} {
+	for _, p := range []string{"parseFloatError", "parseFloatValue", "envText", "nanBits64", "extremeDate", "erfValue", "bytes.Buffer.Grow", "sprintfOther", "sprintOther", "sprintlnOther", "errorfOther", "powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest", "readerAbort", "fileBytes", "globNames", "lookPathText", "stackText", "tempDirText"} {
 		if lib.fixed[p] {
 			t.Errorf("%s is fixed", p)
 		}
