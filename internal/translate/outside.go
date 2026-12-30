@@ -135,7 +135,7 @@ func taggedImports(path, name string) []string {
 			if g.Pos() > f.Package || !constraint.IsGoBuild(c.Text) {
 				continue
 			}
-			if x, err := constraint.Parse(c.Text); err == nil && !x.Eval(func(tag string) bool { return tag != "ignore" }) && x.Eval(func(string) bool { return true }) {
+			if x, err := constraint.Parse(c.Text); err == nil && !canBuild(x, true) {
 				return nil
 			}
 		}
@@ -147,6 +147,23 @@ func taggedImports(path, name string) []string {
 		}
 	}
 	return out
+}
+
+// canBuild tells if a build without the tag ignore can have a file with the
+// constraint x: each other tag can be set or not, so it has the value want, which
+// a ! turns around. go mod tidy has the same rule (cmd/go/internal/imports).
+func canBuild(x constraint.Expr, want bool) bool {
+	switch x := x.(type) {
+	case *constraint.TagExpr:
+		return x.Tag != "ignore" && want
+	case *constraint.NotExpr:
+		return !canBuild(x.X, !want)
+	case *constraint.AndExpr:
+		return canBuild(x.X, want) && canBuild(x.Y, want)
+	case *constraint.OrExpr:
+		return canBuild(x.X, want) || canBuild(x.Y, want)
+	}
+	return true
 }
 
 // listable tells if the go command can have a package with this import path in
