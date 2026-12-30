@@ -620,10 +620,9 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 	if fn == nil {
 		return
 	}
-	if t.shareSums == nil {
-		return
-	}
-	if sum, _ := t.shareSums.of(fn); sum == nil {
+	// shareSumOf computes the summaries if no function before this one did: the
+	// order of the declarations does not change what is refused (issue #1020).
+	if sum, _ := t.shareSumOf(fn); sum == nil {
 		return
 	} else if _, _, ok := selfShares(sum); !ok {
 		return
