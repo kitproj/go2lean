@@ -568,48 +568,22 @@ func RangeOfLiteral() int {
 	return 1
 }
 
-// The deferred calls run from the last one to the first.
+// A deferred call of a function does not count as a Lock.
+
+func (s *S) size() int { return s.n }
+
+func DeferReader() int { // there is no Lock
+	s := &S{n: 1}
+	defer s.mu.Unlock()
+	defer s.size()
+	return 1
+}
 
 func lockMutex(mu *sync.Mutex) { mu.Lock() }
 
-func nothing() {}
-
-func DeferLockLate() int { // the Unlock runs before the Lock
+func DeferLock() int { // right in Go: go2lean does not look into lockMutex
 	mu := &sync.Mutex{}
-	defer lockMutex(mu)
-	defer mu.Unlock()
-	return 1
-}
-
-func DeferNoLock() int { // the function has no mutex
-	mu := &sync.Mutex{}
-	defer mu.Unlock()
-	defer nothing()
-	return 1
-}
-
-func DeferTwoUnlocks() int { // one Lock is not enough
-	mu := &sync.Mutex{}
-	defer mu.Unlock()
 	defer mu.Unlock()
 	defer lockMutex(mu)
-	return 1
-}
-
-func DeferHeld() int { // the second Lock waits forever
-	mu := &sync.Mutex{}
-	mu.Lock()
-	defer mu.Lock()
-	defer lockMutex(mu)
-	return 1
-}
-
-func lockRW(mu *sync.RWMutex) { mu.Lock() }
-
-func DeferTwoKinds() int { // no state of the mutex is right for the two
-	mu := &sync.RWMutex{}
-	defer mu.RUnlock()
-	defer mu.Unlock()
-	defer lockRW(mu)
 	return 1
 }

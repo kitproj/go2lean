@@ -164,8 +164,7 @@ type mutexCase struct {
 	start lockState // the state when the function starts, or lockNew
 	now   lockState
 	// deferred has the methods of the deferred calls, with a space before
-	// each, in the order of the defer statements, and deferredCall for another
-	// call that can lock or unlock the mutex.
+	// each, in the order of the defer statements.
 	deferred string
 	// escaped tells that a function can have the new value: a call can lock it.
 	escaped bool
@@ -921,7 +920,6 @@ func (w *mutexWalk) stmt(s ast.Stmt, st mutexState) mutexState {
 			w.deferOp(s, k, m, st)
 		} else {
 			w.uses(s, st)
-			w.deferCall(st)
 		}
 	case *ast.GoStmt, *ast.SendStmt:
 		w.uses(s, st)
@@ -1404,51 +1402,6 @@ func (w *mutexWalk) deferOp(at *ast.DeferStmt, k *mutexKey, method string, st mu
 	w.mayPanic(at.Pos(), st)
 }
 
-// deferredCall is a deferred call of a function in mutexCase.deferred.
-const deferredCall = "call"
-
-// deferCall adds a deferred call of a function to the cases of the new values
-// that escaped: the function can lock them, as in uses. It runs before the calls
-// that are deferred already, so it does not matter if there are none.
-func (w *mutexWalk) deferCall(st mutexState) {
-	if slices.ContainsFunc(w.targets, func(t *jumpFrame) bool { return t.loop }) {
-		return // as in deferOp
-	}
-	for id := range st {
-		cases := map[mutexCase]bool{}
-		for c := range st[id] {
-			if c.escaped && c.deferred != "" && !strings.HasSuffix(c.deferred, " "+deferredCall) {
-				c.deferred += " " + deferredCall
-			}
-			cases[c] = true
-		}
-		st[id] = cases
-	}
-}
-
-// runDeferred runs the deferred calls from the state now, the last one first,
-// and gives the one that is wrong, and why. A function that can have a free
-// mutex can give it each state (uses), so one that is right is enough.
-func runDeferred(now lockState, calls []string) (method, why string) {
-	for i, m := range slices.Backward(calls) {
-		if m != deferredCall {
-			if now, why = now.after(m); why != "" {
-				return m, why
-			}
-			continue
-		}
-		if now != lockFree {
-			continue
-		}
-		for _, s := range startStates {
-			if _, w := runDeferred(s, calls[:i]); w == "" {
-				return "", ""
-			}
-		}
-	}
-	return "", ""
-}
-
 // mayPanic checks the deferred calls at a point where a later panic would run
 // them, if a contract can say what is true after the panic.
 func (w *mutexWalk) mayPanic(at token.Pos, st mutexState) {
@@ -1463,11 +1416,15 @@ func (w *mutexWalk) atReturn(st mutexState, at token.Pos, what string) {
 	for _, id := range slices.Sorted(maps.Keys(st)) {
 		k, call := w.keys[id], map[mutexCase]string{}
 		c, why, paths, bad := w.step(at, k, st, func(c mutexCase) (mutexCase, string) {
-			m, why := runDeferred(c.now, strings.Fields(c.deferred))
-			if why != "" {
-				call[c] = m
+			now := c.now
+			for _, m := range slices.Backward(strings.Fields(c.deferred)) {
+				var why string
+				if now, why = now.after(m); why != "" {
+					call[c] = m
+					return c, why
+				}
 			}
-			return c, why
+			return c, ""
 		})
 		if !bad {
 			continue
