@@ -46,6 +46,106 @@ func (b *bodyFlow) findLate() {
 	})
 }
 
+// canRunLate tells if a function value that the body keeps somewhere can run after the return:
+// the body has late code, or it gives a value that can hold a function to a function of the
+// program that has some (w := &W{f}; w.Go()).
+func (b *bodyFlow) canRunLate() bool {
+	if len(b.late) > 0 {
+		return true
+	}
+	if b.givesLate == 0 {
+		b.givesLate = 1
+		t := b.t
+		ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || t.info.Types[c.Fun].IsType() || t.info.Types[c.Fun].IsBuiltin() {
+				return true
+			}
+			if slices.ContainsFunc(recvArgs(t, c), func(a ast.Expr) bool {
+				ty := t.typeOf(a)
+				return holdsCode(ty) || t.holdsInterface(ty)
+			}) && t.startsLate(c) {
+				b.givesLate = 2
+			}
+			return true
+		})
+	}
+	return b.givesLate == 2
+}
+
+// startsLate tells if the call c can run a function of the program that has late code, itself
+// or in a function that it calls.
+func (t *translator) startsLate(c *ast.CallExpr) bool {
+	t.findLateFuncs()
+	id := identOf(ast.Unparen(c.Fun))
+	if id == nil {
+		return false
+	}
+	return slices.ContainsFunc(t.funcsOf(id), t.runsLateFunc)
+}
+
+// findLateFuncs finds the functions of the package that have late code, themselves or in a
+// function that they call.
+func (t *translator) findLateFuncs() {
+	if t.lateFuncs == nil {
+		t.lateFuncs = map[*types.Func]bool{}
+		calls := map[*types.Func][]*types.Func{}
+		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+			if fd.Body == nil {
+				return
+			}
+			t.lateFuncs[fn] = len(t.newBodyFlow(fd).late) > 0
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				for _, g := range t.funcsOf(id) {
+					if g.Pkg() == t.pkg {
+						calls[fn] = append(calls[fn], g)
+					} else if t.runsLateFunc(g) {
+						t.lateFuncs[fn] = true
+					}
+				}
+				return true
+			})
+		})
+		for changed := true; changed; {
+			changed = false
+			for fn, gs := range calls {
+				if !t.lateFuncs[fn] && slices.ContainsFunc(gs, func(g *types.Func) bool { return t.lateFuncs[g] }) {
+					t.lateFuncs[fn], changed = true, true
+				}
+			}
+		}
+	}
+}
+
+// runsLateFunc tells if the function fn of the program has late code (startsLate).
+func (t *translator) runsLateFunc(fn *types.Func) bool {
+	if fn.Pkg() == t.pkg {
+		return t.lateFuncs[fn]
+	}
+	late, known := t.depFactsOf(fn.Pkg()).lateFuncs[funcKey(fn)]
+	return late || !known
+}
+
+// funcsOf gives the functions of the program that id can name: for a method of an interface,
+// each method with its name.
+func (t *translator) funcsOf(id *ast.Ident) []*types.Func {
+	fn, ok := t.info.Uses[id].(*types.Func)
+	if !ok {
+		return nil
+	}
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
+		return t.namedMethods(fn.Name())
+	}
+	if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+		return []*types.Func{fn.Origin()}
+	}
+	return nil
+}
+
 // waitedWrites tells if a goroutine that the body waits for can write memory
 // or state that is not its own. After a panic the body does not wait.
 func (b *bodyFlow) waitedWrites() (writes bool) {
@@ -511,7 +611,7 @@ func (b *bodyFlow) isWait(s ast.Stmt, v *types.Var) bool {
 // variable that the caller can have too: in a result, or in a place that
 // keeps it.
 func (b *bodyFlow) lateLocals() bool {
-	if len(b.late) == 0 {
+	if !b.canRunLate() {
 		return false
 	}
 	params := allParams(b.t.funcObj(b.fd).Type().(*types.Signature))

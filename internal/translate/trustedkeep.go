@@ -604,7 +604,7 @@ func (b *bodyFlow) at(e ast.Expr, use memUse) memUse {
 			use |= usedLater
 		case runsKept:
 			use |= usedKeep
-			if len(b.late) > 0 {
+			if b.canRunLate() {
 				use |= usedLater // a goroutine can get the literal from where it is
 			}
 		}

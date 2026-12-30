@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,16 @@ func TestTrustedLateForms(t *testing.T) {
 		{"m := map[int]func(){0: q.Do}; go m[0]() }", true},
 		{"x := struct{ f func() }{q.Do}; go x.f() }", true},
 		{"run(q.Do) }\n\n//lean:trusted\nfunc run(f func()) { go f() }", true},
+		{"w := &W{q.Do}; w.Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
+		{"w := &W{func() { q.n = 7 }}; w.Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
+		{"w := &W{}; w.f = q.Do; w.Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }", true},
+		{"w := &W{q.Do}; gof(w.f) }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc gof(f func()) { go f() }", true},
+		{"w := &W{q.Do}; late(w.f) }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc late(f func()) { time.AfterFunc(1, f) }", true},
+		{"gowp(&W{q.Do}) }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc gowp(w *W) { go w.f() }", true},
+		{"gowp(&W{q.Do}) }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc gowp(w *W) { gow(w) }\n\n//lean:trusted\nfunc gow(w *W) { go w.f() }", true},
+		{"var g goer = &W{q.Do}; g.Go() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }\n\ntype goer interface{ Go() }", true},
+		{"w := &W{q.Do}; w.now() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) now() { w.f() }", false},
+		{"w := &W{q.Do}; w.f(); other() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc other() { go println(1) }", false},
 		{"f := q.Do; f() }", false},
 		{"f := q.Do; defer f() }", false},
 		{"f := q.Do; f(); go func() { println(1) }() }", false},
@@ -56,5 +67,23 @@ func TestTrustedLateForms(t *testing.T) {
 		if got := err != nil && strings.Contains(err.Error(), "(issue #906)"); got != tc.bad {
 			t.Errorf("%s\n\terror = %v, want an error of issue #906: %v", tc.body, err, tc.bad)
 		}
+	}
+}
+
+// TestTrustedLateDep has a trusted function that gives a function in a struct to another
+// package, which calls it in a goroutine or before it returns (issue #906).
+func TestTrustedLateDep(t *testing.T) {
+	const p = "\n\nimport \"m/dep\"\n\ntype Q struct{ n int }\n\nfunc (q *Q) Do() { q.n = 7 }\n\n//lean:trusted\n//lean:requires q != nil\n//lean:ensures q != nil\nfunc F(q *Q) { w := &dep.W{F: q.Do}; w."
+	dir := writeFiles(t, map[string]string{
+		"go.mod":   "module m\n\ngo 1.24\n",
+		"dep/d.go": "package dep\n\ntype W struct{ F func() }\n\nfunc (w *W) Go() { start(w) }\n\nfunc start(w *W) { go w.F() }\n\nfunc (w *W) Now() { w.F() }\n",
+		"p/p.go":   "package p" + p + "Go() }\n",
+		"q/q.go":   "package q" + p + "Now() }\n",
+	})
+	if _, err := Dir(filepath.Join(dir, "p"), Options{}); err == nil || !strings.Contains(err.Error(), "(issue #906)") {
+		t.Errorf("Go: error = %v", err)
+	}
+	if _, err := Dir(filepath.Join(dir, "q"), Options{}); err != nil && strings.Contains(err.Error(), "(issue #906)") {
+		t.Errorf("Now: error = %v", err)
 	}
 }

@@ -176,8 +176,9 @@ type bodyFlow struct {
 	followed *types.Var
 	// pass is the last pass of findParamUses that ran the body, and asked are
 	// the functions whose uses it asked for.
-	pass  int
-	asked map[*types.Func]bool
+	pass      int
+	asked     map[*types.Func]bool
+	givesLate uint8 // of canRunLate: 1 if not, 2 if it can
 }
 
 func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
@@ -1230,7 +1231,7 @@ func (b *bodyFlow) method(sel *ast.SelectorExpr, e ast.Expr, st flowState, flow 
 	}
 	c, ok := b.parent[fun].(*ast.CallExpr)
 	if !ok || c.Fun != fun {
-		if when := b.valueRuns(fun); when == runsLate || when == runsKept && len(b.late) > 0 {
+		if when := b.valueRuns(fun); when == runsLate || when == runsKept && b.canRunLate() {
 			return b.lost() | usedLater // as at says for a function literal
 		}
 		return b.lost()
