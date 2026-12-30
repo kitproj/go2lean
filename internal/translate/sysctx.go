@@ -288,7 +288,7 @@ func (t *translator) contextErrChanges(at ast.Node) {
 	}
 }
 
-// systemErrModuleWrite finds syntax that changes a standard-library error in
+// systemErrModuleWrite finds syntax that changes a standard-library variable in
 // a file of the module, including importers outside the translated package, or
 // in a package that these files import, also of another module.
 func (t *translator) systemErrModuleWrite(path string, names map[string]int) string {
@@ -311,6 +311,11 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 				as = imp.Name.Name
 			}
 			ws := contextErrWrites(f, func(e ast.Expr) string {
+				if path == "os" {
+					if ptr, ok := ast.Unparen(e).(*ast.StarExpr); ok {
+						e = ptr.X
+					}
+				}
 				id, _ := ast.Unparen(e).(*ast.Ident)
 				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
 					if x, ok := sel.X.(*ast.Ident); ok && x.Name == as {
