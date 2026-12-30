@@ -211,6 +211,8 @@ type placeFinder struct {
 	t    *translator
 	src  map[types.Object][]ast.Expr // of valueSources
 	path map[types.Object]bool
+	none bool // the pointer can be nil, or a constant
+	away bool // the code adds a number that is no constant to a pointer that can be nil
 	loop bool // a variable gets its value from itself, so each offset is possible
 }
 
@@ -231,7 +233,8 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 	t := p.t
 	e = ast.Unparen(e)
 	if isNil(t.info, e) || t.info.Types[e].Value != nil {
-		return nil // no memory: checkTrustedForge looks at a number that is not a constant
+		p.none = true
+		return nil // no memory: see fromNil, and forgesHere for a number that is not a constant
 	}
 	unknown := []memPlace{{}}
 	ptr, typed := t.typeOf(e).Underlying().(*types.Pointer)
@@ -249,7 +252,7 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 		}
 		if t.isUnsafeCall(x, "Add") {
 			off, mod := p.offset(x.Args[1])
-			return move(p.at(x.Args[0]), off, mod)
+			return p.step(x.Args[0], off, mod)
 		}
 	case *ast.BinaryExpr:
 		a, b := x.X, x.Y
@@ -259,14 +262,17 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 		off, mod := p.offset(b)
 		switch x.Op {
 		case token.ADD:
-			return move(p.at(a), off, mod)
+			return p.step(a, off, mod)
 		case token.SUB:
-			return move(p.at(a), -off, mod)
+			return p.step(a, -off, mod)
 		}
-		return move(p.at(a), 0, 1)
+		return p.step(a, 0, 1)
 	case *ast.Ident:
 		o := t.info.Uses[x]
 		vs := p.src[o]
+		if o != nil && t.zeroVars[o] {
+			p.none = true
+		}
 		if o == nil || len(vs) == 0 {
 			return unknown
 		}
@@ -285,6 +291,7 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 		}
 		if !typed && !isUnsafePointer(t.typeOf(x)) {
 			out = move(out, 0, 1) // valueSources leaves out u += 8
+			p.away = p.away || p.none && t.steppedVars[o]
 		}
 		if len(out) > maxPlaces {
 			return []memPlace{{}}
@@ -292,6 +299,24 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 		return out
 	}
 	return unknown
+}
+
+// step gives the places at an offset from the pointer e.
+func (p *placeFinder) step(e ast.Expr, off, mod int64) []memPlace {
+	none := p.none
+	p.none = false
+	out := move(p.at(e), off, mod)
+	p.away = p.away || p.none && mod != 0
+	p.none = p.none || none
+	return out
+}
+
+// fromNil tells if the pointer e, or the number e of one, can be a number that is no constant
+// and that the code added to a nil pointer. It does not see that a field or a parameter is nil.
+func (t *translator) fromNil(e ast.Expr, src map[types.Object][]ast.Expr) bool {
+	p := &placeFinder{t: t, src: src, path: map[types.Object]bool{}}
+	p.at(e)
+	return p.away
 }
 
 // of gives the places of the operand e of &e. A field is a place in its struct, since code can

@@ -118,9 +118,31 @@ func TestTrustedForge(t *testing.T) {
 		{"func T(p *node) int { return (*other)(unsafe.Pointer(p)).n }\n\ntype node struct { next *node; n int }\n\ntype other struct { next *other; n int }", false},
 		{"func T(a [2]uint64) byte { return (*[16]byte)(unsafe.Pointer(&a))[9] }", false},
 
+		// A nil pointer plus a number.
+		{"func T(a int) { *(*byte)(unsafe.Add(unsafe.Pointer(nil), a)) = 7 }", true},
+		{"func T(a int) { *(*byte)(unsafe.Add(nil, a)) = 7 }", true},
+		{"func T(a int) { *(*byte)(unsafe.Add(unsafe.Pointer(uintptr(0)), a)) = 7 }", true},
+		{"func T(a int) { p := (*byte)(nil); *(*byte)(unsafe.Add(unsafe.Pointer(p), a)) = 7 }", true},
+		{"func T(a int) { var p *byte; *(*byte)(unsafe.Add(unsafe.Pointer(p), a)) = 7 }", true},
+		{"func T(a int) { var p unsafe.Pointer; q := unsafe.Add(p, a); poke(q) }\n\nfunc poke(p unsafe.Pointer) {}", true},
+		{"func T(a int) { var p *byte; u := uintptr(unsafe.Pointer(p)); *(*byte)(unsafe.Pointer(u + uintptr(a))) = 7 }", true},
+		{"func T(a int) { var p *byte; u := uintptr(unsafe.Pointer(p)); u += uintptr(a); *(*byte)(unsafe.Pointer(u)) = 7 }", true},
+		{"func T(a int) { p := unsafe.Pointer(nil); for range a { p = unsafe.Add(p, a) }; *(*byte)(p) = 7 }", true},
+		{"func T(a int) { sort.Sort(L{a, a}) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { var s sort.Interface = L{a, a}; sort.Sort(s) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { f := sort.Sort; f(L{a, a}) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { defer sort.Sort(L{a, a}) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { reflect.ValueOf(L{a, a}).Method(1).Call(nil) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { put(L{a, a}) }\n\nfunc put(s sort.Interface) { sort.Sort(s) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a int) { put(L{a, a}) }\n\nfunc put[X sort.Interface](s X) { sort.Sort(s) }\n\ntype L []int\n\nfunc (l L) Len() int { return len(l) }\n\nfunc (l L) Swap(i, j int) {}\n\nfunc (l L) Less(i, j int) bool { *(*byte)(unsafe.Pointer(uintptr(l[0]))) = 7; return false }", true},
+		{"func T(a uintptr) { log.Print(a) }\n\ntype W struct{ u uintptr }\n\nfunc (w *W) Write(b []byte) (int, error) { *(*byte)(unsafe.Pointer(w.u)) = 7; return 0, nil }\n\nfunc init() { log.SetOutput(&W{}) }", true},
+		{"func T(s []int) { sort.Sort(sort.IntSlice(s)) }", false},
+		{"func T(a int) int { p := new([8]byte); return int(*(*byte)(unsafe.Add(unsafe.Pointer(p), a))) }", false},
+		{"func T(s []byte, i int) { p := unsafe.Pointer(&s[0]); *(*byte)(unsafe.Add(p, i)) = 1 }", false},
+
 		{"func T(f float64) uint64 { return *(*uint64)(unsafe.Pointer(&f)) }", false},
 	} {
-		src := "package p\n\nimport (\n\t\"reflect\"\n\t\"sync/atomic\"\n\t\"unsafe\"\n)\n\nvar _ = reflect.ValueOf\n\nvar _ atomic.Uintptr\n\nvar _ unsafe.Pointer\n\nvar keep uint64\n\n" +
+		src := "package p\n\nimport (\n\t\"log\"\n\t\"reflect\"\n\t\"sort\"\n\t\"sync/atomic\"\n\t\"unsafe\"\n)\n\nvar _ = reflect.ValueOf\n\nvar _ = sort.Ints\n\nvar _ = log.Print\n\nvar _ atomic.Uintptr\n\nvar _ unsafe.Pointer\n\nvar keep uint64\n\n" +
 			"//lean:trusted\n//lean:ensures true\n" + tc.code + "\n\n//lean:ensures true\nfunc Keep() { keep = 1 }\n"
 		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
 		if got := err != nil && strings.Contains(err.Error(), "(issue #910)"); got != tc.bad {
@@ -138,11 +160,13 @@ func TestTrustedForgeDep(t *testing.T) {
 		"dep/v.go": "package dep\n\nvar Var = poke\n\ntype I interface{ Poke(a uintptr) }\n\ntype impl struct{}\n\nfunc (impl) Poke(a uintptr) { poke(a) }\n\nfunc New() I { return impl{} }\n",
 		"q/q.go":   "package q\n\nimport \"m/dep\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.Var(uintptr(a)) }\n",
 		"r/r.go":   "package r\n\nimport \"m/dep\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.New().Poke(uintptr(a)) }\n",
+		"dep/s.go": "package dep\n\ntype S interface{ Hit() }\n\nfunc Do(s S) { s.Hit() }\n",
+		"s/s.go":   "package s\n\nimport (\n\t\"m/dep\"\n\t\"unsafe\"\n)\n\ntype H int\n\n\nfunc (h H) Hit() { *(*byte)(unsafe.Pointer(uintptr(h))) = 7 }\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.Do(H(a)) }\n",
 		"p/p.go":   "package p\n\nimport \"m/dep\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(a int) { dep.Poke(uintptr(a)) }\n",
 	})
-	for _, p := range []string{"p", "q", "r"} {
+	for _, p := range []string{"p", "q", "r", "s"} {
 		_, err := Dir(filepath.Join(dir, p), Options{})
-		if err == nil || !strings.Contains(err.Error(), "(unsafe.Pointer of a number at d.go:7)") {
+		if err == nil || !strings.Contains(err.Error(), "(unsafe.Pointer of a number at ") {
 			t.Errorf("%s: error = %v", p, err)
 		}
 	}
@@ -180,6 +204,9 @@ func TestTrustedTextBytes(t *testing.T) {
 		{"func T(s []byte) { " + x + "u := uintptr(unsafe.Pointer(unsafe.StringData(x))); *(*byte)(unsafe.Pointer(u)) = 7 }", true},
 
 		{"func T(s string) uintptr { return uintptr(unsafe.Pointer(unsafe.StringData(s))) }", false},
+		{"func T(s string, i int) uint64 { return *(*uint64)(unsafe.Add(unsafe.Pointer(unsafe.StringData(s)), i)) }", false},
+		{"func T(s string, i int) uint64 { p := unsafe.Pointer(unsafe.StringData(s)); q := unsafe.Add(p, i); return *(*uint64)(q) }", false},
+		{"func T(s []byte, i int) { " + x + "p := unsafe.Pointer(unsafe.StringData(x)); q := unsafe.Add(p, i); *(*uint64)(q) = 7 }", true},
 		{"func T(s string) byte { return *unsafe.StringData(s) }", false},
 		{"func T(s string) byte { return unsafe.Slice(unsafe.StringData(s), len(s))[0] }", false},
 		{"func T(s string) uint64 { b := unsafe.Slice(unsafe.StringData(s), len(s)); h := uint64(0); for _, c := range b { h = h*31 + uint64(c) }; return h }", false},

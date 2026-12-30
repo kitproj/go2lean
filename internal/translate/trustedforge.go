@@ -6,7 +6,9 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
+	"strings"
 )
 
 // Pointers that a //lean:trusted function makes from a number (issue #910).
@@ -20,7 +22,8 @@ import (
 //   - unsafe.Pointer(u) for a number u, unless u comes from a pointer in the same function,
 //     as in unsafe.Pointer(uintptr(p) + 8);
 //   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer where a has a number, or the other
-//     way round if the code can write through it: see trustedlayout.go.
+//     way round if the code can write through it: see trustedlayout.go;
+//   - an offset that is no constant from a nil pointer: unsafe.Add(nil, a) is a.
 //
 // A write of the bytes of a string is an error in the same way: *(*string)(unsafe.Pointer(&s))
 // has the memory of s, and the model gives a string no memory.
@@ -232,6 +235,12 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 		}
 		switch n := n.(type) {
 		case *ast.CallExpr:
+			for _, m := range t.argMethods(n) {
+				name(n, m)
+			}
+			if t.isUnsafeCall(n, "Add") && t.fromNil(n, src) {
+				found(n, "an offset from a nil pointer")
+			}
 			if t.isUnsafeCall(n, "Slice") {
 				// The memory after the first element can be another field.
 				length := int64(1) << 40
@@ -252,6 +261,8 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 			case isUnsafePointer(to) && isUintptr(from):
 				if t.info.Types[n.Args[0]].Value == nil && !t.fromPointer(n.Args[0], src, map[types.Object]bool{}) {
 					found(n, "unsafe.Pointer of a number")
+				} else if t.fromNil(n.Args[0], src) {
+					found(n, "an offset from a nil pointer")
 				}
 			case isUnsafePointer(from):
 				if p, ok := to.Underlying().(*types.Pointer); ok {
@@ -261,6 +272,15 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 				}
 			}
 		case *ast.Ident:
+			if lib := t.runsLibrary(n); lib != 0 {
+				for _, r := range t.registered {
+					if r.lib&lib != 0 {
+						for _, m := range t.methodsOf(r.use) {
+							name(n, m) // log.Print calls the Write that log.SetOutput got
+						}
+					}
+				}
+			}
 			fn, ok := t.info.Uses[n].(*types.Func)
 			if !ok {
 				break
@@ -284,10 +304,48 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 	return out, names, values
 }
 
+// argMethods gives the methods of the program that the function of the call c can call because
+// it gets a value that has them: Less in sort.Sort(x), or MarshalJSON in json.Marshal(x). If it
+// gets an interface, the value can have each type.
+func (t *translator) argMethods(c *ast.CallExpr) []*types.Func {
+	u := newStateUse()
+	if fn := t.callee(c); fn != nil && t.isDep(fn.Pkg()) {
+		// The other package does not know the types of this one.
+		for _, a := range recvArgs(t, c) {
+			if t.holdsInterface(t.typeOf(a)) {
+				u.dynamic[anyMethod] = true
+			}
+			t.dynMethods(t.typeOf(a), func(m *types.Func) { u.calls[m] = true })
+		}
+	} else {
+		t.argsState(u, c)
+	}
+	return t.methodsOf(u)
+}
+
+// methodsOf gives the functions of the program that code with the use u calls.
+func (t *translator) methodsOf(u *stateUse) (out []*types.Func) {
+	if len(u.dynamic) > 0 {
+		t.namedMethods("") // finds them all
+		for _, name := range slices.Sorted(maps.Keys(t.methodsNamed)) {
+			if canCall(u.dynamic, name) {
+				out = append(out, t.methodsNamed[name]...)
+			}
+		}
+	}
+	n := len(out)
+	out = slices.AppendSeq(out, maps.Keys(u.calls))
+	slices.SortFunc(out[n:], func(f, g *types.Func) int { return strings.Compare(f.FullName(), g.FullName()) })
+	return out
+}
+
 // valueSources gives the values that the body of fd assigns to each local variable. A
 // variable that gets a value in another way has a nil in the list.
 func (t *translator) valueSources(fd *ast.FuncDecl) map[types.Object][]ast.Expr {
 	out := map[types.Object][]ast.Expr{}
+	if t.zeroVars == nil {
+		t.zeroVars, t.steppedVars = map[types.Object]bool{}, map[types.Object]bool{}
+	}
 	add := func(l, r ast.Expr) {
 		if id, ok := ast.Unparen(l).(*ast.Ident); ok {
 			if o := t.info.ObjectOf(id); o != nil {
@@ -314,6 +372,9 @@ func (t *translator) valueSources(fd *ast.FuncDecl) map[types.Object][]ast.Expr 
 				switch {
 				case n.Tok != token.ASSIGN && n.Tok != token.DEFINE:
 					// u += 8 keeps what u is.
+					if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+						t.steppedVars[t.info.ObjectOf(id)] = true
+					}
 				case len(n.Lhs) == len(n.Rhs):
 					add(l, n.Rhs[i])
 				default:
@@ -326,6 +387,8 @@ func (t *translator) valueSources(fd *ast.FuncDecl) map[types.Object][]ast.Expr 
 					add(id, n.Values[i])
 				} else if len(n.Values) > 0 {
 					add(id, nil)
+				} else {
+					t.zeroVars[t.info.Defs[id]] = true
 				}
 			}
 		case *ast.RangeStmt:
