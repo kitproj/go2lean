@@ -325,3 +325,33 @@ func MinusTwo() {
 		close(out)
 	}
 }
+
+func doneTwice(wg *sync.WaitGroup) {
+	wg.Done()
+	wg.Done()
+}
+
+// CalledDone: one goroutine calls Done two times, in a function that it calls.
+//
+//lean:system
+func CalledDone() {
+	jobs := make(chan int, 2)
+	out := make(chan int, 1)
+	never := make(chan int)
+	jobs <- 1
+	jobs <- 0
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { doneTwice(&wg) }()
+	wg.Add(1)
+	go func() {
+		out <- 1
+		<-jobs
+		<-never
+		wg.Done()
+	}()
+	wg.Wait()
+	if v := <-jobs; v == 0 {
+		close(out)
+	}
+}
