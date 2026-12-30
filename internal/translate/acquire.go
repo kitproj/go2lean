@@ -20,12 +20,12 @@ import (
 // that can acquire something like that, itself or in a function that it calls, and
 // checkAcquires rejects a call of one in a function that can reach shared memory.
 //
-// In a //lean:trusted function, and in a function that only such a function calls, a channel, a
-// sync.WaitGroup, a sync.Once and a sync.Cond count too. What the body makes itself does not:
-// then the other goroutine is its own.
+// In a //lean:trusted function a channel, a sync.WaitGroup, a sync.Once and a sync.Cond count
+// too, and in a function that it calls if they come from outside of that function. What the
+// body makes itself does not: then the other goroutine is its own.
 //
-// Not seen: a function of the library or of another module that waits for a goroutine of the
-// program, other than those of the packages sync, sync/atomic and errgroup.
+// go2lean does not see each form in a trusted function (issue #1183): docs/subset.md has the
+// list. The translated code has none of them.
 
 // checkAcquires rejects the uses of functions that acquire in the function, if it has a
 // parameter that can reach shared memory.
@@ -186,7 +186,8 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 			}
 			m, guards := t.acquired(c)
 			if m != nil && foreign(m, guards) {
-				found = found || trusted || !guards
+				v := rootOf(t.info, m)
+				found = found || trusted || !guards || v == nil || isGlobalVar(v)
 			}
 			called[ast.Unparen(c.Fun)] = m != nil
 		}

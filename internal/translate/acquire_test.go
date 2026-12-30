@@ -63,13 +63,15 @@ func TestAcquires(t *testing.T) {
 func TestAcquiresDep(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
 		"go.mod":   "module m\n\ngo 1.24\n",
-		"sig/s.go": "package sig\n\nimport (\n\t\"sync\"\n\t\"time\"\n)\n\nvar tick = time.NewTicker(1)\n\nvar req, done = make(chan int), make(chan int)\n\nfunc Step() { req <- 1; <-done }\n\nvar mu sync.Mutex\n\nvar w sync.WaitGroup\n\nfunc Wait() { w.Wait() }\n\nfunc Value() { f, g := mu.Unlock, mu.Lock; f(); g() }\n\nfunc None() int { <-tick.C; return cap(own()) }\n\nfunc own() chan int { return make(chan int) }\n",
+		"sig/s.go": "package sig\n\nimport (\n\t\"sync\"\n\t\"time\"\n)\n\nvar tick = time.NewTicker(1)\n\nvar req, done = make(chan int), make(chan int)\n\nfunc Step() { req <- 1; <-done }\n\nvar mu sync.Mutex\n\nvar w sync.WaitGroup\n\nfunc Wait() { w.Wait() }\n\nvar emb struct{ sync.Mutex }\n\nfunc Embedded() { emb.Unlock(); emb.Lock() }\n\nvar cond = sync.NewCond(&mu)\n\nfunc CondL() { cond.L.Unlock(); cond.L.Lock() }\n\nfunc Value() { f, g := mu.Unlock, mu.Lock; f(); g() }\n\nfunc None() int { <-tick.C; return cap(own()) }\n\nfunc own() chan int { return make(chan int) }\n",
 		"p/p.go":   "package p\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.Step() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
 		"r/r.go":   "package r\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.Value() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
 		"w/w.go":   "package w\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.Wait() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
+		"e/e.go":   "package e\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.Embedded() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
+		"l/l.go":   "package l\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.CondL() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
 		"q/q.go":   "package q\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc wait() { sig.None() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; wait(); return x == g.N }\n",
 	})
-	for _, p := range []string{"p", "r", "w"} {
+	for _, p := range []string{"p", "r", "w", "e", "l"} {
 		if _, err := Dir(filepath.Join(dir, p), Options{}); err == nil || !strings.Contains(err.Error(), "a use of the function wait, which can acquire") {
 			t.Errorf("%s: error = %v", p, err)
 		}
