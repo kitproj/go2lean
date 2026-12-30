@@ -732,6 +732,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
@@ -2054,6 +2055,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
+	t.checkStdSentinels()
 	t.checkAsmVars()
 
 	var structs, ifaces []*ast.TypeSpec
