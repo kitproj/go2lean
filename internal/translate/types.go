@@ -79,7 +79,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			if ty.TypeArgs().Len() > 0 {
 				args := []string{t.typeRef(ty.Obj().Name())}
 				for i := 0; i < ty.TypeArgs().Len(); i++ {
-					t.checkTypeArg(ty.TypeArgs().At(i), at)
+					t.checkTypeArg(ty.TypeArgs().At(i), ty.TypeParams().At(i), at)
 					args = append(args, atom(t.leanType(ty.TypeArgs().At(i), at)))
 				}
 				return "(" + strings.Join(args, " ") + ")"
@@ -117,7 +117,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			// #146), as one of the package.
 			args := []string{name}
 			for i := 0; i < ty.TypeArgs().Len(); i++ {
-				t.checkTypeArg(ty.TypeArgs().At(i), at)
+				t.checkTypeArg(ty.TypeArgs().At(i), ty.TypeParams().At(i), at)
 				args = append(args, atom(t.leanType(ty.TypeArgs().At(i), at)))
 			}
 			return "(" + strings.Join(args, " ") + ")"
@@ -251,17 +251,40 @@ func (t *translator) defaultIsZero(ty types.Type) bool {
 // checkTypeArg refuses a type argument of a generic function or type that
 // the model cannot give the zero value of: the Inhabited instance that Lean
 // finds for it is `default` (see defaultIsZero), and the body of the generic
-// code uses it for `var z T`, make([]T, n) and a missing key of a map.
-func (t *translator) checkTypeArg(ty types.Type, at ast.Node) {
+// code uses it for `var z T`, make([]T, n) and a missing key of a map. It also
+// refuses one that the generic code can compare with ==, where the model
+// compares other things than Go (issue #1122). tp is the type parameter, or
+// nil for a function of the standard library (checkLibElems has its rules).
+func (t *translator) checkTypeArg(ty types.Type, tp *types.TypeParam, at ast.Node) {
 	if holdsReflect(ty, map[types.Type]bool{}) {
 		// == in the generic code would compare reflect.Values, and the model
 		// of a Value has only its type (#620).
 		t.unsupported(at, "the type argument "+types.TypeString(ty, t.qualifier)+" (it has a reflect.Type or a reflect.Value in it: the generic code can compare it with ==, and the model of a reflect.Value has only its type)")
 		return
 	}
+	if tp != nil && types.Comparable(tp) && !isTypeParam(ty) {
+		if why := t.comparesOther(ty); why != "" {
+			t.unsupportedShared(at, "the type argument "+types.TypeString(ty, t.qualifier)+" of the comparable type parameter "+tp.Obj().Name()+" ("+why+")", RuleHeap)
+			return
+		}
+	}
 	if !t.defaultIsZero(ty) {
 		t.unsupported(at, "the type argument "+types.TypeString(ty, t.qualifier)+" (its zero value is not the default of its Lean type, which is what the generic code uses for var z T and make([]T, n); a fixed array has elements in its zero value)")
 	}
+}
+
+// comparesOther tells why == of two values of type ty compares other things in
+// the model than in Go, or gives "".
+func (t *translator) comparesOther(ty types.Type) string {
+	switch {
+	case containsTime(types.Unalias(ty), map[types.Type]bool{}):
+		return "it is or has a time.Time: == of the generic code compares the location and the monotonic clock too"
+	case t.equalNeedsIdentity(ty):
+		return "it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values"
+	case containsFloat(types.Unalias(ty), map[types.Type]bool{}):
+		return "it is or has a float: a NaN is not equal to itself, and in the model it is"
+	}
+	return ""
 }
 
 // isBytesReader tells if ty is a bytes.Reader value.

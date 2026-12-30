@@ -1,0 +1,18 @@
+input.go:22:6: unsupported: the type argument *int of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:24:26: unsupported: the type argument *S of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:26:35: unsupported: the type argument *S of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:28:29: unsupported: the type argument WithPtr of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:30:28: unsupported: the type argument error of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:32:34: unsupported: the type argument any of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:34:38: unsupported: the type argument time.Time of the comparable type parameter T (it is or has a time.Time: == of the generic code compares the location and the monotonic clock too)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:36:32: unsupported: the type argument *S of the comparable type parameter T (it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:38:37: unsupported: the type argument float64 of the comparable type parameter T (it is or has a float: a NaN is not equal to itself, and in the model it is)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
