@@ -443,7 +443,7 @@ func (f *funcCtx) trustedRange(se *ast.SliceExpr) bool {
 // slice expression.
 func (f *funcCtx) consumedView(se *ast.SliceExpr) bool {
 	t := f.t
-	if se.Slice3 {
+	if se.Slice3 && !docHas(f.fd.Doc, "//lean:trusted") {
 		return false
 	}
 	switch t.typeOf(se.X).Underlying().(type) {

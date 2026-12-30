@@ -1361,7 +1361,7 @@ func newValue(t *translator, e ast.Expr) bool {
 	case *ast.CallExpr:
 		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok {
-				return b.Name() == "make" || b.Name() == "new"
+				return b.Name() == "make" || isNewOfType(t.info, x)
 			}
 		}
 	}
