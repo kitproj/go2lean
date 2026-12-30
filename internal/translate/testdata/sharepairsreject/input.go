@@ -3,6 +3,8 @@
 // through both names; the model has two copies.
 package sharepairsreject
 
+import "slices"
+
 import "cmp"
 
 type T struct{ s []int }
@@ -1070,4 +1072,125 @@ func TailOfParam() int {
 	t := tailOfParam(a)
 	a[0] = 5
 	return t[0][0]
+}
+
+// Only one of the two parts that share memory has the lower index.
+type twoParts struct{ a, b []int }
+
+func threeParts() []twoParts {
+	s := make([]int, 2)
+	return []twoParts{{}, {a: s, b: []int{0}}, {a: []int{0}, b: s}}
+}
+
+func tailOfParts() []twoParts { t := threeParts()[1:]; return t }
+
+func WriteFirstPart() int {
+	t := tailOfParts()
+	t[0].a[0] = 5
+	return t[1].b[0]
+}
+
+func WriteSecondPart() int {
+	t := tailOfParts()
+	t[1].b[0] = 5
+	return t[0].a[0]
+}
+
+// These functions of slices move the elements (issue #964).
+func DeleteMoves() int {
+	t := threeRows()
+	t = slices.Delete(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func DeleteFuncMoves() int {
+	t := threeRows()
+	t = slices.DeleteFunc(t, func(r []int) bool { return len(r) == 1 })
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func CompactFuncMoves() int {
+	s := make([]int, 2)
+	t := [][]int{{1}, {1}, s, s}
+	t = slices.CompactFunc(t, func(a, b []int) bool { return len(a) == 1 && len(b) == 1 })
+	t[1][0] = 5
+	return t[2][0]
+}
+
+func InsertMoves() int {
+	s := make([]int, 2)
+	t := [][]int{s, s, {1}}
+	t = slices.Insert(t, 0, []int{3}, []int{4})
+	t[2][0] = 5
+	return t[3][0]
+}
+
+func ReplaceMoves() int {
+	t := threeRows()
+	t = slices.Replace(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+// A function moves the parts of its argument (issue #963).
+type rowsT struct{ xs [][]int }
+
+func (t *rowsT) pop() { t.xs = t.xs[1:] }
+
+func (t *rowsT) popTwo() {
+	t.pop()
+	t.pop()
+}
+
+func PopMoves() int {
+	t := rowsT{threeRows()}
+	t.pop()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+func PopTwoMoves() int {
+	s := make([]int, 2)
+	t := rowsT{[][]int{{1}, {1}, s, s}}
+	t.popTwo()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+type stackOf[E any] struct{ xs []E }
+
+func (t *stackOf[E]) pop() { t.xs = t.xs[1:] }
+
+func PopGenericMoves() int {
+	t := stackOf[[]int]{threeRows()}
+	t.pop()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+type threeFields struct{ a, b, c []int }
+
+func newFields() threeFields {
+	s := make([]int, 2)
+	return threeFields{a: s, b: s, c: []int{0, 0}}
+}
+
+func (t *threeFields) swap() { t.b, t.c = t.c, t.b }
+
+func (t *threeFields) rotate() { t.a, t.b, t.c = t.c, t.a, t.b }
+
+func SwapMoves() int {
+	t := newFields()
+	t.swap()
+	t.c[0] = 5
+	return t.a[0]
+}
+
+func RotateMoves() int {
+	t := newFields()
+	t.rotate()
+	t.c[0] = 5
+	return t.b[0]
 }

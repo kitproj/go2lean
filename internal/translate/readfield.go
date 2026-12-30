@@ -446,7 +446,7 @@ func (t *translator) keepsInRead(fn *types.Func) bool {
 		return false
 	}
 	for _, r := range sum.sorted() {
-		if !r.param && r.a.path[0][0] != '#' && r.b.path[0][0] != '#' {
+		if !r.param && !isMove(r) && r.a.path[0][0] != '#' && r.b.path[0][0] != '#' {
 			return true
 		}
 	}

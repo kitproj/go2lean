@@ -2,6 +2,8 @@
 // write that a second name can see (issue #913): go2lean accepts them.
 package sharepairsok
 
+import "slices"
+
 type box struct{ a, b []int }
 
 type node struct {
@@ -394,4 +396,102 @@ func tailRead() [][]int {
 func TailRead() int {
 	t := tailRead()
 	return t[1][0]
+}
+
+// The elements that move share no memory, or nothing writes them (issue #964).
+//
+//lean:ensures true
+func DeleteApart() int {
+	t := [][]int{{1}, {0}, {0}}
+	t = slices.Delete(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+//lean:ensures true
+func InsertApart() int {
+	t := [][]int{{1}, {0}, {0}}
+	t = slices.Insert(t, 0, []int{3})
+	t[0][0] = 5
+	return t[2][0]
+}
+
+//lean:ensures true
+func DeleteRead() int {
+	s := make([]int, 2)
+	t := [][]int{{1}, s, s}
+	t = slices.Delete(t, 0, 1)
+	return t[1][0]
+}
+
+// The parts that a function moves share no memory, or nothing writes them, or it
+// moves none (issue #963).
+type rowsT struct {
+	xs [][]int
+	n  int
+}
+
+func (t *rowsT) pop() { t.xs = t.xs[1:] }
+
+func (t *rowsT) count() { t.n++ }
+
+//lean:ensures true
+func PopApart() int {
+	t := rowsT{xs: [][]int{{1}, {0}, {0}}}
+	t.pop()
+	t.xs[0][0] = 5
+	return t.xs[1][0]
+}
+
+//lean:ensures true
+func PopRead() int {
+	s := make([]int, 2)
+	t := rowsT{xs: [][]int{{1}, s, s}}
+	t.pop()
+	return t.xs[1][0]
+}
+
+//lean:ensures true
+func CountMovesNone() int {
+	s := make([]int, 2)
+	t := rowsT{xs: [][]int{{1}, s, s}}
+	t.count()
+	t.xs[0][0] = 5
+	return t.xs[1][0] + t.n
+}
+
+func (t *rowsT) popNew() []int {
+	t.xs = t.xs[1:]
+	return []int{0}
+}
+
+// The result shares nothing with the parts that move.
+//
+//lean:ensures true
+func PopNew() int {
+	s := make([]int, 2)
+	t := rowsT{xs: [][]int{{1}, s, s}}
+	v := t.popNew()
+	v[0] = 5
+	return t.xs[0][0]
+}
+
+type pairT struct{ a, b []int }
+
+type pairsT struct {
+	p, q pairT
+	r    []int
+}
+
+func (t *pairsT) swap() { t.p, t.q = t.q, t.p }
+
+// The call moves the part that t.r shares to t.q.a, and not to t.q.b.
+//
+//lean:ensures true
+func SwapPart() int {
+	s := make([]int, 2)
+	t := pairsT{p: pairT{a: s, b: []int{0}}, q: pairT{a: []int{0}, b: []int{0}}, r: s}
+	t.swap()
+	t.q.b[0] = 5
+	return t.r[0]
 }
