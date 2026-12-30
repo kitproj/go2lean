@@ -144,12 +144,7 @@ func (t *translator) isNewTable(e ast.Expr) bool {
 		cl, ok := ast.Unparen(x.X).(*ast.CompositeLit)
 		return ok && x.Op == token.AND && cl != nil
 	case *ast.CallExpr:
-		id, ok := ast.Unparen(x.Fun).(*ast.Ident)
-		if !ok {
-			return false
-		}
-		b, ok := t.info.Uses[id].(*types.Builtin)
-		return ok && b.Name() == "new"
+		return isNewOfType(t.info, x)
 	}
 	return false
 }

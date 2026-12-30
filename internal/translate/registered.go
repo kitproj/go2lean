@@ -624,6 +624,9 @@ func (w *regWalk) value(e ast.Expr) {
 	case *ast.CallExpr:
 		if isBuiltinCall(t.info, x, "new") {
 			w.methods(tv.Type)
+			if !isNewOfType(t.info, x) {
+				w.value(x.Args[0])
+			}
 			return
 		}
 		if t.info.Types[x.Fun].IsType() {
