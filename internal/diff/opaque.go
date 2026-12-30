@@ -590,8 +590,8 @@ func (r *Report) printUnknown(w io.Writer) {
 // under test (noClosedTerms), but not in the packages that it imports
 // (#761), and a function that uses none of its parameters is computed once
 // (ignoresParams). What is left closed in the library are the constants of the
-// library (osArgs, environList, flagArgList, flagParseExit), which have no
-// arguments: the fixed placeholders. libOpaque finds them in the source of
+// library (osArgs, environList, flagArgList, flagParseExit, cpuCount,
+// goVersionText), which have no arguments: the fixed placeholders. libOpaque finds them in the source of
 // the library: the models (Std.xxx) that use a placeholder directly or
 // through the definitions that they use, with the names of the
 // placeholders, and which placeholders are fixed. A call of a function that
@@ -890,6 +890,7 @@ func recursionStop(ph []string) bool {
 // one (issue #673).
 var inputPlaceholders = map[string]bool{
 	"ioError": true, "fileBytes": true, "statInfo": true, "getwdText": true, "uidAt": true, "gidAt": true,
+	"globNames": true, "lookPathText": true, "stackText": true, "tempDirText": true,
 	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
 	"flagNamesAt": true, "nowTime": true, "sinceValue": true, "untilValue": true,
 	"writerStop": true, "writerCount": true, "writerError": true,
