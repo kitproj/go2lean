@@ -420,8 +420,8 @@ func TestStructLiteralArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 2 {
-		t.Fatalf("got %d systems, want 2", len(rep.Systems))
+	if len(rep.Systems) != 3 {
+		t.Fatalf("got %d systems, want 3", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

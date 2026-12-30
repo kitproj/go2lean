@@ -28,3 +28,21 @@ func SpawnOK() {
 		panic(1)
 	}
 }
+
+// The unused pointer field takes one slot in a struct. Neither the
+// following field nor the argument after the struct may shift (#1487).
+type outer struct {
+	unused *pair
+	x, y   int
+}
+
+func verify(p *outer, n int) {
+	if p.x == 3 && n == 7 {
+		panic(1)
+	}
+}
+
+func forward(p *outer) { verify(p, 7) }
+
+//lean:system
+func ForwardPanic() { forward(&outer{x: 3}) }

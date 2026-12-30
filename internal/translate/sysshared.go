@@ -344,13 +344,18 @@ func (sf *sysFunc) width(ty types.Type) int {
 	}
 	n := 0
 	for i := 0; i < st.NumFields(); i++ {
-		if ft := st.Field(i).Type(); sf.fieldKind(ft) == "struct" {
-			n += sf.width(ft)
-		} else {
-			n++
-		}
+		n += sf.fieldWidth(st.Field(i).Type())
 	}
 	return n
+}
+
+// Only struct values expand into their fields. In particular, a *T
+// field reserves one slot even when a *T variable takes several (#1487).
+func (sf *sysFunc) fieldWidth(ty types.Type) int {
+	if sf.fieldKind(ty) == "struct" {
+		return sf.width(ty)
+	}
+	return 1
 }
 
 // isCell says that the local of the variable holds the address of a cell.
@@ -421,7 +426,7 @@ func (sf *sysFunc) field(e *ast.SelectorExpr) (int, types.Type, string, bool) {
 		if f.Name() == e.Sel.Name {
 			return base + off, f.Type(), sf.fieldKind(f.Type()), true
 		}
-		off += sf.width(f.Type())
+		off += sf.fieldWidth(f.Type())
 	}
 	return 0, nil, "", false
 }
@@ -653,7 +658,7 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 					}
 				}
 				walk(base+off, sysStruct(f.Type()), sub)
-				off += sf.width(f.Type())
+				off += sf.fieldWidth(f.Type())
 				continue
 			case "handle":
 				if val != nil {
@@ -719,7 +724,7 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 			// A method of an embedded struct: its receiver is that field
 			// (issue #951).
 			for i := 0; i < k; i++ {
-				from += sf.width(st.Field(i).Type())
+				from += sf.fieldWidth(st.Field(i).Type())
 			}
 			f := st.Field(k)
 			if st = sysStruct(f.Type()); sf.fieldKind(f.Type()) != "struct" {
@@ -727,10 +732,7 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 				return
 			}
 		}
-		n := 0
-		for i := 0; i < st.NumFields(); i++ {
-			n += sf.width(st.Field(i).Type())
-		}
+		n := sf.width(st)
 		for k := 0; k < n; k++ {
 			out = append(out, fmt.Sprintf("(.var %d)", from+k))
 		}
