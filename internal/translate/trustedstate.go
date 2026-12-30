@@ -56,8 +56,9 @@ type stateUse struct {
 	// waited: it has a goroutine that writes, and waits for it unless it
 	// panics. recovers: it can go on after a panic of the code that it calls.
 	waited, recovers bool
-	recv, arg        memUse // what a method can do with its receiver and its first argument (paramUses)
-	reads            bool   // it can run assembly with a //lean:reads line (checkReads)
+	early            []*types.Func // the functions of endsEarly
+	recv, arg        memUse        // what a method can do with its receiver and its first argument (paramUses)
+	reads            bool          // it can run assembly with a //lean:reads line (checkReads)
 	// runs are the libraries whose registered code it can run (registered.go).
 	runs library
 	// held: it writes memory that a package-level variable of the program points to, or that
@@ -76,6 +77,7 @@ func (u *stateUse) addBody(o *stateUse) {
 	u.addFlags(o)
 	u.uses = u.uses || o.uses
 	u.eff.add(o.eff)
+	u.early = append(u.early, o.early...)
 	maps.Copy(u.calls, o.calls)
 	maps.Copy(u.dynamic, o.dynamic)
 	maps.Copy(u.deps, o.deps)
@@ -174,6 +176,17 @@ func (t *translator) findStateUses() {
 					changed = u.eff.add(o.eff) || changed
 					maps.Copy(u.dynamic, o.dynamic)
 					maps.Copy(u.deps, o.deps)
+				}
+			}
+			for _, f := range u.early {
+				var o *stateUse
+				if f.Pkg() == t.pkg {
+					o = t.stateUses[f]
+				} else {
+					o = t.depModelOf(f).stateUses[funcKey(f)]
+				}
+				if (o == nil || o.waited) && !u.recovers {
+					u.recovers, changed = true, true
 				}
 			}
 			for f := range u.calls {
@@ -308,6 +321,8 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 	b := t.newBodyFlow(fd)
 	u.late, u.lateResult = len(b.late) > 0, b.lateLocals()
 	u.waited, u.recovers, u.reads = b.waitedWrites(), b.recovers(), len(namesIn(fd, "reads")) > 0
+	early, any := b.endsEarly()
+	u.early, u.recovers = early, u.recovers || any
 	if fd.Recv != nil {
 		u.recv, u.arg = t.paramUse(t.funcObj(fd), 0), t.paramUse(t.funcObj(fd), 1)
 	}

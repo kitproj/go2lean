@@ -76,7 +76,8 @@ func isChan(ty types.Type) bool {
 }
 
 // recovers tells if the code after a panic in the body can run: the body calls
-// recover, not in a goroutine of its own, or its contract permits a panic.
+// recover, not in a goroutine of its own (see endsEarly), or its contract permits a panic.
+// runtime.Goexit leaves the body without a wait too, and the rest of the program goes on.
 func (b *bodyFlow) recovers() bool {
 	found := docHas(b.fd.Doc, "//lean:may_panic") || docHas(b.fd.Doc, "//lean:on_panic")
 	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
@@ -88,7 +89,61 @@ func (b *bodyFlow) recovers() bool {
 		}
 		return true
 	})
+	return found || b.exits(b.fd.Body)
+}
+
+// exits tells if the code in n uses runtime.Goexit.
+func (b *bodyFlow) exits(n ast.Node) (found bool) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			fn, ok := b.t.info.Uses[id].(*types.Func)
+			found = found || ok && fn.FullName() == "runtime.Goexit"
+		}
+		return !found
+	})
 	return found
+}
+
+// endsEarly gives the functions of the program that a goroutine of the body calls which
+// recovers from a panic: if one of them waits for its own goroutine, a panic can end it before
+// the wait, and the body goes on. It tells too if the goroutine calls a function value or a
+// method of an interface, which can be each function.
+func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
+	t := b.t
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		g, ok := n.(*ast.GoStmt)
+		if !ok {
+			return true
+		}
+		recovers := false
+		ast.Inspect(g, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			recovers = recovers || ok && isBuiltinCall(t.info, c, "recover")
+			return !recovers
+		})
+		if !recovers {
+			return true
+		}
+		ast.Inspect(g, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.Ident:
+				if fn, ok := t.info.Uses[n].(*types.Func); ok && fn.Pkg() != nil {
+					recv := fn.Type().(*types.Signature).Recv()
+					any = any || recv != nil && types.IsInterface(recv.Type())
+					if fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+						calls = append(calls, fn.Origin())
+					}
+				}
+			case *ast.CallExpr:
+				_, isLit := ast.Unparen(n.Fun).(*ast.FuncLit)
+				tv := t.info.Types[n.Fun]
+				any = any || t.callee(n) == nil && !isLit && !tv.IsBuiltin() && !tv.IsType()
+			}
+			return true
+		})
+		return true
+	})
+	return calls, any
 }
 
 // outsidePlace tells if the assignment target e can be a place of the standard
@@ -386,6 +441,9 @@ func (b *bodyFlow) waits(n ast.Node, v *types.Var) bool {
 	for b.parent[top] != ast.Node(b.fd.Body) {
 		if top = b.parent[top]; top == nil {
 			return false
+		}
+		if _, ok := top.(*ast.DeferStmt); ok {
+			return false // defer w.Go(f) starts the goroutine after the wait
 		}
 	}
 	after := false

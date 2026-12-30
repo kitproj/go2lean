@@ -786,7 +786,10 @@ func (t *translator) runsLater(fn *types.Func) bool {
 	}
 	return slices.Contains([]string{"time.AfterFunc", "context.AfterFunc", "runtime.SetFinalizer", "runtime.AddCleanup",
 		"net/http.Handle", "net/http.HandleFunc", "expvar.Publish", "log.SetOutput", "log/slog.SetDefault", "database/sql.Register",
-		"sync.WaitGroup.Go", "golang.org/x/sync/errgroup.Group.Go", "golang.org/x/sync/errgroup.Group.TryGo"}, key)
+		"sync.WaitGroup.Go", "golang.org/x/sync/errgroup.Group.Go", "golang.org/x/sync/errgroup.Group.TryGo",
+		"net/http.Server.RegisterOnShutdown", "net/http.Transport.RegisterProtocol", "os/exec.Cmd.Start",
+		"net/http/httptest.NewServer", "net/http/httptest.NewTLSServer", "net/http/httptest.NewUnstartedServer",
+		"net/rpc.Register", "net/rpc.RegisterName", "net/rpc.Server.Register", "net/rpc.Server.RegisterName", "database/sql.OpenDB"}, key)
 }
 
 // keepsArgs tells if the function fn of the standard library can keep an

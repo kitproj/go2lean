@@ -1230,6 +1230,9 @@ func (b *bodyFlow) method(sel *ast.SelectorExpr, e ast.Expr, st flowState, flow 
 	}
 	c, ok := b.parent[fun].(*ast.CallExpr)
 	if !ok || c.Fun != fun {
+		if when := b.valueRuns(fun); when == runsLate || when == runsKept && len(b.late) > 0 {
+			return b.lost() | usedLater // as at says for a function literal
+		}
 		return b.lost()
 	}
 	// A method with a pointer receiver on a value gets its address.
