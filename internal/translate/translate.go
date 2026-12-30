@@ -678,6 +678,7 @@ type translator struct {
 	// nodeParents has the node around each node of the declaration nodeDecl
 	// (nodeParent, fmtlast.go).
 	nodeParents map[ast.Node]ast.Node
+	hasSystem   bool // the package has a //lean:system function
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
@@ -2135,6 +2136,7 @@ func (t *translator) run() (*Result, error) {
 
 	// The functions of concurrent programs are translated to state machines.
 	sysEntries, sysMembers := t.systemFuncs(funcs)
+	t.hasSystem = len(sysEntries) > 0
 	sysOnly := t.sysOnly(funcs, sysEntries, sysMembers)
 	structs = t.seqStructs(structs, t.files, sysOnly)
 	var seq []*ast.FuncDecl

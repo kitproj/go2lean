@@ -911,6 +911,7 @@ These are errors:
 
 - an `init` function that uses a function or a method of the package (a call, or a function as a value). Its definition comes after the tables, and it can read a table before the `init` functions end;
 - a variable that an `init` function writes, with a call in its initial value, and a variable whose initial value reads a variable that an `init` function writes (Go gives the initial value before the `init` functions run);
+- an `init` function, or an initial value of a variable, that is left out of the model since nothing with a contract uses it, if the code that it runs can write a variable that a function with a contract uses (issue #1321): `func init() { helper() }`, where `helper` uses a channel and writes `N`. Go runs it first, so the model would have the wrong value. If nothing with a contract uses the variable, go2lean leaves the variable out too.
 - a copy that shares memory with another variable, as in any function: `view = table` or `part = base[:2]` before a write through it, or two tables that share one map.
 
 A package with contracts translates an `init` function if it uses a declaration that the contracts reach. An `init` function that uses nothing that the contracts reach, and that is not translated, is left out, with the variables that it uses.
