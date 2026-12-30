@@ -12,9 +12,10 @@ import (
 
 // regexpReads are the methods of *regexp.Regexp that change nothing and give
 // no memory of the regexp. Longest and UnmarshalText change the regexp behind
-// the pointer, and SubexpNames gives a slice that the regexp keeps.
+// the pointer. SubexpNames gives a slice that the regexp keeps, and Copy gives
+// a regexp with the same slice.
 var regexpReads = map[string]bool{
-	"AppendText": true, "Copy": true, "Expand": true, "ExpandString": true,
+	"AppendText": true, "Expand": true, "ExpandString": true,
 	"Find": true, "FindAll": true, "FindAllIndex": true, "FindAllString": true,
 	"FindAllStringIndex": true, "FindAllStringSubmatch": true, "FindAllStringSubmatchIndex": true,
 	"FindAllSubmatch": true, "FindAllSubmatchIndex": true, "FindIndex": true,
@@ -136,8 +137,18 @@ func (t *translator) checkRegexpVar(e ast.Expr) bool {
 	return false
 }
 
-// docPattern is a pattern for a comment of Lean: a pattern can have the text
-// that opens or closes one.
+// docPattern is a pattern for a comment of Lean. A space between each - and /
+// that are next to each other keeps the pattern from opening or closing a
+// comment. A replacement of the pairs is not enough: it can make new ones.
 func docPattern(p string) string {
-	return strings.NewReplacer("-/", "- /", "/-", "/ -").Replace(strconv.QuoteToASCII(p))
+	var b strings.Builder
+	var last rune
+	for _, r := range strconv.QuoteToASCII(p) {
+		if last == '-' && r == '/' || last == '/' && r == '-' {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+		last = r
+	}
+	return b.String()
 }

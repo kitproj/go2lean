@@ -11,8 +11,10 @@ var (
 	boxed = regexp.MustCompile("a|ab")
 	text  = regexp.MustCompile("a|ab")
 	names = regexp.MustCompile("(?P<x>a)")
-	deref = regexp.MustCompile("a|ab")
-	value = regexp.MustCompile("a|ab")
+	// A copy has the same slice of names.
+	copied = regexp.MustCompile("(?P<x>a)")
+	deref  = regexp.MustCompile("a|ab")
+	value  = regexp.MustCompile("a|ab")
 	// Another package can change it.
 	Exported = regexp.MustCompile("a|ab")
 	// The program panics when it starts.
@@ -39,6 +41,8 @@ func fifth(c chan int) { _ = text.UnmarshalText([]byte("b")); <-c }
 
 func sixth(c chan int) { names.SubexpNames()[1] = "y"; <-c }
 
+func copies(c chan int) { copied.Copy().SubexpNames()[1] = "y"; <-c }
+
 func seventh(c chan int) { *deref = *regexp.MustCompile("b"); <-c }
 
 func eighth(c chan func()) { c <- value.Longest }
@@ -46,7 +50,7 @@ func eighth(c chan func()) { c <- value.Longest }
 //lean:weak only the absence of a panic matters
 func Use(s string) bool {
 	return longest.MatchString(s) || alias.MatchString(s) || arg.MatchString(s) || boxed.MatchString(s) ||
-		text.MatchString(s) || names.MatchString(s) || deref.MatchString(s) || value.MatchString(s) ||
+		text.MatchString(s) || names.MatchString(s) || copied.MatchString(s) || deref.MatchString(s) || value.MatchString(s) ||
 		Exported.MatchString(s) || bad.MatchString(s) || flags.MatchString(s) || call.MatchString(s) ||
 		iface.MatchString(s)
 }

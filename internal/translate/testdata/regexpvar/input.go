@@ -10,6 +10,8 @@ var (
 	number  = regexp.MustCompile(`^` + digits + `$`)
 	escapes = regexp.MustCompile(`\\.`)
 	comment = regexp.MustCompile(`/-[!-/]-/`)
+	closes  = regexp.MustCompile(`a/-/b`)
+	opens   = regexp.MustCompile(`a-/-b`)
 	first   = regexp.MustCompile("a|ab")
 )
 
@@ -30,7 +32,9 @@ func Unescape(s string) string {
 }
 
 //lean:weak only the absence of a panic matters
-func Comment(s string) string { return comment.FindString(s) }
+func Comment(s string) string {
+	return comment.FindString(s) + closes.FindString(s) + opens.FindString(s)
+}
 
 //lean:weak only the absence of a panic matters
 func First(s string) string { return first.FindString(s) }

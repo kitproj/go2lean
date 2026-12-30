@@ -26,13 +26,25 @@ def comment : (Option Go2Lean.Regexp) :=
 
 @[go_simp] theorem comment.ne_nil : comment ≠ none := Std.regexpConst_ne_none _ _
 
+/-- `var closes = regexp.MustCompile(…)` (nothing changes it): the pattern is "a/ - /b" -/
+def closes : (Option Go2Lean.Regexp) :=
+  Std.regexpConst (GoString.ofList [97, 47, 45, 47, 98]) (by decide +kernel)
+
+@[go_simp] theorem closes.ne_nil : closes ≠ none := Std.regexpConst_ne_none _ _
+
+/-- `var opens = regexp.MustCompile(…)` (nothing changes it): the pattern is "a- / -b" -/
+def opens : (Option Go2Lean.Regexp) :=
+  Std.regexpConst (GoString.ofList [97, 45, 47, 45, 98]) (by decide +kernel)
+
+@[go_simp] theorem opens.ne_nil : opens ≠ none := Std.regexpConst_ne_none _ _
+
 /-- `var first = regexp.MustCompile(…)` (nothing changes it): the pattern is "a|ab" -/
 def first : (Option Go2Lean.Regexp) :=
   Std.regexpConst (GoString.ofList [97, 124, 97, 98]) (by decide +kernel)
 
 @[go_simp] theorem first.ne_nil : first ≠ none := Std.regexpConst_ne_none _ _
 
-/-- `func Known() bool` (input.go:17) -/
+/-- `func Known() bool` (input.go:19) -/
 def Known : GoM Bool := do
   return number.isSome
 
@@ -40,7 +52,7 @@ def Known : GoM Bool := do
 abbrev Known.spec : Prop :=
   ⦃ True ⦄ Known ⦃ fun result => (result = true) ↔ True ⦄
 
-/-- `func IsNumber(s string) bool` (input.go:20) -/
+/-- `func IsNumber(s string) bool` (input.go:22) -/
 def IsNumber (s : GoString) : GoM Bool := do
   return (← Std.regexpMatchString number s)
 
@@ -49,7 +61,7 @@ abbrev IsNumber.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ IsNumber s ⦃ fun _ => True ⦄
 
-/-- `func Unescape(s string) string` (input.go:23) -/
+/-- `func Unescape(s string) string` (input.go:25) -/
 def Unescape (s : GoString) : GoM GoString := do
   return (← Std.regexpReplaceAllStringFunc escapes s (fun (m : GoString) => do
       if m = (GoString.ofList [92, 110]) then
@@ -61,16 +73,16 @@ abbrev Unescape.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ Unescape s ⦃ fun _ => True ⦄
 
-/-- `func Comment(s string) string` (input.go:33) -/
+/-- `func Comment(s string) string` (input.go:35) -/
 def Comment (s : GoString) : GoM GoString := do
-  return (← Std.regexpFindString comment s)
+  return (← GoString.concat (← GoString.concat (← Std.regexpFindString comment s) (← Std.regexpFindString closes s)) (← Std.regexpFindString opens s))
 
 /-- The contract of `Comment`. -/
 abbrev Comment.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ Comment s ⦃ fun _ => True ⦄
 
-/-- `func First(s string) string` (input.go:36) -/
+/-- `func First(s string) string` (input.go:40) -/
 def First (s : GoString) : GoM GoString := do
   return (← Std.regexpFindString first s)
 
