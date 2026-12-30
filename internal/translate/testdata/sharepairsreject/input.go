@@ -3,6 +3,8 @@
 // through both names; the model has two copies.
 package sharepairsreject
 
+import "slices"
+
 import "cmp"
 
 type T struct{ s []int }
@@ -1018,4 +1020,116 @@ func SwapNew() byte {
 	p, q = q, p
 	b[0]++
 	return q[0]
+}
+
+// A slice expression of a call or of a literal gives each element another index
+// (issue #968).
+func threeRows() [][]int {
+	s := make([]int, 2)
+	return [][]int{{1}, s, s}
+}
+
+func tailOfCall() [][]int { t := threeRows()[1:]; return t }
+
+func TailOfCall() int {
+	t := tailOfCall()
+	t[0][0] = 5
+	return t[1][0]
+}
+
+type tailRow struct{ a []int }
+
+func tailOfLit() []tailRow {
+	s := make([]int, 2)
+	t := []tailRow{{}, {a: s}, {a: s}}[1:]
+	return t
+}
+
+func TailOfLit() int {
+	t := tailOfLit()
+	t[0].a[0] = 5
+	return t[1].a[0]
+}
+
+func tailFrom(n int) [][]int {
+	if n < 0 || n > 3 {
+		return nil
+	}
+	t := threeRows()[n:][0:]
+	return t
+}
+
+func TailFrom() int {
+	t := tailFrom(1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func tailOfParam(a []int) [][]int { t := [][]int{{1}, a}[1:]; return t }
+
+func TailOfParam() int {
+	a := make([]int, 2)
+	t := tailOfParam(a)
+	a[0] = 5
+	return t[0][0]
+}
+
+// Only one of the two parts that share memory has the lower index.
+type twoParts struct{ a, b []int }
+
+func threeParts() []twoParts {
+	s := make([]int, 2)
+	return []twoParts{{}, {a: s, b: []int{0}}, {a: []int{0}, b: s}}
+}
+
+func tailOfParts() []twoParts { t := threeParts()[1:]; return t }
+
+func WriteFirstPart() int {
+	t := tailOfParts()
+	t[0].a[0] = 5
+	return t[1].b[0]
+}
+
+func WriteSecondPart() int {
+	t := tailOfParts()
+	t[1].b[0] = 5
+	return t[0].a[0]
+}
+
+// These functions of slices move the elements (issue #964).
+func DeleteMoves() int {
+	t := threeRows()
+	t = slices.Delete(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func DeleteFuncMoves() int {
+	t := threeRows()
+	t = slices.DeleteFunc(t, func(r []int) bool { return len(r) == 1 })
+	t[0][0] = 5
+	return t[1][0]
+}
+
+func CompactFuncMoves() int {
+	s := make([]int, 2)
+	t := [][]int{{1}, {1}, s, s}
+	t = slices.CompactFunc(t, func(a, b []int) bool { return len(a) == 1 && len(b) == 1 })
+	t[1][0] = 5
+	return t[2][0]
+}
+
+func InsertMoves() int {
+	s := make([]int, 2)
+	t := [][]int{s, s, {1}}
+	t = slices.Insert(t, 0, []int{3}, []int{4})
+	t[2][0] = 5
+	return t[3][0]
+}
+
+func ReplaceMoves() int {
+	t := threeRows()
+	t = slices.Replace(t, 0, 1)
+	t[0][0] = 5
+	return t[1][0]
 }

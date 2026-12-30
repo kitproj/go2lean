@@ -44,6 +44,24 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"defer flush", "defer w.(http.Flusher).Flush()"},
 		{"flush in a goroutine", "go w.(http.Flusher).Flush()"},
 		{"hijack", "w.(http.Hijacker).Hijack()"},
+		{"reuse in a branch", "_, e := w.Write([]byte(\"x\")); if e != nil { if e != nil { _, e = w.Write([]byte(\"y\")) }; http.Error(w, e.Error(), 500) }"},
+		{"reuse in an else", "_, e := w.Write([]byte(\"x\")); if e == nil { return } else { _, f := w.Write([]byte(\"y\")); if f == nil { return } else { _, e = w.Write([]byte(\"z\")) }; http.Error(w, e.Error(), 500) }"},
+		{"reuse after the guard", "_, e := w.Write([]byte(\"x\")); if e != nil { return }; _, e = w.Write([]byte(\"y\")); http.Error(w, e.Error(), 500)"},
+		{"stat into a captured error", "_, captured = os.Stat(\"x\")"},
+		{"write into a captured error", "_, captured = w.Write([]byte(\"x\"))"},
+		{"write into a global error", "_, global = w.Write([]byte(\"x\"))"},
+		{"file info", "i, _ := os.Stat(\"x\"); if i == nil { return }"},
+		{"stat of a computed path", "_, _ = os.Stat(message())"},
+		{"stat of the path of the request", "_, _ = os.Stat(r.URL.Path)"},
+		{"lookalike stat", "_, _ = fakeOS{}.Stat(\"x\")"},
+		{"stat error identity", "_, e := os.Stat(\"x\"); if e == os.ErrNotExist { return }"},
+		{"other file function", "_, _ = os.Create(\"x\")"},
+		{"serve a computed path", "http.ServeFile(w, r, message())"},
+		{"serve to another writer", "http.ServeFile(other, r, \"x\")"},
+		{"serve another request", "http.ServeFile(w, request, \"x\")"},
+		{"serve a changed request", "http.ServeFile(w, r.WithContext(nil), \"x\")"},
+		{"serve a file system", "http.ServeFileFS(w, r, nil, \"x\")"},
+		{"defer serve", "defer http.ServeFile(w, r, \"x\")"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -51,6 +69,11 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 	src.WriteString(`package handlers
 import "net/http"
 import "fmt"
+import "os"
+var global error
+var request *http.Request
+type fakeOS struct{}
+func (fakeOS) Stat(string) (int, error) { status++; return 0, nil }
 var other http.ResponseWriter
 var status int
 type text string
@@ -62,6 +85,8 @@ func message() string { status++; return "x" }
 //lean:system
 func Run() {
 	counter := 0
+	var captured error
+	_ = captured
 	m := http.NewServeMux()
 `)
 	first := strings.Count(src.String(), "\n") + 1

@@ -26,6 +26,8 @@ func TestHTTPSystemRejectsAmbientCallbacks(t *testing.T) {
 		{"structured logger", `"log/slog"`, "slog.SetDefault(nil)", "log/slog.SetDefault"},
 		{"resolver", `"net"`, "net.DefaultResolver.Dial = nil", "net.DefaultResolver"},
 		{"body reader", `"io"`, "io.Discard = nil", "io.Discard"},
+		{"random reader", `"crypto/rand"`, "rand.Reader = nil", "crypto/rand.Reader"},
+		{"address of the random reader", `r "crypto/rand"`, "p := &r.Reader; *p = nil", "crypto/rand.Reader"},
 		{"write error", "", "http.ErrContentLength = nil", "net/http.ErrContentLength"},
 	}
 	for _, tc := range tests {
@@ -48,6 +50,8 @@ func TestHTTPSystemRejectsAmbientChangesInImporter(t *testing.T) {
 	for _, tc := range []struct{ name, source, importer, want string }{
 		{"escaped HTTP import", httpSource, `import h "net\x2fhttp"
 func init() { h.ErrServerClosed = nil }`, "a file of the module that changes net/http.ErrServerClosed"},
+		{"random reader", httpSource, `import "crypto/rand"
+func init() { rand.Reader = nil }`, "a file of the module that changes crypto/rand.Reader"},
 		{"dot import logger", httpSource, `import . "log"
 func init() { SetOutput(nil) }`, "a file of the module that refers to log.SetOutput"},
 	} {
@@ -125,6 +129,7 @@ func TestHTTPLoggerOutputFromAnotherModule(t *testing.T) {
 		{"aliased file", "out", "out := &os.File{}", "log.SetOutput"},
 		{"lookalike field", "file.Stdout", "file := struct{ Stdout *os.File }{&os.File{}}", "log.SetOutput"},
 		{"standard file", "os.Stdout", "", ""},
+		{"replaced random reader", "os.Stdout", "rand.Reader = nil", "crypto/rand.Reader"},
 		{"replaced standard file", "os.Stdout", "os.Stdout = &os.File{}", "os.Stdout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,7 +137,7 @@ func TestHTTPLoggerOutputFromAnotherModule(t *testing.T) {
 				"go.mod":        "module example.com/http-app\n\ngo 1.24\n\nrequire example.com/logger v0.0.0\nreplace example.com/logger => ./logger\n",
 				"app.go":        "package app\nimport (\"net/http\"; _ \"example.com/logger\")\n" + httpSystemWithFreshServer,
 				"logger/go.mod": "module example.com/logger\n\ngo 1.24\n",
-				"logger/logger.go": "package logger\nimport (\"log\"; \"os\")\nfunc init() {\n" +
+				"logger/logger.go": "package logger\nimport (\"crypto/rand\"; \"log\"; \"os\")\nvar _ = rand.Reader\nfunc init() {\n" +
 					tc.change + "\nlog.SetOutput(" + tc.output + ")\n}\n",
 			})
 			_, err := Dir(root, Options{})
