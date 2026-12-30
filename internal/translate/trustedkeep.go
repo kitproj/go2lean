@@ -271,8 +271,10 @@ func (b *bodyFlow) newValue(e ast.Expr, v *types.Var) bool {
 				return false
 			}
 			switch id.Name {
-			case "make", "new":
+			case "make":
 				return true
+			case "new":
+				return isNewOfType(t.info, x) || b.newValue(x.Args[0], v)
 			case "append":
 				// The elements are followed by their own uses (appendSink).
 				return b.newValue(x.Args[0], v)

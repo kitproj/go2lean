@@ -213,13 +213,11 @@ The orchestrator merges a contributor's PR. The lane that owns an agent's PR mer
 
 - the verdict is `Merge`, or `Merge after small changes` for a contributor's PR, from an independent review of this exact head
 - `go`, `lean`, `unicode-target` and `changes` succeeded on this exact head
-- it has no conflict with `main`, and if `main` moved since CI ran, the tests pass on a merge of the two
+- it has no conflict with `main` (the merge queue tests the merge of the two)
 - no protected path changed, or the maintainer approved this change, which they can do in advance
 - the maintainer has not said to hold it
 
-Pass the reviewed SHA, so that GitHub refuses if the head moved: `gh api -X PUT repos/kitproj/go2lean/pulls/<n>/merge -f merge_method=squash -f sha=<sha>`.
-
-Once `main` has a merge queue, don't merge directly, because that bypasses the queue. Queue the PR: `gh api -X PUT repos/kitproj/go2lean/pulls/<n>/ccr/auto_merge -f merge_method=squash` (to be confirmed: this call is not tested yet).
+Check that the head is still the reviewed SHA (`gh api repos/kitproj/go2lean/pulls/<n> --jq .head.sha`), then put the PR in the merge queue of `main`: `gh api -X PUT repos/kitproj/go2lean/pulls/<n>/ccr/auto_merge -f merge_method=squash`. The queue tests it with `main` and squash-merges it. Never call `pulls/<n>/merge`: GitHub accepts it, but it bypasses the queue.
 
 Agents use the maintainer's GitHub account. So GitHub can't tell an agent's approval from the maintainer's, and a CODEOWNERS review can only hold back other contributors, until the agents have an account of their own or a status check does this job. Until then, an agent keeps to this rule because it is written here. "The maintainer approved" means that the maintainer said so to you, not that the account did.
 
