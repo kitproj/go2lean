@@ -63,6 +63,10 @@ To translate a copy of a standard library package in `std/` into the library: `g
 To point several coding agents at go2lean, read [docs/running-agents.md](docs/running-agents.md).
 It explains goals, lanes, claims and reviews, and what works from a fork.
 
+## Security
+
+Report a vulnerability in go2lean privately: see [SECURITY.md](SECURITY.md).
+
 ## Who must approve what
 
 An agent reviews each pull request with [the pr-review skill](.claude/skills/pr-review/SKILL.md). No path needs the maintainer's approval as well: [.github/CODEOWNERS](.github/CODEOWNERS) names no owner.
