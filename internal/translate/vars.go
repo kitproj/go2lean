@@ -13,7 +13,8 @@ import (
 // pkgVars checks the package-level variables. A variable that no function
 // changes, with an initial value that has no call or a recognized pure
 // initializer, is a constant in the model: a Lean definition. A variable
-// with the value errors.New("…") is a sentinel error (see errors.go). A
+// with the value errors.New("…"), or fmt.Errorf of constants, is a sentinel
+// error (see sentinelText). A
 // variable that only init functions write is a constant too: its value is
 // the result of the init functions (see init.go). A variable that a
 // function writes is a field of the state Mem (pkgstate.go, issue #134): its
@@ -274,9 +275,14 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 		value := vs.Values[i]
 		if t.sentinels[obj] {
 			// A sentinel: its identity is its import path and name.
-			msg := ast.Unparen(value).(*ast.CallExpr).Args[0]
-			fmt.Fprintf(&b, "/-- `var %s = errors.New(…)` (no function changes it): a sentinel error. -/\n", n.Name)
-			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(f.value(msg)))
+			call := ast.Unparen(value).(*ast.CallExpr)
+			msg, from := f.value(call.Args[0]), "errors.New"
+			if !isErrorsNew(t.info, call) {
+				text, _ := sentinelText(t.info, value)
+				msg, from = stringLit(text), "fmt.Errorf"
+			}
+			fmt.Fprintf(&b, "/-- `var %s = %s(…)` (no function changes it): a sentinel error. -/\n", n.Name, from)
+			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(msg))
 			continue
 		}
 		if isReplacerInit(t.info, value) {

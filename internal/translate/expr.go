@@ -800,6 +800,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				return val{s: t.unsupported(c, "len of this type")}
 			case "new":
+				if !isNewOfType(t.info, c) {
+					return val{s: t.unsupportedFix(c, "new(x) of a value (Go 1.26)", "new(x) of a value x, which is a pointer to a copy of x (Go 1.26)", "Use v := x and &v, or &T{…}")}
+				}
 				et := t.info.Types[c.Args[0]].Type
 				if heapNamed(et) != nil {
 					return val{s: f.heapNew(nil, et, c)}
@@ -1473,7 +1476,7 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 }
 
 // checkCallTypeArgs refuses a call of a generic function with a type argument
-// whose zero value is not the default of its Lean type (checkTypeArg).
+// that the model does not have (checkTypeArg).
 func (t *translator) checkCallTypeArgs(c *ast.CallExpr) {
 	fun := ast.Unparen(c.Fun)
 	switch ix := fun.(type) {
@@ -1493,8 +1496,13 @@ func (t *translator) checkCallTypeArgs(c *ast.CallExpr) {
 	if !ok {
 		return
 	}
+	fn, _ := t.info.Uses[id].(*types.Func)
 	for i := 0; i < inst.TypeArgs.Len(); i++ {
-		t.checkTypeArg(inst.TypeArgs.At(i), c)
+		var tp *types.TypeParam
+		if fn != nil && !t.isStd(fn) {
+			tp = fn.Type().(*types.Signature).TypeParams().At(i)
+		}
+		t.checkTypeArg(inst.TypeArgs.At(i), tp, c)
 	}
 }
 
