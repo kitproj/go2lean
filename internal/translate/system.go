@@ -384,6 +384,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
 	t.ctxTypes(order)
+	t.checkStartup(entry)
 	t.sysHTTP = t.httpServers(order)
 	if len(t.sysHTTP.servers) != 0 && docHas(entry.Doc, "//lean:terminates") {
 		t.unsupported(entry, "//lean:terminates on a system with an HTTP server (Go may still have active connections after Shutdown returns)")
@@ -1903,7 +1904,9 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 			return
 		}
 		if b, ok := t.info.Uses[fn].(*types.Builtin); ok && b.Name() == "panic" {
-			// The value of the panic is not in the model.
+			// The value of the panic is not in the model, but what Go does to
+			// compute it is.
+			sf.panicArg(c.Args[0], at)
 			sf.emit(at, ".panic")
 			return
 		}
