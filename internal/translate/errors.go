@@ -74,15 +74,81 @@ var stdErrTypes = map[string]string{
 	"os/exec.ExitError": "Exec.ExitError",
 }
 
-// isSentinelInit tells if e is errors.New with a constant string: the value
-// of a sentinel.
+// isSentinelInit tells if e is the value of a sentinel (see sentinelText).
 func isSentinelInit(info *types.Info, e ast.Expr) bool {
+	_, ok := sentinelText(info, e)
+	return ok
+}
+
+// sentinelText gives the text of the error that e makes, if e is errors.New
+// with a constant string, or fmt.Errorf with a constant format and constant
+// arguments. The second makes its error with errors.New too, and wraps
+// nothing. Its verbs are only plain %d, %s, %v, %t and %%, each with an
+// argument of a basic type that it prints: %w wraps an error, and the text of
+// %q depends on the Unicode tables of the Go version.
+func sentinelText(info *types.Info, e ast.Expr) (string, bool) {
 	c, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok || !isErrorsNew(info, c) || len(c.Args) != 1 {
-		return false
+	if !ok || len(c.Args) == 0 || c.Ellipsis.IsValid() {
+		return "", false
 	}
 	v := info.Types[c.Args[0]].Value
-	return v != nil && v.Kind() == constant.String
+	if v == nil || v.Kind() != constant.String {
+		return "", false
+	}
+	format := constant.StringVal(v)
+	if isErrorsNew(info, c) {
+		return format, len(c.Args) == 1
+	}
+	if !isPkgFunc(info, c, "fmt", "Errorf") {
+		return "", false
+	}
+	var b strings.Builder
+	args := c.Args[1:]
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			b.WriteByte(format[i])
+			continue
+		}
+		i++
+		if i == len(format) {
+			return "", false
+		}
+		if format[i] == '%' {
+			b.WriteByte('%')
+			continue
+		}
+		if len(args) == 0 {
+			return "", false
+		}
+		text, ok := constantText(info, args[0], format[i])
+		if !ok {
+			return "", false
+		}
+		b.WriteString(text)
+		args = args[1:]
+	}
+	return b.String(), len(args) == 0
+}
+
+// constantText gives the text of the constant e with the plain verb %d, %s,
+// %v or %t. A constant of a named type can have a String method, and a rune or
+// a uintptr is an integer, as for fmt.
+func constantText(info *types.Info, e ast.Expr, verb byte) (string, bool) {
+	tv := info.Types[e]
+	basic, ok := types.Unalias(tv.Type).(*types.Basic)
+	if !ok || tv.Value == nil {
+		return "", false
+	}
+	switch kind := basic.Info(); {
+	case kind&types.IsInteger != 0 && (verb == 'd' || verb == 'v'):
+		n := constant.ToInt(tv.Value)
+		return n.ExactString(), n.Kind() == constant.Int
+	case kind&types.IsString != 0 && (verb == 's' || verb == 'v') && tv.Value.Kind() == constant.String:
+		return constant.StringVal(tv.Value), true
+	case kind&types.IsBoolean != 0 && (verb == 't' || verb == 'v'):
+		return tv.Value.ExactString(), true
+	}
+	return "", false
 }
 
 // sentinelID gives the identity of a sentinel or an error type of the
@@ -203,6 +269,9 @@ func (f *funcCtx) errorsCall(c *ast.CallExpr) (string, bool) {
 	errT := types.Universe.Lookup("error").Type()
 	switch {
 	case isPkgFunc(t.info, c, "errors", "Is"):
+		if !isNil(t.info, c.Args[1]) {
+			t.checkTreeCall(c, "Is")
+		}
 		if ref, ok := t.stringError(t.info, c.Args[1]); ok {
 			err := f.valueAs(c.Args[0], errT)
 			return ref.isStringError("Err.hasStr", err, f.value(c.Args[1])), true
@@ -213,6 +282,7 @@ func (f *funcCtx) errorsCall(c *ast.CallExpr) (string, bool) {
 		}
 		return "(← Std.errorsIs " + atom(f.valueAs(c.Args[0], errT)) + " " + target + ")", true
 	case isPkgFunc(t.info, c, "errors", "Unwrap"):
+		t.checkTreeCall(c, "Unwrap")
 		return "(← Std.errorsUnwrap " + atom(f.valueAs(c.Args[0], errT)) + ")", true
 	case isPkgFunc(t.info, c, "errors", "Join"):
 		if c.Ellipsis.IsValid() {
@@ -255,6 +325,7 @@ func (f *funcCtx) hoistAs(e ast.Expr, ind int) {
 	if c == nil {
 		return
 	}
+	t.checkTreeCall(c, "As")
 	target, ok := f.asTarget(c)
 	if !ok {
 		if f.hoisted == nil {
