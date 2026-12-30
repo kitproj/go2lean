@@ -25,6 +25,7 @@ The exit status is 1 if a module fails: a proof, the axiom check, a difference i
 | File | What it is |
 |---|---|
 | `module.txt` | `path@version` |
+| `goflags.txt` | Only if the proofs are for one build of the module: the `-tags` flag of it. Each public claim must name the tag |
 | `contracts.patch` | The `//lean:` contracts, as a patch over the pinned version: comment lines only |
 | `proofs.lean` | The proof file, with the proofs written by hand. (Not named `*_proofs.lean`, so that the axiom check of this repository does not take it as a proof of an example.) |
 | `probes.txt` | Inputs for `refute`, one call on each line, for the paths that the random inputs of `run-diff` do not reach |
@@ -42,6 +43,7 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | [`Masterminds/semver`](masterminds-semver/README.md) | v3.5.0 | `Compare` is a total order: false for some `Version` values, **proved** for those with a valid prerelease (a preorder: it ignores the metadata). `NewVersion` never panics: **proved** with the default `CoerceNewVersion`, and its versions have a valid prerelease | both proved, the first with a precondition |
 | `hashicorp/go-version` | | the same order properties | not started |
 | [`dustin/go-humanize`](go-humanize/README.md) | v1.1.0 | `ParseBytes` never panics, up to 2^60 bytes: **proved**. It round-trips on whole units: **proved** (no claim on a decimal point) | both proved |
+| [`cespare/xxhash`](cespare-xxhash/README.md) | v2.3.0, **only with `-tags=purego`** | `Sum64` never panics: **proved**. `Sum64(b)` is the XXH64 hash of `b` with seed 0: **proved**. Nothing about the assembly, which amd64 and arm64 use without the tag | both proved, for the `purego` build |
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
 | `tidwall/gjson` | | `Valid` never panics; `Get` on valid JSON stays in bounds | not started |
 
