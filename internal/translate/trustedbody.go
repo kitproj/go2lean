@@ -1511,11 +1511,6 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 	case fn.FullName() == "errors.As" && j == 1 && b.localAddr(e) != nil:
 		return use, 0 // an assignment to the variable, and not to what it points to
 	case fn.FullName() == "errors.As" && j == 0:
-		if x := b.localAddr(c.Args[1]); x != nil {
-			// errors.As(err, &x) is x = err.(T): the uses of x say the rest.
-			st.direct = false
-			return use | b.into([]ast.Expr{x}, 0, 1, st, flow), result
-		}
 		return use | b.sink(c.Args[1], st, flow), result
 	case fn.FullName() == "fmt.Errorf":
 		if wrapped(t.typeOf(e), c.Ellipsis.IsValid()) {
