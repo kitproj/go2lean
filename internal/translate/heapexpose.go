@@ -446,6 +446,9 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 			if t.carriesNode(m.Type().(*types.Signature).Recv().Type()) {
 				u.gives(m, "a method of another package")
 			}
+			// go2lean does not see if it keeps its input in the field (issue #1165).
+			p, ok := types.Unalias(m.Type().(*types.Signature).Recv().Type()).(*types.Pointer)
+			u.shares = u.shares || gets && ok && !t.isStd(m) && t.inNode(p) && copyShares(p.Elem())
 			return
 		}
 		visit(m)
@@ -454,8 +457,9 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 		if !gets || isHeapPtr(recv) || !t.inNode(recv) || u.paramSafe(m, 0) {
 			return
 		}
-		if _, ok := types.Unalias(recv).(*types.Pointer); ok {
+		if p, ok := types.Unalias(recv).(*types.Pointer); ok {
 			u.expose(recv)
+			u.shares = u.shares || copyShares(p.Elem()) && u.keepsIn(m)
 		} else if copyShares(recv) {
 			u.shares = true
 		}
@@ -477,6 +481,76 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 			}
 		})
 	}
+}
+
+// keepsIn tells if the method m can put memory of other code in its receiver, a pointer:
+// UnmarshalJSON can keep its input, which the library got from the caller (issue #1165). It
+// puts none there if it keeps none of its parameters, reads no package-level variable with
+// memory, and runs no other code of the program. The library can run a method of a value that
+// it gets, also later and in an interface. So the body must not have a value of another type
+// of the program with a method, nor an interface other than an error.
+func (u *nodeUses) keepsIn(m *types.Func) bool {
+	t := u.t
+	b := u.body(m)
+	if b == nil {
+		return true
+	}
+	ps := allParams(m.Type().(*types.Signature))
+	for i, p := range ps {
+		if i == 0 {
+			continue
+		}
+		reads := usedWrite | usedHeld
+		if sl, ok := p.Type().Underlying().(*types.Slice); ok && !mayShare(sl.Elem()) {
+			reads |= usedAway | opaqueWrite // of the elements, which hold no memory
+		}
+		if t.paramUse(m, i)&^reads != 0 {
+			return true
+		}
+	}
+	self := elemOf(ps[0].Type())
+	hidden := func(ty types.Type) (found bool) {
+		typesIn(ty, func(ty types.Type) {
+			n, ok := ty.(*types.Named)
+			found = found || types.IsInterface(ty) && !isError(ty) || ok && !types.Identical(n, self) &&
+				n.Obj().Pkg() != nil && !isStdPath(n.Obj().Pkg().Path()) && types.NewMethodSet(types.NewPointer(n)).Len() > 0
+		})
+		return found
+	}
+	keeps := false
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok {
+			if tv, ok := t.info.Types[e]; ok && (tv.IsType() || tv.IsValue()) {
+				if _, isFunc := tv.Type.Underlying().(*types.Signature); !isFunc && hidden(tv.Type) {
+					keeps = true
+				}
+			}
+		}
+		switch n := n.(type) {
+		case *ast.GoStmt, *ast.FuncLit:
+			keeps = true
+		case *ast.CallExpr:
+			tv := t.info.Types[n.Fun]
+			if tv.IsType() || tv.IsBuiltin() {
+				break
+			}
+			// flag.Args gives each caller the same slice.
+			fn := t.callee(n)
+			keeps = keeps || fn == nil || !t.isStd(fn) || fn.Pkg().Path() == "flag"
+			for _, a := range n.Args {
+				t.dynMethods(t.typeOf(a), func(m *types.Func) { keeps = keeps || !t.isStd(m) })
+			}
+		case *ast.Ident:
+			switch o := t.info.Uses[n].(type) {
+			case *types.Var:
+				keeps = keeps || isGlobalVar(o) && holdsVisible(o.Type())
+			case *types.Func:
+				keeps = keeps || !t.isStd(o)
+			}
+		}
+		return !keeps
+	})
+	return keeps
 }
 
 // isForeign tells if go2lean does not see the code of p, and p is not in the standard
