@@ -299,6 +299,11 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 	if root == "" {
 		return ""
 	}
+	for name := range names {
+		if !watchedVars()[name] {
+			panic("go2lean does not look for " + path + "." + name + " in the other packages (watchedVars)")
+		}
+	}
 	files, fset := t.moduleFiles(root)
 	outside := t.outsideFiles(root)
 	for i, f := range slices.Concat(files, outside.files) {

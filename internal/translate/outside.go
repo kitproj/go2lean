@@ -3,7 +3,10 @@ package translate
 import (
 	"go/ast"
 	"go/token"
+	"maps"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,14 +21,28 @@ import (
 // of the standard library too. So the imports of all the files of the module are
 // the start, and go list gives the packages from there.
 
-// outsideFiles are the files of these packages that import a package, with
-// their syntax. pkgs has the import path of the package of each file.
+// outsideFiles are the files of these packages that import a package and have the
+// name of a variable of watchedVars, with their syntax. pkgs has the import path of the package of each file.
 type outsideFiles struct {
 	files []*ast.File
 	pkgs  []string
 	// unread says which package go2lean cannot read, or is "". Then nothing is
 	// known of what it writes.
 	unread string
+
+	// nodes are all the packages of go list that are not of the standard
+	// library, by import path (sharedNodes).
+	nodes map[string]*outsideNode
+	// failed says why go list gave nothing, or is "".
+	failed string
+}
+
+// outsideNode is one of these packages. dir is "" if go2lean cannot read it, and
+// skip then says that no build has it (notInBuild).
+type outsideNode struct {
+	dir     string
+	imports []string
+	skip    bool
 }
 
 // outsideFiles gives them for the module at root, computed once in a session.
@@ -45,8 +62,25 @@ func (t *translator) outsideFiles(root string) *outsideFiles {
 	return out
 }
 
+// watchedVars gives the names of the variables of the standard library whose
+// writes systemErrModuleWrite looks for.
+func watchedVars() map[string]bool {
+	out := map[string]bool{httpClosedName: true}
+	for _, names := range stdSentinelNames() {
+		for n := range names {
+			out[n] = true
+		}
+	}
+	for _, names := range sysHTTPVars {
+		for n := range names {
+			out[n] = true
+		}
+	}
+	return out
+}
+
 func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
-	out := &outsideFiles{}
+	out := &outsideFiles{nodes: map[string]*outsideNode{}}
 	var paths []string
 	for _, f := range files {
 		for _, imp := range f.Imports {
@@ -62,7 +96,7 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 	}
 	// The environment is the one of the user: the program can have cgo on, and
 	// its files are then others than those that a model has.
-	args := []string{"-e", "-deps", "-json=ImportPath,Dir,GoFiles,CgoFiles,IgnoredGoFiles,Standard,Error"}
+	args := []string{"-e", "-deps", "-json=ImportPath,Dir,Imports,GoFiles,CgoFiles,IgnoredGoFiles,Standard,Error"}
 	modMod := slices.ContainsFunc(splitFlags(goflags), func(f string) bool { return strings.TrimLeft(f, "-") == "mod=mod" })
 	if modMod {
 		// go list would look for a module for each path and add it to go.mod.
@@ -71,15 +105,20 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 	pkgs, err := runGoList(root, nil, append(append(args, "--"), paths...)...)
 	if err != nil {
 		out.unread = "the packages that the files of the module import, which go2lean cannot read (" + err.Error() + ")"
+		out.failed = out.unread
 		return out
 	}
+	watched := regexp.MustCompile(`\b(` + strings.Join(slices.Sorted(maps.Keys(watchedVars())), "|") + `)\b`)
 	fset := token.NewFileSet()
 	for _, p := range pkgs {
 		if p.Standard {
 			continue
 		}
+		node := &outsideNode{dir: p.Dir, imports: p.Imports}
+		out.nodes[p.ImportPath] = node
 		if p.Dir == "" {
-			if out.unread == "" && (modMod || p.Error == nil || !notInBuild(p.Error.Err)) {
+			node.skip = !modMod && p.Error != nil && notInBuild(p.Error.Err)
+			if out.unread == "" && !node.skip {
 				out.unread = "the package " + p.ImportPath + ", which a file of the module imports, directly or not, and which go2lean cannot read"
 			}
 			continue
@@ -87,6 +126,18 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 		// IgnoredGoFiles are the files that a build constraint leaves out: they
 		// count, as those of the module do.
 		for _, name := range slices.Concat(p.GoFiles, p.CgoFiles, p.IgnoredGoFiles) {
+			// Most files have none of the names, and to parse those of all the
+			// packages of a large module takes long.
+			src, err := os.ReadFile(filepath.Join(p.Dir, name))
+			if err != nil {
+				node.dir = ""
+			}
+			if err != nil && out.unread == "" {
+				out.unread = "the package " + p.ImportPath + ", which a file of the module imports, directly or not, and which go2lean cannot read"
+			}
+			if !watched.Match(src) {
+				continue
+			}
 			if f := parseModuleFile(fset, filepath.Join(p.Dir, name), name); f != nil {
 				out.files = append(out.files, f)
 				out.pkgs = append(out.pkgs, p.ImportPath)

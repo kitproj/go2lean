@@ -37,6 +37,8 @@ input.go:80:55: unsupported: a target of errors.Is that is not nil, a package-le
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
 input.go:82:14: unsupported: the name context
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:82:22: unsupported: context.Canceled in a program that can change an error variable of the standard library: this package changes context.Canceled (input.go:82). The model takes these variables as fixed errors, and a proof about them would not hold for Go (issue #1184)
+    Do not write a variable of the standard library
 input.go:91:11: unsupported: an assertion or a case of type interface{Code() int} on an any: an error in the any can implement it, and the model does not know the dynamic type of an error
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:92:9: unsupported: the name ok
