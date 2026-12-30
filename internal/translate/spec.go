@@ -941,7 +941,11 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 						return c.errorf("comparison of %s with an error in it (each errors.New makes a new error)", types.TypeString(ty, c.f.t.qualifier))
 					}
 					if c.f.t.comparesInterface(ty) {
-						return c.errorf("comparison of %s, which is or has an interface value (Go compares the types and then the values, by their addresses for a pointer or an error, and the model has no addresses)", types.TypeString(ty, c.f.t.qualifier))
+						name := types.TypeString(ty, c.f.t.qualifier)
+						if isAny(ty) {
+							name = "any" // go/types gives any or interface{}, by its version
+						}
+						return c.errorf("comparison of %s, which is or has an interface value (Go compares the types and then the values, by their addresses for a pointer or an error, and the model has no addresses)", name)
 					}
 				}
 			}
