@@ -81,6 +81,55 @@ func (f *funcCtx) checkTrustedMethods() {
 	})
 }
 
+// checkTrustedErrorWrites rejects a trusted function that can write memory behind an
+// error in one of its parameters (issues #942 and #1392): e.(*E).n = 7. The model of the
+// error is a value, which the caller has after the call too.
+func (f *funcCtx) checkTrustedErrorWrites() {
+	t := f.t
+	fn := t.funcObj(f.fd)
+	if !fn.Exported() && !t.namedByTranslated(fn) {
+		return // only trusted functions call it, and each has this check
+	}
+	for i, p := range allParams(fn.Type().(*types.Signature)) {
+		if !hasError(p.Type()) || t.paramUse(fn, i)&opaqueWrite == 0 {
+			continue
+		}
+		what := "the //lean:trusted function " + f.fd.Name.Name + " can write the memory of an error in its parameter " + p.Name()
+		t.unsupportedFix(f.fd, what,
+			what+": the model of an error is a value, so the caller would keep the old one (issue #1392)",
+			"Only read the error, or give back a new one.")
+	}
+}
+
+// namedByTranslated tells if code other than the body of a trusted function names fn, or if
+// fn is a method that an interface of the package can call.
+func (t *translator) namedByTranslated(fn *types.Func) (found bool) {
+	if fn.Type().(*types.Signature).Recv() != nil && t.interfaceMethod(fn.Name()) {
+		return true
+	}
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && docHas(fd.Doc, "//lean:trusted") {
+				continue
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					o, _ := t.info.Uses[id].(*types.Func)
+					found = found || o != nil && o.Origin() == fn.Origin()
+				}
+				return !found
+			})
+		}
+	}
+	return found
+}
+
+// hasError tells if a value of type ty can hold an error that the caller knows.
+func hasError(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isError(ty) })
+	return found
+}
+
 // logWriterError rejects the call c, which gives the io.Writer of a logger, if the program
 // has one whose Write writes its argument (issue #1396). Code that is not translated can
 // put it in a logger: a //lean:trusted function, or an init function.
