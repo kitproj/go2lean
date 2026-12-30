@@ -403,12 +403,14 @@ func (p *project) check(pkgs []*goPackage, stdout, stderr io.Writer) error {
 	}
 	for _, s := range [][]string{build, axioms} {
 		// The command writes its output and its errors at one time, from
-		// two goroutines: the buffer needs a lock.
-		var buf lockedBuffer
+		// two goroutines. One lock is for both, because stdout and stderr can
+		// be the same writer (issue #1501).
+		var mu sync.Mutex
+		var buf bytes.Buffer
 		cmd := exec.Command(s[0], s[1:]...)
 		cmd.Dir = p.dir
-		cmd.Stdout = io.MultiWriter(stdout, &buf)
-		cmd.Stderr = io.MultiWriter(stderr, &buf)
+		cmd.Stdout = lockedWriter{&mu, io.MultiWriter(stdout, &buf)}
+		cmd.Stderr = lockedWriter{&mu, io.MultiWriter(stderr, &buf)}
 		if err := cmd.Run(); err != nil {
 			if pos := goPositions(p.dir, buf.String()); len(pos) > 0 {
 				fmt.Fprintln(stderr, "\nThe Go functions with errors:")
@@ -430,22 +432,16 @@ func (p *project) check(pkgs []*goPackage, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// lockedBuffer is a buffer that two goroutines can write.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+// lockedWriter holds mu while it writes to w.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // genAndCheck runs gen (and check, if check is true) on the packages, with
