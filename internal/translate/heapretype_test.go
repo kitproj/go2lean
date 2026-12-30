@@ -44,6 +44,7 @@ func TestHeapRetype(t *testing.T) {
 		{"return (*P3)(reflect.ValueOf(p).UnsafePointer())", true},
 		{"return (*P3)(unsafe.Pointer(reflect.ValueOf(p).Pointer()))", true},
 		{"f := reflect.Value.UnsafePointer; return (*P3)(f(reflect.ValueOf(p)))", true},
+		{"var r *P3; from := (*unsafe.Pointer)(reflect.ValueOf(&p).UnsafePointer()); to := (*unsafe.Pointer)(reflect.ValueOf(&r).UnsafePointer()); *to = *from; return r", true},
 		{"var v any = p; return (*P3)((*[2]unsafe.Pointer)(unsafe.Pointer(&v))[1])", true},
 		{"var r *P3; copy(unsafe.Slice((*byte)(unsafe.Pointer(&r)), 8), unsafe.Slice((*byte)(unsafe.Pointer(&p)), 8)); return r", true},
 		{"return *(**P3)(unsafe.Pointer(&p))", true},

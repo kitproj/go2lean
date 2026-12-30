@@ -400,6 +400,7 @@ func (u *nodeUses) call(b *bodyFlow, c *ast.CallExpr, visit func(*types.Func)) b
 			t.markedIn(t.typeOf(c.Args[0]), u.into)
 		} else if isUnsafePointer(t.typeOf(c.Args[0])) {
 			t.markedIn(t.typeOf(c), u.from)
+			u.retypes = true // *(*unsafe.Pointer)(q) = x is of no marked type
 		}
 		if k, ok := t.typeOf(c).Underlying().(*types.Basic); ok && (k.Kind() == types.UnsafePointer || k.Kind() == types.Uintptr) {
 			u.wild = true
