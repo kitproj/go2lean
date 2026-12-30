@@ -76,6 +76,14 @@ func Both(l, m *List, n *Node) {
 	m.head = n
 }
 
+// Local: the target is not a parameter. The rule is only for callers.
+func Local(l *List, items []int) int {
+	var m List
+	l.items = nil
+	m.items = items
+	return len(m.items)
+}
+
 type setter interface{ Set(n *Node) }
 
 // Set: an interface can call it, and its caller does not know the function.

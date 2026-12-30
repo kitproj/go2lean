@@ -14,9 +14,11 @@ input.go:68:6: unsupported: the parameter l.head, which the caller gets back, ho
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:74:6: unsupported: the parameter l.head, which the caller gets back, holds memory that has a second name, m.head: in Go a write through one name is seen through the other, and the model gives the caller two copies (store a new value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:82:16: unsupported: the parameter l.head, which the caller gets back, holds memory that has a second name, n: in Go a write through one name is seen through the other, and the model gives the caller two copies (store a new value)
+input.go:83:12: unsupported: a copy of a slice or map shares its memory
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:85:40: unsupported: a function literal that changes its parameter l (a slice, map or pointer): the caller would see the change, and the model gives the function a copy
+input.go:90:16: unsupported: the parameter l.head, which the caller gets back, holds memory that has a second name, n: in Go a write through one name is seen through the other, and the model gives the caller two copies (store a new value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:85:49: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
+input.go:93:40: unsupported: a function literal that changes its parameter l (a slice, map or pointer): the caller would see the change, and the model gives the function a copy
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:93:49: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
