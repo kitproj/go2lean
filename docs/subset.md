@@ -987,12 +987,14 @@ A pointer `*T` is a value with one owner in the model (`Option T`), like a box i
 
 The translator rejects the code where two pointers to the same value can both be used:
 
-- in a function that writes through a pointer, a copy of a pointer (other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`),
+- a write to memory that has a second name, if the other name can be read after the write: `n := l.head; m := l.head.next; n.next.v = 7; return m.v`. A copy of a pointer is not an error by itself, also in a function that writes: `last := l.tail; l.n++; return last.v` is accepted, and so is a pointer that walks a list while the function writes other memory (issue #1569). A call that writes counts too, if the call or the code after it can read the other name,
+- a pointer that goes into a field, an element or another place that lives on, while its first name lives on (see "Stores that share memory"), and a parameter that the caller gets back with two names for one node in it,
+- in a `//lean:trusted` function, in a function literal, and in a package with a `//lean:system` function: each copy of a pointer in a function that writes through a pointer, other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`,
 - a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
 - two arguments of a call that can be the same memory, where the call writes one of them,
 - the address of a variable (`&x`), other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
 
-A function that only reads can copy pointers, for example to walk a list. A cycle cannot be built.
+A cycle cannot be built.
 
 ## The heap (`//lean:heap`)
 
