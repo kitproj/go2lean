@@ -1070,7 +1070,7 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 		}
 		// Go computes the arguments at the defer statement: each one that
 		// is not a constant goes to a new local here (issue #261).
-		call := &ast.CallExpr{Fun: s.Call.Fun, Lparen: s.Call.Lparen, Rparen: s.Call.Rparen}
+		call := &ast.CallExpr{Fun: s.Call.Fun, Lparen: s.Call.Lparen, Ellipsis: s.Call.Ellipsis, Rparen: s.Call.Rparen}
 		atDefer := func(e ast.Expr) ast.Expr {
 			tmp := sf.tmp()
 			sf.emit(s, fmt.Sprintf(".assign %d %s", tmp, sf.expr(e)))
