@@ -20,7 +20,8 @@ import (
 // elements. In the model each one is a value with one owner. The two are
 // the same when no value is copied, so a copy of a value with a slice or a
 // map in it is an error (copyCheck), and slices.Clone and maps.Clone make a
-// true copy in both.
+// true copy in both. A pointer to a struct in a map is no copy: see
+// sysmapptr.go.
 
 // sysVal says that a value of the type is one Conc.Val.
 func sysVal(ty types.Type) bool {
@@ -60,7 +61,7 @@ func sysValSeen(ty types.Type, seen map[types.Type]bool) bool {
 		return sysValSeen(u.Elem(), seen)
 	case *types.Map:
 		k, ok := u.Key().Underlying().(*types.Basic)
-		return ok && k.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0 && sysValSeen(u.Elem(), seen)
+		return ok && k.Info()&(types.IsInteger|types.IsBoolean|types.IsString) != 0 && (sysPtr(u.Elem()) || sysValSeen(u.Elem(), seen))
 	}
 	return false
 }
@@ -470,7 +471,10 @@ func (sf *sysFunc) localRoot(e ast.Expr) (types.Object, bool) {
 	case *ast.IndexExpr:
 		return sf.localRoot(e.X)
 	case *ast.SelectorExpr:
-		if _, ok := sf.t.info.Selections[e]; ok {
+		if sel, ok := sf.t.info.Selections[e]; ok {
+			if _, ptr := types.Unalias(sel.Recv()).(*types.Pointer); ptr {
+				return nil, false // m[k].f: the field is not in the map
+			}
 			return sf.localRoot(e.X)
 		}
 	}
@@ -1009,6 +1013,9 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 		if xt == nil || !sysVal(xt) {
 			return "", false
 		}
+		if sysMapPtr(xt) {
+			return "", false // tupleOf and pack have the places for a pointer
+		}
 		x := sf.expr(e.X)
 		switch u := xt.Underlying().(type) {
 		case *types.Map:
@@ -1057,6 +1064,9 @@ func (sf *sysFunc) valueExpr(e ast.Expr) (string, bool) {
 // exprOf translates an expression that gets the type ty: nil is the nil of
 // that type.
 func (sf *sysFunc) exprOf(e ast.Expr, ty types.Type) string {
+	if sysPtr(ty) {
+		return sf.pack(e, ty)
+	}
 	if sf.t.info.Types[e].IsNil() {
 		return sf.nilOf(ty, e)
 	}

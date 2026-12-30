@@ -430,3 +430,20 @@ func TestStructLiteralArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestMapPointers: a map of pointers to structs (#928).
+func TestMapPointers(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "mapptr"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 26 {
+		t.Fatalf("got %d systems, want 26", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
