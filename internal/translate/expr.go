@@ -312,7 +312,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		slice := func(x string) string {
 			lo, hi := f.partBounds(e, x)
 			if e.Slice3 {
-				return fmt.Sprintf("%s.slice3 %s %s %s", x, lo, hi, atom(f.intIndex(e.Max)))
+				return fmt.Sprintf("%s.slice3 %s %s %s", x, lo, hi, f.upperBound(e, e.Max, x))
 			}
 			if f.isBorrowArg(e) {
 				// Slice.splice puts a writable borrow back after the call.
@@ -537,6 +537,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 		}
 		if why := t.sysCompare(t.info, e); why != "" {
 			return val{s: t.unsupported(e, why)}
+		}
+		if a, b := t.firstElems(e); a != nil {
+			return val{s: f.sameFirst(e, a, b)}
 		}
 		if isHeapPtr(xt) && !isNil(t.info, e.X) && !isNil(t.info, e.Y) {
 			// Two addresses of the heap (issue #90).
@@ -1598,7 +1601,11 @@ func (f *funcCtx) partBounds(se *ast.SliceExpr, x string) (lo, hi string) {
 		lo = atom(f.intIndex(se.Low))
 	}
 	if se.High != nil {
-		hi = atom(f.intIndex(se.High))
+		if se.Slice3 {
+			hi = atom(f.intIndex(se.High)) // the bound of the capacity is se.Max
+		} else {
+			hi = f.upperBound(se, se.High, x)
+		}
 	}
 	return lo, hi
 }

@@ -47,6 +47,7 @@ type funcSummary struct {
 	keepAddr map[int]bool
 	resAddr  []map[int]bool
 	uses     []memUse // paramUses (trustedbody.go)
+	writer   bool     // writers (trustedgive.go)
 }
 
 func newSummary(sig *types.Signature) *funcSummary {
@@ -65,21 +66,12 @@ func (t *translator) findSummaries() {
 		for _, d := range file.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
 				if fn, ok := t.info.Defs[fd.Name].(*types.Func); ok {
-					sum := newSummary(fn.Type().(*types.Signature))
-					t.sums[fn] = sum
 					if fd.Body != nil {
+						t.sums[fn] = newSummary(fn.Type().(*types.Signature))
 						fds = append(fds, fd)
 						continue
 					}
-					for i, p := range allParams(fn.Type().(*types.Signature)) {
-						if t.noEscape(fd, p) {
-							continue
-						}
-						sum.keep[i], sum.keepAddr[i] = true, true
-						for _, res := range sum.resAddr {
-							res[i] = true
-						}
-					}
+					t.sums[fn] = t.asmSummary(fd, fn, nil)
 				}
 			}
 		}
@@ -98,6 +90,7 @@ func (t *translator) findSummaries() {
 	for changed := true; changed; {
 		changed = false
 		for _, fd := range fds {
+			t.sumsFor = fd
 			fn := t.info.Defs[fd.Name].(*types.Func)
 			fl := flows[fd]
 			if fl == nil {
@@ -118,6 +111,23 @@ func (t *translator) findSummaries() {
 			}
 		}
 	}
+	t.sumsFor = nil
+}
+
+// asmSummary gives the summary of fn, whose declaration fd has no body, for a
+// call in the function caller, or for each call if caller is nil.
+func (t *translator) asmSummary(fd *ast.FuncDecl, fn *types.Func, caller *ast.FuncDecl) *funcSummary {
+	sum := newSummary(fn.Type().(*types.Signature))
+	for i, p := range allParams(fn.Type().(*types.Signature)) {
+		if t.noEscape(fd, p) || t.samePointers(caller, fn, p) {
+			continue
+		}
+		sum.keep[i], sum.keepAddr[i] = true, true
+		for _, res := range sum.resAddr {
+			res[i] = true
+		}
+	}
+	return sum
 }
 
 // summaryOf gives the summary of fn, or nil if it is not known: a function
@@ -136,6 +146,9 @@ func (t *translator) summaryOf(fn *types.Func) *funcSummary {
 	case fn.Pkg() == t.pkg:
 		if t.sums == nil {
 			t.findSummaries()
+		}
+		if fd := t.declOf(fn); t.sumsFor != nil && fd != nil && fd.Body == nil {
+			return t.asmSummary(fd, fn, t.sumsFor)
 		}
 		return t.sums[fn]
 	case t.isDep(fn.Pkg()):
@@ -876,6 +889,7 @@ func (f *funcCtx) addrKept(call *ast.CallExpr, a ast.Expr) string {
 		return ""
 	}
 	sig := fn.Type().(*types.Signature)
+	_, unused := f.parentOf(call).(*ast.ExprStmt) // x.f.Set(1) of a method that gives its receiver back
 	args := call.Args
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sig.Recv() != nil {
 		args = append([]ast.Expr{sel.X}, args...)
@@ -887,7 +901,7 @@ func (f *funcCtx) addrKept(call *ast.CallExpr, a ast.Expr) string {
 		if t.keepsAddr(fn, j) {
 			return "a pointer to a place that the function keeps: in Go the place has two names after the call, and the model writes the value back to the place"
 		}
-		if t.resultHolds(call, fn, j) && !f.sharesElems(fn, j, a) {
+		if !unused && t.resultHolds(call, fn, j) && !f.sharesElems(fn, j, a) {
 			return "a pointer to a place that a result of the function can hold: in Go the result is a second name for the place, and the model gives a copy"
 		}
 	}

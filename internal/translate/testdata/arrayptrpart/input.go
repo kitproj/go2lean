@@ -47,6 +47,19 @@ func Word(v *[1]uint32, buf *[16]byte, i int) {
 	}
 }
 
+// Mixer has the two arrays that Word gets.
+type Mixer struct {
+	v   [1]uint32
+	buf [16]byte
+}
+
+// Mix gives Word two addresses: Word writes behind the first and only reads
+// behind the second.
+//
+//lean:requires m != nil && len(m.v) == 1 && len(m.buf) == 16
+//lean:ensures len(m.buf) == 16 && m.buf[3] == old(m.buf[3])
+func (m *Mixer) Mix() { Word(&m.v, &m.buf, 4) }
+
 // Field reads a part of an array field.
 //
 //lean:requires h != nil && len(h.buf) == 4 && 0 <= i && i < 4
@@ -63,4 +76,20 @@ func (h *Hash) Field(i int) (r byte) {
 func Text(p *[4]byte) (r string) {
 	p[0] = 'A'
 	return string(p[:])
+}
+
+// Start writes the first elements of the array.
+//
+//lean:requires p != nil && len(*p) == 4 && len(in) == 3
+//lean:ensures p != nil && len(*p) == 4 && p[0] == in[0] && p[1] == in[1] && p[2] == old(p[2]) && p[3] == old(p[3])
+func Start(p *[4]byte, in []byte) { copy(p[:2], in) }
+
+// After reads the element after the part.
+//
+//lean:requires len(in) == 3
+//lean:ensures r == 0
+func After(in []byte) (r byte) {
+	p := new([4]byte)
+	Start(p, in)
+	return p[2]
 }

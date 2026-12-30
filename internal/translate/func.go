@@ -344,12 +344,14 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	if docHas(fd.Doc, "//lean:trusted") {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
+		f.checkTrustedGives()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedMethods()
 	} else {
 		t.checkHandOut(fd.Body)
 	}
+	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
 	f.t.stateCopies(f.fd.Body)
 	f.checkBig(f.fd.Body)
@@ -398,7 +400,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.body(stmts, ind, ensures)
 	}
 	if recoverDefer {
-		f.recoverBody(func(ind int) { body(fd.Body.List[1:], ind) })
+		f.recoverBody(body)
 	} else {
 		body(fd.Body.List, 1)
 	}
@@ -2958,7 +2960,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 			case *ast.SliceExpr:
 				impure = true
 			case *ast.BinaryExpr:
-				impure = impure || f.t.nilInput(n)
+				impure = impure || f.t.inputCompare(n)
 			}
 			return !impure
 		})

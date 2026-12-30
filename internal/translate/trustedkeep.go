@@ -246,7 +246,7 @@ func (b *bodyFlow) newValue(e ast.Expr, v *types.Var) bool {
 	case *ast.Ident:
 		return v != nil && t.info.Uses[x] == v
 	case *ast.SliceExpr:
-		return b.newValue(x.X, v)
+		return !t.slicesArray(x) && b.newValue(x.X, v)
 	case *ast.UnaryExpr:
 		_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
 		return ok && x.Op == token.AND && b.newValue(x.X, v)
@@ -446,6 +446,9 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 			return use
 		}
 		if v, ok := t.info.Uses[id].(*types.Var); ok {
+			if slices.Contains(b.given, v) {
+				return 0
+			}
 			if _, ok := b.paramIndex(id); ok && !slices.ContainsFunc(b.uses[v], b.assigned) {
 				// The translated code gives a function that keeps nothing.
 				return usedWrite | usedGiven
