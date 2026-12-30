@@ -464,6 +464,9 @@ func (f *funcCtx) checkTrustedWrites() {
 // that has a place for it. It is "" if there is no such place.
 func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 	sig := fn.Type().(*types.Signature)
+	if use&usedRetyped != 0 && holdsNode(sig.Results()) {
+		return "a //lean:heap node in its result"
+	}
 	if use&usedRetyped != 0 && !opaque(sig.Results()) || use&usedText != 0 && holdsText(sig.Results()) {
 		return "its result"
 	}
@@ -485,7 +488,7 @@ func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 		default:
 			continue
 		}
-		if !opaque(elem) {
+		if !opaque(elem) || holdsNode(elem) {
 			return "its parameter " + q.Name()
 		}
 	}
@@ -714,6 +717,13 @@ func (b *bodyFlow) memory(e ast.Expr, st flowState) (use memUse) {
 		}
 	}
 	return use
+}
+
+// holdsNode tells if a value of type ty can reach a //lean:heap node, or has one in it: for
+// a *struct{ p P }, &x.p is a node.
+func holdsNode(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) || heapNamed(ty) != nil })
+	return found
 }
 
 // holdsVisible tells if a value of type ty can hold memory that a caller
@@ -1256,6 +1266,9 @@ func (b *bodyFlow) arg(c *ast.CallExpr, e ast.Expr, st flowState, flow flowTo) (
 	if tv := t.info.Types[c.Fun]; tv.IsType() {
 		if isUintptr(t.typeOf(e)) && !holdsVisible(tv.Type) {
 			return b.lost(), 0 // the address as another integer
+		}
+		if isUnsafePointer(t.typeOf(e)) && holdsNode(tv.Type) {
+			return b.lost(), 0 // (*P)(x) for a //lean:heap type P: no use of a node is followed (issue #1168)
 		}
 		return 0, bothKinds
 	}
