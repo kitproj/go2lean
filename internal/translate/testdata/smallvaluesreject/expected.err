@@ -1,0 +1,10 @@
+input.go:13:33: unsupported: string(x) for an integer x that is not a rune (use string(rune(x)))
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:15:39: unsupported: string(x) for an integer x that is not a rune (use string(rune(x)))
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:17:53: unsupported: an argument of fmt.Errorf of type []byte
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:21:51: unsupported: an argument of fmt.Errorf of type raw
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:50: unsupported: this selector
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

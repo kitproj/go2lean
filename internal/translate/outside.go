@@ -28,6 +28,7 @@ import (
 type outsideFiles struct {
 	files []*ast.File
 	pkgs  []string
+	fset  *token.FileSet
 	// unread says which package go2lean cannot read, or is "". Then nothing is
 	// known of what it writes.
 	unread string
@@ -65,7 +66,7 @@ func (t *translator) outsideFiles(root string) *outsideFiles {
 }
 
 // watchedVars gives the names of the variables of the standard library whose
-// writes systemErrModuleWrite looks for.
+// writes systemErrModuleWrite looks for, and of the hooks of httpModuleHook.
 func watchedVars() map[string]bool {
 	out := map[string]bool{httpClosedName: true}
 	for _, names := range stdSentinelNames() {
@@ -74,6 +75,11 @@ func watchedVars() map[string]bool {
 		}
 	}
 	for _, names := range sysHTTPVars {
+		for n := range names {
+			out[n] = true
+		}
+	}
+	for _, names := range sysHTTPHooks {
 		for n := range names {
 			out[n] = true
 		}
@@ -138,6 +144,7 @@ func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
 	}
 	watched := regexp.MustCompile(`\b(` + strings.Join(slices.Sorted(maps.Keys(watchedVars())), "|") + `)\b`)
 	fset := token.NewFileSet()
+	out.fset = fset
 	for _, p := range pkgs {
 		node := &outsideNode{dir: p.Dir, imports: p.Imports}
 		out.nodes[p.ImportPath] = node

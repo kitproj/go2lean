@@ -349,6 +349,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedLate()
 		f.checkTrustedErrorWrites()
 		f.checkTrustedMethods()
+		f.checkTrustedForge()
 	} else {
 		t.checkHandOut(fd.Body)
 	}
@@ -788,6 +789,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	}
 	if unnamedRecv(fn) {
 		t.unsupported(s, "defer of a method of a type that has no name")
+		return
+	}
+	if !t.checkGenericCall(call, fn) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -2683,6 +2687,9 @@ func (f *funcCtx) checkAliasing() {
 					returned[ast.Unparen(r).(*ast.CallExpr)] = true
 				} else if ok {
 					t.unsupportedShared(r, "return of the result of "+name+" shares memory with the caller (return a copy)", f.ruleOfReturned(f.viewRoot(r)))
+				} else if f.paramPart(r) {
+					// A part of a parameter in a variable (src = src[i:];
+					// return src): the callers know what it shares.
 				} else if isView(r) && isSliceType(r) {
 					if rule := f.ruleOfReturned(f.viewRoot(r)); rule != RuleMove || !isIdent(r) || !f.localView(r) || !f.ownsMemory(f.rootVar(r)) {
 						t.unsupportedShared(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller", rule)

@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -13,16 +14,30 @@ import (
 // for requests still in progress at shutdown. Here we check each body and
 // translate its control flow, with both outcomes of each observed write.
 //
+// A handler can block (a write or a flush to a client that does not read, a
+// wait for the request) or loop forever. Only Shutdown waits for a handler, and
+// its model has a server that stays busy. Everything else can run at any
+// point of the handler. So a wait is no step here, and does not say that the
+// handler goes on.
+//
 // In particular, do not use this for an arbitrary ResponseWriter: its
 // methods can run code of the program, change shared memory or panic.
 type sysHTTPHandler struct {
 	*sysFunc
 	writer *types.Var
+	req    *types.Var
 	done   int
-	// A write error is immutable and can only be tested against nil.
-	// The expression is a boolean (1 for a non-nil error), not an error
-	// value that the program can compare with other errors.
-	writes map[types.Object]string
+	// The error of a write or of os.Stat, in a variable of the handler,
+	// can only be tested against nil. The local of the model is a boolean
+	// (1 for a non-nil error), not an error value that the program can
+	// compare with other errors. An assignment changes it.
+	errs map[types.Object]int
+	// The strings of the request, in variables of the handler that nothing
+	// assigns again. The model does not know the text.
+	texts map[types.Object]bool
+	// The labels of break and continue, for the loops and selects around
+	// the statement. A select has no continue (0).
+	around []loopLabels
 }
 
 func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
@@ -30,11 +45,34 @@ func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 	h := sysHTTPHandler{
 		sysFunc: sf,
 		writer:  sig.Params().At(0),
+		req:     sig.Params().At(1),
 		done:    sf.newLabel(),
-		writes:  map[types.Object]string{},
+		errs:    map[types.Object]int{},
+		texts:   map[types.Object]bool{},
 	}
-	h.body(lit.Body, nil)
+	first := sf.tmp()
+	h.body(lit.Body.List, nil)
 	sf.setLabel(h.done)
+	h.clear(lit, first)
+}
+
+// clear sets the locals from first on to 0. They are dead: they belong to a
+// request or to an iteration that has ended. Their old values would only make
+// states that differ in nothing else.
+func (h *sysHTTPHandler) clear(at ast.Node, first int) {
+	for i, end := first, h.tmp(); i < end; i++ {
+		h.emit(at, fmt.Sprintf(".assign %d (.lit 0)", i))
+	}
+}
+
+// either goes on here or at the label other. It is choice with no variable.
+func (h *sysHTTPHandler) either(at ast.Node, other int) {
+	v, ok, here := h.tmp(), h.tmp(), h.newLabel()
+	h.fixups = append(h.fixups, fixup{at: h.emit(at, ""), render: func(target func(int) int) string {
+		recv := fmt.Sprintf(".recv (.lit 0) %d %d", v, ok)
+		return fmt.Sprintf(".select [%s %d, %s %d] none", recv, target(here), recv, target(other))
+	}})
+	h.setLabel(here)
 }
 
 func (h *sysHTTPHandler) variable(e ast.Expr) types.Object {
@@ -58,6 +96,10 @@ func (h *sysHTTPHandler) method(c *ast.CallExpr, name string) ast.Expr {
 // The arguments that we omit must have no effects, including a panic.
 // For fmt the dynamic type matters too: a named string can have methods.
 func (h *sysHTTPHandler) text(e ast.Expr) bool {
+	return h.texts[h.variable(e)] || h.constText(e)
+}
+
+func (h *sysHTTPHandler) constText(e ast.Expr) bool {
 	tv := h.t.info.Types[e]
 	return tv.Value != nil && tv.Value.Kind() == constant.String && types.Identical(tv.Type, types.Typ[types.String])
 }
@@ -79,13 +121,30 @@ func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 	return true
 }
 
+// stat matches os.Stat of a constant path. It changes nothing, and any
+// result is possible: another program can change the file at any time. The
+// caller discards the os.FileInfo.
+func (h *sysHTTPHandler) stat(c *ast.CallExpr) bool {
+	return len(c.Args) == 1 && isPkgFunc(h.t.info, c, "os", "Stat") && h.constText(c.Args[0])
+}
+
+// serveFile matches http.ServeFile of a constant path. It only reads the
+// file and the request, writes the response and gives no error. The server
+// made the request, and a handler can only read it, so none of its methods
+// is code of the program. For several ranges it also reads
+// crypto/rand.Reader, which can be code of the program: see sysHTTPVars.
+func (h *sysHTTPHandler) serveFile(c *ast.CallExpr) bool {
+	return len(c.Args) == 3 && isPkgFunc(h.t.info, c, "net/http", "ServeFile") &&
+		h.variable(c.Args[0]) == h.writer && h.variable(c.Args[1]) == h.req && h.constText(c.Args[2])
+}
+
 // Header.Set and http.Error write only to the response. In particular,
 // http.Error does not imply that the client receives that status (a write
 // may already have committed a response), and it ignores the write error.
 func (h *sysHTTPHandler) output(c *ast.CallExpr, nonnil types.Object) bool {
 	if header, ok := h.method(c, "Set").(*ast.CallExpr); ok {
 		return len(c.Args) == 2 && h.variable(h.method(header, "Header")) == h.writer &&
-			h.text(c.Args[0]) && h.text(c.Args[1])
+			h.constText(c.Args[0]) && h.text(c.Args[1])
 	}
 	if len(c.Args) != 3 || !isPkgFunc(h.t.info, c, "net/http", "Error") || h.variable(c.Args[0]) != h.writer {
 		return false
@@ -105,6 +164,129 @@ func (h *sysHTTPHandler) output(c *ast.CallExpr, nonnil types.Object) bool {
 	return ok && nonnil != nil && h.variable(h.method(msg, "Error")) == nonnil
 }
 
+// flush matches w.(http.Flusher).Flush(). The writers of net/http all have
+// the method, for HTTP/1 and HTTP/2, so the assertion cannot panic. Like a
+// write, a flush can only commit and send the response; it reports no error,
+// and a later write has both outcomes anyway. Only this form is accepted: a
+// flusher in a variable would be another name of the writer.
+func (h *sysHTTPHandler) flush(c *ast.CallExpr) bool {
+	a, ok := h.method(c, "Flush").(*ast.TypeAssertExpr)
+	if !ok || a.Type == nil || h.variable(a.X) != h.writer {
+		return false
+	}
+	path, name, ptr := sysNamed(h.t.info.TypeOf(a.Type))
+	return path == "net/http" && name == "Flusher" && !ptr
+}
+
+// pathValue matches x := r.PathValue("name") with a new x.
+func (h *sysHTTPHandler) pathValue(s *ast.AssignStmt) bool {
+	if s.Tok != token.DEFINE || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
+		return false
+	}
+	id, _ := s.Lhs[0].(*ast.Ident)
+	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+	if id == nil || !ok || len(c.Args) != 1 || h.variable(h.method(c, "PathValue")) != h.req || !h.constText(c.Args[0]) {
+		return false
+	}
+	h.texts[h.t.info.Defs[id]] = true
+	return true
+}
+
+// wait matches <-r.Context().Done() and <-time.After(d) with a constant d. The
+// context ends when the client goes away, when the server's BaseContext ends
+// or when the handler returns, so at any time as far as the model knows. The
+// server made it from a context of the library, so no method is code of the
+// program.
+func (h *sysHTTPHandler) wait(st ast.Stmt) bool {
+	s, ok := st.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	recv, ok := ast.Unparen(s.X).(*ast.UnaryExpr)
+	if !ok || recv.Op != token.ARROW {
+		return false
+	}
+	c, ok := ast.Unparen(recv.X).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	if len(c.Args) == 1 && isPkgFunc(h.t.info, c, "time", "After") {
+		return h.t.info.Types[c.Args[0]].Value != nil
+	}
+	ctx, ok := h.method(c, "Done").(*ast.CallExpr)
+	return ok && h.variable(h.method(ctx, "Context")) == h.req
+}
+
+// sel translates a select on waits, also with a default. Any case can be the
+// one that runs.
+func (h *sysHTTPHandler) sel(s *ast.SelectStmt, nonnil types.Object) bool {
+	if len(s.Body.List) == 0 {
+		return false
+	}
+	for _, cl := range s.Body.List {
+		if comm := cl.(*ast.CommClause).Comm; comm != nil && !h.wait(comm) {
+			return false
+		}
+	}
+	end := h.newLabel()
+	h.around = append(h.around, loopLabels{brk: end})
+	for i, cl := range s.Body.List {
+		next := h.newLabel()
+		if i < len(s.Body.List)-1 {
+			h.either(cl, next)
+		}
+		h.body(cl.(*ast.CommClause).Body, nonnil)
+		h.jmp(cl, end)
+		h.setLabel(next)
+	}
+	h.around = h.around[:len(h.around)-1]
+	h.setLabel(end)
+	return true
+}
+
+// loop translates for { … }.
+func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
+	if s.Init != nil || s.Cond != nil || s.Post != nil {
+		return false
+	}
+	if nonnil != nil && h.assigns(s, nonnil) {
+		nonnil = nil // from the second iteration on, it can be nil
+	}
+	top, cont, end := h.newLabel(), h.newLabel(), h.newLabel()
+	h.setLabel(top)
+	first := h.tmp()
+	// A receive on the closed channel 0 never waits. It is a visible step,
+	// so that the model does not run a loop with no other one to the end of
+	// its fuel (Conc.runLocal).
+	h.emit(s, fmt.Sprintf(".recv (.lit 0) %d %d", h.tmp(), h.tmp()))
+	h.around = append(h.around, loopLabels{brk: end, cont: cont})
+	h.body(s.Body.List, nonnil)
+	h.around = h.around[:len(h.around)-1]
+	h.setLabel(cont)
+	h.clear(s, first)
+	h.jmp(s, top)
+	h.setLabel(end)
+	h.clear(s, first)
+	return true
+}
+
+func (h *sysHTTPHandler) jump(s *ast.BranchStmt) bool {
+	if s.Label != nil {
+		return false
+	}
+	for i := len(h.around) - 1; i >= 0; i-- {
+		to := h.around[i].brk
+		if s.Tok == token.CONTINUE {
+			to = h.around[i].cont
+		}
+		if to != 0 && (s.Tok == token.BREAK || s.Tok == token.CONTINUE) {
+			h.jmp(s, to)
+			return true
+		}
+	}
+	return false
+}
+
 func (h *sysHTTPHandler) assign(s *ast.AssignStmt) bool {
 	if len(s.Lhs) != 2 || len(s.Rhs) != 1 {
 		return false
@@ -112,20 +294,42 @@ func (h *sysHTTPHandler) assign(s *ast.AssignStmt) bool {
 	n, _ := ast.Unparen(s.Lhs[0]).(*ast.Ident)
 	err, _ := ast.Unparen(s.Lhs[1]).(*ast.Ident)
 	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-	if n == nil || n.Name != "_" || err == nil || !ok || !h.write(c) {
+	if n == nil || n.Name != "_" || err == nil || !ok || !h.write(c) && !h.stat(c) {
 		return false
 	}
 	if err.Name == "_" {
 		return true
 	}
-	// A fresh name on each write keeps the non-nil guard valid inside
-	// its branch. In particular, no assignment to a captured variable.
-	obj := h.t.info.Defs[err]
-	if s.Tok != token.DEFINE || obj == nil {
+	if s.Tok == token.DEFINE {
+		obj := h.t.info.Defs[err]
+		if obj == nil {
+			return false
+		}
+		h.errs[obj] = h.choiceVar(c)
+		return true
+	}
+	// Only a variable that the handler itself declared: no assignment to a
+	// captured variable. See body for the guards that this ends.
+	v, ok := h.errs[h.t.info.Uses[err]]
+	if !ok {
 		return false
 	}
-	h.writes[obj] = h.choice(c)
+	h.emit(s, fmt.Sprintf(".assign %d %s", v, h.choice(c)))
 	return true
+}
+
+// assigns tells if code in st, at any depth, assigns the variable obj.
+func (h *sysHTTPHandler) assigns(st ast.Stmt, obj types.Object) bool {
+	found := false
+	ast.Inspect(st, func(n ast.Node) bool {
+		if s, ok := n.(*ast.AssignStmt); ok {
+			for _, l := range s.Lhs {
+				found = found || h.variable(l) == obj
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
@@ -135,10 +339,11 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 		return false
 	}
 	err := h.variable(test.X)
-	cond, ok := h.writes[err]
+	v, ok := h.errs[err]
 	if !ok || test.Op != token.EQL && test.Op != token.NEQ {
 		return false
 	}
+	cond := fmt.Sprintf("(.var %d)", v)
 	var yes, no types.Object = err, nil
 	if test.Op == token.EQL {
 		cond = "(.not " + cond + ")"
@@ -146,7 +351,7 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 	}
 	otherwise := h.newLabel()
 	h.jz(test, cond, otherwise)
-	h.body(s.Body, yes)
+	h.body(s.Body.List, yes)
 	if other == nil {
 		h.setLabel(otherwise)
 		return true
@@ -154,13 +359,18 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 	end := h.newLabel()
 	h.jmp(s, end)
 	h.setLabel(otherwise)
-	h.body(other, no)
+	h.body(other.List, no)
 	h.setLabel(end)
 	return true
 }
 
-func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
-	for _, st := range block.List {
+// body translates the statements of a block. nonnil is an error variable that a
+// test around the block showed not to be nil, until a statement assigns it again.
+func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
+	for i, st := range list {
+		if i > 0 && nonnil != nil && h.assigns(list[i-1], nonnil) {
+			nonnil = nil
+		}
 		switch s := st.(type) {
 		case *ast.EmptyStmt:
 			continue
@@ -168,18 +378,30 @@ func (h *sysHTTPHandler) body(block *ast.BlockStmt, nonnil types.Object) {
 			h.jmp(s, h.done)
 			continue
 		case *ast.ExprStmt:
-			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c)) {
+			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c)) || h.wait(s) {
 				continue
 			}
 		case *ast.AssignStmt:
-			if h.assign(s) {
+			if h.assign(s) || h.pathValue(s) {
 				continue
 			}
 		case *ast.IfStmt:
 			if h.branch(s) {
 				continue
 			}
+		case *ast.ForStmt:
+			if h.loop(s, nonnil) {
+				continue
+			}
+		case *ast.SelectStmt:
+			if h.sel(s, nonnil) {
+				continue
+			}
+		case *ast.BranchStmt:
+			if h.jump(s) {
+				continue
+			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf or http.Error, a local write error tested against nil, and return)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a local error of a write or of os.Stat tested against nil, for with no condition, a wait for r.Context().Done() or time.After, break, continue and return)")
 	}
 }

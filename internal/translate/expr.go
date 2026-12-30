@@ -224,6 +224,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				return val{s: "sorry"} // depVar gave the error
 			}
 		}
+		if name, ok := t.unicodeFunc(e); ok {
+			return val{s: "(some " + name + ")"}
+		}
 		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}
@@ -966,11 +969,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if t.floatTypeArg(c) {
-		return t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+	if !t.checkGenericCall(c, fn) {
+		return "sorry"
 	}
-	t.checkCallTypeArgs(c)
-	t.checkLibElems(c, fn)
 	s := t.callableLeanName(fn)
 	if it, m := t.ifaceCall(c); it != nil && m == fn {
 		// A method that the interface embeds (issue #342): the dispatcher
@@ -1258,6 +1259,10 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 		return "(← GoString.toRunesM " + atom(f.value(c.Args[0])) + ")"
 	case isString(to) && isRune(from):
 		return "(← GoString.ofRuneM " + atom(f.value(c.Args[0])) + ")"
+	case isString(to) && smallInteger(from):
+		// string(b) of a byte: Go converts the value to a rune, which has
+		// each value of the type, and gives U+FFFD for a negative one.
+		return "(← GoString.ofRuneM (conv " + atom(f.value(c.Args[0])) + " : Int32))"
 	case isString(to) && isInteger(from):
 		return t.unsupported(c, "string(x) for an integer x that is not a rune (use string(rune(x)))")
 	}
@@ -1473,6 +1478,20 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 		return t.unsupported(c, "conversion of a float to "+types.TypeString(to, t.qualifier))
 	}
 	return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
+}
+
+// checkGenericCall refuses a call of fn with a type argument, or with elements of
+// a library function, that the model does not have. It gives false if the call has
+// no term. Each place that makes the term of a call must use it (issue #1575: a
+// defer statement did not).
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
+	if t.floatTypeArg(c) {
+		t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+		return false
+	}
+	t.checkCallTypeArgs(c)
+	t.checkLibElems(c, fn)
+	return true
 }
 
 // checkCallTypeArgs refuses a call of a generic function with a type argument

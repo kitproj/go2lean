@@ -1542,6 +1542,12 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 	// bytes.TrimSpace, b.Bytes(): in Go the result shares the memory of
 	// the argument (issue #87).
 	if _, ok := t.aliasCall(c); ok {
+		if fn.Pkg() != nil && fn.Pkg().Path() == "bytes" && fn.Type().(*types.Signature).Recv() == nil {
+			// Each function of bytes that gives a part of an argument gives
+			// one of the first: TrimSpace(s), TrimPrefix(s, prefix),
+			// Cut(s, sep), Split(s, sep).
+			return args, map[int]bool{0: true}
+		}
 		return args, all()
 	}
 	fn = fn.Origin()
@@ -1886,6 +1892,20 @@ func (t *translator) newBodyShareFlow(body *ast.BlockStmt, ft *ast.FuncType, sig
 					}
 				}
 			}
+		case *ast.CallExpr:
+			// copy(w, x): the elements of w hold what those of x hold
+			// (issue #1572).
+			if isBuiltinCall(t.info, n, "copy") && len(n.Args) == 2 {
+				st, ok := t.typeOf(n.Args[0]).Underlying().(*types.Slice)
+				if !ok || !mayHold(st.Elem()) || fl.skips(st.Elem()) {
+					return true
+				}
+				if id, _ := t.placeRoot(n.Args[0]); id != nil {
+					if v := obj(id); v != nil {
+						srcs[v] = append(srcs[v], flowSrc{n.Args[1], 0})
+					}
+				}
+			}
 		case *ast.TypeSwitchStmt:
 			// switch v := x.(type): each v takes the value of x.
 			if a, ok := n.Assign.(*ast.AssignStmt); ok && len(a.Rhs) == 1 {
@@ -2071,6 +2091,9 @@ func (fl *shareFlow) shares(e ast.Expr, res int, out map[int]bool, busy map[*typ
 							fl.shares(a, 0, out, busy)
 						}
 					}
+				}
+				if b.Name() == "new" && !isNewOfType(t.info, x) {
+					fl.shares(x.Args[0], 0, out, busy) // new(x) holds what x holds
 				}
 				return
 			}

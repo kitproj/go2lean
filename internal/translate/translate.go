@@ -752,6 +752,7 @@ type translator struct {
 	sysGiven           map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj        map[types.Object]bool // the parameters of the functions of a system
 	sysStrings         map[string]int        // the number of each string constant
+	sysNilPtr          bool                  // the concurrent program has a map of pointers to structs, so a pointer can be nil (sysmapptr.go)
 	sysText            bool                  // the concurrent program builds text (sysunknown.go)
 	errs               []*Error
 	cur                ast.Node                   // the declaration that is translated now, for internal errors
@@ -855,7 +856,13 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool // of retypes
+	retyping     map[*types.Func]bool   // of retypes
+	forging      map[*types.Func]forged // forges
+	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool  // those with u += n
+	textWrites   map[ast.Expr]bool      // of findTextBytes
+	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
@@ -945,6 +952,8 @@ type translator struct {
 	globalBusy  map[*types.Var]bool // globalCode
 	stateOrder  []types.Object
 	stateInit   map[types.Object]string
+	// regexpVars are the variables that constRegexps gives.
+	regexpVars map[types.Object]bool
 	// stateRejected are the declarations of variables that change that
 	// findStateVars rejected: pkgVars gives no second error.
 	stateRejected map[*ast.ValueSpec]bool

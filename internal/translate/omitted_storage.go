@@ -70,7 +70,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 			}
 			if id, ok := n.(*ast.Ident); ok {
 				o := t.info.Uses[id]
-				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && (writes[o] || t.mayExposeStorage(id, stack, analyzed, initialized)) {
+				if vs := vars[o]; vs != nil && !t.stateRejected[vs] && !t.constRegexps()[o] && (writes[o] || t.mayExposeStorage(id, stack, analyzed, initialized)) {
 					t.unsupportedIn(vs, fmt.Sprintf("package storage of %s may escape through %s at %s, even if left out of the model (issue #723)", id.Name, d.obj.Name(), t.filePos(id.Pos())), issuePkgState)
 					t.stateRejected[vs] = true
 				}
