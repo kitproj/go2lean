@@ -37,6 +37,7 @@ func TestTrustedLateForms(t *testing.T) {
 		{c + "inn(s) }(); <-c }\n\n//lean:trusted\nfunc inn(s []int) { d := make(chan int); go func() { defer close(d); s[0] = 7 }(); if len(s) > 1 { runtime.Goexit() }; <-d }", true},
 		{"f := inn; " + c + "defer func() { recover() }(); f(s) }(); <-c }" + inn, true},
 		{"var i inner = list(s); " + c + "defer func() { recover() }(); i.inn() }(); <-c }\n\ntype inner interface{ inn() }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) inn() { inn(l) }" + inn, true},
+		{"var e error = list(s); " + c + "defer func() { recover() }(); _ = e.Error() }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Error() string { inn(l); return \"\" }" + inn, true},
 		{c + "inn(s) }(); <-c }" + inn, false},
 		{c + "defer func() { recover() }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }", false},
 		// A function of the library that runs code later.
