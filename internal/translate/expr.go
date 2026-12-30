@@ -969,7 +969,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if !t.checkGenericCall(c, fn, f.stmtCall == c) {
+	if !t.checkGenericCall(c, fn, f.stmtCall == c || f.unusedCall == c) {
 		return "sorry"
 	}
 	s := t.callableLeanName(fn)
@@ -1504,7 +1504,7 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, dropped b
 // its values have the GoAny of the caller. dropped tells that the code does not use
 // the results.
 func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, dropped bool) bool {
-	if !t.isDep(fn.Pkg()) {
+	if !t.isDep(fn.Pkg()) || t.opts.Defect == "any-crosses" {
 		return false
 	}
 	sig := fn.Origin().Type().(*types.Signature)

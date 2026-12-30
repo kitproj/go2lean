@@ -40,7 +40,9 @@ type Options struct {
 
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤, and
-	// "heap-drop-write" drops each write of the heap. Only for tests.
+	// "heap-drop-write" drops each write of the heap. "any-crosses" accepts an
+	// any that crosses packages (anyCrosses), for the tests of the checks that
+	// see its dynamic type. Only for tests.
 	Defect string
 
 	// Dir is the directory of the package, used to find its dependencies.

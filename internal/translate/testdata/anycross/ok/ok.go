@@ -1,0 +1,25 @@
+// Package ok uses package dep with no any that crosses.
+package ok
+
+import "example.com/anycross/dep"
+
+//lean:ensures true
+func Generic(n int, p dep.Pair[string, any]) (bool, string) {
+	var x any = n
+	y := dep.Id(x)
+	return y == nil, dep.First(p)
+}
+
+// Nothing uses the any that these give.
+//
+//lean:ensures true
+func Dropped(n int) int {
+	dep.Give(n)
+	_ = dep.Give(n)
+	defer dep.Give(n)
+	return n
+}
+
+//lean:trusted
+//lean:ensures true
+func Trusted(n int) bool { return dep.Is(n) }

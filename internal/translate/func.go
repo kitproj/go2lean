@@ -86,6 +86,8 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
+	// unusedCall is the call of _ = f(), whose results nothing uses.
+	unusedCall *ast.CallExpr
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -1673,6 +1675,9 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
+	}
+	if len(s.Rhs) == 1 && !slices.ContainsFunc(s.Lhs, func(l ast.Expr) bool { id, ok := l.(*ast.Ident); return !ok || id.Name != "_" }) {
+		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
 	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.
