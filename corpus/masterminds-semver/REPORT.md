@@ -1,6 +1,8 @@
 # Draft: report to Masterminds/semver
 
-A draft for a maintainer of go2lean to post upstream (#255). Not filed. Before filing: search the project's issues for each item and link what is there (not done yet), and recheck the pinned version.
+A draft for a maintainer of go2lean to post upstream (#255). Not filed. Before filing: search the project's issues for each item and link what is there (not done yet for item 1), and recheck the pinned version.
+
+The order of versions (item 2) is reported upstream: [Masterminds/semver#338](https://github.com/Masterminds/semver/issues/338). Changes that are already proposed there: [#331](https://github.com/Masterminds/semver/pull/331), [#315](https://github.com/Masterminds/semver/pull/315), [#323](https://github.com/Masterminds/semver/pull/323), [#326](https://github.com/Masterminds/semver/pull/326). Read them before filing item 1.
 
 ---
 
