@@ -269,6 +269,9 @@ func (f *funcCtx) errorsCall(c *ast.CallExpr) (string, bool) {
 	errT := types.Universe.Lookup("error").Type()
 	switch {
 	case isPkgFunc(t.info, c, "errors", "Is"):
+		if !isNil(t.info, c.Args[1]) {
+			t.checkTreeCall(c, "Is")
+		}
 		if ref, ok := t.stringError(t.info, c.Args[1]); ok {
 			err := f.valueAs(c.Args[0], errT)
 			return ref.isStringError("Err.hasStr", err, f.value(c.Args[1])), true
@@ -279,6 +282,7 @@ func (f *funcCtx) errorsCall(c *ast.CallExpr) (string, bool) {
 		}
 		return "(← Std.errorsIs " + atom(f.valueAs(c.Args[0], errT)) + " " + target + ")", true
 	case isPkgFunc(t.info, c, "errors", "Unwrap"):
+		t.checkTreeCall(c, "Unwrap")
 		return "(← Std.errorsUnwrap " + atom(f.valueAs(c.Args[0], errT)) + ")", true
 	case isPkgFunc(t.info, c, "errors", "Join"):
 		if c.Ellipsis.IsValid() {
@@ -321,6 +325,7 @@ func (f *funcCtx) hoistAs(e ast.Expr, ind int) {
 	if c == nil {
 		return
 	}
+	t.checkTreeCall(c, "As")
 	target, ok := f.asTarget(c)
 	if !ok {
 		if f.hoisted == nil {
