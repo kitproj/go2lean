@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,7 @@ func TestTreeEffect(t *testing.T) {
 		{is + "o, _ := t.(*E); return o.c == 1 }", "a pointer that is not its receiver"},
 		{is + "o, ok := t.(*E); return o.c == 1 && ok }", "a pointer that is not its receiver"},
 		{is + "o, ok := t.(*E); return ok || o.c == 1 }", "a pointer that is not its receiver"},
+		{is + "o, ok := t.(*E); if ok || e.c > 0 { return o.c == 1 }; return false }", "a pointer that is not its receiver"},
 		{is + "o, ok := t.(*E); if ok { return true }; return o.c == 1 }", "a pointer that is not its receiver"},
 		{is + "o, ok := t.(*E); if !ok { return o.c == 1 }; return false }", "a pointer that is not its receiver"},
 		{is + "o, ok := t.(*E); if !ok { N := 1; _ = N }; return o.c == 1 }", "a pointer that is not its receiver"},
@@ -87,5 +89,23 @@ func TestTreeEffect(t *testing.T) {
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "issue #872")) {
 			t.Errorf("%s\n\terror = %v\n\twant %q", tc.method, err, tc.want)
 		}
+	}
+}
+
+// TestTreeEffectDep has an error type of another package whose methods have an effect, or
+// have none, also one that a struct of this package embeds.
+func TestTreeEffectDep(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"go.mod":     "module m\n\ngo 1.24\n",
+		"bad/d.go":   "package bad\n\nvar n int\n\ntype e[T any] struct{ v T }\n\nfunc (e[T]) Error() string { return \"e\" }\n\nfunc (e[T]) Is(error) bool { n++; return false }\n\nfunc New() error { return e[int]{} }\n\nfunc One() int { return 1 }\n",
+		"good/d.go":  "package good\n\ntype E[T any] struct{ Err error }\n\nfunc (E[T]) Error() string { return \"e\" }\n\nfunc (e E[T]) Unwrap() error { return e.Err }\n\nfunc One() int { return 1 }\n",
+		"bad2/p.go":  "package bad2\n\nimport (\n\t\"errors\"\n\n\t\"m/bad\"\n)\n\nvar ErrX = errors.New(\"x\")\n\n//lean:ensures true\nfunc F(err error) bool { return errors.Is(err, ErrX) && bad.One() == 1 }\n",
+		"good2/p.go": "package good2\n\nimport (\n\t\"errors\"\n\n\t\"m/good\"\n)\n\nvar ErrX = errors.New(\"x\")\n\ntype W struct{ good.E[int] }\n\n//lean:ensures true\nfunc F(err error) bool { return errors.Is(err, ErrX) && good.One() == 1 }\n",
+	})
+	if _, err := Dir(filepath.Join(dir, "bad2"), Options{}); err == nil || !strings.Contains(err.Error(), "(issue #872)") {
+		t.Errorf("bad2: error = %v", err)
+	}
+	if _, err := Dir(filepath.Join(dir, "good2"), Options{}); err != nil {
+		t.Errorf("good2: error = %v", err)
 	}
 }
