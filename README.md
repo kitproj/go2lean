@@ -101,7 +101,7 @@ The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call s
 - [Using go2lean with an agent](docs/agents.md): the workflow for adding contracts and fixing proofs. `init`, `help` and a failing `check` link to it.
 - [llms.txt](llms.txt): an index of these docs for coding agents, in the llms.txt format.
 - [Contributing](CONTRIBUTING.md): the repository layout, and how to build and test.
-- [The corpus](corpus/README.md): proofs on popular Go modules at pinned versions (so far `google/uuid`: `Parse` never panics).
+- [The corpus](corpus/README.md): proofs on popular Go modules at pinned versions (so far `google/uuid`: `Parse` never panics and round-trips; `blang/semver`: `Parse` never panics and `Compare` is a total order; `dustin/go-humanize`: `ParseBytes` never panics and round-trips on whole units).
 - [PLAN.md](PLAN.md): the design and the roadmap.
 
 ## Licence
