@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"go/build/constraint"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ var contextErrPkgs = []string{
 // build tag, go2lean cannot read it, or it is right (syscontextmainok).
 var outsideErrPkgs = []string{
 	"syscontextmaindeep/app", "syscontextmaintag/app", "syscontextmaingone/app", "syscontextmainok/app",
+	// The import is in a file that a build constraint leaves out (issue #1477).
+	"syscontexttagged/app", "syscontextplatform/app", "syscontexttool/app", "syscontextnottag/app",
 }
 
 // TestContextErrChanges translates concurrent programs that use an error of the
@@ -123,4 +126,22 @@ func checkContextErrs(t *testing.T, dir, want string) {
 		gen = res.Gen
 	}
 	golden.Check(t, want, gen, err)
+}
+
+// TestCanBuild checks which build constraints a build without the tag ignore can
+// have.
+func TestCanBuild(t *testing.T) {
+	for line, want := range map[string]bool{
+		"ignore": false, "ignore && linux": false, "ignore && !linux": false, "!linux && ignore": false,
+		"!ignore": true, "linux": true, "!linux": true, "ignore || !linux": true, "ignore || (a && !b)": true,
+		"!(ignore || a)": true, "!(ignore && a)": true, "!(!ignore)": false, "(ignore || a) && !b": true,
+	} {
+		x, err := constraint.Parse("//go:build " + line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := canBuild(x, true); got != want {
+			t.Errorf("canBuild(%s) = %t, want %t", line, got, want)
+		}
+	}
 }
