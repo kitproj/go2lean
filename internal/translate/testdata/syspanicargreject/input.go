@@ -24,6 +24,18 @@ func Text() { panic(size(fmt.Sprint(1))) }
 //lean:system
 func Library() { panic(os.Getpid()) }
 
+type failure struct{ n int }
+
+func (f failure) Error() string { return "failure" }
+
+// OwnError calls an Error method of the program.
+//
+//lean:system
+func OwnError() {
+	var err error = failure{1}
+	panic(err.Error())
+}
+
 // Order reads n and receives: Go does not say which one is first.
 //
 //lean:system

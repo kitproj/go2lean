@@ -3,6 +3,7 @@
 package syspanicarg
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 )
@@ -94,6 +95,39 @@ func Literal() {
 func Keys() {
 	ch := make(chan int)
 	panic(map[int]int{next(ch): next(ch)})
+}
+
+// ErrorText is right: the text of the error is not in the model.
+//
+//lean:system
+func ErrorText() {
+	err := errors.New("x")
+	done := make(chan int)
+	go func() {
+		if err == nil {
+			panic(err.Error())
+		}
+		done <- 1
+	}()
+	<-done
+}
+
+// ErrorRace reads a shared error in the argument.
+//
+//lean:system
+func ErrorRace() {
+	err := errors.New("x")
+	go func() { err = nil }()
+	panic(errors.Join(err, nil).Error())
+}
+
+// LeftOperand reads n on the left of a +.
+//
+//lean:system
+func LeftOperand() {
+	b := &box{}
+	go func() { b.n = 1 }()
+	panic(fmt.Sprintf("%d", b.n) + "x")
 }
 
 // Local has nothing to compute that another goroutine can see.

@@ -14,7 +14,7 @@ import (
 // panics.
 //
 // A text that the argument builds is not a value of the model (sysunknown.go),
-// so only the operands of fmt.Sprintf and of s + t count: a program that builds a
+// so only the operands of fmt.Sprintf, of err.Error() and of s + t count: a program that builds a
 // text only for a panic has no unknown text.
 
 // panicArg translates what the computation of the argument e of a panic does.
@@ -53,7 +53,15 @@ func (sf *sysFunc) panicArg(e ast.Expr, at ast.Node) {
 			sf.panicArg(x.Args[0], at)
 			return
 		}
-		if k := t.sysTextFunc(x); k == "text" {
+		if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && len(x.Args) == 0 && sysError(t.info.TypeOf(sel.X)) {
+			// The errors of the model are those of context and built ones, and
+			// ctxTypes rejects a type of the program with an Error method. So the
+			// method does nothing, and for a nil error it panics too.
+			sf.panicArg(sel.X, at)
+			return
+		}
+		fn := t.callee(x)
+		if t.sysTextFunc(x) == "text" || fn != nil && fn.FullName() == "errors.Join" {
 			for _, a := range x.Args {
 				sf.panicArg(a, at)
 			}
