@@ -463,6 +463,9 @@ func (f *funcCtx) checkTrustedWrites() {
 // that has a place for it. It is "" if there is no such place.
 func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 	sig := fn.Type().(*types.Signature)
+	if use&usedRetyped != 0 && holdsNode(sig.Results()) {
+		return "a //lean:heap node in its result"
+	}
 	if use&usedRetyped != 0 && !opaque(sig.Results()) || use&usedText != 0 && holdsText(sig.Results()) {
 		return "its result"
 	}
@@ -484,7 +487,7 @@ func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 		default:
 			continue
 		}
-		if !opaque(elem) {
+		if !opaque(elem) || holdsNode(elem) {
 			return "its parameter " + q.Name()
 		}
 	}
@@ -952,6 +955,9 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			e = p
 		case *ast.TypeAssertExpr:
 			if p.Type != nil {
+				if holdsNode(t.typeOf(p)) && t.retypes(t.funcObj(b.fd)) {
+					return use | b.lost() // reflect.ValueOf(z).Convert(ty).Interface().(*P)
+				}
 				e = p
 				st.direct = false
 				continue

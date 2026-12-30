@@ -1,6 +1,16 @@
-input.go:12:5: unsupported: package storage of table may escape through global at input.go:16:38, even if left out of the model (issue #723)
+input.go:20:5: unsupported: package storage of table may escape through global at input.go:24:38, even if left out of the model (issue #723)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
-input.go:16:37: unsupported: the address of a package-level variable that a function changes (&v)
+input.go:24:37: unsupported: the address of a package-level variable that a function changes (&v)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
-input.go:24:1: unsupported: the //lean:trusted function node takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
-    Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:32:1: unsupported: the //lean:trusted function node can put the memory of its parameter z, with another type, in a //lean:heap node in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
+input.go:36:1: unsupported: the //lean:trusted function reflected can put the memory of its parameter z, with another type, in a //lean:heap node in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
+input.go:42:1: unsupported: the //lean:trusted function set can put the memory of its parameter z, with another type, in a //lean:heap node in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
+input.go:50:1: unsupported: the //lean:trusted function inStruct can put the memory of its parameter z, with another type, in a //lean:heap node in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
+input.go:54:1: unsupported: the //lean:trusted function kept can put the memory of its parameter z, with another type, in its parameter w: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
+input.go:60:1: unsupported: the //lean:trusted function linked can put the memory of its parameter z, with another type, in its parameter p: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
+    Give a copy, or give the numbers that the caller needs.
