@@ -48,6 +48,7 @@ type funcSummary struct {
 	resAddr  []map[int]bool
 	uses     []memUse // paramUses (trustedbody.go)
 	writer   bool     // writers (trustedgive.go)
+	stateful bool     // stateful (trustedstateful.go)
 }
 
 func newSummary(sig *types.Signature) *funcSummary {

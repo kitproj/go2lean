@@ -1,0 +1,259 @@
+// Package trustedstatefulreject has //lean:trusted functions that can give the translated code
+// a function with a state. A function value of the model has none, so f() == f() has a proof
+// for each of them, and is false in Go (issue #1077).
+package trustedstatefulreject
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+type counter struct{ n int }
+
+func (c *counter) inc() int { c.n++; return c.n }
+
+func (c *counter) all() *int { return &c.n }
+
+type incer interface{ inc() int }
+
+type box struct {
+	f func() int
+	n int
+}
+
+type failure struct{ f func() int }
+
+func (*failure) Error() string { return "" }
+
+func add(p *int) { *p++ }
+
+//lean:trusted
+func Variable() func() int { n := 0; return func() int { n++; return n } }
+
+//lean:trusted
+func Param(p int) func() int { return func() int { p += 2; return p } }
+
+//lean:trusted
+func Method() func() int { return (&counter{}).inc }
+
+//lean:trusted
+func MethodLater() func() int { c := &counter{}; f := c.inc; return f }
+
+//lean:trusted
+func Call() func() int { c := &counter{}; return func() int { return c.inc() } }
+
+//lean:trusted
+func CallValue() func() int { c := counter{}; return func() int { return c.inc() } }
+
+//lean:trusted
+func Interface() func() int { var i incer = &counter{}; return i.inc }
+
+//lean:trusted
+func Elem() func() int { s := []int{0}; return func() int { s[0]++; return s[0] } }
+
+//lean:trusted
+func Key() func() int { m := map[int]int{}; return func() int { m[0]++; return m[0] } }
+
+//lean:trusted
+func Array() func() int { a := [2]int{}; return func() int { a[0]++; return a[0] } }
+
+//lean:trusted
+func Address() func() int { n := 0; return func() int { add(&n); return n } }
+
+//lean:trusted
+func Pointer() func() int { n := 0; p := &n; return func() int { add(p); return n } }
+
+//lean:trusted
+func Loop() func() int {
+	n := 0
+	return func() int {
+		m := n
+		for n = range 3 {
+		}
+		return m
+	}
+}
+
+//lean:trusted
+func Deferred() func() int { n := 0; return func() int { defer func() { n++ }(); return n } }
+
+//lean:trusted
+func Library() func() int { s := []int{1, 2}; return func() int { slices.Reverse(s); return s[0] } }
+
+//lean:trusted
+func Builder() func() int {
+	var b strings.Builder
+	return func() int { b.WriteString("a"); return b.Len() }
+}
+
+//lean:trusted
+func Buffer() func() int {
+	b := new(bytes.Buffer)
+	return func() int { b.WriteString("a"); return b.Len() }
+}
+
+//lean:trusted
+func Atomic() func() int { var n atomic.Int64; return func() int { return int(n.Add(1)) } }
+
+//lean:trusted
+func AtomicMethod() func(int64) int64 { var n atomic.Int64; return n.Add }
+
+//lean:trusted
+func Channel() func() int { c := make(chan int, 3); return func() int { c <- 1; return len(c) } }
+
+//lean:trusted
+func Receive() func() int {
+	c := make(chan int, 2)
+	c <- 1
+	c <- 2
+	return func() int { return <-c }
+}
+
+// Whole gives its slice to the caller, which can write it.
+//
+//lean:trusted
+func Whole() func() []int { s := []int{1}; return func() []int { return s } }
+
+//lean:trusted
+func Reflect() func() int {
+	n := 0
+	v := reflect.ValueOf(&n)
+	return func() int { v.Elem().SetInt(1); return n }
+}
+
+// Away gives the memory away: the caller can write it.
+//
+//lean:trusted
+func Away() func() *int { c := &counter{}; return func() *int { return c.all() } }
+
+//lean:trusted
+func Once() func() int { n := 0; return sync.OnceValue(func() int { n++; return n }) }
+
+//lean:trusted
+func Nested() func() func() int {
+	return func() func() int { n := 0; return func() int { n++; return n } }
+}
+
+//lean:trusted
+func Result() (f func() int) { n := 0; f = func() int { n++; return n }; return }
+
+//lean:trusted
+func Struct() box { return box{(&counter{}).inc, 1} }
+
+//lean:trusted
+func Slice() []func() int { return []func() int{(&counter{}).inc} }
+
+//lean:trusted
+func Assert() func() int { var x any = (&counter{}).inc; return x.(func() int) }
+
+//lean:trusted
+func Switch() func() int {
+	var x any = (&counter{}).inc
+	switch f := x.(type) {
+	case func() int:
+		return f
+	}
+	return nil
+}
+
+//lean:trusted
+func Made() error { return &failure{(&counter{}).inc} }
+
+// Unpack gets the function of Made.
+//
+//lean:trusted
+func Unpack(err error) func() int { return err.(*failure).f }
+
+// As gets it too.
+//
+//lean:trusted
+func As(err error) func() int {
+	var x *failure
+	errors.As(err, &x)
+	return x.f
+}
+
+//lean:trusted
+func Generic[T any]() T { var x any = (&counter{}).inc; return x.(T) }
+
+//lean:trusted
+func Argument(g func(func() int) int) int { n := 0; return g(func() int { n++; return n }) }
+
+// Pair has the variable in two functions: one writes it, and the other reads it.
+//
+//lean:trusted
+func Pair() (func(), func() int) { n := 0; return func() { n++ }, func() int { return n } }
+
+// Alias reads it through a pointer.
+//
+//lean:trusted
+func Alias() (func(), func() int) { n := 0; p := &n; return func() { n++ }, func() int { return *p } }
+
+// Stop panics after some calls.
+//
+//lean:trusted
+func Stop(g func(func(int))) (n int) {
+	g(func(x int) {
+		if n > 3 {
+			panic("stop")
+		}
+		n += x
+	})
+	return n
+}
+
+// Limit gives a result that depends on the variable.
+//
+//lean:trusted
+func Limit(g func(func(int) bool)) (n int) { g(func(x int) bool { n += x; return n < 3 }); return n }
+
+// Shift divides, which can panic.
+//
+//lean:trusted
+func Shift(g func(func(int))) (n int) { n = 5; g(func(x int) { n /= x; n = 10 / n }); return n }
+
+// Break gives the iterator a function that must not run after it gives false.
+//
+//lean:trusted
+func Break(g func(func(int) bool)) (n int) {
+	for x := range g {
+		n += x
+		if n > 3 {
+			break
+		}
+	}
+	return n
+}
+
+//lean:trusted
+func Return(g func(func(int) bool)) int {
+	for x := range g {
+		return x
+	}
+	return 0
+}
+
+//lean:trusted
+func Label(g func(func(int) bool)) (n int) {
+outer:
+	for range 2 {
+		for x := range g {
+			n += x
+			continue outer
+		}
+	}
+	return n
+}
+
+func helper() func() int { return Variable() }
+
+//lean:trusted
+func Through() func() int { return helper() }
+
+//lean:trusted
+func NoBody() func() int
