@@ -12,6 +12,17 @@ type Node struct {
 
 type S struct{ N int }
 
+//lean:heap
+type FloatNode struct{ X float64 }
+
+type WithFloatNode struct{ P *FloatNode }
+
+//lean:ensures a == b
+func StructHeapFloat(a, b WithFloatNode) bool { return a.P == b.P }
+
+//lean:ensures a == b
+func EmptyArrFloat(a, b [0]float64) bool { return true }
+
 type WithHeapPtr struct{ P *Node }
 
 //lean:ensures p == nil || p != nil

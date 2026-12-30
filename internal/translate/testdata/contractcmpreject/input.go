@@ -57,3 +57,22 @@ func LoopInv(p, q *S, n int) int {
 	}
 	return n
 }
+
+type WithFloat struct{ X float64 }
+
+type G[T any] struct{ V T }
+
+//lean:ensures a == a
+func StructFloat(a WithFloat) bool { return true }
+
+//lean:ensures a != b
+func ArrFloat(a, b [1]float64) bool { return true }
+
+//lean:ensures a == b
+func NestedFloat(a, b [1]WithFloat) bool { return true }
+
+//lean:ensures a == b
+func GenericFloat(a, b G[float64]) bool { return true }
+
+//lean:ensures a == b
+func Float(a, b float64) bool { return true }
