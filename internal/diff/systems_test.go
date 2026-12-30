@@ -414,3 +414,19 @@ func TestSystemsOldGo(t *testing.T) {
 		t.Errorf("no runs: %+v, %v", reps, err)
 	}
 }
+
+func TestStructLiteralArguments(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "literalarg"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 2 {
+		t.Fatalf("got %d systems, want 2", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}

@@ -700,7 +700,7 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 	tuple := func(e ast.Expr, path []int) {
 		from, st, ok := sf.tupleOf(e)
 		if !ok {
-			sf.errorf(e, "this value of a pointer to a struct (only &c and a pointer variable)")
+			sf.errorf(e, "this value of a pointer to a struct (use a pointer variable or &c)")
 			return
 		}
 		for _, k := range path {
@@ -738,6 +738,20 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 			if _, ptr := ty.(*types.Pointer); !ptr {
 				sf.errorf(a, "a copy of a struct (use a pointer to it)")
 				continue
+			}
+			// A direct &T{...} argument needs the same fresh cells and
+			// ownership checks as p := &T{...}. Reserve all field slots
+			// before allocStruct takes temporaries for the initializers.
+			if u, ok := ast.Unparen(a).(*ast.UnaryExpr); ok && u.Op == token.AND {
+				if lit, ok := ast.Unparen(u.X).(*ast.CompositeLit); ok {
+					base, width := sf.nlocals, sf.width(ty)
+					sf.nlocals += width
+					sf.allocStruct(base, sysStruct(ty), lit, a)
+					for k := 0; k < width; k++ {
+						out = append(out, fmt.Sprintf("(.var %d)", base+k))
+					}
+					continue
+				}
 			}
 			tuple(a, nil)
 			continue
