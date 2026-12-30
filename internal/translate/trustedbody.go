@@ -420,13 +420,6 @@ func (f *funcCtx) checkTrustedWrites() {
 				"Copy the parameter in the code that calls the function, or do not give this value back.")
 			return
 		}
-		if _, ok := p.Type().Underlying().(*types.Slice); ok && use&usedAppend != 0 {
-			what := "the //lean:trusted function " + f.fd.Name.Name + " can append to its parameter " + p.Name()
-			t.unsupportedFix(f.fd, what,
-				what+", or use memory after its length: that is memory that a longer slice of the caller has, and that the model of the function does not have (issues #892 and #1516)",
-				"Append to a copy (append([]T(nil), "+p.Name()+"...)), or give the function a pointer to the slice. For a part of the slice, say that it ends at the length: "+p.Name()+"[:n:len("+p.Name()+")], which panics if n is more.")
-			return
-		}
 		inout := slices.Contains(t.inout[fn], i)
 		if inout {
 			if where := t.keepsShared(f.sig, p); where != "" && use&usedKeep != 0 {
@@ -440,6 +433,13 @@ func (f *funcCtx) checkTrustedWrites() {
 					"Store the value, or a copy of it, in code that go2lean translates. If the body does not keep the parameter, use it without a function literal that escapes, reflect or unsafe."+fix)
 				return
 			}
+		}
+		if _, ok := p.Type().Underlying().(*types.Slice); ok && use&usedAppend != 0 {
+			what := "the //lean:trusted function " + f.fd.Name.Name + " can append to its parameter " + p.Name()
+			t.unsupportedFix(f.fd, what,
+				what+", or use memory after its length: that is memory that a longer slice of the caller has, and that the model of the function does not have (issues #892 and #1516)",
+				"Append to a copy (append([]T(nil), "+p.Name()+"...)), or give the function a pointer to the slice. For a part of the slice, say that it ends at the length: "+p.Name()+"[:n:len("+p.Name()+")], which panics if n is more.")
+			return
 		}
 		if where := t.retypedIn(fn, use); where != "" {
 			what := "the //lean:trusted function " + f.fd.Name.Name + " can put the memory of its parameter " + p.Name() + ", with another type, in " + where
