@@ -43,7 +43,7 @@ type sysFunc struct {
 	nlocals int
 	dry     bool                   // tupleOf gives the type of m[k] only, and no instruction
 	noNil   bool                   // the nil checks of a deferred call are at its defer
-	entries map[*ast.IndexExpr]int // the locals of the last read of each m[k] that is a pointer
+	entries map[*ast.IndexExpr]int // the locals of each m[k] that is a pointer: see entryTuple
 	freeze  bool                   // placeOf copies each index to a new local
 	appends map[*ast.CallExpr]bool // each append of x = append(x, v)
 	depth   int                    // the number of statement lists around a statement: 1 at the top level of the body

@@ -14,6 +14,7 @@ type node struct {
 	n     int
 	ready chan int
 	hits  atomic.Int64
+	total int64
 	in    inner
 }
 
@@ -364,4 +365,72 @@ func deferAtomic(p *node) {
 func DeferAtomicPanic() {
 	m := map[string]*node{}
 	deferAtomic(m["b"])
+}
+
+// next gives 0, 1, 2, … : Go calls it once for each m[next(&i)].
+func next(i *int) int {
+	*i++
+	return *i - 1
+}
+
+func lockAt(m map[int]*node, i *int) {
+	m[0].mu.Lock()
+	defer m[next(i)].mu.Unlock()
+	m[0].n++
+}
+
+//lean:system
+func KeyOnceDeferOK() {
+	m := map[int]*node{0: {}}
+	i := 0
+	lockAt(m, &i)
+	want(i == 1)
+}
+
+func lockAddress(mu *sync.Mutex) { mu.Lock() }
+
+//lean:system
+func KeyOnceAddressOK() {
+	m := map[int]*node{0: {}, 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {}}
+	i := 0
+	lockAddress(&m[next(&i)].mu)
+	want(i == 1)
+	m[next(&i)].mu.Lock()
+	want(i == 2)
+	touch(&m[next(&i)].in)
+	want(i == 3)
+	m[next(&i)].in.bump()
+	want(i == 4)
+	_ = &m[next(&i)].mu
+	want(i == 5)
+	q := &m[next(&i)].in
+	want(i == 6 && q.k == 0)
+	eq := m[next(&i)] == nil
+	want(i == 7 && !eq)
+}
+
+func deferForms(m map[int]*node, i *int) {
+	defer m[next(i)].in.mu.RUnlock()
+	defer atomic.AddInt64(&m[next(i)].total, 1)
+	defer close(m[next(i)].ready)
+	m[0].in.mu.RLock()
+}
+
+//lean:system
+func KeyOnceDefersOK() {
+	m := map[int]*node{0: {}, 1: {}, 2: {ready: make(chan int)}}
+	i := 0
+	deferForms(m, &i)
+	want(i == 3 && m[1].total == 1)
+	<-m[2].ready
+}
+
+// The second value of next is no key, so a second call of it would hide or
+// make a panic.
+//
+//lean:system
+func KeyOncePanic() {
+	m := map[int]*node{1: {}}
+	i := 0
+	m[next(&i)].mu.Lock()
 }

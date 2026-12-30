@@ -182,8 +182,14 @@ func (sf *sysFunc) unpack(base, width int, v string, at ast.Node) {
 	sf.emit(at, fmt.Sprintf(".assign %d (.lit 0)", tmp)) // fewer states
 }
 
-// entryTuple reads m[k] into new locals, and gives the first one.
+// entryTuple reads m[k] into new locals, and gives the first one. The translator
+// can look at one expression more than one time, as at a defer and in its call,
+// and Go computes the map and the key once: a call in the key has an effect. So
+// the first look makes the instructions, and each later one gets their locals.
 func (sf *sysFunc) entryTuple(ix *ast.IndexExpr) int {
+	if base, ok := sf.entries[ix]; ok {
+		return base
+	}
 	n := sf.width(sf.t.info.TypeOf(ix))
 	base := sf.nlocals
 	sf.nlocals += n
@@ -284,15 +290,8 @@ func (sf *sysFunc) nilCheck(e ast.Expr) {
 
 // nilPanic panics if the pointer p is nil.
 func (sf *sysFunc) nilPanic(p ast.Expr, at ast.Node) {
-	st := sysStruct(sf.t.info.TypeOf(p))
-	var base int
-	var ok bool
-	if ix := sf.mapEntry(p); ix != nil {
-		// Go reads the entry once: the use of the lock has read it.
-		if base, ok = sf.entries[ix]; !ok {
-			base = sf.entryTuple(ix)
-		}
-	} else if base, _, ok = sf.tupleOf(p); !ok {
+	base, st, ok := sf.tupleOf(p)
+	if !ok {
 		return // the use of the pointer is an error
 	}
 	k, ok := sf.nilSlot(st)
