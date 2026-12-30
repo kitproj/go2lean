@@ -585,8 +585,11 @@ func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 const blankMsg = "a comparison of structs with a blank field (_), which Go does not compare,"
 
 // blankInside tells if == on two values of type ty compares two structs with a
-// blank field.
+// blank field that the model has.
 func blankInside(ty types.Type) bool {
+	if sysAtomic(ty) {
+		return false // the model of an atomic.Int64 is its number
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Struct:
 		for f := range u.Fields() {
