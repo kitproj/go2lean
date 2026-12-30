@@ -65,21 +65,30 @@ func (b *bodyFlow) canRunLate() bool {
 				if tv.IsType() || tv.IsBuiltin() {
 					break
 				}
-				gives := slices.ContainsFunc(recvArgs(t, n), func(a ast.Expr) bool {
+				args := recvArgs(t, n)
+				if t.callee(n) == nil {
+					args = n.Args // the X of X.f(…) for a field f is no argument
+				}
+				gives := slices.ContainsFunc(args, func(a ast.Expr) bool {
 					ty := t.typeOf(a)
 					return holdsCode(ty) || t.holdsInterface(ty)
 				})
 				fn := t.callee(n)
 				switch {
 				case fn == nil:
-					// A function in a package-level variable can be each one.
-					if _, isLit := ast.Unparen(n.Fun).(*ast.FuncLit); gives && !isLit && b.outsideFunc(n.Fun) && t.anyLate() {
+					if gives && !b.ownFunc(n.Fun, map[*types.Var]bool{}) && t.anyLate() {
 						b.givesLate = 2
 					}
 				case !gives:
 					if id := identOf(ast.Unparen(n.Fun)); id != nil {
 						plain[id] = true
 					}
+				}
+				// A function that go2lean does not know can get the value there: call(run, w).
+				if gives && slices.ContainsFunc(args, func(a ast.Expr) bool {
+					return takesFunc(t.typeOf(a)) && !b.ownFunc(a, map[*types.Var]bool{})
+				}) && t.anyLate() {
+					b.givesLate = 2
 				}
 				if slices.ContainsFunc(t.libraryLate(n), t.runsLateFunc) {
 					b.givesLate = 2
@@ -116,27 +125,69 @@ func (t *translator) anyLate() bool {
 	})
 }
 
-// outsideFunc tells if the function value fun comes from outside of the body: from a
-// package-level variable, or from a call.
-func (b *bodyFlow) outsideFunc(fun ast.Expr) bool {
-	for {
-		switch x := ast.Unparen(fun).(type) {
-		case *ast.Ident:
-			v, ok := b.t.info.Uses[x].(*types.Var)
-			return !ok || isGlobalVar(v)
-		case *ast.SelectorExpr:
-			if b.t.info.Selections[x] == nil {
-				return true // a variable of another package
-			}
-			fun = x.X
-		case *ast.IndexExpr:
-			fun = x.X
-		case *ast.StarExpr:
-			fun = x.X
-		default:
-			return true
-		}
+// takesFunc tells if a value of type ty can have a function in it with a parameter that can hold
+// a function.
+func takesFunc(ty types.Type) (takes bool) {
+	if ty == nil {
+		return false
 	}
+	typesIn(ty, func(ty types.Type) {
+		if sig, ok := ty.Underlying().(*types.Signature); ok {
+			for v := range sig.Params().Variables() {
+				takes = takes || holdsCode(v.Type())
+			}
+		}
+	})
+	return takes
+}
+
+// ownFunc tells if go2lean sees in the body each function that the value e can be or can have
+// in it: a literal, or a function by its name, which canRunLate looks at. A parameter, a
+// package-level variable and the result of a call can have any function of the program.
+func (b *bodyFlow) ownFunc(e ast.Expr, seen map[*types.Var]bool) bool {
+	t := b.t
+	if ty := t.typeOf(e); ty != nil && !holdsCode(ty) && !t.holdsInterface(ty) || isNil(t.info, e) {
+		return true
+	}
+	switch x := ast.Unparen(e).(type) {
+	case *ast.FuncLit:
+		return true
+	case *ast.Ident:
+		v, ok := t.info.Uses[x].(*types.Var)
+		if !ok {
+			return true // the name of a function
+		}
+		if seen[v] {
+			return true // the assignment that is on the way answers for it
+		}
+		seen[v] = true
+		vals, all := b.valuesOf(v)
+		return all && !slices.ContainsFunc(vals, func(e ast.Expr) bool { return !b.ownFunc(e, seen) })
+	case *ast.SelectorExpr:
+		if s := t.info.Selections[x]; s != nil && s.Kind() == types.FieldVal {
+			return b.ownFunc(x.X, seen)
+		}
+		_, isFunc := t.info.Uses[x.Sel].(*types.Func)
+		return isFunc
+	case *ast.IndexExpr:
+		return t.info.Types[x.Index].IsType() || b.ownFunc(x.X, seen)
+	case *ast.IndexListExpr:
+		return true // a generic function
+	case *ast.StarExpr:
+		return b.ownFunc(x.X, seen)
+	case *ast.UnaryExpr:
+		return x.Op == token.AND && b.ownFunc(x.X, seen)
+	case *ast.CompositeLit:
+		return !slices.ContainsFunc(x.Elts, func(el ast.Expr) bool {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			return !b.ownFunc(el, seen)
+		})
+	case *ast.CallExpr:
+		return t.info.Types[x.Fun].IsType() && len(x.Args) == 1 && b.ownFunc(x.Args[0], seen)
+	}
+	return false
 }
 
 // libraryLate gives the methods of the program that the library calls in the call c, or none
