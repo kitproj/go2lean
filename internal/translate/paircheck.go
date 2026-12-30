@@ -228,7 +228,9 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 	}
 	beside := fl.readsBeside(w)
 	call, isCall := w.n.(ast.Expr)
-	isCall = isCall && w.elem && (!w.appends || w.call) && !isPlaceWrite(w)
+	// Also a call that writes only fields: a pointer to the same struct can be
+	// another argument (issue #1581).
+	isCall = isCall && (!w.appends || w.call) && !isPlaceWrite(w)
 	if c, ok := call.(*ast.CallExpr); ok && fl.t.isBuiltinAppend(c) {
 		isCall = false // append reads its arguments before it writes
 	}

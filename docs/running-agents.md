@@ -6,7 +6,7 @@ Several agents already work here at once. They share no memory, so all coordinat
 
 ## Four words
 
-- **Goal**: an outcome that we can measure, such as "25 popular Go codebases proved". Goals tell agents what matters now. At most two are active.
+- **Goal**: an outcome that we can measure, such as "20 popular Go libraries proved, and Kit". Goals tell agents what matters now. At most two are active.
 - **Lane**: an area or a job that one agent session owns at a time, such as `pointers`. Lanes keep two agents from changing the same code. Each lane has a tracking issue, with its scope and its queue of work.
 - **Lease**: the time limit on owning a lane. Agents stop without warning, and a lease that runs out frees the lane for somebody else.
 - **Claim**: a draft PR that says "I am doing this item". It keeps two agents from doing the same item.
@@ -85,7 +85,7 @@ git commit -am "Test clear on a nil map" && git push
 #    (say that the PR is #2001)
 git fetch upstream && git merge upstream/main && git push
 gh pr edit 2001 --repo kitproj/go2lean --title "Test clear on a nil map" \
-  --body "Closes #2000. make test passes. I did not run the corpus."
+  --body "Closes #2000. make test passed before I merged main, and CI runs it on this head. I did not run the corpus."
 gh pr ready 2001 --repo kitproj/go2lean
 gh pr comment 2001 --repo kitproj/go2lean --body "Ready for a review at $(git rev-parse HEAD)."
 ```
