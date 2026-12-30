@@ -152,6 +152,16 @@ func TestTrustedForge(t *testing.T) {
 		{"func T(h *H) int { return *(*int)(unsafe.Pointer(h)) }\n\ntype H int\n\nfunc (h H) Hit() { *(*byte)(unsafe.Pointer(uintptr(h))) = 7 }", false},
 		{"func T(s []byte) byte { p := unsafe.Pointer(&s[0]); r := byte(0); for range s { r += *(*byte)(p); p = unsafe.Add(p, 1) }; return r }", false},
 		{"func T(s []byte) { p := unsafe.Pointer(unsafe.SliceData(s)); *(*byte)(unsafe.Add(p, 1)) = 7 }", false},
+		{"func T(a int) { u := uintptr(unsafe.Pointer(nil)); for range a { u++ }; *(*byte)(unsafe.Pointer(u)) = 7 }", true},
+		{"func T(a int) { u := uintptr(unsafe.Pointer(nil)); for u < uintptr(a) { u++ }; *(*byte)(unsafe.Pointer(u)) = 7 }", true},
+		{"func T(a int) { u := uintptr(unsafe.Pointer(nil)); for range a { func() { u++ }() }; *(*byte)(unsafe.Pointer(u)) = 7 }", true},
+		{"func T(a int) { u := uintptr(unsafe.Pointer(nil)); for range -a { u-- }; *(*byte)(unsafe.Pointer(u)) = 7 }", true},
+		{"func T(a int) { s := []byte(nil); *(*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(s)), a)) = 7 }", true},
+		{"func T(a int) { var s []byte; t := s; *(*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(t)), a)) = 7 }", true},
+		{"func T(a int) { var s []byte; *(*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(s[:])), a)) = 7 }", true},
+		{"func T(a int) { s := []byte(nil); t := s; s = t; *(*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(t)), a)) = 7 }", true},
+		{"func T(s []byte) { u := uintptr(unsafe.Pointer(&s[0])); u++; *(*byte)(unsafe.Pointer(u)) = 7 }", false},
+		{"func T(s []byte) { t := s[1:]; p := unsafe.Pointer(unsafe.SliceData(t)); *(*byte)(unsafe.Add(p, 1)) = 7 }", false},
 
 		// A copy of a pointer as a number (issue #1324).
 		{"func T(b []*uint64) { bb := *(*[]uint64)(unsafe.Pointer(&b)); bb[0] = bb[1] }", true},

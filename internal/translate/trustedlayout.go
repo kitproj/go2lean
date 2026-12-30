@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // The layout of memory that a //lean:trusted function sees with two types (issue #910).
@@ -251,7 +252,7 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 			return p.at(x.Args[0])
 		}
 		if t.isUnsafeCall(x, "SliceData") {
-			p.none = p.none || t.isNilSlice(x.Args[0])
+			p.none = p.none || p.nilSlice(x.Args[0], map[types.Object]bool{})
 		}
 		if t.isUnsafeCall(x, "Add") {
 			off, mod := p.offset(x.Args[1])
@@ -305,13 +306,25 @@ func (p *placeFinder) at(e ast.Expr) []memPlace {
 	return unknown
 }
 
-// isNilSlice tells if e is nil with a type, or a variable that starts as a nil slice.
-func (t *translator) isNilSlice(e ast.Expr) bool {
+// nilSlice tells if e can be nil with a type, or a variable that starts as a nil slice or gets
+// one.
+func (p *placeFinder) nilSlice(e ast.Expr, seen map[types.Object]bool) bool {
+	t := p.t
 	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
-		return t.info.Types[x.Fun].IsType() && len(x.Args) == 1 && t.isNilSlice(x.Args[0])
+		return t.info.Types[x.Fun].IsType() && len(x.Args) == 1 && p.nilSlice(x.Args[0], seen)
+	case *ast.SliceExpr:
+		return p.nilSlice(x.X, seen)
 	case *ast.Ident:
-		return isNil(t.info, x) || t.zeroVars[t.info.Uses[x]]
+		o := t.info.Uses[x]
+		if isNil(t.info, x) || t.zeroVars[o] {
+			return true
+		}
+		if seen[o] {
+			return false
+		}
+		seen[o] = true
+		return slices.ContainsFunc(p.src[o], func(v ast.Expr) bool { return v != nil && p.nilSlice(v, seen) })
 	}
 	return false
 }

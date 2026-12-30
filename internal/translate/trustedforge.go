@@ -388,6 +388,10 @@ func (t *translator) valueSources(fd *ast.FuncDecl) map[types.Object][]ast.Expr 
 					add(l, nil)
 				}
 			}
+		case *ast.IncDecStmt:
+			if id, ok := ast.Unparen(n.X).(*ast.Ident); ok {
+				t.steppedVars[t.info.ObjectOf(id)] = true
+			}
 		case *ast.ValueSpec:
 			for i, id := range n.Names {
 				if len(n.Names) == len(n.Values) {
