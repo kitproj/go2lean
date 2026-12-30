@@ -269,7 +269,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 				if slices.Contains(own, n) {
 					switches = append(switches, len(tparams))
 				}
-				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+leanName(n.tp.Obj().Name())+"]")
+				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+typeParamName(n.tp)+"]")
 				tparams = append(tparams, "_")
 			}
 		}
@@ -354,6 +354,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedForge()
 	} else {
 		t.checkHandOut(fd.Body)
+		f.checkAcquires()
 	}
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
@@ -2464,9 +2465,13 @@ func (t *translator) aliasCall(e ast.Expr) (string, bool) {
 // Slices: no copy of a slice variable, no slice expression, no return of a
 // slice parameter, and not the same slice two times in a call.
 //
-// Pointers: a function that writes through a pointer has no copy of a
-// pointer, other than a move such as l.head = &Node{Next: l.head}. A function
-// that only reads can copy pointers, for example to walk a list. A function
+// Pointers: a copy of a pointer is an error where a write reaches memory with
+// a second name that is read later. checkPairs finds these writes, and
+// checkStores the pointers that go into a field or an element. Where the pairs
+// do not follow the copy (pairsFollowCopy), a function that writes through a
+// pointer has no copy of a pointer, other than a move such as l.head =
+// &Node{Next: l.head}. A function that only reads can copy pointers, for
+// example to walk a list. A function
 // returns only a new pointer: &T{…}, new(T), nil, the result of a call, or a
 // local variable that holds only such values.
 func (f *funcCtx) checkAliasing() {
@@ -2606,7 +2611,7 @@ func (f *funcCtx) checkAliasing() {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
 			}
-			if writes && isPtr(e) && !freshAt(e, at) &&
+			if writes && isPtr(e) && !f.pairsFollowCopy(at) && !freshAt(e, at) &&
 				(moved == nil || !t.sameValue(e, moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
@@ -2647,7 +2652,7 @@ func (f *funcCtx) checkAliasing() {
 				// target has no owner after the assignment.
 				move := len(n.Lhs) == len(n.Rhs) &&
 					strings.HasPrefix(types.ExprString(r), types.ExprString(n.Lhs[i])+".")
-				if writes && isPtr(r) && !freshAt(r, n) && !move {
+				if writes && isPtr(r) && !f.pairsFollowCopy(n) && !freshAt(r, n) && !move {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				var moved ast.Expr
@@ -2668,7 +2673,7 @@ func (f *funcCtx) checkAliasing() {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
 				}
-				if writes && isPtr(r) && !freshAt(r, n) {
+				if writes && isPtr(r) && !f.pairsFollowCopy(n) && !freshAt(r, n) {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				checkLit(r, nil)
@@ -2772,6 +2777,16 @@ func (f *funcCtx) checkAliasing() {
 		}
 		return true
 	})
+}
+
+// pairsFollowCopy tells whether the pairs of names (pairflow.go) follow a copy
+// of a pointer in the statement at, so that checkPairs rejects each write to
+// memory that the copy shares, if the other name is read later. They do not
+// have the body of a trusted function, or the effect of a function literal on
+// the variables around it. In a package with a //lean:system function, another
+// goroutine can write the memory, and sysshared.go counts on the errors here.
+func (f *funcCtx) pairsFollowCopy(at ast.Node) bool {
+	return !f.t.hasSystem && !docHas(f.fd.Doc, "//lean:trusted") && f.litOf(at) == nil
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {

@@ -24,3 +24,7 @@ type Pair[K comparable, V any] struct {
 }
 
 func First[K comparable, V any](p Pair[K, V]) K { return p.Key }
+
+func (p Pair[K, V]) Value() V { return p.Val }
+
+func (p Pair[K, V]) With(v V) Pair[K, V] { return Pair[K, V]{p.Key, v} }

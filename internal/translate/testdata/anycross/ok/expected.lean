@@ -53,7 +53,16 @@ abbrev Generic.spec : Prop :=
   ∀ (n : Int64) (p : (_root_.dep.Pair GoString GoAny)),
     ⦃ True ⦄ Generic n p ⦃ fun _ => True ⦄
 
-/-- `func Dropped(n int) int` (ok.go:16) -/
+/-- `func Method(p dep.Pair[string, any], n int) (bool, bool)` (ok.go:16) -/
+def Method (p : (_root_.dep.Pair GoString GoAny)) (n : Int64) : GoM (Bool × Bool) := do
+  return ((← _root_.dep.Pair.Value p).isNil, (← _root_.dep.Pair.Value (← _root_.dep.Pair.With p (GoAny.int n))).isNil)
+
+/-- The contract of `Method`. -/
+abbrev Method.spec : Prop :=
+  ∀ (p : (_root_.dep.Pair GoString GoAny)) (n : Int64),
+    ⦃ True ⦄ Method p n ⦃ fun _ => True ⦄
+
+/-- `func Dropped(n int) int` (ok.go:23) -/
 def Dropped (n : Int64) : GoM Int64 := do
   let _ ← _root_.dep.Give n
   let _ := (← _root_.dep.Give n)
@@ -67,7 +76,7 @@ abbrev Dropped.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Dropped n ⦃ fun _ => True ⦄
 
-/-- `func Trusted(n int) bool` (ok.go:25), trusted: go2lean did not translate its body. -/
+/-- `func Trusted(n int) bool` (ok.go:32), trusted: go2lean did not translate its body. -/
 opaque Trusted (n : Int64) : GoM Bool :=
   placeholder "Trusted" fun _ => default
 

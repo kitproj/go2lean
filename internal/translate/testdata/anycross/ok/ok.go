@@ -10,6 +10,13 @@ func Generic(n int, p dep.Pair[string, any]) (bool, string) {
 	return y == nil, dep.First(p)
 }
 
+// A method of a generic type has the any of its type argument too.
+//
+//lean:ensures true
+func Method(p dep.Pair[string, any], n int) (bool, bool) {
+	return p.Value() == nil, p.With(n).Value() == nil
+}
+
 // Nothing uses the any that these give.
 //
 //lean:ensures true

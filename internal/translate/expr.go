@@ -1006,7 +1006,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		tps := fn.Type().(*types.Signature).TypeParams()
 		for i, ta := range targs {
 			if tps != nil && i < tps.Len() {
-				s += fmt.Sprintf(" (%s := %s)", leanName(tps.At(i).Obj().Name()), t.leanType(t.info.Types[ta].Type, c))
+				s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(t.info.Types[ta].Type, c))
 			}
 		}
 	}
@@ -1219,7 +1219,7 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	if isAny(to) {
 		return f.toAny(c.Args[0])
 	}
-	if isNil(t.info, c.Args[0]) && isSliceType(to) {
+	if _, isFunc := to.Underlying().(*types.Signature); isNil(t.info, c.Args[0]) && (isSliceType(to) || isMap(to) || isFunc) {
 		return f.nilOf(to, c) // []int(nil)
 	}
 	if (isIntegerParam(from) || isInteger(from)) && isIntegerParam(to) || isIntegerParam(from) && isInteger(to) {
@@ -1493,6 +1493,13 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, dropped b
 		return false
 	}
 	t.checkCallTypeArgs(c)
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+		if named := recvNamed(fn.Type().(*types.Signature)); named != nil && plainNamed(named) && named.TypeArgs().Len() > 0 {
+			// The receiver can come from a conversion of a type that is not
+			// generic: Mapper[string, [2]int](m).Get(k).
+			t.leanType(named, sel.X)
+		}
+	}
 	t.checkLibElems(c, fn)
 	return true
 }
