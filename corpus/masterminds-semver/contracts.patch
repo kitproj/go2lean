@@ -1,0 +1,32 @@
+diff --git a/version.go b/version.go
+index da42876..6fb9b0a 100644
+--- a/version.go
++++ b/version.go
+@@ -173,6 +173,8 @@ func StrictNewVersion(v string) (*Version, error) {
+ // an error if unable to parse the version. If the version is SemVer-ish it
+ // attempts to convert it to SemVer. If you want  to validate it was a strict
+ // semantic version at parse time see StrictNewVersion().
++//
++//lean:weak only the absence of a panic matters
+ func NewVersion(v string) (*Version, error) {
+ 	if len(v) > MaxVersionLen {
+ 		return nil, ErrVersionTooLong
+@@ -522,6 +524,9 @@ func (v *Version) Equal(o *Version) bool {
+ // lower than the version without a prerelease. Compare always takes into account
+ // prereleases. If you want to work with ranges using typical range syntaxes that
+ // skip prereleases if the range is not looking for them use constraints.
++//
++//lean:requires v != nil && o != nil
++//lean:ensures result == -1 || result == 0 || result == 1
+ func (v *Version) Compare(o *Version) int {
+ 	// Compare the major, minor, and patch version for differences. If a
+ 	// difference is found return the comparison.
+@@ -652,6 +657,8 @@ func comparePrerelease(v, o string) int {
+ 	}
+ 
+ 	// Iterate over each part of the prereleases to compare the differences.
++	//lean:invariant 0 <= i && i <= l
++	//lean:decreases l - i
+ 	for i := 0; i < l; i++ {
+ 		// Since the lentgh of the parts can be different we need to create
+ 		// a placeholder. This is to avoid out of bounds issues.
