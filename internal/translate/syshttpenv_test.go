@@ -87,6 +87,7 @@ type number int
 func (number) GoString() string { panic("go string") }
 `, `log.Printf("%#v", [1]number{1})`, "of a function of log"},
 		{"variadic expansion", "", `log.Print([]any{1}...)`, "with a slice of arguments"},
+		{"deferred variadic expansion", "", `defer log.Print(nil...)`, "with a slice of arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := "package p\nimport \"log\"\n" + tc.declarations +
