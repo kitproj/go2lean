@@ -58,6 +58,6 @@ A merge queue (prepared in [#1471](https://github.com/kitproj/go2lean/pull/1471)
 ### Goals
 
 A goal is an outcome with a measurable "done when", such as `goal:kit`.
-The table under "Goals" in [#1468](https://github.com/kitproj/go2lean/issues/1468) lists each goal, its owner and the lanes that serve it.
-One harness (Claude or Codex) owns one goal, and at most two goals are active at once.
-Soundness is a standing rule, not a goal: an unsound translation still comes first.
+The table under "Goals" in [#1468](https://github.com/kitproj/go2lean/issues/1468) lists each goal and the lanes that serve it. At most two goals are active at once, and soundness is a standing lane, not a goal.
+No harness owns a goal: lanes from Claude and from Codex serve it. No lane waits on the other harness, which may have stopped: its leases expire, and you may take the lane over then.
+Priorities come from the maintainer, or else from the order in the goal's issue.
