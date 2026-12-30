@@ -130,3 +130,24 @@ func checkHTTPSystemLean(t *testing.T, lean string) {
 		t.Fatalf("Lean reachability: %v\n%s\n%s", err, out, lean)
 	}
 }
+
+func TestHTTPServerAddress(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "testdata", "syshttpaddr", "input.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := translate.Sources(map[string][]byte{"input.go": src}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHTTPSystemLean(t, res.Gen+`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  for sys in [p.ReadServerAddress.system, p.ReadDefaultAddress.system] do
+    let (states, edges) := graph sys 1000
+    unless edges.isSome do throw (IO.userError "too many states")
+    unless states.any (mainDone sys) do throw (IO.userError "no completed read")
+    if states.any (fun st => st.panicked || deadlocked sys st || cellRaced sys st) then
+      throw (IO.userError "an address read reached a bad state")
+`)
+}
