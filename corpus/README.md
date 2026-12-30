@@ -39,7 +39,7 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 |---|---|---|---|
 | [`google/uuid`](google-uuid/README.md) | v1.6.0 | `Parse` never panics: **proved**. `Parse(u.String()) == u`: **proved** with nil error | both proved |
 | [`blang/semver`](blang-semver/README.md) | v4.0.0 | `Parse` never panics: **proved**. `Compare` is a total order: **proved** (a preorder on versions that differ only in build metadata) | both proved |
-| `Masterminds/semver` | | `Compare` is a total order; `NewVersion` never panics | not started |
+| [`Masterminds/semver`](masterminds-semver/README.md) | v3.5.0 | `Compare` is a total order: false for some `Version` values, **proved** for those with a valid prerelease (a preorder: it ignores the metadata). `NewVersion` never panics: **proved** with the default `CoerceNewVersion`, and its versions have a valid prerelease | both proved, the first with a precondition |
 | `hashicorp/go-version` | | the same order properties | not started |
 | [`dustin/go-humanize`](go-humanize/README.md) | v1.1.0 | `ParseBytes` never panics, up to 2^60 bytes: **proved**. It round-trips on whole units: **proved** (no claim on a decimal point) | both proved |
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
