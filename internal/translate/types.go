@@ -280,7 +280,7 @@ func (t *translator) comparesOther(ty types.Type) string {
 	case containsTime(types.Unalias(ty), map[types.Type]bool{}):
 		return "it is or has a time.Time: == of the generic code compares the location and the monotonic clock too"
 	case t.equalNeedsIdentity(ty):
-		return "it is or has a pointer that is not to a //lean:heap type, or an interface: == of the generic code compares the addresses, and the model compares the values"
+		return "it is or has an interface, a channel, or a pointer that is not to a //lean:heap type: == of the generic code compares the addresses, and the model compares the values"
 	case containsFloat(types.Unalias(ty), map[types.Type]bool{}):
 		return "it is or has a float: a NaN is not equal to itself, and in the model it is"
 	}
