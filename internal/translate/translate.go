@@ -681,6 +681,9 @@ type translator struct {
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
+	// libraryValues are the types of the functions of the library that the code of the
+	// package uses as values (canBeLibrary).
+	libraryValues *[]types.Type
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string

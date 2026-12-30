@@ -384,8 +384,10 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 		// A builtin (the ones of unsafe get no node), or a function value: a
 		// function of the package that is one is named in a body, and a
 		// function value of the translated code does not use the state
-		// (checkHeapUses).
-		return
+		// (checkHeapUses). A function of the library that is one does (#1166).
+		if tv.IsBuiltin() || !t.canBeLibrary(c.Fun) {
+			return
+		}
 	} else if fn.Pkg() == nil || fn.Pkg() == t.pkg {
 		return
 	}
@@ -429,6 +431,44 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 			})
 		}
 	}
+}
+
+// canBeLibrary tells if the function value fun can be a function or a method of the
+// standard library, or of a package that this one does not see: a value of the type of fun
+// is in the code of the package (f := json.Unmarshal), or the program has other packages.
+func (t *translator) canBeLibrary(fun ast.Expr) bool {
+	if _, isLit := ast.Unparen(fun).(*ast.FuncLit); isLit {
+		return false
+	}
+	if t.libraryValues == nil {
+		t.libraryValues = &[]types.Type{}
+		for _, f := range t.files {
+			called := map[ast.Expr]bool{}
+			ast.Inspect(f, func(n ast.Node) bool {
+				e, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				if c, ok := e.(*ast.CallExpr); ok {
+					called[ast.Unparen(c.Fun)] = true
+				}
+				id := identOf(e) // of json.Unmarshal, both the selector and its Sel
+				if fn, ok := t.info.Uses[id].(*types.Func); ok && !called[e] && t.isStd(fn) {
+					if sel, ok := e.(*ast.SelectorExpr); ok {
+						called[sel.Sel] = true
+					}
+					*t.libraryValues = append(*t.libraryValues, t.typeOf(e))
+				} else if sel, ok := e.(*ast.SelectorExpr); ok {
+					called[sel.Sel] = true
+				}
+				return true
+			})
+		}
+	}
+	sig := t.typeOf(fun).Underlying()
+	return len(t.programImports()) > 0 || slices.ContainsFunc(*t.libraryValues, func(ty types.Type) bool {
+		return ty != nil && types.Identical(ty.Underlying(), sig)
+	})
 }
 
 // onlyReads tells if the call c of the function fn of the standard library
