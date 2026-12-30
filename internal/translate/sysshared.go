@@ -237,7 +237,7 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 	// A struct with one local for each field keeps them when a field
 	// changes. Each other variable with a part that changes is assigned.
 	for obj := range part {
-		if _, ptr := obj.Type().(*types.Pointer); sysStruct(obj.Type()) != nil && (ptr || !sysVal(obj.Type()) || t.sysFlat[obj]) {
+		if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); sysStruct(obj.Type()) != nil && (ptr || !sysVal(obj.Type()) || t.sysFlat[obj]) {
 			continue
 		}
 		t.sysAssigned[obj] = true
@@ -269,28 +269,32 @@ func sysIntBool(ty types.Type) bool {
 	return ok && b.Info()&(types.IsInteger|types.IsBoolean) != 0
 }
 
-// sysAtomic says that the type is atomic.Int32, atomic.Int64 or
-// atomic.Bool, or a pointer to one.
-func sysAtomic(ty types.Type) bool {
-	if p, ok := ty.(*types.Pointer); ok {
+// sysAtomicName gives "Int32", "Int64" or "Bool" for the type atomic.Int32,
+// atomic.Int64 or atomic.Bool, or a pointer to one, and "" for another type. The
+// text of the type is not enough: an alias has its own name (issue #1552).
+func sysAtomicName(ty types.Type) string {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		ty = p.Elem()
 	}
 	n, ok := ty.(*types.Named)
 	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "sync/atomic" {
-		return false
+		return ""
 	}
-	switch n.Obj().Name() {
+	switch name := n.Obj().Name(); name {
 	case "Int32", "Int64", "Bool":
-		return true
+		return name
 	}
-	return false
+	return ""
 }
+
+// sysAtomic says that sysAtomicName has a name for the type.
+func sysAtomic(ty types.Type) bool { return sysAtomicName(ty) != "" }
 
 // sysStruct gives the struct type of a struct or of a pointer to a struct,
 // or nil. The types of sync and sync/atomic are not structs here.
 func sysStruct(ty types.Type) *types.Struct {
 	ty = types.Unalias(ty)
-	if p, ok := ty.(*types.Pointer); ok {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		ty = types.Unalias(p.Elem())
 	}
 	if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != nil {
@@ -310,7 +314,7 @@ func sysStruct(ty types.Type) *types.Struct {
 // "struct" (the locals of its fields come in its place) or "bad" (a type
 // that the model does not have).
 func (sf *sysFunc) fieldKind(ty types.Type) string {
-	if p, ok := ty.(*types.Pointer); ok {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		if sysIntBool(p.Elem()) {
 			return "cell"
 		}
@@ -363,7 +367,7 @@ func (sf *sysFunc) isCell(obj types.Object) bool {
 	if sf.t.sysCells[obj] {
 		return true
 	}
-	_, ptr := obj.Type().(*types.Pointer)
+	_, ptr := types.Unalias(obj.Type()).(*types.Pointer)
 	return !ptr && sysAtomic(obj.Type())
 }
 
@@ -451,7 +455,7 @@ func (sf *sysFunc) addr(e ast.Expr) (string, bool) {
 		if !ok {
 			break
 		}
-		if p, ok := tv.Type.(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem())) {
+		if p, ok := types.Unalias(tv.Type).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem())) {
 			return sf.expr(e.X), true
 		}
 	case *ast.SelectorExpr:
@@ -525,7 +529,7 @@ func (sf *sysFunc) plain(obj types.Object, at ast.Node, what string) int {
 	if sf.isCell(obj) {
 		sf.errorf(at, what+" "+obj.Name()+" that is shared (with & or in a function literal that changes it): copy it to a variable first")
 	}
-	if _, ptr := obj.Type().(*types.Pointer); !ptr && sf.flat(obj) {
+	if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); !ptr && sf.flat(obj) {
 		// The struct has one local for each field, and the loop gives one value.
 		sf.errorf(at, what+" "+obj.Name()+" that is a struct with a lock in it or a shared one (with & or a method of a pointer): copy it to a variable first")
 	}
@@ -543,7 +547,7 @@ func (sf *sysFunc) assign(l, r ast.Expr, at ast.Node) {
 	}
 	if id, ok := ast.Unparen(l).(*ast.Ident); ok && id.Name != "_" {
 		if obj := sf.obj(id); obj != nil && sf.flat(obj) {
-			if _, ptr := obj.Type().(*types.Pointer); !ptr && sf.t.info.Defs[id] == nil {
+			if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); !ptr && sf.t.info.Defs[id] == nil {
 				// Go writes the fields that exist, and other goroutines and
 				// pointers can have them (issue #949).
 				sf.errorf(at, "an assignment to the whole struct "+obj.Name()+", which is shared or has a lock in it (assign its fields)")
@@ -574,7 +578,7 @@ func (sf *sysFunc) assign(l, r ast.Expr, at ast.Node) {
 func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 	base := sf.local(obj)
 	st := sysStruct(obj.Type())
-	_, ptr := obj.Type().(*types.Pointer)
+	_, ptr := types.Unalias(obj.Type()).(*types.Pointer)
 	r = ast.Unparen(r)
 	lit, isLit := r.(*ast.CompositeLit)
 	if u, ok := r.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -589,7 +593,7 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		return
 	}
 	if from, _, ok := sf.tupleOf(r); ok && ptr {
-		if _, isPtr := sf.t.info.Types[r].Type.(*types.Pointer); isPtr {
+		if _, isPtr := types.Unalias(sf.t.info.Types[r].Type).(*types.Pointer); isPtr {
 			for k := 0; k < sf.width(obj.Type()); k++ {
 				sf.emit(at, fmt.Sprintf(".assign %d (.var %d)", base+k, from+k))
 			}
@@ -668,7 +672,7 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 			case "cell":
 				init := "(.lit 0)"
 				if !sysAtomic(f.Type()) {
-					if _, ptr := f.Type().(*types.Pointer); !ptr {
+					if _, ptr := types.Unalias(f.Type()).(*types.Pointer); !ptr {
 						init = sf.zero(f.Type()) // a nil channel is -1
 					}
 				}
@@ -749,7 +753,7 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 	for i, a := range c.Args {
 		ty := sf.t.info.Types[a].Type
 		if flatType(ty) {
-			if _, ptr := ty.(*types.Pointer); !ptr {
+			if _, ptr := types.Unalias(ty).(*types.Pointer); !ptr {
 				sf.errorf(a, "a copy of a struct (use a pointer to it)")
 				continue
 			}
@@ -851,10 +855,10 @@ func (sf *sysFunc) atomicCall(c *ast.CallExpr) (string, bool) {
 			return "", false
 		}
 		op = sel.Sel.Name
-		if strings.HasSuffix(xt.Type.String(), "Int32") {
+		if sysAtomicName(xt.Type) == "Int32" {
 			bits = 32
 		}
-		if _, ptr := xt.Type.(*types.Pointer); ptr {
+		if _, ptr := types.Unalias(xt.Type).(*types.Pointer); ptr {
 			addr = sf.expr(sel.X)
 		} else if a, ok := sf.addr(sel.X); ok {
 			addr = a
