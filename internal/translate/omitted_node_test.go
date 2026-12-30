@@ -83,3 +83,32 @@ func F(b []byte) (r byte) {
 		}
 	}
 }
+
+// TestOmittedNodeNoVar has a variable that changes but that reaches no node, so no code of the
+// model has the memory of a node that the left-out function gives away.
+func TestOmittedNodeNoVar(t *testing.T) {
+	for _, tc := range []struct {
+		vars string
+		bad  bool
+	}{
+		{"var count int", false},
+		{"var count int\n\nvar top *node\n\n//lean:ensures true\nfunc Reset() { top = &node{} }", true},
+	} {
+		src := `package p
+
+//lean:heap
+type node struct{ b []byte }
+
+` + tc.vars + `
+
+func Get(p *node) []byte { return p.b }
+
+//lean:ensures true
+func Add() { count++ }
+`
+		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
+		if tc.bad && (err == nil || !strings.Contains(err.Error(), "(issue #1434)")) || !tc.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error: %v", tc.vars, err, tc.bad)
+		}
+	}
+}
