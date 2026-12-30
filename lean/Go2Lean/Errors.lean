@@ -426,12 +426,12 @@ if the types are the same, else what its `Unwrap` method gives. -/
 @[simp, go_simp] theorem errorsAsPtr_toErr {α β : Type} [ErrType α] [ErrType β] (x : β) :
     errorsAsF α true (toErr x) = errorsAsF α true (ErrType.unwrap x) := by
   cases hu : ErrType.unwrap x <;>
-    simp [errorsAsF, toErr, Err.chain, Err.asType, hu, List.findSome?_cons]
+    simp [errorsAsF, toErr, Err.chain, Err.asType, hu]
 
 @[simp, go_simp] theorem errorsAs_toErrPtr {α β : Type} [ErrType α] [ErrType β] (x : β) :
     errorsAsF α false (toErrPtr x) = errorsAsF α false (ErrType.unwrap x) := by
   cases hu : ErrType.unwrap x <;>
-    simp [errorsAsF, toErrPtr, Err.chain, Err.asType, hu, List.findSome?_cons]
+    simp [errorsAsF, toErrPtr, Err.chain, Err.asType, hu]
 
 @[simp, go_simp] theorem errorsAsPtr_toErrPtr' {α β : Type} [ErrType α] [ErrType β] (x : β) :
     errorsAsF α true (toErrPtr x) =

@@ -332,7 +332,7 @@ is false. -/
       · intro hd
         exact ⟨(k, v), ⟨(hmem (k, v)).2 hk, hd⟩, rfl⟩
     by_cases hd : GoM.valueD (del k v) false = true
-    · rw [if_pos (hin.2 hd), Option.filter_some]
+    · rw [ite_eq_left (hin.2 hd), Option.filter_some]
       simp [hd]
     · have : ¬ (k ∈ (m.order.filter (fun e => GoM.valueD (del e.1 e.2) false)).map Prod.fst) :=
         fun h => hd (hin.1 h)

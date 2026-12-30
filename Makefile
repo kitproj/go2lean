@@ -24,8 +24,10 @@ go:
 
 # The library in lean/, then the examples: the Lake project of this Go module
 # is at the root, and the Lean files of each example are next to its Go code.
+# The library must build with no warning: Lake prints each one again in each check
+# of a user (issue #1593).
 lean:
-	cd lean && lake build && lake env lean --run scripts/CheckAxioms.lean $(LIB)
+	cd lean && lake build --wfail && lake env lean --run scripts/CheckAxioms.lean $(LIB)
 	lake build && lake env lean --run lean/scripts/CheckAxioms.lean
 	lake env lean --run lean/scripts/CheckAxioms.lean $(SPIKE)
 	go test -timeout 30m $(foreach p,$(LEAN_GO_PKGS),./$(p)/)
