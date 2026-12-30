@@ -53,6 +53,9 @@ type sharedDeps struct {
 	// outside are the files of the packages that the files of a module import,
 	// by the directory of its go.mod file (outside.go).
 	outside map[string]*outsideFiles
+	// sentinelWrites are the results of moduleSentinelWrites, by the same
+	// directory.
+	sentinelWrites map[string][]sentinelWrite
 }
 
 // NewSession makes a session with nothing analysed yet.
