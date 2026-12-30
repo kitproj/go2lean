@@ -849,6 +849,7 @@ type translator struct {
 	methodsNamed map[string][]*types.Func
 	retyping     map[*types.Func]bool   // of retypes
 	forging      map[*types.Func]forged // forges
+	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection

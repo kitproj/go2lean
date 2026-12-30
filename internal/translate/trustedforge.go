@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -18,6 +19,9 @@ import (
 //   - unsafe.Pointer(u) for a number u, unless u comes from a pointer in the same function,
 //     as in unsafe.Pointer(uintptr(p) + 8);
 //   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer in it, if a has none.
+//
+// A function value that the trusted function did not make can be each function of the program
+// with that type, so one that makes a pointer from a number is an error too.
 
 // forged is a place that makes a pointer from a number.
 type forged struct {
@@ -43,18 +47,73 @@ func (f *funcCtx) checkTrustedForge() {
 func (t *translator) forges(fn *types.Func) forged {
 	if t.forging == nil {
 		t.forging = map[*types.Func]forged{}
+		t.forgingSigs = map[string]forged{}
 		names := map[*types.Func][]*types.Func{}
+		values := map[*types.Func][]string{} // the types of the function values that each one has
+		var order []*types.Func              // so that the message is the same in each run
+		add := func(fn *types.Func, body ast.Node, src map[types.Object][]ast.Expr) {
+			t.forging[fn], names[fn], values[fn] = t.forgesHere(body, src)
+			order = append(order, fn)
+		}
+		lits := func(root ast.Node, src map[types.Object][]ast.Expr) {
+			ast.Inspect(root, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.FuncLit); ok {
+					add(types.NewFunc(lit.Pos(), t.pkg, "", t.typeOf(lit).Underlying().(*types.Signature)), lit.Body, src)
+				}
+				return true
+			})
+		}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
-			t.forging[fn], names[fn] = t.forgesHere(fd)
+			if fd.Body == nil {
+				return // assembly: see docs/trust.md
+			}
+			src := t.valueSources(fd)
+			add(fn, fd.Body, src)
+			lits(fd.Body, src)
 		})
+		if fd := t.varCode(); fd != nil {
+			lits(fd.Body, t.valueSources(fd))
+		}
+		for _, p := range t.programImports() {
+			if !t.isDep(p) {
+				continue
+			}
+			d := t.depFactsOf(p)
+			if d.forges == nil {
+				t.forgingSigs[""] = forged{p.Path(), "a function of a package that go2lean cannot read"}
+			}
+			for sig, g := range d.forgeSigs {
+				if t.forgingSigs[sig].why == "" {
+					t.forgingSigs[sig] = g
+				}
+			}
+		}
 		for changed := true; changed; {
 			changed = false
-			for fn, gs := range names {
+			for _, fn := range order {
+				g := t.forging[fn]
+				if key := funcType(fn.Type()); g.why != "" && t.forgingSigs[key].why == "" {
+					t.forgingSigs[key], changed = g, true
+				}
+			}
+			for _, fn := range order {
 				if t.forging[fn].why != "" {
 					continue
 				}
-				// The first in the order of the source, so that the message is the same in each run.
-				for _, g := range gs {
+				for _, ty := range values[fn] {
+					g := t.forgingSigs[ty]
+					if g.why == "" {
+						g = t.forgingSigs[""]
+					}
+					if g.why != "" {
+						t.forging[fn], changed = g, true
+						break
+					}
+				}
+				if t.forging[fn].why != "" {
+					continue
+				}
+				for _, g := range names[fn] {
 					if t.forging[g].why != "" {
 						t.forging[fn], changed = t.forging[g], true
 						break
@@ -66,12 +125,27 @@ func (t *translator) forges(fn *types.Func) forged {
 	return t.forging[fn.Origin()]
 }
 
-// forgesHere is forges for the code of fd itself. It also gives the functions of the package
-// that fd names; a call of a method of an interface names each method with that name.
-func (t *translator) forgesHere(fd *ast.FuncDecl) (out forged, names []*types.Func) {
-	if fd.Body == nil {
-		return // assembly: see docs/trust.md
+// funcType gives a name to the type of a function, which is the same in each package. It is ""
+// for a generic function, which can have each type.
+func funcType(ty types.Type) string {
+	sig := ty.Underlying().(*types.Signature)
+	if sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 || hasTypeParam(sig, map[types.Type]bool{}) {
+		return ""
 	}
+	name := func(tup *types.Tuple) string {
+		s := ""
+		for v := range tup.Variables() {
+			s += types.TypeString(types.Unalias(v.Type()), nil) + ","
+		}
+		return s
+	}
+	return fmt.Sprintf("func(%s %v) (%s)", name(sig.Params()), sig.Variadic(), name(sig.Results()))
+}
+
+// forgesHere is forges for the code of body itself, with the values src of its variables. It
+// also gives the functions of the package that body names (a call of a method of an interface
+// names each method with that name), and the types of the function values that it did not make.
+func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) (out forged, names []*types.Func, values []string) {
 	found := func(n ast.Node, why string) {
 		if out.why == "" {
 			out = forged{t.shortPos(n.Pos()), why}
@@ -88,8 +162,26 @@ func (t *translator) forgesHere(fd *ast.FuncDecl) (out forged, names []*types.Fu
 			}
 		}
 	}
-	src := t.valueSources(fd)
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
+	of := map[types.Type]bool{} // the types that values has the functions of
+	made := func(e ast.Expr) bool {
+		if _, ok := ast.Unparen(e).(*ast.FuncLit); ok {
+			return true
+		}
+		_, ok := t.info.Uses[identOf(e)].(*types.Func)
+		return ok || isNil(t.info, e)
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok && t.info.Types[e].IsValue() && !of[t.typeOf(e)] && !made(e) {
+			id, ok := e.(*ast.Ident)
+			if !ok || !t.each(id, src, map[types.Object]bool{}, made) {
+				of[t.typeOf(e)] = true
+				typesIn(t.typeOf(e), func(ty types.Type) {
+					if sig, ok := ty.Underlying().(*types.Signature); ok {
+						values = append(values, funcType(sig))
+					}
+				})
+			}
+		}
 		switch n := n.(type) {
 		case *ast.CallExpr:
 			if !t.info.Types[n.Fun].IsType() || len(n.Args) != 1 {
@@ -122,7 +214,7 @@ func (t *translator) forgesHere(fd *ast.FuncDecl) (out forged, names []*types.Fu
 		}
 		return true
 	})
-	return out, names
+	return out, names, values
 }
 
 // valueSources gives the values that the body of fd assigns to each local variable. A

@@ -282,6 +282,9 @@ type depFacts struct {
 	noRetypes map[string]bool
 	// forges has each function (translator.forges). It is nil if this is not known.
 	forges map[string]forged
+	// forgeSigs has the types of the functions that make a pointer from a number, with those
+	// of the packages that this one imports (translator.forgingSigs).
+	forgeSigs map[string]forged
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
 	contextErrs string
@@ -313,6 +316,7 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
 	})
+	d.forgeSigs = t.forgingSigs
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}
