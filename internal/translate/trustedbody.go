@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -419,13 +420,6 @@ func (f *funcCtx) checkTrustedWrites() {
 				"Copy the parameter in the code that calls the function, or do not give this value back.")
 			return
 		}
-		if _, ok := p.Type().Underlying().(*types.Slice); ok && use&usedAppend != 0 {
-			what := "the //lean:trusted function " + f.fd.Name.Name + " can append to its parameter " + p.Name()
-			t.unsupportedFix(f.fd, what,
-				what+": the append can write after the end of the slice, in memory that a longer slice of the caller has (issue #892)",
-				"Append to a copy (append([]T(nil), "+p.Name()+"...)), or give the function a pointer to the slice.")
-			return
-		}
 		inout := slices.Contains(t.inout[fn], i)
 		if inout {
 			if where := t.keepsShared(f.sig, p); where != "" && use&usedKeep != 0 {
@@ -439,6 +433,13 @@ func (f *funcCtx) checkTrustedWrites() {
 					"Store the value, or a copy of it, in code that go2lean translates. If the body does not keep the parameter, use it without a function literal that escapes, reflect or unsafe."+fix)
 				return
 			}
+		}
+		if _, ok := p.Type().Underlying().(*types.Slice); ok && use&usedAppend != 0 {
+			what := "the //lean:trusted function " + f.fd.Name.Name + " can append to its parameter " + p.Name()
+			t.unsupportedFix(f.fd, what,
+				what+", or use memory after its length: that is memory that a longer slice of the caller has, and that the model of the function does not have (issues #892 and #1516)",
+				"Append to a copy (append([]T(nil), "+p.Name()+"...)), or give the function a pointer to the slice. For a part of the slice, say that it ends at the length: "+p.Name()+"[:n:len("+p.Name()+")], which panics if n is more.")
+			return
 		}
 		if where := t.retypedIn(fn, use); where != "" {
 			what := "the //lean:trusted function " + f.fd.Name.Name + " can put the memory of its parameter " + p.Name() + ", with another type, in " + where
@@ -875,8 +876,11 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if p.X != e {
 				return use
 			}
-			if st.whole && t.usesCap(p) {
+			if st.whole && b.pastLen(p) && !b.lenOf(p) {
 				use |= usedWrite | usedAppend // the memory after the end
+			}
+			if p.Slice3 && b.atMostLen(p.X, p.Max) {
+				st.whole = false // it has no memory after the end
 			}
 			st.shared = true
 			e = p
@@ -1307,16 +1311,105 @@ func (b *bodyFlow) mayBeParam(ty types.Type) bool {
 	return true
 }
 
-// usesCap tells if the slice expression e uses cap: s[:cap(s)].
-func (t *translator) usesCap(e *ast.SliceExpr) (found bool) {
-	ast.Inspect(e, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			b, ok := t.info.Uses[id].(*types.Builtin)
-			found = found || ok && b.Name() == "cap"
+// pastLen tells if the slice expression e can have elements after the length of its operand:
+// s[:cap(s)], or s[:n] for an n that is not visibly at most len(s) (issue #1516). A read there
+// is as bad as a write: the model does not have the memory, so it gives two calls the same
+// result.
+func (b *bodyFlow) pastLen(e *ast.SliceExpr) bool {
+	if !isSliceType(b.t.typeOf(e.X)) || e.High == nil || b.atMostLen(e.X, e.High) {
+		return false // the length of an array is its capacity, and s[i:] ends at len(s)
+	}
+	return !e.Slice3 || !b.atMostLen(e.X, e.Max)
+}
+
+// atMostLen tells if n is visibly at most len(s): a zero, len(s), len(s)-1, len(s)/2, a min
+// with one of these, the index of a range over s, or a variable that only has such a value.
+func (b *bodyFlow) atMostLen(s, n ast.Expr) bool {
+	t := b.t
+	if v := t.info.Types[n].Value; v != nil {
+		return constant.Sign(constant.ToInt(v)) == 0
+	}
+	switch x := ast.Unparen(n).(type) {
+	case *ast.Ident:
+		v, _ := t.info.Uses[x].(*types.Var)
+		root := b.rootVar(s)
+		if v == nil || root == nil || slices.ContainsFunc(b.uses[root], b.assigned) || slices.ContainsFunc(b.uses[v], b.assigned) {
+			return false
 		}
-		return true
+		if isIdent(s) && b.rangeIndex(v, s) {
+			return true
+		}
+		vals, all := b.valuesOf(v)
+		return all && isIdent(s) && b.atMostLen(s, vals[0])
+	case *ast.BinaryExpr:
+		v := t.info.Types[x.Y].Value
+		if v == nil || constant.Sign(constant.ToInt(v)) < 0 {
+			return false
+		}
+		return slices.Contains([]token.Token{token.SUB, token.QUO, token.SHR}, x.Op) && b.atMostLen(s, x.X)
+	case *ast.CallExpr:
+		id, _ := ast.Unparen(x.Fun).(*ast.Ident)
+		if id == nil {
+			return false
+		}
+		if _, ok := t.info.Uses[id].(*types.Builtin); !ok {
+			return false
+		}
+		if id.Name == "min" {
+			return slices.ContainsFunc(x.Args, func(a ast.Expr) bool { return b.atMostLen(s, a) })
+		}
+		return id.Name == "len" && t.samePlace(s, x.Args[0])
+	}
+	return false
+}
+
+// rangeIndex tells if v is i in for i := range s.
+func (b *bodyFlow) rangeIndex(v *types.Var, s ast.Expr) (found bool) {
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if r, ok := n.(*ast.RangeStmt); ok && r.Key != nil && r.Tok == token.DEFINE {
+			id, ok := r.Key.(*ast.Ident)
+			found = found || ok && b.t.info.Defs[id] == v && b.t.samePlace(r.X, s)
+		}
+		return !found
 	})
 	return found
+}
+
+// samePlace tells if a and b are the same variable, or the same field of one.
+func (t *translator) samePlace(a, b ast.Expr) bool {
+	switch a := ast.Unparen(a).(type) {
+	case *ast.Ident:
+		b, ok := ast.Unparen(b).(*ast.Ident)
+		return ok && t.info.Uses[a] != nil && t.info.Uses[a] == t.info.Uses[b]
+	case *ast.SelectorExpr:
+		b, ok := ast.Unparen(b).(*ast.SelectorExpr)
+		return ok && t.info.Uses[a.Sel] == t.info.Uses[b.Sel] && t.samePlace(a.X, b.X)
+	}
+	return false
+}
+
+// lenOf tells if e is only the argument of len or cap, which use none of its memory.
+func (b *bodyFlow) lenOf(e ast.Expr) bool {
+	c, ok := b.outer(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, _ := ast.Unparen(c.Fun).(*ast.Ident)
+	if id == nil {
+		return false
+	}
+	_, ok = b.t.info.Uses[id].(*types.Builtin)
+	return ok && (id.Name == "len" || id.Name == "cap")
+}
+
+// pastEnd are the functions of the standard library that write after the end of a slice, up
+// to its capacity, or that give a slice with that memory: the argument (the receiver is 0).
+var pastEnd = map[string]int{
+	"bytes.NewBuffer": 0, "(*bufio.Scanner).Buffer": 1, "(*math/big.Int).SetBits": 1,
+	"(*regexp.Regexp).Expand": 1, "(*regexp.Regexp).ExpandString": 1,
+	"slices.Insert": 0, "slices.Replace": 0,
+	"reflect.Append": 0, "reflect.AppendSlice": 0, "(reflect.Value).Slice": 0, "(reflect.Value).Slice3": 0, "(reflect.Value).SetLen": 0,
+	"(crypto/cipher.AEAD).Seal": 1, "(crypto/cipher.AEAD).Open": 1,
 }
 
 // paramIndex gives the index of the parameter e of the function.
@@ -1338,6 +1431,19 @@ func (b *bodyFlow) paramIndex(e ast.Expr) (int, bool) {
 // of e.
 func (b *bodyFlow) callUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flow flowTo) (use, result memUse) {
 	use, result = b.calleeUse(c, e, j, st, flow)
+	if fn := b.t.callee(c); fn != nil && st.whole {
+		recv := fn.Type().(*types.Signature).Recv()
+		arg, past := pastEnd[fn.Origin().FullName()]
+		if !past && fn.Pkg() != nil && fn.Pkg() != b.t.pkg && !b.t.isDep(fn.Pkg()) && strings.HasPrefix(fn.Name(), "Append") {
+			past = true // slices.AppendSeq(b, …), t.AppendFormat(b, …)
+			if recv != nil {
+				arg = 1
+			}
+		}
+		if past && arg == j || j > 0 && recv != nil && types.IsInterface(recv.Type()) && appendsByName(fn) {
+			use |= usedWrite | usedAppend
+		}
+	}
 	if use&textLost == usedText || (st.other || st.from != nil) && b.textOf(c, e) {
 		if use&usedTextKeep == 0 {
 			use &^= usedText
@@ -1701,6 +1807,8 @@ func (b *bodyFlow) assigned(id *ast.Ident) bool {
 			return p.Op == token.AND
 		case *ast.RangeStmt:
 			return p.X != e
+		case *ast.IncDecStmt:
+			return true
 		default:
 			return false
 		}
