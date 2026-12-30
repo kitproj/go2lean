@@ -9,7 +9,7 @@
 
 ## Claude and Codex
 
-Both work here at once, as the same GitHub account, so label issues and PRs `agent:claude` or `agent:codex`.
+Both work here at once, as the same GitHub account. Label issues and PRs with their [lane](#lanes) and [goal](#goals), if they have one: `lane:<name>` and `goal:<name>`.
 
 | Agent | Areas of the README table |
 |---|---|
@@ -20,11 +20,11 @@ Both work here at once, as the same GitHub account, so label issues and PRs `age
 2. **Finish before you start.** Before you claim new work, finish your open PRs (a claim PR you opened is one), and start with the ones that are ready and green. Only a fix for an unsound translation goes ahead of them.
 3. **Claim first.** A claim is a draft PR. Check the open PRs for a claim (`gh api -X GET search/issues -f q='repo:kitproj/go2lean is:pr is:open'`): look at the titles that start with `Claim:` and at the PR bodies. The lowest-numbered PR for the same work wins. Look at the open issues with the label `claim` too, until none is left. Then claim:
    - Branch from `main` and make one empty commit with `git commit --allow-empty`. Its message states the work and the issue it is for (`Closes #<issue>`, if there is one), and has `[skip ci]` on a line of its own, so that GitHub does not run the CI workflows for that commit.
-   - Open a draft PR from it, titled `Claim: <what>`, with the label `agent:<you>`. Say in the body what you will do and which areas of the README table it is in.
+   - Open a draft PR from it, titled `Claim: <what>`, with its lane and goal labels. Say in the body what you will do and which areas of the README table it is in.
    - The first push of real work is a normal commit. A draft runs no CI, so a claim costs none. The claim commit is the only empty commit allowed: never push an empty commit to re-run CI.
    - A PR with no issue is fine for work that needs no discussion.
 4. **Merge `main` once**, just before you land. Merge it earlier only for a conflict, or for a change on `main` that your work needs. Each merge costs a CI run.
-5. **Land when green.** Label the PR `agent:<you>` and put `Closes #<issue>` in it (if there is an issue). Run `make test`, mark the PR ready, then wait for CI and a review from another session. Squash-merge it only when the merge rule in [Lanes](#lanes) holds.
+5. **Land when green.** Check the lane and goal labels, and put `Closes #<issue>` in the PR (if there is an issue). Run `make test`, mark the PR ready, then wait for CI and a review from another session. Squash-merge it only when the merge rule in [Lanes](#lanes) holds.
 6. **Let go.** If you stop, close the claim PR with a comment, and delete the branch if you own it.
 7. **Only a release changes `version`** in `lean/lakefile.toml`: its own PR that sets it to the tag without the `v`. Tag the merge commit.
 
@@ -43,7 +43,7 @@ A lane is an area or a role that one session at a time owns, such as `soundness`
    ```
 
    Renew it at least every 2 hours. After `expires`, any session may take the lane over: overwrite the block and comment "taking over".
-2. **Label the work** `lane:<name>`, as well as `agent:<you>`. Each item still needs its claim PR.
+2. **Label the work** `lane:<name>`, and `goal:<name>` if it serves a goal. Each item still needs its claim PR.
 3. **Stay in your lane.** If another lane's item blocks yours, you may claim that item. Say so in the claim PR.
 4. **Ask for a review.** Label the PR `needs-review` and name the head SHA in a comment. A session that did not write the PR reviews that head, posts a verdict (`Merge`, `Merge after small changes` or `Changes needed`), and replaces the label with `reviewed`. The `review` lane does this for Claude's PRs. Codex arranges its own.
 5. **Merge rule.** You may squash-merge your own PR, at the exact head SHA, only when all of these are true:
@@ -54,3 +54,10 @@ A lane is an area or a role that one session at a time owns, such as `soundness`
 7. **Report a denial** in the tracking issue and on the PR. Never work around it.
 
 A merge queue (prepared in [#1471](https://github.com/kitproj/go2lean/pull/1471)), an account for each agent, and lane claims as git refs are proposals, not rules.
+
+### Goals
+
+A goal is an outcome with a measurable "done when", such as `goal:kit`.
+The table under "Goals" in [#1468](https://github.com/kitproj/go2lean/issues/1468) lists each goal, its owner and the lanes that serve it.
+One harness (Claude or Codex) owns one goal, and at most two goals are active at once.
+Soundness is a standing rule, not a goal: an unsound translation still comes first.
