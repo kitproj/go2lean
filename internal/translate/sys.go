@@ -937,9 +937,59 @@ func (f *funcCtx) constArgs(c *ast.CallExpr, from ...int) {
 // os.Setenv or os.Unsetenv in the same function: the model has no state for
 // the environment, so it would give the old value.
 func (f *funcCtx) envRead(c *ast.CallExpr) {
-	if f.envSet {
+	if f.envSet || f.envMayRepeat(c) {
 		f.t.unsupported(c, f.t.callName(c)+" after os.Setenv or os.Unsetenv in the same function (the model has no state for the environment, so it would give the old value)")
 	}
+}
+
+// envMayRepeat catches a read before a write in source order that can
+// run after it on the next iteration (#1580). Check the outermost loop
+// containing the read. With goto, conservatively check the whole function
+// because a jump can cross the boundary of a loop.
+func (f *funcCtx) envMayRepeat(read *ast.CallExpr) bool {
+	var body *ast.BlockStmt
+	if f.fd != nil {
+		body = f.fd.Body
+	} else if f.lit != nil {
+		body = f.lit.Body
+	}
+	if body == nil {
+		return false
+	}
+	if hasGoto(body) {
+		return f.hasEnvWrite(body)
+	}
+	for n := range ast.Preorder(body) {
+		switch loop := n.(type) {
+		case *ast.ForStmt:
+			// The initializer runs only once.
+			if loop.Pos() <= read.Pos() && read.End() <= loop.End() &&
+				(loop.Init == nil || read.Pos() >= loop.Init.End()) {
+				return f.hasEnvWrite(loop)
+			}
+		case *ast.RangeStmt:
+			// The range expression runs only once.
+			if loop.Body.Pos() <= read.Pos() && read.End() <= loop.Body.End() {
+				return f.hasEnvWrite(loop.Body)
+			}
+		}
+	}
+	return false
+}
+
+func (f *funcCtx) hasEnvWrite(n ast.Node) bool {
+	for node := range ast.Preorder(n) {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		fn := f.t.callee(call)
+		if fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "os" &&
+			(fn.Name() == "Setenv" || fn.Name() == "Unsetenv") && fn.Type().(*types.Signature).Recv() == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // loggerCall translates a method of *log.Logger that writes.
