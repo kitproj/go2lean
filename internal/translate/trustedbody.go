@@ -1474,6 +1474,11 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		use |= usedCalls // the caller can know the type of the value
 	}
 	r, ok := stdReadsOf(fn)
+	if !ok && !t.keepsArgs(fn) && j > 0 && methodKeeps(fn) {
+		if r := recvArgs(t, c)[0]; r != e && t.canStore(t.typeOf(r), t.typeOf(e), true) {
+			return use | usedWrite | b.sink(r, st, flow), result
+		}
+	}
 	if !ok && t.keepsArgs(fn) {
 		// It can keep the argument in each other one.
 		for _, a := range recvArgs(t, c) {
