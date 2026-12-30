@@ -352,7 +352,7 @@ func AppendParam(g func(func(int), []int) bool, s []int) bool {
 //lean:trusted
 func AppendFrom(g func(func(int), []int) bool, s []int) bool {
 	var all []int
-	all = append(s[:0], 1)
+	all = append(s, 1)
 	return g(func(x int) { all = append(all, x) }, s)
 }
 
