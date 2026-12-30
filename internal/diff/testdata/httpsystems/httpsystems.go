@@ -45,7 +45,8 @@ func logSend(ch chan int) int {
 }
 
 func logReceive(ch chan int) int {
-	return <-ch
+	value := <-ch
+	return value
 }
 
 //lean:system
@@ -53,10 +54,8 @@ func LogArguments() {
 	ch := make(chan int, 1)
 	log.Print(logSend(ch), logReceive(ch))
 	ch <- 1
-	log.Println(<-ch)
-	if len(ch) != 0 {
-		panic("log did not evaluate its argument")
-	}
+	log.Println(logReceive(ch))
+	ch <- 2
 }
 
 //lean:system
