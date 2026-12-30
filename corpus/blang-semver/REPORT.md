@@ -22,7 +22,7 @@ Hello. We are the authors of [go2lean](https://github.com/kitproj/go2lean), whic
 
 - Which strings `Parse` accepts, and the version that it returns.
 - `Version.String`, `ParseRange`, and the JSON and SQL methods.
-- The proofs are about a Lean model of the Go code. They trust go2lean's translation, and its models of the standard library functions that the code uses, including `strings.SplitN`, `strconv.ParseUint`, `fmt.Errorf` and `sort.Sort`; [docs/trust.md](https://github.com/kitproj/go2lean/blob/main/docs/trust.md) lists what is trusted.
+- The proofs are about a Lean model of the Go code. They trust go2lean's translation, and its models of the standard library functions that the code uses, including `strings.SplitN`. The check lists four of them as not exact, or as assumptions: `strconv.ParseUint`, `strconv.Atoi`, `fmt.Errorf` and `sort.Sort`; [docs/trust.md](https://github.com/kitproj/go2lean/blob/main/docs/trust.md) lists what is trusted.
 
 This is a result about one version, v4.0.0, not a guarantee about the package or later versions.
 
