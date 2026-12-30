@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,15 @@ import (
 var contextErrPkgs = []string{
 	"syscontextpkg/app", "syscontextpkg/deep", "syscontextpkg/far", "syscontextext/app",
 	"syscontextescape/app", "syscontextfile/app", "syscontextother/app",
+	"syscontextmain/app",
+}
+
+// outsideErrPkgs are more packages of TestContextErrChanges. As in
+// syscontextmain, main imports a package of another module, which app does not
+// (issue #1365): it changes context.Canceled through a third module or for one
+// build tag, go2lean cannot read it, or it is right (syscontextmainok).
+var outsideErrPkgs = []string{
+	"syscontextmaindeep/app", "syscontextmaintag/app", "syscontextmaingone/app", "syscontextmainok/app",
 }
 
 // TestContextErrChanges translates concurrent programs that use an error of the
@@ -22,7 +32,7 @@ var contextErrPkgs = []string{
 // program imports, directly or not, or of another module, or one that imports
 // the program (issue #1127). Run with -update to write the expected files.
 func TestContextErrChanges(t *testing.T) {
-	for _, pkg := range contextErrPkgs {
+	for _, pkg := range slices.Concat(contextErrPkgs, outsideErrPkgs) {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", filepath.FromSlash(pkg))
 			checkContextErrs(t, dir, dir)
@@ -72,6 +82,34 @@ func TestContextErrSpelling(t *testing.T) {
 				checkContextErrs(t, filepath.Join(root, sub), filepath.Join("testdata", mod, sub))
 			})
 		}
+	}
+}
+
+// TestOutsideModMod checks GOFLAGS=-mod=mod, with which the go command adds a
+// module to go.mod for an import that no module has. go2lean does not change
+// go.mod, and rejects the program, since go build can find the package (issue
+// #1365).
+func TestOutsideModMod(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=mod")
+	t.Setenv("GOPROXY", "off")
+	for name, replace := range map[string]string{"replaced": "\nreplace example.com/other => ./other\n", "missing": ""} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.CopyFS(root, os.DirFS(filepath.Join("testdata", "syscontextmain"))); err != nil {
+				t.Fatal(err)
+			}
+			mod := "module example.com/syscontextmain\n\ngo 1.24\n" + replace
+			file := filepath.Join(root, "go.mod")
+			if err := os.WriteFile(file, []byte(mod), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Dir(filepath.Join(root, "app"), Options{}); err == nil || !strings.Contains(err.Error(), "example.com/other, which a file of the module imports, directly or not, and which go2lean cannot read") {
+				t.Errorf("got the error %v", err)
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != mod {
+				t.Errorf("go.mod is now %q (%v)", got, err)
+			}
+		})
 	}
 }
 
