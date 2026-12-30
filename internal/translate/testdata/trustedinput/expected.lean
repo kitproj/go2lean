@@ -376,18 +376,18 @@ abbrev SameErr.spec : Prop :=
 axiom SameErr.trusted : SameErr.spec
 go_spec SameErr.trusted
 
-/-- `func ErrFunc(a error, b error) bool` (input.go:153), trusted: go2lean did not translate its body. -/
-opaque ErrFunc (a : (Option Go2Lean.Err)) (b : (Option Go2Lean.Err)) : GoIO Bool :=
-  placeholder "ErrFunc" fun _ => default
+/-- `func errFunc(a error, b error) bool` (input.go:153), trusted: go2lean did not translate its body. -/
+opaque errFunc (a : (Option Go2Lean.Err)) (b : (Option Go2Lean.Err)) : GoIO Bool :=
+  placeholder "errFunc" fun _ => default
 
-/-- The contract of `ErrFunc`. -/
-abbrev ErrFunc.spec : Prop :=
+/-- The contract of `errFunc`. -/
+abbrev errFunc.spec : Prop :=
   ∀ (a : (Option Go2Lean.Err)) (b : (Option Go2Lean.Err)),
-    ⦃ fun _ => True ⦄ ErrFunc a b ⦃ fun _ _ => True ⦄
+    ⦃ fun _ => True ⦄ errFunc a b ⦃ fun _ _ => True ⦄
 
-/-- The contract of `ErrFunc` is trusted (//lean:trusted). -/
-axiom ErrFunc.trusted : ErrFunc.spec
-go_spec ErrFunc.trusted
+/-- The contract of `errFunc` is trusted (//lean:trusted). -/
+axiom errFunc.trusted : errFunc.spec
+go_spec errFunc.trusted
 
 /-- `func SyncKey(a *int, b *int) bool` (input.go:156), trusted: go2lean did not translate its body. -/
 opaque SyncKey (a : (Option Int64)) (b : (Option Int64)) : GoIO (Bool × (Option Int64)) :=
