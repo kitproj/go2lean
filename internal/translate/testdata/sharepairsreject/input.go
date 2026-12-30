@@ -1194,3 +1194,147 @@ func RotateMoves() int {
 	t.c[0] = 5
 	return t.b[0]
 }
+
+// The rest of a statement can run after an append in it, or before (issue #982).
+func sameInts() ([]int, []int) {
+	s := []int{1}
+	return s, s
+}
+
+func firstOf(x []int) int {
+	if len(x) > 0 {
+		return x[0]
+	}
+	return 0
+}
+
+func sameSlice(x []int) []int { return x }
+
+func AppendThenCall() int {
+	a, b := sameInts()
+	x, y := append(a[:0], 5), firstOf(b)
+	return x[0]*10 + y
+}
+
+func ReadThenAppend() int {
+	a, b := sameInts()
+	y, x := b[0], append(a[:0], 5)
+	return x[0]*10 + y
+}
+
+func AliasThenAppend() int {
+	a, b := sameInts()
+	y, x := sameSlice(b), append(a[:0], 5)
+	return x[0]*10 + y[0]
+}
+
+func AppendThenSelf() int {
+	a := []int{1}
+	x, y := append(a[:0], 5), a[0]
+	return x[0]*10 + y
+}
+
+func AppendThenField() int {
+	s := []int{1}
+	t := reuse982{s, s}
+	x, y := append(t.a[:0], 5), t.b[0]
+	return x[0]*10 + y
+}
+
+type reuse982 struct{ a, b []int }
+
+func AppendCopy() int {
+	p := &reuse982{a: []int{1}}
+	b := p.a
+	x, y := append(p.a[:0], 5), b[0]
+	return x[0]*10 + y
+}
+
+func AppendLonger() int {
+	a, b := longerInts()
+	x, y := append(a, 5), b[1]
+	return x[1]*10 + y
+}
+
+func longerInts() ([]int, []int) {
+	s := []int{1, 1}
+	return s[:1], s
+}
+
+func AppendThenWrite() int {
+	a, b := sameInts()
+	x := []int{0}
+	x, b[0] = append(a[:0], 5), 1
+	return x[0]
+}
+
+func IndexBesideAppend() int {
+	a, b := sameInts()
+	x, r := []int{0}, []int{0, 0}
+	x, r[b[0]] = append(a[:0], 0), 7
+	return x[0] + r[1]
+}
+
+func DeleteThenRead() int {
+	s := []int{1, 5}
+	t := reuse982{s, s}
+	x, y := slices.Delete(t.a, 0, 1), t.b[0]
+	return x[0]*10 + y
+}
+
+// The parts that move have the type of a type parameter (issue #963).
+type threeOf[E any] struct{ a, b, c E }
+
+func (t *threeOf[E]) swap() { t.a, t.b = t.b, t.a }
+
+func newThreeOf() threeOf[[]int] {
+	s := make([]int, 2)
+	return threeOf[[]int]{[]int{1}, s, s}
+}
+
+func SwapGenericMoves() int {
+	t := newThreeOf()
+	t.swap()
+	t.a[0] = 5
+	return t.c[0]
+}
+
+// The argument of len can read an element, and a function literal reads what its body
+// does (issue #982).
+func AppendThenLenElem() int {
+	a := []string{"a"}
+	x, y := append(a[:0], "ccc"), len(a[0])
+	return len(x) + y
+}
+
+func AppendThenLenIndex() int {
+	a, b := sameInts()
+	r := [][]int{{}, {1}}
+	x, y := append(a[:0], 0), len(r[b[0]])
+	return len(x) + y
+}
+
+func AppendThenLit() int {
+	a := []int{1, 2, 3}
+	x, y := append(a[:0], 5), func() int { return a[0] }()
+	return len(x) + y
+}
+
+func LitThenAppend() int {
+	a, b := sameInts()
+	f, x := func() int { return firstOf(b) }, append(a[:0], 5)
+	return x[0]*10 + f()
+}
+
+func zeros(n int) []int {
+	if n < 0 {
+		return nil
+	}
+	return make([]int, n)
+}
+
+func AppendThenLenCall() int {
+	a := []int{1, 2, 3}
+	x, y := append(a[:0], 5), len(zeros(a[0]))
+	return len(x) + y
+}
