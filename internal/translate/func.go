@@ -792,6 +792,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
+	if !t.checkGenericCall(call, fn) {
+		return
+	}
 	term := t.funcLeanName(fn)
 	if t.deferOfPackageVar(call, fn) {
 		t.unsupportedShared(call, "a method with a pointer receiver on a value (it takes the address of the value)", RuleHeap)

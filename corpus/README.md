@@ -1,6 +1,6 @@
 # The corpus: proofs on popular Go modules
 
-Item 4 of [#255](https://github.com/kitproj/go2lean/issues/255), which is after the MVP (the "After MVP (GA)" section, the release that adds common third-party libraries): a fixed list of popular Go modules, each at a pinned version, each with headline theorems that were chosen before the work on the module started. `make corpus` runs them all.
+The MVP of go2lean is 20 popular Go libraries proved, and Kit ([#255](https://github.com/kitproj/go2lean/issues/255)). [#1468](https://github.com/kitproj/go2lean/issues/1468) has the list and the order. The corpus is where the proofs are: popular Go modules, each at a pinned version, each with headline theorems that were chosen before the work on the module started. `make corpus` runs them all.
 
 ## Run it
 
