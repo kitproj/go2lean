@@ -134,8 +134,6 @@ input.go:347:11: unsupported: the //lean:trusted function AppendParam can give t
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
 input.go:353:1: unsupported: the //lean:trusted function AppendFrom can append to its parameter s, or use memory after its length: that is memory that a longer slice of the caller has, and that the model of the function does not have (issues #892 and #1516)
     Append to a copy (append([]T(nil), s...)), or give the function a pointer to the slice. For a part of the slice, say that it ends at the length: s[:n:len(s)], which panics if n is more.
-input.go:355:15: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:356:11: unsupported: the //lean:trusted function AppendFrom can give the translated code a function with a state, because of a function literal that can write all, or give its memory away: a function value of the model gives the same result for the same arguments (issue #1077)
     Give the values, not a function, or keep the state in a struct that the caller has, and give a function that gets a pointer to it.
 input.go:356:11: unsupported: a function value that holds the memory of s, given to a call that can keep it: in Go the function reads the memory when it is called, and the model reads it when the function value is made, and the caller can write it between (use a function value that holds new values)
