@@ -270,7 +270,7 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 			case ghost, later, isGlobalVar(u):
 			case fl.inout[u]:
 				// The caller gets it back.
-			case isCall && in(w.at, call) && usesVar(t, w.at, u):
+			case isCall && in(w.at, call) && fl.callHas(w.at, call, u):
 				// The call can read it.
 			case u.Pos() == token.NoPos:
 				if !fl.laterPass(r.b) {
@@ -431,6 +431,29 @@ func isPlaceWrite(w writeAt) bool {
 		return w.e == at.X
 	}
 	return false
+}
+
+// callHas tells whether the call in the statement at that writes its argument (or
+// receiver) w can read the memory of v: at uses v, other than in an argument of
+// that call whose type holds no memory. Go evaluates such an argument, b.n in
+// set(a, b.n), before the call.
+func (fl *pairFlow) callHas(at ast.Node, w ast.Expr, v *types.Var) bool {
+	t := fl.t
+	found := false
+	ast.Inspect(at, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && slices.ContainsFunc(t.inoutArgs(c), func(a ast.Expr) bool { return a == w }) {
+			found = found || usesVar(t, c.Fun, v)
+			for _, a := range c.Args {
+				found = found || mayHold(t.typeOf(a)) && usesVar(t, a, v)
+			}
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && t.info.Uses[id] == v {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func usesVar(t *translator, n ast.Node, v *types.Var) bool {
