@@ -93,3 +93,128 @@ func TestAcquiresStruct(t *testing.T) {
 		}
 	}
 }
+
+// TestAcquiresPackage has functions of another package that wait for something that comes from a
+// package-level variable, in the forms that go2lean did not see at first (issue #1183), and some that
+// do not wait. A trusted function calls each one.
+func TestAcquiresPackage(t *testing.T) {
+	const same = "\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; h(); return x == g.N }"
+	const tr = "//lean:trusted\n//lean:ensures true\n"
+	for _, c := range []struct {
+		code string
+		bad  bool
+	}{
+		{"var cs = []chan int{make(chan int)}\n\n" + tr + "func h() { <-cs[0] }", true},
+		{"var cs = []chan int{make(chan int)}\n\n" + tr + "func h() { for _, c := range cs { <-c } }", true},
+		{"var cs = map[int]chan int{}\n\n" + tr + "func h() { c, _ := cs[1]; <-c }", true},
+		{"var cs = map[int]chan int{}\n\n" + tr + "func h() { if c, ok := cs[1]; ok { <-c } }", true},
+		{"var x any = make(chan int)\n\n" + tr + "func h() { c := x.(chan int); <-c }", true},
+		{"var x any = make(chan int)\n\n" + tr + "func h() { switch c := x.(type) { case chan int: <-c } }", true},
+		{"var cc = make(chan chan int)\n\n" + tr + "func h() { c := <-cc; <-c }", true},
+		{"type W struct{ c chan int }\n\nvar w W\n\n" + tr + "func h() { v := w; <-v.c }", true},
+		{"type W struct{ c chan int }\n\nvar ws []W\n\n" + tr + "func h() { for _, v := range ws { <-v.c } }", true},
+		{"var f = func() {}\n\n" + tr + "func h() { f() }", true},
+		{"var f = func() {}\n\n" + tr + "func h() { g := f; g() }", true},
+		{"type W struct{ f func() }\n\nvar w = &W{}\n\n" + tr + "func h() { w.f() }", true},
+		{"var fs = []func(){}\n\n" + tr + "func h() { for _, f := range fs { f() } }", true},
+		{"func run(f func()) { f() }\n\nvar f = func() {}\n\n" + tr + "func h() { run(f) }", true},
+		{"type W struct{ f func() }\n\nvar w = &W{}\n\nfunc run(w *W) { w.f() }\n\n" + tr + "func h() { run(w) }", true},
+		{"type W struct{ f func() }\n\nvar w = &W{}\n\nfunc get() func() { return w.f }\n\n" + tr + "func h() { get()() }", true},
+		{"type L interface{ Lock(); Unlock() }\n\ntype E struct{ sync.Mutex }\n\nvar l L = &E{}\n\n" + tr + "func h() { l.Unlock(); l.Lock() }", true},
+		{"type E struct{ mu sync.Mutex }\n\nvar e = &E{}\n\n" + tr + "func h() { s := e; s.mu.Unlock(); s.mu.Lock() }", true},
+		{"type E struct{ mu sync.Mutex }\n\nvar e = &E{}\n\nfunc (s *E) k() { s.mu.Unlock(); s.mu.Lock() }\n\n" + tr + "func h() { e.k() }", true},
+		{"type E struct{ mu sync.Mutex }\n\nvar e = &E{}\n\nfunc k(s *E) { s.mu.Unlock(); s.mu.Lock() }\n\n" + tr + "func h() { s := e; k(s) }", true},
+		{"type E struct{ mu sync.Mutex }\n\nvar e = &E{}\n\nfunc get() *E { return e }\n\n" + tr + "func h() { s := get(); s.mu.Unlock(); s.mu.Lock() }", true},
+		{"type E struct{ mu sync.Mutex }\n\nvar e = []*E{}\n\nfunc k(s *E) { s.mu.Unlock(); s.mu.Lock() }\n\n" + tr + "func h() { for _, s := range e { k(s) } }", true},
+		{"var o = sync.OnceFunc(func() {})\n\n" + tr + "func h() { o() }", true},
+		{"var p sync.Pool\n\n" + tr + "func h() { p.Put(1); p.Get() }", true},
+		{"var ctx context.Context\n\n" + tr + "func h() { for ctx.Err() == nil { } }", true},
+		{"var ctx context.Context\n\n" + tr + "func h() { for context.Cause(ctx) == nil { } }", true},
+		{"var r, w = io.Pipe()\n\n" + tr + "func h() { w.Write(nil); r.Read(nil) }", true},
+		{"var wg *sync.WaitGroup\n\nfunc k(w *sync.WaitGroup) { w.Wait() }\n\n" + tr + "func h() { k(wg) }", true},
+		{"var c = make(chan int)\n\nfunc k(c chan int) { <-c }\n\n" + tr + "func h() { k(c) }", true},
+		{"type T struct{ c chan int }\n\nvar v T\n\nfunc k(c T) { <-c.c }\n\n" + tr + "func h() { k(v) }", true},
+		// accepted
+		{"type L interface{ Load() string }\n\ntype E struct{}\n\nfunc (E) Load() string { return \"\" }\n\nvar l L = E{}\n\n" + tr + "func h() { l.Load() }", false},
+		{"type L interface{ Err() error; Next() bool }\n\nfunc k(l L) { l.Err() }\n\n" + tr + "func h() { k(nil) }", false},
+		{"func k(m *atomic.Int32) { m.Load() }\n\n" + tr + "func h() { k(&atomic.Int32{}); k(new(atomic.Int32)) }", false},
+		{"func k(m *sync.Map) { m.Load(1) }\n\n" + tr + "func h() { var m sync.Map; k(&m) }", false},
+		{"type S struct{ m map[int]int; mu sync.Mutex }\n\nfunc New() *S { return &S{m: map[int]int{}} }\n\nfunc (s *S) Set(k int) { s.mu.Lock(); s.m[k] = k; s.mu.Unlock() }\n\n" + tr + "func h() { s := New(); s.Set(1) }", false},
+		{tr + "func h() { fs := []func(){func() {}}; for _, f := range fs { f() } }", false},
+		{tr + "func h() { cs := []chan int{make(chan int, 1)}; for _, c := range cs { c <- 1 } }", false},
+		{tr + "func h() { cs := map[int]chan int{}; cs[1] = make(chan int, 1); cs[1] <- 1 }", false},
+		{tr + "func h() { ctx, cancel := context.WithCancel(context.Background()); defer cancel(); _ = ctx }", false},
+		{"type W struct{ mu sync.Mutex; n int }\n\nfunc (w *W) run() { w.mu.Lock(); w.n++; w.mu.Unlock() }\n\n" + tr + "func h() { w := &W{}; w.run() }", false},
+		{"var n = 1\n\nvar names = []string{\"a\"}\n\n" + tr + "func h() { _ = names[0]; println(n) }", false},
+		{"var errX = errors.New(\"x\")\n\n" + tr + "func h() { println(errX.Error()) }", false},
+		{tr + "func h() { fmt.Fprintln(os.Stderr, \"x\") }", false},
+		{tr + "func h() { http.Get(\"x\") }", false},
+		{tr + "func h() { log.Println(\"x\") }", false},
+		{tr + "func h() { sort.Slice([]int{1}, func(i, j int) bool { return i < j }) }", false},
+		{"var re = regexp.MustCompile(\"x\")\n\n" + tr + "func h() { re.MatchString(\"x\") }", false},
+		{tr + "func h() { os.ReadFile(\"x\") }", false},
+	} {
+		code := strings.ReplaceAll(strings.ReplaceAll(c.code, tr, ""), "func h()", "func H()")
+		src := "package sig\n\n"
+		for _, path := range []string{"context", "errors", "fmt", "io", "log", "net/http", "os", "regexp", "sort", "sync", "sync/atomic", "time"} {
+			if strings.Contains(c.code, path[strings.LastIndex(path, "/")+1:]+".") {
+				src += "import \"" + path + "\"\n\n"
+			}
+		}
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "sig/s.go": src + code + "\n",
+			"p/p.go": "package p\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n" + tr + "func h() { sig.H() }" + same + "\n"})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		got := err != nil && strings.Contains(err.Error(), "(issue #1556)")
+		if got != c.bad || !c.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error of issue #1556: %v", code, err, c.bad)
+		}
+	}
+}
+
+// TestAcquiresGiven has trusted functions that give a parameter to a function that waits for it.
+func TestAcquiresGiven(t *testing.T) {
+	const tr = "//lean:trusted\n//lean:ensures true\n"
+	for _, c := range []struct{ p, sig, call string }{
+		{"m *sync.Mutex", "func K(m *sync.Mutex) { m.Unlock(); m.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "func K(m sync.Locker) { m.Unlock(); m.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "type L interface{ Lock(); Unlock() }\n\nfunc K(m L) { m.Unlock(); m.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "func K(m any) { m.(*sync.Mutex).Unlock(); m.(*sync.Mutex).Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "func K(m any) { n := m.(*sync.Mutex); n.Unlock(); n.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "type T struct{ m *sync.Mutex }\n\nfunc New(m *sync.Mutex) *T { return &T{m} }\n\nfunc (t *T) Do() { t.m.Unlock(); t.m.Lock() }", "sig.New(m).Do()"},
+		{"m *sync.Mutex", "type T struct{ *sync.Mutex }", "(sig.T{m}).Lock()"},
+		{"m *sync.Mutex", "func K(f, g func()) { f(); g() }", "sig.K(m.Unlock, m.Lock)"},
+		{"m *atomic.Int32", "func K(m *atomic.Int32) { for m.Load() == 0 { } }", "sig.K(m)"},
+		{"m context.Context", "func K(m context.Context) { for m.Err() == nil { } }", "sig.K(m)"},
+		{"m context.Context", "func K(m context.Context) { <-m.Done() }", "sig.K(m)"},
+		{"m context.Context", "func K(m any) { for m.(interface{ Err() error }).Err() == nil { } }", "sig.K(m)"},
+		{"m context.Context", "func K() {}", "for m.Err() == nil { }"},
+		{"m *int32", "func K(m *int32) { for atomic.LoadInt32(m) == 0 { } }", "sig.K(m)"},
+		{"m *int32", "func K(m unsafe.Pointer) { for atomic.LoadInt32((*int32)(m)) == 0 { } }", "sig.K(unsafe.Pointer(m))"},
+		{"m *sync.WaitGroup", "func K(m *sync.WaitGroup) { m.Wait() }", "sig.K(m)"},
+		{"m *sync.WaitGroup", "func K(m interface{ Wait() }) { m.Wait() }", "sig.K(m)"},
+		{"m *sync.Map", "func K(m *sync.Map) { m.Load(1) }", "sig.K(m)"},
+		{"m *sync.Pool", "func K(m *sync.Pool) { m.Get() }", "sig.K(m)"},
+		{"m *atomic.Int32", "type L interface{ Load() int32 }\n\nfunc K(m L) { for m.Load() == 0 { } }", "sig.K(m)"},
+		{"m *sync.Mutex", "type T struct{ M *sync.Mutex }\n\nfunc (t *T) Do() { t.M.Unlock(); t.M.Lock() }", "w := &sig.T{m}; w.Do()"},
+		{"m *sync.Mutex", "func J(m *sync.Mutex) { K(m) }\n\nfunc K(m sync.Locker) { m.Unlock(); m.Lock() }", "sig.J(m)"},
+		{"m *sync.Mutex", "func K(m sync.Locker) { m.Unlock(); m.Lock() }", "var l sync.Locker; l = m; sig.K(l)"},
+		{"m *sync.Mutex", "func K(m sync.Locker) { m.Unlock(); m.Lock() }", "f := sig.K; f(m)"},
+		{"m *sync.Mutex", "func K(m []sync.Locker) { for _, m := range m { m.Unlock(); m.Lock() } }", "sig.K([]sync.Locker{m})"},
+	} {
+		imp := func(code string) (out string) {
+			for _, path := range []string{"context", "sync", "sync/atomic", "unsafe", "m/sig"} {
+				if strings.Contains(code, path[strings.LastIndex(path, "/")+1:]+".") {
+					out += "import \"" + path + "\"\n\n"
+				}
+			}
+			return out
+		}
+		body := "type G struct{ N int }\n\n" + tr + "func hh(" + c.p + ") { " + c.call + " }\n\n//lean:requires g != nil\nfunc Same(" + c.p + ", g *G) bool { x := g.N; hh(m); return x == g.N }\n"
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "sig/s.go": "package sig\n\n" + imp(c.sig) + c.sig + "\n",
+			"p/p.go": "package p\n\n" + imp(body) + body})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		if err == nil || !strings.Contains(err.Error(), "(issue #1556)") {
+			t.Errorf("%s | %s | %s: %.200v", c.p, c.sig, c.call, err)
+		}
+	}
+}

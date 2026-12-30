@@ -24,8 +24,9 @@ import (
 // too, and in a function that it calls if they come from outside of that function. What the
 // body makes itself does not: then the other goroutine is its own.
 //
-// go2lean does not see each form in a trusted function (issue #1183): docs/subset.md has the
-// list. The translated code has none of them.
+// What a trusted function takes out of a package-level variable, itself or in a function that it
+// calls, is in canWait (unseenwait.go). docs/subset.md says what go2lean does not see: a wait in
+// a function of the library.
 
 // checkAcquires rejects the uses of functions that acquire in the function, if it has a
 // parameter that can reach shared memory.
@@ -46,6 +47,9 @@ func (f *funcCtx) checkAcquires() {
 		for _, fn := range t.calledBy(n) {
 			if fn != self && t.acquires(fn) {
 				what := "a use of the function " + fn.Name() + ", which can acquire a mutex or an atomic, or wait for another goroutine"
+				if why := t.canWait(fn); why != "" {
+					what += " (" + why + ")"
+				}
 				t.unsupportedFix(n, what,
 					what+", in a function with the parameter "+param.Name()+", which can reach shared memory: another goroutine can change that memory during the call, with no data race, and the model of the call keeps it (issue #1556)",
 					"Put the mutex or the atomic in the struct that it guards, or read the shared memory in a function that does not make this call.")
@@ -117,13 +121,18 @@ func (t *translator) acquires(fn *types.Func) bool {
 		return does || !known
 	}
 	if t.acquiring == nil {
+		t.canWait(fn)
+		t.acquiresGiven(fn)
 		t.acquiring = map[*types.Func]bool{}
 		calls := map[*types.Func][]*types.Func{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
 				return // assembly: see docs/trust.md
 			}
-			t.acquiring[fn] = t.acquiresHere(fd)
+			t.acquiring[fn] = t.acquiresHere(fd, false)
+			if docHas(fd.Doc, "//lean:trusted") {
+				t.acquiring[fn] = t.acquiring[fn] || t.canWait(fn) != "" || t.acquiresGiven(fn)
+			}
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				for _, g := range t.calledBy(n) {
 					if g.Pkg() == t.pkg {
@@ -147,11 +156,12 @@ func (t *translator) acquires(fn *types.Func) bool {
 	return t.acquiring[fn]
 }
 
-// acquiresHere is acquires for the body of fd itself.
-func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
+// acquiresHere is acquires for the body of fd itself. With given, what the caller gives counts
+// as in a trusted function.
+func (t *translator) acquiresHere(fd *ast.FuncDecl, given bool) (found bool) {
 	b := t.newBodyFlow(fd)
 	b.fresh = map[*types.Var]uint8{}
-	trusted := docHas(fd.Doc, "//lean:trusted")
+	trusted := given || docHas(fd.Doc, "//lean:trusted")
 	params := allParams(t.funcObj(fd).Type().(*types.Signature))
 	// foreign tells if other code can have the mutex, the channel or the like that e is.
 	foreign := func(e ast.Expr, guards bool) bool {
@@ -194,7 +204,7 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 		if sel, ok := e.(*ast.SelectorExpr); ok && !called[sel] {
 			// f := m.Lock, or (*sync.Mutex).Lock
 			if fn, ok := t.info.Uses[sel.Sel].(*types.Func); ok {
-				if does, _ := acquireFunc(fn); does {
+				if does, _ := t.acquireMethod(fn); does {
 					s := t.info.Selections[sel]
 					found = found || s == nil || s.Kind() != types.MethodVal || foreign(sel.X, false)
 				}
@@ -271,7 +281,7 @@ func (t *translator) acquired(c *ast.CallExpr) (m ast.Expr, guards bool) {
 	if fn == nil {
 		return nil, false
 	}
-	does, guards := acquireFunc(fn)
+	does, guards := t.acquireMethod(fn)
 	if !does {
 		return nil, false
 	}
@@ -306,7 +316,14 @@ func acquireFunc(fn *types.Func) (does, guards bool) {
 			return true, true
 		case "WaitGroup", "Cond":
 			return fn.Name() == "Wait", false
+		case "Pool":
+			return fn.Name() == "Get", false
 		}
+	case "context":
+		return fn.Name() == "Err" || fn.Name() == "Cause", false
+	case "io":
+		_, name, _ := sysNamed(typeOfRecv(fn))
+		return name == "PipeReader" && fn.Name() == "Read" || name == "PipeWriter" && fn.Name() == "Write", false
 	case "sync/atomic":
 		return !strings.HasPrefix(fn.Name(), "Store"), true
 	case "golang.org/x/sync/errgroup":
