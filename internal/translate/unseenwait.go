@@ -123,9 +123,8 @@ climb:
 	}
 	switch p := stack[i-1].(type) {
 	case *ast.SelectorExpr: // a method
-		if m, ok := t.info.Uses[p.Sel].(*types.Func); ok && !t.ofProgram(m.Pkg()) {
-			does, _ := acquireFunc(m)
-			return does
+		if path, _, _ := sysNamed(ty); path == "sync" || path == "sync/atomic" {
+			return false // acquiresHere looks at it
 		}
 	case *ast.AssignStmt:
 		if p.Tok == token.ASSIGN && slices.Contains(p.Lhs, place) {
@@ -204,17 +203,21 @@ func (t *translator) holdsSync(ty types.Type) bool {
 	var holds func(ty types.Type) bool
 	holds = func(ty types.Type) bool {
 		ty = types.Unalias(ty)
-		if ty == nil || seen[ty] || isError(ty) {
+		if ty == nil || seen[ty] {
 			return false
 		}
 		seen[ty] = true
-		if n, ok := ty.(*types.Named); ok && !t.ofProgram(n.Obj().Pkg()) {
+		n, ok := ty.(*types.Named)
+		library := ok && !t.ofProgram(n.Obj().Pkg()) // also error, with no package
+		if library {
 			// Another type of the library: docs/subset.md says what go2lean does not see.
 			switch path, name, _ := sysNamed(ty); path {
 			case "sync", "sync/atomic":
 				return true
 			case "context":
 				return name == "Context"
+			case "container/list", "container/ring":
+				return true // an any
 			case "io":
 				if name == "PipeReader" || name == "PipeWriter" {
 					return true
@@ -228,7 +231,9 @@ func (t *translator) holdsSync(ty types.Type) bool {
 					return true
 				}
 			}
-			return false
+			if !types.IsInterface(ty) {
+				return false
+			}
 		}
 		switch u := ty.Underlying().(type) {
 		case *types.Pointer:
@@ -258,7 +263,7 @@ func (t *translator) holdsSync(ty types.Type) bool {
 				return true
 			}
 			for m := range u.Methods() {
-				if t.syncMethod(u, m.Name()) {
+				if !library && t.syncMethod(u, m.Name()) {
 					return true
 				}
 				// A type of the program with the method can be in it.

@@ -115,6 +115,21 @@ func TestAcquiresPackage(t *testing.T) {
 		{"type W struct{ c chan int }\n\nvar ws []W\n\n" + tr + "func h() { for _, v := range ws { <-v.c } }", true},
 		{"var f = func() {}\n\n" + tr + "func h() { f() }", true},
 		{"var f = func() {}\n\n" + tr + "func h() { g := f; g() }", true},
+		{"var Now = time.Now\n\n" + tr + "func h() { Now() }", true},
+		{"var now = time.Now\n\nfunc Set(f func() time.Time) { now = f }\n\n" + tr + "func h() { now() }", true},
+		{"var now = time.Now\n\nfunc Set() *func() time.Time { return &now }\n\n" + tr + "func h() { now() }", true},
+		{"var n int32\n\nvar load = atomic.LoadInt32\n\n" + tr + "func h() { load(&n) }", true},
+		{"var f http.HandlerFunc\n\n" + tr + "func h() { f(nil, nil) }", true},
+		{"type S struct{ mu sync.Mutex }\n\nvar w weak.Pointer[S]\n\n" + tr + "func h() { s := w.Value(); k(s) }\n\nfunc k(s *S) { s.mu.Lock() }", true},
+		{"var w weak.Pointer[func()]\n\n" + tr + "func h() { v := w; (*v.Value())() }", true},
+		{"var cs = map[chan int]int{}\n\n" + tr + "func h() { for c := range cs { <-c } }", true},
+		{"var cs = map[int]chan int{}\n\n" + tr + "func h() { for _, c := range cs { <-c } }", true},
+		{"type B struct{ mu sync.Mutex }\n\nfunc (b *B) Write(p []byte) (int, error) { b.mu.Lock(); b.mu.Unlock(); return 0, nil }\n\nvar out io.Writer = &B{}\n\n" + tr + "func h() { out.Write(nil) }", true},
+		{"type B struct{ mu sync.Mutex }\n\nfunc (b *B) Error() string { b.mu.Lock(); b.mu.Unlock(); return \"\" }\n\nvar err error = &B{}\n\n" + tr + "func h() { err.Error() }", true},
+		{"var l = list.New()\n\n" + tr + "func h() { <-l.Front().Value.(chan int) }", true},
+		{"var r, w = io.Pipe()\n\nfunc k(r io.Reader) { r.Read(nil) }\n\n" + tr + "func h() { k(r) }", true},
+		{"var r, w = io.Pipe()\n\n" + tr + "func h() { r.Read(nil) }", true},
+		{"type S struct{ sync.Mutex }\n\ntype L interface{ Lock(); Name() string }\n\nfunc (*S) Name() string { return \"\" }\n\nvar l L = &S{}\n\nfunc k(l L) { l.Lock() }\n\n" + tr + "func h() { k(l) }", true},
 		{"type W struct{ f func() }\n\nvar w = &W{}\n\n" + tr + "func h() { w.f() }", true},
 		{"var fs = []func(){}\n\n" + tr + "func h() { for _, f := range fs { f() } }", true},
 		{"func run(f func()) { f() }\n\nvar f = func() {}\n\n" + tr + "func h() { run(f) }", true},
@@ -135,6 +150,10 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var c = make(chan int)\n\nfunc k(c chan int) { <-c }\n\n" + tr + "func h() { k(c) }", true},
 		{"type T struct{ c chan int }\n\nvar v T\n\nfunc k(c T) { <-c.c }\n\n" + tr + "func h() { k(v) }", true},
 		// accepted
+		{"type B struct{ n int }\n\nfunc (b *B) Write(p []byte) (int, error) { return 0, nil }\n\nvar out io.Writer = &B{}\n\n" + tr + "func h() { out.Write(nil) }", false},
+		{"var now = time.Now\n\n" + tr + "func h() { now() }", false},
+		{"var f func()\n\nvar fs []func()\n\n" + tr + "func h() { println(f == nil, len(fs), cap(fs)) }", false},
+		{"func k(m *sync.Map) { m.Load(1) }\n\nfunc n() *sync.Map { return new(sync.Map) }\n\n" + tr + "func h() { k(&sync.Map{}); k(n()) }", false},
 		{"type L interface{ Load() string }\n\ntype E struct{}\n\nfunc (E) Load() string { return \"\" }\n\nvar l L = E{}\n\n" + tr + "func h() { l.Load() }", false},
 		{"type L interface{ Err() error; Next() bool }\n\nfunc k(l L) { l.Err() }\n\n" + tr + "func h() { k(nil) }", false},
 		{"func k(m *atomic.Int32) { m.Load() }\n\n" + tr + "func h() { k(&atomic.Int32{}); k(new(atomic.Int32)) }", false},
@@ -156,7 +175,7 @@ func TestAcquiresPackage(t *testing.T) {
 	} {
 		code := strings.ReplaceAll(strings.ReplaceAll(c.code, tr, ""), "func h()", "func H()")
 		src := "package sig\n\n"
-		for _, path := range []string{"context", "errors", "fmt", "io", "log", "net/http", "os", "regexp", "sort", "sync", "sync/atomic", "time"} {
+		for _, path := range []string{"container/list", "context", "errors", "fmt", "io", "log", "net/http", "os", "regexp", "sort", "sync", "sync/atomic", "time", "weak"} {
 			if strings.Contains(c.code, path[strings.LastIndex(path, "/")+1:]+".") {
 				src += "import \"" + path + "\"\n\n"
 			}
@@ -193,6 +212,11 @@ func TestAcquiresGiven(t *testing.T) {
 		{"m *sync.WaitGroup", "func K(m *sync.WaitGroup) { m.Wait() }", "sig.K(m)"},
 		{"m *sync.WaitGroup", "func K(m interface{ Wait() }) { m.Wait() }", "sig.K(m)"},
 		{"m *sync.Map", "func K(m *sync.Map) { m.Load(1) }", "sig.K(m)"},
+		{"m *sync.Mutex", "type L interface{ Lock(); Name() string }\n\ntype E struct{ *sync.Mutex }\n\nfunc (E) Name() string { return \"\" }\n\nfunc K(m *sync.Mutex) { k(E{m}) }\n\nfunc k(l L) { l.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "type T struct{ M *sync.Mutex }\n\nfunc id(t *T) *T { return t }\n\nfunc K(m *sync.Mutex) { k(id(&T{m})) }\n\nfunc k(t *T) { t.M.Lock() }", "sig.K(m)"},
+		{"m *sync.Mutex", "type L interface{ Err() error; Done() <-chan struct{}; Deadline() (time.Time, bool) }\n\nfunc K(l L) { l.Err() }\n\nfunc J(l any) { K(l.(L)) }", "sig.J(m)"},
+		{"m *atomic.Pointer[int]", "type L interface{ Load() *int; Swap(*int) *int }\n\nfunc K(l L) { l.Load() }", "sig.K(m)"},
+		{"m *sync.Mutex", "func K(c context.Context) { context.Cause(c) }\n\nfunc J(c any) { K(c.(context.Context)) }", "sig.J(m)"},
 		{"m *sync.Pool", "func K(m *sync.Pool) { m.Get() }", "sig.K(m)"},
 		{"m *atomic.Int32", "type L interface{ Load() int32 }\n\nfunc K(m L) { for m.Load() == 0 { } }", "sig.K(m)"},
 		{"m *sync.Mutex", "type T struct{ M *sync.Mutex }\n\nfunc (t *T) Do() { t.M.Unlock(); t.M.Lock() }", "w := &sig.T{m}; w.Do()"},
@@ -202,7 +226,7 @@ func TestAcquiresGiven(t *testing.T) {
 		{"m *sync.Mutex", "func K(m []sync.Locker) { for _, m := range m { m.Unlock(); m.Lock() } }", "sig.K([]sync.Locker{m})"},
 	} {
 		imp := func(code string) (out string) {
-			for _, path := range []string{"context", "sync", "sync/atomic", "unsafe", "m/sig"} {
+			for _, path := range []string{"context", "sync", "sync/atomic", "time", "unsafe", "m/sig"} {
 				if strings.Contains(code, path[strings.LastIndex(path, "/")+1:]+".") {
 					out += "import \"" + path + "\"\n\n"
 				}
