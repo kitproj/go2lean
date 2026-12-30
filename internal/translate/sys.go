@@ -515,12 +515,12 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 				return "Std.ioReadAllResult " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
 			}
 			return "Std.ioReadAll " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
-		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Chdir", "os.Remove":
+		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Chdir", "os.Remove", "os.RemoveAll":
 			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "os.OpenFile":
 			f.constArgs(c, 1, 2)
 			return "Std.osOpenFile " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
-		case "os.Mkdir", "os.MkdirAll":
+		case "os.Mkdir", "os.MkdirAll", "os.Chmod":
 			f.constArgs(c, 1)
 			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "os.WriteFile":
@@ -566,6 +566,20 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			// A relative path reads the working directory: an input (GoIO).
 			// An absolute path is cleaned and reads nothing (FilepathAbs.lean).
 			return "Std.filepathAbs " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "path/filepath.Glob":
+			return "Std.filepathGlob " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os/exec.LookPath":
+			return "Std.execLookPath " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.MkdirTemp":
+			s := "Std.osMkdirTemp"
+			for _, a := range c.Args {
+				s += " " + atom(f.valueAs(a, types.Typ[types.String]))
+			}
+			return s, sysValue, true
+		case "runtime/debug.Stack":
+			return "Std.debugStack", sysValue, true
+		case "runtime.NumCPU", "runtime.Version":
+			return "Std.runtime" + name, sysValue, true
 		case "flag.NewFlagSet":
 			// ErrorHandling affects parsing only. A constant cannot panic.
 			if len(c.Args) != 2 {
@@ -577,7 +591,8 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return "Std.flagNewFlagSet " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
 		case "flag.Arg":
 			return "Std.flagArg " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysValue, true
-		case "os.LookupEnv":
+		case "os.LookupEnv", "syscall.Getenv":
+			// os.LookupEnv returns the results of syscall.Getenv.
 			f.envRead(c)
 			return "Std.osLookupEnv " + atom(f.value(c.Args[0])), sysValue, true
 		case "os.Setenv", "os.Unsetenv":

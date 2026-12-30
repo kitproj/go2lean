@@ -1542,6 +1542,12 @@ func (t *translator) sharedArgs(c *ast.CallExpr, res int) ([]ast.Expr, map[int]b
 	// bytes.TrimSpace, b.Bytes(): in Go the result shares the memory of
 	// the argument (issue #87).
 	if _, ok := t.aliasCall(c); ok {
+		if fn.Pkg() != nil && fn.Pkg().Path() == "bytes" && fn.Type().(*types.Signature).Recv() == nil {
+			// Each function of bytes that gives a part of an argument gives
+			// one of the first: TrimSpace(s), TrimPrefix(s, prefix),
+			// Cut(s, sep), Split(s, sep).
+			return args, map[int]bool{0: true}
+		}
 		return args, all()
 	}
 	fn = fn.Origin()

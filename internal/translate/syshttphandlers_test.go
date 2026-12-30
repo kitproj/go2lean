@@ -62,6 +62,36 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"serve a changed request", "http.ServeFile(w, r.WithContext(nil), \"x\")"},
 		{"serve a file system", "http.ServeFileFS(w, r, nil, \"x\")"},
 		{"defer serve", "defer http.ServeFile(w, r, \"x\")"},
+		{"loop ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { for { http.Error(w, e.Error(), 500); _, e = w.Write([]byte(\"y\")) } }"},
+		{"guard after a loop", "_, e := w.Write([]byte(\"x\")); if e != nil { for { _, e = w.Write([]byte(\"y\")); break }; http.Error(w, e.Error(), 500) }"},
+		{"guard after a select", "_, e := w.Write([]byte(\"x\")); if e != nil { select { case <-r.Context().Done(): _, e = w.Write([]byte(\"y\")); default: }; http.Error(w, e.Error(), 500) }"},
+		{"capture in a loop", "for { counter++ }"},
+		{"capture in a select", "select { case <-r.Context().Done(): counter++; default: }"},
+		{"loop with a condition", "for counter < 3 { }"},
+		{"counting loop", "for i := 0; i < 3; i++ { }"},
+		{"range loop", "for range 3 { }"},
+		{"labeled break", "L: for { for { break L } }"},
+		{"goto", "goto L; L: return"},
+		{"receive from the program", "<-events"},
+		{"select on the program", "select { case <-events: case <-r.Context().Done(): }"},
+		{"send in a select", "select { case events <- 1: default: }"},
+		{"empty select", "select {}"},
+		{"wait for a captured context", "<-base.Done()"},
+		{"wait with a value", "_, ok := <-r.Context().Done(); if ok { return }"},
+		{"computed wait", "<-time.After(delay())"},
+		{"lookalike wait", "<-fakeOS{}.After(1)"},
+		{"wait for another request", "<-request.Context().Done()"},
+		{"context in a variable", "c := r.Context(); <-c.Done()"},
+		{"context error", "if r.Context().Err() != nil { return }"},
+		{"context value", "if r.Context().Value(1) != nil { return }"},
+		{"computed path name", "x := r.PathValue(message()); w.Write([]byte(x))"},
+		{"changed path value", "x := r.PathValue(\"a\"); x = message(); w.Write([]byte(x))"},
+		{"path value of another request", "x := request.PathValue(\"a\"); w.Write([]byte(x))"},
+		{"path value with no variable", "_ = r.PathValue(\"a\"); w.Write([]byte(message()))"},
+		{"path value as a path", "x := r.PathValue(\"a\"); http.ServeFile(w, r, x)"},
+		{"stat of a path value", "x := r.PathValue(\"a\"); _, _ = os.Stat(x)"},
+		{"set a path value", "r.SetPathValue(\"a\", \"b\")"},
+		{"index of a path value", "x := r.PathValue(\"a\"); w.Write([]byte(x[1:]))"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -70,6 +100,10 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 import "net/http"
 import "fmt"
 import "os"
+import "time"
+import "context"
+func delay() time.Duration { status++; return 1 }
+func (fakeOS) After(int) chan int { status++; return nil }
 var global error
 var request *http.Request
 type fakeOS struct{}
@@ -87,6 +121,9 @@ func Run() {
 	counter := 0
 	var captured error
 	_ = captured
+	events := make(chan int)
+	base := context.Background()
+	_, _ = events, base
 	m := http.NewServeMux()
 `)
 	first := strings.Count(src.String(), "\n") + 1
