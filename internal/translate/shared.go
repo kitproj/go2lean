@@ -648,9 +648,11 @@ func (f *funcCtx) ruleOfSliceCopy(r, lhs ast.Expr, at ast.Node) string {
 	if !f.liveAfter(src, at) {
 		if f.isParamVar(src) {
 			// The caller can use it again, so nothing may write the copy
-			// either: it is a copy that is not written.
+			// either: it is a copy that is not written. The copy must not
+			// live after the call, as in a variable of the package.
 			if lhs != nil && isIdent(lhs) {
-				if dst := f.rootVar(lhs); dst != nil && !f.facts().written[src] && !f.facts().written[dst] {
+				dst := f.rootVar(lhs)
+				if dst != nil && (f.isLocalVar(dst) || f.isParamVar(dst)) && !f.facts().written[src] && !f.facts().written[dst] {
 					return RuleNoWrite
 				}
 			}
