@@ -10,32 +10,102 @@ import (
 	"testing"
 )
 
-// TestCheckAxioms runs the axiom check on testdata/axioms/Axioms.lean. The
-// check walks what many theorems use one time only, so the file has theorems
-// that a wrong way to share the walk does not report.
-func TestCheckAxioms(t *testing.T) {
+// axiomCheck gives the script of the axiom check, a directory for modules, and a
+// function that runs lean with the modules of the directory.
+func axiomCheck(t *testing.T) (script, dir string, lean func(args ...string) (string, error)) {
 	if testing.Short() {
 		t.Skip("short")
 	}
 	if _, err := exec.LookPath("lake"); err != nil {
 		t.Skip("lake is not installed")
 	}
-	src, err := filepath.Abs("testdata/axioms/Axioms.lean")
-	if err != nil {
-		t.Fatal(err)
-	}
 	script, err := filepath.Abs("assets/CheckAxioms.lean")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	lean := func(args ...string) (string, error) {
+	dir = t.TempDir()
+	return script, dir, func(args ...string) (string, error) {
 		cmd := exec.Command("lean", args...)
 		cmd.Dir = "../../lean" // It has the lean-toolchain file.
 		cmd.Env = append(os.Environ(), "LEAN_PATH="+dir)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+}
+
+// buildAxioms builds a file of testdata/axioms as a module in dir.
+func buildAxioms(t *testing.T, dir, module string, lean func(args ...string) (string, error)) {
+	src, err := filepath.Abs("testdata/axioms/" + module + ".lean")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lean("-R", filepath.Dir(src), "-o", filepath.Join(dir, module+".olean"), src); err != nil {
+		t.Fatalf("lean %s.lean: %v\n%s", module, err, out)
+	}
+}
+
+// TestCheckContracts runs the axiom check on constants that have the name of the
+// proof of a contract and do not prove it (issue #1300).
+func TestCheckContracts(t *testing.T) {
+	script, dir, lean := axiomCheck(t)
+	buildAxioms(t, dir, "Contracts", lean)
+	out, err := lean("--run", script, "Contracts")
+	if err == nil {
+		t.Errorf("the check passed:\n%s", out)
+	}
+	want := []string{
+		"Contracts.bad_axiom.spec has no proof: Contracts.bad_axiom.correct is not a theorem",
+		"Contracts.bad_def.spec has no proof: Contracts.bad_def.correct is not a theorem",
+		"Contracts.bad_levels.spec has no proof: Contracts.bad_levels.correct has other universe levels",
+		"Contracts.bad_none.spec has no proof Contracts.bad_none.correct",
+		"Contracts.bad_opaque.spec has no proof: Contracts.bad_opaque.correct is not a theorem",
+		"Contracts.bad_other.spec has no proof: Contracts.bad_other.correct is a theorem with another statement",
+		"_2fa.F.correct uses [sorryAx]",
+	}
+	got := regexp.MustCompile(`(?m)^\S+ (?:has no proof|uses \[).*$`).FindAllString(out, -1)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the check reports\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if w := "checked 10 contracts, 6 without a proof"; !strings.Contains(out, w) {
+		t.Errorf("no %q in:\n%s", w, out)
+	}
+}
+
+// TestCheckReplay runs the axiom check on a proof that uses a theorem of another
+// file, which the kernel did not check (issue #1300). The proof next to it, with a
+// theorem of a third file, is right.
+func TestCheckReplay(t *testing.T) {
+	script, dir, lean := axiomCheck(t)
+	buildAxioms(t, dir, "Base", lean)
+	buildAxioms(t, dir, "Skip", lean)
+	buildAxioms(t, dir, "UsesSkip", lean)
+	out, err := lean("--run", script, "UsesSkip")
+	if err == nil {
+		t.Errorf("the check passed:\n%s", out)
+	}
+	for _, w := range []string{
+		"the kernel of Lean rejects a declaration of the project: while replaying declaration 'skipped'",
+		"checked 2 contracts, 0 without a proof",
+	} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in:\n%s", w, out)
+		}
+	}
+	if n := strings.Count(out, "the kernel of Lean rejects"); n != 1 {
+		t.Errorf("%d errors of the kernel, want 1:\n%s", n, out)
+	}
+}
+
+// TestCheckAxioms runs the axiom check on testdata/axioms/Axioms.lean. The
+// check walks what many theorems use one time only, so the file has theorems
+// that a wrong way to share the walk does not report.
+func TestCheckAxioms(t *testing.T) {
+	src, err := filepath.Abs("testdata/axioms/Axioms.lean")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, dir, lean := axiomCheck(t)
 	// Axioms_gen has the name of a file that go2lean makes, and Axioms has not.
 	for _, m := range []string{"Axioms_gen", "Axioms"} {
 		if out, err := lean("-R", filepath.Dir(src), "-o", filepath.Join(dir, m+".olean"), src); err != nil {
