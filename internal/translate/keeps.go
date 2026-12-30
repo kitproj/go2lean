@@ -47,6 +47,7 @@ type funcSummary struct {
 	keepAddr map[int]bool
 	resAddr  []map[int]bool
 	uses     []memUse // paramUses (trustedbody.go)
+	writer   bool     // writers (trustedgive.go)
 }
 
 func newSummary(sig *types.Signature) *funcSummary {
@@ -888,6 +889,7 @@ func (f *funcCtx) addrKept(call *ast.CallExpr, a ast.Expr) string {
 		return ""
 	}
 	sig := fn.Type().(*types.Signature)
+	_, unused := f.parentOf(call).(*ast.ExprStmt) // x.f.Set(1) of a method that gives its receiver back
 	args := call.Args
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sig.Recv() != nil {
 		args = append([]ast.Expr{sel.X}, args...)
@@ -899,7 +901,7 @@ func (f *funcCtx) addrKept(call *ast.CallExpr, a ast.Expr) string {
 		if t.keepsAddr(fn, j) {
 			return "a pointer to a place that the function keeps: in Go the place has two names after the call, and the model writes the value back to the place"
 		}
-		if t.resultHolds(call, fn, j) && !f.sharesElems(fn, j, a) {
+		if !unused && t.resultHolds(call, fn, j) && !f.sharesElems(fn, j, a) {
 			return "a pointer to a place that a result of the function can hold: in Go the result is a second name for the place, and the model gives a copy"
 		}
 	}

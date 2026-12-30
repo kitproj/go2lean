@@ -69,13 +69,14 @@ type depModel struct {
 	inert       map[string]bool
 	// stateUses is what each function can do to the state, also if the model
 	// does not have it (trustedstate.go).
-	stateUses map[string]*stateUse
+	stateUses  map[string]*stateUse
+	registered []*registered // see translator.registered
 	// inputs are the functions that run in GoIO, by funcKey, and embeds are the
 	// types of embedded fields and the types that have one, by typeKey
 	// (translator.embeds).
 	inputs, embeds map[string]bool
-	// leanImports are the modules of the //lean:import lines of the package.
-	leanImports []string
+	// importsModules tells if the model imports a module of a //lean:import line.
+	importsModules bool
 	// handOut gives the functions of findHandOut (trustediface.go).
 	handOut map[string]flow
 	// readKeeps are the functions of keepsInRead, by funcKey.
@@ -285,6 +286,9 @@ type depFacts struct {
 	httpErrs    string            // likewise for net/http.ErrServerClosed
 	httpEnv     string            // a mutable resolver or logger hook (httpEnvChanges)
 	onlyCalls   map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	registers   bool              // translator.registers
+	gets        *libraryGets      // translator.findLibraryGets
+	captures    bool              // translator.captures
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -299,10 +303,10 @@ type factsKey struct {
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read"} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true} // not known
 		}
 	}()
-	d = &depFacts{noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.noRetypes[funcKey(fn)] = !t.retypes(fn) })
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
@@ -314,11 +318,13 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.httpEnv = "the package " + t.pkg.Path() + ", which refers to " + hook
 	}
 	if t.opts.source {
+		d.captures = t.captures()
 		return d
 	}
 	if t.paramUses == nil {
 		t.findParamUses()
 	}
+	d.captures = t.captures()
 	d.leaky = slices.ContainsFunc(t.allMethods(), t.leaky)
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		t.onlyCalls(fn, 0)
@@ -409,6 +415,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		m.sync[funcKey(fn)] = true
 	}
 	m.mayBlock = dt.mayBlockNames()
+	m.registered = dt.registered
 	m.stateUses = map[string]*stateUse{}
 	for fn, u := range dt.stateUses {
 		m.stateUses[funcKey(fn)] = u
@@ -422,7 +429,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			m.embeds[typeKey(n.Obj())] = true
 		}
 	}
-	m.leanImports = dt.leanImports()
+	m.importsModules = dt.importsModules(dt.leanImports())
 	if key := (factsKey{path: p.Path()}); t.opts.depFacts[key] == nil {
 		t.opts.depFacts[key] = dt.findFacts()
 	}

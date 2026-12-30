@@ -603,6 +603,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	t.markHeapTypes()
 	// The tables from a sync.Pool (pool.go), before any analysis of the package.
 	t.rewritePools()
+	// The slices with no room past their length (fullslice.go), before
+	// rewriteAliases removes the statements that say so.
+	t.findFullSlices()
 	// Aliases to a known place become the place (issue #86), before any
 	// analysis of the package.
 	t.rewriteAliases()
@@ -626,6 +629,7 @@ type translator struct {
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
+	fullSlices map[types.Object]bool  // the slices with no room past their length (fullslice.go)
 	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
@@ -832,6 +836,8 @@ type translator struct {
 	// paramUses is what each function can do with the memory of its
 	// parameters (trustedbody.go), if the package has a trusted function.
 	paramUses map[*types.Func][]memUse
+	writers   map[*types.Func]bool             // findWriters (trustedgive.go)
+	typeArgs  bool                             // there, a type parameter can be a function type
 	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
 	// openMethods is of opensMethod.
 	openMethods map[string][]types.Type
@@ -856,6 +862,12 @@ type translator struct {
 	// stateUses is what each function can do to the state (trustedstate.go),
 	// for the trusted functions and for the packages that import this one.
 	stateUses map[*types.Func]*stateUse
+	// registered are the places that register code in the standard library, and
+	// regDeps is the result of registeringDeps, or nil before it ran.
+	registered []*registered
+	regDeps    *[]*types.Package
+	gets       *libraryGets // programGets
+	litsWrite  *bool        // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
 	// memErrors is the result of ownMemError, or nil before it ran.
@@ -1281,23 +1293,23 @@ var stdModels = map[string]stdModel{
 	// The methods of binary.BigEndian and binary.LittleEndian: the receiver
 	// has no fields, and the model does not take it. The receiver is
 	// argument 0 of inout.
-	"encoding/binary.bigEndian.Uint16":          {lean: "Std.binaryBigUint16"},
-	"encoding/binary.bigEndian.PutUint16":       {lean: "Std.binaryBigPutUint16", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint16":          {lean: "Std.binaryBigUint16", noKeep: true},
+	"encoding/binary.bigEndian.PutUint16":       {lean: "Std.binaryBigPutUint16", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint16":    {lean: "Std.binaryBigAppendUint16", appendArg: true},
-	"encoding/binary.bigEndian.Uint32":          {lean: "Std.binaryBigUint32"},
-	"encoding/binary.bigEndian.PutUint32":       {lean: "Std.binaryBigPutUint32", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint32":          {lean: "Std.binaryBigUint32", noKeep: true},
+	"encoding/binary.bigEndian.PutUint32":       {lean: "Std.binaryBigPutUint32", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint32":    {lean: "Std.binaryBigAppendUint32", appendArg: true},
-	"encoding/binary.bigEndian.Uint64":          {lean: "Std.binaryBigUint64"},
-	"encoding/binary.bigEndian.PutUint64":       {lean: "Std.binaryBigPutUint64", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint64":          {lean: "Std.binaryBigUint64", noKeep: true},
+	"encoding/binary.bigEndian.PutUint64":       {lean: "Std.binaryBigPutUint64", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint64":    {lean: "Std.binaryBigAppendUint64", appendArg: true},
-	"encoding/binary.littleEndian.Uint16":       {lean: "Std.binaryLittleUint16"},
-	"encoding/binary.littleEndian.PutUint16":    {lean: "Std.binaryLittlePutUint16", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint16":       {lean: "Std.binaryLittleUint16", noKeep: true},
+	"encoding/binary.littleEndian.PutUint16":    {lean: "Std.binaryLittlePutUint16", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint16": {lean: "Std.binaryLittleAppendUint16", appendArg: true},
-	"encoding/binary.littleEndian.Uint32":       {lean: "Std.binaryLittleUint32"},
-	"encoding/binary.littleEndian.PutUint32":    {lean: "Std.binaryLittlePutUint32", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint32":       {lean: "Std.binaryLittleUint32", noKeep: true},
+	"encoding/binary.littleEndian.PutUint32":    {lean: "Std.binaryLittlePutUint32", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint32": {lean: "Std.binaryLittleAppendUint32", appendArg: true},
-	"encoding/binary.littleEndian.Uint64":       {lean: "Std.binaryLittleUint64"},
-	"encoding/binary.littleEndian.PutUint64":    {lean: "Std.binaryLittlePutUint64", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint64":       {lean: "Std.binaryLittleUint64", noKeep: true},
+	"encoding/binary.littleEndian.PutUint64":    {lean: "Std.binaryLittlePutUint64", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint64": {lean: "Std.binaryLittleAppendUint64", appendArg: true},
 	"encoding/hex.EncodeToString":               {lean: "Std.hexEncodeToString"},
 	"encoding/hex.DecodeString":                 {lean: "Std.hexDecodeString"},
@@ -1442,8 +1454,9 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				t.opts.depPairs[path] = dt.shareSums
 				dt.findSummaries()
 				dt.findParamUses()
+				dt.findWriters()
 				for fn, sum := range dt.sums {
-					sum.uses = dt.paramUses[fn]
+					sum.uses, sum.writer = dt.paramUses[fn], dt.writers[fn]
 					sums[funcKey(fn)] = sum
 				}
 				dt.findInputs(dt.funcDecls(), nil)
@@ -2309,8 +2322,7 @@ func (t *translator) run() (*Result, error) {
 		res.SystemRuns[i].Strings = t.sysStrings
 	}
 	modules := t.leanImports()
-	t.checkDepImports()
-	if len(modules) > 0 && len(t.errs) == 0 {
+	if len(t.errs) == 0 && t.importsModules(modules) {
 		b.WriteString("\n" + t.checkImportsText(modules))
 	}
 	fmt.Fprintf(&b, "\nend %s\n", ns)
