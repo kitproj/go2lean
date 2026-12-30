@@ -1,0 +1,191 @@
+package translate
+
+import (
+	"go/ast"
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The packages that the files of the module import, also of another module, and
+// that the package that go2lean translates need not import (issue #1365).
+//
+// A program is a main package and all that it imports. If main is in the module
+// of the translated package, moduleFiles has its files, but not those of the
+// other modules that it imports, and an init function there can write a variable
+// of the standard library too. So the imports of all the files of the module are
+// the start, and go list gives the packages from there.
+
+// outsideFiles are the files of these packages that import a package, with
+// their syntax. pkgs has the import path of the package of each file.
+type outsideFiles struct {
+	files []*ast.File
+	pkgs  []string
+	// unread says which package go2lean cannot read, or is "". Then nothing is
+	// known of what it writes.
+	unread string
+}
+
+// outsideFiles gives them for the module at root, computed once in a session.
+func (t *translator) outsideFiles(root string) *outsideFiles {
+	sh := t.opts.shared
+	if sh != nil && sh.outside[root] != nil {
+		return sh.outside[root]
+	}
+	files, _ := t.moduleFiles(root)
+	out := findOutside(root, files, t.opts.settings.GOFLAGS)
+	if sh != nil {
+		if sh.outside == nil {
+			sh.outside = map[string]*outsideFiles{}
+		}
+		sh.outside[root] = out
+	}
+	return out
+}
+
+func findOutside(root string, files []*ast.File, goflags string) *outsideFiles {
+	out := &outsideFiles{}
+	var paths []string
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if p, err := strconv.Unquote(imp.Path.Value); err == nil && p != "C" && !isStdPath(p) && listable(p) {
+				paths = append(paths, p)
+			}
+		}
+	}
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	if len(paths) == 0 {
+		return out
+	}
+	// The environment is the one of the user: the program can have cgo on, and
+	// its files are then others than those that a model has.
+	args := []string{"-e", "-deps", "-json=ImportPath,Dir,GoFiles,CgoFiles,IgnoredGoFiles,Standard,Error"}
+	modMod := slices.ContainsFunc(splitFlags(goflags), func(f string) bool { return strings.TrimLeft(f, "-") == "mod=mod" })
+	if modMod {
+		// go list would look for a module for each path and add it to go.mod.
+		args = append(args, "-mod=readonly")
+	}
+	var pkgs []listedPackage
+	asked, seen := map[string]bool{}, map[string]bool{}
+	for len(paths) > 0 {
+		list, err := runGoList(root, nil, slices.Concat(args, []string{"--"}, paths)...)
+		if err != nil {
+			out.unread = "the packages that the files of the module import, which go2lean cannot read (" + err.Error() + ")"
+			return out
+		}
+		for _, p := range paths {
+			asked[p] = true
+		}
+		// -deps follows the imports of the files in the build of the host. The
+		// program can be for another platform or have other tags, so the others
+		// count too (issue #1477): list what they import until nothing is new.
+		var next []string
+		for _, p := range list {
+			if seen[p.ImportPath] || p.Standard {
+				continue
+			}
+			seen[p.ImportPath] = true
+			pkgs = append(pkgs, p)
+			for _, name := range p.IgnoredGoFiles {
+				next = append(next, taggedImports(filepath.Join(p.Dir, name), name)...)
+			}
+		}
+		paths = slices.DeleteFunc(next, func(p string) bool { return asked[p] || seen[p] })
+		slices.Sort(paths)
+		paths = slices.Compact(paths)
+	}
+	fset := token.NewFileSet()
+	for _, p := range pkgs {
+		if p.Dir == "" {
+			if out.unread == "" && (modMod || p.Error == nil || !notInBuild(p.Error.Err)) {
+				out.unread = "the package " + p.ImportPath + ", which a file of the module imports, directly or not, and which go2lean cannot read"
+			}
+			continue
+		}
+		// IgnoredGoFiles are the files that a build constraint leaves out: they
+		// count, as those of the module do.
+		for _, name := range slices.Concat(p.GoFiles, p.CgoFiles, p.IgnoredGoFiles) {
+			if f := parseModuleFile(fset, filepath.Join(p.Dir, name), name); f != nil {
+				out.files = append(out.files, f)
+				out.pkgs = append(out.pkgs, p.ImportPath)
+			}
+		}
+	}
+	return out
+}
+
+// taggedImports gives the imports, not of the standard library, of a file that a
+// build constraint leaves out. A file that needs the tag ignore is of no package:
+// go mod tidy skips its imports too, so the build need not have them.
+func taggedImports(path, name string) []string {
+	if !isProgramFile(name) {
+		return nil
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly|parser.ParseComments)
+	if err != nil {
+		return nil // go build rejects it
+	}
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			if g.Pos() > f.Package || !constraint.IsGoBuild(c.Text) {
+				continue
+			}
+			if x, err := constraint.Parse(c.Text); err == nil && !canBuild(x, true) {
+				return nil
+			}
+		}
+	}
+	var out []string
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p != "C" && !isStdPath(p) && listable(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// canBuild tells if a build without the tag ignore can have a file with the
+// constraint x: each other tag can be set or not, so it has the value want, which
+// a ! turns around. go mod tidy has the same rule (cmd/go/internal/imports).
+func canBuild(x constraint.Expr, want bool) bool {
+	switch x := x.(type) {
+	case *constraint.TagExpr:
+		return x.Tag != "ignore" && want
+	case *constraint.NotExpr:
+		return !canBuild(x.X, !want)
+	case *constraint.AndExpr:
+		return canBuild(x.X, want) && canBuild(x.Y, want)
+	case *constraint.OrExpr:
+		return canBuild(x.X, want) || canBuild(x.Y, want)
+	}
+	return true
+}
+
+// listable tells if the go command can have a package with this import path in
+// a module: it has only the characters of one, and is not relative. A pattern
+// or a version (x@v1) as an argument of go list means something else.
+func listable(path string) bool {
+	if path == "" || path[0] == '.' || path[0] == '/' || path[0] == '-' {
+		return false
+	}
+	return !strings.ContainsFunc(path, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~/+", r))
+	}) && !strings.Contains(path, "...")
+}
+
+// notInBuild tells if an error of go list says that no module of the build has
+// the package. go build fails with it too, so a file that imports the package
+// is in no program (a test input in testdata, or a file for a tool). Each other
+// error, such as a module that is not downloaded, is of a package that a program
+// can have. With -mod=mod, go build adds the module, so this does not hold.
+func notInBuild(msg string) bool {
+	return strings.Contains(msg, "no required module provides package") ||
+		strings.Contains(msg, "cannot find module providing package") ||
+		strings.Contains(msg, "but does not contain package") ||
+		strings.Contains(msg, "is not in std")
+}
