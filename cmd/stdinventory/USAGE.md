@@ -48,17 +48,17 @@ Closed concrete metadata admits 18 more `reflect.TypeOf` calls and one
 One of the two `os.ProcessState.ExitCode` sites is restricted: it is not the
 promoted method of an `*exec.ExitError`.
 The one `io.MultiWriter` site is restricted: it gives a slice of writers.
-The 16 `sync.Pool` sites (seven Get and nine Put) in chi, go-toml and
-logrus use contexts, encoders, decoders, buffers or log entries. None
-uses the supported arrays of numbers. These were checked by hand
-because the scan does not mark them as restricted.
+The seven `sync.Pool.Get` and nine `sync.Pool.Put` sites are not supported
+either: the model covers only pools of arrays of numbers, and these pools (in
+chi, go-toml and logrus) hold structs, buffers or encoders. The scan does not
+mark them as restricted, so they were read by hand.
 Of 11 `os.Chdir` calls in urfave/cli, `needs -all` rejects the call in
 the function literal in `topRunAction` (internal/build/build.go:182).
 The other ten map to fresh error inputs. This says nothing about
 whether the surrounding functions translate.
 The README uses 3,909 sites (63.73%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites and
-the 16 unsupported `sync.Pool` sites and one restricted `os.Chdir` call. Two restricted `hash.Hash.Write` calls
+`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir` and `io.MultiWriter` sites and the
+16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
 reflection metadata sites.
