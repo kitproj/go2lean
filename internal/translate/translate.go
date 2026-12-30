@@ -425,7 +425,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	var files []*ast.File
 	pkgName := ""
 	for _, n := range names {
-		f, err := parser.ParseFile(fset, n, srcs[n], parser.ParseComments)
+		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}

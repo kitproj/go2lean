@@ -1,6 +1,6 @@
 # The Go subset
 
-go2lean translates the Go constructs in the first table. For any other construct it gives an error with the position, if the code is in scope. It never drops code that a proof depends on. The advice of the error depends on where the code comes from (issue #80):
+go2lean translates the Go constructs in the first table. For any other construct it gives an error with the position, if the code is in scope. The position is the one in the Go file: go2lean ignores `//line` directives, which generated code can have (issue #1496). It never drops code that a proof depends on. The advice of the error depends on where the code comes from (issue #80):
 
 - A construct of the language, or a function, a type or a variable of the standard library (or of another package that has no model): a newer go2lean can add it. The error tells you to upgrade go2lean, and then to add a 👍 to the open issue that adds the construct or model, or to open an issue. For a function, a type or a variable with no model, it also gives the workaround until then: use it only in a function with `//lean:trusted` and a contract that states what it returns.
 - A function, a type or a variable of a package of another Go module: a newer go2lean does not translate it, so the error does not say to upgrade. It gives the options: use it only in a function with `//lean:trusted`, or copy the code into your module so that go2lean translates it. It links to issue #78, which lets the owner of a module ship Lean for it.
