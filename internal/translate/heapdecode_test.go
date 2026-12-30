@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,9 @@ func TestHeapDecode(t *testing.T) {
 		{decode + " { shared = *x; return nil }", true},
 		{decode + " { f := func() { *x = b }; f(); return nil }", true},
 		{decode + " { *x = bytes.TrimSpace(b); return nil }", true},
+		{decode + " { r := &R{}; bytes.NewBuffer(b).WriteTo(r); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { r := &R{}; fmt.Fprint(r, string(b)); *x = r.b; return nil }\n\ntype R struct{ b []byte }\n\nfunc (r *R) Write(b []byte) (int, error) { r.b = b; return len(b), nil }", true},
+		{decode + " { *x = BS(flag.Args()[0]); return nil }", true},
 		{"func (x *BS) Scan(s any) error { *x = s.([]byte); return nil }", true},
 
 		{decode + " { *x = slices.Clone(b); return nil }", false},
@@ -42,6 +46,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"slices"
 )
@@ -49,6 +54,7 @@ import (
 var (
 	_ = bytes.Equal
 	_ = errors.New
+	_ = flag.Args
 	_ = slices.Clone[[]byte]
 )
 
@@ -75,5 +81,23 @@ func T(p *P, d []byte) { json.Unmarshal(d, p); fmt.Sscan(string(d), p) }
 				t.Errorf("error = %v, want an error: %v", err, tc.bad)
 			}
 		})
+	}
+}
+
+// TestHeapDecodeDep has the method in another package of the program.
+func TestHeapDecodeDep(t *testing.T) {
+	p := func(ty string) string {
+		return "package p\n\nimport (\n\t\"encoding/json\"\n\n\t\"m/dep\"\n)\n\n//lean:heap\ntype P struct {\n\tN int\n\tB dep." + ty + "\n}\n\n//lean:trusted\n//lean:requires p != nil\n//lean:ensures true\nfunc T(p *P, d []byte) { json.Unmarshal(d, p) }\n"
+	}
+	dir := writeFiles(t, map[string]string{
+		"go.mod":   "module m\n\ngo 1.24\n",
+		"dep/d.go": "package dep\n\ntype BS []byte\n\nfunc (x *BS) UnmarshalJSON(b []byte) error { *x = b; return nil }\n\ntype N int\n\nfunc (x *N) UnmarshalJSON(b []byte) error { *x = N(len(b)); return nil }\n\ntype Plain []byte\n",
+		"p/p.go":   p("BS"), "q/p.go": p("N"), "r/p.go": p("Plain"),
+	})
+	for d, bad := range map[string]bool{"p": true, "q": false, "r": false} {
+		_, err := Dir(filepath.Join(dir, d), Options{})
+		if bad && (err == nil || !strings.Contains(err.Error(), "a second name")) || !bad && err != nil {
+			t.Errorf("%s: error = %v, want an error: %v", d, err, bad)
+		}
 	}
 }

@@ -446,6 +446,9 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 			if t.carriesNode(m.Type().(*types.Signature).Recv().Type()) {
 				u.gives(m, "a method of another package")
 			}
+			// go2lean does not see if it keeps its input in the field (issue #1165).
+			p, ok := types.Unalias(m.Type().(*types.Signature).Recv().Type()).(*types.Pointer)
+			u.shares = u.shares || gets && ok && !t.isStd(m) && t.inNode(p) && copyShares(p.Elem())
 			return
 		}
 		visit(m)
@@ -483,7 +486,7 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 // keepsIn tells if the method m can put memory of other code in its receiver, a pointer:
 // UnmarshalJSON can keep its input, which the library got from the caller (issue #1165). It
 // puts none there if it keeps none of its parameters, reads no package-level variable with
-// memory, and runs no other code of the program.
+// memory, and runs no other code of the program, also not a method that the library calls.
 func (u *nodeUses) keepsIn(m *types.Func) bool {
 	t := u.t
 	b := u.body(m)
@@ -510,10 +513,21 @@ func (u *nodeUses) keepsIn(m *types.Func) bool {
 		case *ast.CallExpr:
 			tv := t.info.Types[n.Fun]
 			fn := t.callee(n)
-			keeps = keeps || !tv.IsType() && !tv.IsBuiltin() && (fn == nil || !t.isStd(fn))
+			if tv.IsType() || tv.IsBuiltin() {
+				break
+			}
+			// flag.Args gives each caller the same slice.
+			keeps = keeps || fn == nil || !t.isStd(fn) || fn.Pkg().Path() == "flag"
+			for _, a := range n.Args {
+				t.dynMethods(t.typeOf(a), func(m *types.Func) { keeps = keeps || !t.isStd(m) })
+			}
 		case *ast.Ident:
-			v, ok := t.info.Uses[n].(*types.Var)
-			keeps = keeps || ok && isGlobalVar(v) && holdsVisible(v.Type())
+			switch o := t.info.Uses[n].(type) {
+			case *types.Var:
+				keeps = keeps || isGlobalVar(o) && holdsVisible(o.Type())
+			case *types.Func:
+				keeps = keeps || !t.isStd(o)
+			}
 		}
 		return !keeps
 	})
