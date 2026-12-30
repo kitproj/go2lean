@@ -41,8 +41,13 @@ type nodeUses struct {
 	module    bool                // the code of another module is
 	wild      bool                // the code uses unsafe: a type says nothing of the memory
 	method    bool                // a method value has a node: it reads the node when it runs
-	shares    bool                // a slice or a map of a node gets a second name
-	globals   map[*types.Var]bool // the package-level variables that the code names
+	// into and from have the marked types whose nodes go into an unsafe.Pointer, or come from
+	// one. reflected: package reflect gets a node, and retypes: the code uses a function of
+	// it that gives a pointer another type (issue #1167).
+	into, from         map[*types.TypeName]bool
+	reflected, retypes bool
+	shares             bool                // a slice or a map of a node gets a second name
+	globals            map[*types.Var]bool // the package-level variables that the code names
 
 	// The function calls a function value with a node, and has a function value whose code
 	// go2lean does not know.
@@ -53,13 +58,21 @@ type nodeUses struct {
 }
 
 func (t *translator) newNodeUses(fn *types.Func) *nodeUses {
-	u := &nodeUses{t: t, fn: fn, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}}
+	u := &nodeUses{t: t, fn: fn, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}, into: map[*types.TypeName]bool{}, from: map[*types.TypeName]bool{}}
 	for _, p := range allParams(fn.Type().(*types.Signature)) {
 		typesIn(p.Type(), func(ty types.Type) {
 			u.uses = u.uses || !isError(ty) && !isContext(ty) && types.IsInterface(ty)
 		})
 	}
 	u.visit(fn)
+	for a := range u.into {
+		for b := range u.from {
+			u.converted = u.converted || a != b
+		}
+	}
+	// Two types that go into an unsafe.Pointer can be a copy of one pointer over the other. A
+	// node goes into one inside reflect too: reflect.ValueOf(p).UnsafePointer().
+	u.converted = u.converted || len(u.into) > 1 || u.reflected && (u.retypes || len(u.from) > 0) && len(t.markedTypes()) > 1
 	if u.hookCall && u.hookValue {
 		u.unseen = "a function value"
 	}
@@ -313,10 +326,26 @@ func (u *nodeUses) selector(b *bodyFlow, e *ast.SelectorExpr) {
 	}
 }
 
+// markedIn adds to out the marked types whose nodes a value of type ty can reach. An
+// interface can have a node of each type of the package.
+func (t *translator) markedIn(ty types.Type, out map[*types.TypeName]bool) {
+	typesIn(ty, func(ty types.Type) {
+		if n := heapNamed(ty); n != nil {
+			out[n.Obj()] = true
+		}
+		if types.IsInterface(ty) && !isError(ty) {
+			for _, n := range t.markedTypes() {
+				out[n] = true
+			}
+		}
+	})
+}
+
 // name records the use of the function fn by its name.
 func (u *nodeUses) name(b *bodyFlow, id *ast.Ident, fn *types.Func, called bool, visit func(*types.Func)) {
 	t := u.t
 	sig := fn.Type().(*types.Signature)
+	u.retypes = u.retypes || fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Convert", "NewAt", "SliceAt"}, fn.Name())
 	if r := sig.Recv(); r != nil && types.IsInterface(r.Type()) {
 		u.foreignCall = true
 		for _, m := range t.namedMethods(fn.Name()) {
@@ -366,6 +395,12 @@ func (u *nodeUses) call(b *bodyFlow, c *ast.CallExpr, visit func(*types.Func)) b
 		if ok1 && ok2 && !types.Identical(from.Elem(), to.Elem()) && t.nodePtr(from) &&
 			(isHeapPtr(to) || !u.safeUse(b, c)) {
 			u.converted = true
+		}
+		if isUnsafePointer(t.typeOf(c)) {
+			t.markedIn(t.typeOf(c.Args[0]), u.into)
+		} else if isUnsafePointer(t.typeOf(c.Args[0])) {
+			t.markedIn(t.typeOf(c), u.from)
+			u.retypes = true // *(*unsafe.Pointer)(q) = x is of no marked type
 		}
 		if k, ok := t.typeOf(c).Underlying().(*types.Basic); ok && (k.Kind() == types.UnsafePointer || k.Kind() == types.Uintptr) {
 			u.wild = true
@@ -432,6 +467,7 @@ func (u *nodeUses) std(fn *types.Func, args []types.Type, gets bool, visit func(
 			// A method of a reflect.Value has the node only if a function got it.
 			if fn.Type().(*types.Signature).Recv() == nil && !slices.Contains([]string{"DeepEqual", "TypeOf"}, fn.Name()) {
 				u.gives(nil, "the package reflect")
+				u.reflected = true
 			}
 		case "text/template", "html/template":
 			u.gives(nil, "a template")
