@@ -859,6 +859,7 @@ type translator struct {
 	retyping     map[*types.Func]bool   // of retypes
 	forging      map[*types.Func]forged // forges
 	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	acquiring    map[*types.Func]bool   // of acquires
 	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
 	steppedVars  map[types.Object]bool  // those with u += n
 	textWrites   map[ast.Expr]bool      // of findTextBytes
