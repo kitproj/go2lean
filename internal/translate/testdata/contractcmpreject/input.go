@@ -76,3 +76,32 @@ func GenericFloat(a, b G[float64]) bool { return true }
 
 //lean:ensures a == b
 func Float(a, b float64) bool { return true }
+
+type Shape interface{ Area() int }
+
+type Sq struct{ P *S }
+
+func (Sq) Area() int { return 1 }
+
+type Coded interface {
+	error
+	Code() int
+}
+
+//lean:ensures result0 == result1
+func Anys() (any, any) { return Sq{&S{1}}, Sq{&S{1}} }
+
+//lean:ensures result0 != result1
+func Shapes() (Shape, Shape) { return Sq{&S{1}}, Sq{&S{1}} }
+
+//lean:ensures a == b
+func Codeds(a, b Coded) bool { return true }
+
+//lean:ensures a == b
+func ArrAny(a, b [1]any) bool { return true }
+
+//lean:ensures a == b
+func StructAny(a, b G[any]) bool { return true }
+
+//lean:ensures a == nil || b == 1
+func AnyConst(a, b any) bool { return true }
