@@ -181,8 +181,7 @@ The check does not compare the bounds of two parts of a slice, so `l, r := Split
 
 **Shapes that this check misses.** go2lean still accepts these, and the model has two copies, so a proof can be false (issue #913 stays open for them). Do not use them with memory that has two names:
 
-- a function that moves the parts of its argument (`t.xs = t.xs[1:]`, `t.a, t.c = t.c, t.a`), when two of those parts share memory: the pairs stay at their old places (issue #963);
-- `slices.Insert`, `Delete`, `DeleteFunc`, `CompactFunc` and `Replace`, which move the elements: the pairs keep their old indexes (issue #964).
+- a function that moves the parts of its argument (`t.xs = t.xs[1:]`, `t.a, t.c = t.c, t.a`), when two of those parts share memory: the pairs stay at their old places (issue #963).
 
 **Appends of a slice (issue #94).** `a = append(a, b...)` appends the elements of `b` to `a`. The result goes back to the same place, as for `a = append(a, v)`: a local, a field or an element (`x.f = append(x.f, b...)`, `rows[i] = append(rows[i], b...)`). In an append function, `return append(p, b...)` is the same for its parameter `p`. `b` is a slice of the element type of `a`, or a string for a `[]byte` (`p = append(p, s...)`, the bytes of `s`). In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element). Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
