@@ -753,6 +753,7 @@ type translator struct {
 	sysGiven           map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj        map[types.Object]bool // the parameters of the functions of a system
 	sysStrings         map[string]int        // the number of each string constant
+	sysNilPtr          bool                  // the concurrent program has a map of pointers to structs, so a pointer can be nil (sysmapptr.go)
 	sysText            bool                  // the concurrent program builds text (sysunknown.go)
 	errs               []*Error
 	cur                ast.Node                   // the declaration that is translated now, for internal errors
@@ -859,6 +860,7 @@ type translator struct {
 	retyping     map[*types.Func]bool   // of retypes
 	forging      map[*types.Func]forged // forges
 	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	acquiring    map[*types.Func]bool   // of acquires
 	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
 	steppedVars  map[types.Object]bool  // those with u += n
 	textWrites   map[ast.Expr]bool      // of findTextBytes

@@ -99,6 +99,7 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 	t.sysFlat = map[types.Object]bool{}
 	t.sysParamObj = map[types.Object]bool{}
 	t.sysGiven = map[types.Object]bool{}
+	t.sysNilPtr = t.mapPointers(order)
 	addr := map[types.Object]bool{}
 	captured := map[types.Object]bool{}
 	part := map[types.Object]bool{} // a part of the variable is assigned
@@ -394,7 +395,18 @@ func (sf *sysFunc) obj(id *ast.Ident) types.Object {
 func (sf *sysFunc) tupleOf(e ast.Expr) (int, *types.Struct, bool) {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.StarExpr:
+		if sf.t.sysNilPtr {
+			break // *p of a nil pointer panics
+		}
 		return sf.tupleOf(e.X)
+	case *ast.IndexExpr:
+		if ix := sf.mapEntry(e); ix != nil && sf.invInfo == nil {
+			st := sysStruct(sf.t.info.TypeOf(ix))
+			if sf.dry {
+				return 0, st, true
+			}
+			return sf.entryTuple(ix), st, true
+		}
 	case *ast.UnaryExpr:
 		if e.Op == token.AND {
 			return sf.tupleOf(e.X)
@@ -420,6 +432,13 @@ func (sf *sysFunc) tupleOf(e ast.Expr) (int, *types.Struct, bool) {
 // field gives the local of the field x.f of a struct, the type of the
 // field, and its kind (see fieldKind).
 func (sf *sysFunc) field(e *ast.SelectorExpr) (int, types.Type, string, bool) {
+	if sf.invInfo != nil && sf.t.sysNilPtr {
+		if tv := sf.invInfo.Types[e.X]; tv.Type != nil {
+			if _, ptr := types.Unalias(tv.Type).(*types.Pointer); ptr {
+				return 0, nil, "", false // the pointer can be nil
+			}
+		}
+	}
 	base, st, ok := sf.tupleOf(e.X)
 	if !ok {
 		return 0, nil, "", false
@@ -560,7 +579,9 @@ func (sf *sysFunc) assign(l, r ast.Expr, at ast.Node) {
 	sf.assignCheck(l, r)
 	sf.paramCheck(l, at)
 	slot, flush := sf.dst(l, at)
-	if sf.t.info.Types[r].IsNil() {
+	if ty := sf.t.info.TypeOf(l); sf.mapEntry(l) != nil {
+		sf.emit(at, fmt.Sprintf(".assign %d %s", slot, sf.pack(r, ty)))
+	} else if sf.t.info.Types[r].IsNil() {
 		// The nil of the type of l.
 		ty := sf.t.info.TypeOf(l)
 		if id, ok := ast.Unparen(l).(*ast.Ident); ok && sf.obj(id) != nil {
@@ -592,7 +613,12 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		sf.allocStruct(base, st, nil, at)
 		return
 	}
+	if ix := sf.mapEntry(r); ix != nil && ptr {
+		sf.unpack(base, sf.width(obj.Type()), sf.entryValue(ix), at)
+		return
+	}
 	if from, _, ok := sf.tupleOf(r); ok && ptr {
+		sf.nilCheck(r)
 		if _, isPtr := types.Unalias(sf.t.info.Types[r].Type).(*types.Pointer); isPtr {
 			for k := 0; k < sf.width(obj.Type()); k++ {
 				sf.emit(at, fmt.Sprintf(".assign %d (.var %d)", base+k, from+k))
@@ -723,6 +749,14 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 		if !ok {
 			sf.errorf(e, "this value of a pointer to a struct (use a pointer variable or &c)")
 			return
+		}
+		if len(path) == 0 {
+			sf.nilCheck(e)
+		} else if sf.t.sysNilPtr {
+			// The receiver is &p.in: Go goes through p.
+			if p := sf.throughPointer(e); p != nil {
+				sf.nilPanic(p, e)
+			}
 		}
 		for _, k := range path {
 			// A method of an embedded struct: its receiver is that field
