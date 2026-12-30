@@ -48,8 +48,17 @@ Closed concrete metadata admits 18 more `reflect.TypeOf` calls and one
 One of the two `os.ProcessState.ExitCode` sites is restricted: it is not the
 promoted method of an `*exec.ExitError`.
 The one `io.MultiWriter` site is restricted: it gives a slice of writers.
-The README uses 3,926 sites (64.01%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites. Two restricted `hash.Hash.Write` calls
+The 16 `sync.Pool` sites (seven Get and nine Put) in chi, go-toml and
+logrus use contexts, encoders, decoders, buffers or log entries. None
+uses the supported arrays of numbers. These were checked by hand
+because the scan does not mark them as restricted.
+Of 11 `os.Chdir` calls in urfave/cli, `needs -all` rejects the call in
+the function literal in `topRunAction` (internal/build/build.go:182).
+The other ten map to fresh error inputs. This says nothing about
+whether the surrounding functions translate.
+The README uses 3,909 sites (63.73%) after subtracting the restricted
+`reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites and
+the 16 unsupported `sync.Pool` sites and one restricted `os.Chdir` call. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
 reflection metadata sites.
@@ -92,9 +101,9 @@ table. Percentages are truncated to two decimal places.
   restrictions. Use `go2lean needs -all` to check actual translation.
 
 For example, google/uuid v1.6.0 has 86 direct call sites in this scope.
-80 refer to mapped declarations, including two calls of `Write` through
+82 refer to mapped declarations, including two calls of `Write` through
 `hash.Hash` that the translator rejects. This does not establish that all
-77 other sites translate.
+80 other sites translate.
 
 ## Reproducing the survey
 

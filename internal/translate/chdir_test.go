@@ -28,4 +28,13 @@ func Move(dir string) error {
 			t.Errorf("init call %s: %v", call, err)
 		}
 	}
+
+	// The pinned urfave/cli topRunAction returns a function literal.
+	const action = `func Action() func() error {
+		return func() error { return fs.Chdir(".") }
+	}`
+	_, err = Sources(map[string][]byte{"input.go": []byte(src + action)}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "in a function literal") {
+		t.Errorf("Chdir in a returned function: %v", err)
+	}
 }
