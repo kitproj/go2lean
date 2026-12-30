@@ -15,6 +15,8 @@ var (
 	ch    = make(chan int, 1)
 	later = func() { select {} }
 	total int
+	nums  = append([]int{1}, 2, 3)
+	table = make([]string, 16)
 )
 
 func double(n int) int { return 2 * n }

@@ -17,7 +17,7 @@ def initVars : GoM Int64 := do
   let v0 : Int64 := 0
   pure v0
 
-/-- `func double(n int) int` (ok.go:20) -/
+/-- `func double(n int) int` (ok.go:22) -/
 def double (n : Int64) : GoM Int64 := do
   return (2 : Int64) * n
 
@@ -26,10 +26,10 @@ abbrev double.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ double n ⦃ fun _ => True ⦄
 
-/-- The concurrent program that `main` starts (ok.go:34): a state machine. -/
+/-- The concurrent program that `main` starts (ok.go:36): a state machine. -/
 def main.system : Conc.Sys := { main := 0, funcs := [
   { name := "main", nlocals := 0,
-    pos := ["ok.go:34"],
+    pos := ["ok.go:36"],
     code := [
       .ret []] }] }
 

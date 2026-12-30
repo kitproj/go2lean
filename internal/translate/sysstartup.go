@@ -20,13 +20,16 @@ import (
 // So the start-up code of the package of a //lean:system main, and of each
 // package that it imports, directly or not, must have only what ends and cannot
 // panic. The rule fails closed: it is that of a String method (fmtpure.go) and
-// of a direct call of one (fmtpanic.go), but the code can also change
+// of a direct call of one (fmtpanic.go), and the rules of startupNode for the
+// code and for each function that it calls. The code can also change
 // package-level variables by their names. The standard library is trusted.
 
 // startupProblem gives the first place of the start-up code of the package that
 // can wait, panic, go on forever or start a goroutine, and why, or nil.
 func (t *translator) startupProblem() (at ast.Node, why string) {
-	run := func(root ast.Node) {
+	seen := map[*types.Func]bool{}
+	var run func(root ast.Node)
+	run = func(root ast.Node) {
 		ast.Inspect(root, func(n ast.Node) bool {
 			if at != nil || n == nil {
 				return false
@@ -36,6 +39,16 @@ func (t *translator) startupProblem() (at ast.Node, why string) {
 			}
 			if w := t.startupNode(n); w != "" {
 				at, why = n, w
+				return false
+			}
+			if c, ok := n.(*ast.CallExpr); ok {
+				// The body of a function that it calls has the same rules.
+				if fn := t.callee(c); fn != nil && fn.Pkg() == t.pkg && !seen[fn.Origin()] {
+					seen[fn.Origin()] = true
+					if fd := t.declOf(fn); fd != nil && fd.Body != nil {
+						run(fd.Body)
+					}
+				}
 			}
 			return at == nil
 		})
@@ -95,6 +108,11 @@ func (t *translator) startupNode(n ast.Node) string {
 				return "it assigns to an element or a field"
 			}
 		}
+	case *ast.SelectorExpr:
+		// i.M of a nil interface panics, also with no call.
+		if s := t.info.Selections[n]; s != nil && s.Kind() == types.MethodVal && (types.IsInterface(s.Recv()) || embedsNil(s)) {
+			return "it takes a method of an interface value, which can be nil"
+		}
 	case *ast.IncDecStmt:
 		if _, ok := ast.Unparen(n.X).(*ast.Ident); !ok {
 			return "it assigns to an element or a field"
@@ -113,24 +131,65 @@ func (t *translator) startupNode(n ast.Node) string {
 func (t *translator) startupCall(c *ast.CallExpr) string {
 	if b, ok := t.builtinName(c); ok {
 		switch b {
-		case "copy", "print", "println":
+		case "print", "println":
 			return ""
-		case "make":
-			for _, a := range c.Args[1:] {
-				if !t.constIn(a, 0, 1<<30) {
-					return "it calls make with a size that is not a constant"
-				}
+		case "append", "copy":
+			// A slice can then have itself as an element, and fmt does not end.
+			if s, ok := t.info.TypeOf(c.Args[0]).Underlying().(*types.Slice); !ok || holdsMemory(s.Elem(), map[types.Type]bool{}) {
+				return "it calls " + b + " for elements that can hold memory"
 			}
 			return ""
+		case "make":
+			return t.startupMake(c)
 		}
 		return t.callPanic(c)
 	}
-	if !t.info.Types[c.Fun].IsType() {
+	if t.info.Types[c.Fun].IsType() {
+		if hasTypeParam(t.info.TypeOf(c), map[types.Type]bool{}) {
+			return "it converts to a type parameter"
+		}
+	} else {
 		if why := t.callImpurity(c, func(types.Object) bool { return false }); why != "" {
 			return why
 		}
 	}
 	return t.callPanic(c)
+}
+
+// maxStartupMake is the largest size in bytes of a make in start-up code: Go
+// panics, or runs out of memory, for one that is too large.
+const maxStartupMake = 1 << 30
+
+// startupMake is startupNode for a make.
+func (t *translator) startupMake(c *ast.CallExpr) string {
+	var elems []types.Type
+	switch u := t.info.TypeOf(c).Underlying().(type) {
+	case *types.Slice:
+		elems = []types.Type{u.Elem()}
+	case *types.Chan:
+		elems = []types.Type{u.Elem()}
+	case *types.Map:
+		elems = []types.Type{u.Key(), u.Elem()}
+	default:
+		return "it calls make for a type parameter"
+	}
+	size := int64(1)
+	for _, ty := range elems {
+		if hasTypeParam(ty, map[types.Type]bool{}) {
+			return "it calls make for a type parameter"
+		}
+		n := types.SizesFor("gc", "amd64").Sizeof(ty)
+		if n < 0 || n > maxStartupMake {
+			return "it calls make with a size that is too large"
+		}
+		size += n
+	}
+	for _, a := range c.Args[1:] {
+		if !t.constIn(a, 0, maxStartupMake/size) {
+			return "it calls make with a size that is not a constant, or too large"
+		}
+	}
+	return ""
 }
 
 // depStartup gives startupProblem of p, a package of the program, as a text, or
