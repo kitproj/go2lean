@@ -66,8 +66,10 @@ abbrev Method.spec : Prop :=
 def Dropped (n : Int64) : GoM Int64 := do
   let _ ← _root_.dep.Give n
   let _ := (← _root_.dep.Give n)
+  let r ← _root_.dep.Two n
+  let m : Int64 := r.2
   let d := n
-  let rv : Int64 := n
+  let rv : Int64 := n + m
   let _ ← _root_.dep.Give d
   return rv
 
@@ -76,7 +78,7 @@ abbrev Dropped.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Dropped n ⦃ fun _ => True ⦄
 
-/-- `func Trusted(n int) bool` (ok.go:32), trusted: go2lean did not translate its body. -/
+/-- `func Trusted(n int) bool` (ok.go:33), trusted: go2lean did not translate its body. -/
 opaque Trusted (n : Int64) : GoM Bool :=
   placeholder "Trusted" fun _ => default
 

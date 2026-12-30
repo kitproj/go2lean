@@ -969,7 +969,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if !t.checkGenericCall(c, fn, f.stmtCall == c || f.unusedCall == c) {
+	if !t.checkGenericCall(c, fn, func(i int) bool { return f.stmtCall == c || f.unusedCall == c && f.unusedResults[i] }) {
 		return "sorry"
 	}
 	s := t.callableLeanName(fn)
@@ -1483,9 +1483,9 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 // checkGenericCall refuses a call of fn with a type argument, or with elements of
 // a library function, that the model does not have. It gives false if the call has
 // no term. Each place that makes the term of a call must use it (issue #1575: a
-// defer statement did not). dropped is for anyCrosses.
-func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, dropped bool) bool {
-	if t.anyCrosses(c, fn, dropped) {
+// defer statement did not). unused is for anyCrosses.
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
+	if t.anyCrosses(c, fn, unused) {
 		return false
 	}
 	if t.floatTypeArg(c) {
@@ -1508,9 +1508,9 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, dropped b
 // that gives it an any or takes one from it. Each package has its own GoAny, with
 // the cases of its own types, so the model of the call would not build (issue
 // #1618). A type parameter is not an any here, also if its type argument is one:
-// its values have the GoAny of the caller. dropped tells that the code does not use
-// the results.
-func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, dropped bool) bool {
+// its values have the GoAny of the caller. unused tells that nothing uses
+// the result with an index: its name is _, or the call is a statement.
+func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
 	if !t.isDep(fn.Pkg()) || t.opts.Defect == "any-crosses" {
 		return false
 	}
@@ -1518,8 +1518,11 @@ func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, dropped bool) b
 	what := ""
 	if holdsAny(sig.Params()) {
 		what = "takes"
-	} else if holdsAny(sig.Results()) && !dropped {
-		what = "gives"
+	}
+	for i := range sig.Results().Len() {
+		if what == "" && holdsAny(sig.Results().At(i).Type()) && !unused(i) {
+			what = "gives"
+		}
 	}
 	if what == "" {
 		return false

@@ -572,6 +572,10 @@ func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 				sf.errorf(e, "a comparison of pointers to structs, or of structs with a lock in them")
 				return false
 			}
+			if blankInside(ty) {
+				sf.errorf(e, blankMsg)
+				return false
+			}
 		}
 		return true
 	}
@@ -580,6 +584,27 @@ func (sf *sysFunc) operands(e *ast.BinaryExpr, info *types.Info) bool {
 		return false
 	}
 	return true
+}
+
+const blankMsg = "a comparison of structs with a blank field (_), which Go does not compare,"
+
+// blankInside tells if == on two values of type ty compares two structs with a
+// blank field.
+func blankInside(ty types.Type) bool {
+	if n, ok := types.Unalias(ty).(*types.Named); ok && n.Obj().Pkg() != nil && (n.Obj().Pkg().Path() == "sync" || n.Obj().Pkg().Path() == "sync/atomic") {
+		return false // these have their own errors
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Struct:
+		for f := range u.Fields() {
+			if f.Name() == "_" || blankInside(f.Type()) {
+				return true
+			}
+		}
+	case *types.Array:
+		return blankInside(u.Elem())
+	}
+	return false
 }
 
 // rangeList translates for i, v := range x for a slice or an array x. Go

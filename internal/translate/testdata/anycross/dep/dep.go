@@ -5,6 +5,9 @@ func Is(x any) bool { _, ok := x.(int); return ok }
 
 func Give(n int) any { return n }
 
+// Two gives an any and a number.
+func Two(n int) (any, int) { return n, n }
+
 func Count(xs ...any) int { return len(xs) }
 
 func Size(m map[string]any) int { return len(m) }

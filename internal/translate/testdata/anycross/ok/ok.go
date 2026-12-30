@@ -23,8 +23,9 @@ func Method(p dep.Pair[string, any], n int) (bool, bool) {
 func Dropped(n int) int {
 	dep.Give(n)
 	_ = dep.Give(n)
+	_, m := dep.Two(n)
 	defer dep.Give(n)
-	return n
+	return n + m
 }
 
 //lean:trusted

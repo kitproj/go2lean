@@ -25,3 +25,16 @@ func Func() int { return dep.Call(func(x any) bool { return x == nil }) }
 func Method(s dep.S) bool { return s.Is(1) }
 
 func Deferred(n int) { defer dep.Is(n) }
+
+func First(n int) bool {
+	x, _ := dep.Two(n)
+	return x == nil
+}
+
+func Compared(n int) bool { return dep.Give(n) != nil }
+
+// The other call on the right side is not the one that _ drops.
+func Inner(n int) {
+	_ = dep.Is(dep.Give(n))
+	_ = dep.Give(n) == nil
+}
