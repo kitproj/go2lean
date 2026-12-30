@@ -144,7 +144,7 @@ func (t *translator) treeEffect(fn *types.Func) string {
 }
 
 // endless is why an Unwrap can make errors.Is run for ever.
-const endless = "it can give back its receiver, or a new error with an Unwrap, so the chain of errors can have no end, and then the call never returns (issue #1531)"
+const endless = "it can give back its receiver, a nil pointer or a new error with an Unwrap, so the chain of errors can have no end, and then the call never returns (issue #1531)"
 
 // ends gives why the errors that the Unwrap method gives back can unwrap for ever, or ""
 // (issue #1531): each one must be nil, a part of the receiver, or an error that wraps
@@ -173,16 +173,25 @@ func (w *treeWalk) ends() (why string) {
 func (w *treeWalk) wrapsLess(e ast.Expr) bool {
 	t := w.t
 	e = ast.Unparen(e)
-	if isNil(t.info, e) || w.part(e) {
+	if isNil(t.info, e) {
 		return true
 	}
 	ty := t.typeOf(e)
 	if tup, ok := ty.(*types.Tuple); ok {
 		ty = tup.At(0).Type() // x, ok := any(e).(error)
 	}
-	if _, isSlice := ty.Underlying().(*types.Slice); !isSlice && !types.IsInterface(ty) {
+	if !zeroIsNil(ty) {
 		m, _, _ := types.LookupFieldOrMethod(ty, true, t.pkg, "Unwrap")
-		return m == nil
+		if m == nil && !isTypeParam(ty) {
+			return true
+		}
+		// A nil *T is an error that is not nil: its Unwrap can panic, or give it again. The
+		// value of a field is smaller than the receiver.
+		_, ptr := ty.Underlying().(*types.Pointer)
+		return !ptr && !isTypeParam(ty) && w.part(e)
+	}
+	if id := w.ident(e); (id == nil || w.elem[t.info.Uses[id]]) && w.part(e) {
+		return true // for another variable, see each value that it gets
 	}
 	switch x := e.(type) {
 	case *ast.Ident, *ast.SelectorExpr:
@@ -207,6 +216,12 @@ func (w *treeWalk) wrapsLess(e ast.Expr) bool {
 		return isPkgFunc(t.info, x, "errors", "New")
 	}
 	return false
+}
+
+// zeroIsNil tells if ty is an interface or a slice, whose zero value is no error.
+func zeroIsNil(ty types.Type) bool {
+	_, slice := ty.Underlying().(*types.Slice)
+	return slice || types.IsInterface(ty) && !isTypeParam(ty)
 }
 
 // part tells if e is a field of the receiver, a part of one, or a local variable that only
@@ -242,7 +257,7 @@ func (w *treeWalk) part(e ast.Expr) bool {
 }
 
 // each tells if is holds for each value that the method gives the local variable o, which
-// has one other than its zero value or is a named result.
+// has one other than its zero value or is a named result. A zero value holds only if it is nil.
 func (w *treeWalk) each(o types.Object, is func(ast.Expr) bool) bool {
 	if w.busy[o] {
 		return true // the assignment that is on the way answers for it
@@ -263,8 +278,8 @@ func (w *treeWalk) each(o types.Object, is func(ast.Expr) bool) bool {
 				switch {
 				case len(m.Lhs) == len(m.Rhs):
 					set(l, m.Rhs[i])
-				case i == 0:
-					set(l, m.Rhs[0]) // x, ok := e.err.(T)
+				case i == 0 && zeroIsNil(o.Type()):
+					set(l, m.Rhs[0]) // x, ok := e.err.(T), which can give the zero value
 				default:
 					set(l, nil)
 				}
@@ -275,6 +290,7 @@ func (w *treeWalk) each(o types.Object, is func(ast.Expr) bool) bool {
 					set(id, m.Values[i])
 				} else if len(m.Values) == 0 && w.t.info.Defs[id] == o {
 					n++
+					all = all && zeroIsNil(o.Type())
 				}
 			}
 		case *ast.UnaryExpr:
