@@ -629,6 +629,7 @@ func TestAliasing(t *testing.T) {
 	lean := needLean(t)
 	cases := append(aliasCases(), placeCases()...)
 	cases = append(cases, sumCases()...)
+	cases = append(cases, callNamesCases()...)
 	cases = append(cases, spreadCases()...)
 	cases = append(cases, ffCases()...)
 	cases = append(cases, awCases()...)
@@ -681,6 +682,13 @@ func TestAliasing(t *testing.T) {
 		}
 		if n == 0 {
 			t.Errorf("no case of %s is accepted", k.name)
+		}
+	}
+	// A call that gets two names for one memory and writes it is an error, and
+	// one that gets names for different memory is not (issue #1581).
+	for _, c := range cases {
+		if strings.HasPrefix(c.name, "cn_") && strings.HasSuffix(c.name, "_read") && rejected[c.name] != strings.Contains(c.name, "_same_") {
+			t.Errorf("%s: rejected is %v", c.name, rejected[c.name])
 		}
 	}
 	// Each form of alias has cases that go2lean accepts (issue #86).

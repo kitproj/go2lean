@@ -1,80 +1,148 @@
 # go2lean
 
-`go2lean` puts proofs around your Go code, so that a coding agent can change it without breaking what you specified.
+`go2lean` proves that your Go code does what you say it does, for every input. You write what a function must do in a comment above it. [Lean](https://lean-lang.org), a proof checker, checks that it's true.
 
-You write the specification as `//lean:` comments next to the code you already have. The file stays ordinary Go. `go2lean` translates each function into Lean 4, and Lean checks a proof of its contract for every input. Run `go2lean check` in CI, and a change that breaks a contract fails the build.
+## The problem
 
-## Why use it
+This function looks right:
 
-Agents write code faster than anyone can review it, and tests only check the inputs someone thought of. A proof covers all of them. Put contracts on the code where a bug is costly and the inputs are hard to enumerate: parsers, validators, authorization checks, schedulers, concurrency. Then let the agent work.
+```go
+func Abs(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+```
 
-- **Works on the Go you have.** You don't rewrite anything in a proof language or a special dialect of Go. Slices, maps, loops, interfaces, closures, generics and errors translate as they are, and so does much of the standard library. `go2lean needs ./...` lists what doesn't yet.
-- **Contracts are Go expressions.** `check` tries a proof for each contract, and it often succeeds with no Lean written at all. When it doesn't, [docs/agents.md](docs/agents.md) gives the agent the workflow.
-- **No panics, no infinite loops.** Unless a function is marked `//lean:may_panic`, its proof also shows that it never divides by zero, indexes out of range, dereferences nil or fails a type assertion. It also shows that every loop terminates, unless the function is marked `//lean:may_block`: its contract then says only what is true *if* it returns, and `check` lists it.
-- **Concurrency.** For `//lean:system` programs, go2lean proves deadlock freedom, the absence of data races, your `//lean:always` invariants (and optionally termination) over *every* interleaving of goroutines, channels, `select`s, `WaitGroup`s, mutexes and shared variables.
-- **Counterexamples.** When a contract is false, `go2lean refute` takes the input that breaks it, runs it in Go and in Lean, and proves that the contract fails. The agent gets a reproducible bug to fix, not a vague proof failure.
-- **Weak contracts show up.** An agent can write a contract that says too little, and it proves as easily as a good one. `go2lean mutate` changes the code in small ways and lists the changes that the contract doesn't catch.
-- **Honest about trust.** An axiom check lists every assumption a proof rests on: each `//lean:trusted` function and each library model. `sorry` is rejected, so an agent can't skip a proof.
+It passes every test that most of us would write. It's also wrong. `Abs(-9223372036854775808)` returns `-9223372036854775808`, a negative number, because an `int64` has no room for the positive one.
+
+A test checks the inputs that somebody thought of. A **proof** covers all of them: here, all 2^64. That matters more now that coding agents write Go faster than anyone can review it.
+
+## How it works
+
+Say what must be true, in a `//lean:` comment. We call this a **contract**. It's written in Go expressions, and the file stays ordinary Go:
+
+```go
+// Abs returns the absolute value of x.
+//
+//lean:ensures result >= 0
+func Abs(x int64) int64 {
+```
+
+`go2lean check` translates the function into Lean (the translation is called the **model**), and Lean looks for a proof that the model keeps the contract:
+
+```mermaid
+graph LR
+  A[Go code with contracts] -->|go2lean| B[Lean model]
+  B --> C{Lean checks a proof}
+  C -->|proved| D[proved for every input]
+  C -->|not proved| E[the build fails]
+```
+
+This contract is false, so `check` fails:
+
+```
+mathx/mathx.go:6: Abs: the proof of its contract failed
+```
+
+`go2lean refute` takes an input that you suspect, runs it in Go and in Lean, and proves that it breaks the contract:
+
+```
+$ go tool go2lean refute ./mathx.Abs -9223372036854775808
+Abs(-9223372036854775808)
+  Lean: -9223372036854775808
+  Go:   -9223372036854775808
+  The contract of Abs is false for this input: Lean proved Abs.refuted : ¬ Abs.spec, by decide.
+  Axioms of the proof: propext, Classical.choice, Quot.sound.
+```
+
+Now you decide. Change the code, or say that callers must not pass that value:
+
+```go
+//lean:requires x != -1 << 63
+//lean:ensures result >= 0
+```
+
+`check` passes, and nobody wrote any Lean. The proof also shows that `Abs` never panics and always returns. The repository has [this example](examples/abs/abs.go), with a stronger contract.
+
+Many proofs work like this one. When Lean can't find a proof by itself, you or your agent writes it: [docs/agents.md](docs/agents.md) has the workflow.
+
+## Try it
+
+You need Go 1.24 or later, and [elan](https://github.com/leanprover/elan), which installs Lean. In the root of your Go module:
+
+```sh
+go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest
+go tool go2lean init        # make a Lake project next to go.mod
+```
+
+Lake is Lean's build tool. Put the `Abs` above in `mathx/mathx.go`, with `package mathx` at the top, and run:
+
+```sh
+go tool go2lean check ./...
+```
+
+The first run downloads Lean and builds the go2lean library. The whole example took a little over 2 minutes on a machine with 4 CPUs and a fast network, and can take much longer on yours. Today that first run also prints hundreds of lines of warnings from our own library ([#1593](https://github.com/kitproj/go2lean/issues/1593)). Your result is at the end.
+
+The [tutorial](docs/tutorial.md) goes on from here, to loops and concurrent programs. `go tool go2lean needs ./...` lists what your own code uses that go2lean can't translate yet.
+
+Binaries for Linux and macOS are on the [releases](https://github.com/kitproj/go2lean/releases) page. A go2lean binary can't read code for a newer minor version of Go than the one it was built with. `go tool go2lean` always uses your module's Go, so it avoids this.
+
+## What you can use it for
+
+Put contracts where a bug is costly and the inputs are hard to list: parsers, validators, authorization checks, schedulers, concurrent code.
+
+- **Panics and endless loops.** A proof shows that the function never divides by zero, indexes out of range, dereferences nil or fails a type assertion, and that every loop ends. You can take each promise back, with `//lean:may_panic` or `//lean:may_block`, and `check` lists the functions that need not return.
+- **Concurrent programs.** For a `//lean:system` program, go2lean proves that there is no deadlock and no data race in any order that the goroutines can run, and that your `//lean:always` conditions hold.
+- **Weak contracts.** A contract can say too little, and it proves as easily as a good one. `go2lean mutate` makes small changes to your code and lists the ones that your contracts don't catch.
 
 go2lean has found real bugs in [Kit](https://github.com/kitproj/kit) this way.
 
 ## Use it as a guardrail
 
-Add `go tool go2lean check ./...` to CI, with [elan](https://github.com/leanprover/elan) installed. `check` fails when any proof fails, so a pull request whose code breaks a contract can't merge.
+Add `go tool go2lean check ./...` to CI. A pull request that breaks a contract then fails.
 
-`check` also fails when the contracts differ from `contracts.lock`, so an agent can't get a proof through by changing the contract. Run `go tool go2lean lock ./...` once and commit `contracts.lock`. It holds the text of each `//lean:requires`, `ensures`, `always`, `may_panic`, `may_block`, `trusted`, `slice` and `weak` line, and the body of each `//lean:trusted` function. `check` then lists each change with its Go position. It lets through a change to the `requires` and `ensures` lines when the new contract is at least as strong as the locked one, which Lean proves (a weaker precondition, or more promises, or an equivalent rewording), and fails on any other change: a weaker or different contract, a removed contract or function, a function that becomes `//lean:trusted`, `//lean:may_panic` or `//lean:may_block`, a changed signature, or a changed trusted body. A new contract is reported and doesn't fail the build. `//lean:invariant` and `//lean:decreases` are not locked: they help the proof, and the proof is still checked.
+An agent could also get a green build by changing the contract. To stop that, run `go tool go2lean lock ./...` once and commit `contracts.lock`. Without that file, `check` passes with a note. With it, `check` fails when somebody weakens or removes a contract. It accepts a stronger one if Lean proves that it's at least as strong.
 
-A person accepts a change by running `go2lean lock` again and committing the file. Add a CODEOWNERS rule, `contracts.lock @your-team`, and require code owner review, so that an agent can't accept its own change. See [docs/agents.md](docs/agents.md#the-contract-lock). `check -no-lock` turns the comparison off for local work.
+Only a person should run `lock` again. Add a CODEOWNERS rule, `contracts.lock @your-team`, and require code owner review. [The contract lock](docs/agents.md#the-contract-lock) has the details.
 
-## Example
+## What you must trust
 
-```go
-// Isqrt returns the integer square root of n.
-//
-//lean:requires n >= 0
-//lean:ensures  result >= 0 && result*result <= n && n < (result+1)*(result+1)
-func Isqrt(n int) int {
-	r := 0
-	//lean:invariant 0 <= r && r*r <= n
-	//lean:decreases n - r
-	for r+1 <= n/(r+1) {
-		r++
-	}
-	return r
-}
-```
+Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But the proof is about the model. It's true for your Go code only if the model does what the Go code does. So you trust:
 
-```sh
-go tool go2lean check ./...
-```
+- **the translator**, which makes the model. We run Go and the model on the same inputs and compare the results, and that is a test, not a proof.
+- **the models of the standard library**, most of them written by hand. Some give an unknown value, and a proof can't use it.
+- **each function that you mark `//lean:trusted`**. go2lean takes its contract as true.
 
-This proves that the result is correct and that nothing overflows. It also proves that there is no division by zero and that the loop terminates. You don't write a proof by hand.
+`check` lists the trusted functions, and the library models that the proofs rest on.
 
-## Install
+**We know of cases where the translation is wrong, and Lean can prove something false.** We fix these before anything else. The table below names most of them, and the [open issues](https://github.com/kitproj/go2lean/issues?q=is%3Aissue+is%3Aopen+Unsound+in%3Atitle) have them all. [docs/trust.md](docs/trust.md) says what else a proof does not cover.
 
-```sh
-go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest
-go tool go2lean init        # make a Lake project next to go.mod
-go tool go2lean check ./...
-```
+## Where the project is going
 
-You need [elan](https://github.com/leanprover/elan) for Lean. Binaries for Linux and macOS are on the [releases](https://github.com/kitproj/go2lean/releases) page. A go2lean binary can't read code for a newer minor version of Go than the one it was built with. `go tool go2lean` always uses your module's Go, so it avoids this.
+- **MVP: useful on popular Go libraries.** That means 20 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit). The five below count towards the 20.
+- **GA: the rest.** Five more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
-## Commands
+Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today.
 
-```sh
-go2lean check ./...                          # translate, then build and check the proofs
-go2lean needs ./...                          # list library calls with no model and unsupported constructs
-go2lean refute ./mypkg.F 0 '"a"' '[]int{1}'  # prove that F's contract is false for this input
-go2lean mutate ./mypkg                       # change the code, and list the changes the contracts miss
-go2lean run-diff ./mypkg                     # run Go and the Lean model on the same inputs
-go2lean explore ./mypkg                      # search concurrent programs for a deadlock, a panic, a data race or a false //lean:always
-go2lean gen ./mypkg                          # translate only; add a proof stub per new function
-```
+## Libraries with proofs
+
+These are popular Go libraries, at a pinned version, with their code unchanged. Each has two headline theorems. **This does not mean that the whole library is proved.** The page of each one says what its proofs leave out.
+
+| Library | What is proved |
+|---|---|
+| [`google/uuid`](corpus/google-uuid/README.md) v1.6.0 | `Parse` never panics, and gives back each UUID that `String` writes |
+| [`blang/semver`](corpus/blang-semver/README.md) v4.0.0 | `Parse` never panics. `Compare` is a total order that ignores the build metadata |
+| [`Masterminds/semver`](corpus/masterminds-semver/README.md) v3.5.0 | `NewVersion` never panics, with the default settings of the package. `Compare` is a total order on versions with a valid prerelease, and ignores the metadata |
+| [`dustin/go-humanize`](corpus/go-humanize/README.md) v1.1.0 | `ParseBytes` never panics on a string of at most 2^60 bytes, and round-trips on whole units |
+| [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
+
+[corpus/README.md](corpus/README.md) says how to check them yourself.
 
 ## What it supports, and what is left
 
-The bars are rough estimates of how much everyday Go code in each area go2lean handles today. Code it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
+The bars show how far we are from the GA bar. They are rough estimates of how much everyday Go code in each area go2lean handles today, except the Standard library bar, which is a count. Code that it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
 
 | Area | Progress | Supported | Still to do |
 |---|---|---|---|
@@ -87,26 +155,37 @@ The bars are rough estimates of how much everyday Go code in each area go2lean h
 | Multi-package programs | `████░░░░░░` 45% | calls between packages of the same module; `gen`, `check` and `refute` of one package translate the packages that it imports; `refute` and `run-diff` make and print the exported structs and named types of the packages that it imports directly, [with some exceptions](docs/subset.md); a use of a type or a function that the other package leaves out of its model is an error with the reason; the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), and its other constant package-level variables in the model (a proof that needs their values is by hand); a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants; `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md) | `refute` and `run-diff` of a generic struct of another package, and of a struct that holds a type of a package that is not imported directly; the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146)); printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146)); `go_verify` that unfolds the constant variables of another package; a variable bound to a function that changes state ([#781](https://github.com/kitproj/go2lean/issues/781)); an error variable of another package whose value is another sentinel, which rejects its whole package ([#784](https://github.com/kitproj/go2lean/issues/784)); third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78)); a known case where a proof can be false: an append function of another package, whose result shares memory with its argument ([#969](https://github.com/kitproj/go2lean/issues/969)) |
 | Tooling | `████████░░` 80% | `init -migrate` (moves the proofs of the `lean/` layout of v0.4.0 and earlier), `check` (for the files that `go list` gives, and it rejects a build that the models are not for: [docs/trust.md](docs/trust.md)), Lean modules of your own for the definitions of contracts (`//lean:import`), `refute`, `mutate`, `run-diff`, `run-diff` of `//lean:system` programs in many schedules, `explore`, the axiom check (it lists the havoc and assumption models that the proofs reach), `needs` (it lists the same for the translated code, the status of a library call with no model, and the gaps inside a goroutine, a `select` or a deferred literal that it rejects), `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong), a check of what the body of a `//lean:trusted` function can change, keep, write after it returns and read ([the rules](docs/subset.md)), and the Unicode version of the models (17.0.0, Go 1.27.4): `check` and `run-diff` say when a result depends on it and the `go` command has another ([docs/trust.md](docs/trust.md)) | the stronger-contract check for methods, named types, pointers, inputs, generics and `//lean:always` ([#352](https://github.com/kitproj/go2lean/issues/352); those still need a new lock); the contracts of function literals in `contracts.lock` ([#956](https://github.com/kitproj/go2lean/issues/956)); `run-diff` and `explore` for a `main` that calls a `//lean:system` function ([#1083](https://github.com/kitproj/go2lean/issues/1083)), and `run-diff` for a package whose `TestMain` ends the tests ([#1084](https://github.com/kitproj/go2lean/issues/1084)); `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186)); opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660), [#761](https://github.com/kitproj/go2lean/issues/761), [#812](https://github.com/kitproj/go2lean/issues/812)) and its false differences after an unknown call in a package with state ([#866](https://github.com/kitproj/go2lean/issues/866)), kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149)); what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false: a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897), [#1077](https://github.com/kitproj/go2lean/issues/1077)), a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076)), a write after it returns ([#906](https://github.com/kitproj/go2lean/issues/906)), also by `net/http`, which can still read a request body then ([#1544](https://github.com/kitproj/go2lean/issues/1544)), a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530)), a write of a `*time.Location` ([#1313](https://github.com/kitproj/go2lean/issues/1313)), and memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534)) |
 
-In a concurrent program, both `f(&T{…})` and `go f(&T{…})` pass a fresh struct pointer. The [same ownership rules](docs/subset.md#concurrency) apply as for `p := &T{…}`, so a slice or map field cannot introduce a second owner.
-
-Concurrent package logging supports `log.Print`, `log.Println`, and `log.Printf` with the standard writer and checked arguments. See the [concurrency rules](docs/subset.md#concurrency).
-
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 5,035 of 6,133 calls target such a declaration. The bar excludes 1,079 restricted `reflect` calls, 16 `sync.Pool` calls (none of the pools holds arrays of numbers), 14 restricted `flag.FlagSet.Var` calls, one `os.Chdir` and one `debug.Stack` call in a function literal, one `os.Chmod` call with a mode that is not a constant, one restricted `os.ProcessState.ExitCode` call and one restricted `io.MultiWriter` call, leaving 3,921 calls (63.93%). The bar includes two restricted `hash.Hash.Write` calls. The scan misses most other unsupported argument shapes, so the bar is an upper bound. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
+For the Standard library bar: in 25 popular modules, 3,921 of 6,133 calls to the standard library (63.93%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+
+## Commands
+
+```sh
+go2lean check ./...                          # translate, then build and check the proofs
+go2lean needs ./...                          # list library calls with no model and unsupported constructs
+go2lean refute ./mypkg.F 0 '"a"' '[]int{1}'  # prove that F's contract is false for this input
+go2lean mutate ./mypkg                       # change the code, and list the changes the contracts miss
+go2lean run-diff ./mypkg                     # run Go and the Lean model on the same inputs
+go2lean explore ./mypkg                      # search concurrent programs for a deadlock, a panic, a data race or a false //lean:always
+go2lean gen ./mypkg                          # translate only; add a proof stub per new function
+go2lean lock ./...                           # write contracts.lock
+```
 
 ## Documentation
 
 - [Tutorial](docs/tutorial.md): verify your first functions, step by step.
 - [Contracts](docs/contracts.md): the `//lean:` comments and the expression language.
-- [Using the Lean library](docs/library.md) in another Lake project.
 - [Supported Go](docs/subset.md): what translates, and the rules for shared memory.
 - [Trust](docs/trust.md): what a proof means, and what you must trust.
 - [Using go2lean with an agent](docs/agents.md): the workflow for adding contracts and fixing proofs. `init`, `help` and a failing `check` link to it.
+- [Using the Lean library](docs/library.md) in another Lake project.
 - [llms.txt](llms.txt): an index of these docs for coding agents, in the llms.txt format.
-- [Contributing](CONTRIBUTING.md): the repository layout, and how to build and test.
-- [The corpus](corpus/README.md): proofs on popular Go modules at pinned versions (so far `google/uuid`: `Parse` never panics, and it gives back each UUID that `String` writes; `blang/semver`: `Parse` never panics, and `Compare` is a total order that ignores the build metadata; `dustin/go-humanize`: `ParseBytes` never panics on a string of at most 2^60 bytes, and round-trips on whole units; `Masterminds/semver`: `NewVersion` never panics with the default settings of the package, and `Compare` is a total order on versions with a valid prerelease, and ignores the metadata; `cespare/xxhash`, only the Go code of the `purego` build and not the assembly: `Sum64` never panics, and is the XXH64 hash with seed 0). The page of each module says what its proofs do not cover.
 - [PLAN.md](PLAN.md): the design and the roadmap.
+
+## How the project is built
+
+Coding agents write most of go2lean, and other agents review each change. Every pull request that changes more than documents must pass the proofs and the tests before it lands. The work is split into goals and lanes, in [issue #1468](https://github.com/kitproj/go2lean/issues/1468). If you want to help with agents of your own, read [docs/running-agents.md](docs/running-agents.md). [CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the build, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
 ## Licence
 
