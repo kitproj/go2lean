@@ -6,6 +6,41 @@ import (
 	"slices"
 )
 
+// onlyAddress tells if the code only reads the address e as a number, in a function that makes
+// no pointer from a number: uintptr(unsafe.Pointer(e)). Another function cannot make one from
+// it either (forges).
+func (t *translator) onlyAddress(e ast.Expr, b *bodyFlow) bool {
+	conversion := func(e ast.Expr) *ast.CallExpr {
+		n := b.parent[e]
+		for {
+			p, ok := n.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			n = b.parent[p]
+		}
+		c, ok := n.(*ast.CallExpr)
+		if !ok || !t.info.Types[c.Fun].IsType() {
+			return nil
+		}
+		return c
+	}
+	p := conversion(e)
+	if p == nil || !isUnsafePointer(t.typeOf(p)) {
+		return false
+	}
+	if u := conversion(p); u == nil || !isUintptr(t.typeOf(u)) {
+		return false
+	}
+	makes := false
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		makes = makes || ok && len(c.Args) == 1 && t.info.Types[c.Fun].IsType() && isUnsafePointer(t.typeOf(c)) && isUintptr(t.typeOf(c.Args[0]))
+		return !makes
+	})
+	return !makes
+}
+
 // findTextBytes finds each function of the package that can give the bytes of a string, which
 // unsafe.StringData made, in a result (textBytes), and each place that has such bytes and can
 // write them, or loses them to code that can (textWrites).
@@ -54,6 +89,9 @@ func (t *translator) findTextBytes() {
 					var e ast.Expr = n
 					if up, ok := b.parent[n].(*ast.CallExpr); ok && t.isUnsafeCall(up, "Slice") && up.Args[0] == e {
 						e = up
+					}
+					if t.onlyAddress(n, b) {
+						return true
 					}
 					use := b.memory(e, flowState{shared: true, other: true})
 					if use&(usedLost|usedLater|usedAway|usedAppend|usedCalls|usedDynamic|usedGiven) != 0 {
