@@ -10,3 +10,5 @@ app.go:30:1: unsupported: a result that is a pointer to a struct, or a struct wi
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 app.go:30:27: unsupported: this nil (only a nil channel, slice, map, context, CancelFunc or error, and a nil pointer to an integer or a boolean, in an assignment or a comparison) in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+app.go:40:2: unsupported: this expression in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

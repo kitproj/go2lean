@@ -2,7 +2,11 @@
 // programs: it is the pointer type (#1552).
 package aliasptr
 
-import "github.com/kitproj/go2lean/internal/diff/testdata/aliasptr/dep"
+import (
+	"sync/atomic"
+
+	"github.com/kitproj/go2lean/internal/diff/testdata/aliasptr/dep"
+)
 
 func want(ok bool) {
 	if !ok {
@@ -44,4 +48,32 @@ func AliasRace() {
 func NilIntPanic() {
 	var i dep.I
 	write(i)
+}
+
+func count(n dep.Counter) {
+	if n.Add(1) < 0 {
+		panic("negative")
+	}
+}
+
+// The counter has 32 bits: it wraps.
+//
+//lean:system
+func CounterPanic() {
+	var n atomic.Int32
+	n.Store(2147483647)
+	count(&n)
+}
+
+func raise(f dep.Flag) bool { return f.Swap(true) }
+
+func isNil(i dep.I) bool { return i == nil }
+
+//lean:system
+func FlagOK() {
+	var f atomic.Bool
+	was := raise(&f)
+	want(!was && f.Load())
+	n := 0
+	want(isNil(nil) && !isNil(&n))
 }

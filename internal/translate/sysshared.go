@@ -269,22 +269,26 @@ func sysIntBool(ty types.Type) bool {
 	return ok && b.Info()&(types.IsInteger|types.IsBoolean) != 0
 }
 
-// sysAtomic says that the type is atomic.Int32, atomic.Int64 or
-// atomic.Bool, or a pointer to one.
-func sysAtomic(ty types.Type) bool {
+// sysAtomicName gives "Int32", "Int64" or "Bool" for the type atomic.Int32,
+// atomic.Int64 or atomic.Bool, or a pointer to one, and "" for another type. The
+// text of the type is not enough: an alias has its own name (issue #1552).
+func sysAtomicName(ty types.Type) string {
 	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
 		ty = p.Elem()
 	}
 	n, ok := ty.(*types.Named)
 	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "sync/atomic" {
-		return false
+		return ""
 	}
-	switch n.Obj().Name() {
+	switch name := n.Obj().Name(); name {
 	case "Int32", "Int64", "Bool":
-		return true
+		return name
 	}
-	return false
+	return ""
 }
+
+// sysAtomic says that sysAtomicName has a name for the type.
+func sysAtomic(ty types.Type) bool { return sysAtomicName(ty) != "" }
 
 // sysStruct gives the struct type of a struct or of a pointer to a struct,
 // or nil. The types of sync and sync/atomic are not structs here.
@@ -851,7 +855,7 @@ func (sf *sysFunc) atomicCall(c *ast.CallExpr) (string, bool) {
 			return "", false
 		}
 		op = sel.Sel.Name
-		if strings.HasSuffix(xt.Type.String(), "Int32") {
+		if sysAtomicName(xt.Type) == "Int32" {
 			bits = 32
 		}
 		if _, ptr := types.Unalias(xt.Type).(*types.Pointer); ptr {

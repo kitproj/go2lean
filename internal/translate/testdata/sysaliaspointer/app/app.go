@@ -28,3 +28,14 @@ func Result() {
 }
 
 func get() dep.P { return nil }
+
+type locked struct {
+	mu dep.M
+	n  int
+}
+
+//lean:system
+func Lock() {
+	c := &locked{}
+	c.mu.Lock()
+}
