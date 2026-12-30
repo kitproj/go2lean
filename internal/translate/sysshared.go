@@ -344,13 +344,18 @@ func (sf *sysFunc) width(ty types.Type) int {
 	}
 	n := 0
 	for i := 0; i < st.NumFields(); i++ {
-		if ft := st.Field(i).Type(); sf.fieldKind(ft) == "struct" {
-			n += sf.width(ft)
-		} else {
-			n++
-		}
+		n += sf.fieldWidth(st.Field(i).Type())
 	}
 	return n
+}
+
+// Only struct values expand into their fields. In particular, a *T
+// field reserves one slot even when a *T variable takes several (#1487).
+func (sf *sysFunc) fieldWidth(ty types.Type) int {
+	if sf.fieldKind(ty) == "struct" {
+		return sf.width(ty)
+	}
+	return 1
 }
 
 // isCell says that the local of the variable holds the address of a cell.
@@ -421,7 +426,7 @@ func (sf *sysFunc) field(e *ast.SelectorExpr) (int, types.Type, string, bool) {
 		if f.Name() == e.Sel.Name {
 			return base + off, f.Type(), sf.fieldKind(f.Type()), true
 		}
-		off += sf.width(f.Type())
+		off += sf.fieldWidth(f.Type())
 	}
 	return 0, nil, "", false
 }
@@ -579,7 +584,7 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		sf.allocStruct(base, st, lit, at)
 		return
 	}
-	if c, ok := r.(*ast.CallExpr); ok && sf.newOfType(c) {
+	if c, ok := r.(*ast.CallExpr); ok && isNewOfType(sf.t.info, c) {
 		sf.allocStruct(base, st, nil, at)
 		return
 	}
@@ -653,7 +658,7 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 					}
 				}
 				walk(base+off, sysStruct(f.Type()), sub)
-				off += sf.width(f.Type())
+				off += sf.fieldWidth(f.Type())
 				continue
 			case "handle":
 				if val != nil {
@@ -696,18 +701,30 @@ func (sf *sysFunc) allocStruct(base int, st *types.Struct, lit *ast.CompositeLit
 // receiver of a method, and then each argument. A pointer to a struct is
 // the locals of its fields.
 func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
+	// Match the declaration's slots, including for a go of a literal.
+	// A variadic tail needs packing into one slice (#1482).
+	var sig *types.Signature
+	if lit := sf.t.sysLitOf[fd]; lit != nil {
+		sig = sf.t.info.Types[lit].Type.(*types.Signature)
+	} else {
+		sig = sf.t.info.Defs[fd.Name].Type().(*types.Signature)
+	}
+	if sig.Variadic() {
+		sf.errorf(c, "a call of a variadic function")
+		return nil
+	}
 	var out []string
 	tuple := func(e ast.Expr, path []int) {
 		from, st, ok := sf.tupleOf(e)
 		if !ok {
-			sf.errorf(e, "this value of a pointer to a struct (only &c and a pointer variable)")
+			sf.errorf(e, "this value of a pointer to a struct (use a pointer variable or &c)")
 			return
 		}
 		for _, k := range path {
 			// A method of an embedded struct: its receiver is that field
 			// (issue #951).
 			for i := 0; i < k; i++ {
-				from += sf.width(st.Field(i).Type())
+				from += sf.fieldWidth(st.Field(i).Type())
 			}
 			f := st.Field(k)
 			if st = sysStruct(f.Type()); sf.fieldKind(f.Type()) != "struct" {
@@ -715,10 +732,7 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 				return
 			}
 		}
-		n := 0
-		for i := 0; i < st.NumFields(); i++ {
-			n += sf.width(st.Field(i).Type())
-		}
+		n := sf.width(st)
 		for k := 0; k < n; k++ {
 			out = append(out, fmt.Sprintf("(.var %d)", from+k))
 		}
@@ -738,6 +752,26 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 			if _, ptr := ty.(*types.Pointer); !ptr {
 				sf.errorf(a, "a copy of a struct (use a pointer to it)")
 				continue
+			}
+			// An interface parameter has one slot. Expanding a pointer
+			// into it would shift the arguments that follow (#1482).
+			if i >= sig.Params().Len() || !types.Identical(ty, sig.Params().At(i).Type()) {
+				sf.errorf(a, "a pointer to a struct for a parameter of another type")
+				continue
+			}
+			// A direct &T{...} argument needs the same fresh cells and
+			// ownership checks as p := &T{...}. Reserve all field slots
+			// before allocStruct takes temporaries for the initializers.
+			if u, ok := ast.Unparen(a).(*ast.UnaryExpr); ok && u.Op == token.AND {
+				if lit, ok := ast.Unparen(u.X).(*ast.CompositeLit); ok {
+					base, width := sf.nlocals, sf.width(ty)
+					sf.nlocals += width
+					sf.allocStruct(base, sysStruct(ty), lit, a)
+					for k := 0; k < width; k++ {
+						out = append(out, fmt.Sprintf("(.var %d)", base+k))
+					}
+					continue
+				}
 			}
 			tuple(a, nil)
 			continue
