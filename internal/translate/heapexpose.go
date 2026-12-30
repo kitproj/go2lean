@@ -70,7 +70,7 @@ func (t *translator) newNodeUses(fn *types.Func) *nodeUses {
 			u.converted = u.converted || a != b
 		}
 	}
-	u.converted = u.converted || u.reflected && u.retypes && t.countMarked() > 1
+	u.converted = u.converted || u.reflected && u.retypes && len(t.markedTypes()) > 1
 	if u.hookCall && u.hookValue {
 		u.unseen = "a function value"
 	}
@@ -322,20 +322,6 @@ func (u *nodeUses) selector(b *bodyFlow, e *ast.SelectorExpr) {
 	case !wantsPtr && node && mayShare(recv):
 		u.copied = true
 	}
-}
-
-// countMarked gives the number of marked types of the package and of the packages of the
-// program that it imports.
-func (t *translator) countMarked() int {
-	n := len(t.markedTypes())
-	for _, p := range t.programImports() {
-		for _, name := range p.Scope().Names() {
-			if tn, ok := p.Scope().Lookup(name).(*types.TypeName); ok && heapNamed(tn.Type()) != nil {
-				n++
-			}
-		}
-	}
-	return n
 }
 
 // markedIn adds to out the marked types whose nodes a value of type ty can reach.

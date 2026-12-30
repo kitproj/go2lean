@@ -7,7 +7,7 @@ import (
 )
 
 // TestHeapRetypeDep checks that a node does not get a marked type of another package
-// (issue #1167).
+// (issue #1167). That type is not marked for this package, so the result is plain memory.
 func TestHeapRetypeDep(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
 		"go.mod":   "module m\n\ngo 1.24\n",
@@ -29,7 +29,7 @@ func T(p *P) *dep.D { return reflect.ValueOf(p).Convert(reflect.TypeOf((*dep.D)(
 `,
 	})
 	_, err := Dir(filepath.Join(dir, "p"), Options{})
-	if err == nil || !strings.Contains(err.Error(), "converts a pointer to a //lean:heap node") {
+	if err == nil || !strings.Contains(err.Error(), "T gives a //lean:heap node to") {
 		t.Errorf("error = %v", err)
 	}
 }
