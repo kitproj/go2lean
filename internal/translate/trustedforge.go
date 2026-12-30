@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -18,15 +19,20 @@ import (
 //
 //   - unsafe.Pointer(u) for a number u, unless u comes from a pointer in the same function,
 //     as in unsafe.Pointer(uintptr(p) + 8);
-//   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer in it, if a has none.
+//   - (*T)(unsafe.Pointer(&a)) for a type T with a pointer where a has a number, or the other
+//     way round if the code can write through it: see trustedlayout.go.
+//
+// A write of the bytes of a string is an error in the same way: *(*string)(unsafe.Pointer(&s))
+// has the memory of s, and the model gives a string no memory.
 //
 // A function value that the trusted function did not make can be each function of the program
 // with that type, so one that makes a pointer from a number is an error too.
 
-// forged is a place that makes a pointer from a number.
+// forged is a place that makes a pointer from a number, or that writes the bytes of a string.
 type forged struct {
-	at  string // its position, or ""
-	why string
+	at   string // its position, or ""
+	why  string
+	text bool // the bytes of a string
 }
 
 // checkTrustedForge rejects a trusted function that can make a pointer from a number.
@@ -36,10 +42,17 @@ func (f *funcCtx) checkTrustedForge() {
 	if g.why == "" {
 		return
 	}
+	if g.text {
+		what := "the //lean:trusted function " + f.fd.Name.Name + " can write the bytes of a string"
+		t.unsupportedFix(f.fd, what,
+			what+" ("+g.why+" at "+g.at+"): the string can have the memory of a slice, and the model does not see that the slice changes (issue #910)",
+			"Write the slice. A function that only reads the bytes of unsafe.StringData is accepted.")
+		return
+	}
 	what := "the //lean:trusted function " + f.fd.Name.Name + " can make a pointer from a number"
 	t.unsupportedFix(f.fd, what,
 		what+" ("+g.why+" at "+g.at+"): the model does not know which memory has that address, so it does not see a write there (issue #910)",
-		"Give the function the pointer or the slice. A number that comes from a pointer in the same function is accepted: unsafe.Pointer(uintptr(p) + n).")
+		"Give the function the pointer or the slice. A number that comes from a pointer in the same function is accepted: unsafe.Pointer(uintptr(p) + n). So is memory that has pointers and numbers at the same places in both types, and a type without pointers that the code only reads through.")
 }
 
 // forges gives a place in fn, or in a function of the program that it can run, that makes a
@@ -48,6 +61,7 @@ func (t *translator) forges(fn *types.Func) forged {
 	if t.forging == nil {
 		t.forging = map[*types.Func]forged{}
 		t.forgingSigs = map[string]forged{}
+		t.findTextBytes()
 		names := map[*types.Func][]*types.Func{}
 		values := map[*types.Func][]string{} // the types of the function values that each one has
 		var order []*types.Func              // so that the message is the same in each run
@@ -80,7 +94,7 @@ func (t *translator) forges(fn *types.Func) forged {
 			}
 			d := t.depFactsOf(p)
 			if d.forges == nil {
-				t.forgingSigs[""] = forged{p.Path(), "a function of a package that go2lean cannot read"}
+				t.forgingSigs[""] = forged{at: p.Path(), why: "a function of a package that go2lean cannot read"}
 			}
 			for sig, g := range d.forgeSigs {
 				if t.forgingSigs[sig].why == "" {
@@ -148,9 +162,15 @@ func funcType(ty types.Type) string {
 func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) (out forged, names []*types.Func, values []string) {
 	found := func(n ast.Node, why string) {
 		if out.why == "" {
-			out = forged{t.shortPos(n.Pos()), why}
+			out = forged{at: t.shortPos(n.Pos()), why: why}
 		}
 	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok && t.textWrites[e] && out.why == "" {
+			out = forged{at: t.shortPos(n.Pos()), why: "a use of its bytes that is not only a read", text: true}
+		}
+		return true
+	})
 	name := func(n ast.Node, fn *types.Func) {
 		if fn = fn.Origin(); fn.Pkg() == t.pkg {
 			names = append(names, fn)
@@ -170,6 +190,34 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 		_, ok := t.info.Uses[identOf(e)].(*types.Func)
 		return ok || isNil(t.info, e)
 	}
+	parent := map[ast.Node]ast.Node{}
+	var stack []ast.Node
+	ast.Inspect(body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if len(stack) > 0 {
+			parent[n] = stack[len(stack)-1]
+		}
+		stack = append(stack, n)
+		return true
+	})
+	// see is for the code e, which sees the memory of the pointer p as a value of type to.
+	// A number that becomes a pointer is the better message, so it comes first.
+	var seen []func()
+	see := func(e, p ast.Expr, to types.Type) {
+		v := viewSame
+		for _, m := range t.placesOf(p, src) {
+			v = max(v, viewOf(m, to))
+		}
+		switch {
+		case v == viewBad:
+			seen = append(seen, func() { found(e, "a read of a pointer from memory that can have a number there") })
+		case v == viewRead && !t.readsOnlyNumbers(e, body, parent):
+			seen = append(seen, func() { found(e, "a use of memory that can write over a pointer there") })
+		}
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok && t.info.Types[e].IsValue() && !of[t.typeOf(e)] && !made(e) {
 			id, ok := e.(*ast.Ident)
@@ -184,6 +232,18 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 		}
 		switch n := n.(type) {
 		case *ast.CallExpr:
+			if t.isUnsafeCall(n, "Slice") {
+				// The memory after the first element can be another field.
+				length := int64(1) << 40
+				if v := t.info.Types[n.Args[1]].Value; v != nil {
+					if i, ok := constant.Int64Val(constant.ToInt(v)); ok {
+						length = i
+					}
+				}
+				if p, ok := t.typeOf(n.Args[0]).Underlying().(*types.Pointer); ok {
+					see(n, n.Args[0], types.NewArray(p.Elem(), length))
+				}
+			}
 			if !t.info.Types[n.Fun].IsType() || len(n.Args) != 1 {
 				break
 			}
@@ -194,15 +254,19 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 					found(n, "unsafe.Pointer of a number")
 				}
 			case isUnsafePointer(from):
-				p, ok := to.Underlying().(*types.Pointer)
-				if ok && hasPointers(p.Elem()) && !t.pointsToPointers(n.Args[0], src, map[types.Object]bool{}) {
-					found(n, "a read of a pointer from memory that has none")
+				if p, ok := to.Underlying().(*types.Pointer); ok {
+					see(n, n.Args[0], p.Elem())
+				} else if isTypeParam(to) {
+					found(n, "a conversion of an unsafe.Pointer to a type parameter")
 				}
 			}
 		case *ast.Ident:
 			fn, ok := t.info.Uses[n].(*types.Func)
 			if !ok {
 				break
+			}
+			if fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && fn.Name() == "NewAt" {
+				found(n, "reflect.NewAt, which can see the memory with each type,")
 			}
 			if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
 				for _, m := range t.namedMethods(fn.Name()) {
@@ -214,6 +278,9 @@ func (t *translator) forgesHere(body ast.Node, src map[types.Object][]ast.Expr) 
 		}
 		return true
 	})
+	for _, f := range seen {
+		f()
+	}
 	return out, names, values
 }
 
@@ -304,25 +371,6 @@ func (t *translator) fromPointer(e ast.Expr, src map[types.Object][]ast.Expr, se
 		}
 		fn := t.callee(x)
 		return fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Pointer", "UnsafeAddr"}, fn.Name())
-	case *ast.Ident:
-		return t.each(x, src, seen, is)
-	}
-	return false
-}
-
-// pointsToPointers tells if the unsafe.Pointer e is the address of memory whose type has a
-// pointer in it, so that a read of a pointer there is not a read of a number.
-func (t *translator) pointsToPointers(e ast.Expr, src map[types.Object][]ast.Expr, seen map[types.Object]bool) bool {
-	is := func(e ast.Expr) bool { return t.pointsToPointers(e, src, seen) }
-	switch x := ast.Unparen(e).(type) {
-	case *ast.CallExpr:
-		if t.info.Types[x.Fun].IsType() && len(x.Args) == 1 {
-			p, ok := t.typeOf(x.Args[0]).Underlying().(*types.Pointer)
-			return ok && hasPointers(p.Elem()) || !ok && is(x.Args[0])
-		}
-		if t.isUnsafeCall(x, "Add") {
-			return is(x.Args[0])
-		}
 	case *ast.Ident:
 		return t.each(x, src, seen, is)
 	}

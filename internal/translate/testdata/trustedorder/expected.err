@@ -1,0 +1,2 @@
+input.go:248:1: unsupported: the //lean:trusted function AddressString can write the bytes of a string (a use of its bytes that is not only a read at input.go:248): the string can have the memory of a slice, and the model does not see that the slice changes (issue #910)
+    Write the slice. A function that only reads the bytes of unsafe.StringData is accepted.
