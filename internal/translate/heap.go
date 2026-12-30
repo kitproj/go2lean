@@ -486,7 +486,10 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	ast.Inspect(fd, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok && !reportedKey {
 			ty := t.typeOf(e)
-			if isMap(ty) && t.keyNeedsPointerIdentity(ty.Underlying().(*types.Map).Key()) {
+			// A key with a type parameter in it is permitted: checkTypeArg refuses a type
+			// argument whose == compares other things in the model, for a comparable
+			// type parameter, at each place that gives one.
+			if isMap(ty) && t.hasNonHeapPointer(ty.Underlying().(*types.Map).Key()) {
 				t.unsupportedShared(e, "a map key that may require pointer identity (the value model stores only the pointed-to value)", RuleHeap)
 				reportedKey = true
 			}

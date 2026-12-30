@@ -267,7 +267,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 				if slices.Contains(own, n) {
 					switches = append(switches, len(tparams))
 				}
-				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+leanName(n.tp.Obj().Name())+"]")
+				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+typeParamName(n.tp)+"]")
 				tparams = append(tparams, "_")
 			}
 		}

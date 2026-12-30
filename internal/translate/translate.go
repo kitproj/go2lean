@@ -21,6 +21,7 @@ import (
 	"go/types"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -1535,20 +1536,89 @@ func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
 }
 
 // plainNamed tells if a type is a named type that is not a struct and not
-// an interface, and that go2lean translates: a type with no type parameters
-// whose underlying type is a basic type, a slice, an array or a map (`type ID
-// string`, `type Kind int`, `type IDs []string`, `type M map[string]int`). In
-// Lean it is an abbreviation of the type that it names.
+// an interface, and that go2lean translates: a type whose underlying type is a
+// basic type, a slice, an array, a map or a function (`type ID string`, `type
+// Kind int`, `type IDs []string`, `type M map[string]int`), or a generic one
+// that genericNamed permits. In Lean it is an abbreviation of the type that it
+// names.
 func plainNamed(ty types.Type) bool {
 	named, ok := ty.(*types.Named)
-	if !ok || named.TypeParams().Len() > 0 || named.TypeArgs().Len() > 0 {
+	if !ok {
 		return false
+	}
+	if named.TypeParams().Len() > 0 {
+		return genericNamed(named)
 	}
 	switch u := named.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&types.IsUntyped == 0
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		return true
+	}
+	return false
+}
+
+// genericNamed tells if go2lean translates the generic type named, or an
+// instance of one, that is not a struct: `type Mapper[K comparable, V any]
+// map[K]V`. Its Lean abbreviation has the type parameters. Lean unfolds the
+// abbreviation, so it finds the type arguments of a call of a method only if
+// each of them is a part of the underlying type. A type with an array is not
+// permitted, as its zero value has elements (see checkTypeArg), and one with a
+// basic type cannot have its parameters in the underlying type.
+func genericNamed(named *types.Named, seen ...*types.Named) bool {
+	named = named.Origin()
+	if named.TypeParams().Len() == 0 || slices.Contains(seen, named) {
+		return false
+	}
+	seen = append(slices.Clone(seen), named)
+	u := named.Underlying()
+	switch u.(type) {
+	case *types.Slice, *types.Map, *types.Signature:
+	default:
+		return false
+	}
+	for i := range named.TypeParams().Len() {
+		tp := named.TypeParams().At(i)
+		if unionTerms(tp) != nil || !fixesParam(u, tp, seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// fixesParam tells if the type ty decides the type tp in it, when Lean
+// compares the types: tp is in ty, and not only as an argument that an
+// abbreviation does not use. seen has the generic types that the test is in, as
+// a type can contain itself (leanType refuses it).
+func fixesParam(ty types.Type, tp *types.TypeParam, seen []*types.Named) bool {
+	switch u := types.Unalias(ty).(type) {
+	case *types.TypeParam:
+		return u == tp
+	case *types.Slice:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Array:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Pointer:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Map:
+		return fixesParam(u.Key(), tp, seen) || fixesParam(u.Elem(), tp, seen)
+	case *types.Signature:
+		return fixesParam(u.Params(), tp, seen) || fixesParam(u.Results(), tp, seen)
+	case *types.Tuple:
+		for i := range u.Len() {
+			if fixesParam(u.At(i).Type(), tp, seen) {
+				return true
+			}
+		}
+	case *types.Named:
+		if _, ok := u.Underlying().(*types.Struct); !ok && !genericNamed(u, seen...) {
+			return false
+		}
+		for i := range u.TypeArgs().Len() {
+			if fixesParam(u.TypeArgs().At(i), tp, seen) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -2523,7 +2593,26 @@ func (t *translator) namedDecl(s *ast.TypeSpec) string {
 	defer func() { t.noAny = false }()
 	obj := t.info.Defs[s.Name].(*types.TypeName)
 	u := obj.Type().Underlying()
-	return fmt.Sprintf("/-- `type %s %s` -/\nabbrev %s := %s\n", s.Name.Name, types.TypeString(u, t.qualifier), leanName(s.Name.Name), t.leanType(u, s))
+	params, goParams := "", ""
+	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
+		var goNames []string
+		for tp := range named.TypeParams().TypeParams() {
+			goNames = append(goNames, tp.Obj().Name()+" "+types.TypeString(tp.Constraint(), t.qualifier))
+		}
+		params, goParams = t.typeParamBinders(named, s), "["+strings.Join(goNames, ", ")+"]"
+	}
+	return fmt.Sprintf("/-- `type %s%s %s` -/\nabbrev %s%s := %s\n", s.Name.Name, goParams, types.TypeString(u, t.qualifier), leanName(s.Name.Name), params, t.leanType(u, s))
+}
+
+// typeParamBinders gives the Lean binders of the type parameters of a generic
+// type, with a space before them: ` (K V : Type) [Inhabited K] …`.
+func (t *translator) typeParamBinders(named *types.Named, at ast.Node) string {
+	var names, insts []string
+	for tp := range named.TypeParams().TypeParams() {
+		names = append(names, typeParamName(tp))
+		insts = append(insts, t.constraintInstances(tp, at)...)
+	}
+	return " (" + strings.Join(names, " ") + " : Type) " + strings.Join(insts, " ")
 }
 
 func (t *translator) structDecl(s *ast.TypeSpec) string {
@@ -2540,14 +2629,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	tparams := ""
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
-		var names []string
-		var insts []string
-		for i := 0; i < named.TypeParams().Len(); i++ {
-			tp := named.TypeParams().At(i)
-			names = append(names, leanName(tp.Obj().Name()))
-			insts = append(insts, t.constraintInstances(tp, s)...)
-		}
-		tparams = " (" + strings.Join(names, " ") + " : Type) " + strings.Join(insts, " ")
+		tparams = t.typeParamBinders(named, s)
 	}
 	fmt.Fprintf(&b, "structure %s%s where\n", leanName(s.Name.Name), tparams)
 	for i := 0; i < st.NumFields(); i++ {
@@ -2617,7 +2699,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		if tparams != "" {
 			var names []string
 			for i := 0; i < obj.Type().(*types.Named).TypeParams().Len(); i++ {
-				names = append(names, leanName(obj.Type().(*types.Named).TypeParams().At(i).Obj().Name()))
+				names = append(names, typeParamName(obj.Type().(*types.Named).TypeParams().At(i)))
 			}
 			self = "(" + self + " " + strings.Join(names, " ") + ")"
 		}
@@ -2640,7 +2722,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 // also [GoOrdered T] for cmp.Ordered. For a union of integer types it is
 // [GoInteger T], the conversions. Other constraints are not supported yet.
 func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
-	n := leanName(tp.Obj().Name())
+	n := typeParamName(tp)
 	out := []string{"[Inhabited " + n + "]"}
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
 	switch {
