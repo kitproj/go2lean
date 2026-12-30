@@ -3,7 +3,8 @@
 #
 # For each module dir corpus/<name>/ (or the dirs given as arguments):
 #   1. fetch module.txt (path@version) with go mod download, and copy it to a
-#      scratch module;
+#      scratch module. If the entry has a goflags.txt, all the steps run with
+#      it in GOFLAGS: one -tags flag, for a proof of one build of the module;
 #   2. check that contracts.patch adds or removes only Go comment lines (the
 #      code of the library does not change), and apply it;
 #   3. make the Lake project with go2lean init, with the Go2Lean library of
@@ -39,6 +40,13 @@ if [ "${1:-}" = "--one" ]; then
 	name=$(basename "$dir")
 	mod=$(tr -d '[:space:]' < "$dir/module.txt")
 	echo "== $name: $mod"
+	tags=""
+	if [ -f "$dir/goflags.txt" ]; then
+		tags=$(tr -d '[:space:]' < "$dir/goflags.txt")
+		[[ "$tags" =~ ^-tags=[A-Za-z0-9_.,]+$ ]] || { echo "goflags.txt: want one -tags flag, got $tags"; false; }
+		export GOFLAGS="${GOFLAGS:+$GOFLAGS }$tags"
+		echo "   build: $tags (the proofs are for this build only)"
+	fi
 	src=$(go mod download -json "$mod" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')
 	[ -n "$src" ] || { echo "go mod download $mod: no Dir"; false; }
 	scratch="$work/$name"
@@ -124,7 +132,7 @@ if [ "${1:-}" = "--one" ]; then
 
 	case "$diffs" in *", 0 with different results"*) result="ok" ;; *) result="FAIL (run-diff)" ;; esac
 	notes="$theorems; trusted: ${trusted:-none}; run-diff: $diffs; probes: $probed of $probes the same; needs -all: no model ${models:-0}, unsupported ${constructs:-0}; translated: $translated of $total functions"
-	echo "$name ($mod): $result — $notes" > "$work/$name.summary"
+	echo "$name ($mod${tags:+, $tags}): $result — $notes" > "$work/$name.summary"
 	[ "$result" = ok ]
 	exit
 fi
