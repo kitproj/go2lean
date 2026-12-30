@@ -10,9 +10,10 @@ const s = `
 //lean:ensures result == ' '
 func Space() byte { return s[7] }
 
-//line z.go:1
-
-// Two is after a real directive.
+// Two has a real directive.
 //
 //lean:ensures result == 2
-func Two() int { return 2 }
+func Two() int {
+//line z.go:1
+	return 2
+}

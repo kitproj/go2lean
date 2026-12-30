@@ -15,7 +15,7 @@ def Space : GoM UInt8 := do
 abbrev Space.spec : Prop :=
   ⦃ True ⦄ Space ⦃ fun result => (result.toNat : Int) = 32 ⦄
 
-/-- `func Two() int` (text.go:18) -/
+/-- `func Two() int` (text.go:16) -/
 def Two : GoM Int64 := do
   return 2
 
