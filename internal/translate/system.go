@@ -666,6 +666,9 @@ func (sf *sysFunc) stateExpr(e ast.Expr, info *types.Info, d directive) string {
 			if xt := info.Types[e.X].Type; !sysVal(xt) || sysHasRef(xt) || sf.kind(xt) == "chan" || info.Types[e.X].IsNil() || info.Types[e.Y].IsNil() {
 				return bad("a comparison of " + info.Types[e.X].Type.String())
 			}
+			if blankInside(info.Types[e.X].Type) {
+				return bad(blankMsg)
+			}
 			if sf.sameDone(info.Types[e.X], info.Types[e.Y]) {
 				return bad(sameDoneMsg)
 			}
