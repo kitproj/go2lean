@@ -24,7 +24,7 @@ Work from the top of this list, in your lane (AGENTS.md). Skip an item that has 
 
 Not an MVP bar item: a way to choose the work for the standard library items.
 
-1. Run the survey script (not merged yet; its claim is not known to this PR, link it when it lands) on the 25 pinned survey modules of [cmd/stdinventory/USAGE.md](cmd/stdinventory/USAGE.md).
+1. Run `scripts/needs-survey.sh` (#743) on the 25 pinned survey modules of [cmd/stdinventory/USAGE.md](cmd/stdinventory/USAGE.md). The baseline of 2026-12-22 is #745.
 2. Rank the gaps by places and by modules affected, split into translator gaps and library gaps.
 3. Claim and close the top gaps.
 4. Run it again and record the numbers.
