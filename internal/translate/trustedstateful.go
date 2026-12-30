@@ -375,7 +375,7 @@ func (b *bodyFlow) ownArray(v *types.Var) bool {
 					return true
 				}
 				f := rootOf(t.info, c.Fun)
-				return f == nil || t.callee(c) != nil || !isParamOf(t.funcObj(b.fd).Type().(*types.Signature), f) || slices.ContainsFunc(b.uses[f], b.assigned)
+				return f == nil || t.callee(c) != nil || !slices.Contains(allParams(t.funcObj(b.fd).Type().(*types.Signature)), f) || slices.ContainsFunc(b.uses[f], b.assigned)
 			}
 			return false
 		}

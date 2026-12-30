@@ -12,6 +12,11 @@ structure counter where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type each struct` -/
+structure each where
+  f : (Option ((Option (Int64 → GoM Unit)) → GoM Unit)) := none
+  deriving Inhabited
+
 /-- `func (c *counter) inc() int` (input.go:13) -/
 def counter.inc (c : (Option counter)) : GoM (Int64 × (Option counter)) := do
   let mut c_1 := c
@@ -250,7 +255,20 @@ abbrev keep.spec : Prop :=
 axiom keep.trusted : keep.spec
 go_spec keep.trusted
 
-/-- `func fresh(g func(func(int))) func() int` (input.go:141), trusted: go2lean did not translate its body. -/
+/-- `func collect() (all []int)` (input.go:143), trusted: go2lean did not translate its body. -/
+opaque each.collect (e : each) : GoM (Slice Int64) :=
+  placeholder "each.collect" fun _ => default
+
+/-- The contract of `collect`. -/
+abbrev each.collect.spec : Prop :=
+  ∀ (e : each),
+    ⦃ True ⦄ each.collect e ⦃ fun _ => True ⦄
+
+/-- The contract of `collect` is trusted (//lean:trusted). -/
+axiom each.collect.trusted : each.collect.spec
+go_spec each.collect.trusted
+
+/-- `func fresh(g func(func(int))) func() int` (input.go:151), trusted: go2lean did not translate its body. -/
 opaque fresh (g : (Option ((Option (Int64 → GoM Unit)) → GoM Unit))) : GoM (Option (Unit → GoM Int64)) :=
   placeholder "fresh" fun _ => default
 
@@ -263,7 +281,7 @@ abbrev fresh.spec : Prop :=
 axiom fresh.trusted : fresh.spec
 go_spec fresh.trusted
 
-/-- `func order(s []int, less func(int, int) bool)` (input.go:150), trusted: go2lean did not translate its body. -/
+/-- `func order(s []int, less func(int, int) bool)` (input.go:160), trusted: go2lean did not translate its body. -/
 opaque order (s : (Slice Int64)) (less : (Option (Int64 → Int64 → GoM Bool))) : GoM (Slice Int64) :=
   placeholder "order" fun _ => default
 
@@ -276,7 +294,7 @@ abbrev order.spec : Prop :=
 axiom order.trusted : order.spec
 go_spec order.trusted
 
-/-- `func Twice() bool` (input.go:158) -/
+/-- `func Twice() bool` (input.go:168) -/
 def Twice : GoM Bool := do
   let f : (Option (Unit → GoM Int64)) := (← number 3)
   let a : Int64 := (← GoFunc.call0 f)
@@ -287,7 +305,7 @@ def Twice : GoM Bool := do
 abbrev Twice.spec : Prop :=
   ⦃ True ⦄ Twice ⦃ fun result => result = true; fun _ => True ⦄
 
-/-- `func Uses() int` (input.go:168) -/
+/-- `func Uses() int` (input.go:178) -/
 def Uses : GoM Int64 := do
   let mut s : (Slice Int64) := (Slice.ofList [2, 1] : (Slice Int64))
   let r ← order s (some (fun (a : Int64) (b : Int64) => do
@@ -300,8 +318,11 @@ def Uses : GoM Int64 := do
   n := n + (← keep (some (fun (add_1 : (Option (Int64 → GoM Unit))) => do
       let _ ← GoFunc.call1 add_1 1
       pure ())))
-  n := n + (← GoFunc.call0 (← fresh (some (fun (add_2 : (Option (Int64 → GoM Unit))) => do
+  n := n + ((← each.collect ({ f := (some (fun (add_2 : (Option (Int64 → GoM Unit))) => do
       let _ ← GoFunc.call1 add_2 1
+      pure ())) } : each)).len)
+  n := n + (← GoFunc.call0 (← fresh (some (fun (add_3 : (Option (Int64 → GoM Unit))) => do
+      let _ ← GoFunc.call1 add_3 1
       pure ()))))
   let r_1 ← add (some (fun (yield : (Option (Int64 → GoM Bool))) => do
       let _ := (← GoFunc.call1 yield 1)

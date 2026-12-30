@@ -135,6 +135,16 @@ func keep(g func(func(int))) int {
 	return n + len(all)
 }
 
+type each struct{ f func(func(int)) }
+
+// collect gives the literal to a function in the receiver.
+//
+//lean:trusted
+func (e each) collect() (all []int) {
+	e.f(func(x int) { all = append(all, x) })
+	return all
+}
+
 // fresh gives a function with a new variable for each call.
 //
 //lean:trusted
@@ -174,6 +184,7 @@ func Uses() int {
 	}
 	_ = values(s)
 	n += keep(func(add func(int)) { add(1) })
+	n += len(each{func(add func(int)) { add(1) }}.collect())
 	n += fresh(func(add func(int)) { add(1) })()
 	_, _, _, _ = add(func(yield func(int) bool) { _ = yield(1) })
 	return n + sum(func(yield func(int) bool) { _ = yield(1) })

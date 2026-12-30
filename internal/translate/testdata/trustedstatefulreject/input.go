@@ -322,6 +322,40 @@ func AppendSet() (r func(int), all []int) {
 	return
 }
 
+// AppendMethod gives it to a method of its parameter that keeps it.
+//
+//lean:trusted
+func AppendMethod(h *holder) []int {
+	all := make([]int, 0, 8)
+	h.set(func(x int) { all = append(all, x) })
+	return all
+}
+
+// AppendArg gives g the function and the slice.
+//
+//lean:trusted
+func AppendArg(g func(func(int), []int) bool) bool {
+	all := make([]int, 0, 8)
+	return g(func(x int) { all = append(all, x) }, all)
+}
+
+// AppendParam has the array of its parameter.
+//
+//lean:trusted
+func AppendParam(g func(func(int), []int) bool, s []int) bool {
+	all := slices.Grow(s, 1)
+	return g(func(x int) { all = append(all, x) }, s)
+}
+
+// AppendFrom starts with an append to its parameter.
+//
+//lean:trusted
+func AppendFrom(g func(func(int), []int) bool, s []int) bool {
+	var all []int
+	all = append(s[:0], 1)
+	return g(func(x int) { all = append(all, x) }, s)
+}
+
 // Whole2 writes an array that has another name.
 //
 //lean:trusted
