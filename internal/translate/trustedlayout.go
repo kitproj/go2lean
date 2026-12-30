@@ -478,7 +478,7 @@ func (t *translator) readsOnlyNumbers(e ast.Expr, body ast.Node, parent map[ast.
 			ok := true
 			ast.Inspect(body, func(m ast.Node) bool {
 				if id, is := m.(*ast.Ident); is && t.info.Uses[id] == o {
-					ok = ok && t.reads(id, parent) && t.readsOnlyNumbers(id, body, parent)
+					ok = ok && t.readsOnlyNumbers(id, body, parent)
 				}
 				return ok
 			})
@@ -486,18 +486,4 @@ func (t *translator) readsOnlyNumbers(e ast.Expr, body ast.Node, parent map[ast.
 		}
 		return false
 	}
-}
-
-// reads tells if the variable id is not given to another variable, so that readsOnlyNumbers ends.
-func (t *translator) reads(id *ast.Ident, parent map[ast.Node]ast.Node) bool {
-	n := parent[id]
-	for {
-		q, ok := n.(*ast.ParenExpr)
-		if !ok {
-			break
-		}
-		n = parent[q]
-	}
-	_, as := n.(*ast.AssignStmt)
-	return !as
 }

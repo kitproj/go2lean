@@ -63,6 +63,8 @@ func TestTrustedForge(t *testing.T) {
 		{"func T(a int) { var p unsafe.Pointer; (*atomic.Uintptr)(unsafe.Pointer(&p)).Store(uintptr(a)); *(*byte)(p) = 7 }", true},
 		{"func T(a int) { var p *byte; b := (*[8]byte)(unsafe.Pointer(&p)); for i := range b { b[i] = byte(a >> (8 * i)) }; *p = 7 }", true},
 		{"func T(a []byte) { var p *byte; copy((*[8]byte)(unsafe.Pointer(&p))[:], a); *p = 7 }", true},
+		{"func T(a []byte) { var p *byte; copy((*(*[8]byte)(unsafe.Pointer(&p)))[:], a); *p = 7 }", true},
+		{"func T() uintptr { var p *byte; q := (*uintptr)(unsafe.Pointer(&p)); r := q; return *r }", false},
 		{"func T(a []byte) { var p *byte; copy(unsafe.Slice((*byte)(unsafe.Pointer(&p)), 8), a); *p = 7 }", true},
 		{"func T(a int) { var p *byte; q := &(*[1]uintptr)(unsafe.Pointer(&p))[0]; *q = uintptr(a); *p = 7 }", true},
 		{"func T(a int) { var p *byte; q := (*uintptr)(unsafe.Pointer(&p)); r := q; *r = uintptr(a); *p = 7 }", true},
