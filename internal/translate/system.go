@@ -41,6 +41,9 @@ type sysFunc struct {
 	params  map[types.Object]bool // the parameters
 	invEnv  []types.Object        // the variables of the quantifiers around a condition
 	nlocals int
+	dry     bool                   // tupleOf gives the type of m[k] only, and no instruction
+	noNil   bool                   // the nil checks of a deferred call are at its defer
+	entries map[*ast.IndexExpr]int // the locals of each m[k] that is a pointer: see entryTuple
 	freeze  bool                   // placeOf copies each index to a new local
 	appends map[*ast.CallExpr]bool // each append of x = append(x, v)
 	depth   int                    // the number of statement lists around a statement: 1 at the top level of the body
@@ -663,6 +666,9 @@ func (sf *sysFunc) stateExpr(e ast.Expr, info *types.Info, d directive) string {
 			if xt := info.Types[e.X].Type; !sysVal(xt) || sysHasRef(xt) || sf.kind(xt) == "chan" || info.Types[e.X].IsNil() || info.Types[e.Y].IsNil() {
 				return bad("a comparison of " + info.Types[e.X].Type.String())
 			}
+			if blankInside(info.Types[e.X].Type) {
+				return bad(blankMsg)
+			}
 			if sf.sameDone(info.Types[e.X], info.Types[e.Y]) {
 				return bad(sameDoneMsg)
 			}
@@ -1055,9 +1061,19 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 			sf.insideDefer(s.Call)
 			return
 		}
+		// Go goes through the pointers at the defer statement: a nil one
+		// panics there, and not at the return.
+		if sel, ok := ast.Unparen(s.Call.Fun).(*ast.SelectorExpr); ok {
+			sf.nilCheck(sel.X)
+		}
+		for _, a := range s.Call.Args {
+			if u, ok := ast.Unparen(a).(*ast.UnaryExpr); ok && u.Op == token.AND {
+				sf.nilCheck(u.X)
+			}
+		}
 		// Go computes the arguments at the defer statement: each one that
 		// is not a constant goes to a new local here (issue #261).
-		call := &ast.CallExpr{Fun: s.Call.Fun, Lparen: s.Call.Lparen, Rparen: s.Call.Rparen}
+		call := &ast.CallExpr{Fun: s.Call.Fun, Lparen: s.Call.Lparen, Ellipsis: s.Call.Ellipsis, Rparen: s.Call.Rparen}
 		atDefer := func(e ast.Expr) ast.Expr {
 			tmp := sf.tmp()
 			sf.emit(s, fmt.Sprintf(".assign %d %s", tmp, sf.expr(e)))
@@ -1102,7 +1118,7 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 			}
 			// The receiver is the one at the defer, also if the function
 			// assigns the pointer after it.
-			if !sf.pointerMoves(fn.X) {
+			if !sf.pointerMoves(fn.X) && sf.entryRoot(fn.X) == nil {
 				break
 			}
 			if _, ptr := types.Unalias(t.info.Types[fn.X].Type).(*types.Pointer); !ptr && sf.kind(t.info.Types[fn.X].Type) == "" {
@@ -1121,7 +1137,9 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 		before := len(sf.code)
 		saved := sf.code
 		savedPos := sf.pos
+		sf.noNil = true
 		sf.callStmt(call, s)
+		sf.noNil = false
 		if len(sf.code) > before+1 {
 			// A read of shared memory for the receiver of the call: Go reads
 			// at the defer, and the model would read at the return.
@@ -1618,6 +1636,24 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 		if ix, ok := ast.Unparen(s.Rhs[0]).(*ast.IndexExpr); ok {
 			if m, ok := sf.t.info.Types[ix.X].Type.Underlying().(*types.Map); ok && sysVal(m) {
 				sf.copyCheck(ix)
+				if sysPtr(m.Elem()) {
+					if id, isIdent := ast.Unparen(s.Lhs[0]).(*ast.Ident); isIdent && id.Name != "_" {
+						// p, ok := m[k]: the locals of p get the pointer.
+						obj := sf.obj(id)
+						if !sf.flat(obj) {
+							sf.errorf(s.Lhs[0], "this value of a pointer to a struct in a variable of another type")
+							return
+						}
+						d, flush := sf.dsts(s.Lhs[1:], s)
+						mv, k := sf.tmp(), sf.tmp()
+						sf.emit(s, fmt.Sprintf(".assign %d %s", mv, sf.expr(ix.X)))
+						sf.emit(s, fmt.Sprintf(".assign %d %s", k, sf.expr(ix.Index)))
+						sf.unpack(sf.local(obj), sf.width(obj.Type()), fmt.Sprintf("(.mapGet (.var %d) (.var %d) (.lit 0))", mv, k), s)
+						sf.emit(s, fmt.Sprintf(".assign %d (.mapHas (.var %d) (.var %d))", d[0], mv, k))
+						flush()
+						return
+					}
+				}
 				// The operands of the targets come before the map and the key.
 				d, flush := sf.dsts(s.Lhs, s)
 				mv, k := sf.tmp(), sf.tmp()
@@ -1748,6 +1784,7 @@ func (sf *sysFunc) discard(e ast.Expr, at ast.Node) {
 	}
 	if flatType(ty) {
 		if _, _, ok := sf.tupleOf(e); ok {
+			sf.nilCheck(e)
 			return // a pointer variable of the goroutine, or an address
 		}
 	}
@@ -2027,6 +2064,7 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		if slot, ft, kind, ok := sf.field(e); ok {
 			switch {
 			case kind == "handle":
+				sf.nilCheck(e)
 				return fmt.Sprintf("(.var %d)", slot)
 			case kind == "cell" && !sysAtomic(ft):
 				return sf.load(e, fmt.Sprintf("(.var %d)", slot))
@@ -2040,6 +2078,7 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		case token.AND:
 			// &x: the address of the cell of x.
 			if a, ok := sf.addr(e.X); ok {
+				sf.nilCheck(e.X)
 				return a
 			}
 			// &wg: the handle of a wait group or lock.
@@ -2054,6 +2093,14 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return sysWrap(tv.Type, "(.sub (.lit 0) "+sf.expr(e.X)+")")
 		}
 	case *ast.BinaryExpr:
+		if e.Op == token.EQL || e.Op == token.NEQ {
+			if eq, ok := sf.ptrEq(e.X, e.Y); ok {
+				if e.Op == token.NEQ {
+					return "(.not " + eq + ")"
+				}
+				return eq
+			}
+		}
 		var x string
 		if t.info.Types[e.X].IsNil() && !t.info.Types[e.Y].IsNil() {
 			x = sf.nilOf(t.info.Types[e.Y].Type, e.X) // nil == y

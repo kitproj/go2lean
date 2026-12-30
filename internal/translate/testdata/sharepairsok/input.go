@@ -495,3 +495,94 @@ func SwapPart() int {
 	t.q.b[0] = 5
 	return t.r[0]
 }
+
+// A call before the append has read its argument, and len reads no element (issue #982).
+func sameInts() ([]int, []int) {
+	s := []int{1}
+	return s, s
+}
+
+func firstOf(x []int) int {
+	if len(x) > 0 {
+		return x[0]
+	}
+	return 0
+}
+
+//lean:ensures true
+func CallThenAppend() int {
+	a, b := sameInts()
+	y, x := firstOf(b), append(a[:0], 5)
+	return x[0]*10 + y
+}
+
+//lean:ensures true
+func AppendAndLen() int {
+	a, b := sameInts()
+	x, y := append(a[:0], 5), len(b)
+	return x[0]*10 + y
+}
+
+//lean:ensures true
+func AppendApart() int {
+	a, b := []int{1}, []int{1}
+	x, y := append(a[:0], 5), firstOf(b)
+	return x[0]*10 + y
+}
+
+//lean:ensures true
+func AppendOwnRest() int {
+	a := []int{1, 2, 3}
+	a = append(a[:0], a[2])
+	return a[0]
+}
+
+// The target of the append is no read of its memory.
+//
+//lean:ensures true
+func AppendToTarget() int {
+	i := []int{0, 0}
+	r := [][]int{{1}, {2}}
+	r[i[0]] = append(r[i[0]][:0], 7)
+	t := box{a: []int{1}, b: []int{2}}
+	t.a = append(t.a[:0], 8)
+	return r[0][0] + t.a[0] + t.b[0]
+}
+
+// This append writes past the length of a, where a[0] is not.
+//
+//lean:ensures true
+func AppendPastEnd() int {
+	a := []int{1}
+	x, y := append(a, 5), a[0]
+	return x[1]*10 + y
+}
+
+// t.b shares nothing with a.
+//
+//lean:ensures true
+func AppendOtherField() int {
+	a, b := sameInts()
+	t := box{a: b, b: []int{2}}
+	x, y := append(a[:0], 5), t.b[0]
+	return x[0]*10 + y
+}
+
+type listT struct{ a []int }
+
+// The length of a slice is not in its elements, and a literal that is called on the
+// left has run.
+//
+//lean:ensures true
+func AppendAndLenField() int {
+	t := &listT{a: []int{1}}
+	x, y := append(t.a[:0], 5), len(t.a)
+	return x[0]*10 + y
+}
+
+//lean:ensures true
+func LitCallThenAppend() int {
+	a, b := sameInts()
+	y, x := func() int { return b[0] }(), append(a[:0], 5)
+	return x[0]*10 + y
+}

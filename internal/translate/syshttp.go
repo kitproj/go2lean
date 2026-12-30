@@ -278,7 +278,7 @@ func (sf *sysFunc) httpCall(c *ast.CallExpr, s *sysHTTPServer) string {
 
 func (sf *sysFunc) httpListen(c *ast.CallExpr, s *sysHTTPServer, phase, stop, done string) string {
 	sf.t.httpErrChanges(c)
-	sf.t.httpEnvChanges(c)
+	sf.t.httpEnvChanges(c, "a concurrent HTTP server")
 	state, result := sf.tmp(), sf.tmp()
 	v := fmt.Sprintf("(.var %d)", state)
 	closed, failed, untrack, end := sf.newLabel(), sf.newLabel(), sf.newLabel(), sf.newLabel()
