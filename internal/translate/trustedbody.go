@@ -719,9 +719,10 @@ func (b *bodyFlow) memory(e ast.Expr, st flowState) (use memUse) {
 	return use
 }
 
-// holdsNode tells if a value of type ty can reach a //lean:heap node.
+// holdsNode tells if a value of type ty can reach a //lean:heap node, or has one in it: for
+// a *struct{ p P }, &x.p is a node.
 func holdsNode(ty types.Type) (found bool) {
-	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) })
+	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) || heapNamed(ty) != nil })
 	return found
 }
 
