@@ -86,6 +86,7 @@ func (number) String() string { panic("string") }
 type number int
 func (number) GoString() string { panic("go string") }
 `, `log.Printf("%#v", [1]number{1})`, "of a function of log"},
+		{"array", "", `log.Print([1]int{1})`, "of a function of log"},
 		{"variadic expansion", "", `log.Print([]any{1}...)`, "with a slice of arguments"},
 		{"deferred variadic expansion", "", `defer log.Print(nil...)`, "with a slice of arguments"},
 	} {
