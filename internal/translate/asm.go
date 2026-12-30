@@ -35,6 +35,76 @@ func (t *translator) noEscape(fd *ast.FuncDecl, p *types.Var) bool {
 	return holdsNumbers(p.Type())
 }
 
+// samePointers tells if caller has a //lean:same_pointers line that counts for
+// the parameter p of fn, a function with no body that it calls. The line
+// promises what //go:noescape does not say: the assembly leaves each slice and
+// pointer in the memory of its arguments as it is, and puts none of them in
+// another place. It says nothing of a call of fn in another function.
+func (t *translator) samePointers(caller *ast.FuncDecl, fn *types.Func, p *types.Var) bool {
+	if caller == nil || !docHas(caller.Doc, "//lean:trusted") || !docHas(caller.Doc, "//lean:same_pointers") {
+		return false
+	}
+	fd := t.declOf(fn)
+	if fd == nil || fd.Body != nil || !hasNoEscape(fd) || !holdsPlain(p.Type(), 4) {
+		return false
+	}
+	for r := range fn.Type().(*types.Signature).Results().Variables() {
+		if !noPointer(r.Type()) {
+			return false
+		}
+	}
+	return true
+}
+
+// callsAsm tells if the function fd has no body, or its body names a function of the
+// package that has none.
+func (t *translator) callsAsm(fd *ast.FuncDecl) bool {
+	found := fd.Body == nil
+	ast.Inspect(fd, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			if fn, ok := t.info.Uses[id].(*types.Func); ok {
+				d := t.declOf(fn.Origin())
+				found = found || d != nil && d.Body == nil
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// holdsPlain tells if ty is a slice of, or a pointer to, values that are
+// numbers, booleans, and slices of and pointers to such values, at most depth
+// deep.
+func holdsPlain(ty types.Type, depth int) bool {
+	var plain func(ty types.Type, depth int) bool
+	plain = func(ty types.Type, depth int) bool {
+		if noPointer(ty) {
+			return true
+		}
+		switch u := ty.Underlying().(type) {
+		case *types.Array:
+			return plain(u.Elem(), depth)
+		case *types.Struct:
+			for f := range u.Fields() {
+				if !plain(f.Type(), depth) {
+					return false
+				}
+			}
+			return true
+		case *types.Slice:
+			return depth > 0 && plain(u.Elem(), depth-1)
+		case *types.Pointer:
+			return depth > 0 && plain(u.Elem(), depth-1)
+		}
+		return false
+	}
+	switch ty.Underlying().(type) {
+	case *types.Slice, *types.Pointer:
+		return plain(ty, depth)
+	}
+	return false
+}
+
 // holdsNumbers tells if ty is a slice of, or a pointer to, values that are
 // numbers and booleans only.
 func holdsNumbers(ty types.Type) bool {

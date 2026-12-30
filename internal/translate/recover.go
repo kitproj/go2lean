@@ -19,7 +19,8 @@ import (
 // model of a function f that calls recover() has a first parameter, panicking,
 // and recover() != nil is panicking = true. A plain call of f passes false.
 //
-// A function F that starts with defer f(&err) has this model:
+// A function F that starts with defer f(&err) has this model (a deferred literal that
+// calls recover is a function f too: closurelift.go):
 //
 //	match (← GoM.recovering (do the rest of F)) with
 //	| some (n, err, dst) => the deferred call with false; return its results
@@ -41,13 +42,15 @@ const panicking = "panicking"
 
 // recoverCalls gives the calls of recover in n, but not those in a function
 // literal, which is a function of its own.
-func (t *translator) recoverCalls(n ast.Node) []*ast.CallExpr {
+func (t *translator) recoverCalls(n ast.Node) []*ast.CallExpr { return recoverCalls(t.info, n) }
+
+func recoverCalls(info *types.Info, n ast.Node) []*ast.CallExpr {
 	var out []*ast.CallExpr
 	ast.Inspect(n, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
 		}
-		if c, ok := n.(*ast.CallExpr); ok && isBuiltinCall(t.info, c, "recover") {
+		if c, ok := n.(*ast.CallExpr); ok && isBuiltinCall(info, c, "recover") {
 			out = append(out, c)
 		}
 		return true
@@ -318,16 +321,16 @@ func (f *funcCtx) checkRecoverDefer() bool {
 	}
 	fn := t.callee(d.Call)
 	reject := func(n ast.Node, what, fix string) bool {
-		t.unsupportedFix(n, "a deferred recover: "+what, "a deferred call of "+fn.Name()+", which calls recover: "+what, fix)
+		t.unsupportedFix(n, "a deferred recover: "+what, t.deferredText(fn)+": "+what, fix)
 		return false
 	}
 	if !t.recovers(fn) || docHas(t.declOf(fn).Doc, "//lean:trusted") {
 		return reject(d, "the function is //lean:trusted, a method, or in another package, so the model does not know what it does after a panic",
 			"Defer a function of the package, with no receiver, that go2lean translates.")
 	}
-	if f.fd.Body.List[0] != ast.Stmt(d) {
+	if at := slices.Index(f.fd.Body.List, ast.Stmt(d)); at < 0 || !f.guards(f.fd.Body.List[:at]) {
 		return reject(d, "the defer is not the first statement of the function",
-			"Make it the first statement, or put the code after it in a function of its own.")
+			"Make it the first statement, or put the code after it in a function of its own. Only constants and statements if c { return x } can be before it.")
 	}
 	defers := 0
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
@@ -378,6 +381,51 @@ func (f *funcCtx) checkRecoverDefer() bool {
 		return ok
 	})
 	return ok
+}
+
+// deferredText names the deferred function fn, or the literal that it was, in an error.
+func (t *translator) deferredText(fn *types.Func) string {
+	if t.lifted[fn.Name()] != nil {
+		return "a deferred function literal that calls recover"
+	}
+	return "a deferred call of " + fn.Name() + ", which calls recover"
+}
+
+// guards tells if each statement declares constants, or is if c { return x }, where
+// nothing writes an argument or reads a named result. Such a return does not run a defer after it, and a
+// panic there is one of the function. No variable of these statements is in the rest of
+// the function, so the model has them before GoM.recovering.
+func (f *funcCtx) guards(stmts []ast.Stmt) bool {
+	t := f.t
+	for _, s := range stmts {
+		if d, ok := s.(*ast.DeclStmt); ok && d.Decl.(*ast.GenDecl).Tok == token.CONST {
+			continue
+		}
+		guard, ok := s.(*ast.IfStmt)
+		if !ok || guard.Init != nil || guard.Else != nil || len(guard.Body.List) != 1 {
+			return false
+		}
+		ret, ok := guard.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(ret.Results) == 0 && f.sig.Results().Len() > 0 {
+			return false
+		}
+		ast.Inspect(guard, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				ok = false
+			case *ast.CallExpr:
+				ok = ok && len(t.inoutArgs(n)) == 0
+			case *ast.Ident:
+				v, isVar := t.info.Uses[n].(*types.Var)
+				ok = ok && !(isVar && f.isNamedResult(v))
+			}
+			return ok
+		})
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // checkPanicDefers gives an error for a deferred call that Go runs after a
@@ -532,11 +580,12 @@ func (f *funcCtx) writtenInBody(d *ast.DeferStmt, r types.Object) bool {
 	return found
 }
 
-// recoverBody writes the body of a function that starts with a deferred
-// recover. body writes the rest of the function at an indent.
-func (f *funcCtx) recoverBody(body func(ind int)) {
+// recoverBody writes the body of a function with a deferred recover. The statements
+// before the defer are guards. body writes the ones after it at an indent.
+func (f *funcCtx) recoverBody(body func(stmts []ast.Stmt, ind int)) {
 	t := f.t
-	d := f.fd.Body.List[0].(*ast.DeferStmt)
+	d := t.recoverDefer(f.fd)
+	at := slices.Index(f.fd.Body.List, ast.Stmt(d))
 	call := d.Call
 	fn := t.callee(call)
 	params := fn.Type().(*types.Signature).Params()
@@ -546,6 +595,9 @@ func (f *funcCtx) recoverBody(body func(ind int)) {
 	changed := map[types.Object]string{}
 	for p, n := range f.paramNames {
 		changed[p], f.names[p] = f.names[p], n
+	}
+	for _, s := range f.fd.Body.List[:at] {
+		f.stmt(s, 1)
 	}
 	args := make([]string, len(call.Args))
 	result := make([]int, len(call.Args)) // the result whose address it gets, or -1
@@ -575,7 +627,7 @@ func (f *funcCtx) recoverBody(body func(ind int)) {
 		}
 		if readsResult(a) {
 			t.unsupportedFix(a, "an argument of a deferred recover that reads a named result",
-				"an argument of a deferred call of "+fn.Name()+", which calls recover, that reads a named result (the result is still zero there)",
+				"an argument of "+t.deferredText(fn)+", that reads a named result (the result is still zero there)",
 				"Pass the zero value.")
 			return
 		}
@@ -585,9 +637,15 @@ func (f *funcCtx) recoverBody(body func(ind int)) {
 			f.line(1, fmt.Sprintf("let %s : %s := %s", args[i], t.leanType(params.At(i).Type(), a), strip(f.valueAs(a, params.At(i).Type()))))
 		}
 	}
+	if !ok && t.lifted[fn.Name()] != nil {
+		t.unsupportedFix(call, "a variable in a deferred recover that is not a named result, or holds memory",
+			"a deferred function literal that calls recover, and uses a variable that is not a named result and that changes or holds a slice, a map or a pointer",
+			"Set only named results in it, and read only values that hold no slice, map or pointer and do not change.")
+		return
+	}
 	if !ok {
 		t.unsupportedFix(call, "an argument of a deferred recover that is not the address of a named result, a number or a string",
-			"an argument of a deferred call of "+fn.Name()+", which calls recover, that is not the address of a named result (each at most once), a number or a string",
+			"an argument of "+t.deferredText(fn)+", that is not the address of a named result (each at most once), a number or a string",
 			"Pass &err for a named result err, and values that hold no slice, map or pointer.")
 		return
 	}
@@ -604,7 +662,7 @@ func (f *funcCtx) recoverBody(body func(ind int)) {
 	}
 	f.line(1, "match (← "+recovering+" (α := "+f.resultTypeText+") (do")
 	start := f.b.Len()
-	body(4)
+	body(f.fd.Body.List[at+1:], 4)
 	text := f.b.String()
 	f.b.Reset()
 	f.b.WriteString(text[:start] + strings.TrimSuffix(text[start:], "\n") + ")) with\n")
@@ -661,7 +719,7 @@ func (f *funcCtx) recoverBody(body func(ind int)) {
 			v = f.lostMemory(ty, fmt.Sprintf("(%s : %s)", strip(v), t.leanType(ty, f.fd)), f.results[i].Name(), 3)
 			if f.lostLength {
 				t.unsupportedFix(d, "a deferred recover: the function assigns a result with an array in it",
-					"a deferred call of "+fn.Name()+", which calls recover: the function assigns "+f.results[i].Name()+", a result with an array in it whose length the model does not know after a panic",
+					t.deferredText(fn)+": the function assigns "+f.results[i].Name()+", a result with an array in it whose length the model does not know after a panic",
 					"Assign a local variable, and return it.")
 			}
 		}
@@ -772,10 +830,14 @@ func hasArray(ty types.Type) bool {
 }
 
 // keptFields gives the fields of the struct behind the pointer parameter p of
-// fd that no code can write in a call of fd: a field of a basic type that fd,
-// and each function of the package that gets p from it, only reads. It is
-// empty if p goes anywhere else, as to another package, a function value or
-// another variable.
+// fd that no code can write in a call of fd, nor the memory behind them: fd, and
+// each function of the package that gets p from it, only reads the field. It is a
+// field of a basic type, a //lean:reads slice, which has its own checks of the
+// elements (readfield.go), or a pointer of which each use reads a value of a basic
+// type behind it, so that the memory gets no other name. The model gives such a field
+// back as it was also without a panic. It is empty if p goes anywhere else, as to another package, a function value or
+// another variable, or if a trusted function takes an address in the struct, itself or in
+// a function that it calls: with unsafe or in assembly, it reaches each field.
 func (t *translator) keptFields(fd *ast.FuncDecl, p *types.Var) map[*types.Var]bool {
 	ptr, ok := types.Unalias(p.Type()).(*types.Pointer)
 	if !ok {
@@ -787,36 +849,45 @@ func (t *translator) keptFields(fd *ast.FuncDecl, p *types.Var) map[*types.Var]b
 	}
 	kept := map[*types.Var]bool{}
 	for i := 0; i < st.NumFields(); i++ {
-		if _, ok := st.Field(i).Type().Underlying().(*types.Basic); ok {
+		switch st.Field(i).Type().Underlying().(type) {
+		case *types.Basic, *types.Pointer:
 			kept[st.Field(i).Origin()] = true
+		case *types.Slice:
+			kept[st.Field(i).Origin()] = t.isReadField(st.Field(i))
 		}
 	}
-	seen := map[*types.Var]bool{}
-	var visit func(fd *ast.FuncDecl, p *types.Var) bool
-	visit = func(fd *ast.FuncDecl, p *types.Var) bool {
-		if seen[p] {
-			return true
-		}
-		seen[p] = true
+	type use struct {
+		p       *types.Var
+		trusted bool // a trusted function called the function, or it is one
+	}
+	seen := map[use]bool{}
+	var visit func(fd *ast.FuncDecl, p *types.Var, trusted bool) bool
+	visit = func(fd *ast.FuncDecl, p *types.Var, trusted bool) bool {
 		if fd == nil || fd.Body == nil {
 			return false
 		}
+		trusted = trusted || docHas(fd.Doc, "//lean:trusted")
+		if seen[use{p, trusted}] {
+			return true
+		}
+		seen[use{p, trusted}] = true
+		callee := func(fd *ast.FuncDecl, p *types.Var) bool { return visit(fd, p, trusted) }
 		ok := true
-		var path []ast.Node // the nodes around n, without parentheses
+		var path []ast.Node // the nodes around n
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			if n == nil {
 				path = path[:len(path)-1]
 				return true
 			}
 			if id, isID := n.(*ast.Ident); isID && t.info.Uses[id] == types.Object(p) {
-				ok = ok && t.keepsIn(id, path, kept, visit)
+				ok = ok && t.keepsIn(id, path, kept, callee) && !(trusted && t.addressIn(id, path))
 			}
 			path = append(path, n)
 			return true
 		})
 		return ok
 	}
-	if !visit(fd, p) {
+	if !visit(fd, p, false) {
 		return nil
 	}
 	return kept
@@ -854,7 +925,9 @@ func (t *translator) keepsIn(id *ast.Ident, path []ast.Node, kept map[*types.Var
 			return false
 		}
 		if _, ptr := types.Unalias(ps[k].Type()).(*types.Pointer); !ptr {
-			return k == 0 && sig.Recv() != nil && !types.IsInterface(ps[k].Type()) // *p is copied
+			// *p is copied, and the copy has the same pointers.
+			maps.DeleteFunc(kept, func(v *types.Var, _ bool) bool { return isPointerType(v.Type()) })
+			return k == 0 && sig.Recv() != nil && !types.IsInterface(ps[k].Type())
 		}
 		return visit(t.declOf(fn), ps[k])
 	}
@@ -880,20 +953,83 @@ func (t *translator) keepsIn(id *ast.Ident, path []ast.Node, kept map[*types.Var
 			return ok && call.Fun == e && arg(call, -1)
 		}
 		read := true
+		if v := sel.Obj().(*types.Var); isPointerType(v.Type()) {
+			// Go to the value that the code reads behind the pointer.
+		behind:
+			for {
+				switch y := outer.(type) {
+				case *ast.StarExpr:
+				case *ast.SelectorExpr:
+					if t.info.Selections[y].Kind() != types.FieldVal {
+						break behind
+					}
+				case *ast.IndexExpr:
+					if y.X != e {
+						break behind
+					}
+				default:
+					break behind
+				}
+				outer, e = up(outer.(ast.Expr))
+			}
+			_, read = t.typeOf(e).Underlying().(*types.Basic)
+		}
 		switch y := outer.(type) {
 		case *ast.AssignStmt:
-			read = !slices.Contains(y.Lhs, e)
+			read = read && !slices.Contains(y.Lhs, e)
 		case *ast.IncDecStmt, *ast.SelectorExpr:
 			read = false // a method of the type of the field can write it
 		case *ast.RangeStmt:
-			read = y.Key != e && y.Value != e
+			read = read && y.Key != e && y.Value != e
 		case *ast.UnaryExpr:
-			read = y.Op != token.AND
+			read = read && y.Op != token.AND
 		}
 		if !read {
 			delete(kept, sel.Obj().(*types.Var).Origin())
 		}
 		return true
+	}
+	return false
+}
+
+// addressIn tells if the use of a pointer parameter, with the nodes around it,
+// takes the address of a part of the struct behind it: &p.f, p.f[:] of an array, or
+// p.f.m(). An address in other memory, as &p.s[i] of a slice, is not one.
+func (t *translator) addressIn(id *ast.Ident, path []ast.Node) bool {
+	var e ast.Expr = id
+	// inside tells if a part of e is in the struct.
+	inside := func() bool {
+		if ast.Unparen(e) == id {
+			return true
+		}
+		switch t.typeOf(e).Underlying().(type) {
+		case *types.Struct, *types.Array:
+			return true
+		}
+		return false
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		switch x := path[i].(type) {
+		case *ast.ParenExpr:
+		case *ast.UnaryExpr:
+			return x.Op == token.AND
+		case *ast.SliceExpr:
+			return x.X == e && inside()
+		case *ast.SelectorExpr:
+			if t.info.Selections[x].Kind() != types.FieldVal {
+				return path[i] != path[len(path)-1] // p.m() is a call with p
+			}
+			if !inside() {
+				return false
+			}
+		case *ast.IndexExpr:
+			if x.X != e || !inside() {
+				return false
+			}
+		default:
+			return false
+		}
+		e = path[i].(ast.Expr)
 	}
 	return false
 }
