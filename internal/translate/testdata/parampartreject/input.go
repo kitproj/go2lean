@@ -77,6 +77,26 @@ func Copy(a, c []int) []int { b := a[1:]; copy(b, c); return b }
 
 func Deferred(a []int) []int { b := a[1:]; defer set(b, b); return b }
 
+// A write of other memory in the same function, before the return.
+func WriterField(t *T, a []int) []int {
+	t.s = nil
+	a = a[1:]
+	return a
+}
+
+func WriterMap(m map[int]int, a []int) []int {
+	m[1] = 2
+	a = a[1:]
+	return a
+}
+
+// A copy of a parameter that the function writes before.
+func WriterCopy(a []int) int {
+	a[0] = 1
+	b := a
+	return b[0]
+}
+
 func Rows(a [][]int) [][]int { a = a[1:]; return a }
 
 var table = []int{1, 2, 3}
