@@ -170,7 +170,9 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 		if isChan(t.typeOf(e)) {
 			return !b.isFresh(v) && !isChan(v.Type())
 		}
-		return t.sharedPlace(e) && !b.isFresh(v)
+		// A pointer or a sync.Locker can be another name for a shared mutex.
+		_, value := t.typeOf(e).Underlying().(*types.Struct)
+		return (!value || t.sharedPlace(e)) && !b.isFresh(v)
 	}
 	called := map[ast.Node]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
@@ -261,7 +263,11 @@ func (t *translator) acquired(c *ast.CallExpr) (m ast.Expr, guards bool) {
 		return sel.X, guards
 	}
 	if len(c.Args) > 0 {
-		return c.Args[0], guards // atomic.LoadInt32(&x), or (*sync.Mutex).Lock(&mu)
+		// atomic.LoadInt32(&x), or (*sync.Mutex).Lock(&mu)
+		if u, ok := ast.Unparen(c.Args[0]).(*ast.UnaryExpr); ok && u.Op == token.AND {
+			return u.X, guards
+		}
+		return c.Args[0], guards
 	}
 	return nil, false
 }
