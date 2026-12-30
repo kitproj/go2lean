@@ -92,6 +92,39 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"stat of a path value", "x := r.PathValue(\"a\"); _, _ = os.Stat(x)"},
 		{"set a path value", "r.SetPathValue(\"a\", \"b\")"},
 		{"index of a path value", "x := r.PathValue(\"a\"); w.Write([]byte(x[1:]))"},
+		{"open a computed path", "f, _ := os.Open(message()); f.Close()"},
+		{"open a path value", "x := r.PathValue(\"a\"); f, _ := os.Open(x); f.Close()"},
+		{"open to write", "f, _ := os.OpenFile(\"x\", os.O_RDWR, 0); f.Close()"},
+		{"write a file", "f, _ := os.Open(\"x\"); f.Write([]byte(\"x\"))"},
+		{"open into a captured file", "var e error; captured2, e = os.Open(\"x\"); _ = e"},
+		{"file in another variable", "f, _ := os.Open(\"x\"); g := f; g.Close()"},
+		{"file escapes", "f, _ := os.Open(\"x\"); file = f"},
+		{"change a file", "f, _ := os.Open(\"x\"); f = file; f.Close()"},
+		{"close another file", "file.Close()"},
+		{"defer close of another file", "defer file.Close()"},
+		{"defer code", "defer func() { counter++ }()"},
+		{"go close", "f, _ := os.Open(\"x\"); go f.Close()"},
+		{"seek with a call", "f, _ := os.Open(\"x\"); _, _ = f.Seek(int64(len(message())), 0)"},
+		{"seek position", "f, _ := os.Open(\"x\"); n, _ := f.Seek(0, 0); if n == 0 { return }"},
+		{"file name", "f, _ := os.Open(\"x\"); w.Write([]byte(f.Name()))"},
+		{"scan standard input", "s := bufio.NewScanner(os.Stdin); for s.Scan() { }"},
+		{"scan another file", "s := bufio.NewScanner(file); for s.Scan() { }"},
+		{"scan a captured scanner", "for scan.Scan() { }"},
+		{"text of a captured scanner", "x := scan.Text(); w.Write([]byte(x))"},
+		{"error of a captured scanner", "e := scan.Err(); if e != nil { return }"},
+		{"split function", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); s.Split(split)"},
+		{"scanner buffer", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); s.Buffer(nil, 1)"},
+		{"bytes of a scanner", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); w.Write(s.Bytes())"},
+		{"negated scan", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); for !s.Scan() { }"},
+		{"scan in an if", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); if s.Scan() { return }"},
+		{"scan error identity", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); if s.Err() == bufio.ErrTooLong { return }"},
+		{"init with an effect", "if counter++; counter > 0 { return }"},
+		{"init of a captured error", "if _, captured = w.Write([]byte(\"x\")); captured != nil { return }"},
+		{"init of a captured error with another test", "_, e := w.Write([]byte(\"x\")); if _, captured = w.Write([]byte(\"x\")); e != nil { return }"},
+		{"seek another file", "_, _ = file.Seek(0, 0)"},
+		{"init ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { if _, e = w.Write([]byte(\"y\")); e == nil { }; http.Error(w, e.Error(), 500) }"},
+		{"open ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { f, e2 := os.Open(\"x\"); f.Close(); if e2 == nil { http.Error(w, e2.Error(), 500) } }"},
+		{"scan loop ends a guard", "f, e := os.Open(\"x\"); s := bufio.NewScanner(f); if e != nil { for s.Scan() { http.Error(w, e.Error(), 500); _, e = w.Write([]byte(\"y\")) } }"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -102,6 +135,10 @@ import "fmt"
 import "os"
 import "time"
 import "context"
+import "bufio"
+var file *os.File
+var scan *bufio.Scanner
+func split(d []byte, end bool) (int, []byte, error) { status++; return 0, nil, nil }
 func delay() time.Duration { status++; return 1 }
 func (fakeOS) After(int) chan int { status++; return nil }
 var global error
@@ -124,6 +161,8 @@ func Run() {
 	events := make(chan int)
 	base := context.Background()
 	_, _ = events, base
+	var captured2 *os.File
+	_ = captured2
 	m := http.NewServeMux()
 `)
 	first := strings.Count(src.String(), "\n") + 1

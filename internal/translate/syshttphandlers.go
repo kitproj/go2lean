@@ -27,14 +27,17 @@ type sysHTTPHandler struct {
 	writer *types.Var
 	req    *types.Var
 	done   int
-	// The error of a write or of os.Stat, in a variable of the handler,
-	// can only be tested against nil. The local of the model is a boolean
+	// The error of a write or of a use of a file, in a variable of the
+	// handler, can only be tested against nil. The local of the model is a boolean
 	// (1 for a non-nil error), not an error value that the program can
 	// compare with other errors. An assignment changes it.
 	errs map[types.Object]int
 	// The strings of the request, in variables of the handler that nothing
 	// assigns again. The model does not know the text.
 	texts map[types.Object]bool
+	// The files that the handler opened and the scanners on them, in
+	// variables that nothing assigns again. No other code has them.
+	files, scanners map[types.Object]bool
 	// The labels of break and continue, for the loops and selects around
 	// the statement. A select has no continue (0).
 	around []loopLabels
@@ -49,6 +52,7 @@ func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 		done:    sf.newLabel(),
 		errs:    map[types.Object]int{},
 		texts:   map[types.Object]bool{},
+		files:   map[types.Object]bool{}, scanners: map[types.Object]bool{},
 	}
 	first := sf.tmp()
 	h.body(lit.Body.List, nil)
@@ -178,18 +182,66 @@ func (h *sysHTTPHandler) flush(c *ast.CallExpr) bool {
 	return path == "net/http" && name == "Flusher" && !ptr
 }
 
-// pathValue matches x := r.PathValue("name") with a new x.
-func (h *sysHTTPHandler) pathValue(s *ast.AssignStmt) bool {
+// fresh matches x := r.PathValue("name"), x := s.Text() for a scanner s and
+// x := bufio.NewScanner(f) for a file f, with a new x. A nil f is no panic: its
+// Read gives an error.
+func (h *sysHTTPHandler) fresh(s *ast.AssignStmt) bool {
 	if s.Tok != token.DEFINE || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
 		return false
 	}
 	id, _ := s.Lhs[0].(*ast.Ident)
 	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-	if id == nil || !ok || len(c.Args) != 1 || h.variable(h.method(c, "PathValue")) != h.req || !h.constText(c.Args[0]) {
+	if id == nil || !ok {
 		return false
 	}
-	h.texts[h.t.info.Defs[id]] = true
+	x := h.t.info.Defs[id]
+	switch {
+	case len(c.Args) == 1 && h.variable(h.method(c, "PathValue")) == h.req && h.constText(c.Args[0]):
+		h.texts[x] = true
+	case h.scanners[h.variable(h.method(c, "Text"))]:
+		h.texts[x] = true
+	case len(c.Args) == 1 && isPkgFunc(h.t.info, c, "bufio", "NewScanner") && h.files[h.variable(c.Args[0])]:
+		h.scanners[x] = true
+	default:
+		return false
+	}
 	return true
+}
+
+// open matches f, err := os.Open("path") with a new f, and rejects a path that
+// is not a constant. The
+// file is only read. Its methods give an error if f is nil, and do not panic.
+func (h *sysHTTPHandler) open(s *ast.AssignStmt) bool {
+	if s.Tok != token.DEFINE || len(s.Lhs) != 2 || len(s.Rhs) != 1 {
+		return false
+	}
+	id, _ := s.Lhs[0].(*ast.Ident)
+	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+	if id == nil || id.Name == "_" || !ok || len(c.Args) != 1 || !isPkgFunc(h.t.info, c, "os", "Open") {
+		return false
+	}
+	f := h.t.info.Defs[id]
+	if f == nil || !h.setErr(s, s.Lhs[1], c) {
+		return false
+	}
+	if !h.constText(c.Args[0]) {
+		// Go on with f, so that its uses are no errors of their own.
+		h.errorf(c.Args[0], "this HTTP handler statement (os.Open of a path that is not a constant)")
+	}
+	h.files[f] = true
+	return true
+}
+
+// close matches f.Close() for a file f of the handler. A second one is only an
+// error.
+func (h *sysHTTPHandler) close(c *ast.CallExpr) bool {
+	return h.files[h.variable(h.method(c, "Close"))]
+}
+
+// seek matches f.Seek(offset, whence) with constants.
+func (h *sysHTTPHandler) seek(c *ast.CallExpr) bool {
+	return len(c.Args) == 2 && h.files[h.variable(h.method(c, "Seek"))] &&
+		h.t.info.Types[c.Args[0]].Value != nil && h.t.info.Types[c.Args[1]].Value != nil
 }
 
 // wait matches <-r.Context().Done() and <-time.After(d) with a constant d. The
@@ -244,10 +296,16 @@ func (h *sysHTTPHandler) sel(s *ast.SelectStmt, nonnil types.Object) bool {
 	return true
 }
 
-// loop translates for { … }.
+// loop translates for { … } and for s.Scan() { … }. A scan can find a line or
+// the end each time.
 func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
-	if s.Init != nil || s.Cond != nil || s.Post != nil {
+	if s.Init != nil || s.Post != nil {
 		return false
+	}
+	if s.Cond != nil {
+		if c, ok := ast.Unparen(s.Cond).(*ast.CallExpr); !ok || !h.scanners[h.variable(h.method(c, "Scan"))] {
+			return false
+		}
 	}
 	if nonnil != nil && h.assigns(s, nonnil) {
 		nonnil = nil // from the second iteration on, it can be nil
@@ -259,6 +317,9 @@ func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
 	// so that the model does not run a loop with no other one to the end of
 	// its fuel (Conc.runLocal).
 	h.emit(s, fmt.Sprintf(".recv (.lit 0) %d %d", h.tmp(), h.tmp()))
+	if s.Cond != nil {
+		h.either(s.Cond, end)
+	}
 	h.around = append(h.around, loopLabels{brk: end, cont: cont})
 	h.body(s.Body.List, nonnil)
 	h.around = h.around[:len(h.around)-1]
@@ -287,24 +348,36 @@ func (h *sysHTTPHandler) jump(s *ast.BranchStmt) bool {
 	return false
 }
 
+// assign matches _, err := e, _, err = e and err := s.Err(), for the calls
+// whose result a handler can only test for an error.
 func (h *sysHTTPHandler) assign(s *ast.AssignStmt) bool {
-	if len(s.Lhs) != 2 || len(s.Rhs) != 1 {
+	if len(s.Rhs) != 1 {
 		return false
 	}
-	n, _ := ast.Unparen(s.Lhs[0]).(*ast.Ident)
-	err, _ := ast.Unparen(s.Lhs[1]).(*ast.Ident)
 	c, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-	if n == nil || n.Name != "_" || err == nil || !ok || !h.write(c) && !h.stat(c) {
+	if !ok {
+		return false
+	}
+	switch len(s.Lhs) {
+	case 1:
+		return h.scanners[h.variable(h.method(c, "Err"))] && h.setErr(s, s.Lhs[0], c)
+	case 2:
+		n, _ := ast.Unparen(s.Lhs[0]).(*ast.Ident)
+		return n != nil && n.Name == "_" && (h.write(c) || h.stat(c) || h.seek(c)) && h.setErr(s, s.Lhs[1], c)
+	}
+	return false
+}
+
+// setErr gives the variable lhs of the assignment s the unknown error of c.
+func (h *sysHTTPHandler) setErr(s *ast.AssignStmt, lhs ast.Expr, c *ast.CallExpr) bool {
+	err, _ := ast.Unparen(lhs).(*ast.Ident)
+	if err == nil {
 		return false
 	}
 	if err.Name == "_" {
 		return true
 	}
-	if s.Tok == token.DEFINE {
-		obj := h.t.info.Defs[err]
-		if obj == nil {
-			return false
-		}
+	if obj := h.t.info.Defs[err]; obj != nil {
 		h.errs[obj] = h.choiceVar(c)
 		return true
 	}
@@ -335,8 +408,13 @@ func (h *sysHTTPHandler) assigns(st ast.Stmt, obj types.Object) bool {
 func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 	test, ok := ast.Unparen(s.Cond).(*ast.BinaryExpr)
 	other, _ := s.Else.(*ast.BlockStmt)
-	if !ok || s.Init != nil || s.Else != nil && other == nil || !isNil(h.t.info, test.Y) {
+	if !ok || s.Else != nil && other == nil || !isNil(h.t.info, test.Y) {
 		return false
+	}
+	if s.Init != nil {
+		if init, ok := s.Init.(*ast.AssignStmt); !ok || !h.assign(init) {
+			return false
+		}
 	}
 	err := h.variable(test.X)
 	v, ok := h.errs[err]
@@ -378,12 +456,16 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 			h.jmp(s, h.done)
 			continue
 		case *ast.ExprStmt:
-			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c)) || h.wait(s) {
+			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c) || h.close(c)) || h.wait(s) {
 				continue
 			}
 		case *ast.AssignStmt:
-			if h.assign(s) || h.pathValue(s) {
+			if h.assign(s) || h.open(s) || h.fresh(s) {
 				continue
+			}
+		case *ast.DeferStmt:
+			if h.close(s.Call) {
+				continue // it runs when the handler has no more effects
 			}
 		case *ast.IfStmt:
 			if h.branch(s) {
@@ -402,6 +484,6 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a local error of a write or of os.Stat tested against nil, for with no condition, a wait for r.Context().Done() or time.After, break, continue and return)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue and return)")
 	}
 }
