@@ -34,6 +34,7 @@ This was reported upstream in [joho/godotenv#310](https://github.com/joho/godote
 
 - **The error of a simple line.** Go returns no error. `parseBytes` finds the end of the input with `cutset == nil`, and the model does not know if an empty slice is nil, so the theorem claims only the map.
 - **Quotes, comments, `export`, `\r\n`, escapes and variables**, other than that the call ends as above. The value that they give is not specified. `probes.txt` and `run-diff` compare some of them with Go: that is a test, not a proof.
+- **Reading back what `Marshal` writes.** It is false for some values, such as one that ends in `\` ([#759](https://github.com/kitproj/go2lean/issues/759)).
 - **An input that is not a simple line**: which inputs are accepted, and which error an input gives.
 - **Files and the environment**: `Load`, `Overload`, `Read`, `Parse`, `Exec`, `Write` and `Marshal`.
 - The time and the memory that a call uses.
