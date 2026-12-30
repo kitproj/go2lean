@@ -426,10 +426,20 @@ func (p *project) check(pkgs []*goPackage, stdout, stderr io.Writer) error {
 			if d := displayPath(p.dir); d != "." {
 				name = d + ": " + name
 			}
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w%s", name, err, killedHint(err))
 		}
 	}
 	return nil
+}
+
+// killedHint says why the system can have killed a command, if it did: the exit
+// status alone (137) does not tell a user that the memory was full (issue #1554).
+func killedHint(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 137 && exit.String() != "signal: killed" {
+		return ""
+	}
+	return " (the system killed it: it is likely that there was not enough memory. The axiom check of a small package needs about 4 GB. Run one check at a time, or check fewer packages)"
 }
 
 // lockedWriter holds mu while it writes to w.

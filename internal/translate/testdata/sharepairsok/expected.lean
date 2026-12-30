@@ -667,4 +667,42 @@ abbrev SwapTwo.spec : Prop :=
   ∀ (i : Int64) (j : Int64),
     ⦃ (((0 ≤ i.toInt) ∧ (i.toInt < 2)) ∧ (0 ≤ j.toInt)) ∧ (j.toInt < 2) ⦄ SwapTwo i j ⦃ fun _ => True ⦄
 
+/-- `func tailApart() [][]int` (input.go:378) -/
+def tailApart : GoM (Slice (Slice Int64)) := do
+  let t : (Slice (Slice Int64)) := (← (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64))] : (Slice (Slice Int64))).slice 1 (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64))] : (Slice (Slice Int64))).len)
+  return t
+
+/-- The contract of `tailApart`. -/
+abbrev tailApart.spec : Prop :=
+  ⦃ True ⦄ tailApart ⦃ fun _ => True ⦄
+
+/-- `func TailApart() int` (input.go:381) -/
+def TailApart : GoM Int64 := do
+  let mut t : (Slice (Slice Int64)) := (← tailApart)
+  t ← Slice.modify t 0 (fun s0 => s0.set 0 5)
+  return (← (← t.get 1).get 0)
+
+/-- The contract of `TailApart`. -/
+abbrev TailApart.spec : Prop :=
+  ⦃ True ⦄ TailApart ⦃ fun _ => True ⦄
+
+/-- `func tailRead() [][]int` (input.go:387) -/
+def tailRead : GoM (Slice (Slice Int64)) := do
+  let s : (Slice Int64) := (← (Slice.make 2 : GoM (Slice Int64)))
+  let t : (Slice (Slice Int64)) := (← (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), s, s] : (Slice (Slice Int64))).slice 1 (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), s, s] : (Slice (Slice Int64))).len)
+  return t
+
+/-- The contract of `tailRead`. -/
+abbrev tailRead.spec : Prop :=
+  ⦃ True ⦄ tailRead ⦃ fun _ => True ⦄
+
+/-- `func TailRead() int` (input.go:394) -/
+def TailRead : GoM Int64 := do
+  let t : (Slice (Slice Int64)) := (← tailRead)
+  return (← (← t.get 1).get 0)
+
+/-- The contract of `TailRead`. -/
+abbrev TailRead.spec : Prop :=
+  ⦃ True ⦄ TailRead ⦃ fun _ => True ⦄
+
 end sharepairsok
