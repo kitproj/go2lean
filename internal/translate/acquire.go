@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -60,7 +61,7 @@ func (f *funcCtx) checkAcquires() {
 func (t *translator) calledBy(n ast.Node) []*types.Func {
 	switch n := n.(type) {
 	case *ast.CallExpr:
-		return t.argMethods(n)
+		return t.libraryCallees(n)
 	case *ast.Ident:
 		fn, ok := t.info.Uses[n].(*types.Func)
 		if !ok {
@@ -74,6 +75,36 @@ func (t *translator) calledBy(n ast.Node) []*types.Func {
 		}
 	}
 	return nil
+}
+
+// libraryCallees gives the methods of the program that the library calls in the call c, because
+// an argument has them. If the argument is an interface, these are the methods of the
+// interface, and those that the library asks a value for (libraryCalls).
+func (t *translator) libraryCallees(c *ast.CallExpr) (out []*types.Func) {
+	fn := t.callee(c)
+	if tv := t.info.Types[c.Fun]; tv.IsType() || tv.IsBuiltin() || fn == nil || fn.Pkg() == t.pkg || !t.takesInterface(c) {
+		return nil
+	}
+	for _, a := range recvArgs(t, c) {
+		ty := t.typeOf(a)
+		if ty == nil || isNil(t.info, a) {
+			continue
+		}
+		t.dynMethods(ty, func(m *types.Func) { out = append(out, m) })
+		if i, ok := ty.Underlying().(*types.Interface); ok {
+			names := maps.Clone(libraryCalls)
+			for _, name := range []string{"Len", "Less", "Swap", "Read", "Write", "Set", "Lock", "Unlock"} {
+				delete(names, name) // only through an interface that has them
+			}
+			for m := range i.Methods() {
+				names[m.Name()] = true
+			}
+			for name := range names {
+				out = append(out, t.namedMethods(name)...)
+			}
+		}
+	}
+	return out
 }
 
 // acquires tells if the function fn of the program can acquire something and go2lean does not
@@ -132,10 +163,16 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 			if place, _ := t.guardedStruct(e); guards && place != nil {
 				return false // the struct is new after the call: see callUse
 			}
-			return trusted || ast.Unparen(e) != ast.Expr(identOf(ast.Unparen(e)))
+			// The translated code has no channel, so a parameter is one of a trusted function.
+			_, whole := ast.Unparen(e).(*ast.Ident)
+			return !whole || trusted && !isChan(v.Type())
 		}
-		return !b.isFresh(v) && !isChan(v.Type())
+		if isChan(t.typeOf(e)) {
+			return !b.isFresh(v) && !isChan(v.Type())
+		}
+		return t.sharedPlace(e) && !b.isFresh(v)
 	}
+	called := map[ast.Node]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		e, ok := n.(ast.Expr)
 		if !ok || found {
@@ -145,8 +182,19 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 			if _, unknown := t.acquireHavoc(c); unknown && !trusted {
 				found = true
 			}
-			if m, guards := t.acquired(c); m != nil && foreign(m, guards) {
+			m, guards := t.acquired(c)
+			if m != nil && foreign(m, guards) {
 				found = found || trusted || !guards
+			}
+			called[ast.Unparen(c.Fun)] = m != nil
+		}
+		if sel, ok := e.(*ast.SelectorExpr); ok && !called[sel] {
+			// f := m.Lock, or (*sync.Mutex).Lock
+			if fn, ok := t.info.Uses[sel.Sel].(*types.Func); ok {
+				if does, _ := acquireFunc(fn); does {
+					s := t.info.Selections[sel]
+					found = found || s == nil || s.Kind() != types.MethodVal || foreign(sel.X, false)
+				}
 			}
 		}
 		if tv := t.info.Types[e]; tv.IsValue() && isChan(tv.Type) {
@@ -202,47 +250,52 @@ func rootOf(info *types.Info, e ast.Expr) *types.Var {
 // acquires, or nil. guards tells if go2lean takes it to guard the struct that holds it.
 func (t *translator) acquired(c *ast.CallExpr) (m ast.Expr, guards bool) {
 	fn := t.callee(c)
-	if fn == nil || fn.Pkg() == nil {
+	if fn == nil {
 		return nil, false
 	}
-	recv := fn.Type().(*types.Signature).Recv()
-	var on ast.Expr
-	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
-		on = sel.X
-	} else if len(c.Args) > 0 {
-		on = c.Args[0] // atomic.LoadInt32(&x), or (*sync.Mutex).Lock(&mu)
+	does, guards := acquireFunc(fn)
+	if !does {
+		return nil, false
 	}
-	switch fn.Pkg().Path() {
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil && t.info.Selections[sel].Kind() == types.MethodVal {
+		return sel.X, guards
+	}
+	if len(c.Args) > 0 {
+		return c.Args[0], guards // atomic.LoadInt32(&x), or (*sync.Mutex).Lock(&mu)
+	}
+	return nil, false
+}
+
+// acquireFunc tells if the function fn of the library acquires its receiver or its first
+// argument, or waits for it, and if go2lean takes that to guard the struct that holds it.
+func acquireFunc(fn *types.Func) (does, guards bool) {
+	recv := fn.Type().(*types.Signature).Recv()
+	switch pathOf(fn) {
 	case "sync":
 		if recv == nil {
-			return nil, false
+			return false, false
 		}
 		switch _, name, _ := sysNamed(recv.Type()); name {
 		case "Mutex", "RWMutex", "Locker":
-			if strings.HasSuffix(fn.Name(), "Unlock") {
-				return nil, false
-			}
-			return on, true
+			return fn.Name() != "RLocker" && !strings.HasSuffix(fn.Name(), "Unlock"), true
 		case "Map":
-			if slices.Contains([]string{"Store", "Delete", "Clear"}, fn.Name()) {
-				return nil, false
-			}
-			return on, true
-		case "WaitGroup", "Cond":
-			if fn.Name() == "Wait" {
-				return on, false
-			}
+			return !slices.Contains([]string{"Store", "Delete", "Clear"}, fn.Name()), true
 		case "Once":
-			return on, false
+			return true, true
+		case "WaitGroup", "Cond":
+			return fn.Name() == "Wait", false
 		}
 	case "sync/atomic":
-		if !strings.HasPrefix(fn.Name(), "Store") {
-			return on, true
-		}
+		return !strings.HasPrefix(fn.Name(), "Store"), true
 	case "golang.org/x/sync/errgroup":
-		if fn.Name() == "Wait" {
-			return on, false
-		}
+		return fn.Name() == "Wait", false
 	}
-	return nil, false
+	return false, false
+}
+
+func pathOf(fn *types.Func) string {
+	if fn.Pkg() == nil {
+		return ""
+	}
+	return fn.Pkg().Path()
 }
