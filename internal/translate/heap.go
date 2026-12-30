@@ -451,6 +451,29 @@ func (t *translator) needsPointerIdentity(ty types.Type, typeParam bool) bool {
 	return false
 }
 
+// comparesInterface tells if == on ty compares an interface value: ty is an
+// interface, or an array or a struct with one in it. A type parameter is not
+// one.
+func (t *translator) comparesInterface(ty types.Type) bool {
+	ty = types.Unalias(t.substType(ty))
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return u.Len() != 0 && t.comparesInterface(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if t.comparesInterface(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkHeapUses rejects the uses of the heap that the model does not have:
 // in a function literal (it is in GoM), a function of the heap as a value,
 // and a slice or a map of a node in a place other than an index, len,
