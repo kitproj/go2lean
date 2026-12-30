@@ -227,6 +227,84 @@ again:
 }`},
 		{"many-pairs", "type big struct {\n" + fields.String() + "}\n//lean:trusted\nfunc Many(b, c *big, n int) *big {\nfor range n {\nfor range n {\n" +
 			sets.String() + takes.String() + "}\n}\nreturn c\n}"},
+		// Methods that write a type with pointers to its own type, as those of the
+		// Command of cobra do: the summaries have many pairs of its parts (#1605).
+		{"own-type", `type Set struct {
+	actual, formal map[string]*Flag
+	sorted         []*Flag
+	norm           func(string) string
+}
+
+type Flag struct {
+	name string
+	vals []string
+}
+
+type Cmd struct {
+	parent *Cmd
+	kids   []*Cmd
+	help   *Cmd
+	args   []string
+	set0   *Set
+	set1   *Set
+}
+
+//lean:trusted
+func (s *Set) Add(f *Flag) {
+	s.formal[f.name] = f
+	s.sorted = append(s.sorted, f)
+}
+
+//lean:trusted
+func (s *Set) Join(o *Set) {
+	for _, f := range o.sorted {
+		s.Add(f)
+	}
+}
+
+//lean:trusted
+func (c *Cmd) Set0() *Set {
+	if c.set0 == nil {
+		c.set0 = &Set{}
+	}
+	if c.parent != nil {
+		c.set0.Join(c.parent.Set1())
+	}
+	return c.set0
+}
+
+//lean:trusted
+func (c *Cmd) Set1() *Set {
+	if c.set1 == nil {
+		c.set1 = &Set{}
+	}
+	if c.parent != nil {
+		c.set1.Join(c.parent.Set0())
+	}
+	return c.set1
+}
+
+//lean:trusted
+func (c *Cmd) Child(k *Cmd) {
+	k.parent = c
+	c.kids = append(c.kids, k)
+	c.help = k
+}
+
+//lean:trusted
+func (c *Cmd) Run0(k *Cmd) {
+	c.Child(k)
+	c.Set0().Join(k.Set0())
+	c.Set1().Join(k.Set1())
+}
+
+//lean:trusted
+func (c *Cmd) Run1(k *Cmd) {
+	c.Child(k)
+	c.Set0().Join(k.Set1())
+	c.Set1().Join(k.Set0())
+	k.Run0(c.help)
+}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()

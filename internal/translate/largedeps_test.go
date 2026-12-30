@@ -157,7 +157,8 @@ func TestShareSumsReplay(t *testing.T) {
 			if whole {
 				tr.shareSums.run(slices.Clone(tr.shareSums.funcs))
 			}
-			sum, _ := tr.shareSums.ofKey("vals")
+			tr.shareSums.ofKey("vals")
+			sum := tr.shareSums.byKey["vals"].last().sum
 			exact := false
 			for _, r := range sum.sorted() {
 				exact = exact || r.exact
