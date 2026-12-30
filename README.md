@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit). The five below count towards the 20.
+- **MVP: useful on popular Go libraries.** That means 20 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit). The six below count towards the 20.
 - **GA: the rest.** Five more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today.
@@ -137,6 +137,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`Masterminds/semver`](corpus/masterminds-semver/README.md) v3.5.0 | `NewVersion` never panics, with the default settings of the package. `Compare` is a total order on versions with a valid prerelease, and ignores the metadata |
 | [`dustin/go-humanize`](corpus/go-humanize/README.md) v1.1.0 | `ParseBytes` never panics on a string of at most 2^60 bytes, and round-trips on whole units |
 | [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
+| [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
