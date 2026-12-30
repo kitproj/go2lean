@@ -167,3 +167,54 @@ func main() {
 		t.Fatalf("translate = %v, want rejection of the standard-file overwrite in the importer", err)
 	}
 }
+
+// TestHTTPSystemHookInOtherModule uses a hook in a package of another module that
+// the server does not import (issue #1477). It counts if one program can have both.
+func TestHTTPSystemHookInOtherModule(t *testing.T) {
+	const evil = `package evil
+import "log"
+type writer struct{}
+func (writer) Write([]byte) (int, error) { panic("writer") }
+func init() { log.SetOutput(writer{}) }
+`
+	const blank = "package mid\nimport _ \"example.com/evil\"\n"
+	const mainBoth = "package main\nimport (\n_ \"example.com/m/app\"\n_ \"example.com/mid\"\n)\nfunc main() {}\n"
+	for _, tc := range []struct {
+		name, evil, mid, midTagged, main, tool, want string
+	}{
+		{"only main imports it", evil, blank, "", mainBoth, "", "log.SetOutput"},
+		{"slog", "package evil\nimport \"log/slog\"\nfunc Set(l *slog.Logger) { slog.SetDefault(l) }\n", blank, "", mainBoth, "", "log/slog.SetDefault"},
+		{"resolver", "package evil\nimport \"net\"\nfunc init() { net.DefaultResolver = nil }\n", blank, "", mainBoth, "", "net.DefaultResolver"},
+		{"default logger", "package evil\nimport \"log\"\nfunc L() *log.Logger { return log.Default() }\n", blank, "", mainBoth, "", "log.Default"},
+		{"behind a build tag", evil, "package mid\n", "//go:build special\n\n" + blank, mainBoth, "", "log.SetOutput"},
+		{"standard file", "package evil\nimport (\n\"log\"\n\"os\"\n)\nfunc init() { log.SetOutput(os.Stdout) }\n", blank, "", mainBoth, "", ""},
+		{"another program", evil, blank, "", "package main\nimport _ \"example.com/m/app\"\nfunc main() {}\n", "package main\nimport _ \"example.com/mid\"\nfunc main() {}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire (\nexample.com/mid v0.0.0\nexample.com/evil v0.0.0\n)\n" +
+					"replace example.com/mid => ./mid\nreplace example.com/evil => ./evil\n",
+				"app/server.go": "package app\nimport \"net/http\"\n" + httpSystemWithFreshServer,
+				"cmd/main.go":   tc.main,
+				"mid/go.mod":    "module example.com/mid\n\ngo 1.24\n\nrequire example.com/evil v0.0.0\n",
+				"mid/mid.go":    tc.mid,
+				"evil/go.mod":   "module example.com/evil\n\ngo 1.24\n",
+				"evil/evil.go":  tc.evil,
+			}
+			if tc.midTagged != "" {
+				files["mid/tagged.go"] = tc.midTagged
+			}
+			if tc.tool != "" {
+				files["tool/main.go"] = tc.tool
+			}
+			_, err := Dir(filepath.Join(writeFiles(t, files), "app"), Options{})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("translate: %v", err)
+				}
+			} else if want := "the package example.com/evil, which can be in one program with it and which refers to " + tc.want; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("translate = %v, want %q", err, want)
+			}
+		})
+	}
+}
