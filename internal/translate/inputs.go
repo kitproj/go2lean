@@ -32,8 +32,8 @@ import (
 // The comparison of a slice with nil is an input where an empty slice can be
 // nil or not (issue #948, slicenil.go): the model does not have the difference.
 //
-// The environment, the flags and os.Args are not inputs: they have one value
-// for the run (docs/trust.md).
+// The environment, the flags, os.Args, runtime.NumCPU and runtime.Version are
+// not inputs: they have one value for the run (docs/trust.md).
 
 // inputCall tells if c is a call of an input model.
 func (t *translator) inputCall(c *ast.CallExpr) bool {
@@ -61,7 +61,8 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 		switch fn.Pkg().Path() + "." + fn.Name() {
 		case "sync.poolGet", "sync.poolTable", "time.Now", "time.Since", "time.Until",
 			"os.Open", "os.Create", "os.OpenFile", "os.ReadFile", "os.WriteFile", "os.Stat",
-			"os.Chdir", "os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd", "path/filepath.Abs", "os.Getuid", "os.Getgid", "net.Interfaces":
+			"os.Chdir", "os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd", "path/filepath.Abs", "os.Getuid", "os.Getgid", "net.Interfaces",
+			"path/filepath.Glob", "os/exec.LookPath", "runtime/debug.Stack", "os.Chmod", "os.RemoveAll", "os.MkdirTemp":
 			return true
 		case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln", "io.WriteString", "io.Copy", "log.Flags", "log.Prefix", "log.Writer", "flag.NFlag",
 			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",
