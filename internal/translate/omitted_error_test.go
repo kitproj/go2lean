@@ -12,6 +12,7 @@ func TestOmittedErrorStore(t *testing.T) {
 	const (
 		bytes   = "type E struct{ b []byte }\n\nfunc (e E) Error() string { return string(e.b) }\n\n"
 		pointer = "type E struct{ n int }\n\nfunc (e *E) Error() string { return strconv.Itoa(e.n) }\n\n"
+		slice   = "type E []byte\n\nfunc (e E) Error() string { return string(e) }\n\n"
 		text    = "type E string\n\nfunc (e E) Error() string { return string(e) }\n\n"
 	)
 	for _, tc := range []struct {
@@ -35,6 +36,8 @@ func TestOmittedErrorStore(t *testing.T) {
 		{pointer + "func Set(e *E) { last = e }", true},
 		{pointer + "func Set() *E { e := &E{}; last = e; return e }", true},
 		{pointer + "func Set(err error) { last = err }", true},
+		{slice + "func Set(b []byte) { last = E(b) }", true},
+		{slice + "func Set(err error) { last = err }", true},
 
 		{bytes + "func Set(b []byte) { last = E{slices.Clone(b)} }", false},
 		{bytes + "func Set(b []byte) { last = E{[]byte(\"a\")} }", false},
