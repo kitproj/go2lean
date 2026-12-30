@@ -476,7 +476,7 @@ func (b *bodyFlow) ownSync(e ast.Expr) bool {
 	if ty == nil {
 		return false
 	}
-	if isNil(t.info, e) || !t.holdsSync(ty) && !holdsWord(ty) {
+	if isNil(t.info, e) || t.info.Types[e].IsType() || !t.holdsSync(ty) && !holdsWord(ty) {
 		return true
 	}
 	switch x := ast.Unparen(e).(type) {
