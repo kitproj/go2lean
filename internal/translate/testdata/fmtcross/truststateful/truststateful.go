@@ -32,3 +32,11 @@ func Inside() func() int { return func() int { return depstateful.Hook() } }
 //
 //lean:trusted
 func Now() func() int { n := depstateful.Hook(); return func() int { return n } }
+
+//lean:trusted
+func Bound() func() int { return depstateful.Held.Call }
+
+// Number calls the method only.
+//
+//lean:trusted
+func Number() func() int { n := depstateful.Held.Call(); return func() int { return n } }

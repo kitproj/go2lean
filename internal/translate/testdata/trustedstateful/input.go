@@ -110,14 +110,26 @@ func sum(g func(func(int) bool)) (n int) {
 // add gives g a function that writes the variables of add, and does not look at them.
 //
 //lean:trusted
-func add(g func(func(int) bool)) (n int, all []int, last int) {
+func add(g func(func(int) bool)) (n, count int, all []int, last int) {
 	g(func(x int) bool {
 		n += x
+		count++
 		all = append(all, x)
 		last = x
 		return true
 	})
-	return n, all, last
+	return n, count, all, last
+}
+
+// fresh gives a function with a new variable for each call.
+//
+//lean:trusted
+func fresh(g func(func(int))) func() int {
+	return func() int {
+		n := 0
+		g(func(x int) { n += x })
+		return n
+	}
 }
 
 //lean:trusted
@@ -147,6 +159,7 @@ func Uses() int {
 		n++
 	}
 	_ = values(s)
-	_, _, _ = add(func(yield func(int) bool) { _ = yield(1) })
+	n += fresh(func(add func(int)) { add(1) })()
+	_, _, _, _ = add(func(yield func(int) bool) { _ = yield(1) })
 	return n + sum(func(yield func(int) bool) { _ = yield(1) })
 }

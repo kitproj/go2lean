@@ -317,7 +317,7 @@ func (b *bodyFlow) onlyAdds(id *ast.Ident) bool {
 		return slices.Contains(p.Lhs, ast.Expr(id)) && slices.Contains([]token.Token{token.ASSIGN, token.ADD_ASSIGN, token.SUB_ASSIGN, token.MUL_ASSIGN}, p.Tok)
 	case *ast.CallExpr:
 		as, ok := b.parent[p].(*ast.AssignStmt)
-		if !ok || !isBuiltinCall(b.t.info, p, "append") || p.Args[0] != ast.Expr(id) || len(as.Lhs) != 1 || as.Tok != token.ASSIGN {
+		if !ok || !isBuiltinCall(b.t.info, p, "append") || len(as.Lhs) != 1 || as.Tok != token.ASSIGN {
 			return false
 		}
 		l, ok := as.Lhs[0].(*ast.Ident)

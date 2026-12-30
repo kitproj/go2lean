@@ -18,4 +18,10 @@ var Hook = Counter()
 // H holds a function.
 type H struct{ F func() int }
 
+// Call calls it.
+func (h H) Call() int { return h.F() }
+
+// Held has one with a state.
+var Held = H{Counter()}
+
 func (h *H) Set() { h.F = Counter() }
