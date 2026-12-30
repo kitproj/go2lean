@@ -400,6 +400,15 @@ func (fl *pairFlow) address(x ast.Expr) shareVal {
 	return fl.inside(fl.value(x))
 }
 
+// movedElem gives the path of an element of x as a path in x[i:]: the element has
+// another index there, which is not known (issue #968).
+func movedElem(path []string) []string {
+	if len(path) == 0 || !isIndexStep(path[0]) {
+		return path
+	}
+	return joinPath([]string{"s[]"}, path[1:])
+}
+
 // slice gives the value of a slice expression.
 func (fl *pairFlow) slice(x *ast.SliceExpr) shareVal {
 	ty := fl.t.typeOf(x.X)
@@ -428,10 +437,17 @@ func (fl *pairFlow) slice(x *ast.SliceExpr) shareVal {
 				l.srcLong = true
 				l.exact = l.exact && fromStart
 			}
+			if !fromStart {
+				l.dst = movedElem(l.dst)
+			}
 		}
 		for i := range v.rels {
-			v.rels[i].exact = v.rels[i].exact && fromStart
-			v.rels[i].aLong, v.rels[i].bLong = true, true
+			r := &v.rels[i]
+			r.exact = r.exact && fromStart
+			r.aLong, r.bLong = true, true
+			if !fromStart {
+				r.a, r.b = sharePlace{path: movedElem(r.a.path)}, sharePlace{path: movedElem(r.b.path)}
+			}
 		}
 		return v
 	}
