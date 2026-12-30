@@ -70,10 +70,10 @@ func Std(s []int) { var x sort.Interface = sort.IntSlice(s); x.Swap(0, 1) }
 func StdField(s []int) { x := struct{ sort.Interface }{sort.IntSlice(s)}; x.Swap(0, 1) }
 
 //lean:trusted
-func Buffer(s []byte) { var w io.Writer = bytes.NewBuffer(s[:0]); io.WriteString(w, "a") }
+func Buffer(s []byte) { var w io.Writer = bytes.NewBuffer(s[:0:len(s)]); io.WriteString(w, "a") }
 
 //lean:trusted
-func Print(s []byte) { fmt.Fprint(bytes.NewBuffer(s[:0]), "a") }
+func Print(s []byte) { fmt.Fprint(bytes.NewBuffer(s[:0:len(s)]), "a") }
 
 //lean:trusted
 func Lines(s []byte) {
@@ -119,7 +119,7 @@ func Switch(s []int) {
 func Method(s []int) { f := my(s).Do; f() }
 
 //lean:trusted
-func Writer(s []byte) { var w io.Writer = bytes.NewBuffer(s[:0]); w.Write([]byte{2}) }
+func Writer(s []byte) { var w io.Writer = bytes.NewBuffer(s[:0:len(s)]); w.Write([]byte{2}) }
 
 //lean:trusted
 func Sort(s []int) { sort.Ints(my(s)) }
