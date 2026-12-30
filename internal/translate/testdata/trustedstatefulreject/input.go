@@ -331,6 +331,14 @@ func AppendMethod(h *holder) []int {
 	return all
 }
 
+// AppendBack can get the literal back from g.
+//
+//lean:trusted
+func AppendBack(g func(func(int)) func(int)) (func(int), []int) {
+	all := make([]int, 0, 8)
+	return g(func(x int) { all = append(all, x) }), all
+}
+
 // AppendArg gives g the function and the slice.
 //
 //lean:trusted

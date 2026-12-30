@@ -312,8 +312,8 @@ func (b *bodyFlow) appended(id *ast.Ident) bool {
 // all := make([]int, 0, 8); return box{func(x int) { all = append(all, x) }, all[:1]} shows
 // it. So v starts with a new array or with none, each value that it gets is an append to v,
 // and the code out of the literals only returns it, or reads its elements or its length. A
-// literal that appends must be an argument of a function that the caller gave: no other
-// place has it after the call.
+// literal that appends must be an argument of a function that the caller gave, and that gives
+// no function back: no other place has it after the call.
 func (b *bodyFlow) ownArray(v *types.Var) bool {
 	t := b.t
 	fresh := b.results[v]
@@ -375,7 +375,7 @@ func (b *bodyFlow) ownArray(v *types.Var) bool {
 					return true
 				}
 				f := rootOf(t.info, c.Fun)
-				return f == nil || t.callee(c) != nil || !slices.Contains(allParams(t.funcObj(b.fd).Type().(*types.Signature)), f) || slices.ContainsFunc(b.uses[f], b.assigned)
+				return f == nil || holdsFuncValue(t.typeOf(c)) || t.callee(c) != nil || !slices.Contains(allParams(t.funcObj(b.fd).Type().(*types.Signature)), f) || slices.ContainsFunc(b.uses[f], b.assigned)
 			}
 			return false
 		}
