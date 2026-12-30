@@ -138,6 +138,75 @@ open Go2Lean.Conc
 	checkHTTPSystemLean(t, lean.String())
 }
 
+// The handler of / in Kit. The error of the write is a new one, so both of
+// its outcomes follow a failed os.Stat, and the old one does not come back.
+func TestHTTPHandlerReusedError(t *testing.T) {
+	const src = `package handlers
+import (
+	"net/http"
+	"os"
+)
+//lean:system
+func Run() {
+	m := http.NewServeMux()
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, err := os.Stat("index.html")
+		if err == nil {
+			http.ServeFile(w, r, "index.html")
+			_, served := w.Write([]byte("x"))
+			if served != nil { return }
+			return
+		}
+		if err == nil {
+			_, stale := w.Write([]byte("x"))
+			if stale != nil { return }
+		}
+		_, err = w.Write([]byte("page"))
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			_, failed := w.Write([]byte("x"))
+			if failed != nil { return }
+			return
+		}
+		_, wrote := w.Write([]byte("x"))
+		if wrote != nil { return }
+		if err != nil {
+			_, old := w.Write([]byte("x"))
+			if old != nil { return }
+		}
+	})
+	s := &http.Server{Handler: m}
+	_ = s.ListenAndServe()
+}`
+	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lean strings.Builder
+	lean.WriteString(res.Gen)
+	lean.WriteString(`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.Run.system
+  let (states, edges) := graph sys 1000
+  unless edges.isSome do throw (IO.userError "too many states")
+  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a handler reached a bad state")
+  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
+    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
+`)
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"served", true}, {"stale", false}, {"failed", true}, {"wrote", true}, {"old", false}} {
+		before, _, ok := strings.Cut(src, "_, "+c.name+" :=")
+		if !ok {
+			t.Fatal(c.name)
+		}
+		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, c.want, c.name)
+	}
+	checkHTTPSystemLean(t, lean.String())
+}
+
 func TestHTTPBindBeforeBaseContext(t *testing.T) {
 	const src = `package handlers
 import (
