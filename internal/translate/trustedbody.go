@@ -464,6 +464,9 @@ func (f *funcCtx) checkTrustedWrites() {
 // that has a place for it. It is "" if there is no such place.
 func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 	sig := fn.Type().(*types.Signature)
+	if use&usedRetyped != 0 && holdsNode(sig.Results()) {
+		return "a //lean:heap node in its result"
+	}
 	if use&usedRetyped != 0 && !opaque(sig.Results()) || use&usedText != 0 && holdsText(sig.Results()) {
 		return "its result"
 	}
@@ -485,7 +488,7 @@ func (t *translator) retypedIn(fn *types.Func, use memUse) string {
 		default:
 			continue
 		}
-		if !opaque(elem) {
+		if !opaque(elem) || holdsNode(elem) {
 			return "its parameter " + q.Name()
 		}
 	}
@@ -714,6 +717,13 @@ func (b *bodyFlow) memory(e ast.Expr, st flowState) (use memUse) {
 		}
 	}
 	return use
+}
+
+// holdsNode tells if a value of type ty can reach a //lean:heap node, or has one in it: for
+// a *struct{ p P }, &x.p is a node.
+func holdsNode(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isHeapPtr(ty) || heapNamed(ty) != nil })
+	return found
 }
 
 // holdsVisible tells if a value of type ty can hold memory that a caller
@@ -1138,6 +1148,15 @@ func (b *bodyFlow) usesNumber(c *ast.CallExpr) bool {
 	return true
 }
 
+// localAddr gives x if e is &x for a local variable x, or nil.
+func (b *bodyFlow) localAddr(e ast.Expr) ast.Expr {
+	u, ok := ast.Unparen(e).(*ast.UnaryExpr)
+	if !ok || u.Op != token.AND || b.localVar(u.X) == nil {
+		return nil
+	}
+	return ast.Unparen(u.X)
+}
+
 // into gives the use of the value i of n values, for an assignment to lhs:
 // a local variable takes it, or a field of one. Any other place keeps it.
 func (b *bodyFlow) into(lhs []ast.Expr, i, n int, st flowState, flow flowTo) (use memUse) {
@@ -1247,6 +1266,9 @@ func (b *bodyFlow) arg(c *ast.CallExpr, e ast.Expr, st flowState, flow flowTo) (
 	if tv := t.info.Types[c.Fun]; tv.IsType() {
 		if isUintptr(t.typeOf(e)) && !holdsVisible(tv.Type) {
 			return b.lost(), 0 // the address as another integer
+		}
+		if isUnsafePointer(t.typeOf(e)) && holdsNode(tv.Type) {
+			return b.lost(), 0 // (*P)(x) for a //lean:heap type P: no use of a node is followed (issue #1168)
 		}
 		return 0, bothKinds
 	}
@@ -1580,6 +1602,11 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		use |= usedCalls // the caller can know the type of the value
 	}
 	r, ok := stdReadsOf(fn)
+	if !ok && !t.keepsArgs(fn) && j > 0 && methodKeeps(fn) {
+		if r := recvArgs(t, c)[0]; r != e && t.canStore(t.typeOf(r), t.typeOf(e), true) {
+			return use | usedWrite | b.sink(r, st, flow), result
+		}
+	}
 	if !ok && t.keepsArgs(fn) {
 		// It can keep the argument in each other one.
 		for _, a := range recvArgs(t, c) {
@@ -1605,6 +1632,8 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		return use | usedWrite, result
 	case ok && j == 0 && recv != nil && types.IsInterface(recv.Type()):
 		return use | usedWrite, result // what the method does with its value is not known
+	case fn.FullName() == "errors.As" && j == 1 && b.localAddr(e) != nil:
+		return use, 0 // an assignment to the variable, and not to what it points to
 	case fn.FullName() == "errors.As" && j == 0:
 		return use | b.sink(c.Args[1], st, flow), result
 	case fn.FullName() == "fmt.Errorf":
@@ -2093,6 +2122,7 @@ var stdReads = map[string]readOnly{
 	"encoding/json.Valid":                     {},
 	"encoding/xml.Marshal":                    {},
 	"encoding/xml.MarshalIndent":              {},
+	"errors.Is":                               {},
 	"errors.Join":                             {elems: true},
 	"fmt.Errorf":                              {},
 	"fmt.Fprint":                              {from: 1},

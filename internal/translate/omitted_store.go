@@ -41,6 +41,93 @@ func (t *translator) storedStorage(n ast.Node, visit func(id *ast.Ident)) {
 	})
 }
 
+// sharedNode gives a place in the function or the declaration n, which nothing verified
+// uses, that gives a slice, a map or the address of a place of a //lean:heap node a second
+// name, or nil (issue #1434). The code of the functions that it calls has its own check.
+func (t *translator) sharedNode(n ast.Node) ast.Node {
+	if t.paramUses == nil {
+		t.findParamUses()
+	}
+	fd := t.enclosing(n)
+	if fd == nil {
+		return nil // a declaration with no code
+	}
+	b := t.newBodyFlow(fd)
+	var at ast.Node
+	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
+		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.newAppend(e) {
+			at = e
+		}
+	})
+	if at != nil {
+		return at
+	}
+	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}}
+	u.lookAt(b, n, func(*types.Func) {})
+	// (*node)(u) and reflect.ValueOf(p) give the node another name too.
+	if u.shares || u.copied || u.converted || u.unseen != "" || len(u.exposed) > 0 {
+		return n
+	}
+	return nil
+}
+
+// onlyRead tells if the code around e, a slice or a map, is a call that only reads or writes
+// its elements, which hold no memory: string(e), bytes.Equal(e, x), copy(e, x), or
+// append([]byte(nil), e...).
+func (b *bodyFlow) onlyRead(e ast.Expr) bool {
+	t := b.t
+	c, ok := b.outer(e).(*ast.CallExpr)
+	if !ok || mayShare(elemOf(t.typeOf(e))) {
+		return false
+	}
+	if t.info.Types[c.Fun].IsType() {
+		return isString(t.typeOf(c))
+	}
+	if isBuiltinCall(t.info, c, "copy") {
+		return true
+	}
+	if isBuiltinCall(t.info, c, "append") {
+		return c.Ellipsis.IsValid() && ast.Unparen(c.Args[0]) != ast.Unparen(e)
+	}
+	fn := t.callee(c)
+	if fn == nil || !t.isStd(fn) {
+		return false
+	}
+	for v := range fn.Type().(*types.Signature).Results().Variables() {
+		if _, ok := v.Type().Underlying().(*types.Basic); !ok {
+			return false
+		}
+	}
+	r, known := stdReadsOf(fn)
+	return known && r.calls == nil
+}
+
+// newAppend tells if e is an append to nil, to make(…) or to an empty literal, which gives new
+// memory each time that it runs. A variable with such a value does not: a loop can put it in
+// two nodes.
+func (b *bodyFlow) newAppend(e ast.Expr) bool {
+	i := b.t.info
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !isBuiltinCall(i, c, "append") {
+		return false
+	}
+	to := ast.Unparen(c.Args[0])
+	for {
+		c, ok := to.(*ast.CallExpr)
+		if !ok || !i.Types[c.Fun].IsType() {
+			break
+		}
+		to = ast.Unparen(c.Args[0]) // []byte(nil)
+	}
+	switch x := to.(type) {
+	case *ast.CompositeLit:
+		return len(x.Elts) == 0
+	case *ast.CallExpr:
+		return isBuiltinCall(i, x, "make")
+	}
+	return isNil(i, to)
+}
+
 // enclosing gives the function that has the node n, or varCode.
 func (t *translator) enclosing(n ast.Node) *ast.FuncDecl {
 	decl := t.varCode()
