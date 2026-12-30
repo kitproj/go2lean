@@ -334,7 +334,7 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 		if e, ok := n.(ast.Expr); ok {
 			t.usesFuncs(u, e, skip)
 		}
-		u.input = u.input || b.readsUnseen(n)
+		u.input = u.input || b.readsUnseen(n) || b.readsOther(n)
 		u.uses = u.uses || t.heapDirect(n)
 		for _, tn := range t.otherNodePlaces(n) {
 			u.uses = true

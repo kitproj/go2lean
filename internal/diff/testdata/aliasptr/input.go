@@ -77,3 +77,16 @@ func FlagOK() {
 	n := 0
 	want(isNil(nil) && !isNil(&n))
 }
+
+//lean:system
+func MapPanic() {
+	c := &dep.T{X: 1}
+	m := map[string]dep.P{"a": c, "none": nil}
+	m["a"].X++
+	add(m["a"], 2)
+	p, ok := m["a"]
+	want(ok && p == c && c.X == 4 && isNilT(m["none"]))
+	m["b"].X = 1
+}
+
+func isNilT(p dep.P) bool { return p == nil }
