@@ -393,6 +393,16 @@ func Run() {
 		if first != nil { return }
 		file.Close()
 	})
+	m.HandleFunc("/two", func(w http.ResponseWriter, r *http.Request) {
+		_, err := os.Stat("task.log")
+		if err != nil { return }
+		file, err := os.Open("task.log")
+		if err != nil {
+			_, reopened := w.Write([]byte("x"))
+			if reopened != nil { return }
+		}
+		file.Close()
+	})
 	m.HandleFunc("/wait", func(w http.ResponseWriter, r *http.Request) {
 		for {
 			select {
@@ -427,7 +437,7 @@ open Go2Lean.Conc
 	for _, c := range []struct {
 		name string
 		want bool
-	}{{"missing", true}, {"inside", true}, {"first", true}, {"scanned", true}, {"failed", true}, {"stale", false}, {"sought", true}, {"skipped", false}} {
+	}{{"missing", true}, {"inside", true}, {"first", true}, {"reopened", true}, {"scanned", true}, {"failed", true}, {"stale", false}, {"sought", true}, {"skipped", false}} {
 		before, _, ok := strings.Cut(src, "_, "+c.name+" :=")
 		if !ok {
 			t.Fatal(c.name)
