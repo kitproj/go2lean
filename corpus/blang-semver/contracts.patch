@@ -1,0 +1,191 @@
+diff --git a/range.go b/range.go
+index 95f7139..c2fad29 100644
+--- a/range.go
++++ b/range.go
+@@ -245,6 +245,8 @@ func splitComparatorVersion(s string) (string, string, error) {
+ 
+ // getWildcardType will return the type of wildcard that the
+ // passed version contains
++//
++//lean:requires len(vStr) <= 4611686018427387904
+ func getWildcardType(vStr string) wildcardType {
+ 	parts := strings.Split(vStr, ".")
+ 	nparts := len(parts)
+@@ -261,6 +263,8 @@ func getWildcardType(vStr string) wildcardType {
+ // createVersionFromWildcard will convert a wildcard version
+ // into a regular version, replacing 'x's with '0's, handling
+ // special cases like '1.x.x' and '1.x'
++//
++//lean:requires len(vStr) <= 4611686018427387904
+ func createVersionFromWildcard(vStr string) string {
+ 	// handle 1.x.x
+ 	vStr2 := strings.Replace(vStr, ".x.x", ".x", 1)
+@@ -277,6 +281,8 @@ func createVersionFromWildcard(vStr string) string {
+ 
+ // incrementMajorVersion will increment the major version
+ // of the passed version
++//
++//lean:may_panic
+ func incrementMajorVersion(vStr string) (string, error) {
+ 	parts := strings.Split(vStr, ".")
+ 	i, err := strconv.Atoi(parts[0])
+@@ -290,6 +296,8 @@ func incrementMajorVersion(vStr string) (string, error) {
+ 
+ // incrementMajorVersion will increment the minor version
+ // of the passed version
++//
++//lean:may_panic
+ func incrementMinorVersion(vStr string) (string, error) {
+ 	parts := strings.Split(vStr, ".")
+ 	i, err := strconv.Atoi(parts[1])
+diff --git a/semver.go b/semver.go
+index 307de61..239d401 100644
+--- a/semver.go
++++ b/semver.go
+@@ -122,6 +122,8 @@ func (v Version) LE(o Version) bool {
+ // -1 == v is less than o
+ // 0 == v is equal to o
+ // 1 == v is greater than o
++//
++//lean:ensures result == -1 || result == 0 || result == 1
+ func (v Version) Compare(o Version) int {
+ 	if v.Major != o.Major {
+ 		if v.Major > o.Major {
+@@ -152,6 +154,8 @@ func (v Version) Compare(o Version) int {
+ 	}
+ 
+ 	i := 0
++	//lean:invariant 0 <= i && i <= len(v.Pre) && i <= len(o.Pre)
++	//lean:decreases len(v.Pre) - i
+ 	for ; i < len(v.Pre) && i < len(o.Pre); i++ {
+ 		if comp := v.Pre[i].Compare(o.Pre[i]); comp == 0 {
+ 			continue
+@@ -174,12 +178,18 @@ func (v Version) Compare(o Version) int {
+ }
+ 
+ // IncrementPatch increments the patch version
++//
++//lean:requires v != nil
++//lean:ensures v != nil && result == nil
+ func (v *Version) IncrementPatch() error {
+ 	v.Patch++
+ 	return nil
+ }
+ 
+ // IncrementMinor increments the minor version
++//
++//lean:requires v != nil
++//lean:ensures v != nil && result == nil
+ func (v *Version) IncrementMinor() error {
+ 	v.Minor++
+ 	v.Patch = 0
+@@ -187,6 +197,9 @@ func (v *Version) IncrementMinor() error {
+ }
+ 
+ // IncrementMajor increments the major version
++//
++//lean:requires v != nil
++//lean:ensures v != nil && result == nil
+ func (v *Version) IncrementMajor() error {
+ 	v.Major++
+ 	v.Minor = 0
+@@ -237,6 +250,9 @@ func Make(s string) (Version, error) {
+ // specs to be parsed by this library. It does so by normalizing versions before passing them to
+ // Parse(). It currently trims spaces, removes a "v" prefix, adds a 0 patch number to versions
+ // with only major and minor components specified, and removes leading 0s.
++//
++//lean:weak only the absence of a panic matters
++//lean:requires len(s) <= 1152921504606846976
+ func ParseTolerant(s string) (Version, error) {
+ 	s = strings.TrimSpace(s)
+ 	s = strings.TrimPrefix(s, "v")
+@@ -244,6 +260,9 @@ func ParseTolerant(s string) (Version, error) {
+ 	// Split into major.minor.(patch+pr+meta)
+ 	parts := strings.SplitN(s, ".", 3)
+ 	// Remove leading zeros.
++	//lean:invariant 1 <= len(parts) && len(parts) <= 3
++	//lean:invariant forall k int :: 0 <= k && k < len(parts) ==> len(parts[k]) <= 1152921504606846977
++	//lean:invariant forall k int :: iterations() <= k && k < len(parts) ==> len(parts[k]) <= 1152921504606846976
+ 	for i, p := range parts {
+ 		if len(p) > 1 {
+ 			p = strings.TrimLeft(p, "0")
+@@ -258,6 +277,9 @@ func ParseTolerant(s string) (Version, error) {
+ 		if strings.ContainsAny(parts[len(parts)-1], "+-") {
+ 			return Version{}, errors.New("Short version cannot contain PreRelease/Build meta data")
+ 		}
++		//lean:invariant 1 <= len(parts) && len(parts) <= 3
++		//lean:invariant forall k int :: 0 <= k && k < len(parts) ==> len(parts[k]) <= 1152921504606846977
++		//lean:decreases 3 - len(parts)
+ 		for len(parts) < 3 {
+ 			parts = append(parts, "0")
+ 		}
+@@ -268,6 +290,8 @@ func ParseTolerant(s string) (Version, error) {
+ }
+ 
+ // Parse parses version string and returns a validated Version or error
++//
++//lean:weak only the absence of a panic matters
+ func Parse(s string) (Version, error) {
+ 	if len(s) == 0 {
+ 		return Version{}, errors.New("Version string empty")
+@@ -334,6 +358,7 @@ func Parse(s string) (Version, error) {
+ 	v.Patch = patch
+ 
+ 	// Prerelease
++	//lean:invariant len(v.Pre) <= iterations() && len(v.Build) == 0
+ 	for _, prstr := range prerelease {
+ 		parsedPR, err := NewPRVersion(prstr)
+ 		if err != nil {
+@@ -343,6 +368,7 @@ func Parse(s string) (Version, error) {
+ 	}
+ 
+ 	// Build meta data
++	//lean:invariant len(v.Build) <= iterations()
+ 	for _, str := range build {
+ 		if len(str) == 0 {
+ 			return Version{}, errors.New("Build meta data is empty")
+@@ -357,6 +383,8 @@ func Parse(s string) (Version, error) {
+ }
+ 
+ // MustParse is like Parse but panics if the version cannot be parsed.
++//
++//lean:may_panic
+ func MustParse(s string) Version {
+ 	v, err := Parse(s)
+ 	if err != nil {
+@@ -408,6 +436,8 @@ func (v PRVersion) IsNumeric() bool {
+ // -1 == v is less than o
+ // 0 == v is equal to o
+ // 1 == v is greater than o
++//
++//lean:ensures result == -1 || result == 0 || result == 1
+ func (v PRVersion) Compare(o PRVersion) int {
+ 	if v.IsNum && !o.IsNum {
+ 		return -1
+diff --git a/sort.go b/sort.go
+index e18f880..3a90e0e 100644
+--- a/sort.go
++++ b/sort.go
+@@ -13,16 +13,22 @@ func (s Versions) Len() int {
+ }
+ 
+ // Swap swaps two versions inside the collection by its indices
++//
++//lean:requires 0 <= i && i < len(s) && 0 <= j && j < len(s)
+ func (s Versions) Swap(i, j int) {
+ 	s[i], s[j] = s[j], s[i]
+ }
+ 
+ // Less checks if version at index i is less than version at index j
++//
++//lean:requires 0 <= i && i < len(s) && 0 <= j && j < len(s)
+ func (s Versions) Less(i, j int) bool {
+ 	return s[i].LT(s[j])
+ }
+ 
+ // Sort sorts a slice of versions
++//
++//lean:ensures perm(versions, old(versions))
+ func Sort(versions []Version) {
+ 	sort.Sort(Versions(versions))
+ }
