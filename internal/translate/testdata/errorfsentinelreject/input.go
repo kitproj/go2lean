@@ -32,6 +32,8 @@ var ErrFloat = fmt.Errorf("bad %v", 1.5)
 
 var ErrVerb = fmt.Errorf("bad %d", "x")
 
+var ErrBool = fmt.Errorf("bad %d", true)
+
 var ErrMissing = fmt.Errorf("bad %d")
 
 var ErrExtra = fmt.Errorf("bad", 1)
@@ -40,5 +42,5 @@ var ErrEnd = fmt.Errorf("bad %")
 
 //lean:ensures true
 func All() []error {
-	return []error{ErrWrap, ErrVar, ErrNamed, ErrQuote, ErrWidth, ErrFloat, ErrVerb, ErrMissing, ErrExtra, ErrEnd}
+	return []error{ErrWrap, ErrVar, ErrNamed, ErrQuote, ErrWidth, ErrFloat, ErrVerb, ErrBool, ErrMissing, ErrExtra, ErrEnd}
 }
