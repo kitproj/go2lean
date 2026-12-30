@@ -22,16 +22,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A draft pull request runs no job. GitHub counts a skipped required job as
-# passed, so on a draft the required jobs (go, unicode-target and lean) have
-# another name. The required names are then missing, and that blocks a merge
-# until the run of ready_for_review reports them.
+# passed, so a skipped job must not have the name of a required check (go,
+# unicode-target, lean). The name of each is an expression for that: it is
+# another name on a draft, and GitHub shows the text of the expression, not
+# its value, for a job that it skips. A required name that is missing blocks a
+# merge, until the run of ready_for_review reports it.
 jobs:
   # Tells if a pull request changes only documents that no check reads.
   #
-  # A required job that is skipped counts as passed, and a job is skipped when
-  # a job that it needs fails. So the jobs below have !cancelled() in their if:
-  # they run unless this job says docs_only=true, or on a draft. Only a pull
-  # request can be docs_only: main and the merge queue run every job.
+  # A job is skipped when a job that it needs fails. So the required jobs have
+  # !cancelled() in their if: they run unless this job says docs_only=true, or
+  # on a draft. Only a pull request can be docs_only: main and the merge queue
+  # run every job.
   changes:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
@@ -64,6 +66,19 @@ jobs:
             done <<< "$files"
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
+  # Reports the required checks of a change only to documents, for which the
+  # jobs below are skipped.
+  docs-only:
+    name: ${{ matrix.check }}
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check: [go, unicode-target, lean]
+    steps:
+      - run: echo "Only documents that no check reads have changed."
 
   go:
     name: ${{ github.event.pull_request.draft && 'go (draft, not run)' || 'go' }}
