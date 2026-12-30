@@ -93,7 +93,8 @@ func (h *sysHTTPHandler) stat(c *ast.CallExpr) bool {
 // serveFile matches http.ServeFile of a constant path. It only reads the
 // file and the request, writes the response and gives no error. The server
 // made the request, and no other statement of a handler can use it, so none
-// of its methods is code of the program.
+// of its methods is code of the program. For several ranges it also reads
+// crypto/rand.Reader, which can be code of the program: see sysHTTPVars.
 func (h *sysHTTPHandler) serveFile(c *ast.CallExpr) bool {
 	return len(c.Args) == 3 && isPkgFunc(h.t.info, c, "net/http", "ServeFile") &&
 		h.variable(c.Args[0]) == h.writer && h.variable(c.Args[1]) == h.req && h.text(c.Args[2])
