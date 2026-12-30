@@ -292,7 +292,7 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
-	// lateFuncs has each function (translator.startsLate).
+	// lateFuncs has each function (translator.findLateFuncs).
 	lateFuncs map[string]bool
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).

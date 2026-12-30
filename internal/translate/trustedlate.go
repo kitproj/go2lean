@@ -47,8 +47,8 @@ func (b *bodyFlow) findLate() {
 }
 
 // canRunLate tells if a function value that the body keeps somewhere can run after the return:
-// the body has late code, or it gives a value that can hold a function to a function of the
-// program that has some (w := &W{f}; w.Go()).
+// the body has late code, or it uses a function of the program that has some, and that can get
+// a value with a function in it (w := &W{f}; w.Go()).
 func (b *bodyFlow) canRunLate() bool {
 	if len(b.late) > 0 {
 		return true
@@ -56,16 +56,38 @@ func (b *bodyFlow) canRunLate() bool {
 	if b.givesLate == 0 {
 		b.givesLate = 1
 		t := b.t
+		t.findLateFuncs()
+		plain := map[*ast.Ident]bool{} // the functions of calls that get no function
 		ast.Inspect(b.fd.Body, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok || t.info.Types[c.Fun].IsType() || t.info.Types[c.Fun].IsBuiltin() {
-				return true
-			}
-			if slices.ContainsFunc(recvArgs(t, c), func(a ast.Expr) bool {
-				ty := t.typeOf(a)
-				return holdsCode(ty) || t.holdsInterface(ty)
-			}) && t.startsLate(c) {
-				b.givesLate = 2
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				tv := t.info.Types[n.Fun]
+				if tv.IsType() || tv.IsBuiltin() {
+					break
+				}
+				gives := slices.ContainsFunc(recvArgs(t, n), func(a ast.Expr) bool {
+					ty := t.typeOf(a)
+					return holdsCode(ty) || t.holdsInterface(ty)
+				})
+				fn := t.callee(n)
+				switch {
+				case fn == nil:
+					// A function in a package-level variable can be each one.
+					if _, isLit := ast.Unparen(n.Fun).(*ast.FuncLit); gives && !isLit && b.outsideFunc(n.Fun) {
+						b.givesLate = 2
+					}
+				case !gives:
+					if id := identOf(ast.Unparen(n.Fun)); id != nil {
+						plain[id] = true
+					}
+				}
+				if slices.ContainsFunc(t.libraryLate(n), t.runsLateFunc) {
+					b.givesLate = 2
+				}
+			case *ast.Ident:
+				if !plain[n] && slices.ContainsFunc(t.funcsOf(n), t.runsLateFunc) {
+					b.givesLate = 2
+				}
 			}
 			return true
 		})
@@ -73,15 +95,36 @@ func (b *bodyFlow) canRunLate() bool {
 	return b.givesLate == 2
 }
 
-// startsLate tells if the call c can run a function of the program that has late code, itself
-// or in a function that it calls.
-func (t *translator) startsLate(c *ast.CallExpr) bool {
-	t.findLateFuncs()
-	id := identOf(ast.Unparen(c.Fun))
-	if id == nil {
-		return false
+// outsideFunc tells if the function value fun comes from outside of the body: from a
+// package-level variable, or from a call.
+func (b *bodyFlow) outsideFunc(fun ast.Expr) bool {
+	for {
+		switch x := ast.Unparen(fun).(type) {
+		case *ast.Ident:
+			v, ok := b.t.info.Uses[x].(*types.Var)
+			return !ok || isGlobalVar(v)
+		case *ast.SelectorExpr:
+			if b.t.info.Selections[x] == nil {
+				return true // a variable of another package
+			}
+			fun = x.X
+		case *ast.IndexExpr:
+			fun = x.X
+		case *ast.StarExpr:
+			fun = x.X
+		default:
+			return true
+		}
 	}
-	return slices.ContainsFunc(t.funcsOf(id), t.runsLateFunc)
+}
+
+// libraryLate gives the methods of the program that the library calls in the call c, or none
+// if c calls a function of the program.
+func (t *translator) libraryLate(c *ast.CallExpr) []*types.Func {
+	if fn := t.callee(c); fn == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
+		return nil
+	}
+	return t.argMethods(c)
 }
 
 // findLateFuncs finds the functions of the package that have late code, themselves or in a
@@ -96,11 +139,14 @@ func (t *translator) findLateFuncs() {
 			}
 			t.lateFuncs[fn] = len(t.newBodyFlow(fd).late) > 0
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if !ok {
-					return true
+				var gs []*types.Func
+				switch n := n.(type) {
+				case *ast.Ident:
+					gs = t.funcsOf(n)
+				case *ast.CallExpr:
+					gs = t.libraryLate(n)
 				}
-				for _, g := range t.funcsOf(id) {
+				for _, g := range gs {
 					if g.Pkg() == t.pkg {
 						calls[fn] = append(calls[fn], g)
 					} else if t.runsLateFunc(g) {
@@ -121,7 +167,7 @@ func (t *translator) findLateFuncs() {
 	}
 }
 
-// runsLateFunc tells if the function fn of the program has late code (startsLate).
+// runsLateFunc tells if the function fn of the program has late code (findLateFuncs).
 func (t *translator) runsLateFunc(fn *types.Func) bool {
 	if fn.Pkg() == t.pkg {
 		return t.lateFuncs[fn]
