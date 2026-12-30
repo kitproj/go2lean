@@ -534,7 +534,7 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 			}
 			u := r.b.v
 			g, ghost := fl.ghostOf[u]
-			if ghost && fl.params[g] == r.a.v {
+			if ghost && fl.params[g] == fl.paramOf(r.a.v) || fl.paramOf(u) == fl.paramOf(r.a.v) && u != r.a.v {
 				continue // its own memory
 			}
 			if !ghost && !fl.inout[u] && !isGlobalVar(u) {
