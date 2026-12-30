@@ -89,6 +89,8 @@ The bars are rough estimates of how much everyday Go code in each area go2lean h
 
 In a concurrent program, both `f(&T{…})` and `go f(&T{…})` pass a fresh struct pointer. The [same ownership rules](docs/subset.md#concurrency) apply as for `p := &T{…}`, so a slice or map field cannot introduce a second owner.
 
+Concurrent package logging supports `log.Print`, `log.Println`, and `log.Printf` with the standard writer and checked arguments. See the [concurrency rules](docs/subset.md#concurrency).
+
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
 The [standard library inventory](cmd/stdinventory/USAGE.md) counts direct call sites with a registered mapping. In 25 survey modules, 5,035 of 6,133 calls target such a declaration. The bar excludes 1,079 restricted `reflect` calls, 16 `sync.Pool` calls (none of the pools holds arrays of numbers), 14 restricted `flag.FlagSet.Var` calls, one `os.Chdir` and one `debug.Stack` call in a function literal, one `os.Chmod` call with a mode that is not a constant, one restricted `os.ProcessState.ExitCode` call and one restricted `io.MultiWriter` call, leaving 3,921 calls (63.93%). The bar includes two restricted `hash.Hash.Write` calls. The scan misses most other unsupported argument shapes, so the bar is an upper bound. The [stateful library audit](docs/stateful-models.md) lists the restrictions. The other bars remain estimates.
