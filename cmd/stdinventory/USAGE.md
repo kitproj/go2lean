@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 841 of 11,123 declarations have mappings.
-The table counts 77 translations, 657 hand models and 107 entries with
-unknown results. In the survey below, 5,010 of 6,133 direct call sites
-target a mapped declaration (81.68%). Of those same 6,133 calls, 1,534
+With the pinned toolchain, 842 of 11,123 declarations have mappings.
+The table counts 77 translations, 657 hand models and 108 entries with
+unknown results. In the survey below, 5,021 of 6,133 direct call sites
+target a mapped declaration (81.86%). Of those same 6,133 calls, 1,534
 target entries marked exact after excluding known restrictions (25.01%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
@@ -52,8 +52,12 @@ The seven `sync.Pool.Get` and nine `sync.Pool.Put` sites are not supported
 either: the model covers only pools of arrays of numbers, and these pools (in
 chi, go-toml and logrus) hold structs, buffers or encoders. The scan does not
 mark them as restricted, so they were read by hand.
-The README uses 3,899 sites (63.57%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites and the
+Of 11 `os.Chdir` calls in urfave/cli, `needs -all` rejects the call in
+the function literal in `topRunAction` (internal/build/build.go:182).
+The other ten map to fresh error inputs. This says nothing about
+whether the surrounding functions translate.
+The README uses 3,909 sites (63.73%) after subtracting the restricted
+`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir` and `io.MultiWriter` sites and the
 16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted

@@ -384,14 +384,19 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 		// A builtin (the ones of unsafe get no node), or a function value: a
 		// function of the package that is one is named in a body, and a
 		// function value of the translated code does not use the state
-		// (checkHeapUses).
-		return
-	} else if fn.Pkg() == nil || fn.Pkg() == t.pkg {
+		// (checkHeapUses). A function of the library that is one does (#1166).
+		if tv.IsBuiltin() || !t.canBeLibrary(c.Fun) {
+			return
+		}
+	} else if fn.Pkg() == nil || fn.Pkg() == t.pkg && !t.libraryBehind(fn) {
 		return
 	}
 	args := c.Args
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
 		args = append([]ast.Expr{sel.X}, args...)
+	}
+	if fn != nil && fn.Pkg() == t.pkg {
+		fn = nil // any function of the library
 	}
 	open := fn == nil || t.takesInterface(c)
 	for _, a := range args {
@@ -429,6 +434,97 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 			})
 		}
 	}
+}
+
+// canBeLibrary tells if the function value fun can be a function or a method of the
+// standard library, or of a package that this one does not see: a value of the type of fun
+// is in the code of the package (f := json.Unmarshal), or the program has other packages.
+func (t *translator) canBeLibrary(fun ast.Expr) bool {
+	if _, isLit := ast.Unparen(fun).(*ast.FuncLit); isLit {
+		return false
+	}
+	if fn, ok := t.info.Uses[identOf(ast.Unparen(fun))].(*types.Func); ok && t.libraryBehind(fn) {
+		return true // D.Decode(d, p)
+	}
+	if t.libraryValues == nil {
+		t.libraryValues = &[]types.Type{}
+		for _, f := range t.files {
+			called := map[ast.Expr]bool{}
+			ast.Inspect(f, func(n ast.Node) bool {
+				e, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				if c, ok := e.(*ast.CallExpr); ok {
+					called[ast.Unparen(c.Fun)] = true
+				}
+				id := identOf(e) // of json.Unmarshal, both the selector and its Sel
+				if fn, ok := t.info.Uses[id].(*types.Func); ok && !called[e] && (t.isStd(fn) || t.libraryBehind(fn)) {
+					if sel, ok := e.(*ast.SelectorExpr); ok {
+						called[sel.Sel] = true
+					}
+					*t.libraryValues = append(*t.libraryValues, t.typeOf(e))
+				} else if sel, ok := e.(*ast.SelectorExpr); ok {
+					called[sel.Sel] = true
+				}
+				return true
+			})
+		}
+	}
+	sig := t.typeOf(fun).Underlying()
+	return len(t.programImports()) > 0 || slices.ContainsFunc(*t.libraryValues, func(ty types.Type) bool {
+		return ty != nil && types.Identical(ty.Underlying(), sig)
+	})
+}
+
+// libraryBehind tells if fn is a method of an interface of this package that a value of the
+// standard library, or of another package of the program, can be in: then a call of fn can run
+// code that this package does not have.
+func (t *translator) libraryBehind(fn *types.Func) bool {
+	recv := fn.Type().(*types.Signature).Recv()
+	if fn.Pkg() != t.pkg || recv == nil {
+		return false
+	}
+	iface, ok := recv.Type().Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	if out, ok := t.behind[fn]; ok {
+		return out
+	}
+	// can tells if a value of type ty can be in the interface, with a method of another package.
+	can := func(ty types.Type) bool {
+		for _, ty := range []types.Type{ty, types.NewPointer(ty)} {
+			m, _, _ := types.LookupFieldOrMethod(ty, false, t.pkg, fn.Name())
+			n, _ := types.Unalias(ty).(*types.Named)
+			generic := n != nil && n.TypeParams().Len() > n.TypeArgs().Len()
+			if m, ok := m.(*types.Func); ok && m.Pkg() != t.pkg && (generic || types.Implements(ty, iface)) {
+				return true
+			}
+		}
+		return false
+	}
+	out := false
+	for _, p := range t.programImports() {
+		for _, n := range p.Scope().Names() {
+			tn, ok := p.Scope().Lookup(n).(*types.TypeName)
+			out = out || ok && can(tn.Type())
+		}
+	}
+	for e, tv := range t.info.Types {
+		if out {
+			break
+		}
+		if a, ok := e.(*ast.TypeAssertExpr); ok && a.Type != nil && types.Identical(t.typeOf(a.Type).Underlying(), iface) {
+			out = true // the value can have a type that no expression has
+		}
+		out = out || tv.Type != nil && (tv.IsValue() || tv.IsType()) && !isTypeParam(tv.Type) && can(tv.Type)
+	}
+	if t.behind == nil {
+		t.behind = map[*types.Func]bool{}
+	}
+	t.behind[fn] = out
+	return out
 }
 
 // onlyReads tells if the call c of the function fn of the standard library
