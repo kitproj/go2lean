@@ -14,6 +14,10 @@ func Serve() {
 }
 `
 
+const systemWithLogger = `//lean:system
+func Serve() { log.Println("hello") }
+`
+
 func TestHTTPSystemRejectsAmbientCallbacks(t *testing.T) {
 	tests := []struct {
 		name, imports, setup, want string
@@ -54,6 +58,8 @@ func init() { h.ErrServerClosed = nil }`, "a file of the module that changes net
 func init() { rand.Reader = nil }`, "a file of the module that changes crypto/rand.Reader"},
 		{"dot import logger", httpSource, `import . "log"
 func init() { SetOutput(nil) }`, "a file of the module that refers to log.SetOutput"},
+		{"logger without server", "package app\nimport \"log\"\n" + systemWithLogger, `import "log"
+func init() { log.SetOutput(nil) }`, "a file of the module that refers to log.SetOutput"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeFiles(t, map[string]string{
@@ -62,6 +68,36 @@ func init() { SetOutput(nil) }`, "a file of the module that refers to log.SetOut
 				"main/main.go":  "package main\nimport _ \"example.com/http-system/app\"\n" + tc.importer + "\nfunc main() {}\n",
 			})
 			_, err := Dir(filepath.Join(root, "app"), Options{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("translate = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestConcurrentLoggerRejectsCallbacks(t *testing.T) {
+	for _, tc := range []struct{ name, declarations, statement, want string }{
+		{"replaced writer", `
+type writer struct{}
+func (writer) Write(p []byte) (int, error) { panic("writer") }
+func init() { log.SetOutput(writer{}) }
+`, `log.Println("hello")`, "a use of log.SetOutput"},
+		{"format method on constant", `
+type number int
+func (number) String() string { panic("string") }
+`, `log.Printf("%v", number(1))`, "of a function of log"},
+		{"nested method", `
+type number int
+func (number) GoString() string { panic("go string") }
+`, `log.Printf("%#v", [1]number{1})`, "of a function of log"},
+		{"array", "", `log.Print([1]int{1})`, "of a function of log"},
+		{"variadic expansion", "", `log.Print([]any{1}...)`, "with a slice of arguments"},
+		{"deferred variadic expansion", "", `defer log.Print(nil...)`, "with a slice of arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package p\nimport \"log\"\n" + tc.declarations +
+				"\n//lean:system\nfunc Run() { " + tc.statement + " }\n"
+			_, err := Sources(map[string][]byte{"input.go": []byte(src)}, Options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("translate = %v, want %q", err, tc.want)
 			}
@@ -188,6 +224,7 @@ func init() { log.SetOutput(writer{}) }
 		name, evil, mid, midTagged, main, tool, want string
 	}{
 		{"only main imports it", evil, blank, "", mainBoth, "", "log.SetOutput"},
+		{"logger without server", evil, blank, "", mainBoth, "", "log.SetOutput"},
 		{"slog", "package evil\nimport \"log/slog\"\nfunc Set(l *slog.Logger) { slog.SetDefault(l) }\n", blank, "", mainBoth, "", "log/slog.SetDefault"},
 		{"resolver", "package evil\nimport \"net\"\nfunc init() { net.DefaultResolver = nil }\n", blank, "", mainBoth, "", "net.DefaultResolver"},
 		{"default logger", "package evil\nimport \"log\"\nfunc L() *log.Logger { return log.Default() }\n", blank, "", mainBoth, "", "log.Default"},
@@ -205,6 +242,9 @@ func init() { log.SetOutput(writer{}) }
 				"mid/mid.go":    tc.mid,
 				"evil/go.mod":   "module example.com/evil\n\ngo 1.24\n",
 				"evil/evil.go":  tc.evil,
+			}
+			if tc.name == "logger without server" {
+				files["app/server.go"] = "package app\nimport \"log\"\n" + systemWithLogger
 			}
 			if tc.midTagged != "" {
 				files["mid/tagged.go"] = tc.midTagged
