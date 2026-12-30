@@ -54,3 +54,5 @@ input.go:82:46: unsupported: return of a slice or map parameter shares memory wi
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:82:46: unsupported: a value of the type List[int] as the interface Sizer (the interface has a case for each struct type, and no case for a named type that is not a struct)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:95:50: unsupported: the type argument [2]int (its zero value is not the default of its Lean type, which is what the generic code uses for var z T and make([]T, n); a fixed array has elements in its zero value)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

@@ -80,3 +80,16 @@ type Sizer interface{ Size() int }
 func (l List[T]) Size() int { return len(l) }
 
 func AsInterface(l List[int]) Sizer { return l }
+
+// A deferred call has the same rules (issue #1575).
+func (l List[T]) NoZero(eq func(a, b T) bool) {
+	var z T
+	for _, x := range l {
+		if eq(x, z) {
+			panic("zero")
+		}
+	}
+}
+
+// In Go this panics: the element is the zero value of [2]int.
+func Deferred(eq func(a, b [2]int) bool) { defer List[[2]int]([][2]int{{0, 0}}).NoZero(eq) }
