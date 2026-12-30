@@ -60,6 +60,25 @@ structure twoRows where
   b : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type rowsT struct` -/
+structure rowsT where
+  xs : (Slice (Slice Int64)) := default
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type pairT struct` -/
+structure pairT where
+  a : (Slice Int64) := default
+  b : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type pairsT struct` -/
+structure pairsT where
+  p : pairT := {}
+  q : pairT := {}
+  r : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `var Quiet` (no function changes it) -/
 def Quiet : (Option ((Slice Int64) → GoM Unit)) :=
   some (fun (v : (Slice Int64)) => do
@@ -737,5 +756,119 @@ def DeleteRead : GoM Int64 := do
 /-- The contract of `DeleteRead`. -/
 abbrev DeleteRead.spec : Prop :=
   ⦃ True ⦄ DeleteRead ⦃ fun _ => True ⦄
+
+/-- `func (t *rowsT) pop()` (input.go:434) -/
+def rowsT.pop (t : (Option rowsT)) : GoM (Option rowsT) := do
+  let mut t_1 := t
+  let v := (← do let sliceBase := ((← Ptr.get t_1).xs); pure (← sliceBase.slice 1 sliceBase.len))
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with xs := v })
+  return t_1
+
+/-- The contract of `pop`. -/
+abbrev rowsT.pop.spec : Prop :=
+  ∀ (t : (Option rowsT)),
+    ⦃ True ⦄ rowsT.pop t ⦃ fun _ => True ⦄
+
+/-- `func (t *rowsT) count()` (input.go:436) -/
+def rowsT.count (t : (Option rowsT)) : GoM (Option rowsT) := do
+  let mut t_1 := t
+  let v := ((← Ptr.get t_1).n) + 1
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with n := v })
+  return t_1
+
+/-- The contract of `count`. -/
+abbrev rowsT.count.spec : Prop :=
+  ∀ (t : (Option rowsT)),
+    ⦃ True ⦄ rowsT.count t ⦃ fun _ => True ⦄
+
+/-- `func PopApart() int` (input.go:439) -/
+def PopApart : GoM Int64 := do
+  let mut t : rowsT := ({ xs := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64)), (Slice.ofList [0] : (Slice Int64))] : (Slice (Slice Int64))) } : rowsT)
+  let r ← rowsT.pop (some t)
+  t := r.getD default
+  t ← (do return { t with xs := (← Slice.modify t.xs 0 (fun s1 => s1.set 0 5)) })
+  return (← (← t.xs.get 1).get 0)
+
+/-- The contract of `PopApart`. -/
+abbrev PopApart.spec : Prop :=
+  ⦃ True ⦄ PopApart ⦃ fun _ => True ⦄
+
+/-- `func PopRead() int` (input.go:447) -/
+def PopRead : GoM Int64 := do
+  let s : (Slice Int64) := (← (Slice.make 2 : GoM (Slice Int64)))
+  let mut t : rowsT := ({ xs := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), s, s] : (Slice (Slice Int64))) } : rowsT)
+  let r ← rowsT.pop (some t)
+  t := r.getD default
+  return (← (← t.xs.get 1).get 0)
+
+/-- The contract of `PopRead`. -/
+abbrev PopRead.spec : Prop :=
+  ⦃ True ⦄ PopRead ⦃ fun _ => True ⦄
+
+/-- `func CountMovesNone() int` (input.go:455) -/
+def CountMovesNone : GoM Int64 := do
+  let s : (Slice Int64) := (← (Slice.make 2 : GoM (Slice Int64)))
+  let mut t : rowsT := ({ xs := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), s, s] : (Slice (Slice Int64))) } : rowsT)
+  let r ← rowsT.count (some t)
+  t := r.getD default
+  t ← (do return { t with xs := (← Slice.modify t.xs 0 (fun s1 => s1.set 0 5)) })
+  return (← (← t.xs.get 1).get 0) + t.n
+
+/-- The contract of `CountMovesNone`. -/
+abbrev CountMovesNone.spec : Prop :=
+  ⦃ True ⦄ CountMovesNone ⦃ fun _ => True ⦄
+
+/-- `func (t *rowsT) popNew() []int` (input.go:463) -/
+def rowsT.popNew (t : (Option rowsT)) : GoM ((Slice Int64) × (Option rowsT)) := do
+  let mut t_1 := t
+  let v := (← do let sliceBase := ((← Ptr.get t_1).xs); pure (← sliceBase.slice 1 sliceBase.len))
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with xs := v })
+  return ((Slice.ofList [0] : (Slice Int64)), t_1)
+
+/-- The contract of `popNew`. -/
+abbrev rowsT.popNew.spec : Prop :=
+  ∀ (t : (Option rowsT)),
+    ⦃ True ⦄ rowsT.popNew t ⦃ fun _ => True ⦄
+
+/-- `func PopNew() int` (input.go:471) -/
+def PopNew : GoM Int64 := do
+  let s : (Slice Int64) := (← (Slice.make 2 : GoM (Slice Int64)))
+  let mut t : rowsT := ({ xs := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), s, s] : (Slice (Slice Int64))) } : rowsT)
+  let r ← rowsT.popNew (some t)
+  t := r.2.getD default
+  let mut v : (Slice Int64) := r.1
+  v ← v.set 0 5
+  return (← (← t.xs.get 0).get 0)
+
+/-- The contract of `PopNew`. -/
+abbrev PopNew.spec : Prop :=
+  ⦃ True ⦄ PopNew ⦃ fun _ => True ⦄
+
+/-- `func (t *pairsT) swap()` (input.go:486) -/
+def pairsT.swap (t : (Option pairsT)) : GoM (Option pairsT) := do
+  let mut t_1 := t
+  let t_2 := (← Ptr.get t_1).q
+  let t_3 := (← Ptr.get t_1).p
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with p := t_2 })
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with q := t_3 })
+  return t_1
+
+/-- The contract of `swap`. -/
+abbrev pairsT.swap.spec : Prop :=
+  ∀ (t : (Option pairsT)),
+    ⦃ True ⦄ pairsT.swap t ⦃ fun _ => True ⦄
+
+/-- `func SwapPart() int` (input.go:491) -/
+def SwapPart : GoM Int64 := do
+  let s : (Slice Int64) := (← (Slice.make 2 : GoM (Slice Int64)))
+  let mut t : pairsT := ({ p := ({ a := s, b := (Slice.ofList [0] : (Slice Int64)) } : pairT), q := ({ a := (Slice.ofList [0] : (Slice Int64)), b := (Slice.ofList [0] : (Slice Int64)) } : pairT), r := s } : pairsT)
+  let r ← pairsT.swap (some t)
+  t := r.getD default
+  t ← (do return { t with q := (← (do return { t.q with b := (← t.q.b.set 0 5) })) })
+  return (← t.r.get 0)
+
+/-- The contract of `SwapPart`. -/
+abbrev SwapPart.spec : Prop :=
+  ⦃ True ⦄ SwapPart ⦃ fun _ => True ⦄
 
 end sharepairsok
