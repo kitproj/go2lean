@@ -1196,19 +1196,21 @@ Limits: the number of reachable states must be finite and small (the mutex examp
 | Error types of other packages other than `*strconv.NumError`, `*exec.ExitError` and named strings of the program (such as `*os.PathError`), a `*T` as an `error` that is not `&T{…}`, `errors.As` with a target of an interface type, a target of `errors.Is` that is not a sentinel or a value of a string error type, error types with `Is`, `As` or `Unwrap() []error` methods | #40 |
 | `ReadFrom` and `Cap` of a `bytes.Buffer`, a reader that has a name as an `io.Reader` (the state of an interface), and the `bytes` functions that are not in the first table | #60 |
 | A float to `uint64`, `==` on a struct with a float, models that compute the results of `time.Parse` and `time.ParseDuration`, `time.LoadLocation`, `time.FixedZone`, time zones, `Time.String` on other receivers, `time.After`, `time.Timer` | #60 |
-| The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), mutation of `flag.FlagSet`, `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue`, `os/exec` | #59 |
+| The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), the rest of `flag.FlagSet` (only a local `ContinueOnError` set can register flags and `Parse`), `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue` | #139 |
+| `os/exec` | #712 |
 | `sort.Sort` of a `sort.Interface` that is not `T(x)` (an interface of another package), `sort.Float64Slice`, and a function value behind a pointer (`*func(int) int`) | #45 |
-| A list of the library calls of a package that have no model | #46 |
 | For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
-| Interfaces of other packages, embedded pointers and embedded types with methods, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
-| The other functions of `unicode` (such as `IsPunct` and `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
+| Embedded pointers and embedded types with methods | #357 |
+| Interfaces of other packages, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |
+| The other functions of `unicode` (such as `SimpleFold`), `math/bits` (`Div` and `Rem`) and `path` (`Match`) | not in an issue yet |
 | Timers, `context.WithTimeout` and `context.WithDeadline` in a concurrent program | #710 |
-| Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | not in an issue yet: step 6 of [design/tla.md](design/tla.md) |
+| Liveness of programs that do not terminate (fairness, general `eventually` and `leads_to` contracts) | #714: step 6 of [design/tla.md](design/tla.md) |
 | The recursion that "Recursion" rejects | #745 |
 | `fallthrough`, and the labels that "Labels and goto" rejects | not in an issue yet |
 | A `break` in a `switch` that has other code of the case after it | not in an issue yet |
-| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #68 (PLAN.md 8.54) |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
-| `s == nil` for a slice, the value of an assertion to an interface of another package | #61 |
-| Generic named types and named types of pointers and channels, errors with payloads other than structs and strings, pointers, slices, maps and floats in an `any` and assertions to them, assertions on an `error` to a nonempty interface, `any` or an interface of the package in a struct field | not in an issue yet |
+| `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
+| Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, assertions on an `error` to a nonempty interface, `any` or an interface of the package in a struct field | #135 |
+| Errors with payloads other than structs and strings | not in an issue yet |
