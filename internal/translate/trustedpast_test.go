@@ -59,6 +59,7 @@ func TestTrustedPastLen(t *testing.T) {
 		{"_ = append(func(c []byte) []byte { return c }(b), 9)", true},
 		{"f := func(c []byte) {}; f = grow; f(b)", true},
 		{"f := cut; f(b)[3] = 9", true},
+		{"f := same; _ = append(f(b), 9)", true},
 		{"f := func(c []byte) {}; f, n = two(); f(b)", true},
 		{"func(f func([]byte)) { if n > 0 { f = func([]byte) {} }; f(b) }(grow)", true},
 		{"f := bytes.TrimSpace; _ = append(f(b), 9)", true},
@@ -127,6 +128,9 @@ func cut(b []byte) []byte { return b[:4] }
 
 //lean:trusted
 func grow(b []byte) { _ = b[:4:9] }
+
+//lean:trusted
+func same(b []byte) []byte { return b }
 
 func two() (func([]byte), int) { return grow, 0 }
 
