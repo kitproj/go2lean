@@ -63,3 +63,12 @@ func CopyReads(p *Node) int {
 	p = nil
 	return q.v
 }
+
+// CopyDefines is the same with :=, where only q is new.
+//
+//lean:ensures true
+func CopyDefines(p *Node) int {
+	p.v = 1
+	p, q := nil, p
+	return q.v
+}

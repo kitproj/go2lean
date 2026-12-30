@@ -8,7 +8,8 @@ import (
 // nilParamCases are functions that write a pointer parameter, copy it, and set it to
 // nil (issue #1624). The caller gets the memory back that the parameter had, so it
 // sees a write through the copy after that: in the function, in a function that it
-// calls, or in the caller, if the copy is a result.
+// calls, or in the caller, if the copy is a result. The np_set_ cases set it to another
+// value with :=.
 func nilParamCases() []aliasCase {
 	var out []aliasCase
 	copies := []struct{ name, set, place string }{
@@ -50,6 +51,27 @@ func nilParamCases() []aliasCase {
 			fmt.Fprintf(&b, "\treturn %s, k.x, at(k.s)\n}\n", after)
 			out = append(out, aliasCase{name, b.String()})
 		}
+	}
+	// p, n := v, 1 sets a parameter that the function writes, as p = v does: in a
+	// tuple definition only n is new. The caller keeps its own value.
+	for _, c := range []struct{ name, typ, write, value, again, arg, read string }{
+		{"ptr", "*K", "p.x = 5", "&K{}", "p.x = 7", "k", "k.x"},
+		{"other", "*K", "p.x = 5", "&K{x: 3}", "p.s = nil", "k", "k.x"},
+		{"slice", "[]int", "p[0] = 5", "[]int{1, 2}", "p[0] = 7", "k.s", "k.s[0]"},
+		{"map", "map[int]int", "p[0] = 5", "map[int]int{}", "p[0] = 7", "m", "m[0]"},
+		{"call", "*K", "p.x = 5", "", "p.x = 7", "k", "k.x"},
+	} {
+		name := "np_set_" + c.name
+		var b strings.Builder
+		fmt.Fprintf(&b, "package aliasgen\n\n")
+		value := c.value + ", 1"
+		if c.value == "" {
+			value = "two_" + name + "()"
+			fmt.Fprintf(&b, "func two_%s() (*K, int) { return &K{}, 1 }\n", name)
+		}
+		fmt.Fprintf(&b, "func case_%s(p %s) int {\n\t%s\n\tp, n := %s\n\t%s\n\treturn n\n}\n", name, c.typ, c.write, value, c.again)
+		fmt.Fprintf(&b, "func Case_%s() (int, int, int) {\n\tk, m := &K{x: 1, s: mk()}, map[int]int{0: 1}\n\tr := case_%s(%s)\n\treturn r, %s, k.x + m[0]\n}\n", name, name, c.arg, c.read)
+		out = append(out, aliasCase{name, b.String()})
 	}
 	return out
 }
