@@ -37,21 +37,19 @@ import "unsafe"
 //lean:heap
 type P struct{ N int }
 
-func Raw(x unsafe.Pointer) { (*P)(x).N = 40 }
+type Q struct{ N int }
+
+func Raw(x *Q) { (*P)(unsafe.Pointer(x)).N = 40 }
 `,
 		"p/p.go": `package p
 
-import (
-	"unsafe"
-
-	"m/dep"
-)
+import "m/dep"
 
 type Z struct{ N int }
 
 //lean:trusted
 //lean:ensures true
-func T(z *Z) { dep.Raw(unsafe.Pointer(z)) }
+func T(z *Z) { dep.Raw((*dep.Q)(z)) }
 
 //lean:may_panic
 //lean:ensures true

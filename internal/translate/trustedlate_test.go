@@ -40,6 +40,8 @@ func TestTrustedLateForms(t *testing.T) {
 		{"var e error = list(s); " + c + "defer func() { recover() }(); _ = e.Error() }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Error() string { inn(l); return \"\" }" + inn, true},
 		{c + "defer func() { recover() }(); sort.Sort(list(s)) }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Len() int { inn(l); return 0 }\n\n//lean:trusted\nfunc (l list) Less(i, j int) bool { return true }\n\n//lean:trusted\nfunc (l list) Swap(i, j int) {}" + inn, true},
 		{c + "defer func() { if r := recover(); r != nil { println(fmt.Sprint(r)) } }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }", false},
+		{"var i sort.Interface = list(s); " + c + "defer func() { recover() }(); sort.Sort(i) }(); <-c }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) Len() int { inn(l); return 0 }\n\n//lean:trusted\nfunc (l list) Less(i, j int) bool { return true }\n\n//lean:trusted\nfunc (l list) Swap(i, j int) {}" + inn, true},
+		{c + "defer func() { if r := recover(); r != nil { println(fmt.Sprint(r)) } }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }\n\ntype list []int\n\n//lean:trusted\nfunc (l list) other() { inn(l) }" + inn, false},
 		{c + "inn(s) }(); <-c }" + inn, false},
 		{c + "defer func() { recover() }(); work(s) }(); <-c }\n\n//lean:trusted\nfunc work(s []int) { s[0] = 7 }", false},
 		// A function of the library that runs code later.

@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"maps"
 	"slices"
 )
 
@@ -141,7 +140,7 @@ func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
 				tv := t.info.Types[n.Fun]
 				any = any || t.callee(n) == nil && !isLit && !tv.IsBuiltin() && !tv.IsType()
 				if !tv.IsType() {
-					calls = append(calls, t.libraryMethods(n)...)
+					calls = append(calls, t.argMethods(n)...)
 				}
 			}
 			return true
@@ -149,22 +148,6 @@ func (b *bodyFlow) endsEarly() (calls []*types.Func, any bool) {
 		return true
 	})
 	return calls, any
-}
-
-// libraryMethods gives the methods of the program that the library can call in the call c,
-// because it gets a value that has them: Less in sort.Sort(x).
-func (t *translator) libraryMethods(c *ast.CallExpr) (out []*types.Func) {
-	u := newStateUse()
-	t.argsState(u, c)
-	if len(u.dynamic) > 0 {
-		t.namedMethods("") // finds them all
-		for name, ms := range t.methodsNamed {
-			if canCall(u.dynamic, name) {
-				out = append(out, ms...)
-			}
-		}
-	}
-	return slices.AppendSeq(out, maps.Keys(u.calls))
 }
 
 // outsidePlace tells if the assignment target e can be a place of the standard
