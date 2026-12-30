@@ -969,7 +969,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if !t.checkGenericCall(c, fn) {
+	if !t.checkGenericCall(c, fn, f.stmtCall == c) {
 		return "sorry"
 	}
 	s := t.callableLeanName(fn)
@@ -1483,8 +1483,11 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 // checkGenericCall refuses a call of fn with a type argument, or with elements of
 // a library function, that the model does not have. It gives false if the call has
 // no term. Each place that makes the term of a call must use it (issue #1575: a
-// defer statement did not).
-func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
+// defer statement did not). dropped is for anyCrosses.
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, dropped bool) bool {
+	if t.anyCrosses(c, fn, dropped) {
+		return false
+	}
 	if t.floatTypeArg(c) {
 		t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
 		return false
@@ -1492,6 +1495,65 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
 	t.checkCallTypeArgs(c)
 	t.checkLibElems(c, fn)
 	return true
+}
+
+// anyCrosses refuses a call of fn, a function of another package of the program,
+// that gives it an any or takes one from it. Each package has its own GoAny, with
+// the cases of its own types, so the model of the call would not build (issue
+// #1618). A type parameter is not an any here, also if its type argument is one:
+// its values have the GoAny of the caller. dropped tells that the code does not use
+// the results.
+func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, dropped bool) bool {
+	if !t.isDep(fn.Pkg()) {
+		return false
+	}
+	sig := fn.Origin().Type().(*types.Signature)
+	what := ""
+	if holdsAny(sig.Params()) {
+		what = "takes"
+	} else if holdsAny(sig.Results()) && !dropped {
+		what = "gives"
+	}
+	if what == "" {
+		return false
+	}
+	t.unsupportedFix(c, "a call of a function of another package that takes or gives an any",
+		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: the model has a type for any in each package, and they are not the same (issue #1618)",
+		"Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.")
+	return true
+}
+
+// holdsAny tells if ty is an any, or has one in it that its Lean type shows. A
+// named type is not searched: the model of a package has none with an any in it.
+func holdsAny(ty types.Type) bool {
+	if isAny(ty) {
+		return true
+	}
+	switch u := types.Unalias(ty).(type) {
+	case *types.Pointer:
+		return holdsAny(u.Elem())
+	case *types.Slice:
+		return holdsAny(u.Elem())
+	case *types.Array:
+		return holdsAny(u.Elem())
+	case *types.Map:
+		return holdsAny(u.Key()) || holdsAny(u.Elem())
+	case *types.Signature:
+		return holdsAny(u.Params()) || holdsAny(u.Results())
+	case *types.Tuple:
+		for i := range u.Len() {
+			if holdsAny(u.At(i).Type()) {
+				return true
+			}
+		}
+	case *types.Named:
+		for i := range u.TypeArgs().Len() {
+			if holdsAny(u.TypeArgs().At(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkCallTypeArgs refuses a call of a generic function with a type argument

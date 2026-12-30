@@ -791,7 +791,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
-	if !t.checkGenericCall(call, fn) {
+	if !t.checkGenericCall(call, fn, true) {
 		return
 	}
 	term := t.funcLeanName(fn)
