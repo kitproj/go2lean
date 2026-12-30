@@ -611,6 +611,9 @@ func (f *funcCtx) funcRaw(e ast.Expr) string {
 		if sel, ok := t.info.Selections[x]; ok && sel.Kind() == types.MethodVal {
 			return f.methodValue(x, sel)
 		}
+		if name, ok := t.unicodeFunc(x); ok {
+			return name
+		}
 	}
 	return "(GoFunc.get " + atom(f.value(e)) + ")"
 }
@@ -645,4 +648,39 @@ func (f *funcCtx) funcRef(id *ast.Ident, fn *types.Func) string {
 		return "(fun (_ : Unit) => " + name + ")"
 	}
 	return name
+}
+
+// unicodeFunc gives the model of a function of the package unicode that is
+// used as a value, as in strings.TrimRightFunc(s, unicode.IsSpace). They take
+// one rune, give a bool or a rune, write nothing and do not panic, so the
+// value is the function.
+func (t *translator) unicodeFunc(e *ast.SelectorExpr) (string, bool) {
+	fn, ok := t.info.Uses[e.Sel].(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "unicode" {
+		return "", false
+	}
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() != nil || sig.Params().Len() != 1 || sig.Results().Len() != 1 {
+		return "", false
+	}
+	m, ok := t.stdModel(fn)
+	if !ok || m.lib == "" || len(m.inout) > 0 || m.appendRet {
+		return "", false
+	}
+	t.useLib(m.lib)
+	return m.lean, true
+}
+
+// smallInteger tells if ty is an integer type of at most 16 bits: each value
+// of it is a value of a rune.
+func smallInteger(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	if !ok {
+		return false
+	}
+	switch b.Kind() {
+	case types.Int8, types.Uint8, types.Int16, types.Uint16:
+		return true
+	}
+	return false
 }

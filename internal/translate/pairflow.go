@@ -2370,12 +2370,13 @@ type sumFunc struct {
 type roundSum struct {
 	round int
 	sum   shareState
+	use   shareState // sum for the calls: without the pairs in another pair
 }
 
 // last gives the last change of the summary of f.
 func (f *sumFunc) last() roundSum {
 	if len(f.sums) == 0 {
-		return roundSum{sum: newShareState()}
+		return roundSum{sum: newShareState(), use: newShareState()}
 	}
 	return f.sums[len(f.sums)-1]
 }
@@ -2422,14 +2423,14 @@ func (ss *shareSums) get(f *sumFunc) (shareState, bool) {
 		return nil, false
 	case ss.group == nil:
 		ss.need(f)
-		return f.last().sum, true
+		return f.last().use, true
 	case !f.done && !ss.group[f]:
 		ss.missed = true
 	}
 	// What f has when the function cur runs in this round.
 	for i := len(f.sums) - 1; i >= 0; i-- {
 		if r := f.sums[i]; r.round < ss.round || r.round == ss.round && f.pos < ss.cur.pos {
-			return r.sum, true
+			return r.use, true
 		}
 	}
 	return newShareState(), true
@@ -2545,7 +2546,7 @@ func (ss *shareSums) run(group []*sumFunc) {
 				sum, changed := f.last().sum.clone().join(f.ids, fl.sum)
 				sum = sum.bound(f.ids, 1)
 				if changed || f.ids.steps != steps {
-					f.sums = append(f.sums, roundSum{ss.round, sum})
+					f.sums = append(f.sums, roundSum{ss.round, sum, sum.reduced()})
 				}
 			}
 			more = more || f.last().round >= ss.round

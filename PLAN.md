@@ -29,7 +29,7 @@ Not an item of a bar: a way to choose the work for the standard library items.
 3. Claim and close the top gaps.
 4. Run it again and record the numbers.
 
-The same 25 modules are the libraries of the two bars (#255): the first 20 are the MVP, and the other 5 are GA. A bug that `refute` or `check` finds in one of them is reported with the evidence and any obvious fix, drafted as a go2lean issue labelled `upstream-report`. The maintainer files it upstream; agents never file in third-party repositories. A vulnerability in another project is never written on GitHub: it goes through that project's own private process.
+The same 25 modules are the libraries of the two bars (#255): the first 20 libraries of the table in #1468, without Kit, are in the MVP, and the other 5 are in GA. A bug that `refute` or `check` finds in one of them is reported with the evidence and any obvious fix, drafted as a go2lean issue labelled `upstream-report`. The maintainer files it upstream; agents never file in third-party repositories. A vulnerability in another project is never described in public: it goes through that project's own private process.
 
 When a step is done, or the order changes, update this list in the same PR.
 
@@ -61,7 +61,7 @@ Other projects that join Go and Lean 4 (December 2026). None is a general model 
 | `guidoiaquinti/go-formalization` (Apache-2.0, not maintained) | Hand-written Lean models of 1,375 of 6,423 standard library declarations, each checked against compiled Go. Each file chooses its own types (`List Nat`, `String`, `BitVec 64`, …). | A complete spec for each model, a link to the Go source of each definition, a difference test for each model, and an inventory of the standard library. We learn from it and do not use its code (section 3.4). |
 | `OathTech/golean` (Apache-2.0) | An executable semantics of Go in Lean (an interpreter), checked against `go run` on 2,782 programs. No program logic and no proofs of programs. | Its corpus, as soundness tests of the translator. |
 | `frederik-jatzkowski/go-lean` | Translates a narrow subset of Go (no pointers, interfaces, loops or plain slices and maps) into Lean. You write the proofs in Lean. | Nothing new. It shows the cost of a subset that makes users rewrite their code. |
-| `fooexec/go2lean` | A bug finder: an interpreter of Go SSA (and of LLVM IR) in Lean, a search for counterexamples, and replay in Go. | A status for each operation of the model: exact, havoc, assumption or rejected. |
+| `fooexec/leanhunter` (formerly `fooexec/go2lean`) | A bug finder: an interpreter of Go SSA (and of LLVM IR) in Lean, a search for counterexamples, and replay in Go. | A status for each operation of the model: exact, havoc, assumption or rejected. |
 | `s-celles/go-in-lean` | Bit-precise Lean models to find bugs in the Go standard library. | Nothing new. |
 | `reilabs/gnark-lean-extractor` | Translates only gnark circuits. | Nothing new. |
 
