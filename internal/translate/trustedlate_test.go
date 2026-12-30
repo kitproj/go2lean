@@ -51,6 +51,8 @@ func TestTrustedLateForms(t *testing.T) {
 		{"hook(&W{q.Do}) }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) Go() { go w.f() }\n\n//lean:trusted\nfunc gowp(w *W) { go w.f() }\n\nvar hook = gowp", true},
 		{"w := &W{q.Do}; h := w.now; h() }\n\ntype W struct{ f func() }\n\n//lean:trusted\nfunc (w *W) now() { w.f() }", false},
 		{"sort.Sort(sort.IntSlice(s)); f := q.Do; f() }", false},
+		{"hook(&W{q.Do}) }\n\ntype W struct{ f func() }\n\nvar hook = func(w *W) { go w.f() }", true},
+		{"hook(&W{q.Do}) }\n\ntype W struct{ f func() }\n\nvar hook = func(w *W) { w.f() }", false},
 		{"f := q.Do; f() }", false},
 		{"f := q.Do; defer f() }", false},
 		{"f := q.Do; f(); go func() { println(1) }() }", false},

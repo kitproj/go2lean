@@ -73,7 +73,7 @@ func (b *bodyFlow) canRunLate() bool {
 				switch {
 				case fn == nil:
 					// A function in a package-level variable can be each one.
-					if _, isLit := ast.Unparen(n.Fun).(*ast.FuncLit); gives && !isLit && b.outsideFunc(n.Fun) {
+					if _, isLit := ast.Unparen(n.Fun).(*ast.FuncLit); gives && !isLit && b.outsideFunc(n.Fun) && t.anyLate() {
 						b.givesLate = 2
 					}
 				case !gives:
@@ -93,6 +93,27 @@ func (b *bodyFlow) canRunLate() bool {
 		})
 	}
 	return b.givesLate == 2
+}
+
+// anyLate tells if some function of the program has late code, also a literal in a package-level
+// variable.
+func (t *translator) anyLate() bool {
+	t.findLateFuncs()
+	for _, late := range t.lateFuncs {
+		if late {
+			return true
+		}
+	}
+	if fd := t.varCode(); fd != nil && len(t.newBodyFlow(fd).late) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(t.programImports(), func(p *types.Package) bool {
+		if !t.isDep(p) {
+			return false
+		}
+		late, known := t.depFactsOf(p).lateFuncs[""]
+		return late || !known
+	})
 }
 
 // outsideFunc tells if the function value fun comes from outside of the body: from a

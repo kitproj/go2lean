@@ -292,7 +292,7 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
-	// lateFuncs has each function (translator.findLateFuncs).
+	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
@@ -329,6 +329,7 @@ func (t *translator) findFacts() (d *depFacts) {
 	d.forgeSigs = t.forgingSigs
 	t.findLateFuncs()
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.lateFuncs[funcKey(fn)] = t.lateFuncs[fn] })
+	d.lateFuncs[""] = t.anyLate()
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}
