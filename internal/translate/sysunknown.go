@@ -144,6 +144,10 @@ func (sf *sysFunc) textCheck() {
 // choice gives a boolean that is each of the two: the model takes both ways.
 // Channel 0 is closed (see compile), so the two receives are always ready.
 func (sf *sysFunc) choice(at ast.Node) string {
+	return fmt.Sprintf("(.var %d)", sf.choiceVar(at))
+}
+
+func (sf *sysFunc) choiceVar(at ast.Node) int {
 	dst, v, ok := sf.tmp(), sf.tmp(), sf.tmp()
 	yes, end := sf.newLabel(), sf.newLabel()
 	sf.emit(at, fmt.Sprintf(".assign %d (.lit 0)", dst))
@@ -154,7 +158,7 @@ func (sf *sysFunc) choice(at ast.Node) string {
 	sf.setLabel(yes)
 	sf.emit(at, fmt.Sprintf(".assign %d (.lit 1)", dst))
 	sf.setLabel(end)
-	return fmt.Sprintf("(.var %d)", dst)
+	return dst
 }
 
 // textEq gives x == y for two strings or two errors. withNil says that one of
