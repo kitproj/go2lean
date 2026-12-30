@@ -61,7 +61,7 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 		switch fn.Pkg().Path() + "." + fn.Name() {
 		case "sync.poolGet", "sync.poolTable", "time.Now", "time.Since", "time.Until",
 			"os.Open", "os.Create", "os.OpenFile", "os.ReadFile", "os.WriteFile", "os.Stat",
-			"os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd", "path/filepath.Abs", "os.Getuid", "os.Getgid", "net.Interfaces":
+			"os.Chdir", "os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd", "path/filepath.Abs", "os.Getuid", "os.Getgid", "net.Interfaces":
 			return true
 		case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln", "io.WriteString", "io.Copy", "log.Flags", "log.Prefix", "log.Writer", "flag.NFlag",
 			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",

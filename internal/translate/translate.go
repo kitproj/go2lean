@@ -425,7 +425,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	var files []*ast.File
 	pkgName := ""
 	for _, n := range names {
-		f, err := parser.ParseFile(fset, n, srcs[n], parser.ParseComments)
+		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
@@ -678,9 +678,16 @@ type translator struct {
 	// nodeParents has the node around each node of the declaration nodeDecl
 	// (nodeParent, fmtlast.go).
 	nodeParents map[ast.Node]ast.Node
+	hasSystem   bool // the package has a //lean:system function
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
+	treeCalls     map[string]string // treeCallEffect, by the function of package errors
+
+	// libraryValues are the types of the functions of the library that the code of the
+	// package uses as values (canBeLibrary).
+	libraryValues *[]types.Type
+	behind        map[*types.Func]bool // libraryBehind
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
@@ -732,6 +739,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
@@ -2054,6 +2062,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
+	t.checkStdSentinels()
 	t.checkAsmVars()
 
 	var structs, ifaces []*ast.TypeSpec
@@ -2127,6 +2136,7 @@ func (t *translator) run() (*Result, error) {
 
 	// The functions of concurrent programs are translated to state machines.
 	sysEntries, sysMembers := t.systemFuncs(funcs)
+	t.hasSystem = len(sysEntries) > 0
 	sysOnly := t.sysOnly(funcs, sysEntries, sysMembers)
 	structs = t.seqStructs(structs, t.files, sysOnly)
 	var seq []*ast.FuncDecl
@@ -2737,6 +2747,29 @@ func containsGeneric(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsGeneric(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// comparesFloat tells if == on ty compares a float: ty is a float, or an array
+// or a struct with one in it. Unlike containsFloat, it does not look behind a
+// pointer.
+func (t *translator) comparesFloat(ty types.Type) bool {
+	ty = types.Unalias(t.substType(ty))
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsFloat|types.IsComplex) != 0
+	case *types.Array:
+		return u.Len() != 0 && t.comparesFloat(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if t.comparesFloat(u.Field(i).Type()) {
 				return true
 			}
 		}

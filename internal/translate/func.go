@@ -347,6 +347,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedGives()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
+		f.checkTrustedErrorWrites()
 		f.checkTrustedMethods()
 	} else {
 		t.checkHandOut(fd.Body)
@@ -3933,10 +3934,7 @@ func isNewPtr(info *types.Info, e ast.Expr) bool {
 		_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
 		return x.Op == token.AND && ok
 	case *ast.CallExpr:
-		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
-			b, ok := info.Uses[id].(*types.Builtin)
-			return ok && b.Name() == "new"
-		}
+		return isNewOfType(info, x)
 	}
 	return false
 }
