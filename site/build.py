@@ -57,6 +57,8 @@ def versions(path):
     return sorted(out, key=lambda v: v[0])
 
 
+if git("rev-parse", "--is-shallow-repository").strip() != "false":
+    die("this is a shallow clone, and the dates come from the whole history: git fetch --unshallow")
 NOW = when((DATA / "at").read_text().strip())
 HEAD = git("rev-parse", "HEAD").strip()
 
@@ -178,9 +180,7 @@ def latest(dates):
 
 def estimate(t):
     count, slow = by_count(mvp, 1, t), by_gap(mvp, kit["gap"], t)
-    if count and slow and slow < count:
-        count, slow = slow, count
-    e = dict(mvp=(count, slow), unsound=lines(open_unsound, 0, -1, t), calls=lines(calls, CALLS_GOAL, 1, t))
+    e = dict(mvp=(slow, count) if count and slow and slow < count else (count, slow), unsound=lines(open_unsound, 0, -1, t), calls=lines(calls, CALLS_GOAL, 1, t))
     e["libraries"] = (by_count(libraries, 1, t), by_gap(libraries, kit["gap"], t))
     parts = (e["libraries"], e["unsound"], e["calls"])
     e["ga"] = tuple(latest([p[k] for p in parts]) for k in (0, 1))
@@ -188,6 +188,9 @@ def estimate(t):
 
 
 E = estimate(NOW)
+BY_COUNT = "each library that is left, and Kit, takes as long as a library did in the last 7 days."
+BY_GAP = f"the work goes by the size of the gap, at the rate since the first library was proved on {FIRST.day} {FIRST:%B %Y}. The gap is the number of places in the whole library that {NAME} can't translate. A headline theorem doesn't need all of them, so this can be too late."
+methods = (BY_COUNT, BY_GAP) if E["mvp"][0] == by_count(mvp, 1, NOW) else (BY_GAP, BY_COUNT)
 
 # ------------------------------------------------------------------------- html
 
@@ -303,7 +306,7 @@ closed7 = sum(bool(i["x"]) and when(i["x"]) > NOW - timedelta(7) for i in unsoun
 opened7 = sum(when(i["c"]) > NOW - timedelta(7) for i in unsound)
 needs = []
 if left:
-    needs = [f"<strong>For the fast date:</strong> the {len(left)} libraries that are left, and Kit, go as fast as the {week} of the last 7 days. The next one is <code>{esc(left[0]['name'])}</code>, with a gap of {left[0]['gap']:,}.",
+    needs = [f"<strong>The small ones must keep their speed.</strong> One of the two dates needs that the {len(left)} libraries that are left, and Kit, go as fast as the {week} of the last 7 days. The next one is <code>{esc(left[0]['name'])}</code>, with a gap of {left[0]['gap']:,}.",
              f"<strong>The large ones decide it.</strong> {', '.join('<code>' + esc(c['name']) + '</code>' for c in hard)} have {sum(c['gap'] for c in hard) * 100 // gap_left}% of the gap that is left. The {len(done)} that are done had a gap of {gap_done:,} together, and {gap_left:,} is left."]
 if not kit["proved"]:
     needs.append(f"<strong>Kit</strong> has a gap of {kit['gap']:,}. It needs concurrent programs that no library so far has needed ({issue(928)}).")
@@ -386,10 +389,10 @@ page("index.html", f"{NAME}: progress", f"""
 <p class="small">One box for each library, the smallest gap first. The last box is Kit. <a href="libraries.html">What is proved for each library.</a></p>{warn}
 <h2>When it could be</h2>
 <div class="pair"><div><h3>MVP</h3><p class="big">{span(E['mvp'])}</p></div>
-<div><h3>GA</h3><p class="big">{f"Not before {date(E['ga'][0])}" if E['ga'][0] else 'No estimate'}</p></div></div>
+<div><h3>GA</h3><p class="big">{f"First date: {date(E['ga'][0])}" if E['ga'][0] else 'No estimate'}</p></div></div>
 <p class="note"><strong>These are straight lines through a few days of history, and not a plan.</strong> The smallest libraries go first, so the first date is too early if the large ones take longer, and they should.</p>
-<ul><li><strong>MVP, first date:</strong> each library that is left, and Kit, takes as long as a library did in the last 7 days.</li>
-<li><strong>MVP, last date:</strong> the work goes by the size of the gap, at the rate since the first library was proved on {date(FIRST)}. The gap is the number of places in the whole library that {NAME} can't translate. A headline theorem doesn't need all of them, so this can be too late.</li>
+<ul><li><strong>MVP, first date:</strong> {methods[0]}</li>
+<li><strong>MVP, last date:</strong> {methods[1]}</li>
 <li><strong>GA:</strong> the latest of the first dates for all 25 libraries and Kit, the wrong translations and the standard library. {ga_why} There is no last date, because {count['Not known']} items of GA are not measured, and most of the areas are estimates.</li></ul>
 <h3>What must go right for the MVP dates</h3><ul>{''.join(f'<li>{n}</li>' for n in needs)}</ul>
 <h3>How the estimates moved</h3>
@@ -437,7 +440,7 @@ for name in sorted(proved_at, key=lambda n: proved_at[n]):
 <p class="small">Proved on {date(proved_at[name])}. {checked} <a href="{URL}/blob/main/corpus/{esc(link[1])}">What the proofs do not cover</a></p></section>""")
 page("libraries.html", f"{NAME}: libraries with proofs", f"""
 <h1>{len(proved_at)} popular Go libraries with proved headline theorems</h1>
-<p class="lead">Each one is at a pinned version, with its code unchanged. We write its headline theorems down before we start on the proofs.</p>
+<p class="lead">Each one is at a pinned version, with its code unchanged. We write the headline theorems down before the work on the proofs, and the page of a library says where that was not so.</p>
 <p class="note"><strong>Only the theorems below are proved, and not the whole library.</strong> They are about the translation of the Go code to Lean. <a href="{URL}/blob/main/docs/trust.md">What you must trust</a> says what that means.</p>
 {''.join(sections)}
 <h2>Not done yet</h2><p>In this order, the smallest gap first. The gap is the number of places in the whole library that {NAME} can't translate.</p>
