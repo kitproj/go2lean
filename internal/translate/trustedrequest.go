@@ -138,10 +138,6 @@ func (t *translator) holdsReader(ty types.Type, outside bool) bool {
 	return holds(ty)
 }
 
-func (t *translator) ofProgram(p *types.Package) bool {
-	return p == t.pkg || t.isDep(p)
-}
-
 // namesLate tells if the body has a function of the library that runs code later as a value
 // (f := time.AfterFunc). go2lean does not follow it: each call can be a call of it.
 func (b *bodyFlow) namesLate() bool {

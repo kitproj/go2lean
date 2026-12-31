@@ -1,5 +1,5 @@
 diff --git a/range.go b/range.go
-index 95f7139..c2fad29 100644
+index 95f7139..53b1f83 100644
 --- a/range.go
 +++ b/range.go
 @@ -245,6 +245,8 @@ func splitComparatorVersion(s string) (string, string, error) {
@@ -38,6 +38,15 @@ index 95f7139..c2fad29 100644
  func incrementMinorVersion(vStr string) (string, error) {
  	parts := strings.Split(vStr, ".")
  	i, err := strconv.Atoi(parts[1])
+@@ -322,6 +330,8 @@ func incrementMinorVersion(vStr string) (string, error) {
+ // version operator:
+ // 1.2.x       will become    >= 1.2.0 < 1.3.0
+ // 1.x         will become    >= 1.0.0 < 2.0.0
++//
++//lean:may_panic
+ func expandWildcardVersion(parts [][]string) ([][]string, error) {
+ 	var expandedParts [][]string
+ 	for _, p := range parts {
 diff --git a/semver.go b/semver.go
 index 307de61..239d401 100644
 --- a/semver.go

@@ -299,7 +299,7 @@ func goTestSource(res *translate.Result, calls []call, holds map[string][]string
 		debug = "\t\"runtime/debug\"\n"
 		maxStack = "func init() { debug.SetMaxStack(1 << 27) }\n\n"
 	}
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n"+debug+"\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bufio\"\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n\t\"os/exec\"\n\t\"reflect\"\n"+debug+"\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
 	body := goTestBody(res, calls, holds)
 	goTest.WriteString(goDepImports(body))
 	goTest.WriteString(maxStack)
@@ -313,6 +313,7 @@ func goTestBody(res *translate.Result, calls []call, holds map[string][]string) 
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
+	goTest.WriteString(goPlainHelper)
 	goTest.WriteString(goHeapHelpers(res))
 	// With package-level variables that change (issue #134), a panic ends
 	// the program in the model: the next call runs in a new process, from
@@ -855,7 +856,7 @@ func (g *gen) anyValue() value {
 	}
 	c := g.anyCases[n]
 	v := g.value(c.Type)
-	return value{goLit: "interface{}(" + v.goLit + ")", leanLit: "(GoAny." + c.Ctor + " " + v.leanLit + ")", show: v.show}
+	return value{goLit: "interface{}(" + v.goLit + ")", leanLit: "(" + c.To() + " " + v.leanLit + ")", show: v.show}
 }
 
 // str makes a string input: often digits and letters, sometimes a rune of
@@ -1266,6 +1267,10 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 			shown[i] = "go2leanShow(" + s + ")"
 			continue
 		}
+		if hidesString(shownTypes[i], fn.Obj.Pkg()) {
+			shown[i] = "go2leanPlain(reflect.ValueOf(" + s + "))"
+			continue
+		}
 		if i < sig.Results().Len() {
 			// A float result is its bits: the Lean side prints the same.
 			if b, ok := sig.Results().At(i).Type().Underlying().(*types.Basic); ok && b.Info()&types.IsFloat != 0 {
@@ -1580,15 +1585,15 @@ const noInstance = "«no instance»"
 // leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
 func leanShowAny(cases []translate.AnyCase) string {
 	var b strings.Builder
-	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n")
+	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n  | x =>\n")
 	for _, c := range cases {
-		if leanPrints(c.Type) {
-			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
-		} else {
-			fmt.Fprintf(&b, "  | .%s _ => %q\n", c.Ctor, noInstance)
+		show := "goShow v"
+		if !leanPrints(c.Type) {
+			show = strconv.Quote(noInstance)
 		}
+		fmt.Fprintf(&b, "    if let some v := %s then (fun _ => %s) v else\n", c.Of("x"), show)
 	}
-	b.WriteString("⟩\n")
+	fmt.Fprintf(&b, "    %q⟩\n", noInstance)
 	return b.String()
 }
 

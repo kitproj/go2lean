@@ -279,11 +279,18 @@ type Dep struct {
 	Names
 }
 
-// An AnyCase is a case of GoAny: its Lean name and its Go type.
+// An AnyCase is a dynamic type of an any: the case of GoAny of a basic type, or the
+// Lean name of the form (AnyForm) of a named type, and the Go type.
 type AnyCase struct {
 	Ctor string
 	Type types.Type
 }
+
+// To gives the Lean function that puts a value of the type in an any, and Of the Lean
+// term of the Option of the value of the type that the any x holds.
+func (c AnyCase) To() string { return anyTo(c.Ctor) }
+
+func (c AnyCase) Of(x string) string { return anyAssert(c.Ctor, x) }
 
 // Error is a translation error at a source position.
 type Error struct {
@@ -477,6 +484,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	// field selection and scalar conversions introduced by the lowering.
 	if opts.source {
 	} else if undo := lowerLocalReflectFields(pkg, info, files, opts.sourcePkgPath); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
+	}
+	// A write through a pointer that a new struct holds comes before the store
+	// (storenew.go).
+	if undo := lowerStoreInNew(info, files); undo != nil {
 		loweredInfo := newInfo()
 		loweredConf := conf
 		loweredConf.DisableUnusedImportCheck = true
@@ -831,6 +850,10 @@ type translator struct {
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
 	usesAny, noAny bool
+	// anyForms are the forms of the named types in an any, and anyFormText their
+	// definitions, each after those that it uses (anyNamedForm).
+	anyForms    map[*types.TypeName]anyFormDef
+	anyFormText string
 	// anyStructs and anyNamed are the struct types and the named types of the package that
 	// translated, in this order: GoAny has a case for each (see anyCases).
 	anyStructs, anyNamed []*types.TypeName
@@ -862,14 +885,18 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool   // of retypes
-	forging      map[*types.Func]forged // forges
-	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
-	lateFuncs    map[*types.Func]bool   // of findLateFuncs
-	acquiring    map[*types.Func]bool   // of acquires
-	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
-	steppedVars  map[types.Object]bool  // those with u += n
-	textWrites   map[ast.Expr]bool      // of findTextBytes
+	retyping     map[*types.Func]bool        // of retypes
+	forging      map[*types.Func]forged      // forges
+	forgingSigs  map[string]forged           // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool        // of findLateFuncs
+	acquiring    map[*types.Func]bool        // of acquires
+	waiting      map[*types.Func]string      // of canWait
+	acquireGiven map[*types.Func]acquireFrom // of acquiresGiven
+	syncGiven    map[*types.Func]acquireFrom // of givesSync
+	wordLoads    uint8                       // of loadsWords: 0 is not known, 1 yes, 2 no
+	zeroVars     map[types.Object]bool       // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool       // those with u += n
+	textWrites   map[ast.Expr]bool           // of findTextBytes
 	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
@@ -1315,6 +1342,11 @@ var stdModels = map[string]stdModel{
 	"path.Dir":              {lean: "Std.pathDir", contract: "Path.dir"},
 	"path.Ext":              {lean: "Std.pathExt", contract: "Path.ext"},
 	"path.IsAbs":            {lean: "Std.pathIsAbs", contract: "Path.isAbs"},
+	// The receiver and source restrictions are checked in checkBase64.
+	"encoding/base64.Encoding.DecodeString":   {lean: "Std.base64DecodeString", noKeep: true},
+	"encoding/base64.Encoding.Encode":         {lean: "Std.base64Encode", inout: []int{1}, noKeep: true},
+	"encoding/base64.Encoding.EncodeToString": {lean: "Std.base64EncodeToString", noKeep: true},
+	"encoding/base64.Encoding.EncodedLen":     {lean: "Std.base64EncodedLen", noKeep: true},
 	// The methods of binary.BigEndian and binary.LittleEndian: the receiver
 	// has no fields, and the model does not take it. The receiver is
 	// argument 0 of inout.
@@ -1811,6 +1843,8 @@ func madeName(named *types.Named, name string) bool {
 			return true
 		}
 		switch name {
+		case "anyForm":
+			return true
 		case "chainLength", "chainLength_none", "chainLength_some":
 			self := 0
 			for i := 0; i < u.NumFields(); i++ {
@@ -2146,6 +2180,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkNetip()
 	t.checkCsv()
 	t.checkJson()
+	t.checkBase64()
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()

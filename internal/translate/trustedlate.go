@@ -245,36 +245,16 @@ func (b *bodyFlow) canGetFunc(v *types.Var) (can bool) {
 		if id, ok := n.(*ast.Ident); !ok || t.info.Uses[id] != v {
 			return true
 		}
-		i := len(stack) - 1
-		place := stack[i].(ast.Expr) // the whole place: v.a[i].b
-	climb:
-		for ; i > 0; i-- {
-			switch p := stack[i-1].(type) {
-			case *ast.SelectorExpr:
-				if s := t.info.Selections[p]; s == nil || s.Kind() != types.FieldVal {
-					break climb
-				}
-				place = p
-			case *ast.IndexExpr:
-				if p.X != place {
-					break climb
-				}
-				place = p
-			case *ast.ParenExpr, *ast.StarExpr:
-				place = p.(ast.Expr)
-			default:
-				break climb
-			}
-		}
+		place, parent := t.wholePlace(stack)
 		ty := t.typeOf(place)
 		if ty != nil && !holdsCode(ty) && !t.holdsInterface(ty) {
 			return true // a part with no function
 		}
-		if ty == nil || i == 0 {
+		if ty == nil || parent == nil {
 			can = true
 			return true
 		}
-		switch p := stack[i-1].(type) {
+		switch p := parent.(type) {
 		case *ast.CallExpr:
 			if p.Fun == place {
 				return true // v.f(x)

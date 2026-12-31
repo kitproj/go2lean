@@ -18,7 +18,7 @@ import (
 
 // library is a set of the parts of the standard library that keep code of the
 // program and run it in a call that has a model.
-type library uint8
+type library uint16
 
 const (
 	logOutput  library = 1 << iota // log.Print and log.Writer: the writer, or the handler of slog.SetDefault
@@ -57,7 +57,7 @@ func registrarOf(fn *types.Func) library {
 	if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
 		return registrarMethods[fn.Name()+" "+sigKey(sig)]
 	}
-	return registrars[fn.FullName()]
+	return registrars[fn.FullName()] | tableRegistrars[fn.FullName()]
 }
 
 // libraryOf gives the library of a package with one of the registrars, or with a
@@ -103,6 +103,9 @@ type registered struct {
 func (t *translator) runsLibrary(id *ast.Ident) library {
 	switch o := t.info.Uses[id].(type) {
 	case *types.Func:
+		if lib := tableRuns(o); lib != 0 {
+			return lib
+		}
 		lib, starts := libraryOf(o.Pkg()), []string{"Print", "Fatal", "Panic", "Output", "Writer", "Debug", "Info", "Warn", "Error", "Log"}
 		if lib&flagValues != 0 {
 			starts = []string{"Parse", "Set", "PrintDefaults", "Output"}
@@ -302,7 +305,7 @@ func (t *translator) registers() bool {
 			}
 		case *types.Var:
 			// flag.Usage = f, rand.Reader = r, *log.Default() = *l
-			if o.Pkg() != t.pkg && isGlobalVar(o) && libraryOf(o.Pkg()) != 0 {
+			if o.Pkg() != t.pkg && (isGlobalVar(o) && libraryOf(o.Pkg()) != 0 || tableOf(o) != 0) {
 				return true
 			}
 		}
@@ -336,6 +339,13 @@ func (t *translator) findRegistered() {
 	add := func(b *bodyFlow, lib library, name string, at ast.Node, values []ast.Expr) {
 		r := &registered{lib: lib, at: name + " at " + t.filePos(at.Pos()), use: newStateUse()}
 		w := &regWalk{t: t, b: b, r: r}
+		for table, names := range tableCalls {
+			if lib&table != 0 {
+				for _, n := range names {
+					r.use.dynamic[n] = true
+				}
+			}
+		}
 		for _, v := range values {
 			w.value(v)
 		}
@@ -483,7 +493,7 @@ func (t *translator) registrar(id *ast.Ident, stack []ast.Node, add func(lib lib
 		}
 		add(lib, o.FullName(), nil)
 	case *types.Var:
-		lib := libraryOf(o.Pkg())
+		lib := libraryOf(o.Pkg()) | tableOf(o)
 		if lib == 0 || o.Pkg() == t.pkg || !isGlobalVar(o) && !(o.IsField() && holdsCode(o.Type())) {
 			return
 		}
@@ -498,7 +508,7 @@ func (t *translator) placeLibrary(e ast.Expr) (lib library) {
 	ast.Inspect(e, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
 			if v, ok := t.info.Uses[id].(*types.Var); ok && v.Pkg() != t.pkg {
-				lib |= libraryOf(v.Pkg())
+				lib |= libraryOf(v.Pkg()) | tableOf(v)
 			}
 		}
 		if x, ok := n.(ast.Expr); ok && t.typeOf(x) != nil {
@@ -507,7 +517,7 @@ func (t *translator) placeLibrary(e ast.Expr) (lib library) {
 				ty = types.Unalias(p.Elem())
 			}
 			if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != t.pkg {
-				lib |= libraryOf(n.Obj().Pkg())
+				lib |= libraryOf(n.Obj().Pkg()) | tableOf(n.Obj())
 			}
 		}
 		return true
@@ -903,8 +913,12 @@ func (f *funcCtx) checkRegistered() {
 			continue
 		}
 		what := "the function " + f.fd.Name.Name + " can run code that the program registers in the standard library, and this code " + r.why
+		why := "the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)"
+		if r.lib&u.runs&allTables != 0 {
+			why = "no contract shows this change (issue #1438)"
+		}
 		t.unsupportedFix(f.fd, what,
-			"the function "+f.fd.Name.Name+" can run code that the program registers in the standard library ("+r.at+"), and this code "+r.why+": the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)",
+			"the function "+f.fd.Name.Name+" can run code that the program registers in the standard library ("+r.at+"), and this code "+r.why+": "+why,
 			"Register code that changes only memory of its own, or do not call the library in this function.")
 		return
 	}

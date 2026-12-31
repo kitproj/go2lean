@@ -164,7 +164,7 @@ func calledFuncs(calls []call) []translate.Func {
 
 // goTestImports are the packages that every Go test file imports, by their
 // own names. The test names another package by goDepAlias.
-var goTestImports = map[string]bool{"bytes": true, "fmt": true, "math": true, "strings": true, "testing": true, "time": true}
+var goTestImports = map[string]bool{"bytes": true, "fmt": true, "math": true, "reflect": true, "strings": true, "testing": true, "time": true}
 
 // goDepAlias gives the name by which the Go test imports the package path: a
 // name of its own, because the name of the package can be taken in the test

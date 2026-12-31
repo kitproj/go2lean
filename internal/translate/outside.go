@@ -68,7 +68,7 @@ func (t *translator) outsideFiles(root string) *outsideFiles {
 // watchedVars gives the names of the variables of the standard library whose
 // writes systemErrModuleWrite looks for, and of the hooks of httpModuleHook.
 func watchedVars() map[string]bool {
-	out := map[string]bool{httpClosedName: true}
+	out := map[string]bool{httpClosedName: true, "StdEncoding": true}
 	for _, names := range stdSentinelNames() {
 		for n := range names {
 			out[n] = true

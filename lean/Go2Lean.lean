@@ -42,7 +42,9 @@ import Go2Lean.Runes
 import Go2Lean.Utf16
 import Go2Lean.Binary
 import Go2Lean.Hex
+import Go2Lean.Base64
 import Go2Lean.Errors
+import Go2Lean.Any
 import Go2Lean.FmtError
 import Go2Lean.ParseLiteral
 import Go2Lean.Sys

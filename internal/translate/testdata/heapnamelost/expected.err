@@ -32,6 +32,8 @@ input.go:101:1: unsupported: the //lean:trusted function ctx takes the address o
     Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
 input.go:105:1: unsupported: the //lean:trusted function recovered takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
     Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
+input.go:105:1: unsupported: the //lean:trusted function recovered can write the memory of a value that it recovers, or keep it or give it back: the code that panics can have this memory too, and the model does not see the write (issue #1419)
+    Only read the value, or copy what you need from it.
 input.go:109:1: unsupported: the //lean:trusted function iterator takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address
     Use the place without its address (p.n = v), or do this in a function that gives back no pointer, slice, map, function or interface.
 input.go:113:1: unsupported: the //lean:trusted function bytesOf takes the address of a place in a //lean:heap node, and a value that lives after the call can hold memory: go2lean does not see if the value has the address

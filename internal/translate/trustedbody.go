@@ -156,10 +156,12 @@ type flowTo func(v *types.Var, st flowState)
 
 // bodyFlow follows the values in the body of a function.
 type bodyFlow struct {
-	t      *translator
-	fd     *ast.FuncDecl
-	parent map[ast.Node]ast.Node
-	uses   map[*types.Var][]*ast.Ident
+	t          *translator
+	fd         *ast.FuncDecl
+	parent     map[ast.Node]ast.Node
+	uses       map[*types.Var][]*ast.Ident
+	syncCopies uint8               // of copiesSync: 0 is not known, 1 no, 2 yes
+	ownCalls   map[*types.Var]bool // see fromOwnCalls
 	// results are the named results, which a return with no value gives.
 	results map[*types.Var]bool
 	// litResults are those of the function literals.
@@ -181,6 +183,9 @@ type bodyFlow struct {
 	pass      int
 	asked     map[*types.Func]bool
 	givesLate uint8 // of canRunLate: 1 if not, 2 if it can
+	// recovered: the body recovered the memory, so a panic gives it only to code that
+	// recovers it as the body did (writesRecovered).
+	recovered bool
 }
 
 func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
@@ -1306,6 +1311,10 @@ func (b *bodyFlow) arg(c *ast.CallExpr, e ast.Expr, st flowState, flow flowTo) (
 			case "delete", "clear", "close":
 				if i == 0 {
 					return usedWrite, 0
+				}
+			case "panic":
+				if b.recovered {
+					return 0, 0
 				}
 			}
 			return b.lost(), 0 // also panic: recover gives the value back

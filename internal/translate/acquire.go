@@ -28,8 +28,9 @@ import (
 // Write that log.SetOutput got (issue #1640). checkAcquires rejects a function that can run
 // such code, as checkRegistered does.
 //
-// go2lean does not see each form in a trusted function (issue #1183): docs/subset.md has the
-// list. The translated code has none of them.
+// What a trusted function takes out of a package-level variable, itself or in a function that it
+// calls, is in canWait (unseenwait.go). docs/subset.md says what go2lean does not see: a wait in
+// a function of the library.
 
 // checkAcquires rejects the uses of functions that acquire in the function, if it has a
 // parameter that can reach shared memory.
@@ -61,6 +62,9 @@ func (f *funcCtx) checkAcquires() {
 		for _, fn := range t.calledBy(n) {
 			if fn != self && t.acquires(fn) {
 				what := "a use of the function " + fn.Name() + ", which can acquire a mutex or an atomic, or wait for another goroutine"
+				if why := t.canWait(fn); why != "" {
+					what += " (" + why + ")"
+				}
 				t.unsupportedFix(n, what,
 					what+", in a function with the parameter "+param.Name()+", which can reach shared memory: another goroutine can change that memory during the call, with no data race, and the model of the call keeps it (issue #1556)",
 					"Put the mutex or the atomic in the struct that it guards, or read the shared memory in a function that does not make this call.")
@@ -132,13 +136,18 @@ func (t *translator) acquires(fn *types.Func) bool {
 		return does || !known
 	}
 	if t.acquiring == nil {
+		t.canWait(fn)
+		t.acquiresGiven(fn)
 		t.acquiring = map[*types.Func]bool{}
 		calls := map[*types.Func][]*types.Func{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
 				return // assembly: see docs/trust.md
 			}
-			t.acquiring[fn] = t.acquiresHere(fd)
+			t.acquiring[fn] = t.acquiresHere(fd, false) >= fromCaller
+			if docHas(fd.Doc, "//lean:trusted") {
+				t.acquiring[fn] = t.acquiring[fn] || t.canWait(fn) != "" || t.acquiresGiven(fn) >= fromCaller
+			}
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				for _, g := range t.calledBy(n) {
 					if g.Pkg() == t.pkg {
@@ -164,7 +173,7 @@ func (t *translator) acquires(fn *types.Func) bool {
 
 // litAcquires is acquiresHere for a function literal.
 func (t *translator) litAcquires(lit *ast.FuncLit) bool {
-	return t.acquiresHere(t.litCode([]*ast.FuncLit{lit}))
+	return t.acquiresHere(t.litCode([]*ast.FuncLit{lit}), false) >= fromCaller
 }
 
 // anyAcquires tells if some function or function literal of the package acquires something,
@@ -175,11 +184,22 @@ func (t *translator) anyAcquires() (found bool) {
 	return found
 }
 
-// acquiresHere is acquires for the body of fd itself.
-func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
+// What a function can acquire that it did not make itself.
+type acquireFrom int
+
+const (
+	ownOnly    acquireFrom = iota // nothing
+	guarded                       // a lock in a struct in a parameter: the struct is new after the call
+	fromCaller                    // something in a parameter
+	fromOther                     // something else, or go2lean does not see where it comes from
+)
+
+// acquiresHere is acquires for the body of fd itself. With given, what the caller gives counts
+// as in a trusted function.
+func (t *translator) acquiresHere(fd *ast.FuncDecl, given bool) (from acquireFrom) {
 	b := t.newBodyFlow(fd)
 	b.fresh = map[*types.Var]uint8{}
-	trusted := docHas(fd.Doc, "//lean:trusted")
+	trusted := given || docHas(fd.Doc, "//lean:trusted")
 	params := allParams(t.funcObj(fd).Type().(*types.Signature))
 	// foreign tells if other code can have the mutex, the channel or the like that e is.
 	foreign := func(e ast.Expr, guards bool) bool {
@@ -189,11 +209,12 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 			return true
 		case slices.Contains(params, v):
 			if place, _ := t.guardedStruct(e); guards && place != nil {
+				from = max(from, guarded)
 				return false // the struct is new after the call: bodyFlow takes a Lock or a Load for a write
 			}
 			// The translated code has no channel, so a parameter is one of a trusted function.
 			_, whole := ast.Unparen(e).(*ast.Ident)
-			return !whole || trusted && !isChan(v.Type())
+			return !whole || given || trusted && !isChan(v.Type())
 		}
 		if isChan(t.typeOf(e)) {
 			return !b.isFresh(v) && !isChan(v.Type())
@@ -202,29 +223,44 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 		_, value := t.typeOf(e).Underlying().(*types.Struct)
 		return (!value || t.sharedPlace(e)) && !b.isFresh(v)
 	}
+	mark := func(e ast.Expr, found bool) {
+		if !found {
+			return
+		}
+		if c, ok := ast.Unparen(e).(*ast.CallExpr); ok { // ctx.Done()
+			if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+				e = sel.X
+			}
+		}
+		if v := rootOf(t.info, e); v != nil && slices.Contains(params, v) {
+			from = max(from, fromCaller)
+		} else {
+			from = fromOther
+		}
+	}
 	called := map[ast.Node]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		e, ok := n.(ast.Expr)
-		if !ok || found {
-			return !found
+		if !ok {
+			return true
 		}
 		if c, ok := e.(*ast.CallExpr); ok {
 			if _, unknown := t.acquireHavoc(c); unknown && !trusted {
-				found = true
+				from = fromOther
 			}
 			m, guards := t.acquired(c)
 			if m != nil && foreign(m, guards) {
 				v := rootOf(t.info, m)
-				found = found || trusted || !guards || v == nil || isGlobalVar(v)
+				mark(m, trusted || !guards || v == nil || isGlobalVar(v))
 			}
 			called[ast.Unparen(c.Fun)] = m != nil
 		}
 		if sel, ok := e.(*ast.SelectorExpr); ok && !called[sel] {
 			// f := m.Lock, or (*sync.Mutex).Lock
 			if fn, ok := t.info.Uses[sel.Sel].(*types.Func); ok {
-				if does, _ := acquireFunc(fn); does {
+				if does, _ := t.acquireMethod(fn); does {
 					s := t.info.Selections[sel]
-					found = found || s == nil || s.Kind() != types.MethodVal || foreign(sel.X, false)
+					mark(sel.X, s == nil || s.Kind() != types.MethodVal || foreign(sel.X, false))
 				}
 			}
 		}
@@ -234,19 +270,19 @@ func (t *translator) acquiresHere(fd *ast.FuncDecl) (found bool) {
 				fn := t.callee(x)
 				own := isBuiltinCall(t.info, x, "make") || t.info.Types[x.Fun].IsType() ||
 					fn != nil && fn.Pkg() != nil && (fn.Pkg().Path() == "time" || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()))
-				found = found || !own
+				mark(e, !own)
 			case *ast.ParenExpr:
 			case *ast.SelectorExpr:
 				if path, _, _ := sysNamed(t.typeOf(x.X)); path != "time" { // the C of a time.Timer
-					found = found || foreign(e, false)
+					mark(e, foreign(e, false))
 				}
 			default:
-				found = found || foreign(e, false)
+				mark(e, foreign(e, false))
 			}
 		}
 		return true
 	})
-	return found
+	return from
 }
 
 // readsOther tells if n is a call that acquires a mutex or the like that another goroutine can
@@ -299,7 +335,7 @@ func (t *translator) acquired(c *ast.CallExpr) (m ast.Expr, guards bool) {
 	if fn == nil {
 		return nil, false
 	}
-	does, guards := acquireFunc(fn)
+	does, guards := t.acquireMethod(fn)
 	if !does {
 		return nil, false
 	}
@@ -334,7 +370,14 @@ func acquireFunc(fn *types.Func) (does, guards bool) {
 			return true, true
 		case "WaitGroup", "Cond":
 			return fn.Name() == "Wait", false
+		case "Pool":
+			return fn.Name() == "Get", false
 		}
+	case "context":
+		return fn.Name() == "Err" || fn.Name() == "Cause", false
+	case "io":
+		_, name, _ := sysNamed(typeOfRecv(fn))
+		return name == "PipeReader" && fn.Name() == "Read" || name == "PipeWriter" && fn.Name() == "Write", false
 	case "sync/atomic":
 		return !strings.HasPrefix(fn.Name(), "Store"), true
 	case "golang.org/x/sync/errgroup":

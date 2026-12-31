@@ -101,6 +101,35 @@ func (f *funcCtx) checkTrustedErrorWrites() {
 	}
 }
 
+// writesRecovered tells if the call c is a recover(), and the body can write the memory of its
+// value, keep it, or give it back as memory. The body can still read the value, panic with it
+// again, also with a part of it or in another error, and give it back as an error.
+func (b *bodyFlow) writesRecovered(c *ast.CallExpr) bool {
+	const bad = usedWrite | usedAppend | opaqueWrite | usedKeep | usedResult | usedLater | usedGiven
+	if !isBuiltinCall(b.t.info, c, "recover") {
+		return false
+	}
+	b.recovered = true
+	defer func() { b.recovered = false }()
+	return b.memory(c, flowState{shared: true})&bad != 0
+}
+
+// checkTrustedRecover rejects a trusted function that can write the memory of a value that it
+// recovers, itself or in a function that it calls (issue #1419). Translated code can panic
+// with an error that has memory, such as a pointer or a function that gives a slice, and that
+// code can still read the memory: the model does not see the write. A panic with memory that
+// is not in an error is an error itself (unseenmemory.go).
+func (f *funcCtx) checkTrustedRecover() {
+	u := f.t.trustedState(f.fd)
+	if u == nil || !u.thrown {
+		return
+	}
+	what := "the //lean:trusted function " + f.fd.Name.Name + " can write the memory of a value that it recovers, or keep it or give it back"
+	f.t.unsupportedFix(f.fd, what,
+		what+": the code that panics can have this memory too, and the model does not see the write (issue #1419)",
+		"Only read the value, or copy what you need from it.")
+}
+
 // namedByTranslated tells if code other than the body of a trusted function names fn, or if
 // fn is a method that an interface of the package can call.
 func (t *translator) namedByTranslated(fn *types.Func) (found bool) {
