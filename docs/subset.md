@@ -1052,9 +1052,10 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
   The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
   go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
-  - it is an unexported struct, and no variable, no other type and no exported function has it in its type;
+  - it is an unexported struct with no exported field (`json.Unmarshal(b, err)` could write one), and no variable, no other type and no exported function has it in its type;
   - code that go2lean does not prove (a function that is left out, a `//lean:trusted` function, a function literal, a `go` or a `defer` statement) only reads its fields and calls its methods;
   - a function that can make such an `error`, and that has a `//lean:requires` or a parameter that is not a plain value (a pointer, a slice, a map, a function, an interface other than `error`), is only called directly, by code that go2lean proves. Other code could break the line, or give one pointer two times. So it is also not a function value, and not an exported method (there, the receiver can be a pointer);
+  - each of its methods with a pointer receiver only reads a field of the receiver, calls a method of it or compares it with `nil`, also where go2lean proves the method: any code can call a method, and a write would come after the check;
   - the condition uses only the fields of the value, constants and builtins, and not a variable or a function;
   - no package-level variable gets a value from code that can make such an `error`, and no `init` function runs such code;
   - a value of it does not go to a function of another package (such as `fmt.Sprint(w)`; its text `w.Error()` can), to another interface than `error`, or to a type parameter.

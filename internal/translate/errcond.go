@@ -30,6 +30,7 @@ import (
 // check. So the type must be unexported, no declaration that another package
 // can use may give a value of it away, and code of the package that go2lean
 // does not prove may only read the fields of a value and call its methods.
+// So no method may write the value (errCondMethods).
 //
 // A proof that a function makes only good values holds under its
 // //lean:requires. Code that go2lean does not prove can break them, so it must
@@ -174,6 +175,11 @@ func (t *translator) findErrCondProblem(tn *types.TypeName) string {
 	if tn.Exported() {
 		return "it is exported, so another package can make a value of it, and go2lean checks only the values of this package"
 	}
+	for st, i := tn.Type().Underlying().(*types.Struct), 0; i < st.NumFields(); i++ {
+		if st.Field(i).Exported() {
+			return "its field " + st.Field(i).Name() + " is exported, so a function that uses reflect, such as json.Unmarshal, can write it through the error"
+		}
+	}
 	if t.pkg.Name() == "main" {
 		// No package can import it.
 	} else if why := t.errCondGiven(tn); why != "" {
@@ -189,10 +195,60 @@ func (t *translator) findErrCondProblem(tn *types.TypeName) string {
 	if why := t.errCondReads(tn); why != "" {
 		return why
 	}
+	if why := t.errCondMethods(tn); why != "" {
+		return why
+	}
 	if why := t.errCondUnproved(tn); why != "" {
 		return why
 	}
 	return t.errCondStart()
+}
+
+// errCondMethods tells which method of tn can write the value that it is called
+// on, or can give a pointer to it away, or "". Any code can call a method, also
+// through an interface: a write after the value became an error would make the
+// condition false, and nothing checks it again. So a method with a pointer
+// receiver may only read a field of it, compare it with nil and call a method of
+// it, also where go2lean proves the method.
+func (t *translator) errCondMethods(tn *types.TypeName) string {
+	why := ""
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		recv := fn.Signature().Recv()
+		if why != "" || recv == nil || fd.Body == nil || t.errCondIn(recv.Type()) != tn {
+			return
+		}
+		if _, ok := types.Unalias(recv.Type()).(*types.Pointer); !ok {
+			return // the method has a copy
+		}
+		var stack []ast.Node
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			if id, ok := n.(*ast.Ident); ok && why == "" && t.info.Uses[id] == recv && !t.readsPointer(id, stack) {
+				why = fmt.Sprintf("its method %s can write the value that it is called on, or give a pointer to it away (%s)", fd.Name.Name, t.shortPos(id.Pos()))
+			}
+			stack = append(stack, n)
+			return true
+		})
+	})
+	return why
+}
+
+// readsPointer tells if the code around the pointer e, whose path from the root is
+// stack, only reads a field of it, calls a method of it or compares it with nil.
+func (t *translator) readsPointer(e ast.Expr, stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.SelectorExpr:
+		return p.X == e && !t.selectorWrites(p, stack)
+	case *ast.BinaryExpr:
+		return t.info.Types[p.X].IsNil() || t.info.Types[p.Y].IsNil()
+	}
+	return false
 }
 
 // errCondReads tells which name in the condition of tn is not of the value, or
@@ -560,7 +616,8 @@ func (t *translator) errCondExpr(tn *types.TypeName, e ast.Expr, parent ast.Node
 }
 
 // selectorWrites tells if the statement around s, whose path from the root is
-// stack, can write the field s, or take its address.
+// stack, can write the field s, or take its address: also with a slice of an
+// array, or a call of a method with a pointer receiver.
 func (t *translator) selectorWrites(s *ast.SelectorExpr, stack []ast.Node) bool {
 	if sel := t.info.Selections[s]; sel != nil && sel.Kind() != types.FieldVal {
 		// A method of the type, whose body is checked by itself. A method
@@ -574,7 +631,16 @@ func (t *translator) selectorWrites(s *ast.SelectorExpr, stack []ast.Node) bool 
 	var n ast.Node = s
 	for i := len(stack) - 2; i >= 0; i-- {
 		switch p := stack[i].(type) {
-		case *ast.SelectorExpr, *ast.ParenExpr, *ast.IndexExpr, *ast.StarExpr:
+		case *ast.SelectorExpr:
+			if sel := t.info.Selections[p]; sel != nil && sel.Kind() != types.FieldVal {
+				recv := sel.Obj().(*types.Func).Signature().Recv()
+				return isPointerType(recv.Type())
+			}
+			n = p
+			continue
+		case *ast.SliceExpr:
+			return p.X == n
+		case *ast.ParenExpr, *ast.IndexExpr, *ast.StarExpr:
 			n = p
 			continue
 		case *ast.AssignStmt:
