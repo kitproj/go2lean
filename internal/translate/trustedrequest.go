@@ -13,7 +13,8 @@ import (
 
 // sendsBody has the functions of the library that take the body of a request, or a request.
 var sendsBody = []string{"net/http.NewRequest", "net/http.NewRequestWithContext", "net/http.Post", "net/http.Client.Post", "net/http.Client.Do",
-	"net/http.Transport.RoundTrip", "net/http.RoundTripper.RoundTrip", "net/http/httputil.ReverseProxy.ServeHTTP"}
+	"net/http.Transport.RoundTrip", "net/http.RoundTripper.RoundTrip", "net/http/httputil.ReverseProxy.ServeHTTP",
+	"net/http.Handler.ServeHTTP", "net/http.ServeMux.ServeHTTP"} // a ReverseProxy can be behind these
 
 // runsLate is runsLater for a call in the body: a function that sends a request counts if the body can
 // reach a reader that it did not make itself.

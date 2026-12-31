@@ -148,7 +148,7 @@ func TestTrustedLateDep(t *testing.T) {
 // TestTrustedLateRequest has trusted functions that send an HTTP request with a body that net/http can
 // read after they returned (issue #1544), and some with a body of their own.
 func TestTrustedLateRequest(t *testing.T) {
-	const pre = "package p\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"io\"\n\t\"net/http\"\n\t\"net/http/httputil\"\n\t\"net/url\"\n\t\"strings\"\n)\n\nvar (\n\t_ = bytes.NewReader\n\t_ = context.Background\n\t_ io.Reader\n\t_ = http.Get\n\t_ = httputil.NewSingleHostReverseProxy\n\t_ url.Values\n\t_ = strings.NewReader\n)\n\n"
+	const pre = "package p\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"io\"\n\t\"net/http\"\n\t\"net/http/httputil\"\n\t\"net/http/httptest\"\n\tneturl \"net/url\"\n\t\"strings\"\n)\n\nvar (\n\t_ = bytes.NewReader\n\t_ = context.Background\n\t_ io.Reader\n\t_ = http.Get\n\t_ = httptest.NewRecorder\n\t_ = httputil.NewSingleHostReverseProxy\n\t_ neturl.Values\n\t_ = strings.NewReader\n)\n\n"
 	const w = "type W struct{ n int }\n\nfunc (w *W) Read(b []byte) (int, error) { w.n++; return len(b), nil }\n\n//lean:trusted\n//lean:requires w != nil\n//lean:ensures w != nil\nfunc Send(w *W, url string) { "
 	const b = "//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { "
 	const st = "var n int\n\nfunc Get() int { return n }\n\nfunc Inc() { n++ }\n\ntype W struct{ k int }\n\nfunc (w *W) Read(b []byte) (int, error) { n++; return len(b), nil }\n\n//lean:trusted\n//lean:ensures true\nfunc Send(url string) { "
@@ -157,6 +157,8 @@ func TestTrustedLateRequest(t *testing.T) {
 		bad  bool
 	}{
 		{w + "http.Post(url, \"\", w) }", true},
+		{w + "t, _ := neturl.Parse(url); var h http.Handler = httputil.NewSingleHostReverseProxy(t); r, _ := http.NewRequest(\"POST\", \"/\", nil); r.Body = io.NopCloser(w); h.ServeHTTP(nil, r) }", true},
+		{w + "t, _ := neturl.Parse(url); m := http.NewServeMux(); m.Handle(\"/\", httputil.NewSingleHostReverseProxy(t)); m.ServeHTTP(nil, httptest.NewRequest(\"POST\", \"/\", io.NopCloser(w))) }", true},
 		{w + "http.DefaultClient.Post(url, \"\", w) }", true},
 		{w + "c := &http.Client{}; c.Post(url, \"\", w) }", true},
 		{w + "r, _ := http.NewRequest(\"POST\", url, w); http.DefaultClient.Do(r) }", true},
