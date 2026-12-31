@@ -1,5 +1,5 @@
 # Run the same checks as CI.
-.PHONY: all test go lean corpus golean-corpus goose-semantics
+.PHONY: all test go lean corpus corpus-gen golean-corpus goose-semantics
 
 # The modules of the library to check: the library, and the proofs of the
 # copies of standard library packages in std/.
@@ -38,6 +38,11 @@ lean:
 corpus:
 	cd lean && lake build
 	./scripts/corpus.sh
+
+# Only the translation of each module of the corpus: seconds, with no Lean
+# (issue #1651). Run it for a change of what translates, before make corpus.
+corpus-gen:
+	./scripts/corpus.sh --gen
 
 # The programs of OathTech/golean at a pinned commit (issue #301): run-diff on
 # each one, and a count of agree, differ and not translated. Slow (tens of

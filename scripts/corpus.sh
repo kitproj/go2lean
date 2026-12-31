@@ -14,6 +14,11 @@
 #      same result in Go and in Lean;
 #   5. print a summary, with the share of the functions that gen translates.
 #
+# With --gen first, only steps 1 to 3 and go2lean gen: no Lean, and seconds for
+# all modules (make corpus-gen). It fails if gen fails, or if gen adds a proof
+# to proofs.lean. It proves nothing: a change of a model can break a proof with
+# no change here.
+#
 # Build the library first (cd lean && lake build); make corpus does. The exit
 # status is 1 if a module fails. Set CORPUS_WORK to keep the scratch modules
 # in that directory.
@@ -70,6 +75,17 @@ if [ "${1:-}" = "--one" ]; then
 	pkg=$(go list -f '{{.Name}}' .)
 	if [ -f "$dir/proofs.lean" ]; then
 		cp "$dir/proofs.lean" "${pkg}_proofs.lean"
+	fi
+
+	if [ -n "${CORPUS_GEN_ONLY:-}" ]; then
+		"$go2lean" gen . > gen.log 2>&1 || { tail -40 gen.log; false; }
+		if ! cmp -s "$dir/proofs.lean" "${pkg}_proofs.lean"; then
+			echo "   gen added proofs, so these functions translate now and $dir/proofs.lean has no proof of them:"
+			diff "$dir/proofs.lean" "${pkg}_proofs.lean" | sed -n 's/^> theorem \([^ ]*\)\.correct .*/     \1/p'
+			false
+		fi
+		echo "$name ($mod${tags:+, $tags}): ok — it translates (no proof was checked)" > "$work/$name.summary"
+		exit
 	fi
 
 	"$go2lean" check . > check.log 2>&1 || { tail -40 check.log; false; }
@@ -135,6 +151,11 @@ if [ "${1:-}" = "--one" ]; then
 	echo "$name ($mod${tags:+, $tags}): $result — $notes" > "$work/$name.summary"
 	[ "$result" = ok ]
 	exit
+fi
+
+if [ "${1:-}" = "--gen" ]; then
+	shift
+	export CORPUS_GEN_ONLY=1
 fi
 
 work=${CORPUS_WORK:-}
