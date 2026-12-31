@@ -295,6 +295,7 @@ type depFacts struct {
 	// givesText has each function that gives a string with shared memory (translator.givesShared),
 	// or is nil if this is not known.
 	givesText map[string]bool
+	losesText bool // sharedTexts lost a string
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// givesReader has each function (translator.givesReader).
@@ -349,6 +350,7 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
 	d.givesText = map[string]bool{}
+	d.losesText = t.sharedTexts().lost != nil
 	for fn := range t.sharedTexts().gives {
 		d.givesText[funcKey(fn)] = true
 	}

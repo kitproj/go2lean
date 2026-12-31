@@ -60,7 +60,53 @@ func (t *translator) sharedTexts() *textMakers {
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) { changed = look(fd, fn) || changed })
 	}
 	look(t.varCode(), nil) // it can call a function that gives one
+	if m.lost == nil {
+		m.lost = t.namesLost()
+	}
 	return m
+}
+
+// namesLost gives a place in the code of the package, other than in what is translated, that can
+// get a string from another package of the program that lost one: x.Get() after x.Set(b), or
+// dep.Cur. It is nil if there is none.
+func (t *translator) namesLost() (at ast.Node) {
+	loses := map[*types.Package]bool{}
+	from := func(p *types.Package) bool {
+		if p == nil || p == t.pkg || !t.isDep(p) && !t.otherModule(p) {
+			return false
+		}
+		if _, ok := loses[p]; !ok {
+			d := t.depFactsOf(p)
+			loses[p] = d.givesText == nil || d.losesText
+		}
+		return loses[p]
+	}
+	look := func(fd *ast.FuncDecl, fn *types.Func) {
+		if at != nil || fd == nil || fd.Body == nil || docHas(fd.Doc, "//lean:trusted") || fn != nil && t.scope != nil && t.scope.reach[fn] {
+			return
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || at != nil {
+				return at == nil
+			}
+			switch o := t.info.Uses[id].(type) {
+			case *types.Var, *types.TypeName: // an interface of this package can hide a value of the type
+				if holdsText(o.Type()) && from(o.Pkg()) {
+					at = id
+				}
+			case *types.Func:
+				sig := o.Type().(*types.Signature)
+				if (holdsText(sig.Results()) || slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(p *types.Var) bool { return textPlace(p.Type(), false) })) && from(o.Pkg()) {
+					at = id
+				}
+			}
+			return at == nil
+		})
+	}
+	t.eachFunc(look)
+	look(t.varCode(), nil)
+	return at
 }
 
 // checkOmittedText rejects each package-level variable that changes and that can get a string

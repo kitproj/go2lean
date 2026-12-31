@@ -124,15 +124,83 @@ func G(b []byte) (r bool) {
 	}
 }
 
-// TestOmittedTextDep has a helper of another package that gives such a string.
+// TestOmittedTextDep has a package that makes such a string and gives it to this one, directly or
+// after it lost it.
 func TestOmittedTextDep(t *testing.T) {
-	const dep = "package dep\n\nimport \"unsafe\"\n\nfunc B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc Text(b []byte) string { return string(b) }\n"
-	for f, bad := range map[string]bool{"B2s": true, "Text": false} {
-		src := "package p\n\nimport \"m/dep\"\n\nvar last string\n\nfunc Set(b []byte) { println(); last = dep." + f + "(b) }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n"
-		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": dep, "p/p.go": src})
-		_, err := Dir(filepath.Join(dir, "p"), Options{})
-		if bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !bad && err != nil {
-			t.Errorf("%s: error = %v, want an error: %v", f, err, bad)
+	const dep = `package dep
+
+import "unsafe"
+
+func B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }
+
+func Text(b []byte) string { return string(b) }
+`
+	const lost = `package dep
+
+import "unsafe"
+
+type B struct{ s string }
+
+func (x *B) Set(b []byte) { x.s = unsafe.String(&b[0], len(b)) }
+
+//lean:requires x != nil
+func (x *B) Get() string { return x.s }
+
+type T struct{ S string }
+
+func (x *T) Fill(b []byte) { x.S = unsafe.String(&b[0], len(b)) }
+
+var Cur string
+
+func Put(b []byte) { Cur = unsafe.String(&b[0], len(b)) }
+
+func Ch(b []byte) chan string { c := make(chan string, 1); c <- unsafe.String(&b[0], len(b)); return c }
+
+func Clo(b []byte) func() string { return func() string { return unsafe.String(&b[0], len(b)) } }
+
+func Out(p *string, b []byte) { *p = unsafe.String(&b[0], len(b)) }
+
+func With(b []byte, f func(string)) { f(unsafe.String(&b[0], len(b))) }
+
+var F = func(b []byte) string { return unsafe.String(&b[0], len(b)) }
+
+func Size(b []byte) int { return len(b) }
+`
+	const mid = "package mid\n\nimport \"m/dep\"\n\ntype M struct{ *dep.B }\n\nvar keep string\n\nfunc Text(b []byte) string { x := &dep.B{}; x.Set(b); return x.Get() }\n"
+	for _, tc := range []struct {
+		dep, set string
+		bad      bool
+	}{
+		{dep, "last = dep.B2s(b)", true},
+		{dep, "last = dep.Text(b)", false},
+		{lost, "x := &dep.B{}; x.Set(b); last = x.Get()", true},
+		{lost, "var x dep.T; x.Fill(b); last = x.S", true},
+		{lost, "last = <-dep.Ch(b)", true},
+		{lost, "last = dep.Clo(b)()", true},
+		{lost, "dep.Put(b); last = dep.Cur", true},
+		{lost, "var s string; dep.Out(&s, b); last = s", true},
+		{lost, "dep.With(b, func(s string) { last = s })", true},
+		{lost, "last = dep.F(b)", true},
+		{lost, "last = mid.Text(b)", true},
+		{lost, "x := &dep.B{}; x.Set(b); var g getter = x; last = g.Get()", true},
+		{lost, "x := mid.M{&dep.B{}}; x.Set(b); last = x.Get()", true},
+		{lost, "println(dep.Size(b)); last = string(b)", false},
+		{lost, "last = string(b)", false},
+	} {
+		src := "package p\n\n"
+		for _, path := range []string{"dep", "mid"} {
+			if strings.Contains(tc.set, path+".") {
+				src += "import \"m/" + path + "\"\n\n"
+			}
+		}
+		src += "type getter interface{ Get() string }\n\nvar last string\n\nfunc Set(b []byte) { println(); " + tc.set + " }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n"
+		files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": tc.dep, "p/p.go": src}
+		if tc.dep == lost {
+			files["mid/m.go"] = mid
+		}
+		_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
+		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !tc.bad && err != nil {
+			t.Errorf("%s: error = %v, want an error: %v", tc.set, err, tc.bad)
 		}
 	}
 }
