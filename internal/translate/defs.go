@@ -159,7 +159,7 @@ func (t *translator) defType(ty types.Type) (string, specKind) {
 func (t *translator) defList(ty types.Type) string {
 	if s, ok := types.Unalias(ty).(*types.Slice); ok {
 		if tn := heapPtrElem(s.Elem()); tn != nil {
-			return "_root_.List (" + t.heapRef(tn.Obj()) + ")"
+			return "_root_.List (" + t.heapRef(tn, nil) + ")"
 		}
 	}
 	return ""
@@ -244,9 +244,9 @@ func (t *translator) leanDefSig(d *leanDef) (head, result string) {
 		b.WriteString(" " + tb)
 	}
 	if t.hasState() && d.usesHeap() {
-		fmt.Fprintf(&b, " (h : %s)", t.memName())
+		fmt.Fprintf(&b, " (h : %s)", t.memIn(sig))
 		if d.usesOld() {
-			fmt.Fprintf(&b, " (h0 : %s)", t.memName())
+			fmt.Fprintf(&b, " (h0 : %s)", t.memIn(sig))
 		}
 	}
 	for i, p := range allParams(sig) {

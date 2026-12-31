@@ -2337,7 +2337,7 @@ func (t *translator) run() (*Result, error) {
 	for _, s := range structs {
 		if obj := t.info.Defs[s.Name].(*types.TypeName); heapTagged(obj) && !t.scope.dropped[obj] {
 			n := s.Name.Name
-			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj))
+			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj), tagParams(obj))
 		}
 	}
 	for _, s := range t.orderStructs(structs) {

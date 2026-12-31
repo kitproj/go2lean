@@ -131,10 +131,7 @@ func (t *translator) checkHeapType(s *ast.TypeSpec) {
 		t.heapNeeds(s, "//lean:heap on a type that is not a struct")
 		return
 	}
-	if s.TypeParams != nil {
-		t.heapNeeds(s, "//lean:heap on a generic type")
-		return
-	}
+	t.checkHeapParams(s, obj)
 	if zeroSized(obj.Type()) {
 		// Go may give two zero-sized variables the same address, and
 		// comparing the pointers is unspecified. The heap gives each node a
@@ -187,14 +184,31 @@ func HeapTag(obj *types.TypeName) string {
 }
 
 // heapRef is the Lean type of an address of the marked type obj.
-func (t *translator) heapRef(obj *types.TypeName) string {
-	return "Ref " + t.typeRef(obj.Name()) + HeapTag(obj)
+func (t *translator) heapRef(n *types.Named, at ast.Node) string {
+	return "Ref " + t.heapTagOf(n, at)
+}
+
+// heapTagOf is the argument of Ref for an address of the marked type n: node, node.Tag', or
+// (node T) and (node.Tag' T) for a generic type.
+func (t *translator) heapTagOf(n *types.Named, at ast.Node) string {
+	name := t.typeRef(n.Obj().Name()) + HeapTag(n.Obj())
+	if n.TypeArgs().Len() == 0 {
+		return name
+	}
+	t.checkTypeArgs(n, at)
+	for a := range n.TypeArgs().Types() {
+		name += " " + atom(t.leanType(a, at))
+	}
+	return "(" + name + ")"
 }
 
 // zeroSized tells if a value of type ty has size zero in Go: a struct with
 // no fields or with only fields of size zero, or an array of length zero or
 // of elements of size zero.
 func zeroSized(ty types.Type) bool {
+	if isTypeParam(ty) {
+		return true // the type argument can be struct{}
+	}
 	switch u := ty.Underlying().(type) {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
@@ -215,6 +229,9 @@ func zeroSized(ty types.Type) bool {
 func heapFieldWhy(ty types.Type, top bool) string {
 	if isHeapPtr(ty) {
 		return ""
+	}
+	if isTypeParam(ty) {
+		return "" // see heapgeneric.go for a type argument that holds memory
 	}
 	if heapNamed(ty) != nil {
 		return "a value of a //lean:heap type (use a pointer)"
@@ -319,10 +336,15 @@ func storeField(tn *types.TypeName) string {
 // HeapStoreArgs are the arguments of Store for the marked type tn with the Lean name
 // n: the tag of its addresses, and its values if that is another type.
 func HeapStoreArgs(n string, tn *types.TypeName) string {
+	return heapStoreArgs(n, tn, func(n string) string { return n })
+}
+
+// heapStoreArgs is HeapStoreArgs, with full to add the type arguments to a name.
+func heapStoreArgs(n string, tn *types.TypeName, full func(string) string) string {
 	if tag := HeapTag(tn); tag != "" {
-		return n + tag + " " + n
+		return full(n+tag) + " " + full(n)
 	}
-	return n
+	return full(n)
 }
 
 // memDecl gives the heap of the package: a structure with the world of the
@@ -333,15 +355,32 @@ func HeapStoreArgs(n string, tn *types.TypeName) string {
 func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) string {
 	mem := t.memName()
 	var b strings.Builder
+	// With a generic marked type: ps are the parameters of Mem, bind the binders of an
+	// instance or a theorem, args the arguments of Mem and of each marked type.
+	ps, bind, args, memTy := "", "", "", mem
+	if g := t.heapGeneric(); g != nil {
+		ps = t.typeParamBinders(g, nil)
+		bind, _ = strings.CutPrefix(ps, " (")
+		names, insts, _ := strings.Cut(bind, ")")
+		bind = " {" + names + "}" + insts
+		args = t.memArgs(g.TypeParams())
+		memTy = "(" + mem + args + ")"
+	}
+	full := func(name string) string {
+		if args == "" {
+			return name
+		}
+		return "(" + name + args + ")"
+	}
 	b.WriteString("\n/-- The state of the package (issues #90, #134): the world of the inputs,\none store for each type marked `//lean:heap`, and the package-level\nvariables that a function changes, with their values after the init\nfunctions. -/\n")
-	fmt.Fprintf(&b, "structure %s where\n", mem)
+	fmt.Fprintf(&b, "structure %s%s where\n", mem, ps)
 	b.WriteString("  world : World := {}\n")
 	own := map[packageSlot]string{}
 	path := t.opts.PkgPath
 	for _, tn := range heaps {
 		fld := storeField(tn)
 		own[packageSlot{path, fld}] = fld
-		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, HeapStoreArgs(t.typeRef(tn.Name()), tn))
+		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, heapStoreArgs(t.typeRef(tn.Name()), tn, full))
 	}
 	for _, o := range vars {
 		// stateInit has the type and the initial value: "T := v".
@@ -351,22 +390,22 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 	}
 	t.packageFields(&b, own)
 	b.WriteString("  deriving Inhabited\n\n")
-	fmt.Fprintf(&b, "instance : HasWorld %s := ⟨%s.world, fun h w => { h with world := w }, fun _ _ => rfl⟩\n", mem, mem)
-	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.world_eq (h : %s) : HasWorld.world h = h.world := rfl\n", mem, mem)
-	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setWorld_eq (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, mem)
+	fmt.Fprintf(&b, "instance%s : HasWorld %s := ⟨%s.world, fun h w => { h with world := w }, fun _ _ => rfl⟩\n", bind, memTy, mem)
+	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.world_eq%s (h : %s) : HasWorld.world h = h.world := rfl\n", mem, bind, memTy)
+	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setWorld_eq%s (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, bind, memTy)
 	for _, tn := range heaps {
 		n, fld := t.typeRef(tn.Name()), storeField(tn)
-		args := HeapStoreArgs(n, tn)
+		store := heapStoreArgs(n, tn, full)
 		if tag := HeapTag(tn); tag != "" {
-			fmt.Fprintf(&b, "\ninstance : RefTo %s %s := ⟨⟩", n+tag, n)
+			fmt.Fprintf(&b, "\ninstance%s : RefTo %s %s := ⟨⟩", bind, full(n+tag), full(n))
 		}
-		fmt.Fprintf(&b, "\ninstance : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", mem, args, mem, fld, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), mem, n+HeapTag(tn), fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, args, fld)
+		fmt.Fprintf(&b, "\ninstance%s : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", bind, memTy, store, mem, fld, fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), bind, memTy, full(n+HeapTag(tn)), fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), bind, memTy, store, fld)
 	}
 	t.packageProjections(&b)
 	if len(t.outsideCalls) > 0 {
-		fmt.Fprintf(&b, "\n/-- The state after a method of a value of the caller ran, for the tick of the call (issue\n#1161): the method can write all of it, and go2lean does not know what. -/\nopaque %s.unknown (tick : Nat) (h : %s) : %s := h\n", mem, mem, mem)
+		fmt.Fprintf(&b, "\n/-- The state after a method of a value of the caller ran, for the tick of the call (issue\n#1161): the method can write all of it, and go2lean does not know what. -/\nopaque %s.unknown%s (tick : Nat) (h : %s) : %s := h\n", mem, bind, memTy, memTy)
 	}
 	return b.String()
 }
@@ -779,7 +818,7 @@ func (f *funcCtx) heapNew(lit *ast.CompositeLit, ty types.Type, at ast.Node) str
 		v = f.compositeLit(lit)
 	}
 	if tn := heapNamed(ty); tn != nil && heapTagged(tn.Obj()) {
-		return "(← Heap.newAt " + t.typeRef(tn.Obj().Name()) + HeapTag(tn.Obj()) + " " + atom(v) + ")"
+		return "(← Heap.newAt " + t.heapTagOf(tn, at) + " " + atom(v) + ")"
 	}
 	return "(← Heap.new " + atom(v) + ")"
 }
