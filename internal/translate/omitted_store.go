@@ -152,6 +152,9 @@ func (b *bodyFlow) errorShares(e ast.Expr) bool {
 	if isNil(t.info, e) {
 		return false
 	}
+	if isUnsafePointer(ty) {
+		return true
+	}
 	switch x := e.(type) {
 	case *ast.UnaryExpr:
 		if lit, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok && x.Op == token.AND {
