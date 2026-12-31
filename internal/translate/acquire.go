@@ -162,16 +162,13 @@ func (t *translator) acquires(fn *types.Func) bool {
 	return t.acquiring[fn]
 }
 
-// litAcquires is acquires for a function literal.
-func (t *translator) litAcquires(lit *ast.FuncLit) (found bool) {
-	ast.Inspect(lit.Body, func(n ast.Node) bool {
-		found = found || slices.ContainsFunc(t.calledBy(n), t.acquires)
-		return !found
-	})
-	return found || t.acquiresHere(t.litCode([]*ast.FuncLit{lit}))
+// litAcquires is acquiresHere for a function literal.
+func (t *translator) litAcquires(lit *ast.FuncLit) bool {
+	return t.acquiresHere(t.litCode([]*ast.FuncLit{lit}))
 }
 
-// anyAcquires is acquires for some function or function literal of the package.
+// anyAcquires tells if some function or function literal of the package acquires something,
+// itself or in a function of the package that it calls.
 func (t *translator) anyAcquires() (found bool) {
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { found = found || t.acquires(fn) })
 	t.eachLit(func(lit *ast.FuncLit) { found = found || t.litAcquires(lit) })
