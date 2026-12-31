@@ -403,7 +403,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and handlers that respond, only read shared memory and take a stream of events](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 
@@ -581,7 +581,7 @@ Supported:
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
-- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it
+- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
 
@@ -591,7 +591,7 @@ Still to do:
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
-- an `any` in a field of a struct or in a named type ([#1618](https://github.com/kitproj/go2lean/issues/1618))
+- an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
 
 - printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146))
 
@@ -645,6 +645,4 @@ Still to do:
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
-- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
-
-  - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))
+- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false: rarer forms, listed under "The body of a trusted function" in [docs/subset.md](docs/subset.md)

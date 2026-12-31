@@ -48,7 +48,7 @@ The probes have no result with a prerelease, because `refute` prints such a resu
 
 ## What is left
 
-`gen` translates 39 of 54 functions. The two headline functions had no gap: they needed only comments. `needs -all` lists one library function with no model (`encoding/json.Unmarshal`) and 12 kinds of construct at 22 places. The ones that would add the most:
+`gen` translates 42 of 54 functions. The two headline functions had no gap: they needed only comments. `needs -all` lists one library function with no model (`encoding/json.Unmarshal`) and 12 kinds of construct at 23 places. The ones that would add the most:
 
 - a slice expression in a function that writes a slice, for `Version.String` (`v.Pre[1:]`). With it, the round trip can be stated;
 - `fallthrough`, and a function value that holds the memory of an argument, for `ParseRange`.

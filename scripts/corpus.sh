@@ -14,6 +14,11 @@
 #      same result in Go and in Lean;
 #   5. print a summary, with the share of the functions that gen translates.
 #
+# With --gen first, only steps 1 to 3 and go2lean gen: no Lean, and seconds for
+# all modules (make corpus-gen). It fails if gen fails, if gen adds a proof to
+# proofs.lean, or if a function with a proof there no longer translates. It
+# proves nothing: a change of a model can break a proof with no change here.
+#
 # Build the library first (cd lean && lake build); make corpus does. The exit
 # status is 1 if a module fails. Set CORPUS_WORK to keep the scratch modules
 # in that directory.
@@ -70,6 +75,27 @@ if [ "${1:-}" = "--one" ]; then
 	pkg=$(go list -f '{{.Name}}' .)
 	if [ -f "$dir/proofs.lean" ]; then
 		cp "$dir/proofs.lean" "${pkg}_proofs.lean"
+	fi
+
+	if [ -n "${CORPUS_GEN_ONLY:-}" ]; then
+		"$go2lean" gen . > gen.log 2>&1 || { tail -40 gen.log; false; }
+		if ! cmp -s "$dir/proofs.lean" "${pkg}_proofs.lean"; then
+			echo "   gen added proofs, so these functions translate now and $dir/proofs.lean has no proof of them:"
+			diff "$dir/proofs.lean" "${pkg}_proofs.lean" | sed -n 's/^> theorem \([^ ]*\)\.correct .*/     \1/p'
+			false
+		fi
+		# gen leaves out a function with no contract that it cannot translate,
+		# with status 0, and the old proof of it stays in proofs.lean.
+		sed -n 's/^theorem \([^ ]*\)\.correct .*/\1/p' "$dir/proofs.lean" | sort > proved.txt
+		sed -n 's/^abbrev \([^ ]*\)\.spec .*/\1/p' "${pkg}_gen.lean" | sort > specs.txt
+		lost=$(comm -23 proved.txt specs.txt)
+		if [ -n "$lost" ]; then
+			echo "   these functions have a proof in $dir/proofs.lean, and do not translate now:"
+			echo "$lost" | sed 's/^/     /'
+			false
+		fi
+		echo "$name ($mod${tags:+, $tags}): ok — it translates (no proof was checked)" > "$work/$name.summary"
+		exit
 	fi
 
 	"$go2lean" check . > check.log 2>&1 || { tail -40 check.log; false; }
@@ -135,6 +161,11 @@ if [ "${1:-}" = "--one" ]; then
 	echo "$name ($mod${tags:+, $tags}): $result — $notes" > "$work/$name.summary"
 	[ "$result" = ok ]
 	exit
+fi
+
+if [ "${1:-}" = "--gen" ]; then
+	shift
+	export CORPUS_GEN_ONLY=1
 fi
 
 work=${CORPUS_WORK:-}

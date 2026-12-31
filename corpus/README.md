@@ -6,6 +6,7 @@ The MVP of go2lean is 20 projects: 19 popular Go libraries proved, and Kit ([#25
 
 ```sh
 make corpus                                   # all modules
+make corpus-gen                               # only the translation: seconds, and it checks no proof
 ./scripts/corpus.sh corpus/google-uuid        # one module (build lean/ first)
 CORPUS_WORK=/tmp/corpus make corpus           # keep the scratch modules
 ```

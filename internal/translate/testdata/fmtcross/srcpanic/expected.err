@@ -58,8 +58,6 @@ srcpanic.go:246:1: unsupported: the //lean:trusted function mkPanPtrrange can gi
     Change the method so that it only reads its receiver, or do not give the value back.
 srcpanic.go:251:6: unsupported: a call of Error() of an error can run the Error method of GPGiveWrap[T any]: it can panic, and fmt recovers that, but a direct call does not: it reads an element by its index (srcpanic.go:72). The model does not have this error type, so it does not run the method, and an effect of it (a write of a variable, a panic) is lost (issue #859)
     Make the Error method pure, with nothing in it that can panic, or make the type one that the model has (a struct of integers, bools, strings and errors, not generic)
-srcpanic.go:257:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcpanic.go:263:1: unsupported: the //lean:trusted function mkPanAssert can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)
     Change the method so that it only reads its receiver, or do not give the value back.
 srcpanic.go:268:6: unsupported: a call of Error() of an error can run the Error method of GPGiveWrap[T any]: it can panic, and fmt recovers that, but a direct call does not: it reads an element by its index (srcpanic.go:72). The model does not have this error type, so it does not run the method, and an effect of it (a write of a variable, a panic) is lost (issue #859)
@@ -80,25 +78,15 @@ srcpanic.go:331:1: unsupported: the //lean:trusted function mkPanShiftassign can
     Change the method so that it only reads its receiver, or do not give the value back.
 srcpanic.go:336:6: unsupported: a call of Error() of an error can run the Error method of GPGiveWrap[T any]: it can panic, and fmt recovers that, but a direct call does not: it reads an element by its index (srcpanic.go:72). The model does not have this error type, so it does not run the method, and an effect of it (a write of a variable, a panic) is lost (issue #859)
     Make the Error method pure, with nothing in it that can panic, or make the type one that the model has (a struct of integers, bools, strings and errors, not generic)
-srcpanic.go:342:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-srcpanic.go:342:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcpanic.go:353:1: unsupported: the //lean:trusted function mkPanEq can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)
     Change the method so that it only reads its receiver, or do not give the value back.
 srcpanic.go:358:6: unsupported: a call of Error() of an error can run the Error method of GPGiveWrap[T any]: it can panic, and fmt recovers that, but a direct call does not: it reads an element by its index (srcpanic.go:72). The model does not have this error type, so it does not run the method, and an effect of it (a write of a variable, a panic) is lost (issue #859)
     Make the Error method pure, with nothing in it that can panic, or make the type one that the model has (a struct of integers, bools, strings and errors, not generic)
-srcpanic.go:364:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-srcpanic.go:364:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcpanic.go:376:1: unsupported: the //lean:trusted function mkPanSwitch can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)
     Change the method so that it only reads its receiver, or do not give the value back.
 srcpanic.go:381:6: unsupported: a call of Error() of an error can run the Error method of GPGiveWrap[T any]: it can panic, and fmt recovers that, but a direct call does not: it reads an element by its index (srcpanic.go:72). The model does not have this error type, so it does not run the method, and an effect of it (a write of a variable, a panic) is lost (issue #859)
     Make the Error method pure, with nothing in it that can panic, or make the type one that the model has (a struct of integers, bools, strings and errors, not generic)
 srcpanic.go:387:6: unsupported: a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-srcpanic.go:387:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 srcpanic.go:396:1: unsupported: the //lean:trusted function mkPanMapkey can give error a value of the program whose method Bad.Error uses the state: the model of a call of the method has only its result, as a function of the value (issue #905)
     Change the method so that it only reads its receiver, or do not give the value back.

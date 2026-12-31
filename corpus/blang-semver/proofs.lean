@@ -956,4 +956,9 @@ theorem expandWildcardVersion.correct : expandWildcardVersion.spec := by
   exact GoM.triple_true _
 go_spec expandWildcardVersion.correct
 
+theorem New.correct : New.spec := by
+  intro s
+  go_verify [New]
+go_spec New.correct
+
 end semver

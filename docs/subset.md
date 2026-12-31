@@ -803,7 +803,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   A conversion that changes the value, such as `string(r)` of a rune, is an error.
 - A struct with a blank field (`_ int`) is an error (issue #341): a positional literal sets the field, and Go does not compare it with `==`, so a field of the model would give a wrong `==`. In a concurrent program such a struct is accepted (padding is common there), and a comparison of two of them, or of values that hold them, is an error (issue #1141).
 - In `any`, a named type is a case of its own, so `any(Red)` is not `any(uint8(0))` (see "Any and type assertions").
-- A struct field can have the type, and `any` and the interfaces of the package cannot be in a struct or in a named type (see below).
+- A struct field can have the type, and an interface of the package cannot be in a struct or in a named type (see below).
 - **Functions.** A value of a named type of a function is a function value (see "Function values"): a call `o(x)`, `nil` (a function that panics when it is called), a conversion `Op(f)` and back, a field, and methods with a value receiver (`func (o Op) Apply(x int) int { return o(x) }`).
   A method with a pointer receiver is an error, as is a function value behind a pointer, and so is `o == nil`.
   Such a type has no case in `any`.
@@ -890,7 +890,10 @@ An assertion to a type that `GoAny` has no form for (a pointer to a struct that 
 A struct can have a slice, an array, a pointer or a float in a field.
 It has no form, with the reason in the error, if a field has a map, a function, a channel, a mutex, an error type of the program, a generic type, an interface other than `error`, or the struct itself.
 An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument.
-`==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type.
+An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
+A field of type `any` has the form of the value that it holds, so a struct with one can be in an `any` too.
+`==` between two `any` values is an error, and so is `==`, a `switch` or a map key with a type that has an `any` in it.
+An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
@@ -903,7 +906,7 @@ A type parameter of the other package can be an `any` of the caller (`gens.Id(x)
 
 A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
 A proof is for those too.
-The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`: it could be true for each value of Go, and false for such a one.
+The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`, or a value with an `any` in it: it could be true for each value of Go, and false for such a one.
 The same holds for a call whose argument or receiver has a type parameter, because it can be an `any`.
 
 **Proofs written for the `GoAny` of a package** (v0.38 and earlier).
@@ -2331,7 +2334,8 @@ The translator knows:
   A parameter that is an `error`, an interface of the standard library or a function can change: the model has no memory for it.
 - **A result that hides a parameter** is an error (issue #909): an `error`, a function or an interface of the standard library has no memory in the model, so go2lean would not see that another trusted function writes the parameter through it.
   This is so for each function with a parameter that it can write or share, and a result with a function or with an interface of the standard library other than `error` in it (`func F(b []byte) io.Writer { return bytes.NewBuffer(b) }`).
-  `func F(b []byte) io.Reader { return bytes.NewReader(b) }` is accepted: the list of functions that only read says that a `bytes.Reader` does not give `b` back.
+  The same holds for `func F(b []byte) io.Reader { return bytes.NewReader(b) }`: another trusted function can take the `*bytes.Reader` out again, and it reads what the caller writes in `b` later (issue #1534).
+  A `*bytes.Reader` that the function gives back is a second name for `b`. One that stays in the function is no problem, also if it gives back an error of a call that got the reader (`http.Post(url, "", bytes.NewReader(b))`).
   For an `error` it is so if the body puts the parameter in the error; and, if an error can hold the parameter, for each parameter that the body writes, gives back, or gives to a function that go2lean does not follow.
   An error can hold it if the program has an error type with a slice, a map, a pointer, a function or an interface in it, or imports a package of the standard library with an error type that has a place for the memory (`exec.ExitError` for a `[]byte`), or if the parameter has an interface, a type parameter or an error type in it.
   The same holds for another parameter that is a slice, a map or a pointer with such a value in it.
@@ -2642,6 +2646,13 @@ It does not look at the `init` functions of the standard library.
     So a proof cannot say that a request gets an event.
     A write to a node that comes after its event is a race with a read of a request.
     Another use of the map or of the channel is an error, such as `Load`, `close` or a second name.
+    The model does not order a read of other captured memory after the event: a write of it before the send is reported as a race, where Go has none.
+    It can use `b, err := json.Marshal(x)`, where `x` is a node, or a captured struct or a pointer to one.
+    The bytes `b` can only be written, with `w.Write(b)` or `fmt.Fprintf`, and the error is unknown.
+    The model reads each field that JSON can have, and the nodes in the maps of `x`.
+    `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
+    The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
+    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
