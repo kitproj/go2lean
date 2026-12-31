@@ -61,7 +61,7 @@ func TestDepGenericNamed(t *testing.T) {
 // An any can cross packages (issue #1618). A type of another package is unknown for an
 // assertion to an interface, and the checks of memory and of String methods see it.
 func TestAnyCrosses(t *testing.T) {
-	for _, name := range []string{"ok", "crosses", "known", "unknown", "usemem", "useshow", "chain", "useenc"} {
+	for _, name := range []string{"ok", "crosses", "known", "unknown", "usemem", "useshow", "chain", "useenc", "nowrite"} {
 		dir := filepath.Join("testdata", "anycross", name)
 		var gen string
 		res, err := Dir(dir, Options{})

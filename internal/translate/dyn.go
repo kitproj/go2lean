@@ -138,6 +138,8 @@ func (t *translator) anyFormOf(what string, elem types.Type) (term, why string) 
 // this package also for a type of another package: the two are equal, as the form
 // is made of the name and the fields.
 func (t *translator) anyNamedForm(ty *types.Named) (term, why string) {
+	// The package can have no any in its own code: dep.Give().(dep.P).
+	t.usesAny = true
 	tn := ty.Obj()
 	if d, ok := t.anyForms[tn]; ok {
 		return d.name, d.why

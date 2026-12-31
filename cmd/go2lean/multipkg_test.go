@@ -188,7 +188,7 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("refute ./regr.Next 4 = %d:\n%s", code, out)
 	}
 	// run-diff does not make or build the models of the other packages.
-	pkgs := []string{"regs", "nest", "v2", "same", "anyq", "anyuse"}
+	pkgs := []string{"regs", "nest", "v2", "same", "anyq", "anyuse", "anynowrite"}
 	build := []string{"build"}
 	for _, p := range pkgs {
 		if out, code := go2lean("gen", "./"+p); code != 0 {
