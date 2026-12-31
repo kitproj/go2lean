@@ -2626,6 +2626,17 @@ It does not look at the `init` functions of the standard library.
     It can find a node with `n := m[k]` or `n, ok := m[k]`, for a captured map `m` of pointers to structs and a key `k` that is a constant, or a text or a number that the handler has.
     It can test `ok` or `!ok`, and read the fields of `n` like those of a captured struct, also between the `Lock` and the `Unlock` of a lock of `n`.
     A section of another lock can find a node, but cannot read its fields: with no node, Go would panic there, and the lock would stay locked.
+    It can have a stream of events: a channel that the handler makes (`stream := make(chan T, 100)`) and puts in a map `streams := &sync.Map{}` of the function around it, with `streams.Store(id, stream)`.
+    `streams.Delete(id)` takes it out, also in a `defer`.
+    A key is a constant, a text or a number of the handler, such as `id := rand.Int()`.
+    `T` is a pointer to a struct, or a string, a boolean or an integer type with no name.
+    The program sends an event to each request in this form only: `streams.Range(func(key, value any) bool { select { case value.(chan T) <- e: default: }; return true })`, where `e` has no call and no receive.
+    The handler takes an event with `e := <-stream`, as a statement or as a case of a `select`, and reads the fields of `e` like those of a node.
+    Before that it can send itself the nodes of a captured map, with `for _, n := range m { stream <- n }`.
+    An event can get lost, as in Go, and the program cannot see that.
+    So a proof cannot say that a request gets an event.
+    A write to a node that comes after its event is a race with a read of a request.
+    Another use of the map or of the channel is an error, such as `Load`, `close` or a second name.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

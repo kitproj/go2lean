@@ -25,6 +25,10 @@ type sysHTTPProgram struct {
 	// (syshttpreads.go).
 	requests map[*ast.FuncLit]*ast.FuncLit
 	reads    map[*ast.FuncLit][][]*httpRun
+	// The maps of streams, with the type of the events, and their statements
+	// (syshttpstream.go).
+	streams     map[types.Object]types.Type
+	streamStmts map[ast.Stmt]types.Object
 }
 
 type sysHTTPServer struct {
@@ -47,6 +51,7 @@ func (t *translator) httpServers(order []*ast.FuncDecl) sysHTTPProgram {
 		setup: map[ast.Stmt]*sysHTTPServer{}, calls: map[*ast.CallExpr]*sysHTTPServer{},
 		servers: map[types.Object]bool{}, addresses: map[*ast.SelectorExpr]types.Object{},
 		requests: map[*ast.FuncLit]*ast.FuncLit{}, reads: map[*ast.FuncLit][][]*httpRun{},
+		streams: map[types.Object]types.Type{}, streamStmts: map[ast.Stmt]types.Object{},
 	}
 	for _, fd := range order {
 		if fd.Body == nil {

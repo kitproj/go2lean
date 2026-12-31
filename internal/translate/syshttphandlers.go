@@ -285,7 +285,7 @@ func (h *sysHTTPHandler) sel(s *ast.SelectStmt, nonnil types.Object) bool {
 		return false
 	}
 	for _, cl := range s.Body.List {
-		if comm := cl.(*ast.CommClause).Comm; comm != nil && !h.wait(comm) {
+		if comm := cl.(*ast.CommClause).Comm; comm != nil && !h.wait(comm) && !h.event(comm) {
 			return false
 		}
 	}
@@ -338,6 +338,68 @@ func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
 	h.setLabel(end)
 	h.clear(s, first)
 	return true
+}
+
+// event matches e := <-stream for a stream of the handler (syshttpstream.go). A
+// node is one of h.reads.
+func (h *sysHTTPHandler) event(st ast.Stmt) bool {
+	e, s := h.reads.event(st)
+	if s == nil {
+		return false
+	}
+	if b, ok := types.Unalias(s.elem).(*types.Basic); ok && b.Info()&types.IsString != 0 {
+		h.texts[e] = true
+	} else if ok {
+		h.values[e] = true
+	}
+	return true
+}
+
+// streamID matches id := rand.Int() and stream := make(chan T, n).
+func (h *sysHTTPHandler) streamID(s *ast.AssignStmt) bool {
+	if x, _ := h.reads.makeStream(s); x != nil {
+		return true
+	}
+	x, e := h.t.httpDecl(s)
+	c, ok := e.(*ast.CallExpr)
+	if x == nil || !ok || len(c.Args) != 0 || !isPkgFunc(h.t.info, c, "math/rand", "Int") && !isPkgFunc(h.t.info, c, "math/rand/v2", "Int") {
+		return false
+	}
+	h.values[x] = true
+	return true
+}
+
+// streamCall matches m.Store(k, stream) and m.Delete(k) for a map m of streams.
+// Neither waits, and no other goroutine can see it.
+func (h *sysHTTPHandler) streamCall(c *ast.CallExpr) bool {
+	for m := range h.t.sysHTTP.streams {
+		if id, name := h.t.httpMapCall(c, m); id != nil && h.streamKey(c.Args[0]) {
+			return name == "Delete" || name == "Store" && h.reads.stream(c.Args[1]) != nil
+		}
+	}
+	return false
+}
+
+// streamKey says that the key of a stream can be a key of a sync.Map: a value
+// of another type can panic.
+func (h *sysHTTPHandler) streamKey(e ast.Expr) bool {
+	return h.t.info.Types[e].Value != nil || h.text(e) || h.values[h.variable(e)]
+}
+
+// streamDelete matches the call of defer m.Delete(k), and of defer func() {
+// m.Delete(k) }().
+func (h *sysHTTPHandler) streamDelete(c *ast.CallExpr) bool {
+	if lit, ok := ast.Unparen(c.Fun).(*ast.FuncLit); ok && len(c.Args) == 0 && len(lit.Body.List) == 1 {
+		st, ok := lit.Body.List[0].(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		if c, ok = ast.Unparen(st.X).(*ast.CallExpr); !ok {
+			return false
+		}
+	}
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Delete" && h.streamCall(c)
 }
 
 func (h *sysHTTPHandler) jump(s *ast.BranchStmt) bool {
@@ -527,15 +589,15 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 			h.jmp(s, h.done)
 			continue
 		case *ast.ExprStmt:
-			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c) || h.close(c)) || h.wait(s) {
+			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c) || h.close(c) || h.streamCall(c)) || h.wait(s) {
 				continue
 			}
 		case *ast.AssignStmt:
-			if h.assign(s) || h.open(s) || h.fresh(s) {
+			if h.assign(s) || h.open(s) || h.fresh(s) || h.event(s) || h.streamID(s) {
 				continue
 			}
 		case *ast.DeferStmt:
-			if h.close(s.Call) {
+			if h.close(s.Call) || h.streamDelete(s.Call) {
 				continue // it runs when the handler has no more effects
 			}
 		case *ast.IfStmt:
@@ -555,6 +617,6 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e or a node from a captured map, alone or between Lock and Unlock)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e or a node from a captured map, alone or between Lock and Unlock, and a stream of events in a sync.Map)")
 	}
 }
