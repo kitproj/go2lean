@@ -903,6 +903,7 @@ An assertion to a type parameter, or to an interface with a type parameter in a 
 An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
 A field of type `any` has the form of the value that it holds, so a struct with one can be in an `any` too.
 `==` between two `any` values is an error, and so is `==`, a `switch` or a map key with a type that has an `any` in it.
+An `any` itself can be a map key: see "Maps".
 An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
@@ -940,7 +941,35 @@ A contract can use `x == nil` and `x != nil` on an `any`.
 
 ## Maps
 
-A map with an interface key (`map[any]V`, `map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds one, is an error (issue #340): Go compares the dynamic types and the values and panics for a key that cannot be hashed, and the model of a map needs a decidable equality of the keys, which the sum types of `any` and of the interfaces do not have.
+**A map with an `any` key** (`map[any]V`, issue #340) is an `AnyMap V` (`lean/Go2Lean/AnyMap.lean`).
+Go compares the dynamic types and the values of two keys, and panics for a key that cannot be hashed.
+The model knows the equality only of a *plain* key: nil, a bool, an integer, a string, or a value of a named type with only plain fields.
+So `1`, `int64(1)` and `Kind(1)` are three keys.
+
+An operation with another key (an error, a pointer, an array, a slice, a float) stops with `GoError.otherKey`.
+So does each operation on a map that has such a key already, for example one that a caller gives: that map is `AnyMap.other`.
+No contract permits this stop, also not one with `//lean:may_panic`, so a proof must show that each key is plain and that the map is not `other`.
+`run-diff` says that the model does not know the result of such a call.
+
+The model has a literal, `make`, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil` and `range`.
+These are errors:
+
+- `clear`, the functions of `maps`, `fmt` and `encoding/json` with such a map;
+- a write in an entry (`m[k][i] = v`), a `delete` from such a map in an entry of another map, and a read with a value type whose zero value is not the Lean default, such as an array;
+- an operation in an `init` function or in the first value of a package-level variable, itself or in a function that it calls: no proof covers it, and Go goes on where the model stops;
+- an operation in a function literal or a goroutine of a function with `//lean:may_panic`, `//lean:on_panic` or a deferred `recover`, and such a function as a value there: the model could lose the stop;
+- `any` as the type argument of a `comparable` type parameter;
+- `len(m)`, `m[k]`, `has(m, k)` and `m == nil` in a contract. A function with `//lean:def` can say it in Lean:
+
+```go
+//lean:requires known(m, k)
+func Get(m map[any]int, k any) int { return m[k] }
+
+//lean:def (∃ g, m = .known g) ∧ k.plain = true
+func known(m map[any]int, k any) bool { return false }
+```
+
+A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
 Map keys need Go equality. A pointer in the value model loses its address, so go2lean rejects keys that use such a pointer directly or inside a struct or array (#336). An address of a `//lean:heap` node keeps its identity. An unresolved `comparable` key may be a pointer and is rejected too.
 

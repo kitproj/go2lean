@@ -258,6 +258,8 @@ type Result struct {
 	// where the model can lose the error of one (reslice.go). readTaint gives
 	// those that can reach assembly with a //lean:reads line: capTaint has them too.
 	capTaint, capHidden, readTaint map[string]bool
+	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
+	anyMaps map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
@@ -2328,6 +2330,7 @@ func (t *translator) run() (*Result, error) {
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
+	t.checkFirstAnyMaps()
 	t.findPackageViews(funcs)
 	t.findHeapInsts(funcs)
 	t.findCodeGets()
@@ -2559,6 +2562,7 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
+	res.anyMaps = taintNames(t.anyMapUsers())
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
 	res.sortTaint = t.sortTaintNames()
 	res.recTaint = t.recTaintNames()
