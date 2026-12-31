@@ -641,10 +641,6 @@ Still to do:
 
   - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
 
-  - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
-
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
-
-  - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
 
   - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))

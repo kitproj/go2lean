@@ -69,6 +69,12 @@ const (
 	// a go statement that uses it, or a value of the library that has it (libraryHolds).
 	// That matters for the memory of a pool (findPools).
 	usedHeld
+	// usedCap: it slices a slice of the parameter to a bound that is not visibly at most its
+	// length. That shows the capacity, also if nothing reads the elements (issue #1076).
+	usedCap
+	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
+	// usedCap in a body that calls the function, as nothing proves the condition there.
+	usedCapIf
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -178,7 +184,8 @@ type bodyFlow struct {
 	// the functions whose uses it asked for.
 	pass      int
 	asked     map[*types.Func]bool
-	givesLate uint8 // of canRunLate: 1 if not, 2 if it can
+	givesLate uint8                       // of canRunLate: 1 if not, 2 if it can
+	sources   map[types.Object][]ast.Expr // valueSources, for readsHeader
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
 	recovered bool
@@ -890,8 +897,15 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 			if p.X != e {
 				return use
 			}
-			if st.whole && b.pastLen(p) && !b.lenOf(p) {
-				use |= usedWrite | usedAppend // the memory after the end
+			if b.pastLen(p) {
+				if b.requiresLen(p.X, p.High) {
+					use |= usedCapIf
+				} else {
+					use |= usedCap
+				}
+				if st.whole && !b.lenOf(p) {
+					use |= usedWrite | usedAppend // the memory after the end
+				}
 			}
 			if p.Slice3 && b.atMostLen(p.X, p.Max) {
 				st.whole = false // it has no memory after the end
@@ -1551,6 +1565,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			use = b.dynamicUse(c, fn, j)
 		} else {
 			use = t.paramUse(fn, j)
+			if use&usedCapIf != 0 {
+				use = use&^usedCapIf | usedCap
+			}
 			if ps := allParams(fn.Type().(*types.Signature)); t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {
 				use = usedWrite
 			}
@@ -1835,8 +1852,10 @@ func (t *translator) namedMethods(name string) []*types.Func {
 
 // assigned tells if the variable id gets a value there or can get one through
 // its address.
-func (b *bodyFlow) assigned(id *ast.Ident) bool {
-	var e ast.Expr = id
+func (b *bodyFlow) assigned(id *ast.Ident) bool { return b.setsPlace(id) }
+
+// setsPlace is assigned for the variable or the field e.
+func (b *bodyFlow) setsPlace(e ast.Expr) bool {
 	for {
 		switch p := b.parent[e].(type) {
 		case *ast.ParenExpr:
