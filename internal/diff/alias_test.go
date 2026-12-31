@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -755,6 +756,9 @@ func TestAliasing(t *testing.T) {
 				all++
 				if !rejected[c.name] {
 					n++
+					if use := parts[len(parts)-1]; len(b.uses) > 0 && !slices.Contains(b.uses, use) {
+						t.Errorf("%s is accepted, and it writes memory with a second name", c.name)
+					}
 				}
 			}
 		}
