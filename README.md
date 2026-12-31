@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The eight below are in the 19, so we have 8 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The nine below are in the 19, so we have 9 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -140,6 +140,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
 | [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
 | [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2` (the parts after the first dot are numbers, with no leading zero, below 2^63). **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
+| [`iancoleman/strcase`](corpus/iancoleman-strcase/README.md) v0.3.0 | On a string of at most 2^39 bytes, `ToSnake` never panics and always ends. It changes only the case of ASCII letters, the separators (space, `_`, `-`, `.`) and the white space at the two ends. Nothing about where the `_` go, or about `ToCamel` |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -154,7 +155,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.04%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.14%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -162,7 +163,7 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,928 of 6,133 calls to the standard library (64.04%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 30 December 2026, at commit 617ea94b), and we show the count here and not in the bar:
 
@@ -535,6 +536,8 @@ Supported:
 
 - `log` and `Logger` output (`Print*`, `Fatal*`, `Panic*`, with writer panics), `Logger.Writer`, `log.Writer`, and `Logger.Flags`, `Logger.Prefix`, `log.Flags`, `log.Prefix` and `flag.NFlag`
 
+- [`flag.PrintDefaults`](docs/subset.md) with built-in flags and the default writer, discarding output
+
 - `time.Duration.String`, Unix milliseconds and microseconds, `t.UTC().String()`
 
 - `float64` operations and selected `math` functions, including the trigonometric and hyperbolic functions, `Cbrt`, `Hypot`, `Signbit`, `Copysign`, `Frexp`, `Ldexp`, `Modf`, `Nextafter`, `Remainder`, `FMA`, `Pow10`, `RoundToEven`, `Erf`, `Gamma`, the Bessel functions, and the rest of `math`
@@ -645,4 +648,4 @@ Still to do:
 
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
 
-  - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))
+  - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))

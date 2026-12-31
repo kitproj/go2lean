@@ -489,7 +489,7 @@ input.go:626:9: unsupported: the name ok
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:646:1: unsupported: the function GetRead can run code that the program registers in the standard library (log.New at input.go:671:47), and this code writes memory that other code can have: the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)
     Register code that changes only memory of its own, or do not call the library in this function.
-input.go:647:11: unsupported: a table from the pool poolRead: go2lean must see that nothing else uses its memory, and line 641 has a call that gives a table to fillFrom, where a function literal, a go statement or the library can still have it later
+input.go:647:11: unsupported: a table from the pool poolRead: go2lean must see that nothing else uses its memory, and line 641 has a call that gives a table to fillFrom, which can keep it
     See "Tables from a sync.Pool" in docs/subset.md for the uses that it knows, or put the Get in a //lean:trusted function.
 input.go:647:11: sync.Pool.Get has no model in go2lean dev
     Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.

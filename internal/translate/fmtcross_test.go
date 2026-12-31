@@ -43,6 +43,7 @@ func TestFmtCross(t *testing.T) {
 		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab", "register", "registerown", "table", "tablevar",
 		"stdaddr", "stdaddrpanic",
 		"pastfield",
+		"writekeeps", "readkeeps", "sinkkeeps", "hookkeeps", "dictkeeps", "dictdeps", "putkeeps", "putboth", "putfunc", "putcopies", "writecopies", "writewrites",
 		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar",
 		"unwrapgen", "unwrapres", "unwrapdep", "unwrapcons", "unwrapok", "reflectconv", "reflectread", "reflectiface", "reflectdep", "reflectzero", "convptr", "convfrom", "convcons", "unsafestring", "unsafemaps", "unsafeslice"} {
 		t.Run(pkg, func(t *testing.T) {

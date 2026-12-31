@@ -64,7 +64,7 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 			"os.Chdir", "os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd", "path/filepath.Abs", "os.Getuid", "os.Getgid", "net.Interfaces",
 			"path/filepath.Glob", "os/exec.LookPath", "runtime/debug.Stack", "os.Chmod", "os.RemoveAll", "os.MkdirTemp":
 			return true
-		case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln", "io.WriteString", "io.Copy", "log.Flags", "log.Prefix", "log.Writer", "flag.NFlag",
+		case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln", "io.WriteString", "io.Copy", "log.Flags", "log.Prefix", "log.Writer", "flag.NFlag", "flag.PrintDefaults",
 			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",
 			"log.Panic", "log.Panicln", "log.Panicf":
 			// A call on an opaque writer (a buffer or a builder is a value:

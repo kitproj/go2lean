@@ -548,7 +548,7 @@ func (u *nodeUses) keepsIn(m *types.Func) bool {
 		if sl, ok := p.Type().Underlying().(*types.Slice); ok && !mayShare(sl.Elem()) {
 			reads |= usedAway | opaqueWrite // of the elements, which hold no memory
 		}
-		if t.paramUse(m, i)&^reads != 0 {
+		if t.paramUse(m, i)&^(reads|usedHook) != 0 {
 			return true
 		}
 	}

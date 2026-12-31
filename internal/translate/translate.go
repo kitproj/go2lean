@@ -775,6 +775,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	flagDefaultRisk    *bool          // cached result of the program scan for PrintDefaults
 	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
@@ -933,6 +934,8 @@ type translator struct {
 	litsWrite  *bool        // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
+	// hooks is the result of hookMethods, or nil before it ran.
+	hooks *[]hookMethod
 	// memErrors is the result of ownMemError, or nil before it ran.
 	memErrors *bool
 	// madeErrors is the result of makesErrors, or nil before it ran.
@@ -2180,15 +2183,6 @@ func (t *translator) run() (*Result, error) {
 	t.findSortTypes()
 	t.scope = t.newScope()
 	t.checkImportedFlagInits()
-	for _, file := range t.files {
-		for _, d := range file.Decls {
-			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
-				t.checkFmtHooks(g)
-			} else {
-				t.checkDeclTypeArgs(d)
-			}
-		}
-	}
 	t.checkNetValues()
 	t.checkNetip()
 	t.checkCsv()
@@ -2292,6 +2286,16 @@ func (t *translator) run() (*Result, error) {
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.findHeap(funcs)
+	// After findHeap: crossMethod needs what each method does to the state.
+	for _, file := range t.files {
+		for _, d := range file.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
+				t.checkFmtHooks(g)
+			} else {
+				t.checkDeclTypeArgs(d)
+			}
+		}
+	}
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
 	t.checkSysOverlap(allFuncs, sysOnly)
