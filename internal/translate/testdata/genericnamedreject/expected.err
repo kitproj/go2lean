@@ -48,8 +48,8 @@ input.go:74:1: unsupported: a map of pointers (shared memory)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:76:38: unsupported: return of a slice or map parameter shares memory with the caller
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:76:38: unsupported: a value of type List[int] as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:76:38: unsupported: a value of type List[int] as an any: the type is or has in it List[int], a generic type, which has no form in an any
+    Give the any a type without it, or a basic type.
 input.go:82:46: unsupported: return of a slice or map parameter shares memory with the caller
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:82:46: unsupported: a value of the type List[int] as the interface Sizer (the interface has a case for each struct type, and no case for a named type that is not a struct)
