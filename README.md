@@ -124,7 +124,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 - **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The six below are in the 19, so we have 6 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
-Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress site](https://kitproj.github.io/go2lean/) has an estimate for each night.
+Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
 
 ## Libraries with proofs
 
