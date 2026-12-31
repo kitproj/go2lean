@@ -973,7 +973,8 @@ func known(m map[any]int, k any) bool { return false }
 func value(m map[any]int, k any) int { return 0 }
 ```
 
-`m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+If `m ≠ .other`, `m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+For `.other` no proof knows them.
 See `examples/anykeys`: `go_verify` proves these contracts.
 `run-diff` and `refute` cannot make a `map[any]V` as an argument, so they skip a function with one.
 

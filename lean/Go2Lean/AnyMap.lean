@@ -208,30 +208,40 @@ def rangeSlice (m : AnyMap V) : GoIO (Slice (GoAny × V)) := do
   let s ← m.rangeSlice
   return ⟨s.data.map fun (k, v) => (k.val, v), by simpa using s.size_lt⟩
 
-/-! What a contract and a proof say of a map. They are total functions, so they say nothing
-of `other`: the specifications ask for `m ≠ .other`. -/
+/-! What a contract and a proof say of a map. For `other` each one is a value that no proof
+knows: a definite one, such as `none`, would make a contract true for the wrong reason. -/
 
-/-- The value of the key `k`, or `none`. -/
+/-- The value of a key in a map with a key that is not plain: the model does not know it. -/
+opaque unknownLook {V : Type} (k : GoAny) : Option V
+
+/-- The number of entries of a map with a key that is not plain. -/
+opaque unknownSize : Nat
+
+/-- If a map with a key that is not plain is not nil: it is not, but no proof needs that. -/
+opaque unknownLive : Bool
+
+/-- The value of the key `k`, or `none`. It is not known if the map is `other`. -/
 def look (m : AnyMap V) (k : GoAny) : Option V :=
   match m with
   | .known g => if h : k.plain = true then g.get? ⟨k, h⟩ else none
-  | .other => none
+  | .other => unknownLook k
 
 /-- The number of entries, as a `Nat`. -/
 def size : AnyMap V → Nat
   | .known g => g.size
-  | .other => 0
+  | .other => unknownSize
 
 /-- `false` for a nil map. -/
 def live : AnyMap V → Bool
   | .known g => g.live
-  | .other => false
+  | .other => unknownLive
 
 theorem look_known (g : GoMap AnyKey V) (k : GoAny) (h : k.plain = true) :
     (AnyMap.known g).look k = g.get? ⟨k, h⟩ := by simp [look, h]
 
-theorem look_not_plain (m : AnyMap V) (k : GoAny) (h : ¬ k.plain = true) : m.look k = none := by
-  cases m <;> simp [look, h]
+/-- A map that is not `other` has only plain keys. -/
+theorem look_not_plain (g : GoMap AnyKey V) (k : GoAny) (h : ¬ k.plain = true) :
+    (AnyMap.known g).look k = none := by simp [look, h]
 
 @[simp, go_simp] theorem look_make (k : GoAny) : (AnyMap.known (GoMap.make : GoMap AnyKey V)).look k = none := by
   by_cases h : k.plain = true
