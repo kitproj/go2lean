@@ -657,6 +657,12 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	// errConds are the error types with a //lean:requires on Error or Unwrap,
+	// errCondWhy why one cannot have it, and errPre the preconditions of the
+	// methods (errcond.go).
+	errConds   map[*types.TypeName]bool
+	errCondWhy map[*types.TypeName]string
+	errPre     map[*types.Func]*errPre
 	imp        types.Importer         // reads the packages that the package imports, directly or not
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
@@ -2564,6 +2570,12 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 		}
 		return !hasLoop
 	})
+	if fd.Recv != nil && len(fn.params) > 0 {
+		if t.errPre == nil {
+			t.errPre = map[*types.Func]*errPre{}
+		}
+		t.errPre[fobj] = &errPre{Params: fn.params, Pre: fn.pre}
+	}
 	t.recTainted()
 	outer := ""
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {

@@ -113,7 +113,11 @@ func (t *translator) panicFree(fn *types.Func) bool {
 			case "requires":
 				// The receiver is trusted not to be nil. Another one can be false.
 				if _, text, _ := cutDirective(c); recv == "" || strings.TrimSpace(text) != recv+" != nil" {
-					return false
+					// The condition is checked for each value of the type
+					// that is an error (errcond.go).
+					if tn := t.errCondIn(fn.Signature().Recv().Type()); tn == nil || fn.Name() != "Error" && fn.Name() != "Unwrap" || t.errCondProblem(tn) != "" {
+						return false
+					}
 				}
 			}
 		}

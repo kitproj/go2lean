@@ -39,7 +39,8 @@ inductive GoError where
   /-- A slice expression `a[lo:hi]` with `len(a) < hi`. Go returns a slice if
   `hi <= cap(a)` and panics if not, and the model has no capacity, so it does
   not know which. No contract permits it and nothing recovers it: a proof
-  shows that `hi` is at most `len(a)`. -/
+  shows that `hi` is at most `len(a)`. `toErrIf` stops with it too: at a value
+  that becomes an `error` and whose `Error` method can panic. -/
   | pastLen
   /-- The model stopped a loop with no `//lean:decreases` measure after
   `loopBound` turns. Only a contract with `//lean:may_block` permits it. It is

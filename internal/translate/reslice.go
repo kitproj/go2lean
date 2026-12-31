@@ -145,7 +145,7 @@ func (t *translator) capTainted() {
 		return
 	}
 	t.findReadTaint()
-	t.capTaint = t.taintFrom(func(n ast.Node) bool { return len(t.badReslices(n)) > 0 }, t.capDepTainted)
+	t.capTaint = t.taintFrom(func(n ast.Node) bool { return len(t.badReslices(n)) > 0 || t.makesErrCond(n) }, t.capDepTainted)
 	maps.Copy(t.capTaint, t.readTaint)
 	none := func(types.Object) bool { return false }
 	t.capHidden = t.taintFrom(func(n ast.Node) bool { return len(t.hiddenReslices(n, none)) > 0 }, t.capDepHidden)
