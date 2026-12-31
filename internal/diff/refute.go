@@ -238,7 +238,7 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	// Go.
 	var goTest strings.Builder
 	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"reflect\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
-	body := goHelpers + goShowHelper + goPlainHelper + goHeapHelpers(res) + goRefuteHelper +
+	body := goHelpers + goShowHelper + goPlain(res) + goHeapHelpers(res) + goRefuteHelper +
 		fmt.Sprintf("func TestGo2LeanDiff(t *testing.T) {\n\tgo2leanRefute(func() string {\n%s\t})\n}\n", goCall(*fn, vals, nil, scn))
 	goTest.WriteString(goDepImports(body))
 	goTest.WriteString(body)
@@ -418,7 +418,7 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	b.WriteString(leanStateShow)
 	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	if len(res.Any) > 0 {
-		b.WriteString(leanShowAny(res.Any))
+		b.WriteString(leanShowAny)
 	}
 	b.WriteString(leanResult)
 	b.WriteString("\ndef go2leanRefute : IO Unit := do\n")
@@ -530,7 +530,7 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	b.WriteString(leanStateShow)
 	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	if len(res.Any) > 0 {
-		b.WriteString(leanShowAny(res.Any))
+		b.WriteString(leanShowAny)
 	}
 	b.WriteString(leanHeapHelpers(res))
 	b.WriteString("\n" + scn.leanMem(refuteMem, res.MemName))

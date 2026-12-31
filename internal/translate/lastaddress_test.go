@@ -114,7 +114,7 @@ func fn(s *S, x T, n int, w time.Time) (r *T, i int) {
 		{"a method of a field", "q := x.in.Ptr(); s.p = &x; q.m = 2", ""},
 		{"a method value", "f := x.Ptr; s.p = &x; f().n = 2", ""},
 		{"a slice of a slice of an array", "q := x.arr[:][1:]; s.p = &x; q[0] = 2", ""},
-		{"the address of an element of an array of arrays", "var v [2][2]int; q := &v[1][0]; p := []*[2][2]int{&v}; *q = len(p)", ""},
+		{"the address of an element of an array of arrays", "type Arr [2][2]int; var v Arr; q := &v[1][0]; p := []*Arr{&v}; *q = len(p)", ""},
 		// Go does not permit a copy of the value.
 		{"a lock", "var v Lock; v.mu.Lock(); s.l = &v; s.l.mu.Unlock()", ""},
 		{"an unused lock", "var v Lock; s.l = &v; s.l.mu.Lock()", ""},

@@ -22,6 +22,9 @@ type funcCtx struct {
 	// and the type of the result (funcOut).
 	binderText, resultTypeText string
 
+	// shiftCopies has the copies of the body that only move elements (shift.go).
+	shiftCopies map[*ast.CallExpr]bool
+
 	// lit is the function literal that this context translates, or nil
 	// (see closure.go). Then fd is the function around it, and names,
 	// usedNames and mut are shared with it.
@@ -91,10 +94,6 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
-	// unusedCall is the call of an assignment such as _, x = f(), and
-	// unusedResults tells which of its results nothing uses.
-	unusedCall    *ast.CallExpr
-	unusedResults []bool
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -804,7 +803,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
-	if !t.checkGenericCall(call, fn, func(int) bool { return true }) {
+	if !t.checkGenericCall(call, fn) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -1689,14 +1688,6 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
-	}
-	if len(s.Rhs) == 1 {
-		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-		f.unusedResults = nil
-		for _, l := range s.Lhs {
-			id, ok := l.(*ast.Ident)
-			f.unusedResults = append(f.unusedResults, ok && id.Name == "_")
-		}
 	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.
@@ -2753,7 +2744,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.shiftedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {

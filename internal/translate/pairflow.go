@@ -66,6 +66,8 @@ type pairFlow struct {
 	group int        // the last group of a call (shareLeaf)
 	sum   shareState // the summary: places with no variable (see record)
 	used  map[*types.Func]bool
+	// shiftCopies has the copies of the body that only move elements (shift.go).
+	shiftCopies map[*ast.CallExpr]bool
 }
 
 // pairLoop is a statement that break or continue leaves.
@@ -1912,6 +1914,11 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 				for _, r := range []sharePair{r, r.flip()} {
 					if r.a.v == p.v && comparablePaths(r.a.path, p.path) && (r.b.v != p.v || !comparablePaths(r.b.path, p.path)) {
 						r.param = fl.onlyParam(r)
+						if at, ok := fl.shifted(c, r.a, p); ok {
+							r.a = at
+							s.add(fl.ids, r)
+							continue
+						}
 						places, moves := fl.readMoves(r.a, p)
 						if !moves {
 							places = []sharePlace{r.a}
@@ -1930,7 +1937,9 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 		}
 		if len(fl.t.inoutArgs(c)) > 0 {
 			count++
-			fl.moves(c, s)
+			if !fl.isShift(c) {
+				fl.moves(c, s)
+			}
 		}
 		s = fl.stores(c, s)
 		return true
@@ -1942,7 +1951,11 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 			return false
 		case *ast.CallExpr:
 			if isBuiltinCall(fl.t.info, n, "copy") && len(n.Args) == 2 {
-				s = fl.copyElems(s, n)
+				if fl.isShift(n) {
+					fl.shiftPairs(s, n)
+				} else {
+					s = fl.copyElems(s, n)
+				}
 			}
 		}
 		return true

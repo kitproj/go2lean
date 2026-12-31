@@ -294,6 +294,8 @@ type depFacts struct {
 	textBytes map[string]bool
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
+	// givesReader has each function (translator.givesReader).
+	givesReader map[string]bool
 	// acquires has each function (translator.acquires).
 	acquires map[string]bool
 	// waits says for each function why it can wait, or "" (translator.canWaitIf).
@@ -331,7 +333,7 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, givesReader: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
@@ -348,6 +350,7 @@ func (t *translator) findFacts() (d *depFacts) {
 	d.forgeSigs = t.forgingSigs
 	t.findLateFuncs()
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.lateFuncs[funcKey(fn)] = t.lateFuncs[fn] })
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.givesReader[funcKey(fn)] = t.givesReader(fn) })
 	d.lateFuncs[""] = t.anyLate()
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
@@ -408,9 +411,6 @@ func (t *translator) depOptions(p *types.Package) Options {
 	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depModels: t.opts.depModels, depFacts: t.opts.depFacts}
-	if t.opts.Defect == "any-crosses" {
-		opts.Defect = t.opts.Defect
-	}
 	if opts.rootModule = t.opts.rootModule; opts.rootModule == "" {
 		opts.rootModule = t.opts.ModulePath
 	}

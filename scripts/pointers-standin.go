@@ -56,6 +56,10 @@ import (
 // package-level variable: without the shared state there is no error.
 var areaPlace = regexp.MustCompile(`package-level variable|^a call of a function that writes an argument|^a type that contains itself|^return f\(\) in a function that writes|^defer of a call that writes`)
 
+// otherPlace are errors that name a package-level variable and are of another area: a
+// function that can wait is one for concurrency, and the variable is only the reason.
+var otherPlace = regexp.MustCompile(`which can acquire a mutex or an atomic, or wait for another goroutine`)
+
 type need struct {
 	Name      string         `json:"name"`
 	Rules     map[string]int `json:"rules"`
@@ -223,7 +227,7 @@ func module(out, mod string, pass map[string]bool) counts {
 		}
 	}
 	for _, u := range rep.Unsupported {
-		mine := len(u.Rules) > 0 || areaPlace.MatchString(u.Name)
+		mine := len(u.Rules) > 0 || areaPlace.MatchString(u.Name) && !otherPlace.MatchString(u.Name)
 		for _, pos := range u.Positions {
 			at(pos, func(f *fn) { f.area, f.rest = f.area || mine, f.rest || !mine })
 		}

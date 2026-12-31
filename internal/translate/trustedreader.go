@@ -16,9 +16,9 @@ func (b *bodyFlow) readerUse(p *types.Var) (use memUse) {
 	if b.fd.Body == nil || !b.makesReader() {
 		return 0
 	}
-	b.readers = true
+	b.asReader = true
 	with := b.param(p)
-	b.readers = false
+	b.asReader = false
 	sig := b.t.funcObj(b.fd).Type().(*types.Signature)
 	for v := range sig.Results().Variables() {
 		if b.t.holdsBytesReader(v.Type()) {

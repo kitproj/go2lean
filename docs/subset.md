@@ -297,6 +297,16 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**A delete and an insert in a slice whose elements hold memory (#1566).** `copy(s[i:], s[i+1:])` leaves the last element in the slice two times, and `copy(s[i+1:], s[i:])` the element `s[i]`.
+If the elements hold a pointer, a slice, a map or a value of a type parameter, these are two names for one memory, so such a copy is an error, but not if the next statement writes over one of the two:
+
+- `copy(s[i:], s[i+1:]); s[len(s)-1] = x`, a delete;
+- `copy(s[i+1:], s[i:]); s[i] = x`, an insert. The copy can be in an `if` with nothing else in it and no `else`: `if i < len(s) { copy(s[i+1:], s[i:]) }; s[i] = x`.
+
+Then the elements only moved. go2lean no longer knows the index of an element that has another name (`y := s[1]` before the delete), so a write to any element is an error if `y` is read later.
+`s` is a local, a parameter or a field of one (`n.edges`, `*s`), and `i` a constant, an `int` variable, or one with a constant added or taken.
+`x` is a constant, a variable or a literal of these: it cannot read `s`, call a function or panic, so nobody can see the slice between the two statements. Only `var` declarations with no value can be there (`var zero T`).
+
 **An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
 The result is new memory, so it is also the way to copy a slice.
 It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
@@ -858,7 +868,7 @@ A local error type uses the error case, and a nil `error` makes a nil empty inte
 |---|---|
 | `x.(T)` on an `any` | `T` is a supported dynamic type, `error`, or another empty interface with a model. It panics if the assertion fails. An assertion to an empty interface succeeds for every non-nil interface value. |
 | `v, ok := x.(T)` on an `any` | The zero value of `T` and false if the dynamic type is not `T`. |
-| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. The value can be used only if `x` is a local variable that gets only values of this package that are not errors (see below). It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it). |
+| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. The value can be used only if `x` is a local variable that gets only values of basic types and of this package that are not errors (see below). It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it). |
 | `_, ok := x.(I)` on an `any`, for another interface (`fmt.Stringer`, `interface{ Area() int }`) | The same test, but the model has no type for `I`, so the value must not be used: `_` for `v`, and a case of a type switch whose value is not used. |
 | `switch v := x.(type)` on an `any` | The cases are `nil`, the types above, and `default`. A case with more than one type gives `v` the type of `x`. The cases run in order. |
 | `err.(T)`, `v, ok := err.(T)` and `switch e := err.(type)` on an `error` | `T` is an error type of the package (`CodeErr` or `*CodeErr`) or a supported empty interface, and `nil` is a case. An assertion tests the error itself. `errors.As` walks the chain. |
@@ -869,7 +879,7 @@ An interface with only `Error() string` holds each error.
 For another interface the model knows the answer for the errors that it makes (`errors.New`, `fmt.Errorf`, `errors.Join`, `*strconv.NumError`, `*exec.ExitError`) and for the error types of the package.
 For an error of another type, such as one that an importing package gives, the answer is unknown (issue #1071): a proof cannot use it.
 The answer is unknown too for a named type that the package does not know, as another package can have one that implements the interface (issue #1618).
-So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of types that are known and are not errors.
+So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of basic types and of types of this package, and no errors.
 Else a use of the value is an error, because the sum type of the interface has no case for such a value: use a case for each struct type (`case Sq: return s.Area()`).
 `_, ok := x.(Shape)` and a case that does not use its value are permitted.
 (In v0.38 and earlier, a `case Shape` after a `case error` could use the value.)
@@ -883,7 +893,11 @@ An assertion to a type parameter, or to an interface with a type parameter in a 
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
-go2lean does not follow the type of a value into another package yet, so a call of a function of another package that takes an `any`, or that gives one that has a name in the caller or is in an expression, is an error (also `dep.Give(n) != nil` and `switch dep.Give(n).(type)`).
+An `any` can go to a function of another package and come from one, and it can hold a value of a type of another package.
+In both packages it is the same `GoAny`, and the name of a type in it has the import path of the package of the type.
+An assertion to an error type of another package (`x.(dep.CodeErr)`) is an error.
+A model does not print an `any` with `fmt`.
+A `//lean:trusted` function can, so a call that gives an `any` to another package is an error if a type of the program has a `String` or `Error` method with an effect (issue #667).
 A type parameter of the other package can be an `any` of the caller (`gens.Id(x)`).
 
 A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
@@ -2116,6 +2130,7 @@ def Next : (HeapM Mem) Int64 := do
   A pointer to a struct that is not a `//lean:heap` type (an owned pointer, `Option` in the model) is `nil` or `&T{...}` for `refute`, as a parameter or a field (issue #146); `run-diff` does not make these.
   `refute` writes a float argument as you typed it (`-1.5`), and `refute F -- -1` ends the flags at `--`.
   A struct with a `String` method is compared by its fields, as the model prints it.
+  An `any` is compared by its dynamic type and the value in it: `example.com/m/a.Kind{int(1)}`.
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
   A type that is an exception makes the Lean or the Go side of the test fail to compile: in `run-diff` for the whole package, in `refute` only if the function has the type.
   The exceptions are:
@@ -2263,6 +2278,9 @@ The translator knows:
   `*(*uint32)(unsafe.Pointer(&b[0])) = v` needs `4 <= len(b)`. go2lean does not check it, so say it in a `//lean:requires` line.
   A write past the length changes a longer slice of the caller, and the model does not have that write.
 - **A write after the return** (issue #906) is an error: a `go` statement, or a function that go2lean knows the library calls later (`time.AfterFunc`, `context.AfterFunc`, `http.HandleFunc`, `runtime.SetFinalizer`, a flag variable), that writes a parameter, the state or the memory of a result. go2lean accepts a goroutine that writes only if it sees that the body waits for it, in one of these forms: a local `var w sync.WaitGroup` with `w.Add(1)` just before `go func() { defer w.Done(); … }()` (or `w.Add(len(xs))` just before `for … := range xs`, for a slice `xs`, with one such `go` statement in each pass), and `w.Wait()` as a statement of the function body with no `return` before it; `w.Go(func() { … })`; or `defer close(c)` first in the goroutine and `<-c`.
+  `net/http` can read the body of a request after the call that sent it returned (issue #1544).
+  So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
+  A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2347,7 +2365,8 @@ The translator knows:
 
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
-- a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
+- a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
+- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
