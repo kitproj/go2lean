@@ -41,9 +41,7 @@ type Options struct {
 
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤, and
-	// "heap-drop-write" drops each write of the heap. "any-crosses" accepts an
-	// any that crosses packages (anyCrosses), for the tests of the checks that
-	// see its dynamic type. Only for tests.
+	// "heap-drop-write" drops each write of the heap. Only for tests.
 	Defect string
 
 	// Dir is the directory of the package, used to find its dependencies.
@@ -284,13 +282,12 @@ type Dep struct {
 type AnyCase struct {
 	Ctor string
 	Type types.Type
+	// ID is the name of a named type in an any (anyID).
+	ID string
 }
 
-// To gives the Lean function that puts a value of the type in an any, and Of the Lean
-// term of the Option of the value of the type that the any x holds.
+// To gives the Lean function that puts a value of the type in an any.
 func (c AnyCase) To() string { return anyTo(c.Ctor) }
-
-func (c AnyCase) Of(x string) string { return anyAssert(c.Ctor, x) }
 
 // Error is a translation error at a source position.
 type Error struct {
