@@ -46,6 +46,19 @@ func CheckT[T any](x T) {}
 //lean:ensures g.OK()
 func CheckGT[T any](g G[T]) {}
 
+// A contract cannot name a type argument.
+//
+//lean:def (∀ (h : T = GoAny) (x : T), OneField (h ▸ x))
+func NoArg[T any]() bool { return true }
+
+//lean:trusted
+//lean:ensures NoArg[any]()
+func CheckNoArg() {}
+
+//lean:trusted
+//lean:ensures NoArg[T]()
+func CheckNoArgT[T any](x T) {}
+
 // No any can be in this call.
 //
 //lean:trusted
