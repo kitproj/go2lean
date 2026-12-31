@@ -1121,6 +1121,10 @@ A method is pure (`internal/translate/fmtpure.go`) if it reads its receiver, its
     This rejects two programs in which Go has no effect: a pointer there counts too (a type of your package with a field `*dep.A`, though fmt prints only its address), and so does a method that is pure, if the type of the other package holds it from a third one (your type has a field `dep3.S`, and `S` has a field `dep.Q` with a pure `String`: package `dep3` does not know the body of that `String`; a field `dep.Q` in your type is accepted).
     Any other interface method is not pure (issue #787): a value of the standard library can implement it (a `*sync.Mutex` for `Lock()`, an `http.HandlerFunc` for `ServeHTTP`, an `*exec.Cmd` for `Run()`), and the rule cannot see its body.
 
+A `//lean:trusted` function of another package can call other methods of the value through the library, such as `MarshalJSON` through `json.Marshal`, or through an interface (issue #1667).
+A call that gives it a value that can hold a type of the program with such a method is an error if the method uses a variable that changes or the heap, reads an input, or can write its receiver.
+A `//lean:trusted` function of this package can make the call: go2lean sees there that the state can change.
+
 A pure method may not make a value of a type of the standard library that has methods, nor of an array, slice, map, pointer, channel or struct type that holds one (a composite literal, `new`, a conversion such as `http.HandlerFunc(f)` or `time.Duration(n)`, or `var x T`); the one exception is a `strings.Builder` variable, which must be declared as `var sb strings.Builder` (`sb := strings.Builder{}` is a literal, and is rejected).
 The check is of those four forms: `make([]time.Time, 1)` and a literal of a struct type of the program with a `time.Duration` field are accepted.
 Such a value is a zero value or a copy, and a pure method still cannot call its methods (a method of the standard library other than those of a local `strings.Builder` is not pure, an interface method other than `Error` is not pure, and `&` is not pure except as the writer of `fmt.Fprint*`).
