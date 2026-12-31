@@ -861,6 +861,9 @@ type translator struct {
 	// usesAny is set when the translation needs the type GoAny (see dyn.go);
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
+	// heapAnyType is the result of heapAny, once heapAnyKnown.
+	heapAnyType    string
+	heapAnyKnown   bool
 	usesAny, noAny bool
 	// anyForms are the forms of the named types in an any, and anyFormText their
 	// definitions, each after those that it uses (anyNamedForm).
