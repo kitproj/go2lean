@@ -20,10 +20,7 @@ import (
 // checkImporterNodes rejects the variables nodeVars, which change and can reach a node, if a
 // package of the module that imports this one gives a node of it memory that is not new.
 func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Object]*ast.ValueSpec) {
-	nodeVars = slices.DeleteFunc(slices.Clone(nodeVars), func(id *ast.Ident) bool {
-		o := t.info.Defs[id]
-		return t.stateRejected[vars[o]] || !t.reachesContainer(o.Type())
-	})
+	nodeVars = slices.DeleteFunc(slices.Clone(nodeVars), func(id *ast.Ident) bool { return t.stateRejected[vars[t.info.Defs[id]]] })
 	if len(nodeVars) == 0 {
 		return
 	}
@@ -44,21 +41,6 @@ func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Ob
 		}
 		return
 	}
-}
-
-// reachesContainer tells if a value of the type can reach a node with a slice, a map or a
-// pointer in it, which other code can have too.
-func (t *translator) reachesContainer(ty types.Type) (found bool) {
-	typesIn(ty, func(ty types.Type) {
-		if n := heapNamed(ty); n != nil {
-			if st, ok := n.Underlying().(*types.Struct); ok {
-				for f := range st.Fields() {
-					found = found || mayShare(f.Type())
-				}
-			}
-		}
-	})
-	return found
 }
 
 // importersInModule gives the directories of the packages of the module that import this one,

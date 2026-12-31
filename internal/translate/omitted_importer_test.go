@@ -44,7 +44,7 @@ func F(b []byte) (r byte) {
 	return b[0]
 }
 `
-	const plain = "package k\n\n//lean:heap\ntype Node struct {\n\tN int\n\tS string\n}\n\nvar top *Node\n\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Has() bool { return top != nil }\n"
+	const plain = "package k\n\n//lean:heap\ntype Node struct {\n\tN int\n\tS string\n}\n\nvar top *Node\n\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Has() bool { return top != nil }\n\n//lean:ensures true\nfunc Top() *Node { return top }\n\n//lean:requires q != nil\n//lean:may_panic\n//lean:ensures r\nfunc G(q *int) (r bool) { x := top.N; *q++; return x == top.N }\n"
 	const nostate = "package k\n\n//lean:heap\ntype Node struct {\n\tB []byte\n\tN int\n}\n\n//lean:requires p != nil\n//lean:ensures true\nfunc Num(p *Node) int { return p.N }\n"
 	for _, tc := range []struct {
 		k, app string
@@ -79,6 +79,9 @@ func F(b []byte) (r byte) {
 		{k, "func H(b []byte) byte { return k.F(b) }", false},
 		{k, "type T struct{ B []byte }\n\nfunc H(b []byte) *T { k.Set(nil); return &T{B: b} }", false},
 		{k, "func H() { f := k.Set; f(&k.Node{B: make([]byte, 1)}) }", false},
+		{plain, "func H() bool { return k.G(&k.Top().N) }", true},
+		{plain, "func H() { p := k.Top(); q := &p.N; k.G(q) }", true},
+		{k, "//lean:heap\ntype M struct{ B []byte }\n\nvar m *M\n\nfunc H(b []byte) { println(k.F(slices.Clone(b))); m = &M{B: b} }", false},
 		{plain, "func H(n int, s string) { k.Set(&k.Node{N: n, S: s}) }", false},
 		{nostate, "func H(b []byte) int { return k.Num(&k.Node{B: b}) }", false},
 	} {
