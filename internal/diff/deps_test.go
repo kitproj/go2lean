@@ -232,3 +232,24 @@ func TestAnyBuffer(t *testing.T) {
 		t.Errorf("anybuf2: expected only the calls of Mk to differ: %+v", r)
 	}
 }
+
+// TestCanImport checks the rule of Go for the internal packages.
+func TestCanImport(t *testing.T) {
+	for _, c := range []struct {
+		from, path string
+		want       bool
+	}{
+		{"example.com/m/a", "example.com/m/b", true},
+		{"example.com/m/a", "example.com/m/internal/b", true},
+		{"example.com/m", "example.com/m/internal", true},
+		{"example.com/m/a", "example.com/m/b/internal/c", false},
+		{"example.com/mm", "example.com/m/internal/c", false},
+		{"example.com/m/a/x", "example.com/m/internal/a/internal/c", false},
+		{"example.com/m/internal/a/x", "example.com/m/internal/a/internal/c", true},
+		{"example.com/m/a", "example.com/m/internals/c", true},
+	} {
+		if got := canImport(c.from, c.path); got != c.want {
+			t.Errorf("canImport(%s, %s) = %v", c.from, c.path, got)
+		}
+	}
+}

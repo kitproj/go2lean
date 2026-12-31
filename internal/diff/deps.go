@@ -30,16 +30,17 @@ func setTestPkg(res *translate.Result) {
 	testPkg = res.Package
 	testDeps = map[string]string{}
 	testImports = nil
-	for _, d := range res.Deps {
+	for _, d := range res.Program {
 		testDeps[d.Path] = d.Namespace
 	}
 }
 
 // depNamed gives the Lean name of n, a named type of another package of the
-// program, or "" if it is not one.
+// program, or "" if it is not one. For an instance of a generic type it is the name
+// of the generic type (see instanceOf).
 func depNamed(n *types.Named) string {
 	p := n.Obj().Pkg()
-	if p == nil || p == testPkg || n.TypeArgs().Len() > 0 {
+	if p == nil || p == testPkg {
 		return ""
 	}
 	ns, ok := testDeps[p.Path()]
@@ -49,10 +50,109 @@ func depNamed(n *types.Named) string {
 	return "_root_." + ns + "." + translate.LeanName(n.Obj().Name())
 }
 
+// instanceOf gives the Lean type of n, whose Lean name is name: with its type arguments, if
+// it has some.
+func instanceOf(n *types.Named, name string) string {
+	if n.TypeArgs().Len() == 0 {
+		return name
+	}
+	for a := range n.TypeArgs().Types() {
+		name += " " + leanType(a)
+	}
+	return "(" + name + ")"
+}
+
+// goMakes tells if the Go test can write a value of the type t, or a conversion to it: it
+// cannot name an unexported type or field of another package, nor import an internal
+// package of another tree.
+func goMakes(t types.Type) bool {
+	t = types.Unalias(t)
+	if stateKind(t) != "" {
+		return true
+	}
+	other := false
+	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg {
+		other = true
+		if !n.Obj().Exported() || !canImport(testPkg.Path(), n.Obj().Pkg().Path()) {
+			return false
+		}
+	}
+	if n, ok := t.(*types.Named); ok {
+		for a := range n.TypeArgs().Types() {
+			if !goMakes(a) {
+				return false
+			}
+		}
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		for f := range u.Fields() {
+			if other && !f.Exported() || !goMakes(f.Type()) {
+				return false
+			}
+		}
+	case *types.Slice:
+		return goMakes(u.Elem())
+	case *types.Array:
+		return goMakes(u.Elem())
+	case *types.Pointer:
+		// nil needs only the name of the type.
+		if n, ok := types.Unalias(u.Elem()).(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg {
+			return n.Obj().Exported() && canImport(testPkg.Path(), n.Obj().Pkg().Path())
+		}
+		return goMakes(u.Elem())
+	case *types.Map:
+		return goMakes(u.Key()) && goMakes(u.Elem())
+	}
+	return true
+}
+
+// canImport tells if the package from can import the package path: one with an element
+// internal is only for the tree of the parent of the last such element.
+func canImport(from, path string) bool {
+	elems := strings.Split(path, "/")
+	for i := len(elems) - 1; i >= 0; i-- {
+		if elems[i] == "internal" {
+			parent := strings.Join(elems[:i], "/")
+			return from == parent || strings.HasPrefix(from, parent+"/")
+		}
+	}
+	return true
+}
+
+// depTypeWhy gives the reason why the test cannot call fn: a type of another package that
+// the Lean side cannot print, or that the Go side cannot write, or "".
+func depTypeWhy(fn translate.Func) string {
+	sig := fn.Obj.Type().(*types.Signature)
+	name := func(t types.Type) string { return types.TypeString(t, messageQualifier) }
+	for _, p := range allParams(sig) {
+		if translate.HeapPtrElem(p.Type()) != nil {
+			continue
+		}
+		if !leanNames(p.Type()) {
+			return "the Lean side has no name for a type in " + name(p.Type())
+		}
+		if !goMakes(p.Type()) {
+			return "the Go test cannot write a value of the type " + name(p.Type()) + ": it has an unexported name of another package, or a type of an internal package"
+		}
+	}
+	for r := range sig.Results().Variables() {
+		if translate.HeapPtrElem(r.Type()) != nil {
+			continue
+		}
+		if !leanNames(r.Type()) {
+			return "the Lean side has no name for a type in " + name(r.Type())
+		}
+		if (plainStruct(r.Type()) != "" || basicContainer(r.Type()) != "") && !goMakes(r.Type()) {
+			return "the Go test cannot write the type " + name(r.Type()) + ": it has an unexported name of another package, or a type of an internal package"
+		}
+	}
+	return ""
+}
+
 // leanNames tells if the Lean side can print a struct in t: each struct of
 // another package in it has a Lean name here (depNamed). It has none if its
-// package is not one that the package under test imports, or if it is an
-// instance of a generic type. The Lean library prints the structs of the
+// package is not one of the program. The Lean library prints the structs of the
 // standard library. A type with an Error method is printed with it, whatever
 // its fields are.
 func leanNames(t types.Type) bool {
@@ -61,6 +161,11 @@ func leanNames(t types.Type) bool {
 		return true
 	}
 	if n, ok := t.(*types.Named); ok {
+		for a := range n.TypeArgs().Types() {
+			if !leanNames(a) {
+				return false
+			}
+		}
 		if _, isStruct := n.Underlying().(*types.Struct); isStruct {
 			if p := n.Obj().Pkg(); p != testPkg && depNamed(n) == "" {
 				return p != nil && translate.IsStdPath(p.Path())
@@ -90,30 +195,33 @@ func leanNames(t types.Type) bool {
 // leanPrints tells if the Lean side can print a value of type t.
 func leanPrints(t types.Type) bool { return supported(t) && leanNames(t) }
 
-// leanShowInstances gives the GoShow instances of the structs of other
-// packages that the structs of res and the functions fns (the ones that the
-// test calls) reach, each after the ones of its fields, and then the ones of
-// the structs of the package. A struct that has no Lean name here, or that
-// holds one, gets none: a function that prints it cannot be tested, but the
-// others can.
+// leanShowInstances gives the GoShow instances of the structs that the structs of res and
+// the functions fns (the ones that the test calls) reach, each after the ones of its
+// fields: a struct of another package can hold one of this package, as gen.Box[Q] does. A
+// struct that has no Lean name here, or that holds one, gets none, and so does one with a
+// pointer or a function field, which has no inputs: a function that prints it cannot be
+// tested, but the others can.
 func leanShowInstances(res *translate.Result, fns []translate.Func) string {
 	var b strings.Builder
-	seen := map[types.Type]bool{}
+	own := map[types.Object]bool{}
+	for _, s := range res.Structs {
+		own[s] = true
+	}
+	var seen typeSet
 	var visit func(t types.Type)
 	visit = func(t types.Type) {
 		t = types.Unalias(t)
-		if seen[t] {
+		if seen.has(t) {
 			return
 		}
-		seen[t] = true
 		switch u := t.Underlying().(type) {
 		case *types.Struct:
 			for i := 0; i < u.NumFields(); i++ {
 				visit(u.Field(i).Type())
 			}
 			if n, ok := t.(*types.Named); ok && leanPrints(n) {
-				if name := depNamed(n); name != "" {
-					b.WriteString(leanShowInstanceAs(n.Obj(), name))
+				if own[n.Obj()] || depNamed(n) != "" || n.TypeArgs().Len() > 0 {
+					b.WriteString(leanShowInstanceAs(n, leanTypeName(n)))
 				}
 			}
 		case *types.Slice:
@@ -137,13 +245,6 @@ func leanShowInstances(res *translate.Result, fns []translate.Func) string {
 		}
 		for i := 0; i < sig.Results().Len(); i++ {
 			visit(sig.Results().At(i).Type())
-		}
-	}
-	for _, s := range res.Structs {
-		// A struct with a pointer or a function field has no inputs and no
-		// instance.
-		if leanPrints(s.Type()) {
-			b.WriteString(leanShowInstance(s))
 		}
 	}
 	return b.String()
@@ -196,4 +297,19 @@ func goDepImports(body string) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// typeSet is a set of types: two instances of a generic type with the same type arguments
+// are one type, and can be two values of types.Type.
+type typeSet []types.Type
+
+// has tells if t is in the set, and adds it.
+func (s *typeSet) has(t types.Type) bool {
+	for _, u := range *s {
+		if types.Identical(t, u) {
+			return true
+		}
+	}
+	*s = append(*s, t)
+	return false
 }
