@@ -2,6 +2,8 @@ package translate
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"slices"
@@ -189,6 +191,9 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 		if t.pointerOfEmpty(n) {
 			return !t.nilFactOf(n.Args[0]) && !b.keepsPointer(n)
 		}
+		if b.readsHeader(n) {
+			return true
+		}
 		if t.isUnsafeCall(n, "StringData") {
 			// The pointer of an empty string is nil or not, as the one of the slice
 			// that the string is from.
@@ -208,7 +213,224 @@ func (b *bodyFlow) showsHidden(n ast.Node) bool {
 	case *ast.Ident:
 		// The function as a value: go2lean does not follow the calls of it.
 		fn, ok := t.info.Uses[n].(*types.Func)
-		return ok && canShowEmpty(fn) && b.callOf(n) == nil
+		return ok && (givesCap(fn) || canShowEmpty(fn) && b.callOf(n) == nil)
+	}
+	return false
+}
+
+// capNames are the methods of the library that give the capacity of the memory in a value.
+var capNames = []string{"(*bytes.Buffer).Cap", "(*bytes.Buffer).Available", "(*strings.Builder).Cap"}
+
+// givesCap tells if fn gives the capacity of a buffer, or is a method of an interface that can.
+func givesCap(fn *types.Func) bool {
+	if recv := fn.Signature().Recv(); recv != nil && types.IsInterface(recv.Type()) {
+		return (fn.Name() == "Cap" || fn.Name() == "Available") && sigKey(fn.Signature()) == ":int"
+	}
+	return slices.Contains(capNames, fn.FullName())
+}
+
+// readsHeader tells if the conversion c can show, through unsafe, a pointer as a number, or the
+// pointer or the capacity in the header of a slice or a string (issue #1076). The conversions
+// of an unsafe.Pointer to *T say what the code reads there. Code that gets the unsafe.Pointer
+// in another way can read all of it.
+func (b *bodyFlow) readsHeader(c *ast.CallExpr) bool {
+	t := b.t
+	if !t.info.Types[c.Fun].IsType() {
+		return false
+	}
+	to, isPtr := t.typeOf(c).Underlying().(*types.Pointer)
+	if !(isPtr && isUnsafePointer(t.typeOf(c.Args[0]))) && !isUnsafePointer(t.typeOf(c)) {
+		return false
+	}
+	if b.sources == nil {
+		b.sources = t.valueSources(b.fd)
+	}
+	own := b.ownHeader(c.Args[0])
+	for _, m := range t.placesOf(c.Args[0], b.sources) {
+		switch {
+		case m.ty == nil || sizeUnknown(m.ty):
+		case !isPtr:
+			if !own && hasHeader(m.ty) && !b.followsPointer(c, map[*types.Var]bool{}) {
+				return true
+			}
+		case showsWords(m, b.seenThrough(c, to.Elem(), m.ty), b.fieldOf(c), own):
+			return true
+		}
+	}
+	return false
+}
+
+// ownHeader tells if e is &s, with conversions, for a slice s that the body made.
+func (b *bodyFlow) ownHeader(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CallExpr:
+		return b.t.info.Types[x.Fun].IsType() && b.ownHeader(x.Args[0])
+	case *ast.UnaryExpr:
+		v := b.rootVar(x.X)
+		return isSliceType(b.t.typeOf(x.X)) && v != nil && b.isFresh(v)
+	}
+	return false
+}
+
+// seenThrough gives the type of the memory that the code sees through the pointer c to a value of
+// type to, which points into a value of type in: more than one such value for unsafe.Slice(c, n).
+func (b *bodyFlow) seenThrough(c *ast.CallExpr, to, in types.Type) types.Type {
+	t := b.t
+	call, ok := b.outer(c).(*ast.CallExpr)
+	if !ok || !t.isUnsafeCall(call, "Slice") && !t.isUnsafeCall(call, "String") || ast.Unparen(call.Args[0]) != c || sizeUnknown(to) || layoutSizes.Sizeof(to) <= 0 {
+		return to
+	}
+	n := layoutSizes.Sizeof(in)/layoutSizes.Sizeof(to) + 1
+	if v := t.info.Types[call.Args[1]].Value; v != nil {
+		if k, ok := constant.Int64Val(constant.ToInt(v)); ok && k < n {
+			n = max(k, 0)
+		}
+	}
+	return types.NewArray(to, n)
+}
+
+// fieldOf gives the field that the code around the pointer e to a struct takes, if that is all
+// that it does, or nil.
+func (b *bodyFlow) fieldOf(e ast.Expr) *types.Var {
+	if sel, ok := b.outer(e).(*ast.SelectorExpr); ok {
+		if v, ok := b.t.info.Uses[sel.Sel].(*types.Var); ok {
+			return v
+		}
+	}
+	return nil
+}
+
+// followsPointer tells if the body uses the unsafe.Pointer, or the pointer that it becomes, only
+// to read or write there, or in a conversion or an arithmetic that placesOf follows.
+func (b *bodyFlow) followsPointer(e ast.Expr, seen map[*types.Var]bool) bool {
+	t := b.t
+	local := func(id *ast.Ident) bool {
+		v, ok := t.info.ObjectOf(id).(*types.Var)
+		if !ok || isGlobalVar(v) {
+			return id.Name == "_"
+		}
+		if seen[v] {
+			return true
+		}
+		seen[v] = true
+		return !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool { return !b.isTarget(id) && !b.followsPointer(id, seen) })
+	}
+	switch p := b.outer(e).(type) {
+	case *ast.StarExpr, *ast.IndexExpr:
+		return true
+	case *ast.SelectorExpr:
+		s := t.info.Selections[p]
+		return s != nil && s.Kind() == types.FieldVal
+	case *ast.BinaryExpr:
+		return !isUintptr(t.typeOf(p)) || b.followsPointer(p, seen)
+	case *ast.CallExpr:
+		if (t.isUnsafeCall(p, "Slice") || t.isUnsafeCall(p, "String")) && ast.Unparen(p.Args[0]) == ast.Unparen(e) {
+			return true // seenThrough
+		}
+		return (t.info.Types[p.Fun].IsType() || t.isUnsafeCall(p, "Add") && ast.Unparen(p.Args[0]) == ast.Unparen(e)) && b.followsPointer(p, seen)
+	case *ast.AssignStmt:
+		for i, r := range p.Rhs {
+			if ast.Unparen(r) == ast.Unparen(e) && len(p.Lhs) == len(p.Rhs) {
+				id, ok := ast.Unparen(p.Lhs[i]).(*ast.Ident)
+				return ok && local(id)
+			}
+		}
+	case *ast.ValueSpec:
+		for i, r := range p.Values {
+			if ast.Unparen(r) == ast.Unparen(e) && len(p.Names) == len(p.Values) {
+				return local(p.Names[i])
+			}
+		}
+	}
+	return false
+}
+
+// showsWords tells if code that sees the memory m as a value of type to, or only its field, sees
+// a word of a pointer as a number, or the pointer or the capacity in a header other than as a
+// part of a header. own: the body made the slice, so its capacity is nothing new.
+func showsWords(m memPlace, to types.Type, field *types.Var, own bool) bool {
+	if sizeUnknown(to) {
+		return hasPointers(m.ty)
+	}
+	size, at, limit := layoutSizes.Sizeof(m.ty), int64(0), layoutSizes.Sizeof(to)
+	if s, ok := to.Underlying().(*types.Struct); ok && field != nil {
+		for i, o := range fieldOffsets(s) {
+			if s.Field(i) == field {
+				at, to, limit = o, field.Type(), layoutSizes.Sizeof(field.Type())
+			}
+		}
+	}
+	if size <= 0 || !hasPointers(m.ty) {
+		return false
+	}
+	step := size
+	if m.mod != 0 {
+		step = gcd(size, m.mod)
+	}
+	if limit < 0 || size/step*(limit/8+1) > 64*maxPlaces {
+		return true
+	}
+	isHeader := func(ty types.Type) bool { return ty != nil && (isString(ty) || isSliceType(ty)) }
+	for start := ((m.off+at)%step + step) % step; start < size; start += step {
+		off := start
+		if m.mod == 0 {
+			off = ((m.off+at)%size + size) % size
+		}
+		for w := off &^ 7; w < off+limit; w += 8 {
+			var r types.Type
+			sameCap := false
+			if off%8 == 0 {
+				r, sameCap = pointerAt(to, w-off), capAt(to, w-off)
+			}
+			if p := pointerAt(m.ty, w%size); p != nil && (r == nil || isHeader(p) && !isHeader(r)) {
+				return true
+			}
+			if capAt(m.ty, w%size) && !sameCap && !own {
+				return true
+			}
+		}
+		if m.mod == 0 {
+			break
+		}
+	}
+	return false
+}
+
+// capAt tells if ty has the capacity of a slice at the byte off.
+func capAt(ty types.Type, off int64) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Slice:
+		return off == 16
+	case *types.Struct:
+		for i, o := range fieldOffsets(u) {
+			if f := u.Field(i).Type(); o <= off && off < o+layoutSizes.Sizeof(f) {
+				return capAt(f, off-o)
+			}
+		}
+	case *types.Array:
+		if n := layoutSizes.Sizeof(u.Elem()); n != 0 {
+			return capAt(u.Elem(), off%n)
+		}
+	}
+	return false
+}
+
+// hasHeader tells if a value of type ty is a slice or a string, or has a slice in itself, with no
+// pointer between.
+func hasHeader(ty types.Type) bool { return isString(ty) || hasSlice(ty) }
+
+func hasSlice(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Slice:
+		return true
+	case *types.Array:
+		return hasSlice(u.Elem())
+	case *types.Struct:
+		for v := range u.Fields() {
+			if hasSlice(v.Type()) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -877,6 +1099,82 @@ func isStateful(t *translator, ty types.Type) (found bool) {
 	return found
 }
 
+// requiresLen tells if a //lean:requires line of the function has the condition n <= len(s), for
+// a parameter n, and s, a parameter or a field of one, that the body does not change.
+func (b *bodyFlow) requiresLen(s, n ast.Expr) bool {
+	t := b.t
+	if b.fd.Doc == nil {
+		return false
+	}
+	isParam := func(e ast.Expr) *types.Var {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		v, _ := t.info.Uses[id].(*types.Var)
+		if v == nil || !slices.Contains(allParams(t.funcObj(b.fd).Signature()), v) || slices.ContainsFunc(b.uses[v], b.assigned) {
+			return nil
+		}
+		return v
+	}
+	if isParam(n) == nil {
+		return false
+	}
+	if sel, ok := ast.Unparen(s).(*ast.SelectorExpr); ok {
+		// The body uses the parameter only for its fields, and does not assign this one.
+		v, field := isParam(sel.X), t.info.Uses[sel.Sel]
+		if v == nil {
+			return false
+		}
+		for _, id := range b.uses[v] {
+			use, ok := b.outer(id).(*ast.SelectorExpr)
+			if !ok || t.info.Selections[use] == nil || t.info.Selections[use].Kind() != types.FieldVal {
+				return false
+			}
+			if t.info.Uses[use.Sel] == field && b.setsPlace(use) {
+				return false
+			}
+		}
+	} else if isParam(s) == nil {
+		return false
+	}
+	small, big := types.ExprString(ast.Unparen(n)), "len("+types.ExprString(ast.Unparen(s))+")"
+	var says func(c ast.Expr) bool
+	says = func(c ast.Expr) bool {
+		x, ok := ast.Unparen(c).(*ast.BinaryExpr)
+		if !ok {
+			return false
+		}
+		l, r := types.ExprString(ast.Unparen(x.X)), types.ExprString(ast.Unparen(x.Y))
+		switch x.Op {
+		case token.LAND:
+			return says(x.X) || says(x.Y)
+		case token.LEQ:
+			return l == small && r == big
+		case token.GEQ:
+			return l == big && r == small
+		}
+		return false
+	}
+	for _, c := range b.fd.Doc.List {
+		if kind, text, ok := cutDirective(c); ok && kind == "requires" {
+			if e, err := parser.ParseExpr(text); err == nil && says(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// showsCap tells if the trusted function fn can show the capacity of a slice that it gets
+// (usedCap).
+func (t *translator) showsCap(fn *types.Func) (shows bool) {
+	for i := range allParams(fn.Signature()) {
+		shows = shows || t.paramUse(fn, i)&usedCap != 0
+	}
+	return shows
+}
+
 // unseenInputs gives the trusted functions that read an input that findInputs
 // does not see. A function that gives nothing back and does not change the
 // state is not one: there is no value to equate.
@@ -896,7 +1194,7 @@ func (t *translator) unseenInputs(funcs []*ast.FuncDecl) map[*types.Func]bool {
 		for _, p := range allParams(fn.Type().(*types.Signature)) {
 			input = input || len(b.uses[p]) > 0 && isStateful(t, p.Type())
 		}
-		if input {
+		if input || t.showsCap(fn) {
 			out[fn] = true
 		}
 	}

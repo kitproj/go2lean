@@ -289,10 +289,6 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a library value that prints a value of yours ([#826](https://github.com/kitproj/go2lean/issues/826))
-
-  - perhaps a generic error type with a `reflect.Value` field that its `Error` prints ([#961](https://github.com/kitproj/go2lean/issues/961))
-
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
 ### Functions as values
@@ -332,6 +328,8 @@ Supported:
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
+
+- an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
@@ -557,7 +555,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value of the library ([#1437](https://github.com/kitproj/go2lean/issues/1437))
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432))
 
 ### Multi-package programs
 
@@ -641,12 +639,6 @@ Still to do:
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
 
-  - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
-
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
-
-  - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
-
-  - a write of a `*time.Location` ([#1313](https://github.com/kitproj/go2lean/issues/1313))
 
   - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))
