@@ -202,8 +202,9 @@ func TestMultiPkg(t *testing.T) {
 	for _, p := range pkgs {
 		out, code := go2lean("run-diff", "-cases", "8", "./"+p)
 		if p == "anyq" {
-			// Each call of F gives a value that the model side cannot print.
-			if code != 1 || !strings.Contains(out, "16 calls, 8 with different results") || !strings.Contains(out, "«no instance»") {
+			// Each call of F gives a value with a String method, which is trusted: the
+			// model prints its fields. That is a difference, and never an agreement.
+			if code != 1 || !strings.Contains(out, "16 calls, 8 with different results") || !strings.Contains(out, "Lean: {{{") {
 				t.Errorf("run-diff ./anyq = %d:\n%s", code, out)
 			}
 			continue

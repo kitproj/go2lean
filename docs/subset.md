@@ -395,6 +395,18 @@ The summaries are in `internal/translate/keeps.go`.
 
 The library functions follow these rules:
 
+- Direct calls on `encoding/base64.StdEncoding` support `EncodedLen`, `EncodeToString`, `Encode` and `DecodeString`.
+  The receiver must stay fixed.
+  The check rejects other uses that could replace the variable or expose its pointer, including in packages that can run with this one.
+  It can reject harmless uses too.
+  Raw and URL alphabets, custom encodings, aliases and method values are outside this model.
+- `Encode(dst, []byte(s))` requires a string conversion for fresh source storage and the usual writable destination.
+  It keeps the suffix beyond the encoded bytes.
+  A short destination panics.
+  Encoded strings must fit in a Go `int`.
+  `DecodeString` accepts CR and LF and nonzero trailing bits as Go's standard padded decoder does.
+  It returns complete bytes before an error and a `CorruptInputError` with the original byte offset.
+
 - `slices.Clone` and `maps.Clone` make a copy, as in Go, so the result can have a new name (`b := slices.Clone(a)`), if the elements are values.
   Go copies each element as it is, so for a slice, a map, a pointer or an interface in an element the two copies share its memory (`b := slices.Clone(a); b[0][0] = 3` changes `a[0][0]`), and the model copies deeply.
   It is an error for `slices.Clone`, `slices.Concat`, `slices.Repeat`, `slices.Collect` and `maps.Clone` when an element type has a slice, a map, a channel, an interface other than `error`, a type parameter, or a pointer that is not to a `//lean:heap` type (#519).
@@ -814,8 +826,9 @@ All other comparisons of addresses of elements are errors.
 
 ## Any and type assertions
 
-`any` (and `interface{}`) is a closed sum type, `GoAny`, that go2lean makes for the package.
-It has cases for supported basic types (`int` and `int64` are two cases), supported structs and named types, errors and nil.
+`any` (and `interface{}`) is `GoAny`, one type of the Lean library for all packages (`lean/Go2Lean/Any.lean`).
+It has a case for each supported basic type (`int` and `int64` are two cases), for an error, for nil, and `named` for a named type or a struct: the import path and name of the type, and its fields.
+For each such type `T`, go2lean writes `T.anyForm`: `T.anyForm.to x` is `any(x)`, `T.anyForm.of a` is `a.(T)`, and Lean proves that the assertion gives the value back.
 The defined empty interface `database/sql/driver.Value` uses the same model and supported dynamic types.
 A supported value enters the interface through an argument, a result, an assignment, a slice element or a conversion.
 A local error type uses the error case, and a nil `error` makes a nil empty interface.
@@ -824,7 +837,7 @@ A local error type uses the error case, and a nil `error` makes a nil empty inte
 |---|---|
 | `x.(T)` on an `any` | `T` is a supported dynamic type, `error`, or another empty interface with a model. It panics if the assertion fails. An assertion to an empty interface succeeds for every non-nil interface value. |
 | `v, ok := x.(T)` on an `any` | The zero value of `T` and false if the dynamic type is not `T`. |
-| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it), or if an error can implement `I` (see below). |
+| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. The value can be used only if `x` is a local variable that gets only values of this package that are not errors (see below). It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it). |
 | `_, ok := x.(I)` on an `any`, for another interface (`fmt.Stringer`, `interface{ Area() int }`) | The same test, but the model has no type for `I`, so the value must not be used: `_` for `v`, and a case of a type switch whose value is not used. |
 | `switch v := x.(type)` on an `any` | The cases are `nil`, the types above, and `default`. A case with more than one type gives `v` the type of `x`. The cases run in order. |
 | `err.(T)`, `v, ok := err.(T)` and `switch e := err.(type)` on an `error` | `T` is an error type of the package (`CodeErr` or `*CodeErr`) or a supported empty interface, and `nil` is a case. An assertion tests the error itself. `errors.As` walks the chain. |
@@ -834,18 +847,45 @@ An assertion to an interface tests the case `err` too.
 An interface with only `Error() string` holds each error.
 For another interface the model knows the answer for the errors that it makes (`errors.New`, `fmt.Errorf`, `errors.Join`, `*strconv.NumError`, `*exec.ExitError`) and for the error types of the package.
 For an error of another type, such as one that an importing package gives, the answer is unknown (issue #1071): a proof cannot use it.
-So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if no error can be in the `any`: in a type switch after a `case error`, or if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of types that are known and are not errors.
-Else a use of the value is an error, because the closed sum has no case for the type of the error; `_, ok := x.(Shape)` and a case that does not use its value are permitted.
+The answer is unknown too for a named type that the package does not know, as another package can have one that implements the interface (issue #1618).
+So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of types that are known and are not errors.
+Else a use of the value is an error, because the sum type of the interface has no case for such a value: use a case for each struct type (`case Sq: return s.Area()`).
+`_, ok := x.(Shape)` and a case that does not use its value are permitted.
+(In v0.38 and earlier, a `case Shape` after a `case error` could use the value.)
 The assertion is an error (`x.(interface{ Unwrap() error })`) if the interface has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`, or if an error type of the program implements it.
 
-An assertion to a type that `GoAny` has no case for (a pointer to a struct that is not an error, a slice, a map, a function, a float) is an error, and so is a value of such a type in an `any`.
+An assertion to a type that `GoAny` has no form for (a pointer to a struct that is not an error, a slice, a map, a function, a float) is an error, and so is a value of such a type in an `any`.
+A struct can have a slice, an array, a pointer or a float in a field.
+It has no form, with the reason in the error, if a field has a map, a function, a channel, a mutex, an error type of the program, a generic type, an interface other than `error`, or the struct itself.
 An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument.
-`==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type: the sum type has a case for each struct, so it cannot be a part of a struct.
+`==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
-Each package has its own `GoAny`, so a call of a function of another package that takes an `any`, or that gives one that has a name in the caller or is in an expression, is an error (also `dep.Give(n) != nil` and `switch dep.Give(n).(type)`).
+go2lean does not follow the type of a value into another package yet, so a call of a function of another package that takes an `any`, or that gives one that has a name in the caller or is in an expression, is an error (also `dep.Give(n) != nil` and `switch dep.Give(n).(type)`).
 A type parameter of the other package can be an `any` of the caller (`gens.Id(x)`).
+
+A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
+A proof is for those too.
+The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`: it could be true for each value of Go, and false for such a one.
+The same holds for a call whose argument or receiver has a type parameter, because it can be an `any`.
+
+**Proofs written for the `GoAny` of a package** (v0.38 and earlier).
+`GoAny` had a case for each struct and named type of the package.
+A proof that names such a case changes to the form of the type.
+The cases of the basic types, `GoAny.nil`, `GoAny.err`, `GoAny.isNil`, `GoAny.ofError` and `GoAny.toError` are as before.
+
+```lean
+-- before
+| h : x = GoAny.Point p => …
+match x with | .Point p => some p | _ => none
+-- after
+| h : x = Point.anyForm.to p => …
+Point.anyForm.of x
+```
+
+`simp` and `go_verify` know that `Point.anyForm.of (Point.anyForm.to p) = some p`.
+A `cases x` has the new cases `named`, `list`, `ptr`, `float64` and `float32` in place of one for each type.
 
 A contract can use `x == nil` and `x != nil` on an `any`.
 

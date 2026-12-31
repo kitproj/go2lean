@@ -71,3 +71,14 @@ func TestAnyCrosses(t *testing.T) {
 		golden.Check(t, dir, gen, err)
 	}
 }
+
+// The form of a type in an any has the import path of its own package.
+func TestAnyFormDep(t *testing.T) {
+	dir := filepath.Join("testdata", "anyform", "use")
+	var gen string
+	res, err := Dir(dir, Options{})
+	if err == nil {
+		gen = res.Gen
+	}
+	golden.Check(t, dir, gen, err)
+}
