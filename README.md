@@ -315,7 +315,7 @@ Still to do:
 
 - a call of a function parameter, field or element in a function that uses the heap or a package variable that changes (an error, [why](docs/subset.md))
 
-- for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
+- for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a `//lean:may_panic` function, because the model calls the function on each pair of elements ([the rules](docs/subset.md#function-values))
 
