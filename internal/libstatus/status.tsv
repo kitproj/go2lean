@@ -552,6 +552,7 @@ regexp.Regexp.Split	modelled	assumption	Regexp.lean:regexpSplit	Split limits and
 regexp.Regexp.String	modelled	exact	Regexp.lean:regexpString	Original compiled pattern bytes
 regexp.Regexp.SubexpIndex	modelled	exact	Regexp.lean:regexpSubexpIndex	First named capture index, empty or absent name gives -1
 regexp.Regexp.SubexpNames	modelled	exact	Regexp.lean:regexpSubexpNames	Capture names in order including unnamed groups and slot zero
+runtime.Callers	havoc	havoc	Host.lean:runtimeCallers	Fresh return PCs, bounded prefix write to an owned destination, count and untouched suffix preserved
 runtime.NumCPU	havoc	havoc	Host.lean:runtimeNumCPU	One opaque value for the run, not known to be positive
 runtime.Version	havoc	havoc	Host.lean:runtimeVersion	One opaque value for the run
 runtime/debug.Stack	havoc	havoc	Host.lean:debugStack	Fresh bytes for each call
