@@ -1598,7 +1598,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			}
 			if use&usedDynamic != 0 && fn.Pkg() != t.pkg {
 				if use&usedHook != 0 {
-					use |= t.hookUse(t.typeOf(e))
+					use |= t.hookUse(nil, t.typeOf(e))
 				}
 				return use&^bothKinds | b.importedDynamic(c), use & bothKinds
 			}
@@ -1622,7 +1622,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			use |= t.methodUses(t.typeOf(e), true)
 		}
 		if use&usedHook != 0 && fn.Pkg() != t.pkg {
-			use |= t.hookUse(t.typeOf(e))
+			use |= t.hookUse(nil, t.typeOf(e))
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
@@ -1673,7 +1673,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		return use | usedWrite, result
 	}
 	if !ok && t.takesHook(c, fn, e) {
-		use |= t.hookUse(t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
+		use |= t.hookUse(fn, t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
 	}
 	if len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type()) {
 		use |= usedHook
