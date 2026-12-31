@@ -38,6 +38,8 @@ type sysHTTPHandler struct {
 	texts map[types.Object]bool
 	// The numbers and booleans that it read from shared memory.
 	values map[types.Object]bool
+	// The results of json.Marshal, in variables that nothing assigns again.
+	bytes map[types.Object]bool
 	// The ok of n, ok := m[k], a boolean in the model.
 	found map[types.Object]int
 	// The files that the handler opened and the scanners on them, in
@@ -61,6 +63,7 @@ func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 		errs:    map[types.Object]int{},
 		texts:   map[types.Object]bool{},
 		values:  map[types.Object]bool{},
+		bytes:   map[types.Object]bool{},
 		files:   map[types.Object]bool{}, scanners: map[types.Object]bool{},
 	}
 	first := sf.tmp()
@@ -119,6 +122,9 @@ func (h *sysHTTPHandler) constText(e ast.Expr) bool {
 
 func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 	if len(c.Args) == 1 && h.variable(h.method(c, "Write")) == h.writer {
+		if h.bytes[h.variable(c.Args[0])] {
+			return true
+		}
 		arg, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
 		return ok && len(arg.Args) == 1 && h.t.info.Types[arg.Fun].IsType() &&
 			byteSlice(h.t.info.TypeOf(arg)) && h.text(arg.Args[0])
@@ -127,7 +133,7 @@ func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 		return false
 	}
 	for _, a := range c.Args[1:] {
-		if !h.text(a) && !h.values[h.variable(a)] {
+		if !h.text(a) && !h.values[h.variable(a)] && !h.bytes[h.variable(a)] {
 			return false
 		}
 	}
@@ -563,7 +569,7 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 		if i > 0 && nonnil != nil && h.assigns(list[i-1], nonnil) {
 			nonnil = nil
 		}
-		if r := h.reads.read(list[i:]); r != nil && r.path == nil && h.keys(r) {
+		if r := h.reads.read(list[i:]); r != nil && r.path == nil && r.json == nil && h.keys(r) {
 			// The goroutine of the reads does it (syshttpreads.go).
 			for _, v := range r.values {
 				if v.Type().Underlying().(*types.Basic).Info()&types.IsString != 0 {
@@ -593,7 +599,7 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		case *ast.AssignStmt:
-			if h.assign(s) || h.open(s) || h.fresh(s) || h.event(s) || h.streamID(s) {
+			if h.assign(s) || h.open(s) || h.fresh(s) || h.event(s) || h.streamID(s) || h.marshal(s) {
 				continue
 			}
 		case *ast.DeferStmt:
@@ -617,6 +623,6 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e or a node from a captured map, alone or between Lock and Unlock, and a stream of events in a sync.Map)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e or a node from a captured map, alone or between Lock and Unlock, a stream of events in a sync.Map, and b, err := json.Marshal(n) of a node n or a captured struct)")
 	}
 }
