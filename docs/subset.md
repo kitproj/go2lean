@@ -1587,6 +1587,7 @@ These models are in `lean/Go2Lean/Sys.lean`.
     So go2lean can refuse a function that is correct.
     The writer can also be a library value that calls other methods of the program than `Write`:
     `io.NewOffsetWriter(w, 0)` calls `w.WriteAt`, and a `slog` handler calls the `Level` of its options. go2lean counts each method of the program with a name that an interface in the parameters or the fields of the library has, if the program uses that function or that field.
+    If the library value has a value of the program in it, the methods of an interface that such a method gives count too, such as the `String` of the `net.Addr` that a `net.Conn` gives. A struct with no name counts as one of the library, and a field of type `any` (`tls.Certificate.PrivateKey`) counts as each method (issue #1437).
     A variable or an argument counts also if only functions with no contract use it: they have a model too.
     A program that sets `rand.Reader` cannot read it: the model of a read never panics.
   - *Code in another table of the library* (issue #1438).
@@ -1601,11 +1602,11 @@ These models are in `lean/Go2Lean/Sys.lean`.
     | `RegisterCompressor`, `RegisterDecompressor` | `archive/zip` |
     | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
     | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
-    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface |
+    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface, `http.Serve`, `http.ListenAndServe`, the methods of a `http.Server` with these names, `httptest.NewServer` |
+    | `net.DefaultResolver`, a field of a `net.Resolver` | the functions of `net` that dial, listen, look up or resolve, `net/smtp`, `net/textproto`, `net/rpc`, `log/syslog`, `crypto/tls`, `database/sql`, `http.ListenAndServe`, and what uses `http.DefaultClient` |
 
     A call of a method of an interface counts too, if a type in the table can have it: `d.Do(r)` for a `d` of the type `interface{ Do(*http.Request) (*http.Response, error) }`.
     go2lean does not see which entry the function uses.
-    It does not count `http.ListenAndServe`, `http.Serve` and `httptest.NewServer`, which run the handlers in other goroutines: a trusted function that starts a server must not have a handler that changes the state.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
