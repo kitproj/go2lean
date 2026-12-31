@@ -428,7 +428,7 @@ if late or unknown:
 ranking = (ROOT / "corpus/demand/ranking.md").read_text()
 demand = [r for r in rows(ranking) if len(r) == 6 and r[1].isdigit()][:10]
 summary = re.search(r"^Of the \d+ headline functions, .*?\*\*(\d+) have only gaps of the standard library\*\*", ranking, re.M)
-if len(demand) < 10 or not summary:
+if not demand or not summary:
     die("corpus/demand/ranking.md changed its shape")
 alone = "So a new model alone frees none of them, and each one here is only a part of what a library needs." if summary[1] == "0" else f"So new models alone can free {summary[1]} of them."
 
@@ -467,7 +467,7 @@ page("progress.html", f"{NAME}: progress", f"""
 <h3>What the libraries need next from the standard library</h3>
 <p>{inline(summary[0])}. {alone}</p>
 {table(['Function or type with no model', 'Functions of MVP libraries that it blocks', 'And of GA libraries'], [[inline(c[0]), c[1], c[2]] for c in demand], (1, 2))}
-<p class="small">The first 10 of <a href="{URL}/blob/main/corpus/demand/ranking.md">the ranking</a>. A headline function is one that the theorems of a library are about. For many libraries nobody has written the theorems yet, and the function is a guess: the ranking says which.</p>
+<p class="small">The first {len(demand)} of <a href="{URL}/blob/main/corpus/demand/ranking.md">the ranking</a>. A headline function is one that the theorems of a library are about. For many libraries nobody has written the theorems yet, and the function is a guess: the ranking says which.</p>
 <h2>Sources</h2>
 <ul><li>The bars and targets: {issue(255)}, and its status comment.</li><li>The order of the libraries and their gaps: the table in {issue(1468)}. The issue says when the gaps were measured.</li>
 <li>What is proved, and since when: <a href="{URL}/blob/main/corpus/README.md"><code>corpus/README.md</code></a> and its git history.</li>
@@ -481,21 +481,27 @@ page("progress.html", f"{NAME}: progress", f"""
 nightly = load("nightly.json")
 job = next((j for j in nightly["jobs"] if j["name"] == "google-uuid"), None) or die("the nightly run has no job google-uuid, which checks the libraries")
 run = f'<a href="{esc(job["html_url"])}">nightly run of {date(when(nightly["at"]))}</a>'
-# One job checks all the libraries, so a failure does not say which one failed.
-result = f"The {run} checked it, and passed." if job["conclusion"] == "success" else f"The {run} checks all the libraries together, and it did not pass."
+results = {}  # the directory in corpus/ -> the number of theorems, or None for a failure
+for line in (DATA / "nightly.txt").read_text().splitlines():
+    if m := re.match(r"([\w.-]+)(?: \([^)]*\))?: (?:(FAIL)|ok\b.*?checked (\d+) theorems)", line):
+        results[m[1]] = None if m[2] else int(m[3])
+if not results:
+    die("the log of the nightly run has no corpus summary")
 
 
-def in_nightly(name):
-    text = subprocess.run(["git", "-C", str(ROOT), "show", f"{nightly['sha']}:corpus/README.md"], capture_output=True, text=True)
-    row = corpus_table(text.stdout).get(name) if text.returncode == 0 else None
-    return bool(row and row[2].startswith("both proved"))
+def nightly_result(entry):
+    if entry not in results:
+        return "The nightly run has not checked it yet."
+    if results[entry] is None:
+        return f"It <strong>did not pass</strong> the {run}, on main at {commit(nightly['sha'])}."
+    return f"The {run} checked it on main at {commit(nightly['sha'])}: {results[entry]} theorems, with no <code>sorry</code> and no axiom other than the three of Lean."
 
 
 sections = []
 for name in sorted(proved_at, key=lambda n: proved_at[n]):
     version, theorems, _ = corpus[name]
     link = re.search(r"\]\(([\w./-]+)\)", next(r[0] for r in rows((ROOT / "corpus/README.md").read_text()) if f"`{name}`" in r[0]))
-    checked = result if in_nightly(name) else "The nightly run has not checked it yet."
+    checked = nightly_result(link[1].split("/")[0])
     sections.append(f"""<section><h2><code>{esc(name)}</code> {inline(version)}</h2><p>{inline(plain_links(theorems))}.</p>
 <p class="small">Proved on {date(proved_at[name])}. {checked} <a href="{URL}/blob/main/corpus/{esc(link[1])}">What the proofs do not cover</a></p></section>""")
 page("libraries.html", f"{NAME}: libraries with proofs", f"""
@@ -503,6 +509,7 @@ page("libraries.html", f"{NAME}: libraries with proofs", f"""
 <p class="lead">Each one is at a pinned version, with its code unchanged. We write the headline theorems down before the work on the proofs, and the page of a library says where that was not so.</p>
 <p class="note"><strong>Only the theorems below are proved, and not the whole library.</strong> They are about the translation of the Go code to Lean. <a href="{URL}/blob/main/docs/trust.md">What you must trust</a> says what that means.</p>
 {''.join(sections)}
+<p class="small">The {run} passed for {sum(v is not None for v in results.values())} of {len(results)} libraries. The numbers count every theorem that it checked for a library, and not only the headline theorems.</p>
 <h2>Not done yet</h2><p>The gap is the number of places in the whole library that {NAME} can't translate. “Used by” is the number of public modules that import this major version, from pkg.go.dev on 31 December 2026. It is not a number of users.</p>
 {table(['Library', 'Gap', 'Used by', 'Bar'], [[f"<code>{esc(c['label'])}</code>", f"{c['gap']:,}", c['used'], bar_] for group, bar_ in ((mvp, 'MVP'), (rest, 'GA')) for c in group if c['name'] not in proved_at] + ([] if kit['proved'] else [['Kit', f"{kit['gap']:,}", kit['used'], 'MVP']]), (1, 2))}
 <p>To check the proofs yourself, run <code>make corpus</code> in a clone of the repository.</p>
