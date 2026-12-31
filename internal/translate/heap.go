@@ -371,6 +371,9 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, args, fld)
 	}
 	t.packageProjections(&b)
+	if len(t.outsideCalls) > 0 {
+		fmt.Fprintf(&b, "\n/-- The state after a method of a value of the caller ran, for the tick of the call (issue\n#1161): the method can write all of it, and go2lean does not know what. -/\nopaque %s.unknown (tick : Nat) (h : %s) : %s := h\n", mem, mem, mem)
+	}
 	return b.String()
 }
 
@@ -411,6 +414,7 @@ func (t *translator) heapDirect(n ast.Node) bool {
 func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 	t.heapFuncs = map[*types.Func]bool{}
 	t.findCodeRuns()
+	t.findOutsideUses()
 	if t.opts.Imported || t.hasTrusted() || t.registers() || len(t.registeringDeps()) > 0 || t.givesMethods() || len(t.registeringImporters()) > 0 {
 		t.findStateUses()
 	} else {
@@ -457,6 +461,7 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 			}
 		}
 	}
+	t.findOutsideCalls(funcs)
 }
 
 // A map compares keys using Go equality, including fields and array
@@ -598,6 +603,7 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	walk(fd.Body, false)
 	t.checkNodeContainers(fd.Body)
 	t.checkUnseenCode(fd)
+	t.checkOutsideCalls(fd)
 	t.checkUnseenMemory(fd)
 }
 
@@ -1174,9 +1180,9 @@ func (t *translator) bodyEffect(n ast.Node, lits bool) *heapEffect {
 			}
 			if callee := t.calledFunc(n); callee != nil {
 				e.imports = e.imports || t.depHeap(callee) != nil
-				if o := t.heapEff[callee.Origin()]; o != nil {
-					e.add(o)
-				}
+			}
+			if o := t.callEffect(n); o != nil {
+				e.add(o)
 			}
 		}
 		return true

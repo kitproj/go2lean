@@ -1411,7 +1411,7 @@ func (t *translator) unseenInputs(funcs []*ast.FuncDecl) map[*types.Func]bool {
 		for _, p := range allParams(fn.Type().(*types.Signature)) {
 			input = input || len(b.uses[p]) > 0 && isStateful(t, p.Type())
 		}
-		if input || t.showsCap(fn) {
+		if input || t.showsCap(fn) || u.uses && t.outsideUses[fn].runsArg {
 			out[fn] = true
 		}
 	}

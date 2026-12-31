@@ -98,8 +98,7 @@ opaque Hook (p : (Option (Ref P))) (f : (Option (Int64 → GoM Int64))) : (HeapM
 abbrev Hook.spec : Prop :=
   ∀ (p : (Option (Ref P))) (f : (Option (Int64 → GoM Int64))) (h0 : Mem),
     ⦃ fun h => h = h0 ∧ (p ≠ none) ⦄ Hook p f
-    ⦃ fun result h => (result.toInt = ((Heap.at! h p).N.toInt)) ∧
-        (h.world = h0.world) ⦄
+    ⦃ fun result h => (result.toInt = ((Heap.at! h p).N.toInt)) ∧ True ⦄
 
 /-- The contract of `Hook` is trusted (//lean:trusted). -/
 axiom Hook.trusted : Hook.spec
