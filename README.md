@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The six below are in the 19, so we have 6 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The seven below are in the 19, so we have 7 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress site](https://kitproj.github.io/go2lean/) has an estimate for each night.
@@ -138,6 +138,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`dustin/go-humanize`](corpus/go-humanize/README.md) v1.1.0 | `ParseBytes` never panics on a string of at most 2^60 bytes, and round-trips on whole units |
 | [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
 | [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
+| [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
