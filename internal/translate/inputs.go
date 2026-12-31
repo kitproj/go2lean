@@ -261,7 +261,7 @@ func (f *funcCtx) needIO(c *ast.CallExpr) {
 	if where == "" {
 		return
 	}
-	what := "a call that reads an input (the clock, a file or a reader: " + f.t.callName(c) + ")"
+	what := "a call that reads an input (the clock, a file, a reader or the order of a map: " + f.t.callName(c) + ")"
 	if place, _ := f.t.lockHavoc(c); place != nil {
 		what = "a Lock of a mutex that another goroutine can reach (it makes the struct that holds the mutex unknown, an input)"
 	} else if op := f.t.stateOpOf(c); op != nil && (op.typ == "Atomic" || op.typ == "SyncMap") {
