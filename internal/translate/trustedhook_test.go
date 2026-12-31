@@ -39,6 +39,8 @@ func TestTrustedHook(t *testing.T) {
 		{w + "c := &http.Client{Transport: dep.Q{P: &w.n}}; c.Get(u) }", false},
 		{w + "c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { w.n = 7; return nil }}; c.Get(u) }", false},
 		{w + "c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { go func() { w.n = 7 }(); return nil }}; c.Get(u) }", true},
+		{"type W struct{ n int }\n\nvar ch = make(chan *W, 1)\n\n//lean:trusted\n//lean:ensures r != nil\nfunc Send(u string) (r *W) { c := &http.Client{Transport: &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) { x := &W{}; ch <- x; x.n = 7; return nil, c.Err() }}}; c.Get(u); return <-ch }", true},
+		{"type W struct{ n int }\n\n//lean:trusted\n//lean:ensures true\nfunc Send(u string) (r *W) { c := &http.Client{Transport: &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) { x := &W{}; r = x; x.n = 7; return nil, c.Err() }}}; c.Get(u); return r }", true},
 		{w + "w.n++; c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}; c.Get(u) }", false},
 		{b + "_, err := http.DefaultClient.Post(u, \"\", bytes.NewReader(b)); return err }", false},
 		{b + "c := &http.Client{Timeout: 5}; _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},

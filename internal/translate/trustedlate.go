@@ -861,7 +861,7 @@ func (b *bodyFlow) lateLocals() bool {
 		if isGlobalVar(v) || v.IsField() || slices.Contains(params, v) || v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() {
 			continue // param and stateUse have these
 		}
-		if isHookType(v.Type()) || b.isHookParam(v) {
+		if isHookType(v.Type()) || b.inHook(v) {
 			continue // a client of the body, where what is in it counts, or a value of the library
 		}
 		writes, given := false, b.results[v] && holdsVisible(v.Type())
@@ -884,9 +884,6 @@ func (b *bodyFlow) lateLocals() bool {
 			}
 			use = b.memory(id, flowState{})
 			writes = writes || use&usedLater != 0
-			if b.inHook(v) {
-				use &^= usedResult | usedHidden | opaqueResult // a result of the literal, for the library
-			}
 			given = given || use&(usedResult|usedHidden|usedKeep|opaqueResult) != 0
 		}
 		if stored && given || writes && (given || !b.declaredIn(v) && holdsVisible(v.Type()) && !b.isFresh(v)) {

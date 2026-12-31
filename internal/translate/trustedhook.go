@@ -154,22 +154,26 @@ func (t *translator) holdsHook(ty types.Type) (holds bool) {
 	return holds
 }
 
-// inHook tells if v is a variable of a function literal that hook found.
+// inHook tells if v is a variable of a function literal that hook found, and only the library can have
+// its memory outside of the literal: the library gives the parameters, and gets the results. The
+// literal must not send v on a channel, and must not give it to other code of the program. An
+// assignment of v to a variable from outside is a late write of that variable.
 func (b *bodyFlow) inHook(v *types.Var) bool {
-	return slices.ContainsFunc(b.late, func(l lateCode) bool { return l.own && !l.store && l.from <= v.Pos() && v.Pos() < l.to })
-}
-
-// isHookParam tells if v is a parameter of a function literal that hook found: the library gives it.
-func (b *bodyFlow) isHookParam(v *types.Var) bool {
-	if !b.inHook(v) {
+	i := slices.IndexFunc(b.late, func(l lateCode) bool { return l.own && !l.store && l.from <= v.Pos() && v.Pos() < l.to })
+	if i < 0 {
 		return false
 	}
 	for _, id := range b.uses[v] {
-		for n := ast.Node(id); n != nil; n = b.parent[n] {
-			if lit, ok := n.(*ast.FuncLit); ok && lit.Type.Params.Pos() <= v.Pos() && v.Pos() < lit.Type.Params.End() {
-				return slices.ContainsFunc(b.late, func(l lateCode) bool { return l.own && l.from == lit.Pos() && l.to == lit.End() })
+		for n := ast.Node(id); n != nil && n.Pos() >= b.late[i].from && n.End() <= b.late[i].to; n = b.parent[n] {
+			switch n := n.(type) {
+			case *ast.SendStmt, *ast.GoStmt:
+				return false
+			case *ast.CallExpr:
+				if fn := b.t.callee(n); !b.t.info.Types[n.Fun].IsType() && !b.t.info.Types[n.Fun].IsBuiltin() && (fn == nil || b.t.ofProgram(fn.Pkg())) {
+					return false
+				}
 			}
 		}
 	}
-	return false
+	return true
 }
