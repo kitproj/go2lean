@@ -26,25 +26,54 @@ func (b *bodyFlow) runsLate(fn *types.Func) bool {
 	}
 	if b.t.ofProgram(fn.Pkg()) {
 		// A function that sends a request with the reader that it gets (post(url, r)).
-		return sendsRequests(fn.Pkg()) && slices.ContainsFunc(allParams(fn.Type().(*types.Signature)), func(p *types.Var) bool { return hidesReader(p.Type()) }) &&
+		return b.t.sendsRequest(fn) && slices.ContainsFunc(allParams(fn.Type().(*types.Signature)), func(p *types.Var) bool { return hidesReader(p.Type()) }) &&
 			b.reachesReader()
 	}
-	return slices.Contains(sendsBody, fn.Pkg().Path()+"."+funcKey(fn)) && b.reachesReader()
+	return isSender(fn) && b.reachesReader()
 }
 
-// sendsRequests tells if a function of the package can use net/http: the package imports it, itself or
-// in another package.
-func sendsRequests(p *types.Package) bool {
-	seen := map[*types.Package]bool{}
-	var imports func(p *types.Package) bool
-	imports = func(p *types.Package) bool {
-		if seen[p] {
-			return false
-		}
-		seen[p] = true
-		return p.Path() == "net/http" || !isStdPath(p.Path()) && slices.ContainsFunc(p.Imports(), imports)
+// sendsRequest tells if the function fn of the program uses a function of sendsBody, itself or in a
+// function that it calls.
+func (t *translator) sendsRequest(fn *types.Func) bool {
+	fn = fn.Origin()
+	if fn.Pkg() != t.pkg {
+		sends, known := t.depFactsOf(fn.Pkg()).sends[funcKey(fn)]
+		return sends || !known
 	}
-	return imports(p)
+	if t.sending == nil {
+		t.sending = map[*types.Func]bool{}
+		calls := map[*types.Func][]*types.Func{}
+		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+			if fd.Body == nil {
+				return
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if g, ok := t.info.Uses[id].(*types.Func); ok && isSender(g) {
+					t.sending[fn] = true
+				}
+				calls[fn] = append(calls[fn], t.funcsOf(id)...)
+				return true
+			})
+		})
+		for changed := true; changed; {
+			changed = false
+			for fn, gs := range calls {
+				if !t.sending[fn] && slices.ContainsFunc(gs, t.sendsRequest) {
+					t.sending[fn], changed = true, true
+				}
+			}
+		}
+	}
+	return t.sending[fn]
+}
+
+// isSender tells if fn is in sendsBody.
+func isSender(fn *types.Func) bool {
+	return fn.Pkg() != nil && slices.Contains(sendsBody, fn.Pkg().Path()+"."+funcKey(fn))
 }
 
 // hidesReader tells if ty is an interface of the library or a request: the use of a parameter of such

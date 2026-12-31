@@ -204,7 +204,7 @@ func TestTrustedLateRequest(t *testing.T) {
 
 // TestTrustedLateRequestDep sends the request in another package.
 func TestTrustedLateRequestDep(t *testing.T) {
-	const do = "package dep\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc Do(r *http.Request) { http.DefaultClient.Do(r) }\n\nfunc Post(url string, r io.Reader) { http.Post(url, \"\", r) }\n"
+	const do = "package dep\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc Do(r *http.Request) { http.DefaultClient.Do(r) }\n\nfunc Post(url string, r io.Reader) { http.Post(url, \"\", r) }\n\nfunc Start(r io.Reader) { go r.Read(nil) }\n\nfunc Read(r io.Reader) { r.Read(nil) }\n"
 	const reader = "type W struct{ n int }\n\nfunc (w *W) Read(b []byte) (int, error) { w.n++; return len(b), nil }\n\n"
 	const send = "//lean:trusted\n//lean:requires w != nil\n//lean:ensures w != nil\nfunc Send(w *W, url string) { "
 	for _, tc := range []struct {
@@ -213,6 +213,9 @@ func TestTrustedLateRequestDep(t *testing.T) {
 	}{
 		{reader + send + "r, _ := http.NewRequest(\"POST\", url, w); dep.Do(r) }", true},
 		{reader + send + "dep.Post(url, w) }", true},
+		{reader + send + "dep.Start(w) }", true},
+		{reader + send + "dep.Read(w) }", false},
+		{send + "r, _ := http.NewRequest(\"POST\", url, bytes.NewReader(nil)); dep.Do(r); w.n++ }\n\ntype W struct{ n int }", false},
 		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { r, _ := http.NewRequest(\"POST\", url, bytes.NewReader(b)); dep.Do(r) }", false},
 		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { dep.Post(url, bytes.NewReader(b)) }", false},
 	} {
