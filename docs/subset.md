@@ -234,6 +234,7 @@ The function is accepted. The write changes memory that the caller gave, so a ca
 A function can put a parameter that it only reads into another one:
 `func (c *Command) SetIn(in *Input) { c.in = in }`, `n.edges = append(n.edges, e)`.
 The caller then has two names for one memory, `c.in` and `in`, and go2lean knows it at each call: a write through one name is an error there if the other is read later.
+This is also so if the place is an `any` or is in one: `h.x = S{s}` (issue #1708).
 In the function it is an error if it writes the parameter that it stores, or puts it in two places.
 So it is in a function literal, in a method that an interface can call, in a `//lean:trusted` function and in a package with a `//lean:system` function: there the caller does not know the function, or another goroutine can write the memory.
 
