@@ -67,4 +67,50 @@ abbrev Again.spec : Prop :=
   ∀ (a : Int64),
     ⦃ True ⦄ Again a ⦃ fun _ => True ⦄
 
+/-- `func Kept(a int) int` (input.go:38) -/
+def Kept (a : Int64) : GoM Int64 := do
+  let mut ps : (Slice (Option N)) := (Slice.ofList [(← nn a), (← nn 2)] : (Slice (Option N)))
+  let n : (Option N) := (← ps.get 1)
+  let r ← Go2Lean.Slice.copyInto (← ps.extract 1 ps.len) (Slice.ofList [(← nn 3)] : (Slice (Option N)))
+  ps := (← ps.splice 1 ps.len r.2)
+  let r_1 : Int64 := (← Ptr.get n).k
+  let v := ((← Ptr.get (← ps.get 1)).k) + a
+  ps ← Slice.modify ps 1 (fun s0 => Ptr.modify s0 (fun s1 => pure { s1 with k := v }))
+  return (r_1 * (10 : Int64)) + ((← Ptr.get (← ps.get 1)).k)
+
+/-- The contract of `Kept`. -/
+abbrev Kept.spec : Prop :=
+  ∀ (a : Int64),
+    ⦃ True ⦄ Kept a ⦃ fun _ => True ⦄
+
+/-- `func Cleared(a int) int` (input.go:48) -/
+def Cleared (a : Int64) : GoM Int64 := do
+  let mut ps : (Slice (Option N)) := (Slice.ofList [(← nn a), (← nn 2)] : (Slice (Option N)))
+  let mut n : (Option N) := (← ps.get 1)
+  let r ← Go2Lean.Slice.zeroed (← ps.extract 1 ps.len) none
+  ps := (← ps.splice 1 ps.len r)
+  let v := ((← Ptr.get n).k) + a
+  n ← Ptr.modify n (fun s0 => pure { s0 with k := v })
+  return (← Ptr.get n).k
+
+/-- The contract of `Cleared`. -/
+abbrev Cleared.spec : Prop :=
+  ∀ (a : Int64),
+    ⦃ True ⦄ Cleared a ⦃ fun _ => True ⦄
+
+/-- `func Read(a int, i int) int` (input.go:57) -/
+def Read (a : Int64) (i : Int64) : GoM Int64 := do
+  let mut i_1 := i
+  i_1 := ((i_1 % (2 : Int64)) + (2 : Int64)) % (2 : Int64)
+  let mut ps : (Slice (Option N)) := (Slice.ofList [(← nn a), (← nn 2)] : (Slice (Option N)))
+  let n : (Option N) := (← ps.get 1)
+  let r ← Go2Lean.Slice.copyInto (← ps.extract i_1 ps.len) (Slice.ofList [(← nn 3)] : (Slice (Option N)))
+  ps := (← ps.splice i_1 ps.len r.2)
+  return (((← Ptr.get n).k) * (10 : Int64)) + ((← Ptr.get (← ps.get 1)).k)
+
+/-- The contract of `Read`. -/
+abbrev Read.spec : Prop :=
+  ∀ (a : Int64) (i : Int64),
+    ⦃ True ⦄ Read a i ⦃ fun _ => True ⦄
+
 end aliaspartwrite

@@ -17,7 +17,7 @@ func TestAliasPartWrite(t *testing.T) {
 	for _, m := range rep.Mismatches {
 		t.Errorf("%s: Go %s, Lean %s", m.Call, m.Go, m.Lean)
 	}
-	if rep.Calls != 3*40 {
-		t.Errorf("%d calls, want %d; skipped %v", rep.Calls, 3*40, rep.Skipped)
+	if rep.Calls != 6*40 {
+		t.Errorf("%d calls, want %d; skipped %v", rep.Calls, 6*40, rep.Skipped)
 	}
 }

@@ -33,3 +33,31 @@ func Again(a int) int {
 	n.k += a
 	return ps[1].k
 }
+
+// Kept has the old element after the write, and nothing else has it.
+func Kept(a int) int {
+	ps := []*N{nn(a), nn(2)}
+	n := ps[1]
+	copy(ps[1:], []*N{nn(3)})
+	r := n.k
+	ps[1].k += a
+	return r*10 + ps[1].k
+}
+
+// Cleared writes the old element.
+func Cleared(a int) int {
+	ps := []*N{nn(a), nn(2)}
+	n := ps[1]
+	clear(ps[1:])
+	n.k += a
+	return n.k
+}
+
+// Read has an index that is not known.
+func Read(a, i int) int {
+	i = (i%2 + 2) % 2
+	ps := []*N{nn(a), nn(2)}
+	n := ps[1]
+	copy(ps[i:], []*N{nn(3)})
+	return n.k*10 + ps[1].k
+}

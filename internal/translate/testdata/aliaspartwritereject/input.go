@@ -25,10 +25,10 @@ func Copy() int {
 
 func Clear() int {
 	ps := []*N{nn(1), nn(2)}
-	n := ps[1]
+	n := &ps[1].k
 	clear(ps[1:])
-	n.k = 8
-	return n.k
+	*n = 8
+	return *n
 }
 
 func Call() int {
@@ -75,13 +75,4 @@ func Rows(t *T) int {
 	copy(t.rs[1:], [][]int{{5}})
 	r[0] = 8
 	return t.rs[1][0]
-}
-
-// Read only reads the name.
-func Read(i int) int {
-	ps := []*N{nn(1), nn(2)}
-	n := ps[1]
-	copy(ps[i:], []*N{nn(3)})
-	ps[0].k = 4
-	return n.k
 }
