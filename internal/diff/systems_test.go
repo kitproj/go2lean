@@ -479,3 +479,20 @@ func TestMapPointersRange(t *testing.T) {
 		t.Errorf("missing %s in %v", want, rep.Systems[0].Seen)
 	}
 }
+
+// TestSharedEntry checks element reads after the first iteration (#1474).
+func TestSharedEntry(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "sharedentry"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 4 {
+		t.Fatalf("got %d systems, want 4", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
