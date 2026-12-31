@@ -113,6 +113,31 @@ func missingOutcome(r SystemReport) string {
 	return ""
 }
 
+// TestSystemsHiddenRace tests which programs have a race that a default case
+// hides in the model of run-diff (issue #941): one that is there only if the
+// model goes past a panic of the program itself is none.
+func TestSystemsHiddenRace(t *testing.T) {
+	res, err := translate.Dir(filepath.Join("..", "explore", "testdata", "hiddenrace"), translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := systemModels(res, needLean(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"MisusePanic": "panic", "RoomPanic": "panic race", "UnlockRace": "race", "BothRace": "waitgroup", "BothOK": ""} {
+		var got []string
+		for _, outcome := range []string{sysPanic, sysRace, sysWGRace} {
+			if models[name].has[outcome] {
+				got = append(got, outcome)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: the model has %v, want %q", name, got, want)
+		}
+	}
+}
+
 // TestSystemsSites tests that a run makes the statements of its own system
 // slow: a race that needs two slow statements is hard to find with those of the
 // whole package.
@@ -387,5 +412,70 @@ func TestSystemsOldGo(t *testing.T) {
 	}
 	if reps, err := runSystems(dir, res, Options{LeanDir: lean, Runs: -1}); err != nil || reps != nil {
 		t.Errorf("no runs: %+v, %v", reps, err)
+	}
+}
+
+func TestStructLiteralArguments(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "literalarg"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 3 {
+		t.Fatalf("got %d systems, want 3", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
+// TestMapPointers: a map of pointers to structs (#928).
+func TestMapPointers(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "mapptr"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 33 {
+		t.Fatalf("got %d systems, want 33", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
+// TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
+func TestAliasPointer(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 6 {
+		t.Fatalf("got %d systems, want 6", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
+// TestMapPointersRange: a nil pointer from a range, with no m[k] (#928).
+func TestMapPointersRange(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "mapptrrange"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 1 {
+		t.Fatalf("got %d systems, want 1", len(rep.Systems))
+	}
+	checkSystem(t, rep.Systems[0])
+	if want := missingOutcome(rep.Systems[0]); want != "" {
+		t.Errorf("missing %s in %v", want, rep.Systems[0].Seen)
 	}
 }

@@ -920,13 +920,16 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 				}
 			}
 			// Reject == and != where the model compares values instead of Go
-			// addresses or error/time identity (issue #1177). Type parameters
-			// stay allowed here (#1122).
+			// addresses, error/time identity or floats (issues #1177, #1252 and
+			// #1253). Type parameters stay allowed here (#1122).
 			if !isNil(c.info, e.X) && !isNil(c.info, e.Y) {
 				for _, side := range []ast.Expr{e.X, e.Y} {
 					ty := types.Unalias(c.f.t.substType(c.info.Types[side].Type))
 					if isHeapPtr(ty) {
 						continue
+					}
+					if !isFloat(ty) && c.f.t.comparesFloat(ty) { // typed has the message for a float
+						return c.errorf("comparison of %s, which has a float (= in Lean is not == of Go for NaN, 0 and -0)", types.TypeString(ty, c.f.t.qualifier))
 					}
 					if _, isPtr := ty.Underlying().(*types.Pointer); isPtr {
 						return c.errorf("comparison of two pointers (the model has no pointer identity)")
@@ -939,6 +942,13 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 					}
 					if containsError(ty, map[types.Type]bool{}) {
 						return c.errorf("comparison of %s with an error in it (each errors.New makes a new error)", types.TypeString(ty, c.f.t.qualifier))
+					}
+					if c.f.t.comparesInterface(ty) {
+						name := types.TypeString(ty, c.f.t.qualifier)
+						if isAny(ty) {
+							name = "any" // go/types gives any or interface{}, by its version
+						}
+						return c.errorf("comparison of %s, which is or has an interface value (Go compares the types and then the values, by their addresses for a pointer or an error, and the model has no addresses)", name)
 					}
 				}
 			}

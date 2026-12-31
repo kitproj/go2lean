@@ -257,10 +257,11 @@ func (t *translator) ownContextErrWrites() []contextErrWrite {
 
 // contextErrChanges rejects an assignment to context.Canceled or
 // context.DeadlineExceeded, and its address, in the whole program: in the
-// package, in each package that it imports, also of another module, and in each
+// package, in each package that it imports, also of another module, in each
 // file of the module, since a package that imports this one is a part of the
-// program too. The last check is on the syntax, as externalWrites. at is a
-// function of the concurrent program.
+// program too, and in each package that these files import (issue #1365). The
+// last two checks are on the syntax, as externalWrites. at is a function of the
+// concurrent program.
 func (t *translator) contextErrChanges(at ast.Node) {
 	if t.contextErrsChecked {
 		return
@@ -287,8 +288,9 @@ func (t *translator) contextErrChanges(at ast.Node) {
 	}
 }
 
-// systemErrModuleWrite finds syntax that changes a standard-library error in
-// a file of the module, including importers outside the translated package.
+// systemErrModuleWrite finds syntax that changes a standard-library variable in
+// a file of the module, including importers outside the translated package, or
+// in a package that these files import, also of another module.
 func (t *translator) systemErrModuleWrite(path string, names map[string]int) string {
 	root := ""
 	if t.opts.Dir != "" {
@@ -297,8 +299,14 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 	if root == "" {
 		return ""
 	}
+	for name := range names {
+		if !watchedVars()[name] {
+			panic("go2lean does not look for " + path + "." + name + " in the other packages (watchedVars)")
+		}
+	}
 	files, fset := t.moduleFiles(root)
-	for _, f := range files {
+	outside := t.outsideFiles(root)
+	for i, f := range slices.Concat(files, outside.files) {
 		for _, imp := range f.Imports {
 			if imported, _ := strconv.Unquote(imp.Path.Value); imported != path {
 				continue
@@ -308,6 +316,11 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 				as = imp.Name.Name
 			}
 			ws := contextErrWrites(f, func(e ast.Expr) string {
+				if path == "os" {
+					if ptr, ok := ast.Unparen(e).(*ast.StarExpr); ok {
+						e = ptr.X
+					}
+				}
 				id, _ := ast.Unparen(e).(*ast.Ident)
 				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
 					if x, ok := sel.X.(*ast.Ident); ok && x.Name == as {
@@ -324,6 +337,9 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 			if len(ws) == 0 {
 				continue
 			}
+			if i >= len(files) {
+				return "the package " + outside.pkgs[i-len(files)] + ", which a file of the module imports, directly or not, and which changes " + path + "." + ws[0].name
+			}
 			pos := fset.Position(ws[0].at.Pos())
 			if rel, err := filepath.Rel(root, pos.Filename); err == nil {
 				pos.Filename = rel
@@ -331,7 +347,7 @@ func (t *translator) systemErrModuleWrite(path string, names map[string]int) str
 			return "a file of the module that changes " + path + "." + ws[0].name + " (" + pos.String() + ")"
 		}
 	}
-	return ""
+	return outside.unread
 }
 
 // contextFunc gives the name of the function of the package context that a

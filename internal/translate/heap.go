@@ -150,22 +150,45 @@ func (t *translator) checkHeapType(s *ast.TypeSpec) {
 		}
 		if why := heapFieldWhy(f.Type(), true); why != "" {
 			t.heapNeeds(s, fmt.Sprintf("the field %s of the //lean:heap type %s: %s", f.Name(), s.Name.Name, why))
+		}
+	}
+}
+
+// heapTagged tells if the addresses of the marked type obj have a tag of their
+// own (heapTag): the type reaches itself in another way than by a field *T. That
+// is a slice, a map or a struct with a pointer to it (edges []edge, where edge has
+// a field *T), or another marked type that points back. Lean has no structure that
+// contains itself in these ways, and in the model it does not have to: a pointer is
+// an address, and the type in Ref only tells the addresses of two types apart.
+func heapTagged(obj *types.TypeName) bool {
+	st, ok := obj.Type().Underlying().(*types.Struct)
+	if !ok || heapNamed(obj.Type()) == nil {
+		return false
+	}
+	for i := 0; i < st.NumFields(); i++ {
+		ty := st.Field(i).Type()
+		if n := heapPtrElem(ty); n != nil && n.Obj() == obj {
 			continue
 		}
-		if !isHeapPtr(f.Type()) && heapPointsTo(f.Type(), obj) {
-			// Slice (Option (Ref T)) in the structure T is a nested
-			// inductive type that Lean rejects.
-			t.heapNeeds(s, fmt.Sprintf("the field %s of the //lean:heap type %s: a slice, a map or a struct that holds a pointer to %s itself (Lean cannot nest the structure in itself; a field *%s can)", f.Name(), s.Name.Name, s.Name.Name, s.Name.Name))
+		if heapPointsTo(ty, obj) {
+			return true
 		}
 	}
-	// Two marked types that point to each other: Lean needs each structure
-	// before the structures that name it.
-	for _, other := range heapReach(obj.Type(), map[types.Type]bool{}) {
-		if other != obj && heapPointsTo(other.Type(), obj) {
-			t.heapNeeds(s, fmt.Sprintf("the //lean:heap types %s and %s point to each other (a cycle of two types; a type can point to itself)", obj.Name(), other.Name()))
-			return
-		}
+	return false
+}
+
+// HeapTag is what follows the Lean name of a marked type in Ref: Ref node.Tag',
+// or Ref node if it has no tag of its own. A Go name has no '.
+func HeapTag(obj *types.TypeName) string {
+	if heapTagged(obj) {
+		return ".Tag'"
 	}
+	return ""
+}
+
+// heapRef is the Lean type of an address of the marked type obj.
+func (t *translator) heapRef(obj *types.TypeName) string {
+	return "Ref " + t.typeRef(obj.Name()) + HeapTag(obj)
 }
 
 // zeroSized tells if a value of type ty has size zero in Go: a struct with
@@ -293,6 +316,15 @@ func storeField(tn *types.TypeName) string {
 	return "heap" + tn.Name()
 }
 
+// HeapStoreArgs are the arguments of Store for the marked type tn with the Lean name
+// n: the tag of its addresses, and its values if that is another type.
+func HeapStoreArgs(n string, tn *types.TypeName) string {
+	if tag := HeapTag(tn); tag != "" {
+		return n + tag + " " + n
+	}
+	return n
+}
+
 // memDecl gives the heap of the package: a structure with the world of the
 // inputs, one store for each marked type, and one field for each
 // package-level variable that a function changes (issue #134), whose default
@@ -309,7 +341,7 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 	for _, tn := range heaps {
 		fld := storeField(tn)
 		own[packageSlot{path, fld}] = fld
-		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, t.typeRef(tn.Name()))
+		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, HeapStoreArgs(t.typeRef(tn.Name()), tn))
 	}
 	for _, o := range vars {
 		// stateInit has the type and the initial value: "T := v".
@@ -324,9 +356,13 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setWorld_eq (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, mem)
 	for _, tn := range heaps {
 		n, fld := t.typeRef(tn.Name()), storeField(tn)
-		fmt.Fprintf(&b, "\ninstance : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", mem, n, mem, fld, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), mem, n, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, n, fld)
+		args := HeapStoreArgs(n, tn)
+		if tag := HeapTag(tn); tag != "" {
+			fmt.Fprintf(&b, "\ninstance : RefTo %s %s := ⟨⟩", n+tag, n)
+		}
+		fmt.Fprintf(&b, "\ninstance : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", mem, args, mem, fld, fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), mem, n+HeapTag(tn), fld)
+		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), mem, args, fld)
 	}
 	t.packageProjections(&b)
 	return b.String()
@@ -451,6 +487,29 @@ func (t *translator) needsPointerIdentity(ty types.Type, typeParam bool) bool {
 	return false
 }
 
+// comparesInterface tells if == on ty compares an interface value: ty is an
+// interface, or an array or a struct with one in it. A type parameter is not
+// one.
+func (t *translator) comparesInterface(ty types.Type) bool {
+	ty = types.Unalias(t.substType(ty))
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return u.Len() != 0 && t.comparesInterface(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if t.comparesInterface(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkHeapUses rejects the uses of the heap that the model does not have:
 // in a function literal (it is in GoM), a function of the heap as a value,
 // and a slice or a map of a node in a place other than an index, len,
@@ -463,7 +522,10 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	ast.Inspect(fd, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok && !reportedKey {
 			ty := t.typeOf(e)
-			if isMap(ty) && t.keyNeedsPointerIdentity(ty.Underlying().(*types.Map).Key()) {
+			// A key with a type parameter in it is permitted: checkTypeArg refuses a type
+			// argument whose == compares other things in the model, for a comparable
+			// type parameter, at each place that gives one.
+			if isMap(ty) && t.hasNonHeapPointer(ty.Underlying().(*types.Map).Key()) {
 				t.unsupportedShared(e, "a map key that may require pointer identity (the value model stores only the pointed-to value)", RuleHeap)
 				reportedKey = true
 			}
@@ -700,6 +762,9 @@ func (f *funcCtx) heapNew(lit *ast.CompositeLit, ty types.Type, at ast.Node) str
 	if lit != nil {
 		t.checkHeapLit(lit)
 		v = f.compositeLit(lit)
+	}
+	if tn := heapNamed(ty); tn != nil && heapTagged(tn.Obj()) {
+		return "(← Heap.newAt " + t.typeRef(tn.Obj().Name()) + HeapTag(tn.Obj()) + " " + atom(v) + ")"
 	}
 	return "(← Heap.new " + atom(v) + ")"
 }

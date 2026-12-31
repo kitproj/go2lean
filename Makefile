@@ -9,7 +9,7 @@ LIB = Go2Lean Go2Lean.Proofs.Bits Go2Lean.Proofs.Unicode Go2Lean.Proofs.Utf8 Go2
 SPIKE = spike/heap/heap_verify.lean spike/heap/heap_diff.lean
 # The Go packages whose tests run Lean on the builds of lean/ and of the root
 # Lake package. The target go leaves them out, and the target lean runs them
-# after those builds, as the lean job of CI does. (In the go job of CI there is
+# after those builds, as the lean-test jobs of CI do. (In the go job of CI there is
 # no lake, so their tests skip.)
 LEAN_GO_PKGS = internal/diff internal/explore cmd/go2lean spike/heap internal/translate/leanmatrix
 
@@ -24,8 +24,10 @@ go:
 
 # The library in lean/, then the examples: the Lake project of this Go module
 # is at the root, and the Lean files of each example are next to its Go code.
+# The library must build with no warning: Lake prints each one again in each check
+# of a user (issue #1593).
 lean:
-	cd lean && lake build && lake env lean --run scripts/CheckAxioms.lean $(LIB)
+	cd lean && lake build --wfail && lake env lean --run scripts/CheckAxioms.lean $(LIB)
 	lake build && lake env lean --run lean/scripts/CheckAxioms.lean
 	lake env lean --run lean/scripts/CheckAxioms.lean $(SPIKE)
 	go test -timeout 30m $(foreach p,$(LEAN_GO_PKGS),./$(p)/)

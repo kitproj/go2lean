@@ -48,6 +48,7 @@ type funcSummary struct {
 	resAddr  []map[int]bool
 	uses     []memUse // paramUses (trustedbody.go)
 	writer   bool     // writers (trustedgive.go)
+	stateful bool     // stateful (trustedstateful.go)
 }
 
 func newSummary(sig *types.Signature) *funcSummary {
@@ -875,6 +876,35 @@ func (f *funcCtx) paramView(se *ast.SliceExpr) bool {
 	}
 	r := f.rootVar(se.X)
 	return r != nil && f.isParamVar(r) && f.placeResult(se)
+}
+
+// paramPart tells whether r, a variable in a return, holds only parts of slice
+// parameters and new memory, as src after src = src[i:]. It is then the same
+// as paramView: the callers know which parameters the result shares
+// (findResShares), and their checks of copies follow it.
+//
+// The function must write no slice, map or pointer. A parameter that a
+// function writes goes back to the caller, and after src = src[i:] that value
+// would be the part. The elements must hold no memory of their own.
+func (f *funcCtx) paramPart(r ast.Expr) bool {
+	t := f.t
+	id, ok := ast.Unparen(r).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, ok := t.info.Uses[id].(*types.Var)
+	if !ok || isGlobalVar(v) || !f.isLocalVar(v) && !f.isParamVar(v) && !f.isNamedResult(v) {
+		return false
+	}
+	st, ok := v.Type().Underlying().(*types.Slice)
+	if !ok || mayHold(st.Elem()) {
+		return false
+	}
+	writesSlice, writesArray := f.writesSliceOrArrayMem()
+	if writesSlice || writesArray || f.writesPointer() || len(f.facts().written) > 0 {
+		return false
+	}
+	return f.placeResult(r)
 }
 
 // addrKept gives why the pointer argument a of call (&x, or the value

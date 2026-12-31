@@ -1,6 +1,6 @@
 # The corpus: proofs on popular Go modules
 
-Item 4 of [#255](https://github.com/kitproj/go2lean/issues/255), which is after the MVP (the "After MVP (GA)" section, the release that adds common third-party libraries): a fixed list of popular Go modules, each at a pinned version, each with headline theorems that were chosen before the work on the module started. `make corpus` runs them all.
+The MVP of go2lean is 20 projects: 19 popular Go libraries proved, and Kit ([#255](https://github.com/kitproj/go2lean/issues/255)). [#1468](https://github.com/kitproj/go2lean/issues/1468) has the list and the order. The corpus is where the proofs are: popular Go modules, each at a pinned version, each with headline theorems that were chosen before the work on the module started. `make corpus` runs them all.
 
 ## Run it
 
@@ -25,6 +25,7 @@ The exit status is 1 if a module fails: a proof, the axiom check, a difference i
 | File | What it is |
 |---|---|
 | `module.txt` | `path@version` |
+| `goflags.txt` | Only if the proofs are for one build of the module: the `-tags` flag of it. Each public claim must name the tag |
 | `contracts.patch` | The `//lean:` contracts, as a patch over the pinned version: comment lines only |
 | `proofs.lean` | The proof file, with the proofs written by hand. (Not named `*_proofs.lean`, so that the axiom check of this repository does not take it as a proof of an example.) |
 | `probes.txt` | Inputs for `refute`, one call on each line, for the paths that the random inputs of `run-diff` do not reach |
@@ -38,9 +39,12 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | Module | Version | Headline theorems | Status |
 |---|---|---|---|
 | [`google/uuid`](google-uuid/README.md) | v1.6.0 | `Parse` never panics: **proved**. `Parse(u.String()) == u`: **proved** with nil error | both proved |
-| `Masterminds/semver` | | `Compare` is a total order; `NewVersion` never panics | not started |
+| [`blang/semver`](blang-semver/README.md) | v4.0.0 | `Parse` never panics: **proved**. `Compare` is a total order: **proved** (a preorder on versions that differ only in build metadata) | both proved |
+| [`Masterminds/semver`](masterminds-semver/README.md) | v3.5.0 | `Compare` is a total order: false for some `Version` values, **proved** for those with a valid prerelease (a preorder: it ignores the metadata). `NewVersion` never panics: **proved** with the default `CoerceNewVersion`, and its versions have a valid prerelease | both proved, the first with a precondition |
 | `hashicorp/go-version` | | the same order properties | not started |
-| `dustin/go-humanize` | | `ParseBytes` never panics; it round-trips on whole units | not started |
+| [`dustin/go-humanize`](go-humanize/README.md) | v1.1.0 | `ParseBytes` never panics, up to 2^60 bytes: **proved**. It round-trips on whole units: **proved** (no claim on a decimal point) | both proved |
+| [`cespare/xxhash`](cespare-xxhash/README.md) | v2.3.0, **only with `-tags=purego`** | `Sum64` never panics: **proved**. `Sum64(b)` is the XXH64 hash of `b` with seed 0: **proved**. Nothing about the assembly, which amd64 and arm64 use without the tag | both proved, for the `purego` build |
+| [`joho/godotenv`](joho-godotenv/README.md) | v1.5.1 | `UnmarshalBytes` never panics and always ends: **proved** up to 2^60 bytes, **with one exception**: a value of 2^63 bytes or more, which only an input with a `$` or a `\` can ask for (memory is not modelled). A simple line `K=V` gives the map `{K: V}`: **proved** (no claim about the error) | both proved, the first with an exception |
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
 | `tidwall/gjson` | | `Valid` never panics; `Get` on valid JSON stays in bounds | not started |
 

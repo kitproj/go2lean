@@ -16,9 +16,10 @@ import (
 // goroutine. Nothing else gets either pointer. Check these restrictions
 // before translating the calls: there is no general model of a Handler.
 type sysHTTPProgram struct {
-	setup   map[ast.Stmt]*sysHTTPServer
-	calls   map[*ast.CallExpr]*sysHTTPServer
-	servers map[types.Object]bool
+	setup     map[ast.Stmt]*sysHTTPServer
+	calls     map[*ast.CallExpr]*sysHTTPServer
+	servers   map[types.Object]bool
+	addresses map[*ast.SelectorExpr]types.Object
 }
 
 type sysHTTPServer struct {
@@ -37,7 +38,10 @@ type sysHTTPServer struct {
 var sysHTTPPath = regexp.MustCompile(`^/(?:[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*(?:/\{[a-zA-Z_][a-zA-Z0-9_]*\})?)?$`)
 
 func (t *translator) httpServers(order []*ast.FuncDecl) sysHTTPProgram {
-	p := sysHTTPProgram{map[ast.Stmt]*sysHTTPServer{}, map[*ast.CallExpr]*sysHTTPServer{}, map[types.Object]bool{}}
+	p := sysHTTPProgram{
+		setup: map[ast.Stmt]*sysHTTPServer{}, calls: map[*ast.CallExpr]*sysHTTPServer{},
+		servers: map[types.Object]bool{}, addresses: map[*ast.SelectorExpr]types.Object{},
+	}
 	for _, fd := range order {
 		if fd.Body == nil {
 			continue
@@ -141,7 +145,38 @@ func (p *sysHTTPProgram) checkServer(t *translator, body *ast.BlockStmt, start i
 	if s.listen == nil {
 		t.unsupported(body.List[start], "a new ServeMux without a local http.Server{Handler: mux} and one direct ListenAndServe in a concurrent program")
 	}
+	// Mark selectors that cannot be reads, before their children are visited.
+	writes := map[*ast.SelectorExpr]bool{}
+	mark := func(e ast.Expr) {
+		if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+			writes[sel] = true
+		}
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range x.Lhs {
+				mark(lhs)
+			}
+		case *ast.RangeStmt:
+			mark(x.Key)
+			mark(x.Value)
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				mark(x.X)
+			}
+		case *ast.SelectorExpr:
+			id, ok := ast.Unparen(x.X).(*ast.Ident)
+			if !ok || s.obj == nil || t.info.Uses[id] != s.obj || x.Sel.Name != "Addr" {
+				return true
+			}
+			if writes[x] {
+				t.unsupported(x, "writing or taking the address of read-only http.Server.Addr in a concurrent program")
+				allowed[id] = true
+				return true
+			}
+			allowed[id], p.addresses[x] = true, s.obj
+		}
 		if id, ok := n.(*ast.Ident); ok && !allowed[id] {
 			if obj := t.info.Uses[id]; obj != nil && (obj == mux || obj == s.obj) {
 				t.unsupported(id, "this use of "+id.Name+" (only direct local HTTP registrations, one ListenAndServe and at most one Shutdown in a concurrent program)")
@@ -214,20 +249,27 @@ func (sf *sysFunc) httpSetup(s *sysHTTPServer, st ast.Stmt) {
 	if st != s.init {
 		return // mux and registrations: checked statically, dispatched below
 	}
+	addr := "(.lit 0)" // Go leaves Addr empty when it is omitted.
 	if s.addr != nil {
-		sf.expr(s.addr) // evaluate even though the network is external
+		addr = sf.expr(s.addr)
 	}
+	address := sf.tmp()
+	sf.emit(st, fmt.Sprintf(".assign %d %s", address, addr))
 	phase, stop, done := sf.tmp(), sf.tmp(), sf.tmp()
 	sf.emit(st, fmt.Sprintf(".alloc %d [(.lit 0)]", phase))
 	sf.emit(st, fmt.Sprintf(".makeChan %d 0", stop))
 	sf.emit(st, fmt.Sprintf(".makeChan %d 0", done))
-	sf.emit(st, fmt.Sprintf(".assign %d (.snoc (.snoc (.snoc .nil (.var %d)) (.var %d)) (.var %d))", sf.local(s.obj), phase, stop, done))
+	sf.emit(st, fmt.Sprintf(".assign %d (.snoc (.snoc (.snoc (.snoc .nil (.var %d)) (.var %d)) (.var %d)) (.var %d))", sf.local(s.obj), phase, stop, done, address))
+}
+
+func (sf *sysFunc) httpPart(server types.Object, index int) string {
+	return fmt.Sprintf("(.index (.var %d) (.lit %d))", sf.local(server), index)
 }
 
 func (sf *sysFunc) httpCall(c *ast.CallExpr, s *sysHTTPServer) string {
-	h := sf.local(s.obj)
-	part := func(i int) string { return fmt.Sprintf("(.index (.var %d) (.lit %d))", h, i) }
-	phase, stop, done := part(0), part(1), part(2)
+	phase := sf.httpPart(s.obj, 0)
+	stop := sf.httpPart(s.obj, 1)
+	done := sf.httpPart(s.obj, 2)
 	if c == s.listen {
 		return sf.httpListen(c, s, phase, stop, done)
 	}
@@ -236,7 +278,7 @@ func (sf *sysFunc) httpCall(c *ast.CallExpr, s *sysHTTPServer) string {
 
 func (sf *sysFunc) httpListen(c *ast.CallExpr, s *sysHTTPServer, phase, stop, done string) string {
 	sf.t.httpErrChanges(c)
-	sf.t.httpEnvChanges(c)
+	sf.t.httpEnvChanges(c, "a concurrent HTTP server")
 	state, result := sf.tmp(), sf.tmp()
 	v := fmt.Sprintf("(.var %d)", state)
 	closed, failed, untrack, end := sf.newLabel(), sf.newLabel(), sf.newLabel(), sf.newLabel()

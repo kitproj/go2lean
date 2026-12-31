@@ -60,6 +60,8 @@ roots = [
   "examples.funcnil.funcnil_proofs",
   "examples.funcs.funcs_gen",
   "examples.funcs.funcs_proofs",
+  "examples.graph.graph_gen",
+  "examples.graph.graph_proofs",
   "examples.httpget.httpget_gen",
   "examples.httpget.httpget_proofs",
   "examples.iosync.iosync_gen",

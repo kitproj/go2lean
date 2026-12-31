@@ -60,6 +60,7 @@ type depModel struct {
 	// panics gives methodPanic for the same methods, and varies textVaries.
 	panics map[string]string
 	varies map[string]string
+	tree   map[string]string // treeFuncs
 	// clean gives the results that have no effect in any program
 	// (cleanResults), stdErrWrite tells if the package can change an error of
 	// the standard library (stdErrorWrites), and inert has the functions of
@@ -127,7 +128,9 @@ type localType struct {
 	// panic is textPanic.
 	panic   foundHook
 	methods map[string]bool // the names of the methods of ty
-	unknown bool            // the types are not known: it can implement any interface
+	// tree is treeEffects (issue #872).
+	tree    map[string]string
+	unknown bool // the types are not known: it can implement any interface
 }
 
 // foundHook is a method that fmt calls on a value, or on a value inside it
@@ -198,6 +201,7 @@ func (dt *translator) findLocalTypes(err error) (out []localType) {
 		if name, why := dt.textPanic(m.ty); name != "" {
 			l.panic = foundHook{name, m.ty, why}
 		}
+		l.tree = dt.treeEffects(m.ty)
 		ms := types.NewMethodSet(m.ty)
 		for i := 0; i < ms.Len(); i++ {
 			l.methods[ms.At(i).Obj().Name()] = true
@@ -251,6 +255,7 @@ func (m *depModel) forFmt(dt *translator) {
 	m.impure = dt.depPurity()
 	m.panics = dt.depTextMethods(dt.methodPanic)
 	m.varies = dt.depTextMethods(dt.textVaries)
+	m.tree = dt.treeFuncs()
 	m.clean = dt.cleanResults()
 	m.stdErrWrite = dt.stdErrorWrites()
 	m.inert = map[string]bool{}
@@ -280,15 +285,25 @@ type depFacts struct {
 	// noRetypes has each function that gives no memory another type
 	// (translator.retypes).
 	noRetypes map[string]bool
+	// forges has each function (translator.forges). It is nil if this is not known.
+	forges map[string]forged
+	// forgeSigs has the types of the functions that make a pointer from a number, with those
+	// of the packages that this one imports (translator.forgingSigs).
+	forgeSigs map[string]forged
+	// textBytes has each function that gives the bytes of a string (translator.textBytes).
+	textBytes map[string]bool
+	// acquires has each function (translator.acquires).
+	acquires map[string]bool
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
-	contextErrs string
-	httpErrs    string            // likewise for net/http.ErrServerClosed
-	httpEnv     string            // a mutable resolver or logger hook (httpEnvChanges)
-	onlyCalls   map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
-	registers   bool              // translator.registers
-	gets        *libraryGets      // translator.findLibraryGets
-	captures    bool              // translator.captures
+	contextErrs    string
+	httpErrs       string            // likewise for net/http.ErrServerClosed
+	httpEnv        string            // a mutable resolver or logger hook (httpEnvChanges)
+	httpInstallers []httpInstaller   // candidates still checked in the importing program
+	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	registers      bool              // translator.registers
+	gets           *libraryGets      // translator.findLibraryGets
+	captures       bool              // translator.captures
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -306,15 +321,28 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}}
-	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.noRetypes[funcKey(fn)] = !t.retypes(fn) })
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, acquires: map[string]bool{}}
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
+		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
+		d.forges[funcKey(fn)] = t.forges(fn)
+		d.textBytes[funcKey(fn)] = t.textBytes[fn]
+		d.acquires[funcKey(fn)] = t.acquires(fn)
+	})
+	d.forgeSigs = t.forgingSigs
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}
 	if len(t.ownHTTPErrWrites()) != 0 {
 		d.httpErrs = "the package " + t.pkg.Path() + ", which changes net/http.ErrServerClosed"
 	}
-	if hook, id := t.ownHTTPHook(); id != nil {
+	collectInstaller := func(f *ast.File, id *ast.Ident, path string) bool {
+		installer, ok := httpInstallerAt(f, id, path, t.fset)
+		if ok {
+			d.httpInstallers = append(d.httpInstallers, installer)
+		}
+		return ok
+	}
+	if hook, id := t.ownHTTPHook(collectInstaller); id != nil {
 		d.httpEnv = "the package " + t.pkg.Path() + ", which refers to " + hook
 	}
 	if t.opts.source {
@@ -360,6 +388,9 @@ func (t *translator) depOptions(p *types.Package) Options {
 	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depModels: t.opts.depModels, depFacts: t.opts.depFacts}
+	if t.opts.Defect == "any-crosses" {
+		opts.Defect = t.opts.Defect
+	}
 	if opts.rootModule = t.opts.rootModule; opts.rootModule == "" {
 		opts.rootModule = t.opts.ModulePath
 	}

@@ -271,8 +271,10 @@ func (b *bodyFlow) newValue(e ast.Expr, v *types.Var) bool {
 				return false
 			}
 			switch id.Name {
-			case "make", "new":
+			case "make":
 				return true
+			case "new":
+				return isNewOfType(t.info, x) || b.newValue(x.Args[0], v)
 			case "append":
 				// The elements are followed by their own uses (appendSink).
 				return b.newValue(x.Args[0], v)
@@ -426,6 +428,9 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 				k++
 			}
 		}
+		if j >= 0 && b.wholeSlice(st) && t.givesSlice(sig) {
+			return usedWrite | usedAppend // the result can be the argument
+		}
 		return 0
 	case *ast.Ident, *ast.SelectorExpr, *ast.IndexExpr, *ast.IndexListExpr:
 		id := identOf(x)
@@ -453,9 +458,133 @@ func (b *bodyFlow) funcUse(fun ast.Expr, j, n int, st flowState, flow flowTo) me
 				// The translated code gives a function that keeps nothing.
 				return usedWrite | usedGiven
 			}
+			if lits := b.litsOf(v); j >= 0 && b.wholeSlice(st) && len(lits) > 0 {
+				for _, lit := range lits {
+					b.funcUse(lit, j, n, st, flow) // it can use the memory after the end
+				}
+				if t.givesSlice(v.Type()) {
+					return b.lost() | usedAppend // the result can be the argument
+				}
+				return b.lost()
+			}
 		}
 	}
+	if j >= 0 && b.wholeSlice(st) && b.valuePast(fun) {
+		return b.lost() | usedAppend
+	}
 	return b.lost()
+}
+
+// wholeSlice tells if a value with the state st can have the memory of a slice that is a
+// parameter, so that there can be memory after the end.
+func (b *bodyFlow) wholeSlice(st flowState) bool {
+	return st.whole && b.followed != nil && isSliceType(b.followed.Type())
+}
+
+// appendsByName tells if the name of fn, a function of the library or a method of an
+// interface, says that it appends to an argument: AppendText, hash.Hash.Sum, cipher.AEAD.Seal.
+func appendsByName(fn *types.Func) bool {
+	return strings.HasPrefix(fn.Name(), "Append") || fn.Type().(*types.Signature).Recv() != nil && slices.Contains([]string{"Sum", "Seal", "Open"}, fn.Name())
+}
+
+// givesSlice tells if a function of type ty has a result with memory in it.
+func (t *translator) givesSlice(ty types.Type) bool {
+	return holdsVisible(ty.Underlying().(*types.Signature).Results())
+}
+
+// valuePast tells if the function value fun can use the memory of a slice argument after its
+// end, or give the slice back, so that the body can. A function that go2lean does not know can.
+func (b *bodyFlow) valuePast(fun ast.Expr) bool {
+	t := b.t
+	id := identOf(ast.Unparen(fun))
+	if fn, ok := t.info.Uses[id].(*types.Func); ok {
+		fn = fn.Origin()
+		fns := []*types.Func{fn}
+		if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
+			if appendsByName(fn) {
+				return true
+			}
+			fns = t.namedMethods(fn.Name())
+		}
+		return slices.ContainsFunc(fns, func(fn *types.Func) bool {
+			if fn.Pkg() != t.pkg && !t.isDep(fn.Pkg()) {
+				_, past := pastEnd[fn.FullName()]
+				reads, known := stdReadsOf(fn)
+				for v := range fn.Type().(*types.Signature).Results().Variables() {
+					past = past || !known && (isTypeParam(v.Type()) || types.Identical(v.Type().Underlying(), b.followed.Type().Underlying()))
+				}
+				return past || known && reads.alias || appendsByName(fn)
+			}
+			for i := range allParams(fn.Type().(*types.Signature)) {
+				if t.paramUse(fn, i)&(usedAppend|usedResult) != 0 {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	v, _ := t.info.Uses[id].(*types.Var)
+	if v == nil {
+		return true
+	}
+	vals, all := b.valuesOf(v)
+	return !all || slices.ContainsFunc(vals, func(e ast.Expr) bool { return ast.Unparen(e) != ast.Unparen(fun) && b.valuePast(e) })
+}
+
+// litsOf gives the function literals that the local variable v can have. It gives none if v
+// can have another function.
+func (b *bodyFlow) litsOf(v *types.Var) (lits []*ast.FuncLit) {
+	vals, ok := b.valuesOf(v)
+	for _, val := range vals {
+		if lit, isLit := ast.Unparen(val).(*ast.FuncLit); isLit {
+			lits = append(lits, lit)
+		} else if !isNil(b.t.info, val) {
+			return nil
+		}
+	}
+	if !ok {
+		return nil
+	}
+	return lits
+}
+
+// valuesOf gives the values that the body assigns to the local variable v, and tells if these
+// are all.
+func (b *bodyFlow) valuesOf(v *types.Var) (vals []ast.Expr, all bool) {
+	sets, declared := 0, false // a parameter has a value that no statement gives
+	for _, id := range b.uses[v] {
+		if b.assigned(id) {
+			sets++
+		}
+	}
+	add := func(id, val ast.Expr) {
+		if id, ok := ast.Unparen(id).(*ast.Ident); ok && b.t.info.ObjectOf(id) == v {
+			vals = append(vals, val)
+			if b.t.info.Defs[id] == nil {
+				sets--
+			}
+		}
+	}
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i := range n.Lhs {
+				declared = declared || len(n.Lhs) == len(n.Rhs) && b.t.info.Defs[identOf(n.Lhs[i])] == v
+				if len(n.Lhs) == len(n.Rhs) && (n.Tok == token.ASSIGN || n.Tok == token.DEFINE) {
+					add(n.Lhs[i], n.Rhs[i])
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				declared = declared || (len(n.Values) == 0 || len(n.Names) == len(n.Values)) && b.t.info.Defs[id] == v
+				if len(n.Names) == len(n.Values) {
+					add(id, n.Values[i])
+				}
+			}
+		}
+		return true
+	})
+	return vals, declared && sets == 0 && len(vals) > 0
 }
 
 // lateCode is code of the body that can run after the function returns.
@@ -676,6 +805,15 @@ func (t *translator) keepsArgs(fn *types.Func) bool {
 	return slices.Contains([]string{"sync.Pool.Put", "sync.Map.Store", "sync.Map.LoadOrStore", "sync.Map.Swap", "sync.Map.CompareAndSwap",
 		"maps.Copy", "maps.Insert", "slices.Insert", "slices.Replace", "slices.AppendSeq", "bufio.Scanner.Buffer", "math/big.Int.SetBits",
 		"text/template.Template.Funcs", "html/template.Template.Funcs"}, key)
+}
+
+// methodKeeps tells if fn, a function of the standard library, is a method that can keep an
+// argument in its receiver, if that has a place for it: r.Reset(b) of a *bytes.Reader. The
+// name of a method that only copies says so.
+func methodKeeps(fn *types.Func) bool {
+	return fn.Type().(*types.Signature).Recv() != nil && !types.IsInterface(typeOfRecv(fn)) &&
+		!slices.ContainsFunc([]string{"Write", "Read", "Load", "Append", "Encode", "Decode", "Marshal", "Unmarshal", "Sum", "Print", "Equal", "Compare", "Cmp"},
+			func(p string) bool { return strings.HasPrefix(fn.Name(), p) })
 }
 
 // libraryWrites are the functions of the standard library that write numbers in the

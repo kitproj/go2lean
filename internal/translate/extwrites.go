@@ -93,7 +93,8 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 
 // walkModule calls visit for each file of the module at root (see above), with
 // its path and its name.
-func walkModule(root string, visit func(path, name string)) {
+func walkModule(root string, visit func(path, name string)) bool {
+	complete := true
 	seen := map[string]bool{}
 	var walk func(dir string)
 	walk = func(dir string) {
@@ -101,11 +102,13 @@ func walkModule(root string, visit func(path, name string)) {
 		// #740): a package in it can be imported by its path.
 		real, err := filepath.EvalSymlinks(dir)
 		if err != nil || seen[real] {
+			complete = complete && err == nil
 			return
 		}
 		seen[real] = true
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			complete = false
 			return
 		}
 		for _, e := range entries {
@@ -114,6 +117,7 @@ func walkModule(root string, visit func(path, name string)) {
 			if e.Type()&os.ModeSymlink != 0 {
 				st, err := os.Stat(path)
 				if err != nil {
+					complete = false
 					continue
 				}
 				isDir = st.IsDir()
@@ -136,6 +140,7 @@ func walkModule(root string, visit func(path, name string)) {
 		}
 	}
 	walk(root)
+	return complete
 }
 
 // isProgramFile tells if go build reads a file with this name: not a test, and
@@ -182,7 +187,6 @@ func (t *translator) externalWrites() map[string]extWrite {
 	if root == "" {
 		return t.extWrites
 	}
-	ownDir, _ := filepath.Abs(t.opts.Dir)
 	files, fset := t.moduleFiles(root)
 	// The import path as the go command and the importers have it (the
 	// type checker can have another path for the package).
@@ -199,11 +203,12 @@ func (t *translator) externalWrites() map[string]extWrite {
 	if len(vars) == 0 {
 		return t.extWrites
 	}
+	// A file of the package does not import it, so its own writes (pkgVars has
+	// them) do not count here. Do not look at the directory of a file for that:
+	// a //line directive can give another one, and a main package that a build
+	// constraint leaves out can be in the directory of the package and import it
+	// (go run a/gen.go) (issue #1366).
 	for _, f := range files {
-		file := fset.Position(f.Pos()).Filename
-		if filepath.Dir(file) == ownDir {
-			continue // a file of the package (its own writes are pkgVars')
-		}
 		for _, imp := range f.Imports {
 			p, err := strconv.Unquote(imp.Path.Value)
 			if err != nil || p != path {
@@ -268,7 +273,7 @@ func (t *translator) scanWrites(f *ast.File, fset *token.FileSet, name string, v
 		if _, ok := t.extWrites[v]; ok {
 			return
 		}
-		pos := fset.Position(at.Pos())
+		pos := fset.PositionFor(at.Pos(), false) // the real file, not that of a //line
 		if rel, err := filepath.Rel(root, pos.Filename); err == nil {
 			pos.Filename = rel
 		}

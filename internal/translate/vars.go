@@ -13,7 +13,8 @@ import (
 // pkgVars checks the package-level variables. A variable that no function
 // changes, with an initial value that has no call or a recognized pure
 // initializer, is a constant in the model: a Lean definition. A variable
-// with the value errors.New("…") is a sentinel error (see errors.go). A
+// with the value errors.New("…"), or fmt.Errorf of constants, is a sentinel
+// error (see sentinelText). A
 // variable that only init functions write is a constant too: its value is
 // the result of the init functions (see init.go). A variable that a
 // function writes is a field of the state Mem (pkgstate.go, issue #134): its
@@ -118,7 +119,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 					value := vs.Values[i]
 					_, reflectInit := t.reflectInitializer(obj, value)
 					_, headerInit := httpHeaderKeyInit(t.info, n, value)
-					if hasCall(t.info, value) && !isSentinelInit(t.info, value) && !isReplacerInit(t.info, value) && !reflectInit && !headerInit {
+					if hasCall(t.info, value) && !isSentinelInit(t.info, value) && !isReplacerInit(t.info, value) && !t.constRegexps()[obj] && !reflectInit && !headerInit {
 						ok = false
 					}
 				}
@@ -133,6 +134,15 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			}
 			if refersTo(t.info, vs.Values, changing) {
 				t.unsupportedIn(vs, "a package-level variable whose value reads a variable that a function changes (Go gives it the value before)", issuePkgState)
+				continue
+			}
+			badPattern := false
+			for i, n := range vs.Names {
+				if t.constRegexps()[t.info.Defs[n]] && t.checkRegexpVar(vs.Values[i]) {
+					badPattern = true
+				}
+			}
+			if badPattern {
 				continue
 			}
 			for i, n := range vs.Names {
@@ -274,9 +284,14 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 		value := vs.Values[i]
 		if t.sentinels[obj] {
 			// A sentinel: its identity is its import path and name.
-			msg := ast.Unparen(value).(*ast.CallExpr).Args[0]
-			fmt.Fprintf(&b, "/-- `var %s = errors.New(…)` (no function changes it): a sentinel error. -/\n", n.Name)
-			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(f.value(msg)))
+			call := ast.Unparen(value).(*ast.CallExpr)
+			msg, from := f.value(call.Args[0]), "errors.New"
+			if !isErrorsNew(t.info, call) {
+				text, _ := sentinelText(t.info, value)
+				msg, from = stringLit(text), "fmt.Errorf"
+			}
+			fmt.Fprintf(&b, "/-- `var %s = %s(…)` (no function changes it): a sentinel error. -/\n", n.Name, from)
+			fmt.Fprintf(&b, "@[go_simp] def %s : Option Go2Lean.Err :=\n  errorsSentinel %q %s\n", leanName(n.Name), t.sentinelID(obj), atom(msg))
 			continue
 		}
 		if isReplacerInit(t.info, value) {
@@ -288,6 +303,16 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			}
 			fmt.Fprintf(&b, "/-- `var %s = strings.NewReplacer(…)` (no function changes it) -/\n", n.Name)
 			fmt.Fprintf(&b, "@[go_simp] def %s : %s :=\n  some (Strings.replacerOf [%s])\n", leanName(n.Name), t.leanType(obj.Type(), n), strings.Join(args, ", "))
+			continue
+		}
+		if t.constRegexps()[obj] {
+			// The proof in the definition shows that the model compiles the
+			// pattern, so a pattern that it does not know fails the build.
+			pattern, _ := regexpInit(t.info, value)
+			name := leanName(n.Name)
+			fmt.Fprintf(&b, "/-- `var %s = regexp.MustCompile(…)` (nothing changes it): the pattern is %s -/\n", n.Name, docPattern(pattern))
+			fmt.Fprintf(&b, "def %s : %s :=\n  Std.regexpConst %s (by decide +kernel)\n", name, t.leanType(obj.Type(), n), atom(stringLit(pattern)))
+			fmt.Fprintf(&b, "\n@[go_simp] theorem %s.ne_nil : %s ≠ none := Std.regexpConst_ne_none _ _\n", name, name)
 			continue
 		}
 		if descriptor, ok := t.reflectInitializer(obj, value); ok {

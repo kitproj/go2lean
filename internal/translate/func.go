@@ -86,6 +86,10 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
+	// unusedCall is the call of an assignment such as _, x = f(), and
+	// unusedResults tells which of its results nothing uses.
+	unusedCall    *ast.CallExpr
+	unusedResults []bool
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -267,7 +271,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 				if slices.Contains(own, n) {
 					switches = append(switches, len(tparams))
 				}
-				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+leanName(n.tp.Obj().Name())+"]")
+				tbinders = append(tbinders, "["+leanName(n.con.Name())+" "+typeParamName(n.tp)+"]")
 				tparams = append(tparams, "_")
 			}
 		}
@@ -345,11 +349,15 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
 		f.checkTrustedGives()
+		f.checkTrustedStateful()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
+		f.checkTrustedErrorWrites()
 		f.checkTrustedMethods()
+		f.checkTrustedForge()
 	} else {
 		t.checkHandOut(fd.Body)
+		f.checkAcquires()
 	}
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
@@ -787,6 +795,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	}
 	if unnamedRecv(fn) {
 		t.unsupported(s, "defer of a method of a type that has no name")
+		return
+	}
+	if !t.checkGenericCall(call, fn, func(int) bool { return true }) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -1669,6 +1680,14 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
 	}
+	if len(s.Rhs) == 1 {
+		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+		f.unusedResults = nil
+		for _, l := range s.Lhs {
+			id, ok := l.(*ast.Ident)
+			f.unusedResults = append(f.unusedResults, ok && id.Name == "_")
+		}
+	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.
 		f.stmtCall = call
@@ -2454,9 +2473,13 @@ func (t *translator) aliasCall(e ast.Expr) (string, bool) {
 // Slices: no copy of a slice variable, no slice expression, no return of a
 // slice parameter, and not the same slice two times in a call.
 //
-// Pointers: a function that writes through a pointer has no copy of a
-// pointer, other than a move such as l.head = &Node{Next: l.head}. A function
-// that only reads can copy pointers, for example to walk a list. A function
+// Pointers: a copy of a pointer is an error where a write reaches memory with
+// a second name that is read later. checkPairs finds these writes, and
+// checkStores the pointers that go into a field or an element. Where the pairs
+// do not follow the copy (pairsFollowCopy), a function that writes through a
+// pointer has no copy of a pointer, other than a move such as l.head =
+// &Node{Next: l.head}. A function that only reads can copy pointers, for
+// example to walk a list. A function
 // returns only a new pointer: &T{…}, new(T), nil, the result of a call, or a
 // local variable that holds only such values.
 func (f *funcCtx) checkAliasing() {
@@ -2585,7 +2608,7 @@ func (f *funcCtx) checkAliasing() {
 			checkLit(e, nil)
 			// A move or a copy that is not written (issue #87):
 			// localCopies, sharedCopies and checkStores follow the copy.
-			if isSliceVar(e) {
+			if isSliceVar(e) && !(f.storesParam(e) && f.inParam(moved) && f.pairsFollowCopy(at)) {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
@@ -2596,7 +2619,7 @@ func (f *funcCtx) checkAliasing() {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
 			}
-			if writes && isPtr(e) && !freshAt(e, at) &&
+			if writes && isPtr(e) && !f.pairsFollowCopy(at) && !freshAt(e, at) &&
 				(moved == nil || !t.sameValue(e, moved)) {
 				t.unsupportedShared(e, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(e, nil, at))
 			}
@@ -2617,7 +2640,7 @@ func (f *funcCtx) checkAliasing() {
 				if t.readStore(lhs, r) && f.litOf(n) == nil {
 					continue // the pairs follow it (readfield.go)
 				}
-				if isSliceVar(r) {
+				if isSliceVar(r) && !(f.storesParam(r) && f.inParam(lhs) && f.pairsFollowCopy(n)) {
 					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
@@ -2637,7 +2660,7 @@ func (f *funcCtx) checkAliasing() {
 				// target has no owner after the assignment.
 				move := len(n.Lhs) == len(n.Rhs) &&
 					strings.HasPrefix(types.ExprString(r), types.ExprString(n.Lhs[i])+".")
-				if writes && isPtr(r) && !freshAt(r, n) && !move {
+				if writes && isPtr(r) && !f.pairsFollowCopy(n) && !freshAt(r, n) && !move {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				var moved ast.Expr
@@ -2658,7 +2681,7 @@ func (f *funcCtx) checkAliasing() {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
 				}
-				if writes && isPtr(r) && !freshAt(r, n) {
+				if writes && isPtr(r) && !f.pairsFollowCopy(n) && !freshAt(r, n) {
 					t.unsupportedShared(r, "a copy of a pointer in a function that writes through a pointer", f.ruleOfPtrCopy(r, lhs, n))
 				}
 				checkLit(r, nil)
@@ -2682,6 +2705,9 @@ func (f *funcCtx) checkAliasing() {
 					returned[ast.Unparen(r).(*ast.CallExpr)] = true
 				} else if ok {
 					t.unsupportedShared(r, "return of the result of "+name+" shares memory with the caller (return a copy)", f.ruleOfReturned(f.viewRoot(r)))
+				} else if f.paramPart(r) {
+					// A part of a parameter in a variable (src = src[i:];
+					// return src): the callers know what it shares.
 				} else if isView(r) && isSliceType(r) {
 					if rule := f.ruleOfReturned(f.viewRoot(r)); rule != RuleMove || !isIdent(r) || !f.localView(r) || !f.ownsMemory(f.rootVar(r)) {
 						t.unsupportedShared(r, "return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller", rule)
@@ -2759,6 +2785,34 @@ func (f *funcCtx) checkAliasing() {
 		}
 		return true
 	})
+}
+
+// pairsFollowCopy tells whether the pairs of names (pairflow.go) follow a copy
+// of a pointer in the statement at, so that checkPairs rejects each write to
+// memory that the copy shares, if the other name is read later. They do not
+// have the body of a trusted function, or the effect of a function literal on
+// the variables around it. In a package with a //lean:system function, another
+// goroutine can write the memory, and sysshared.go counts on the errors here.
+func (f *funcCtx) pairsFollowCopy(at ast.Node) bool {
+	return !f.t.hasSystem && !docHas(f.fd.Doc, "//lean:trusted") && f.litOf(at) == nil
+}
+
+// storesParam tells whether e is a parameter that the function only reads, or a
+// place in one. If it goes into another parameter, the callers know that the two
+// share memory: the summary of the pairs has it (stores, in pairflow.go).
+func (f *funcCtx) storesParam(e ast.Expr) bool {
+	v := f.rootVar(e)
+	return v != nil && f.isParamVar(v) && !slices.Contains(f.inout, types.Object(v))
+}
+
+// inParam tells whether l is a place behind a parameter that the caller gets
+// back.
+func (f *funcCtx) inParam(l ast.Expr) bool {
+	if l == nil || isIdent(l) {
+		return false
+	}
+	v := f.rootVar(l)
+	return v != nil && slices.Contains(f.inout, types.Object(v))
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
@@ -2996,6 +3050,8 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// The invariants of a loop from labels (jumps.go) hold only until it is done.
 	if f.t.jumps.regions[s] == nil || len(f.inout) != 0 {
 		invs = f.untilReturn(invs, s.Body)
+	} else if f.retVar != "" && hasReturn(s.Body) {
+		invs = append(invs, fmt.Sprintf("(¬ done → %s = none)", f.retVar))
 	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
@@ -3933,10 +3989,7 @@ func isNewPtr(info *types.Info, e ast.Expr) bool {
 		_, ok := ast.Unparen(x.X).(*ast.CompositeLit)
 		return x.Op == token.AND && ok
 	case *ast.CallExpr:
-		if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
-			b, ok := info.Uses[id].(*types.Builtin)
-			return ok && b.Name() == "new"
-		}
+		return isNewOfType(info, x)
 	}
 	return false
 }
