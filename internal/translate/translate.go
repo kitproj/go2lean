@@ -2753,11 +2753,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// A generic structure derives neither (above), so a structure that
 		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
-		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
+		containsError(obj.Type(), map[types.Type]bool{}) || holdsAny(obj.Type()) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
-		// are not equal in Go. BigInt has none: the pointers of two big.Int
+		// are not equal in Go. GoAny has none for the same reason. BigInt has none: the pointers of two big.Int
 		// with the same value are not equal in Go.
 		derives = append(derives, "Repr")
 	} else {

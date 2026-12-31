@@ -11,9 +11,6 @@ import (
 func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	ty = types.Unalias(t.substType(ty))
 	if isAny(ty) {
-		if t.noAny {
-			return t.unsupported(at, "the type any in a struct or in a named type (GoAny has a case for each struct)")
-		}
 		t.usesAny = true
 		return "GoAny"
 	}
@@ -59,9 +56,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		if l, ok := sysType(ty); ok {
 			if isSyncMap(ty) {
 				if t.noAny {
-					// The values of a sync.Map are an any (GoAny), and GoAny has a case for
-					// each struct: the Lean types would be mutually recursive.
-					return t.unsupported(at, "a sync.Map in a struct or in a named type (its values are an any, and the sum type of any has a case for each struct: use a sync.Map variable)")
+					// A copy of a struct with one would copy the map: the model has it only
+					// as a variable.
+					return t.unsupported(at, "a sync.Map in a struct or in a named type (use a sync.Map variable)")
 				}
 				t.usesAny = true
 			}

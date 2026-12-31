@@ -38,3 +38,19 @@ func TestAnyShow(t *testing.T) {
 		t.Errorf("%d calls, want at least %d", r.Calls, want)
 	}
 }
+
+// TestAnyFields runs functions with an any in a struct, a named type and a map.
+func TestAnyFields(t *testing.T) {
+	t.Parallel()
+	const cases = 40
+	r, err := Run(filepath.Join("testdata", "anyfields"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Mismatches)+len(r.Unknown) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	if want := 14 * cases; r.Calls < want {
+		t.Errorf("%d calls, want at least %d", r.Calls, want)
+	}
+}

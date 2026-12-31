@@ -1,5 +1,3 @@
-input.go:8:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:11:11: unsupported: an assertion or a case of type *Pair on an any (go2lean has basic types, the error types of the package, structs, named types that are not functions and have no Error method, and interfaces)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:12:9: unsupported: the name ok
