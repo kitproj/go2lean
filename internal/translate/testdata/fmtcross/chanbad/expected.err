@@ -70,6 +70,8 @@ chanbad.go:66:7: unsupported: make of this type
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 chanbad.go:67:10: unsupported: depchan.Send is left out of the model of package example.com/fmtcross/depchan (depchan.go:10:1: unsupported: channels)
     Make it translate in package depchan, or use it only in the bodies of functions with //lean:trusted, whose parameters and results have types that go2lean translates
+chanbad.go:67:22: unsupported: an error type whose Error method uses a //lean:heap node or a package-level variable that changes (the model has the text of an error as a value, from the place where the program makes the error: issue #827)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
 chanbad.go:68:14: unsupported: an argument of fmt.Println of type any can be printed by the Error method of Bad: Error method that is not pure: it writes the variable N, which is not local (chanbad.go:18), and the model of the call does not run it, so an effect of the method (a write of a variable, a panic) is lost (issues #642, #643)
     Make the method pure (reads of its receiver and arguments, locals, and calls of strings, strconv, fmt.Sprintf and the like; no variable of the package, no write through a pointer), or format the value yourself
 chanbad.go:68:14: unsupported: channels
