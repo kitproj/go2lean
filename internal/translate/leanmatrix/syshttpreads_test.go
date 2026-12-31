@@ -31,6 +31,9 @@ func TestHTTPHandlerReads(t *testing.T) {
 		{name: "read lock", handler: `c.mu.RLock(); n := c.n; s := c.s; c.mu.RUnlock(); fmt.Fprintf(w, "%d %s", n, s)`, after: `c.mu.Lock(); c.n = 1; c.s = "x"; c.mu.Unlock()`},
 		{name: "other lock", handler: locked, after: `c.mu.Lock(); c.n = 1; c.mu.Unlock()`, raced: true},
 		{name: "writer with a read lock", handler: `c.mu.RLock(); n := c.n; c.mu.RUnlock(); fmt.Fprintf(w, "%d", n)`, after: `c.mu.RLock(); c.n = 1; c.mu.RUnlock()`, raced: true},
+		{name: "write after a failed shutdown", handler: `n := c.n; fmt.Fprintf(w, "%d", n)`, before: `go func() { ctx, cancel := context.WithCancel(context.Background()); cancel(); if err := s.Shutdown(ctx); err != nil { c.n = 1 } }()`, raced: true},
+		{name: "shutdown with the lock of a request", handler: locked, before: `go func() { mu.Lock(); _ = s.Shutdown(context.Background()); mu.Unlock() }()`, after: `mu.Lock()`, stuck: true},
+		{name: "writer that waits for a read lock", handler: `c.mu.RLock(); n := c.n; c.mu.RUnlock(); fmt.Fprintf(w, "%d", n)`, before: `go func() { c.mu.Lock(); c.n = 1; c.mu.Unlock() }()`, after: `c.mu.RLock(); n := c.n; c.mu.RUnlock(); _ = n`},
 		{name: "deadlock after the server", handler: `n := c.n; fmt.Fprintf(w, "%d", n)`, after: `<-never`, stuck: true},
 		{name: "lock that is never free", handler: locked, before: `mu.Lock()`, after: `mu.Lock()`, stuck: true},
 	} {
@@ -38,6 +41,7 @@ func TestHTTPHandlerReads(t *testing.T) {
 			t.Parallel()
 			src := `package handlers
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync"
@@ -55,7 +59,7 @@ func Run() {
 	var mu sync.Mutex
 	never := make(chan int)
 	plain, fixed := 1, "x"
-	_, _, _ = plain, fixed, never
+	_, _, _, _ = plain, fixed, never, context.Background()
 	mu.Lock()
 	mu.Unlock()
 	m := http.NewServeMux()
@@ -81,6 +85,30 @@ open Go2Lean.Conc
   unless states.any (fun st => deadlocked sys st && st.procs.length > 1) || !%t do throw (IO.userError "the deadlock is hidden")
 `, tc.raced, tc.stuck))
 		})
+	}
+}
+
+// A captured pointer that the program assigns can point to another object when a
+// request reads through it.
+func TestHTTPHandlerReadsThroughFixedPointer(t *testing.T) {
+	const src = `package handlers
+import (
+	"fmt"
+	"net/http"
+)
+type state struct{ n int }
+//lean:system
+func Run() {
+	c := &state{}
+	m := http.NewServeMux()
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { n := c.n; fmt.Fprintf(w, "%d", n) })
+	s := &http.Server{Handler: m}
+	c = &state{}
+	_ = s.ListenAndServe()
+}`
+	_, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
+	if err == nil || !strings.Contains(err.Error(), "the variable c in a function literal, which the program assigns after its declaration") {
+		t.Errorf("%v, want a refusal of the assignment of c", err)
 	}
 }
 
