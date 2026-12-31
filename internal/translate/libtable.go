@@ -19,7 +19,8 @@ const (
 	httpClient                            // http.Get: http.DefaultClient and http.DefaultTransport
 	httpMux                               // the ServeHTTP of a http.ServeMux: the handlers
 	rpcTable                              // package net/rpc: the methods of rpc.Register
-	allTables   = expvarTable | imageTable | hashTable | sqlTable | zipTable | httpClient | httpMux | rpcTable
+	resolver                              // package net and what dials with it: net.DefaultResolver
+	allTables   = expvarTable | imageTable | hashTable | sqlTable | zipTable | httpClient | httpMux | rpcTable | resolver
 )
 
 // tableRegistrars are the functions that put code in a table.
@@ -47,6 +48,7 @@ var tableCalls = map[library][]string{
 	zipTable:    {"Read", "Write", "Close"},
 	httpClient:  {anyMethod}, // such as a net.Conn of DialContext
 	rpcTable:    {anyMethod},
+	resolver:    {anyMethod},
 }
 
 // tableRuns gives the tables whose code a call of the function fn of the library can run.
@@ -66,20 +68,34 @@ func tableRuns(fn *types.Func) library {
 		return expvarTable
 	case path == "image" && strings.HasPrefix(fn.Name(), "Decode"):
 		return imageTable
-	case path == "crypto" && recv == "Hash" && fn.Name() == "New", slices.Contains([]string{"crypto/rsa", "crypto/tls", "crypto/x509"}, path):
+	case path == "crypto" && recv == "Hash" && fn.Name() == "New", slices.Contains([]string{"crypto/rsa", "crypto/x509"}, path):
 		return hashTable
+	case path == "crypto/tls":
+		return hashTable | resolver
 	case path == "database/sql":
-		return sqlTable
+		return sqlTable | resolver
+	case path == "net" && dials(fn.Name()), path == "net/smtp", path == "net/textproto", path == "net/rpc/jsonrpc", path == "log/syslog":
+		return resolver
 	case path == "net/rpc":
-		return rpcTable
+		return rpcTable | resolver
 	case path == "archive/zip":
 		return zipTable
 	case path == "net/http" && (recv == "*Client" || recv == "*Transport" || recv == "" && slices.Contains([]string{"Get", "Head", "Post", "PostForm"}, fn.Name())), path == "net/http/httputil":
-		return httpClient
-	case path == "net/http" && fn.Name() == "ServeHTTP": // also of a type that has a ServeMux, such as a http.HandlerFunc
+		return httpClient | resolver
+	case path == "net/http" && slices.Contains([]string{"ServeHTTP", "Serve", "ServeTLS", "ListenAndServe", "ListenAndServeTLS"}, fn.Name()),
+		path == "net/http/httptest" && slices.Contains([]string{"NewServer", "NewTLSServer", "NewUnstartedServer"}, fn.Name()):
+		// ServeHTTP also of a type that has a ServeMux, such as a http.HandlerFunc
+		if strings.HasPrefix(fn.Name(), "Listen") {
+			return httpMux | resolver
+		}
 		return httpMux
 	}
 	return 0
+}
+
+// dials tells if a function or a method of package net with this name can ask a resolver.
+func dials(name string) bool {
+	return slices.ContainsFunc([]string{"Dial", "Listen", "Lookup", "Resolve"}, func(s string) bool { return strings.HasPrefix(name, s) })
 }
 
 // tableRunsMethod is tableRuns for a method of an interface, of any package: the value can be
@@ -90,17 +106,22 @@ func tableRunsMethod(fn *types.Func) (lib library) {
 	if strings.Contains(tys, "database/sql.") {
 		lib |= sqlTable
 	}
+	if dials(fn.Name()) {
+		lib |= resolver
+	}
 	switch fn.Name() {
 	case "ServeHTTP":
 		lib |= httpMux
 	case "RoundTrip", "Do", "Get", "Head", "Post", "PostForm":
 		if strings.Contains(tys, "net/http.") {
-			lib |= httpClient
+			lib |= httpClient | resolver
 		}
 	case "String":
 		lib |= expvarTable
-	case "Sign":
+	case "Sign", "Decrypt":
 		lib |= hashTable
+	case "Ping", "Close":
+		lib |= sqlTable
 	case "Open", "Create", "CreateHeader", "CreateRaw":
 		lib |= zipTable
 	case "Call", "Go":
@@ -109,13 +130,17 @@ func tableRunsMethod(fn *types.Func) (lib library) {
 	return lib
 }
 
-// tableOf gives the table that the variable or the type o of net/http is. A ServeMux is no
+// tableOf gives the table that the variable or the type o of net or net/http is. A ServeMux is no
 // table here: each handler in it comes from a call of tableRegistrars.
 func tableOf(o types.Object) library {
-	if o.Pkg() != nil && o.Pkg().Path() == "net/http" {
-		if slices.Contains([]string{"DefaultClient", "DefaultTransport", "Client", "Transport"}, o.Name()) {
-			return httpClient
-		}
+	if o.Pkg() == nil {
+		return 0
+	}
+	switch path := o.Pkg().Path(); {
+	case path == "net/http" && slices.Contains([]string{"DefaultClient", "DefaultTransport", "Client", "Transport"}, o.Name()):
+		return httpClient
+	case path == "net" && (o.Name() == "DefaultResolver" || o.Name() == "Resolver"):
+		return resolver
 	}
 	return 0
 }
