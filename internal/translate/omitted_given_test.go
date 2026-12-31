@@ -36,6 +36,7 @@ func TestOmittedGiven(t *testing.T) {
 		{"func H(n int) { b := make([]byte, 1); one: G(b); two: cur = b; n--; if n > 5 { goto one }; if n > 1 { goto two } }", true},
 		{"func H(n int) { b := make([]byte, 1); one: n--; if n > 7 { goto two }; G(b); two: cur = b; if n > 5 { goto one } }", true},
 		{set + "f := func() { G(b); cur = b }; f(); f() }", true},
+		{"func H() { f := func(n int) { b := make([]byte, 1); again: G(b); cur = b; if n > 1 { n--; goto again } }; f(2) }", true},
 		{set + "c := b; cur = b; G(c) }", true},
 		{set + "c := b; G(c); cur = b }", true}, // only the variable itself is followed in order
 		{set + "c := b[:1]; cur = b; G(c) }", true},
