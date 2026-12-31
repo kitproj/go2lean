@@ -29,6 +29,7 @@ import (
 
 // sysFunc is the translation of one function of a system.
 type sysFunc struct {
+	jsonTmp int // the local of the reads of json.Marshal, or 0 (syshttpjson.go)
 	fd      *ast.FuncDecl
 	lit     *ast.FuncLit // the function literal, for a go func() {...}()
 	invInfo *types.Info  // the types of a //lean:always condition, while it is translated
@@ -87,6 +88,17 @@ func (t *translator) systemFuncs(funcs []*ast.FuncDecl) (entries []*ast.FuncDecl
 		members[fd] = true
 		for _, callee := range t.sysCallees(fd, byObj) {
 			visit(callee)
+		}
+		if fd.Body != nil {
+			// A handler of a system runs a MarshalJSON (syshttpjson.go).
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					for _, m := range t.httpJSONCalls().methods[c] {
+						members[m] = true
+					}
+				}
+				return true
+			})
 		}
 	}
 	for _, fd := range funcs {

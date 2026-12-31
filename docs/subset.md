@@ -2637,6 +2637,13 @@ It does not look at the `init` functions of the standard library.
     So a proof cannot say that a request gets an event.
     A write to a node that comes after its event is a race with a read of a request.
     Another use of the map or of the channel is an error, such as `Load`, `close` or a second name.
+    The model does not order a read of other captured memory after the event: a write of it before the send is reported as a race, where Go has none.
+    It can use `b, err := json.Marshal(x)`, where `x` is a node, or a captured struct or a pointer to one.
+    The bytes `b` can only be written, with `w.Write(b)` or `fmt.Fprintf`, and the error is unknown.
+    The model reads each field that JSON can have, and the nodes in the maps of `x`.
+    `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
+    The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
+    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

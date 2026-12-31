@@ -49,6 +49,7 @@ type httpRun struct {
 	path   ast.Expr                           // e of f, err := os.Open(e), or nil
 	seed   *ast.RangeStmt                     // a loop that sends the nodes of a map, or nil
 	event  *httpStream                        // of e := <-stream, or nil
+	json   ast.Expr                           // e of b, err := json.Marshal(e), or nil
 }
 
 // httpHandlerReads finds the reads of a handler.
@@ -130,6 +131,13 @@ func (h *httpHandlerReads) read(list []ast.Stmt) *httpRun {
 	}
 	if e := h.path(list[0]); e != nil {
 		r.list, r.path = list[:1], e
+		if root := h.root(e); h.isNode(root) {
+			r.uses = append(r.uses, root)
+		}
+		return r
+	}
+	if e := h.marshal(list[0]); e != nil {
+		r.list, r.json = list[:1], e
 		if root := h.root(e); h.isNode(root) {
 			r.uses = append(r.uses, root)
 		}
@@ -377,6 +385,8 @@ func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int
 					sf.anyEvent(sf.t.info.Defs[a.Lhs[0].(*ast.Ident)], r.event, st)
 				} else if r.seed != nil {
 					sf.emit(st, fmt.Sprintf(".assign %d %s", sf.tmp(), sf.expr(r.seed.X)))
+				} else if r.json != nil {
+					sf.marshalReads(r.json)
 				} else if r.path != nil {
 					sf.emit(st, fmt.Sprintf(".assign %d %s", sf.tmp(), sf.expr(r.path)))
 				} else {
@@ -397,12 +407,19 @@ func (sf *sysFunc) anyNode(a *ast.AssignStmt, ix *ast.IndexExpr) {
 }
 
 func (sf *sysFunc) anyEntry(n types.Object, from ast.Expr, a ast.Node) {
-	m, i := sf.tmp(), sf.tmp()
-	sf.emit(a, fmt.Sprintf(".assign %d %s", m, sf.expr(from)))
+	v := sf.expr(from)
 	if n == nil {
+		sf.emit(a, fmt.Sprintf(".assign %d %s", sf.tmp(), v))
 		return // _, ok := m[k]
 	}
-	base := sf.local(n)
+	sf.entryOf(sf.local(n), sf.width(n.Type()), v, a)
+}
+
+// entryOf gives the locals from base on the pointer of any entry of the map v.
+// They keep their values, 0, if there is none.
+func (sf *sysFunc) entryOf(base, width int, v string, a ast.Node) {
+	m, i := sf.tmp(), sf.tmp()
+	sf.emit(a, fmt.Sprintf(".assign %d %s", m, v))
 	pick, got, none := sf.newLabel(), sf.newLabel(), sf.newLabel()
 	sf.jz(a, fmt.Sprintf("(.len (.var %d))", m), none)
 	sf.setLabel(pick)
@@ -412,7 +429,7 @@ func (sf *sysFunc) anyEntry(n types.Object, from ast.Expr, a ast.Node) {
 	sf.jmp(a, pick)
 	sf.setLabel(got)
 	// An entry is the list of its key and its value.
-	sf.unpack(base, sf.width(n.Type()), fmt.Sprintf("(.index (.index (.var %d) (.var %d)) (.lit 1))", m, i), a)
+	sf.unpack(base, width, fmt.Sprintf("(.index (.index (.var %d) (.var %d)) (.lit 1))", m, i), a)
 	sf.setLabel(none)
 	sf.emit(a, fmt.Sprintf(".assign %d (.lit 0)", m)) // fewer states
 	sf.emit(a, fmt.Sprintf(".assign %d (.lit 0)", i))
