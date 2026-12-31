@@ -320,7 +320,7 @@ github.com/go-chi/chi/v5	middleware/wrap_writer.go	http2FancyWriter.Flush
 github.com/go-chi/chi/v5	middleware/wrap_writer.go	httpFancyWriter.Flush	
 github.com/go-chi/chi/v5	mux.go	Mux.Find	
 github.com/go-chi/chi/v5	mux.go	Mux.Middlewares	
-github.com/go-chi/chi/v5	mux.go	Mux.Routes	
+github.com/go-chi/chi/v5	mux.go	Mux.Routes	#1183
 github.com/go-chi/chi/v5	mux.go	Mux.nextRoutePath	
 github.com/go-chi/chi/v5	tree.go	node.getEdge	
 github.com/go-chi/chi/v5	tree.go	node.isLeaf	

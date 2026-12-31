@@ -169,7 +169,7 @@ For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
 - **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 33.8%. Of the 3,057 uses of a declaration from another package of the same module, 1,035 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Multi-package programs:** 37.9% (counted later, with [#1705](https://github.com/kitproj/go2lean/pull/1705)). Of the 2,960 uses of a declaration from another package of the same module, 1,124 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -336,6 +336,8 @@ Supported:
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - a delete or an insert in a slice whose elements hold memory (`copy(s[i:], s[i+1:]); s[len(s)-1] = nil`, `copy(s[i+1:], s[i:]); s[i] = x`)
+
+- a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
