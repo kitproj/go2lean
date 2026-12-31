@@ -33,6 +33,7 @@ func TestOmittedGiven(t *testing.T) {
 		{set + "for range 2 { G(b); cur = b } }", true},
 		{"func H() { for b := make([]byte, 1); len(b) < 9; println() { G(b); cur = b } }", true},
 		{set + "again: G(b); cur = b; if len(b) > 1 { goto again } }", true},
+		{"func H(n int) { b := make([]byte, 1); again: G(b); cur = b; if n > 1 { n--; goto again } }", true},
 		{set + "f := func() { G(b); cur = b }; f(); f() }", true},
 		{set + "c := b; cur = b; G(c) }", true},
 		{set + "c := b; G(c); cur = b }", true}, // only the variable itself is followed in order
@@ -49,6 +50,7 @@ func TestOmittedGiven(t *testing.T) {
 		{wr + set + "cur = b; wr{}.Write(b) }", true},
 		{wr + set + "var w io.Writer = wr{}; cur = b; w.Write(b) }", true},
 		{read + set + "cur = b; io.ReadFull(rd{}, b) }", true},
+		{read + set + "var r io.Reader = rd{}; cur = b; io.ReadFull(r, b) }", true},
 		{read + set + "r := bufio.NewReader(rd{}); cur = b; r.Read(b) }", true},
 		{"func H() { b := map[int]int{}; println(); tab = b; M(b) }", true},
 		{"var H = func() { b := make([]byte, 1); cur = b; G(b) }", true},

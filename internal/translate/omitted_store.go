@@ -296,9 +296,6 @@ func (t *translator) runsProgram(c *ast.CallExpr) bool {
 	if fn == nil || !t.isStd(fn) {
 		return true
 	}
-	if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
-		return true
-	}
 	return slices.ContainsFunc(recvArgs(t, c), func(a ast.Expr) (runs bool) {
 		typesIn(t.typeOf(a), func(ty types.Type) {
 			_, isFunc := ty.Underlying().(*types.Signature)
