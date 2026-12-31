@@ -1,0 +1,2 @@
+locklog.go:20:9: unsupported: a use of the function Write, which can acquire a mutex or an atomic, or wait for another goroutine, in a function with the parameter g, which can reach shared memory: another goroutine can change that memory during the call, with no data race, and the model of the call keeps it (issue #1556)
+    Put the mutex or the atomic in the struct that it guards, or read the shared memory in a function that does not make this call.
