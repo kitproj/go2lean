@@ -155,3 +155,28 @@ func TestImporterTexts(t *testing.T) {
 		}
 	}
 }
+
+// TestImporterEnds has an importer with a trusted function that gives memory to the library. The
+// look at it translates the checked package again, for its methods, and that one must not look at
+// the importer again: it had no end.
+func TestImporterEnds(t *testing.T) {
+	const text = "package k\n\nvar last string\n\n//lean:ensures true\nfunc Set(s string) { last = s }\n\n//lean:ensures true\nfunc Len() int { return len(last) }\n"
+	const node = "package k\n\n//lean:heap\ntype Node struct {\n\tB []byte\n\tN int\n}\n\nvar top *Node\n\n//lean:ensures true\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Has() bool { return top != nil }\n"
+	const read = "//lean:trusted\nfunc read(r io.Reader, b []byte) { io.ReadFull(r, b) }\n"
+	for _, tc := range []struct {
+		k, app string
+		bad    bool
+	}{
+		{text, "import (\n\t\"io\"\n\n\t\"m/k\"\n)\n\nfunc H(b []byte) { k.Set(string(b)) }\n\n", false},
+		{text, "import (\n\t\"io\"\n\t\"unsafe\"\n\n\t\"m/k\"\n)\n\nfunc H(b []byte) { k.Set(unsafe.String(&b[0], len(b))) }\n\n", true},
+		{node, "import (\n\t\"io\"\n\n\t\"m/k\"\n)\n\nfunc H() { k.Set(&k.Node{N: 1}) }\n\n", false},
+		{node, "import (\n\t\"io\"\n\n\t\"m/k\"\n)\n\nfunc H(b []byte) { k.Set(&k.Node{B: b}) }\n\n", true},
+	} {
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": tc.k, "app/a.go": "package app\n\n" + tc.app + read,
+			"top/t.go": "package top\n\nimport (\n\t\"io\"\n\n\t\"m/app\"\n)\n\nvar _ = app.H\n\n" + read})
+		_, err := Dir(filepath.Join(dir, "k"), Options{})
+		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1532")) || !tc.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error: %v", tc.app, err, tc.bad)
+		}
+	}
+}

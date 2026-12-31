@@ -46,7 +46,7 @@ func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Ob
 // importersInModule gives the directories of the packages of the module that import this one,
 // directly or not.
 func (t *translator) importersInModule() []string {
-	if t.opts.Dir == "" || t.opts.source {
+	if t.opts.Dir == "" || t.opts.source || t.opts.importer {
 		return nil
 	}
 	root := moduleRoot(t.opts.Dir)
@@ -81,7 +81,7 @@ func (t *translator) lookAtImporter(dir string) (it *translator, name, why strin
 		return im, name, ""
 	}
 	// With no session, the package has types of its own, so the marks are only for this look.
-	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Imported: true})
+	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Imported: true, importer: true})
 	if err == nil {
 		it, err = check(srcs, opts)
 	}

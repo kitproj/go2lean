@@ -87,6 +87,9 @@ type Options struct {
 	// source reads the package only for what fmt can call in it (depmodel.go):
 	// the code is not prepared for a translation.
 	source bool
+	// importer says that the run is for a package that imports the one that is checked, or for a
+	// package below it: no run looks for the importers again, which would not end.
+	importer bool
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
