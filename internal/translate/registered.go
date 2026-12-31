@@ -457,11 +457,15 @@ func (t *translator) findRegistered() {
 	for _, p := range t.registeringDeps() {
 		for _, o := range t.depModelOfPkg(p).registered {
 			r := &registered{lib: o.lib, at: o.at, use: newStateUse(), funcs: o.funcs, open: o.open, std: o.std, why: o.why, acquires: o.acquires}
-			r.use.runs = o.use.runs
+			// The code there can call a method of a value that this package gives it (h.Out = w{}),
+			// and write memory that it gives it.
+			r.use.addFlags(o.use)
+			maps.Copy(r.use.dynamic, o.use.dynamic)
+			r.shared = len(o.use.dynamic) > 0
 			for _, ty := range o.mem {
 				r.mem = append(r.mem, t.here(ty))
 			}
-			if o.open && o.why == "" {
+			if o.open {
 				r.shared = true
 				(&regWalk{t: t, r: r}).hidden()
 			}

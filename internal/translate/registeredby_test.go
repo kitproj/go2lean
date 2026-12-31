@@ -722,6 +722,448 @@ func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
 func main()                           { SetOutput(w{}); println(a.F()) }
 `,
 		}},
+		{"a variable of another package that main fills", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.Out = w{} }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"the same with os.Stdout", regState, "", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+	"os"
+)
+
+func main() { h.Out = os.Stdout; println(a.F()) }
+`,
+		}},
+		{"the same with an interface of the program", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import "log"
+
+type B interface{ Do() }
+
+var X B
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) {
+	if X != nil {
+		X.Do()
+	}
+	return len(b), nil
+}
+func init() { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.X = w{} }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"the same with a writer that changes a variable of its own too", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var N int
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { N++; Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.Out = w{} }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"a setter of another package with such a writer", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var N int
+
+type c struct{ w io.Writer }
+
+func (x c) Write(b []byte) (int, error) { N++; return x.w.Write(b) }
+func Set(w io.Writer)                   { log.SetOutput(c{w}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.Set(w{}) }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"a list of another package", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import "log"
+
+type B interface{ Do() }
+
+var xs []B
+
+func Add(b B) { xs = append(xs, b) }
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) {
+	for _, x := range xs {
+		x.Do()
+	}
+	return len(b), nil
+}
+func init() { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.Add(w{}) }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"an any of another package", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import "log"
+
+var X any
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) {
+	if x, ok := X.(interface{ Do() }); ok {
+		x.Do()
+	}
+	return len(b), nil
+}
+func init() { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func (w) Do()                         { a.Bump() }
+func init()                           { h.X = w{} }
+func main()                           { println(a.F()) }
+`,
+		}},
+		{"a slice of another package", regArg, "writes memory that other code can have", map[string]string{
+			"h": `package h
+
+import "log"
+
+var G []byte
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) {
+	if G != nil {
+		G[0] = 9
+	}
+	return len(b), nil
+}
+func init() { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+func init() {}
+func main() { b := []byte{1}; h.G = b; a.F(b); println(b[0]) }
+`,
+		}},
+		{"a function variable of another package", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import "log"
+
+var Hook = func() {}
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Hook(); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+func init() { h.Hook = a.Bump }
+func main() { println(a.F()) }
+`,
+		}},
+		{"a value of a third package", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"z": `package z
+
+import "example.com/p/a"
+
+type W struct{}
+
+func (W) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+	"example.com/p/z"
+)
+
+func main() { h.Out = z.W{}; println(a.F()) }
+`,
+		}},
+		{"a package between", regState, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"k": `package k
+
+import (
+	"example.com/p/h"
+	"io"
+)
+
+func Set(w io.Writer) { h.Out = w }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/k"
+)
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { a.Bump(); return len(b), nil }
+func main()                           { k.Set(w{}); println(a.F()) }
+`,
+		}},
+		{"a fills the variable", `package a
+
+import (
+	"example.com/p/h"
+	"log"
+)
+
+var n byte
+
+type W struct{}
+
+func (W) Write(b []byte) (int, error) { n++; return len(b), nil }
+
+func init() { h.Out = W{} }
+
+func Bump() { n++ }
+
+func Get() byte { return n }
+
+//lean:may_panic
+//lean:ensures r == 0
+func F() (r byte) {
+	n = 0
+	log.Print("a")
+	return n
+}
+`, "changes a package-level variable or the heap", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import "example.com/p/a"
+
+func main() { println(a.F()) }
+`,
+		}},
+		{"a writer that changes only its own package", regState, "", map[string]string{
+			"h": `package h
+
+import "log"
+
+var N int
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { N++; return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+var _ = h.N
+
+func init() {}
+func main() { println(a.F()) }
+`,
+		}},
+		{"a value for another package that writes an argument", regArg, "writes memory that other code can have", map[string]string{
+			"h": `package h
+
+import (
+	"io"
+	"log"
+)
+
+var Out io.Writer = io.Discard
+
+type w struct{}
+
+func (w) Write(b []byte) (int, error) { Out.Write(b); return len(b), nil }
+func init()                           { log.SetOutput(w{}) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type w struct{ b []byte }
+
+func (x w) Write(b []byte) (int, error) { x.b[0] = 9; return len(b), nil }
+func main()                             { b := []byte{1}; h.Out = w{b}; a.F(b); println(b[0]) }
+`,
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
