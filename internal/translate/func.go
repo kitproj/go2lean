@@ -17,6 +17,8 @@ type funcCtx struct {
 	t   *translator
 	fd  *ast.FuncDecl
 	sig *types.Signature
+	// outsideDone has the calls of outsideCalls whose model has the unknown state (callTerm).
+	outsideDone map[*ast.CallExpr]bool
 
 	// binderText and resultTypeText are the Lean binders of the parameters
 	// and the type of the result (funcOut).
@@ -2744,7 +2746,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.shiftedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.shiftedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.rangedPart(n) && !f.advancedParam(n) && !f.inReadStore(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {

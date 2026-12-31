@@ -934,6 +934,11 @@ type translator struct {
 	// regImporters is the result of registeringImporters, or nil before it ran. seenBelow, if it
 	// is not nil, is what eachVisible gives (registeredFor).
 	regImporters *[]string
+	// outsideUses has each function, and outsideCalls the calls after which the state is
+	// unknown (outsidecode.go).
+	outsideUses  map[*types.Func]*outsideUse
+	outsideCalls map[*ast.CallExpr]bool
+	callerValues map[types.Type]bool // the results of callerValue
 	seenBelow    *[]*types.Var
 	litsWrite    *bool // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
@@ -2182,6 +2187,7 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
+	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
 	t.findSortTypes()

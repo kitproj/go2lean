@@ -674,11 +674,7 @@ func (t *translator) checkStateOrder(body ast.Node) {
 		if !isCall {
 			return true
 		}
-		callee := t.calledFunc(c)
-		if callee == nil {
-			return true
-		}
-		eff := t.heapEff[callee.Origin()]
+		eff := t.callEffect(c)
 		if eff == nil || len(eff.vars) == 0 {
 			return true
 		}
@@ -722,7 +718,7 @@ func (t *translator) checkStateOrder(body ast.Node) {
 			return true
 		})
 		if found != "" {
-			t.unsupportedIn(c, fmt.Sprintf("a call of %s, which changes the package-level variable %s, in a statement that reads %s (Go does not fix the order of the read and the call: read it in a statement of its own)", callee.Name(), found, found), issuePkgState)
+			t.unsupportedIn(c, fmt.Sprintf("a call of %s, which changes the package-level variable %s, in a statement that reads %s (Go does not fix the order of the read and the call: read it in a statement of its own)", t.calledName(c), found, found), issuePkgState)
 		}
 		return true
 	})

@@ -8,7 +8,9 @@
 #
 # A use is an identifier that names a type, a function, a method or a
 # package-level variable of another package of the module (not a constant, a
-# field, or anything of the standard library or of another module). Its verdict:
+# field, or anything of the standard library or of another module). A name in a
+# declaration such as var _ I = (*T)(nil) is not a use: only the compiler reads it,
+# and the model leaves it out. The verdict of a use:
 #   ok        the model of the other package has the declaration, and no rule
 #             about package boundaries refuses the line of the use
 #   left-out  the model of the other package does not have the declaration

@@ -2,15 +2,18 @@ package translate
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 )
 
 // CrossUse is a use of a declaration of another package of the module: a type, a
 // function, a method or a package-level variable. A constant is not one, as the
-// model folds it, and neither is a field, as it is a part of its type.
+// model folds it, and neither is a field, as it is a part of its type, or a name in a
+// declaration such as var _ I = (*T)(nil), as it is only for the compiler.
 type CrossUse struct {
 	Pos  token.Position
 	Name string // pkg.Name or pkg.T.Method
@@ -39,8 +42,9 @@ func CrossUses(dir string, opts Options) (uses []CrossUse, err error) {
 			uses, err = nil, t.internalError(r)
 		}
 	}()
+	checks := t.compileChecks()
 	for id, obj := range t.info.Uses {
-		if !t.isDep(obj.Pkg()) {
+		if !t.isDep(obj.Pkg()) || slices.ContainsFunc(checks, func(s *ast.ValueSpec) bool { return s.Pos() <= id.Pos() && id.Pos() < s.End() }) {
 			continue
 		}
 		u := CrossUse{Pos: t.fset.Position(id.Pos()), Name: obj.Pkg().Name() + "." + obj.Name()}
