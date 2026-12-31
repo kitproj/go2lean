@@ -650,6 +650,4 @@ Still to do:
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
 
-  - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
-
   - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))

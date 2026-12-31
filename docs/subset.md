@@ -2278,6 +2278,9 @@ The translator knows:
   `*(*uint32)(unsafe.Pointer(&b[0])) = v` needs `4 <= len(b)`. go2lean does not check it, so say it in a `//lean:requires` line.
   A write past the length changes a longer slice of the caller, and the model does not have that write.
 - **A write after the return** (issue #906) is an error: a `go` statement, or a function that go2lean knows the library calls later (`time.AfterFunc`, `context.AfterFunc`, `http.HandleFunc`, `runtime.SetFinalizer`, a flag variable), that writes a parameter, the state or the memory of a result. go2lean accepts a goroutine that writes only if it sees that the body waits for it, in one of these forms: a local `var w sync.WaitGroup` with `w.Add(1)` just before `go func() { defer w.Done(); … }()` (or `w.Add(len(xs))` just before `for … := range xs`, for a slice `xs`, with one such `go` statement in each pass), and `w.Wait()` as a statement of the function body with no `return` before it; `w.Go(func() { … })`; or `defer close(c)` first in the goroutine and `<-c`.
+  `net/http` can read the body of a request after the call that sent it returned (issue #1544).
+  So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
+  A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2361,7 +2364,8 @@ The translator knows:
 
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
-- a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
+- a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
+- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.

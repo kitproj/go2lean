@@ -144,3 +144,110 @@ func TestTrustedLateDep(t *testing.T) {
 		t.Errorf("Now: error = %v", err)
 	}
 }
+
+// TestTrustedLateRequest has trusted functions that send an HTTP request with a body that net/http can
+// read after they returned (issue #1544), and some with a body of their own.
+func TestTrustedLateRequest(t *testing.T) {
+	const pre = "package p\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"io\"\n\t\"net/http\"\n\t\"net/http/httputil\"\n\t\"net/http/httptest\"\n\tneturl \"net/url\"\n\t\"strings\"\n)\n\nvar (\n\t_ = bytes.NewReader\n\t_ = context.Background\n\t_ io.Reader\n\t_ = http.Get\n\t_ = httptest.NewRecorder\n\t_ = httputil.NewSingleHostReverseProxy\n\t_ neturl.Values\n\t_ = strings.NewReader\n)\n\n"
+	const w = "type W struct{ n int }\n\nfunc (w *W) Read(b []byte) (int, error) { w.n++; return len(b), nil }\n\n//lean:trusted\n//lean:requires w != nil\n//lean:ensures w != nil\nfunc Send(w *W, url string) { "
+	const b = "//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { "
+	const st = "var n int\n\nfunc Get() int { return n }\n\nfunc Inc() { n++ }\n\ntype W struct{ k int }\n\nfunc (w *W) Read(b []byte) (int, error) { n++; return len(b), nil }\n\n//lean:trusted\n//lean:ensures true\nfunc Send(url string) { "
+	for _, c := range []struct {
+		code string
+		bad  bool
+	}{
+		{w + "http.Post(url, \"\", w) }", true},
+		{w + "t, _ := neturl.Parse(url); var h http.Handler = httputil.NewSingleHostReverseProxy(t); r, _ := http.NewRequest(\"POST\", \"/\", nil); r.Body = io.NopCloser(w); h.ServeHTTP(nil, r) }", true},
+		{w + "t, _ := neturl.Parse(url); m := http.NewServeMux(); m.Handle(\"/\", httputil.NewSingleHostReverseProxy(t)); m.ServeHTTP(nil, httptest.NewRequest(\"POST\", \"/\", io.NopCloser(w))) }", true},
+		{w + "http.DefaultClient.Post(url, \"\", w) }", true},
+		{w + "c := &http.Client{}; c.Post(url, \"\", w) }", true},
+		{w + "r, _ := http.NewRequest(\"POST\", url, w); http.DefaultClient.Do(r) }", true},
+		{w + "r, _ := http.NewRequestWithContext(context.Background(), \"POST\", url, w); http.DefaultClient.Do(r) }", true},
+		{w + "r, _ := http.NewRequest(\"POST\", url, w); http.DefaultTransport.RoundTrip(r) }", true},
+		{w + "r, _ := http.NewRequest(\"POST\", url, w); t := &http.Transport{}; t.RoundTrip(r) }", true},
+		{w + "r, _ := http.NewRequest(\"POST\", url, nil); r.Body = io.NopCloser(w); http.DefaultClient.Do(r) }", true},
+		{w + "r := &http.Request{Body: io.NopCloser(w)}; http.DefaultClient.Do(r) }", true},
+		{w + "http.Post(url, \"\", io.LimitReader(w, 3)) }", true},
+		{w + "http.Post(url, \"\", io.MultiReader(strings.NewReader(\"a\"), w)) }", true},
+		{w + "send(url, w) }\n\n//lean:trusted\nfunc send(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
+		{w + "f := http.Post; f(url, \"\", w) }", true},
+		{w + "h := func(url string, r io.Reader) { http.Post(url, \"\", r) }; h(url, w) }", true},
+		{w + "io.Copy(io.Discard, w) }", false},
+		{st + "http.Post(url, \"\", &W{}) }", true},
+		{st + "r, _ := http.NewRequest(\"POST\", url, &W{}); http.DefaultClient.Do(r) }", true},
+		{b + "http.Post(url, \"\", bytes.NewReader(b)) }", false},
+		{b + "http.Post(url, \"\", bytes.NewBuffer(append([]byte(nil), b...))) }", false},
+		{b + "r, _ := http.NewRequest(\"POST\", url, bytes.NewReader(b)); r.Header.Set(\"a\", \"b\"); http.DefaultClient.Do(r) }", false},
+		{b + "c := &http.Client{}; r, _ := http.NewRequestWithContext(context.Background(), \"POST\", url, bytes.NewReader(b)); resp, err := c.Do(r); if err != nil { return }; defer resp.Body.Close(); io.ReadAll(resp.Body) }", false},
+		{b + "http.Post(url, \"\", strings.NewReader(string(b))) }", false},
+		{b + "http.Get(url) }", false},
+		{b + "http.PostForm(url, nil) }", false},
+		{"//lean:trusted\n//lean:requires b != nil\n//lean:ensures b != nil\nfunc Send(b *bytes.Buffer, url string) { http.Post(url, \"\", b) }", true},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(url string) (r []byte) { resp, err := http.Get(url); if err != nil { return nil }; defer resp.Body.Close(); r, _ = io.ReadAll(resp.Body); return r }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(url string) (r []byte) { var buf bytes.Buffer; buf.WriteString(\"a\"); resp, err := http.Post(url, \"\", &buf); if err != nil { return nil }; defer resp.Body.Close(); r, _ = io.ReadAll(resp.Body); return r }", false},
+		{"type C struct{ url string; n int }\n\n//lean:trusted\n//lean:requires c != nil\n//lean:ensures c != nil\nfunc Send(c *C, b []byte) { http.Post(c.url, \"\", bytes.NewReader(b)); c.n++ }", false},
+		{w + "start(w) }\n\n//lean:trusted\nfunc start(r io.Reader) { go r.Read(nil) }", true},
+		{w + "start(w) }\n\nfunc start(r io.Reader) { go func() { io.ReadAll(r) }() }", true},
+		{w + "start(url, w) }\n\nfunc start(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
+		{w + "r, _ := http.NewRequest(\"POST\", url, w); do(r) }\n\nfunc do(r *http.Request) { http.DefaultClient.Do(r) }", true},
+		{w + "f := (http.Post); f(url, \"\", w) }", true},
+		{w + "f := http.DefaultClient.Do; r, _ := http.NewRequest(\"POST\", url, w); f(r) }", true},
+		{w + "n := w.n; http.Post(url, \"\", strings.NewReader(\"a\")); println(n) }", false},
+		{b + "post(url, bytes.NewReader(b)) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", false},
+		{w + "post2(url, w) }\n\n//lean:trusted\nfunc post2(url string, r io.Reader) { post(url, r) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
+		{w + "r := &http.Request{Body: io.NopCloser(w)}; do(r) }\n\nfunc do(r *http.Request) { http.DefaultClient.Do(r) }", true},
+		{"//lean:trusted\n//lean:requires b != nil\n//lean:ensures b != nil\nfunc Send(b *bytes.Buffer) { r := &http.Request{Body: io.NopCloser(b)}; do(r) }\n\nfunc do(r *http.Request) { http.DefaultClient.Do(r) }", true},
+		{st + "post(url, &W{}) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
+	} {
+		_, err := Sources(map[string][]byte{"p.go": []byte(pre + c.code + "\n")}, Options{})
+		late := err != nil && strings.Contains(err.Error(), "(issue #906)")
+		if late != c.bad || !c.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error of issue #906: %v", c.code, err, c.bad)
+		}
+	}
+}
+
+// TestTrustedLateRequestDep sends the request in another package.
+func TestTrustedLateRequestDep(t *testing.T) {
+	const do = "package dep\n\nimport (\n\t\"bytes\"\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc Do(r *http.Request) { http.DefaultClient.Do(r) }\n\nfunc Post(url string, r io.Reader) { http.Post(url, \"\", r) }\n\nfunc Start(r io.Reader) { go r.Read(nil) }\n\nfunc Read(r io.Reader) { r.Read(nil) }\n\ntype Rd struct{ P *int }\n\nfunc (r Rd) Read(b []byte) (int, error) { *r.P = 7; return 0, io.EOF }\n\nfunc (r Rd) Close() error { return nil }\n\nfunc Mk(u string, p *int) *http.Request { r, _ := http.NewRequest(\"POST\", u, nil); r.Body = Rd{p}; return r }\n\nfunc MkLit(u string, p *int) *http.Request { return &http.Request{Body: Rd{p}} }\n\ntype Cl struct{ io.Reader; P *int }\n\nfunc (r Cl) Close() error { *r.P = 7; return nil }\n\ntype S struct{ r io.Reader; R io.Reader }\n\nfunc New(r io.Reader) *S { return &S{r: r} }\n\nfunc (s *S) St(u string) { http.Post(u, \"\", s.r) }\n\nfunc StS(s S) { go s.R.Read(nil) }\n\nfunc StV(r ...io.Reader) { go r[0].Read(nil) }\n\ntype R interface{ Read([]byte) (int, error) }\n\nfunc StR(r R) { go r.Read(nil) }\n\nfunc NewReq(u string, b []byte) *http.Request { r, _ := http.NewRequest(\"POST\", u, bytes.NewReader(b)); return r }\n\nfunc NewReqR(u string, b io.Reader) *http.Request { r, _ := http.NewRequest(\"POST\", u, b); return r }\n"
+	const reader = "type W struct{ n int }\n\nfunc (w *W) Read(b []byte) (int, error) { w.n++; return len(b), nil }\n\n"
+	const send = "//lean:trusted\n//lean:requires w != nil\n//lean:ensures w != nil\nfunc Send(w *W, url string) { "
+	for _, tc := range []struct {
+		code string
+		bad  bool
+	}{
+		{reader + send + "r, _ := http.NewRequest(\"POST\", url, w); dep.Do(r) }", true},
+		{reader + send + "dep.Post(url, w) }", true},
+		{reader + send + "dep.Start(w) }", true},
+		{reader + send + "dep.Read(w) }", false},
+		{reader + send + "dep.New(w).St(url) }", true},
+		{reader + send + "dep.StS(dep.S{R: w}) }", true},
+		{reader + send + "dep.StV(w) }", true},
+		{reader + send + "dep.StV(bytes.NewReader(nil), w) }", true},
+		{reader + send + "dep.StR(w) }", true},
+		{reader + send + "s := dep.New(w); s.St(url) }", true},
+		{reader + send + "st(w) }\n\n//lean:trusted\nfunc st(r *W) { dep.StV(r) }", true},
+		{reader + send + "sts([]io.Reader{w}) }\n\n//lean:trusted\nfunc sts(r []io.Reader) { go r[0].Read(nil) }", true},
+		{reader + send + "stm(map[int]io.Reader{0: w}) }\n\n//lean:trusted\nfunc stm(r map[int]io.Reader) { go r[0].Read(nil) }", true},
+		{reader + send + "var r io.Reader = w; stp(&r) }\n\n//lean:trusted\nfunc stp(r *io.Reader) { go (*r).Read(nil) }", true},
+		{reader + send + "dep.New(w) }", false},
+		{"type W struct{ n int }\n\n" + send + "http.DefaultClient.Do(dep.Mk(url, &w.n)) }", true},
+		{"type W struct{ n int }\n\n" + send + "http.DefaultClient.Do(dep.MkLit(url, &w.n)) }", true},
+		{"type W struct{ n int }\n\n" + send + "http.Post(url, \"\", dep.Cl{Reader: bytes.NewReader(nil), P: &w.n}) }", true},
+		{"type W struct{ n int }\n\n" + send + "http.DefaultClient.Do(&http.Request{Body: dep.Cl{P: &w.n}}) }", true},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { http.DefaultClient.Do(dep.NewReq(url, b)) }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { http.DefaultClient.Do(dep.NewReqR(url, bytes.NewReader(b))) }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { r := dep.NewReqR(url, bytes.NewReader(b)); r.Header.Set(\"a\", \"b\"); dep.Do(r) }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { dep.New(bytes.NewReader(b)).St(url) }", false},
+		{send + "r, _ := http.NewRequest(\"POST\", url, bytes.NewReader(nil)); dep.Do(r); w.n++ }\n\ntype W struct{ n int }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { r, _ := http.NewRequest(\"POST\", url, bytes.NewReader(b)); dep.Do(r) }", false},
+		{"//lean:trusted\n//lean:ensures true\nfunc Send(b []byte, url string) { dep.Post(url, bytes.NewReader(b)) }", false},
+	} {
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": do,
+			"p/p.go": "package p\n\nimport (\n\t\"bytes\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"m/dep\"\n)\n\nvar (\n\t_ = bytes.NewReader\n\t_ = http.Get\n\t_ = dep.Do\n\t_ io.Reader\n)\n\n" + tc.code + "\n"})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		if late := err != nil && strings.Contains(err.Error(), "(issue #906)"); late != tc.bad || !tc.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error of issue #906: %v", tc.code, err, tc.bad)
+		}
+	}
+}
