@@ -20,7 +20,8 @@ import (
 //
 // p = nil on a pointer parameter is not: after it, no write goes through p. The
 // model keeps the value of p from before it, and gives the caller that value
-// (keptParams, keepParam).
+// (keptParams, keepParam). A write through a copy of p after it is an error
+// (pairFlow.kept).
 //
 // A call that gets the address of the parameter can set it too: cut(&s) with
 // *p = nil in cut, or s.Push(1) with a pointer receiver. So that is an error
@@ -129,7 +130,9 @@ func (f *funcCtx) checkParamWrites(body *ast.BlockStmt, params []*types.Var) {
 				}
 				// In a function literal, the check of closures rejects
 				// an assignment to a variable of the function around it.
-				if lits == 0 && n.Tok == token.ASSIGN {
+				// d, n := nil, 1 also assigns a d that its scope already
+				// has. A range with := always declares new variables.
+				if lits == 0 && (n.Tok == token.ASSIGN || n.Tok == token.DEFINE) {
 					set(l, r, n)
 				}
 				write(l, false, false)

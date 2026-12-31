@@ -15,10 +15,10 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-NAME = "go2lean"  # the only place with the name: a rename is under discussion (#1587)
+NAME = "go2lean"  # the only place with the name: #1595 discusses the name
 REPO = "kitproj/go2lean"
 URL = f"https://github.com/{REPO}"
-MVP_SIZE = 20  # libraries; Kit is on top (#255)
+MVP_SIZE = 20  # 19 libraries and Kit (#255)
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
@@ -66,15 +66,16 @@ HEAD = git("rev-parse", "HEAD").strip()
 
 order = []  # the table of #1468
 for r in rows(load("order.json")["body"]):
-    if len(r) == 5 and r[0].isdigit():
-        gap = re.search(r"\d+", r[2])
-        order.append(dict(name=r[1].split(" ")[0], label=re.sub(r"\s*\(#\d+\)", "", r[1]), gap=int(gap[0]), proved=r[3].startswith("proved")))
+    if len(r) == 7 and r[0].isdigit():
+        gap = re.search(r"\d+", r[3])
+        order.append(dict(name=r[1].split(" ")[0], label=re.sub(r"\s*\(#\d+\)", "", r[1]), bar=r[2], gap=int(gap[0]), used=r[4], proved=r[5].startswith("proved")))
 kit = [c for c in order if c["name"] == "Kit"]
 libraries = [c for c in order if c["name"] != "Kit"]
-if len(kit) != 1 or len(libraries) != 25:
-    die(f"#1468 has {len(libraries)} libraries and {len(kit)} rows for Kit, not 25 and 1")
+mvp, rest = ([c for c in libraries if c["bar"] == b] for b in ("MVP", "GA"))
+if len(kit) != 1 or kit[0]["bar"] != "MVP" or len(mvp) + 1 != MVP_SIZE or len(mvp) + len(rest) != len(libraries):
+    die(f"#1468 has {len(mvp)} libraries for the MVP, {len(rest)} for GA and {len(kit)} rows for Kit")
 kit = kit[0]
-mvp, rest = libraries[:MVP_SIZE], libraries[MVP_SIZE:]
+KIT_LEFT, KIT_GAP = (0, 0) if kit["proved"] else (1, kit["gap"])
 
 
 def corpus_table(text):
@@ -179,9 +180,9 @@ def latest(dates):
 
 
 def estimate(t):
-    count, slow = by_count(mvp, 1, t), by_gap(mvp, kit["gap"], t)
+    count, slow = by_count(mvp, KIT_LEFT, t), by_gap(mvp, KIT_GAP, t)
     e = dict(mvp=(slow, count) if count and slow and slow < count else (count, slow), unsound=lines(open_unsound, 0, -1, t), calls=lines(calls, CALLS_GOAL, 1, t))
-    e["libraries"] = (by_count(libraries, 1, t), by_gap(libraries, kit["gap"], t))
+    e["libraries"] = (by_count(libraries, KIT_LEFT, t), by_gap(libraries, KIT_GAP, t))
     parts = (e["libraries"], e["unsound"], e["calls"])
     e["ga"] = tuple(latest([p[k] for p in parts]) for k in (0, 1))
     return e
@@ -190,7 +191,7 @@ def estimate(t):
 E = estimate(NOW)
 BY_COUNT = "each library that is left, and Kit, takes as long as a library did in the last 7 days."
 BY_GAP = f"the work goes by the size of the gap, at the rate since the first library was proved on {FIRST.day} {FIRST:%B %Y}. The gap is the number of places in the whole library that {NAME} can't translate. A headline theorem doesn't need all of them, so this can be too late."
-methods = (BY_COUNT, BY_GAP) if E["mvp"][0] == by_count(mvp, 1, NOW) else (BY_GAP, BY_COUNT)
+methods = (BY_COUNT, BY_GAP) if E["mvp"][0] == by_count(mvp, KIT_LEFT, NOW) else (BY_GAP, BY_COUNT)
 
 # ------------------------------------------------------------------------- html
 
@@ -298,7 +299,8 @@ def span(pair):
     return f"{date(fast)} to {date(slow, 'no end date')}"
 
 
-gap_left = sum(c["gap"] for c in left) + kit["gap"]
+gap_left = sum(c["gap"] for c in left) + KIT_GAP
+total = len(done) + kit["proved"]
 gap_done = sum(c["gap"] for c in done)
 hard = sorted(left, key=lambda c: -c["gap"])[:5]
 week = len(proved(libraries, NOW)) - len(proved(libraries, NOW - timedelta(7)))
@@ -324,6 +326,10 @@ for r in rows((ROOT / "README.md").read_text()):
 if len(targets) != 8 or set(targets) != set(areas):
     die("the areas of #255 and of the README table differ")
 
+swaps = [[inline(c) for c in r] for r in rows(bar) if len(r) == 3 and re.fullmatch(r"\d+ \w+ \d{4}", r[0])]
+if not swaps:
+    die("#255 has no table of the changes of the list")
+
 status = load("status.json")
 items = [r for r in rows(status["body"]) if len(r) == 4 and (r[3].startswith(("Yes", "No")))]
 if len(items) < 10:
@@ -339,14 +345,16 @@ for item, today, goal, met in items:
         today, met, source = f"{n} open", "No" if n else "Yes", "Counted"
     elif name in areas:
         v, g = areas[name], targets[name]
-        met, goal, today = "Yes" if v >= g else "No", f"{g}%", f"{v:g}%"
+        # The comment can have a count next to the estimate.
+        note = re.sub(r"^[\d.]+%", "", today)
+        met, goal, today = "Yes" if v >= g else "No", f"{g}%", f"{v:g}%" + note
         source = "Estimate"
         if name == "Standard library":
             now = calls(NOW)
             if abs(now / CALLS * 100 - v) > 0.02:
                 die("the README and USAGE.md differ on the standard library")
             today, source = f"{v:g}% ({now:,} of {CALLS:,} calls)", "Counted, an upper bound"
-    elif name.startswith("The other 5"):
+    elif name.startswith("The 9 libraries"):
         today, met, source = f"{len(rest_done)} of {len(rest)}", "Yes" if len(rest_done) == len(rest) else "No", "Counted"
     else:
         met = "Not known" if met.startswith("Not known") else met[:3].strip(",. ")
@@ -375,7 +383,7 @@ for k in range(60):
     if t < FIRST + timedelta(3):
         break
     e = estimate(t)
-    history.append([short(t) + (" (now)" if k == 0 else ""), f"{len(proved(mvp, t))} of {MVP_SIZE}", date(e["mvp"][0]), date(e["mvp"][1]), date(e["ga"][0]), date(e["ga"][1])])
+    history.append([short(t) + (" (now)" if k == 0 else ""), f"{len(proved(mvp, t)) + (kit['proved'] and k == 0)} of {MVP_SIZE}", date(e["mvp"][0]), date(e["mvp"][1]), date(e["ga"][0]), date(e["ga"][1])])
 
 warn = ""
 if late or unknown:
@@ -383,24 +391,27 @@ if late or unknown:
     warn = f'<p class="note">The table in {issue(1468)} and <code>corpus/README.md</code> do not agree on: {esc(names)}. This page uses <code>corpus/README.md</code>.</p>'
 
 page("index.html", f"{NAME}: progress", f"""
-<h1>MVP: {len(done)} of {MVP_SIZE} libraries proved, and Kit: {kit_state}</h1>
-<p class="lead">The MVP is “useful on popular Go libraries”: {MVP_SIZE} popular Go libraries with proved headline theorems, and Kit. It has no promised date.</p>
+<h1>MVP: {total} of {MVP_SIZE} proved</h1>
+<p class="lead">{len(done)} of {len(mvp)} popular Go libraries have proved headline theorems. The other project of the {MVP_SIZE} is <a href="https://github.com/kitproj/kit">Kit</a>: {kit_state}. The MVP is “useful on popular Go libraries”, and it has no promised date.</p>
 <ol class="cells" aria-hidden="true">{cells}</ol>
-<p class="small">One box for each library, the smallest gap first. The last box is Kit. <a href="libraries.html">What is proved for each library.</a></p>{warn}
+<p class="small">One box for each project. The last one is Kit. <a href="libraries.html">What is proved for each library.</a></p>{warn}
 <h2>When it could be</h2>
 <div class="pair"><div><h3>MVP</h3><p class="big">{span(E['mvp'])}</p></div>
 <div><h3>GA</h3><p class="big">{f"First date: {date(E['ga'][0])}" if E['ga'][0] else 'No estimate'}</p></div></div>
-<p class="note"><strong>These are straight lines through a few days of history, and not a plan.</strong> The smallest libraries go first, so the first date is too early if the large ones take longer, and they should.</p>
+<p class="note"><strong>These are straight lines through a few days of history, and not a plan.</strong> The easiest libraries go first, so the first date is too early if the large ones take longer, and they should.</p>
 <ul><li><strong>MVP, first date:</strong> {methods[0]}</li>
 <li><strong>MVP, last date:</strong> {methods[1]}</li>
-<li><strong>GA:</strong> the latest of the first dates for all 25 libraries and Kit, the wrong translations and the standard library. {ga_why} There is no last date, because {count['Not known']} items of GA are not measured, and most of the areas are estimates.</li></ul>
+<li><strong>GA:</strong> the latest of the first dates for all {len(libraries)} libraries and Kit, the wrong translations and the standard library. {ga_why} There is no last date, because {count['Not known']} items of GA are not measured, and most of the areas are estimates.</li></ul>
 <h3>What must go right for the MVP dates</h3><ul>{''.join(f'<li>{n}</li>' for n in needs)}</ul>
 <h3>How the estimates moved</h3>
-<p>Each row is what this page would have said on that day, with the order and the gaps of today.</p>
-{table(['Day', 'Libraries', 'MVP, first', 'MVP, last', 'GA, first', 'GA, measured items only, last'], history)}
+<p>Each row is what this page would have said on that day, with the list and the gaps of today. An easier library in the list makes the dates of all rows earlier.</p>
+{table(['Day', 'MVP', 'MVP, first', 'MVP, last', 'GA, first', 'GA, measured items only, last'], history)}
 <h2>GA: {count['Yes']} items met, {count['No']} not met, {count['Not known']} not known</h2>
 <p>GA is the remainder: the other {len(rest)} libraries, and the bar in {issue(255)}. An “estimate” is a number in the README that nothing measures, so “met” means only that the estimate is at its target. “By hand” is from the status comment there, edited on {date(when(status['at']))}.</p>
 {table(['Item', 'State', 'Today', 'Target', 'Source'], ga_rows)}
+<h2>How the list changed</h2>
+<p>A harder library can leave the MVP for an easier one, with a reason. It then moves to GA.</p>
+{table(['Date', 'Change', 'Reason'], swaps)}
 <h2>The numbers that we count</h2>
 <h3>Open wrong translations</h3>
 <p>These are the issues with a title that starts with “Unsound”: Lean can prove something about the translation that is false in Go. The target is 0.</p>
@@ -443,8 +454,8 @@ page("libraries.html", f"{NAME}: libraries with proofs", f"""
 <p class="lead">Each one is at a pinned version, with its code unchanged. We write the headline theorems down before the work on the proofs, and the page of a library says where that was not so.</p>
 <p class="note"><strong>Only the theorems below are proved, and not the whole library.</strong> They are about the translation of the Go code to Lean. <a href="{URL}/blob/main/docs/trust.md">What you must trust</a> says what that means.</p>
 {''.join(sections)}
-<h2>Not done yet</h2><p>In this order, the smallest gap first. The gap is the number of places in the whole library that {NAME} can't translate.</p>
-{table(['Library', 'Gap', 'Bar'], [[f"<code>{esc(c['label'])}</code>", f"{c['gap']:,}", bar_] for group, bar_ in ((mvp, 'MVP'), (rest, 'GA')) for c in group if c['name'] not in proved_at] + ([] if kit['proved'] else [['Kit', f"{kit['gap']:,}", 'MVP, on top of the 20']]), (1,))}
+<h2>Not done yet</h2><p>The gap is the number of places in the whole library that {NAME} can't translate. “Used by” is the number of public modules that import this major version, from pkg.go.dev on 31 December 2026. It is not a number of users.</p>
+{table(['Library', 'Gap', 'Used by', 'Bar'], [[f"<code>{esc(c['label'])}</code>", f"{c['gap']:,}", c['used'], bar_] for group, bar_ in ((mvp, 'MVP'), (rest, 'GA')) for c in group if c['name'] not in proved_at] + ([] if kit['proved'] else [['Kit', f"{kit['gap']:,}", kit['used'], 'MVP']]), (1, 2))}
 <p>To check the proofs yourself, run <code>make corpus</code> in a clone of the repository.</p>
 """)
-print(f"MVP {len(done)}/{MVP_SIZE}, Kit {kit_state}: {span(E['mvp'])}; GA {count}: {date(E['ga'][0])} to {date(E['ga'][1])}")
+print(f"MVP {total}/{MVP_SIZE}, Kit {kit_state}: {span(E['mvp'])}; GA {count}: {date(E['ga'][0])} to {date(E['ga'][1])}")

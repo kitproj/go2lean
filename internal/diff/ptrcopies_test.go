@@ -122,6 +122,25 @@ func cut(l *L) {
 func push(l *L, c int) {
 	l.head = &N{v: c, next: l.head}
 }
+
+// These put a parameter in another one (issue #1620).
+func setHead(l *L, p *N) {
+	l.head = p
+}
+
+func setM(l *L, m *M) {
+	l.m = m
+}
+
+func link(p, q *N) {
+	if p != nil {
+		p.next = q
+	}
+}
+
+func wrap(l *L, p *N, m *M) {
+	l.tail = &N{v: 60, next: p, w: m}
+}
 `
 
 // ptrGen writes the statements of one function.
@@ -255,6 +274,8 @@ func (g *ptrGen) stmt() {
 		}
 		g.line("x += getV(%s)", v)
 		g.ns = append(g.ns, v)
+	case k < 8 && g.r.Intn(4) == 0: // a parameter that is nil from here on (issue #1624)
+		g.line("%s = nil", g.pick([]string{"p", "p", "o"}))
 	case k < 8: // a copy into a variable
 		gd, e := g.nval()
 		g.guarded(gd, "%s = %s", g.pick(g.ns), e)
@@ -284,7 +305,7 @@ func (g *ptrGen) stmt() {
 	case k < 26 && g.sub != "" && g.r.Intn(2) == 0:
 		g.line("%s(l, k, %s, %s, x)", g.sub, g.pick(g.ns), g.pick(g.ms))
 	case k < 26: // a call
-		switch g.r.Intn(9) {
+		switch g.r.Intn(13) {
 		case 0:
 			g.line("x += bump(%s)", g.pick([]string{"l", "k"}))
 		case 1:
@@ -300,6 +321,17 @@ func (g *ptrGen) stmt() {
 		case 5:
 			gd, p := g.nplace()
 			g.guarded(gd, "x = x*3 + digN(%s)", p)
+		case 6:
+			gd, p := g.nplace()
+			g.guarded(gd, "setHead(%s, %s)", g.pick([]string{"l", "k"}), p)
+		case 7:
+			gd, p := g.mplace()
+			g.guarded(gd, "setM(%s, %s)", g.pick([]string{"l", "k"}), p)
+		case 8:
+			gd, p := g.nplace()
+			g.guarded(gd, "link(%s, %s)", g.pick(g.ns), p)
+		case 9:
+			g.line("wrap(%s, %s, %s)", g.pick([]string{"l", "k"}), g.pick(g.ns), g.pick(g.ms))
 		default:
 			gd, p := g.nplace()
 			g.guarded(gd, "setV(%s, %s)", p, g.num())
@@ -387,6 +419,13 @@ func ptrCase(name string, seed int64) aliasCase {
 		g := &ptrGen{r: r, ns: []string{"a"}, ms: []string{"b"}, sub: sub, c: len(sub)}
 		g.line("a, b := %s, %s", g.pick([]string{"newN(4)", "p", "l.head", "l.tail"}), g.pick([]string{"&M{x: 5}", "o", "l.m"}))
 		g.line("x += getV(a) + getX(b)")
+		if r.Intn(6) == 0 {
+			// The function writes a parameter, copies it and sets it to nil: the
+			// caller gets the memory back that the copy can write (issue #1624).
+			g.line("setV(p, %s)", g.num())
+			g.line("a = p")
+			g.line("p = nil")
+		}
 		for range min + r.Intn(4) {
 			g.stmt()
 		}
