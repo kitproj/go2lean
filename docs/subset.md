@@ -1537,6 +1537,22 @@ These models are in `lean/Go2Lean/Sys.lean`.
     `io.NewOffsetWriter(w, 0)` calls `w.WriteAt`, and a `slog` handler calls the `Level` of its options. go2lean counts each method of the program with a name that an interface in the parameters or the fields of the library has, if the program uses that function or that field.
     A variable or an argument counts also if only functions with no contract use it: they have a model too.
     A program that sets `rand.Reader` cannot read it: the model of a read never panics.
+  - *Code in another table of the library* (issue #1438).
+    The rule is the same for a function that can run code of the program from one of these tables, itself (then it is a `//lean:trusted` function), in a call, or through the writer of `log`:
+
+    | The program calls or sets | A function that can run the code uses |
+    |---|---|
+    | `expvar.Publish`, `(*expvar.Map).Set` | `expvar.Get`, `expvar.Do`, `expvar.Handler`, `v.String()` |
+    | `image.RegisterFormat` | `image.Decode`, `image.DecodeConfig` |
+    | `crypto.RegisterHash` | `crypto.Hash.New`, `crypto/rsa`, `crypto/tls`, `crypto/x509` |
+    | `sql.Register`, `sql.OpenDB` | `database/sql` |
+    | `RegisterCompressor`, `RegisterDecompressor` | `archive/zip` |
+    | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
+    | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
+    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | `(*http.ServeMux).ServeHTTP` |
+
+    go2lean does not see which entry the function uses.
+    It does not count `http.ListenAndServe`, which runs the handlers in other goroutines: a trusted function that starts a server must not have a handler that changes the state.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
@@ -2165,7 +2181,7 @@ The translator knows:
 - **A value registered in the library** (issue #908): an assignment to a variable of the standard library or of another module, or to a part of it (`http.DefaultTransport = t`, `http.DefaultClient.Transport = t`), and a call of `slog.SetDefault`, `log.SetOutput`, `flag.Var`, `http.Handle`, `sql.Register` or `expvar.Publish`, gives the library code of the program that it can run later.
   It is an error if this code uses the state or writes a parameter.
   This check knows only a direct call of these functions: the equal forms, such as `log.Default().SetOutput(w)` and `f := log.SetOutput; f(w)`, are accepted here (below).
-  For `log`, `flag` and `rand.Reader`, a function that runs the code is then the error (issue #1399).
+  For `log`, `flag`, `rand.Reader` and the tables of issue #1438, a function that runs the code is then the error.
 - **Plain memory as a node.** A body can write its argument as a node of a `//lean:heap` type: `(*P)(unsafe.Pointer(z)).N = 40` for a `z` that is not a `*P`. go2lean follows no use of a node, so it takes such a conversion as a write of all of the argument, and the caller gets a value that no proof knows (issue #1168).
 - **Memory of a parameter with another type** is an error in a result, or in a parameter that has a place for it:
   `unsafe.Slice((*byte)(unsafe.Pointer(&s.n)), 8)` gives the bytes of the number `s.n`.
@@ -2229,7 +2245,7 @@ The translator knows:
 
 - a value or a function that the body registers in the library in another way than the ones above:
   `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
-  A function that can run the code of the forms of `log` and `flag` is an error if it does (issue #1399);
+  A function that can run the code of the forms of `log` and `flag` (issue #1399), or of a table that go2lean knows (issue #1438), is an error if it does;
 - a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
