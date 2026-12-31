@@ -3,6 +3,7 @@
 package use
 
 import (
+	"encoding/json"
 	"os/exec"
 	"strings"
 
@@ -55,6 +56,17 @@ func RunValue() { f := dep.Cmd(W{}).Run; _ = f() }
 //lean:trusted
 //lean:ensures true
 func LibraryValue() { f := (&exec.Cmd{Path: "/bin/echo", Stdout: W{}}).Run; _ = f() }
+
+type decoder interface{ Decode(x any) error }
+
+// The interface is of this package, and the value of the library.
+//
+//lean:trusted
+//lean:ensures true
+func Own(p *Node) {
+	var d decoder = json.NewDecoder(strings.NewReader(`{"N":1}`))
+	d.Decode(p)
+}
 
 //lean:trusted
 //lean:ensures true

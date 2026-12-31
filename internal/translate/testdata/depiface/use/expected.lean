@@ -19,6 +19,25 @@ structure Node where
   N : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- The form of `J` in an `any`. -/
+@[simp, go_simp] def J.anyForm : AnyForm J := .named "example.com/depiface/use.J" AnyForm.int
+
+/-- The form of `W` in an `any`. -/
+@[simp, go_simp] def W.anyForm : AnyForm W where
+  to x := .named "example.com/depiface/use.W" []
+  of
+    | .named n [] => if n = "example.com/depiface/use.W" then do return {  } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
+/-- `type decoder interface`: the struct types of the package that implement it, or nil. -/
+inductive decoder where
+  | nil
+  deriving Inhabited
+
+@[simp, go_simp] def decoder.isNil : decoder → Bool
+  | .nil => true
+
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of
 the source. -/
@@ -46,7 +65,7 @@ instance : HasStore Mem Node := ⟨Mem.heapNode, fun h s => { h with heapNode :=
 @[simp, go_simp, heap_simp] theorem Mem.setStore_Node (h : Mem) (s : Store Node) :
     HasStore.setStore h s = { h with heapNode := s } := rfl
 
-/-- `func ( J) MarshalJSON() ([]byte, error)` (use.go:16) -/
+/-- `func ( J) MarshalJSON() ([]byte, error)` (use.go:17) -/
 def J.MarshalJSON (arg0 : J) : (HeapM Mem) ((Slice UInt8) × (Option Go2Lean.Err)) := do
   let v := ((← get).N) + 1
   modify fun mem => { mem with N := v }
@@ -60,7 +79,7 @@ abbrev J.MarshalJSON.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapNode = h0.heapNode) ⦄
 
-/-- `func ( W) Write(b []byte) (int, error)` (use.go:20) -/
+/-- `func ( W) Write(b []byte) (int, error)` (use.go:21) -/
 def W.Write (arg0 : W) (b : (Slice UInt8)) : (HeapM Mem) (Int64 × (Option Go2Lean.Err)) := do
   let v := ((← get).N) + 1
   modify fun mem => { mem with N := v }
@@ -74,7 +93,7 @@ abbrev W.Write.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapNode = h0.heapNode) ⦄
 
-/-- `func Direct()` (use.go:27), trusted: go2lean did not translate its body. -/
+/-- `func Direct()` (use.go:28), trusted: go2lean did not translate its body. -/
 opaque Direct : (HeapM Mem) Unit :=
   placeholder "Direct" fun _ => default
 
@@ -88,7 +107,7 @@ abbrev Direct.spec : Prop :=
 axiom Direct.trusted : Direct.spec
 go_spec Direct.trusted
 
-/-- `func Value()` (use.go:31), trusted: go2lean did not translate its body. -/
+/-- `func Value()` (use.go:32), trusted: go2lean did not translate its body. -/
 opaque Value : (HeapM Mem) Unit :=
   placeholder "Value" fun _ => default
 
@@ -102,7 +121,7 @@ abbrev Value.spec : Prop :=
 axiom Value.trusted : Value.spec
 go_spec Value.trusted
 
-/-- `func Error()` (use.go:35), trusted: go2lean did not translate its body. -/
+/-- `func Error()` (use.go:36), trusted: go2lean did not translate its body. -/
 opaque Error : (HeapM Mem) Unit :=
   placeholder "Error" fun _ => default
 
@@ -117,7 +136,7 @@ abbrev Error.spec : Prop :=
 axiom Error.trusted : Error.spec
 go_spec Error.trusted
 
-/-- `func Take(p *Node)` (use.go:39), trusted: go2lean did not translate its body. -/
+/-- `func Take(p *Node)` (use.go:40), trusted: go2lean did not translate its body. -/
 opaque Take (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Take" fun _ => default
 
@@ -131,7 +150,7 @@ abbrev Take.spec : Prop :=
 axiom Take.trusted : Take.spec
 go_spec Take.trusted
 
-/-- `func Decode(p *Node)` (use.go:43), trusted: go2lean did not translate its body. -/
+/-- `func Decode(p *Node)` (use.go:44), trusted: go2lean did not translate its body. -/
 opaque Decode (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
   placeholder "Decode" fun _ => default
 
@@ -145,7 +164,7 @@ abbrev Decode.spec : Prop :=
 axiom Decode.trusted : Decode.spec
 go_spec Decode.trusted
 
-/-- `func Run()` (use.go:47), trusted: go2lean did not translate its body. -/
+/-- `func Run()` (use.go:48), trusted: go2lean did not translate its body. -/
 opaque Run : (HeapM Mem) Unit :=
   placeholder "Run" fun _ => default
 
@@ -159,7 +178,7 @@ abbrev Run.spec : Prop :=
 axiom Run.trusted : Run.spec
 go_spec Run.trusted
 
-/-- `func RunValue()` (use.go:51), trusted: go2lean did not translate its body. -/
+/-- `func RunValue()` (use.go:52), trusted: go2lean did not translate its body. -/
 opaque RunValue : (HeapM Mem) Unit :=
   placeholder "RunValue" fun _ => default
 
@@ -173,7 +192,7 @@ abbrev RunValue.spec : Prop :=
 axiom RunValue.trusted : RunValue.spec
 go_spec RunValue.trusted
 
-/-- `func LibraryValue()` (use.go:57), trusted: go2lean did not translate its body. -/
+/-- `func LibraryValue()` (use.go:58), trusted: go2lean did not translate its body. -/
 opaque LibraryValue : (HeapM Mem) Unit :=
   placeholder "LibraryValue" fun _ => default
 
@@ -187,7 +206,26 @@ abbrev LibraryValue.spec : Prop :=
 axiom LibraryValue.trusted : LibraryValue.spec
 go_spec LibraryValue.trusted
 
-/-- `func Quiet(n int)` (use.go:61), trusted: go2lean did not translate its body. -/
+/-- The dispatch of `decoder.Decode` to the implementations. -/
+@[spec] def decoder.Decode (x : decoder) (a0 : GoAny) : GoM (Option Go2Lean.Err) :=
+  match x with
+  | .nil => throw (.panic "invalid memory address or nil pointer dereference")
+
+/-- `func Own(p *Node)` (use.go:66), trusted: go2lean did not translate its body. -/
+opaque Own (p : (Option (Ref Node))) : (HeapM Mem) Unit :=
+  placeholder "Own" fun _ => default
+
+/-- The contract of `Own`. -/
+abbrev Own.spec : Prop :=
+  ∀ (p : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Own p
+    ⦃ fun _ h => True ∧ True ⦄
+
+/-- The contract of `Own` is trusted (//lean:trusted). -/
+axiom Own.trusted : Own.spec
+go_spec Own.trusted
+
+/-- `func Quiet(n int)` (use.go:73), trusted: go2lean did not translate its body. -/
 opaque Quiet (n : Int64) : GoM Unit :=
   placeholder "Quiet" fun _ => default
 
