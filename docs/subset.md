@@ -616,7 +616,7 @@ go2lean rewrites `goto`, and `break` and `continue` with a label, to loops and c
 
 These are errors:
 
-- a `goto` back to a label in an inner block, other than the outer block of the body of a loop: put the code in a function;
+- a `goto` back to a label in an inner block (a case of a `switch`, the body of an `if`), if the code can go on after that block. Each path from the label must end with a `return`, a `goto`, or a `break` or a `continue` of a loop around it. If not, put the code in a function. The body of a loop and of the function have no such rule;
 - a variable that is declared after one label and used after a later label of the same loop: declare it before the first label;
 - two labels before one statement, if a `goto` names the first one;
 - a `break` with the label of a `switch` or a `select`;
