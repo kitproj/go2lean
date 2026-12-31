@@ -12,9 +12,10 @@ it has no entries, and a write to it panics, as in Go.
 
 `range` over a map uses `order`, which is a permutation of the entries that
 the proofs do not know: its only property is `order_perm`. So a proof of a
-function with `range` over a map is a proof for each order of the entries,
-as Go requires. The compiled code (for the differential test) uses the
-order of the entries.
+function with one `range` over a map is a proof for each order of the entries,
+as Go requires. But `order` is a function of the map: two loops over one map
+have one order here, and Go can give them two (a known gap, issue #953). The
+compiled code (for the differential test) uses the order of the entries.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
@@ -99,7 +100,7 @@ theorem keys_putList (l : List (K × V)) (k : K) (v : V) :
   | cons e l ih =>
     by_cases h : e.1 = k
     · simp [putList, h]
-    · simp only [putList, h, if_false, List.map_cons, ih, List.mem_cons]
+    · simp only [putList, h, ite_false, List.map_cons, ih, List.mem_cons]
       by_cases hk : k ∈ l.map Prod.fst
       · simp [hk]
       · simp [hk, Ne.symm h]
@@ -114,10 +115,10 @@ theorem find?_putList (l : List (K × V)) (k j : K) (v : V) :
     · simp [putList, Ne.symm h, h]
   | cons e l ih =>
     by_cases h : e.1 = k
-    · simp only [putList, h, if_true]
+    · simp only [putList, h, ite_true]
       rw [get?_cons, get?_cons (k := e.1) (v := e.2)]
       by_cases hj : j = k <;> simp_all [eq_comm]
-    · simp only [putList, h, if_false]
+    · simp only [putList, h, ite_false]
       rw [get?_cons, get?_cons, ih]
       by_cases hj : j = k <;> by_cases he : e.1 = j <;> simp_all
 
@@ -179,18 +180,18 @@ def insert (m : GoMap K V) (k : K) (v : V) : GoM (GoMap K V) :=
 
 theorem get?_put (m : GoMap K V) (k j : K) (v : V) (h : canPut m k) :
     (m.put k v).get? j = if j = k then some v else m.get? j := by
-  rw [put, dif_pos h]
+  rw [put, dite_eq_left h]
   exact find?_putList _ _ _ _
 
 theorem size_put (m : GoMap K V) (k : K) (v : V) (h : canPut m k) :
     (m.put k v).size = if m.has k = true then m.size else m.size + 1 := by
-  rw [put, dif_pos h]
+  rw [put, dite_eq_left h]
   simp only [size]
   rw [length_putList]
   simp only [mem_keys_iff]
 
 theorem live_put (m : GoMap K V) (k : K) (v : V) (h : canPut m k) : (m.put k v).live = true := by
-  rw [put, dif_pos h]
+  rw [put, dite_eq_left h]
 
 @[spec] theorem insert_spec (m : GoMap K V) (k : K) (v : V) :
     ⦃ m.live = true ∧ (m.has k = true ∨ m.size + 1 < 2 ^ 63) ⦄ m.insert k v
@@ -200,8 +201,8 @@ theorem live_put (m : GoMap K V) (k : K) (v : V) (h : canPut m k) : (m.put k v).
   case vc1 hpre hnil => simp_all
   case vc2 hpre _ _ => exact live_put m k v hpre
   case vc3 hpre _ _ j => exact get?_put m k j v hpre
-  case vc4 hpre _ _ hk => rw [size_put m k v hpre, if_pos hk]
-  case vc5 hpre _ _ hk => rw [size_put m k v hpre, if_neg (by simp [hk])]
+  case vc4 hpre _ _ hk => rw [size_put m k v hpre, ite_eq_left hk]
+  case vc5 hpre _ _ hk => rw [size_put m k v hpre, ite_eq_right (by simp [hk])]
   case vc6 hpre _ hno => exact absurd hpre.2 hno
 
 /-- Go `delete(m, k)`. It does nothing if `k` is not in the map, or the map is nil. -/
@@ -311,7 +312,7 @@ theorem get?_foldl_put (l : List (K × V)) : ∀ (m : GoMap K V), m.live = true 
     by_cases h : j = k
     · subst h; simp
     · have hb : (j == k) = false := by simpa using h
-      simp only [h, if_false, hb]
+      simp only [h, ite_false, hb]
       rfl
 
 /-- A lookup in a map literal: the last entry of the key, as Go keeps the

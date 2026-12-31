@@ -21,6 +21,7 @@ import (
 	"go/types"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -425,7 +426,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	var files []*ast.File
 	pkgName := ""
 	for _, n := range names {
-		f, err := parser.ParseFile(fset, n, srcs[n], parser.ParseComments)
+		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
@@ -678,9 +679,16 @@ type translator struct {
 	// nodeParents has the node around each node of the declaration nodeDecl
 	// (nodeParent, fmtlast.go).
 	nodeParents map[ast.Node]ast.Node
+	hasSystem   bool // the package has a //lean:system function
 	nodeDecl    ast.Decl
 	// errCallEffect is the result of errorCallEffect, once computed.
 	errCallEffect *string
+	treeCalls     map[string]string // treeCallEffect, by the function of package errors
+
+	// libraryValues are the types of the functions of the library that the code of the
+	// package uses as values (canBeLibrary).
+	libraryValues *[]types.Type
+	behind        map[*types.Func]bool // libraryBehind
 	// pkgImports are the results of importsOf, by import path.
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
@@ -732,6 +740,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
@@ -744,6 +753,7 @@ type translator struct {
 	sysGiven           map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj        map[types.Object]bool // the parameters of the functions of a system
 	sysStrings         map[string]int        // the number of each string constant
+	sysNilPtr          bool                  // the concurrent program has a map of pointers to structs, so a pointer can be nil (sysmapptr.go)
 	sysText            bool                  // the concurrent program builds text (sysunknown.go)
 	errs               []*Error
 	cur                ast.Node                   // the declaration that is translated now, for internal errors
@@ -847,7 +857,14 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool // of retypes
+	retyping     map[*types.Func]bool   // of retypes
+	forging      map[*types.Func]forged // forges
+	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	acquiring    map[*types.Func]bool   // of acquires
+	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool  // those with u += n
+	textWrites   map[ast.Expr]bool      // of findTextBytes
+	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
@@ -937,6 +954,8 @@ type translator struct {
 	globalBusy  map[*types.Var]bool // globalCode
 	stateOrder  []types.Object
 	stateInit   map[types.Object]string
+	// regexpVars are the variables that constRegexps gives.
+	regexpVars map[types.Object]bool
 	// stateRejected are the declarations of variables that change that
 	// findStateVars rejected: pkgVars gives no second error.
 	stateRejected map[*ast.ValueSpec]bool
@@ -1293,23 +1312,23 @@ var stdModels = map[string]stdModel{
 	// The methods of binary.BigEndian and binary.LittleEndian: the receiver
 	// has no fields, and the model does not take it. The receiver is
 	// argument 0 of inout.
-	"encoding/binary.bigEndian.Uint16":          {lean: "Std.binaryBigUint16"},
-	"encoding/binary.bigEndian.PutUint16":       {lean: "Std.binaryBigPutUint16", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint16":          {lean: "Std.binaryBigUint16", noKeep: true},
+	"encoding/binary.bigEndian.PutUint16":       {lean: "Std.binaryBigPutUint16", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint16":    {lean: "Std.binaryBigAppendUint16", appendArg: true},
-	"encoding/binary.bigEndian.Uint32":          {lean: "Std.binaryBigUint32"},
-	"encoding/binary.bigEndian.PutUint32":       {lean: "Std.binaryBigPutUint32", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint32":          {lean: "Std.binaryBigUint32", noKeep: true},
+	"encoding/binary.bigEndian.PutUint32":       {lean: "Std.binaryBigPutUint32", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint32":    {lean: "Std.binaryBigAppendUint32", appendArg: true},
-	"encoding/binary.bigEndian.Uint64":          {lean: "Std.binaryBigUint64"},
-	"encoding/binary.bigEndian.PutUint64":       {lean: "Std.binaryBigPutUint64", inout: []int{1}},
+	"encoding/binary.bigEndian.Uint64":          {lean: "Std.binaryBigUint64", noKeep: true},
+	"encoding/binary.bigEndian.PutUint64":       {lean: "Std.binaryBigPutUint64", inout: []int{1}, noKeep: true},
 	"encoding/binary.bigEndian.AppendUint64":    {lean: "Std.binaryBigAppendUint64", appendArg: true},
-	"encoding/binary.littleEndian.Uint16":       {lean: "Std.binaryLittleUint16"},
-	"encoding/binary.littleEndian.PutUint16":    {lean: "Std.binaryLittlePutUint16", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint16":       {lean: "Std.binaryLittleUint16", noKeep: true},
+	"encoding/binary.littleEndian.PutUint16":    {lean: "Std.binaryLittlePutUint16", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint16": {lean: "Std.binaryLittleAppendUint16", appendArg: true},
-	"encoding/binary.littleEndian.Uint32":       {lean: "Std.binaryLittleUint32"},
-	"encoding/binary.littleEndian.PutUint32":    {lean: "Std.binaryLittlePutUint32", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint32":       {lean: "Std.binaryLittleUint32", noKeep: true},
+	"encoding/binary.littleEndian.PutUint32":    {lean: "Std.binaryLittlePutUint32", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint32": {lean: "Std.binaryLittleAppendUint32", appendArg: true},
-	"encoding/binary.littleEndian.Uint64":       {lean: "Std.binaryLittleUint64"},
-	"encoding/binary.littleEndian.PutUint64":    {lean: "Std.binaryLittlePutUint64", inout: []int{1}},
+	"encoding/binary.littleEndian.Uint64":       {lean: "Std.binaryLittleUint64", noKeep: true},
+	"encoding/binary.littleEndian.PutUint64":    {lean: "Std.binaryLittlePutUint64", inout: []int{1}, noKeep: true},
 	"encoding/binary.littleEndian.AppendUint64": {lean: "Std.binaryLittleAppendUint64", appendArg: true},
 	"encoding/hex.EncodeToString":               {lean: "Std.hexEncodeToString"},
 	"encoding/hex.DecodeString":                 {lean: "Std.hexDecodeString"},
@@ -1519,20 +1538,89 @@ func (t *translator) valueReceiver(d *ast.FuncDecl) bool {
 }
 
 // plainNamed tells if a type is a named type that is not a struct and not
-// an interface, and that go2lean translates: a type with no type parameters
-// whose underlying type is a basic type, a slice, an array or a map (`type ID
-// string`, `type Kind int`, `type IDs []string`, `type M map[string]int`). In
-// Lean it is an abbreviation of the type that it names.
+// an interface, and that go2lean translates: a type whose underlying type is a
+// basic type, a slice, an array, a map or a function (`type ID string`, `type
+// Kind int`, `type IDs []string`, `type M map[string]int`), or a generic one
+// that genericNamed permits. In Lean it is an abbreviation of the type that it
+// names.
 func plainNamed(ty types.Type) bool {
 	named, ok := ty.(*types.Named)
-	if !ok || named.TypeParams().Len() > 0 || named.TypeArgs().Len() > 0 {
+	if !ok {
 		return false
+	}
+	if named.TypeParams().Len() > 0 {
+		return genericNamed(named)
 	}
 	switch u := named.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&types.IsUntyped == 0
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		return true
+	}
+	return false
+}
+
+// genericNamed tells if go2lean translates the generic type named, or an
+// instance of one, that is not a struct: `type Mapper[K comparable, V any]
+// map[K]V`. Its Lean abbreviation has the type parameters. Lean unfolds the
+// abbreviation, so it finds the type arguments of a call of a method only if
+// each of them is a part of the underlying type. A type with an array is not
+// permitted, as its zero value has elements (see checkTypeArg), and one with a
+// basic type cannot have its parameters in the underlying type.
+func genericNamed(named *types.Named, seen ...*types.Named) bool {
+	named = named.Origin()
+	if named.TypeParams().Len() == 0 || slices.Contains(seen, named) {
+		return false
+	}
+	seen = append(slices.Clone(seen), named)
+	u := named.Underlying()
+	switch u.(type) {
+	case *types.Slice, *types.Map, *types.Signature:
+	default:
+		return false
+	}
+	for i := range named.TypeParams().Len() {
+		tp := named.TypeParams().At(i)
+		if unionTerms(tp) != nil || !fixesParam(u, tp, seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// fixesParam tells if the type ty decides the type tp in it, when Lean
+// compares the types: tp is in ty, and not only as an argument that an
+// abbreviation does not use. seen has the generic types that the test is in, as
+// a type can contain itself (leanType refuses it).
+func fixesParam(ty types.Type, tp *types.TypeParam, seen []*types.Named) bool {
+	switch u := types.Unalias(ty).(type) {
+	case *types.TypeParam:
+		return u == tp
+	case *types.Slice:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Array:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Pointer:
+		return fixesParam(u.Elem(), tp, seen)
+	case *types.Map:
+		return fixesParam(u.Key(), tp, seen) || fixesParam(u.Elem(), tp, seen)
+	case *types.Signature:
+		return fixesParam(u.Params(), tp, seen) || fixesParam(u.Results(), tp, seen)
+	case *types.Tuple:
+		for i := range u.Len() {
+			if fixesParam(u.At(i).Type(), tp, seen) {
+				return true
+			}
+		}
+	case *types.Named:
+		if _, ok := u.Underlying().(*types.Struct); !ok && !genericNamed(u, seen...) {
+			return false
+		}
+		for i := range u.TypeArgs().Len() {
+			if fixesParam(u.TypeArgs().At(i), tp, seen) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -2054,6 +2142,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
+	t.checkStdSentinels()
 	t.checkAsmVars()
 
 	var structs, ifaces []*ast.TypeSpec
@@ -2127,6 +2216,7 @@ func (t *translator) run() (*Result, error) {
 
 	// The functions of concurrent programs are translated to state machines.
 	sysEntries, sysMembers := t.systemFuncs(funcs)
+	t.hasSystem = len(sysEntries) > 0
 	sysOnly := t.sysOnly(funcs, sysEntries, sysMembers)
 	structs = t.seqStructs(structs, t.files, sysOnly)
 	var seq []*ast.FuncDecl
@@ -2505,7 +2595,26 @@ func (t *translator) namedDecl(s *ast.TypeSpec) string {
 	defer func() { t.noAny = false }()
 	obj := t.info.Defs[s.Name].(*types.TypeName)
 	u := obj.Type().Underlying()
-	return fmt.Sprintf("/-- `type %s %s` -/\nabbrev %s := %s\n", s.Name.Name, types.TypeString(u, t.qualifier), leanName(s.Name.Name), t.leanType(u, s))
+	params, goParams := "", ""
+	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
+		var goNames []string
+		for tp := range named.TypeParams().TypeParams() {
+			goNames = append(goNames, tp.Obj().Name()+" "+types.TypeString(tp.Constraint(), t.qualifier))
+		}
+		params, goParams = t.typeParamBinders(named, s), "["+strings.Join(goNames, ", ")+"]"
+	}
+	return fmt.Sprintf("/-- `type %s%s %s` -/\nabbrev %s%s := %s\n", s.Name.Name, goParams, types.TypeString(u, t.qualifier), leanName(s.Name.Name), params, t.leanType(u, s))
+}
+
+// typeParamBinders gives the Lean binders of the type parameters of a generic
+// type, with a space before them: ` (K V : Type) [Inhabited K] …`.
+func (t *translator) typeParamBinders(named *types.Named, at ast.Node) string {
+	var names, insts []string
+	for tp := range named.TypeParams().TypeParams() {
+		names = append(names, typeParamName(tp))
+		insts = append(insts, t.constraintInstances(tp, at)...)
+	}
+	return " (" + strings.Join(names, " ") + " : Type) " + strings.Join(insts, " ")
 }
 
 func (t *translator) structDecl(s *ast.TypeSpec) string {
@@ -2522,14 +2631,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	tparams := ""
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
-		var names []string
-		var insts []string
-		for i := 0; i < named.TypeParams().Len(); i++ {
-			tp := named.TypeParams().At(i)
-			names = append(names, leanName(tp.Obj().Name()))
-			insts = append(insts, t.constraintInstances(tp, s)...)
-		}
-		tparams = " (" + strings.Join(names, " ") + " : Type) " + strings.Join(insts, " ")
+		tparams = t.typeParamBinders(named, s)
 	}
 	fmt.Fprintf(&b, "structure %s%s where\n", leanName(s.Name.Name), tparams)
 	for i := 0; i < st.NumFields(); i++ {
@@ -2599,7 +2701,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		if tparams != "" {
 			var names []string
 			for i := 0; i < obj.Type().(*types.Named).TypeParams().Len(); i++ {
-				names = append(names, leanName(obj.Type().(*types.Named).TypeParams().At(i).Obj().Name()))
+				names = append(names, typeParamName(obj.Type().(*types.Named).TypeParams().At(i)))
 			}
 			self = "(" + self + " " + strings.Join(names, " ") + ")"
 		}
@@ -2622,7 +2724,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 // also [GoOrdered T] for cmp.Ordered. For a union of integer types it is
 // [GoInteger T], the conversions. Other constraints are not supported yet.
 func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []string {
-	n := leanName(tp.Obj().Name())
+	n := typeParamName(tp)
 	out := []string{"[Inhabited " + n + "]"}
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
 	switch {
@@ -2737,6 +2839,29 @@ func containsGeneric(ty types.Type, seen map[types.Type]bool) bool {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
 			if containsGeneric(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// comparesFloat tells if == on ty compares a float: ty is a float, or an array
+// or a struct with one in it. Unlike containsFloat, it does not look behind a
+// pointer.
+func (t *translator) comparesFloat(ty types.Type) bool {
+	ty = types.Unalias(t.substType(ty))
+	if isTypeParam(ty) {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsFloat|types.IsComplex) != 0
+	case *types.Array:
+		return u.Len() != 0 && t.comparesFloat(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if t.comparesFloat(u.Field(i).Type()) {
 				return true
 			}
 		}

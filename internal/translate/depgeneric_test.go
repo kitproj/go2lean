@@ -43,3 +43,17 @@ func TestDepUnionInstance(t *testing.T) {
 	}
 	golden.Check(t, dir, gen, err)
 }
+
+// A package can use instances of the generic named types of another package that
+// are not structs, with the rules of the types that they name.
+func TestDepGenericNamed(t *testing.T) {
+	for _, name := range []string{"use", "reject"} {
+		dir := filepath.Join("testdata", "depgenericnamed", name)
+		var gen string
+		res, err := Dir(dir, Options{})
+		if err == nil {
+			gen = res.Gen
+		}
+		golden.Check(t, dir, gen, err)
+	}
+}

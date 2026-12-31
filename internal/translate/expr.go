@@ -224,6 +224,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 				return val{s: "sorry"} // depVar gave the error
 			}
 		}
+		if name, ok := t.unicodeFunc(e); ok {
+			return val{s: "(some " + name + ")"}
+		}
 		return val{s: t.unsupported(e, "this selector")}
 	case *ast.CompositeLit:
 		return val{s: f.compositeLit(e)}
@@ -800,6 +803,9 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 				}
 				return val{s: t.unsupported(c, "len of this type")}
 			case "new":
+				if !isNewOfType(t.info, c) {
+					return val{s: t.unsupportedFix(c, "new(x) of a value (Go 1.26)", "new(x) of a value x, which is a pointer to a copy of x (Go 1.26)", "Use v := x and &v, or &T{…}")}
+				}
 				et := t.info.Types[c.Args[0]].Type
 				if heapNamed(et) != nil {
 					return val{s: f.heapNew(nil, et, c)}
@@ -966,11 +972,9 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if t.floatTypeArg(c) {
-		return t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+	if !t.checkGenericCall(c, fn) {
+		return "sorry"
 	}
-	t.checkCallTypeArgs(c)
-	t.checkLibElems(c, fn)
 	s := t.callableLeanName(fn)
 	if it, m := t.ifaceCall(c); it != nil && m == fn {
 		// A method that the interface embeds (issue #342): the dispatcher
@@ -1005,7 +1009,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		tps := fn.Type().(*types.Signature).TypeParams()
 		for i, ta := range targs {
 			if tps != nil && i < tps.Len() {
-				s += fmt.Sprintf(" (%s := %s)", leanName(tps.At(i).Obj().Name()), t.leanType(t.info.Types[ta].Type, c))
+				s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(t.info.Types[ta].Type, c))
 			}
 		}
 	}
@@ -1218,7 +1222,7 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 	if isAny(to) {
 		return f.toAny(c.Args[0])
 	}
-	if isNil(t.info, c.Args[0]) && isSliceType(to) {
+	if _, isFunc := to.Underlying().(*types.Signature); isNil(t.info, c.Args[0]) && (isSliceType(to) || isMap(to) || isFunc) {
 		return f.nilOf(to, c) // []int(nil)
 	}
 	if (isIntegerParam(from) || isInteger(from)) && isIntegerParam(to) || isIntegerParam(from) && isInteger(to) {
@@ -1258,6 +1262,10 @@ func (f *funcCtx) conversion(c *ast.CallExpr, to types.Type) string {
 		return "(← GoString.toRunesM " + atom(f.value(c.Args[0])) + ")"
 	case isString(to) && isRune(from):
 		return "(← GoString.ofRuneM " + atom(f.value(c.Args[0])) + ")"
+	case isString(to) && smallInteger(from):
+		// string(b) of a byte: Go converts the value to a rune, which has
+		// each value of the type, and gives U+FFFD for a negative one.
+		return "(← GoString.ofRuneM (conv " + atom(f.value(c.Args[0])) + " : Int32))"
 	case isString(to) && isInteger(from):
 		return t.unsupported(c, "string(x) for an integer x that is not a rune (use string(rune(x)))")
 	}
@@ -1475,8 +1483,29 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 	return t.unsupported(c, "conversion from "+types.TypeString(from, t.qualifier)+" to "+types.TypeString(to, t.qualifier))
 }
 
+// checkGenericCall refuses a call of fn with a type argument, or with elements of
+// a library function, that the model does not have. It gives false if the call has
+// no term. Each place that makes the term of a call must use it (issue #1575: a
+// defer statement did not).
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
+	if t.floatTypeArg(c) {
+		t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
+		return false
+	}
+	t.checkCallTypeArgs(c)
+	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+		if named := recvNamed(fn.Type().(*types.Signature)); named != nil && plainNamed(named) && named.TypeArgs().Len() > 0 {
+			// The receiver can come from a conversion of a type that is not
+			// generic: Mapper[string, [2]int](m).Get(k).
+			t.leanType(named, sel.X)
+		}
+	}
+	t.checkLibElems(c, fn)
+	return true
+}
+
 // checkCallTypeArgs refuses a call of a generic function with a type argument
-// whose zero value is not the default of its Lean type (checkTypeArg).
+// that the model does not have (checkTypeArg).
 func (t *translator) checkCallTypeArgs(c *ast.CallExpr) {
 	fun := ast.Unparen(c.Fun)
 	switch ix := fun.(type) {
@@ -1496,8 +1525,13 @@ func (t *translator) checkCallTypeArgs(c *ast.CallExpr) {
 	if !ok {
 		return
 	}
+	fn, _ := t.info.Uses[id].(*types.Func)
 	for i := 0; i < inst.TypeArgs.Len(); i++ {
-		t.checkTypeArg(inst.TypeArgs.At(i), c)
+		var tp *types.TypeParam
+		if fn != nil && !t.isStd(fn) {
+			tp = fn.Type().(*types.Signature).TypeParams().At(i)
+		}
+		t.checkTypeArg(inst.TypeArgs.At(i), tp, c)
 	}
 }
 

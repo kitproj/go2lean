@@ -31,6 +31,100 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"different error", "_, e := w.Write([]byte(\"x\")); _, f := w.Write([]byte(\"y\")); if e != nil { http.Error(w, f.Error(), 500) }"},
 		{"overwrite error", "_, e := w.Write([]byte(\"x\")); if e != nil { _, e = w.Write([]byte(\"y\")); http.Error(w, e.Error(), 500) }"},
 		{"hidden in branch", "_, e := w.Write([]byte(\"x\")); if e != nil { return } else { status++ }"},
+		{"flusher in a variable", "f := w.(http.Flusher); f.Flush()"},
+		{"flusher with ok", "if f, ok := w.(http.Flusher); ok { f.Flush() }"},
+		{"flush another writer", "other.(http.Flusher).Flush()"},
+		{"flush a shadowed writer", "{ w := other; w.(http.Flusher).Flush() }"},
+		{"flush through a local type", "w.(Flusher).Flush()"},
+		{"flush through a literal type", "w.(interface{ Flush() }).Flush()"},
+		{"flush through a concrete type", "w.(*fake).Flush()"},
+		{"flush with an error", "_ = w.(interface{ FlushError() error }).FlushError()"},
+		{"assertion alone", "_ = w.(http.Flusher)"},
+		{"flush method value", "f := w.(http.Flusher).Flush; f()"},
+		{"defer flush", "defer w.(http.Flusher).Flush()"},
+		{"flush in a goroutine", "go w.(http.Flusher).Flush()"},
+		{"hijack", "w.(http.Hijacker).Hijack()"},
+		{"reuse in a branch", "_, e := w.Write([]byte(\"x\")); if e != nil { if e != nil { _, e = w.Write([]byte(\"y\")) }; http.Error(w, e.Error(), 500) }"},
+		{"reuse in an else", "_, e := w.Write([]byte(\"x\")); if e == nil { return } else { _, f := w.Write([]byte(\"y\")); if f == nil { return } else { _, e = w.Write([]byte(\"z\")) }; http.Error(w, e.Error(), 500) }"},
+		{"reuse after the guard", "_, e := w.Write([]byte(\"x\")); if e != nil { return }; _, e = w.Write([]byte(\"y\")); http.Error(w, e.Error(), 500)"},
+		{"stat into a captured error", "_, captured = os.Stat(\"x\")"},
+		{"write into a captured error", "_, captured = w.Write([]byte(\"x\"))"},
+		{"write into a global error", "_, global = w.Write([]byte(\"x\"))"},
+		{"file info", "i, _ := os.Stat(\"x\"); if i == nil { return }"},
+		{"stat of a computed path", "_, _ = os.Stat(message())"},
+		{"stat of the path of the request", "_, _ = os.Stat(r.URL.Path)"},
+		{"lookalike stat", "_, _ = fakeOS{}.Stat(\"x\")"},
+		{"stat error identity", "_, e := os.Stat(\"x\"); if e == os.ErrNotExist { return }"},
+		{"other file function", "_, _ = os.Create(\"x\")"},
+		{"serve a computed path", "http.ServeFile(w, r, message())"},
+		{"serve to another writer", "http.ServeFile(other, r, \"x\")"},
+		{"serve another request", "http.ServeFile(w, request, \"x\")"},
+		{"serve a changed request", "http.ServeFile(w, r.WithContext(nil), \"x\")"},
+		{"serve a file system", "http.ServeFileFS(w, r, nil, \"x\")"},
+		{"defer serve", "defer http.ServeFile(w, r, \"x\")"},
+		{"loop ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { for { http.Error(w, e.Error(), 500); _, e = w.Write([]byte(\"y\")) } }"},
+		{"guard after a loop", "_, e := w.Write([]byte(\"x\")); if e != nil { for { _, e = w.Write([]byte(\"y\")); break }; http.Error(w, e.Error(), 500) }"},
+		{"guard after a select", "_, e := w.Write([]byte(\"x\")); if e != nil { select { case <-r.Context().Done(): _, e = w.Write([]byte(\"y\")); default: }; http.Error(w, e.Error(), 500) }"},
+		{"capture in a loop", "for { counter++ }"},
+		{"capture in a select", "select { case <-r.Context().Done(): counter++; default: }"},
+		{"loop with a condition", "for counter < 3 { }"},
+		{"counting loop", "for i := 0; i < 3; i++ { }"},
+		{"range loop", "for range 3 { }"},
+		{"labeled break", "L: for { for { break L } }"},
+		{"goto", "goto L; L: return"},
+		{"receive from the program", "<-events"},
+		{"select on the program", "select { case <-events: case <-r.Context().Done(): }"},
+		{"send in a select", "select { case events <- 1: default: }"},
+		{"empty select", "select {}"},
+		{"wait for a captured context", "<-base.Done()"},
+		{"wait with a value", "_, ok := <-r.Context().Done(); if ok { return }"},
+		{"computed wait", "<-time.After(delay())"},
+		{"lookalike wait", "<-fakeOS{}.After(1)"},
+		{"wait for another request", "<-request.Context().Done()"},
+		{"context in a variable", "c := r.Context(); <-c.Done()"},
+		{"context error", "if r.Context().Err() != nil { return }"},
+		{"context value", "if r.Context().Value(1) != nil { return }"},
+		{"computed path name", "x := r.PathValue(message()); w.Write([]byte(x))"},
+		{"changed path value", "x := r.PathValue(\"a\"); x = message(); w.Write([]byte(x))"},
+		{"path value of another request", "x := request.PathValue(\"a\"); w.Write([]byte(x))"},
+		{"path value with no variable", "_ = r.PathValue(\"a\"); w.Write([]byte(message()))"},
+		{"path value as a path", "x := r.PathValue(\"a\"); http.ServeFile(w, r, x)"},
+		{"stat of a path value", "x := r.PathValue(\"a\"); _, _ = os.Stat(x)"},
+		{"set a path value", "r.SetPathValue(\"a\", \"b\")"},
+		{"index of a path value", "x := r.PathValue(\"a\"); w.Write([]byte(x[1:]))"},
+		{"open a computed path", "f, _ := os.Open(message()); f.Close()"},
+		{"open a path value", "x := r.PathValue(\"a\"); f, _ := os.Open(x); f.Close()"},
+		{"open to write", "f, _ := os.OpenFile(\"x\", os.O_RDWR, 0); f.Close()"},
+		{"write a file", "f, _ := os.Open(\"x\"); f.Write([]byte(\"x\"))"},
+		{"open into a captured file", "var e error; captured2, e = os.Open(\"x\"); _ = e"},
+		{"file in another variable", "f, _ := os.Open(\"x\"); g := f; g.Close()"},
+		{"file escapes", "f, _ := os.Open(\"x\"); file = f"},
+		{"change a file", "f, _ := os.Open(\"x\"); f = file; f.Close()"},
+		{"close another file", "file.Close()"},
+		{"defer close of another file", "defer file.Close()"},
+		{"defer code", "defer func() { counter++ }()"},
+		{"go close", "f, _ := os.Open(\"x\"); go f.Close()"},
+		{"seek with a call", "f, _ := os.Open(\"x\"); _, _ = f.Seek(int64(len(message())), 0)"},
+		{"seek position", "f, _ := os.Open(\"x\"); n, _ := f.Seek(0, 0); if n == 0 { return }"},
+		{"file name", "f, _ := os.Open(\"x\"); w.Write([]byte(f.Name()))"},
+		{"scan standard input", "s := bufio.NewScanner(os.Stdin); for s.Scan() { }"},
+		{"scan another file", "s := bufio.NewScanner(file); for s.Scan() { }"},
+		{"scan a captured scanner", "for scan.Scan() { }"},
+		{"text of a captured scanner", "x := scan.Text(); w.Write([]byte(x))"},
+		{"error of a captured scanner", "e := scan.Err(); if e != nil { return }"},
+		{"split function", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); s.Split(split)"},
+		{"scanner buffer", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); s.Buffer(nil, 1)"},
+		{"bytes of a scanner", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); w.Write(s.Bytes())"},
+		{"negated scan", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); for !s.Scan() { }"},
+		{"scan in an if", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); if s.Scan() { return }"},
+		{"scan error identity", "f, _ := os.Open(\"x\"); s := bufio.NewScanner(f); if s.Err() == bufio.ErrTooLong { return }"},
+		{"init with an effect", "if counter++; counter > 0 { return }"},
+		{"init of a captured error", "if _, captured = w.Write([]byte(\"x\")); captured != nil { return }"},
+		{"init of a captured error with another test", "_, e := w.Write([]byte(\"x\")); if _, captured = w.Write([]byte(\"x\")); e != nil { return }"},
+		{"seek another file", "_, _ = file.Seek(0, 0)"},
+		{"init ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { if _, e = w.Write([]byte(\"y\")); e == nil { }; http.Error(w, e.Error(), 500) }"},
+		{"open ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { f, e2 := os.Open(\"x\"); f.Close(); if e2 == nil { http.Error(w, e2.Error(), 500) } }"},
+		{"scan loop ends a guard", "f, e := os.Open(\"x\"); s := bufio.NewScanner(f); if e != nil { for s.Scan() { http.Error(w, e.Error(), 500); _, e = w.Write([]byte(\"y\")) } }"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -38,14 +132,37 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 	src.WriteString(`package handlers
 import "net/http"
 import "fmt"
+import "os"
+import "time"
+import "context"
+import "bufio"
+var file *os.File
+var scan *bufio.Scanner
+func split(d []byte, end bool) (int, []byte, error) { status++; return 0, nil, nil }
+func delay() time.Duration { status++; return 1 }
+func (fakeOS) After(int) chan int { status++; return nil }
+var global error
+var request *http.Request
+type fakeOS struct{}
+func (fakeOS) Stat(string) (int, error) { status++; return 0, nil }
 var other http.ResponseWriter
 var status int
 type text string
+type Flusher interface { Flush(); Missing() }
+type fake struct { http.ResponseWriter }
+func (*fake) Flush() { status++ }
 func (t text) String() string { status++; return "x" }
 func message() string { status++; return "x" }
 //lean:system
 func Run() {
 	counter := 0
+	var captured error
+	_ = captured
+	events := make(chan int)
+	base := context.Background()
+	_, _ = events, base
+	var captured2 *os.File
+	_ = captured2
 	m := http.NewServeMux()
 `)
 	first := strings.Count(src.String(), "\n") + 1

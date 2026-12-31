@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 839 of 11,123 declarations have mappings.
-The table counts 77 translations, 657 hand models and 105 entries with
-unknown results. In the survey below, 4,994 of 6,133 direct call sites
-target a mapped declaration (81.42%). Of those same 6,133 calls, 1,534
+With the pinned toolchain, 851 of 11,123 declarations have mappings.
+The table counts 77 translations, 657 hand models and 117 entries with
+unknown results. In the survey below, 5,035 of 6,133 direct call sites
+target a mapped declaration (82.09%). Of those same 6,133 calls, 1,534
 target entries marked exact after excluding known restrictions (25.01%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
@@ -48,8 +48,23 @@ Closed concrete metadata admits 18 more `reflect.TypeOf` calls and one
 One of the two `os.ProcessState.ExitCode` sites is restricted: it is not the
 promoted method of an `*exec.ExitError`.
 The one `io.MultiWriter` site is restricted: it gives a slice of writers.
-The README uses 3,899 sites (63.57%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode` and `io.MultiWriter` sites. Two restricted `hash.Hash.Write` calls
+The seven `sync.Pool.Get` and nine `sync.Pool.Put` sites are not supported
+either: the model covers only pools of arrays of numbers, and these pools (in
+chi, go-toml and logrus) hold structs, buffers or encoders. The scan does not
+mark them as restricted, so they were read by hand.
+Of 11 `os.Chdir` calls in urfave/cli, `needs -all` rejects the call in
+the function literal in `topRunAction` (internal/build/build.go:182).
+The other ten map to fresh error inputs. This says nothing about
+whether the surrounding functions translate.
+The models of `Host.lean` and `syscall.Getenv` map 14 sites, and 12 of them
+count: three `filepath.Glob`, two `exec.LookPath`, two `syscall.Getenv`, and one
+each of `debug.Stack`, `os.MkdirTemp`, `os.RemoveAll`, `runtime.NumCPU` and
+`runtime.Version`. The other two are the `os.Chmod` call in urfave/cli, whose
+mode is not a constant, and the `debug.Stack` call in a function literal in chi
+(middleware/recoverer.go:34). The scan does not mark them as restricted.
+The README uses 3,921 sites (63.93%) after subtracting the restricted
+`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`
+and `io.MultiWriter` sites and the 16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
 reflection metadata sites.
@@ -92,9 +107,9 @@ table. Percentages are truncated to two decimal places.
   restrictions. Use `go2lean needs -all` to check actual translation.
 
 For example, google/uuid v1.6.0 has 86 direct call sites in this scope.
-80 refer to mapped declarations, including two calls of `Write` through
+82 refer to mapped declarations, including two calls of `Write` through
 `hash.Hash` that the translator rejects. This does not establish that all
-77 other sites translate.
+80 other sites translate.
 
 ## Reproducing the survey
 

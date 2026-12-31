@@ -226,10 +226,17 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 	if c.seen[pos] {
 		return
 	}
+	beside := fl.readsBeside(w)
 	call, isCall := w.n.(ast.Expr)
-	isCall = isCall && w.elem && (!w.appends || w.call) && !isPlaceWrite(w)
+	// Also a call that writes only fields: a pointer to the same struct can be
+	// another argument (issue #1581).
+	isCall = isCall && (!w.appends || w.call) && !isPlaceWrite(w)
 	if c, ok := call.(*ast.CallExpr); ok && fl.t.isBuiltinAppend(c) {
 		isCall = false // append reads its arguments before it writes
+	}
+	if !w.appends && slices.ContainsFunc(beside, func(q besideRead) bool { return q.sees(p) }) {
+		fl.besideError(w, p)
+		return
 	}
 	for _, r := range s.sortedOf(p.v) {
 		for _, r := range []sharePair{r, r.flip()} {
@@ -257,10 +264,13 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 				// append(p.a, v) after a cut of p.a, which writes an element
 				// that the caller has (issue #980).
 				continue
+			case slices.ContainsFunc(beside, func(q besideRead) bool { return q.sees(r.b) }):
+				fl.besideError(w, r.b)
+				return
 			case ghost, later, isGlobalVar(u):
 			case fl.inout[u]:
 				// The caller gets it back.
-			case isCall && in(w.at, call) && usesVar(t, w.at, u):
+			case isCall && in(w.at, call) && fl.callHas(w.at, call, u):
 				// The call can read it.
 			case u.Pos() == token.NoPos:
 				if !fl.laterPass(r.b) {
@@ -278,6 +288,119 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 			return
 		}
 	}
+}
+
+func (fl *pairFlow) besideError(w writeAt, p sharePlace) {
+	fl.check.seen[fl.t.fset.Position(w.n.Pos())] = true
+	fl.t.unsupportedShared(w.n, "an append that writes the elements of "+fl.name(p)+", in a statement that also uses "+fl.name(p)+" out of the append: Go can read them after the write, and the model reads them before it (use two statements)", RuleHeap)
+}
+
+// besideRead is a place that a statement reads next to an append. header: only the
+// length or the capacity of the slice there.
+type besideRead struct {
+	sharePlace
+	header bool
+}
+
+// sees tells if the read can give an element of the slice at p. The header of the
+// slice at p is no element of it, but that of p[0] is.
+func (q besideRead) sees(p sharePlace) bool {
+	return q.v == p.v && comparablePaths(q.path, p.path) && (!q.header || len(q.path) > len(p.path))
+}
+
+// readsBeside gives the places that the statement of w reads out of w, if w is an
+// append: Go reads the arguments of the append before it writes, but the rest of the
+// statement can run after it, also on its left, because Go orders calls only (issue
+// #982). A function literal counts with all that it reads. A call on the left has run before, and what it read does not count if its
+// result holds no memory.
+func (fl *pairFlow) readsBeside(w writeAt) []besideRead {
+	c, ok := w.n.(*ast.CallExpr)
+	if !ok || !fl.t.isBuiltinAppend(c) && !fl.t.isStdAppend(c) {
+		return nil
+	}
+	var out []besideRead
+	lits := 0 // the function literals around n, which can run after the append
+	var visit func(n ast.Node) bool
+	indexes := func(x ast.Expr) { // the indexes of a place are reads of their own
+		ast.Inspect(x, func(m ast.Node) bool {
+			if i, ok := m.(*ast.IndexExpr); ok {
+				ast.Inspect(i.Index, visit)
+			}
+			return true
+		})
+	}
+	visit = func(n ast.Node) bool {
+		switch x := n.(type) {
+		case nil:
+			return false
+		case *ast.BlockStmt:
+			if lits == 0 {
+				return false
+			}
+		case *ast.FuncLit:
+			lits++
+			ast.Inspect(x.Body, visit)
+			lits--
+			return false
+		case *ast.AssignStmt:
+			// A target is no read. The one that gets the append, r[i] =
+			// append(r[i][:0], v), can have its memory. But a write to another
+			// element comes after the append.
+			for i, l := range x.Lhs {
+				p, ok := fl.place(l)
+				if !ok {
+					ast.Inspect(l, visit)
+					continue
+				}
+				indexes(l)
+				if refSteps(p.path) > 0 && !(len(x.Lhs) == len(x.Rhs) && ast.Unparen(x.Rhs[i]) == ast.Expr(c)) {
+					out = append(out, besideRead{p, false})
+				}
+			}
+			for _, r := range x.Rhs {
+				ast.Inspect(r, visit)
+			}
+			return false
+		case *ast.CallExpr:
+			if x == c {
+				return false
+			}
+			if isBuiltinCall(fl.t.info, x, "len") || isBuiltinCall(fl.t.info, x, "cap") {
+				if p, ok := fl.place(x.Args[0]); ok {
+					out = append(out, besideRead{p, true})
+					indexes(x.Args[0])
+					return false
+				}
+				return true
+			}
+			if tv := fl.t.info.Types[x.Fun]; lits == 0 && !tv.IsType() && !tv.IsBuiltin() && x.End() <= c.Pos() && !fl.resultHolds(x) {
+				return false
+			}
+		case ast.Expr:
+			if p, ok := fl.place(x); ok {
+				out = append(out, besideRead{p, false})
+				indexes(x)
+				return false
+			}
+		}
+		return true
+	}
+	ast.Inspect(w.at, visit)
+	return out
+}
+
+// resultHolds tells if a result of the call c can hold memory.
+func (fl *pairFlow) resultHolds(c *ast.CallExpr) bool {
+	ty := fl.t.typeOf(c)
+	if tuple, ok := ty.(*types.Tuple); ok {
+		for v := range tuple.Variables() {
+			if fl.holds(v.Type()) {
+				return true
+			}
+		}
+		return false
+	}
+	return ty != nil && fl.holds(ty)
 }
 
 // laterPass tells whether a later pass of a range loop over a value with no
@@ -308,6 +431,29 @@ func isPlaceWrite(w writeAt) bool {
 		return w.e == at.X
 	}
 	return false
+}
+
+// callHas tells whether the call in the statement at that writes its argument (or
+// receiver) w can read the memory of v: at uses v, other than in an argument of
+// that call whose type holds no memory. Go evaluates such an argument, b.n in
+// set(a, b.n), before the call.
+func (fl *pairFlow) callHas(at ast.Node, w ast.Expr, v *types.Var) bool {
+	t := fl.t
+	found := false
+	ast.Inspect(at, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && slices.ContainsFunc(t.inoutArgs(c), func(a ast.Expr) bool { return a == w }) {
+			found = found || usesVar(t, c.Fun, v)
+			for _, a := range c.Args {
+				found = found || mayHold(t.typeOf(a)) && usesVar(t, a, v)
+			}
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && t.info.Uses[id] == v {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func usesVar(t *translator, n ast.Node, v *types.Var) bool {
@@ -388,7 +534,7 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 			}
 			u := r.b.v
 			g, ghost := fl.ghostOf[u]
-			if ghost && fl.params[g] == r.a.v {
+			if ghost && fl.params[g] == fl.paramOf(r.a.v) || fl.paramOf(u) == fl.paramOf(r.a.v) && u != r.a.v {
 				continue // its own memory
 			}
 			if !ghost && !fl.inout[u] && !isGlobalVar(u) {
@@ -499,10 +645,9 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 	if fn == nil {
 		return
 	}
-	if t.shareSums == nil {
-		return
-	}
-	if sum, _ := t.shareSums.of(fn); sum == nil {
+	// shareSumOf computes the summaries if no function before this one did: the
+	// order of the declarations does not change what is refused (issue #1020).
+	if sum, _ := t.shareSumOf(fn); sum == nil {
 		return
 	} else if _, _, ok := selfShares(sum); !ok {
 		return
