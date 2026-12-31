@@ -860,6 +860,7 @@ type translator struct {
 	// parameters (trustedbody.go), if the package has a trusted function.
 	paramUses map[*types.Func][]memUse
 	writers   map[*types.Func]bool             // findWriters (trustedgive.go)
+	stateful  map[*types.Func]bool             // findStateful (trustedstateful.go)
 	typeArgs  bool                             // there, a type parameter can be a function type
 	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
 	// openMethods is of opensMethod.
@@ -1487,8 +1488,9 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findSummaries()
 				dt.findParamUses()
 				dt.findWriters()
+				dt.findStateful()
 				for fn, sum := range dt.sums {
-					sum.uses, sum.writer = dt.paramUses[fn], dt.writers[fn]
+					sum.uses, sum.writer, sum.stateful = dt.paramUses[fn], dt.writers[fn], dt.stateful[fn]
 					sums[funcKey(fn)] = sum
 				}
 				dt.findInputs(dt.funcDecls(), nil)
