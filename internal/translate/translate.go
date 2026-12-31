@@ -900,6 +900,7 @@ type translator struct {
 	forging      map[*types.Func]forged          // forges
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
 	lateFuncs    map[*types.Func]bool            // of findLateFuncs
+	findingLate  bool                            // findLateFuncs runs
 	readerGivers map[*types.Func]bool            // of givesReader
 	acquiring    map[*types.Func]bool            // of acquires
 	waiting      map[bool]map[*types.Func]string // of canWaitIf

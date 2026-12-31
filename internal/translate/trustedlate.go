@@ -25,6 +25,7 @@ func (b *bodyFlow) findLate() {
 		b.late = append(b.late, lateCode{from: b.fd.Body.Pos(), to: b.fd.Body.End()})
 	}
 	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		b.findHooks(n)
 		switch n := n.(type) {
 		case *ast.GoStmt:
 			if b.joined(n, n.Call) {
@@ -319,6 +320,8 @@ func (t *translator) libraryLate(c *ast.CallExpr) []*types.Func {
 func (t *translator) findLateFuncs() {
 	if t.lateFuncs == nil {
 		t.lateFuncs = map[*types.Func]bool{}
+		t.findingLate = true
+		defer func() { t.findingLate = false }()
 		calls := map[*types.Func][]*types.Func{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
@@ -858,6 +861,9 @@ func (b *bodyFlow) lateLocals() bool {
 		if isGlobalVar(v) || v.IsField() || slices.Contains(params, v) || v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() {
 			continue // param and stateUse have these
 		}
+		if isHookType(v.Type()) || b.isHookParam(v) {
+			continue // a client of the body, where what is in it counts, or a value of the library
+		}
 		writes, given := false, b.results[v] && holdsVisible(v.Type())
 		stored := false // the writes of a value that the body gives to the library
 		for _, id := range ids {
@@ -878,6 +884,9 @@ func (b *bodyFlow) lateLocals() bool {
 			}
 			use = b.memory(id, flowState{})
 			writes = writes || use&usedLater != 0
+			if b.inHook(v) {
+				use &^= usedResult | usedHidden | opaqueResult // a result of the literal, for the library
+			}
 			given = given || use&(usedResult|usedHidden|usedKeep|opaqueResult) != 0
 		}
 		if stored && given || writes && (given || !b.declaredIn(v) && holdsVisible(v.Type()) && !b.isFresh(v)) {

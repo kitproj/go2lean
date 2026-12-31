@@ -185,6 +185,7 @@ type bodyFlow struct {
 	escapes    map[*ast.FuncLit]int // see litRuns
 	readers    uint8                // see reachesReader
 	lateNames  uint8                // see namesLate
+	hooks      bool                 // see hook
 	// given are the parameters with a function of the translated code, which writes nothing
 	// (bodyWrites), and follows the variables that gives looks at.
 	given   []*types.Var
@@ -1634,7 +1635,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use &^ bothKinds, use & bothKinds
 	}
-	if b.runsLate(fn) {
+	if b.runsLate(fn) || b.runsHook(c, fn, e) {
 		return usedWrite | usedLater, 0
 	}
 	if use = b.callsBack(c, e, st, flow); use&usedKeep != 0 {
