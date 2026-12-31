@@ -226,6 +226,20 @@ func (h *httpHandlerReads) captured(obj types.Object) bool {
 	return ok && !isGlobalVar(v) && v.Pkg() == h.t.pkg && (v.Pos() < h.lit.Pos() || h.lit.End() <= v.Pos())
 }
 
+// chain adds r to the reads of chain, after the lookups of its nodes. A lookup
+// can be in the section of another node, whose lookup comes first, and so on. If
+// one were not there, its node would stay nil, and the goroutine would end before
+// the reads after it.
+func (h *httpHandlerReads) chain(chain []*httpRun, r *httpRun) []*httpRun {
+	for _, n := range r.uses {
+		// nil: the lookup is no read, which body reports.
+		if d := h.nodes[n]; d != nil && d != r && !slices.Contains(chain, d) {
+			chain = h.chain(chain, d)
+		}
+	}
+	return append(chain, r)
+}
+
 // httpReads makes the function of the goroutine that does the reads of each
 // handler that has some, and gives them in the order of the code.
 func (t *translator) httpReads(servers []*sysHTTPServer) []*ast.FuncDecl {
@@ -248,14 +262,28 @@ func (t *translator) httpReads(servers []*sysHTTPServer) []*ast.FuncDecl {
 				if used[r] {
 					continue // it is in the chain of the read that uses its node
 				}
-				var chain []*httpRun
-				for _, n := range r.uses {
-					// nil: the lookup is no read, which body reports.
-					if d := h.nodes[n]; d != nil && !slices.Contains(chain, d) {
-						chain = append(chain, d)
+				chains = append(chains, h.chain(nil, r))
+			}
+			// A read in no chain, or before the lookup of its node, would be
+			// lost, and with it a race. chain gives neither: refuse them anyway.
+			done := map[*httpRun]bool{}
+			for _, chain := range chains {
+				found := map[types.Object]bool{}
+				for _, r := range chain {
+					ok := true
+					for _, n := range r.uses {
+						ok = ok && found[n]
 					}
+					for a := range r.finds {
+						found[h.defined(a.Lhs[0])] = true
+					}
+					done[r] = done[r] || ok
 				}
-				chains = append(chains, append(chain, r))
+			}
+			for _, r := range runs {
+				if !done[r] {
+					t.unsupported(r.list[0], "this HTTP handler statement (a read of a node that the model cannot follow)")
+				}
 			}
 			if len(chains) == 0 {
 				continue

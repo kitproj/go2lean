@@ -13,6 +13,7 @@ import (
 // deadlock of the rest of the program does not hide behind the requests.
 func TestHTTPHandlerReads(t *testing.T) {
 	const find = `k := r.PathValue("k"); e, ok := table[k]; if !ok { http.Error(w, "no", 404); return }; `
+	const nested = `e := table["a"]; e.mu.RLock(); f := table["b"]; e.mu.RUnlock(); `
 	const locked = `mu.Lock(); n := c.n; mu.Unlock(); fmt.Fprintf(w, "%d", n)`
 	for _, tc := range []struct {
 		name, handler, before, after string
@@ -40,6 +41,11 @@ func TestHTTPHandlerReads(t *testing.T) {
 		{name: "node that the map lost", handler: `mu.Lock(); e := table["a"]; mu.Unlock(); n := e.n; fmt.Fprintf(w, "%d", n)`, after: `mu.Lock(); old := table["a"]; table["a"] = loose; mu.Unlock(); if old != nil { old.n = 7 }`, raced: true},
 		{name: "node that nobody finds", handler: `mu.Lock(); e := table["a"]; mu.Unlock(); e.mu.RLock(); n := e.n; e.mu.RUnlock(); fmt.Fprintf(w, "%d", n)`, after: `mu.Lock(); table["a"] = nil; mu.Unlock()`},
 		{name: "section with no read", handler: `mu.Lock(); e := table["a"]; mu.Unlock(); e.mu.RLock(); e.mu.RUnlock(); fmt.Fprintf(w, "x")`, after: `mu.Lock(); table["a"] = nil; mu.Unlock()`},
+		{name: "node found in the section of a node", handler: nested + `x := f.n; fmt.Fprintf(w, "%d", x)`, after: `other.n = 7`, raced: true},
+		{name: "other field of a node found in a section", handler: nested + `x := f.n; fmt.Fprintf(w, "%d", x)`, after: `other.s = "x"`},
+		{name: "map read in the section of a node", handler: nested + `x := f.n; fmt.Fprintf(w, "%d", x)`, after: `table["c"] = loose`, raced: true},
+		{name: "read in the section of a node", handler: `e := table["a"]; e.mu.RLock(); y := e.n; f := table["b"]; e.mu.RUnlock(); x := f.ok; fmt.Fprintf(w, "%d %t", y, x)`, after: `c.n = 7`, raced: true},
+		{name: "third node", handler: nested + `f.mu.RLock(); g := table["a"]; f.mu.RUnlock(); x := g.n; fmt.Fprintf(w, "%d", x)`, after: `c.n = 7`, raced: true},
 		{name: "second handler", handler: `s := c.s; fmt.Fprintf(w, "%s", s) }); m.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) { n := c.n; fmt.Fprintf(w, "%d", n)`, after: `c.n = 1`, raced: true},
 		{name: "locked", handler: locked, before: `go func() { mu.Lock(); c.n = 1; mu.Unlock() }()`, after: `mu.Lock(); c.n++; mu.Unlock()`},
 		{name: "read lock", handler: `c.mu.RLock(); n := c.n; s := c.s; c.mu.RUnlock(); fmt.Fprintf(w, "%d %s", n, s)`, after: `c.mu.Lock(); c.n = 1; c.s = "x"; c.mu.Unlock()`},
