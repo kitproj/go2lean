@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"maps"
 	"slices"
@@ -99,6 +100,42 @@ func (f *funcCtx) checkTrustedErrorWrites() {
 			what+": the model of an error is a value, so the caller would keep the old one (issue #1392)",
 			"Only read the error, or give back a new one.")
 	}
+}
+
+// writesRecovered tells if the call c is a recover(), and the body can write the memory of its
+// value, keep it, or give it back as memory. The body can still read the value, panic with it
+// again, and give it back as an error.
+func (b *bodyFlow) writesRecovered(c *ast.CallExpr) bool {
+	const bad = usedWrite | usedAppend | opaqueWrite | usedKeep | usedResult | usedLater | usedGiven
+	if !isBuiltinCall(b.t.info, c, "recover") {
+		return false
+	}
+	writes := func(e ast.Expr) bool { return b.memory(e, flowState{shared: true})&bad != 0 }
+	if as, ok := b.parent[c].(*ast.AssignStmt); ok && as.Tok == token.DEFINE && len(as.Lhs) == 1 {
+		if v, ok := b.t.info.ObjectOf(as.Lhs[0].(*ast.Ident)).(*types.Var); ok {
+			return slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
+				again, ok := b.parent[id].(*ast.CallExpr)
+				return !(ok && isBuiltinCall(b.t.info, again, "panic")) && writes(id)
+			})
+		}
+	}
+	return writes(c)
+}
+
+// checkTrustedRecover rejects a trusted function that can write the memory of a value that it
+// recovers, itself or in a function that it calls (issue #1419). Translated code can panic
+// with an error that has memory, such as a pointer or a function that gives a slice, and that
+// code can still read the memory: the model does not see the write. A panic with memory that
+// is not in an error is an error itself (unseenmemory.go).
+func (f *funcCtx) checkTrustedRecover() {
+	u := f.t.trustedState(f.fd)
+	if u == nil || !u.thrown {
+		return
+	}
+	what := "the //lean:trusted function " + f.fd.Name.Name + " can write the memory of a value that it recovers, or keep it or give it back"
+	f.t.unsupportedFix(f.fd, what,
+		what+": the code that panics can have this memory too, and the model does not see the write (issue #1419)",
+		"Only read the value, or copy what you need from it.")
 }
 
 // namedByTranslated tells if code other than the body of a trusted function names fn, or if

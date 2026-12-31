@@ -14,6 +14,8 @@ input.go:45:1: unsupported: the //lean:trusted function TextKey can put the memo
     Give a copy, or give the numbers that the caller needs.
 input.go:48:1: unsupported: the //lean:trusted function TextPanic can put the memory of its parameter b, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
     Give a copy, or give the numbers that the caller needs.
+input.go:48:1: unsupported: the //lean:trusted function TextPanic can write the memory of a value that it recovers, or keep it or give it back: the code that panics can have this memory too, and the model does not see the write (issue #1419)
+    Only read the value, or copy what you need from it.
 input.go:54:1: unsupported: the //lean:trusted function Bytes can put the memory of its parameter s, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe
     Give a copy, or give the numbers that the caller needs.
 input.go:57:1: unsupported: the //lean:trusted function BytesCast can put the memory of its parameter s, with another type, in its result: the model does not see that a later write to one changes the other, since values of two types share no memory without unsafe

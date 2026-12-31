@@ -56,9 +56,12 @@ type stateUse struct {
 	// waited: it has a goroutine that writes, and waits for it unless it
 	// panics. recovers: it can go on after a panic of the code that it calls.
 	waited, recovers bool
-	early            []*types.Func // the functions of endsEarly
-	recv, arg        memUse        // what a method can do with its receiver and its first argument (paramUses)
-	reads            bool          // it can run assembly with a //lean:reads line (checkReads)
+	// thrown: it can write the memory of a value that it recovers, or keep the memory
+	// (writesRecovered).
+	thrown    bool
+	early     []*types.Func // the functions of endsEarly
+	recv, arg memUse        // what a method can do with its receiver and its first argument (paramUses)
+	reads     bool          // it can run assembly with a //lean:reads line (checkReads)
 	// runs are the libraries whose registered code it can run (registered.go).
 	runs library
 	// held: it writes memory that a package-level variable of the program points to, or that
@@ -94,8 +97,9 @@ func (u *stateUse) addFlags(o *stateUse) bool {
 	u.input, u.late, u.lateResult = u.input || o.input, u.late || o.late, u.lateResult || o.lateResult
 	u.waited, u.recovers, u.reads = u.waited || o.waited, u.recovers || o.recovers, u.reads || o.reads
 	u.runs |= o.runs
+	u.thrown = u.thrown || o.thrown
 	u.held, u.funcs = u.held || o.held, u.funcs || o.funcs
-	return u.funcs != was.funcs || u.held != was.held || u.runs != was.runs || u.reads != was.reads || u.input != was.input || u.late != was.late || u.lateResult != was.lateResult || u.waited != was.waited || u.recovers != was.recovers
+	return u.thrown != was.thrown || u.funcs != was.funcs || u.held != was.held || u.runs != was.runs || u.reads != was.reads || u.input != was.input || u.late != was.late || u.lateResult != was.lateResult || u.waited != was.waited || u.recovers != was.recovers
 }
 
 // Two elements of stateUse.dynamic: each method, and the ones of
@@ -366,6 +370,7 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 			}
 		case *ast.CallExpr:
 			t.argsState(u, n)
+			u.thrown = u.thrown || b.writesRecovered(n)
 		case *ast.AssignStmt:
 			if slices.ContainsFunc(n.Lhs, b.outsidePlace) {
 				for _, r := range n.Rhs {
