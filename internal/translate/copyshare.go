@@ -382,6 +382,9 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 		if !always && f.fd != nil && sc.lc.body == f.fd.Body && f.pairsFollowCopy(at) && f.storesParam(e) {
 			return // the pairs follow it (checkLeave)
 		}
+		if !always && f.fd != nil && sc.lc.body == f.fd.Body && f.pairsFollowCopy(at) && sc.inNew(dst) && f.isPointerParam(e) {
+			return // as in a literal, v := &T{f: p}: the pairs follow it
+		}
 		rule := sc.storeRule(e, res, at, dst, outer)
 		pos := t.fset.Position(e.Pos())
 		if rule == "" || seen[pos] {
@@ -558,6 +561,35 @@ func (t *translator) permutes(a *ast.AssignStmt) bool {
 		count[k]--
 	}
 	return true
+}
+
+// inNew tells whether the target dst of an assignment is a field of a local that
+// holds new memory: v.f.
+func (sc *sharedCopies) inNew(dst ast.Expr) bool {
+	sel, ok := dst.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, _ := sc.lc.f.t.info.Uses[id].(*types.Var)
+	if v == nil || sc.lc.params[v] || sc.lc.f.isParamVar(v) || !sc.lc.declared(v) {
+		return false
+	}
+	ok, _ = sc.newLocal(v)
+	return ok
+}
+
+// isPointerParam tells whether e is a parameter that is a pointer.
+func (f *funcCtx) isPointerParam(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, _ := f.t.info.Uses[id].(*types.Var)
+	return v != nil && f.isParamVar(v) && isPointerType(v.Type())
 }
 
 // newLocal tells whether the local v of the body holds new memory: its

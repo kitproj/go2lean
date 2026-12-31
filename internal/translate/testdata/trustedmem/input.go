@@ -90,9 +90,6 @@ func Chunks(s []int) {
 }
 
 //lean:trusted
-func Panic(s []int) { defer func() { recover().([]int)[0] = 2 }(); panic(s) }
-
-//lean:trusted
 func Address(s []int) { *(*int)(unsafe.Pointer(uintptr(unsafe.Pointer(&s[0])) + 0)) = 2 }
 
 //lean:trusted

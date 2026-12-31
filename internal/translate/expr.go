@@ -1193,8 +1193,26 @@ func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 // panicValue gives the GoError of a call of panic. Its message is the text of
 // a constant string, except one that starts as StopPrefix, which run-diff
 // reads as a recursion that the model does not know.
+//
+// The model does not have the value, so nothing translates the argument. An error with a
+// function in it is an error here as it is elsewhere (errTypeProblem): a //lean:trusted
+// function can recover it, and write the memory that the function gives (issue #1419).
 func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 	msg := "panic"
+	ast.Inspect(c, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		if !ok || !f.t.info.Types[e].IsValue() {
+			return true
+		}
+		if ty := f.t.typeOf(e); !types.IsInterface(ty) && f.t.isErrorType(ty) && holdsFuncOnly(ty) {
+			const what = "a panic with an error that has a function in it"
+			f.t.unsupportedFix(e, what,
+				what+": a //lean:trusted function can recover it and write the memory that the function gives, and the model does not see the write (issue #1419)",
+				"Give the error what the function gives, or a string.")
+			return false
+		}
+		return true
+	})
 	if len(c.Args) == 1 {
 		if v := f.t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
 			if s := constant.StringVal(v); !strings.HasPrefix(s, StopPrefix) {
