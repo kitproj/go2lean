@@ -154,14 +154,26 @@ def by_count(group, extra, t):
     return reach(t, len(group) + extra - len(proved(group, t)), rate)
 
 
-def by_gap(group, extra_gap, t):
-    """Slow: the gaps of all the libraries proved so far, since the first one."""
-    days = (t - FIRST).total_seconds() / 86400
-    if days < 3:
-        return None
-    rate = sum(c["gap"] for c in proved(libraries, t)) / days
+def gap_closed(t):
+    """The gaps that count for the slow rate, and the days since the first proof.
+
+    Two libraries do not count. The clock starts when the first one was proved, so
+    the work on it is not in the days. And the one with the largest gap must not
+    decide the date: it is a slow case only if one good day can't move it far.
+    """
+    after = [c["gap"] for c in proved(libraries, t) if proved_at[c["name"]] > FIRST]
+    return sum(after) - max(after, default=0), (t - FIRST).total_seconds() / 86400
+
+
+def gap_open(group, extra_gap, t):
     done = {c["name"] for c in proved(group, t)}
-    return reach(t, sum(c["gap"] for c in group if c["name"] not in done) + extra_gap, rate)
+    return sum(c["gap"] for c in group if c["name"] not in done) + extra_gap
+
+
+def by_gap(group, extra_gap, t):
+    """Slow: by the size of the gaps, at the rate since the first proof."""
+    closed, days = gap_closed(t)
+    return reach(t, gap_open(group, extra_gap, t), closed / days) if days >= 3 else None
 
 
 def lines(value, goal, sign, t):
@@ -189,8 +201,14 @@ def estimate(t):
 
 
 E = estimate(NOW)
-BY_COUNT = "each library that is left, and Kit, takes as long as a library did in the last 7 days."
-BY_GAP = f"the work goes by the size of the gap, at the rate since the first library was proved on {FIRST.day} {FIRST:%B %Y}. The gap is the number of places in the whole library that {NAME} can't translate. A headline theorem doesn't need all of them, so this can be too late."
+COUNT_7 = len(proved(libraries, NOW)) - len(proved(libraries, NOW - timedelta(7)))
+COUNT_LEFT = len(mvp) - len(proved(mvp, NOW)) + KIT_LEFT
+BY_COUNT = f"each project that is left takes as long as a library did in the last 7 days. {COUNT_7} in 7 days, and {COUNT_LEFT} are left."
+BY_GAP = f"the work goes by the size of the gap, at the rate since the first library was proved on {FIRST.day} {FIRST:%B %Y}. The gap is the number of places in the whole library that {NAME} can't translate. Two libraries do not count for the rate: the first one, because its work was before that day, and the one with the largest gap, so that one good day does not decide the date. "
+closed, days_gone = gap_closed(NOW)
+if closed:
+    BY_GAP += f"{closed:,} in {days_gone:.1f} days is {closed / days_gone:.1f} a day, and {gap_open(mvp, KIT_GAP, NOW):,} is left. "
+BY_GAP += "It can be too late, because a headline theorem doesn't need the whole gap. It can be too early, because the large libraries need things that no library so far has needed."
 methods = (BY_COUNT, BY_GAP) if E["mvp"][0] == by_count(mvp, KIT_LEFT, NOW) else (BY_GAP, BY_COUNT)
 
 # ------------------------------------------------------------------------- html
@@ -368,6 +386,10 @@ for item, today, goal, met in items:
 
 names = dict(libraries="the libraries", unsound="the wrong translations", calls="the standard library")
 never = [names[k] for k in names if not E[k][0]]
+week_ago = NOW - timedelta(7)
+ga_parts = (f"The libraries: {date(E['libraries'][0])}. "
+            f"The wrong translations: {date(E['unsound'][0])} ({open_unsound(week_ago)} were open 7 days ago, and {open_unsound(NOW)} are open now). "
+            f"The standard library: {date(E['calls'][0])} ({calls(week_ago) or 0:,} calls 7 days ago, {calls(NOW):,} now, and {CALLS_GOAL:,} is the target).")
 ga_why = f"<strong>Today there is no first date</strong>, because {' and '.join(never)} did not come closer to the target in the last 7 days, or in the last 14." if never else ""
 
 days = []
@@ -404,10 +426,10 @@ page("progress.html", f"{NAME}: progress", f"""
 <p class="note"><strong>These are straight lines through a few days of history, and not a plan.</strong> The easiest libraries go first, so the first date is too early if the large ones take longer, and they should.</p>
 <ul><li><strong>MVP, first date:</strong> {methods[0]}</li>
 <li><strong>MVP, last date:</strong> {methods[1]}</li>
-<li><strong>GA:</strong> the latest of the first dates for all {len(libraries)} libraries and Kit, the wrong translations and the standard library. {ga_why} There is no last date, because {count['Not known']} items of GA are not measured, and most of the areas are estimates.</li></ul>
+<li><strong>GA:</strong> the latest of the first dates for all {len(libraries)} libraries and Kit, the wrong translations and the standard library, each at its speed of the last 7 or 14 days. {ga_parts} {ga_why} There is no last date, because {count['Not known']} items of GA are not measured, and most of the areas are estimates.</li></ul>
 <h3>What must go right for the MVP dates</h3><ul>{''.join(f'<li>{n}</li>' for n in needs)}</ul>
 <h3>How the estimates moved</h3>
-<p>Each row is what this page would have said on that day, with the list and the gaps of today. An easier library in the list makes the dates of all rows earlier.</p>
+<p>Each row is what this page would have said on that day, with the list and the gaps of today. An easier library in the list makes the dates of all rows earlier. We changed the rule for the last date on 31 December 2026, because one library had moved it from August to April. All rows use the new rule.</p>
 {table(['Day', 'MVP', 'MVP, first', 'MVP, last', 'GA, first', 'GA, measured items only, last'], history)}
 <h2>GA: {count['Yes']} items met, {count['No']} not met, {count['Not known']} not known</h2>
 <p>GA is the remainder: the other {len(rest)} libraries, and the bar in {issue(255)}. An “estimate” is a number in the README that nothing measures, so “met” means only that the estimate is at its target. “By hand” is from the status comment there, edited on {date(when(status['at']))}.</p>
@@ -436,10 +458,10 @@ page("progress.html", f"{NAME}: progress", f"""
 # ----------------------------------------------------------- page: the libraries
 
 nightly = load("nightly.json")
-job = next((j["conclusion"] for j in nightly["jobs"] if j["name"] == "google-uuid"), None)
-run = f'<a href="{URL}/actions/runs/{nightly["id"]}">nightly run of {date(when(nightly["at"]))}</a>'
+job = next((j for j in nightly["jobs"] if j["name"] == "google-uuid"), None) or die("the nightly run has no job google-uuid, which checks the libraries")
+run = f'<a href="{esc(job["html_url"])}">nightly run of {date(when(nightly["at"]))}</a>'
 # One job checks all the libraries, so a failure does not say which one failed.
-result = f"The {run} checked it, and passed." if job == "success" else f"The {run} checks all the libraries together, and it did not pass."
+result = f"The {run} checked it, and passed." if job["conclusion"] == "success" else f"The {run} checks all the libraries together, and it did not pass."
 
 
 def in_nightly(name):
