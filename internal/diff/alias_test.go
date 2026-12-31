@@ -636,6 +636,7 @@ func TestAliasing(t *testing.T) {
 	cases = append(cases, awCases()...)
 	cases = append(cases, holdCases()...)
 	cases = append(cases, nilParamCases()...)
+	cases = append(cases, storeNewCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -789,6 +790,19 @@ func TestAliasing(t *testing.T) {
 	// error, and one that only reads is not (issue #1624).
 	for _, c := range cases {
 		if strings.HasPrefix(c.name, "np_") && rejected[c.name] != !strings.HasSuffix(c.name, "_read") {
+			t.Errorf("%s: rejected is %v", c.name, rejected[c.name])
+		}
+	}
+	// A parameter in a new struct: a caller that only reads is accepted, also if the
+	// function writes through the new struct, and one that writes one of the two names
+	// is not (#1566).
+	for _, c := range cases {
+		parts := strings.Split(c.name, "_")
+		if parts[0] != "sn" || parts[3] != "none" {
+			continue
+		}
+		want := parts[1] != "old" && (parts[2] == "through" || parts[2] == "before") && parts[4] == "read"
+		if rejected[c.name] == want {
 			t.Errorf("%s: rejected is %v", c.name, rejected[c.name])
 		}
 	}

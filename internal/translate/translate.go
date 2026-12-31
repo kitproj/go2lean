@@ -486,6 +486,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	// A write through a pointer that a new struct holds comes before the store
+	// (storenew.go).
+	if undo := lowerStoreInNew(info, files); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
+	}
 	// An embedded struct is a field with a name (embed.go), before any analysis.
 	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
 	if undoEmbeds != nil {
