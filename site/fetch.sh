@@ -30,6 +30,6 @@ gh api "$R/issues/1468" --jq '{at:.updated_at,body}' > "$out/order.json"
 # The last nightly run of main that ended, and its job that runs make corpus.
 gh api "$R/actions/workflows/nightly-corpus.yml/runs?branch=main&status=completed&per_page=1" --jq \
   '.workflow_runs[0]|{id,at:.created_at,sha:.head_sha}' > "$out/run"
-gh api "$R/actions/runs/$(jq .id "$out/run")/jobs" --jq '[.jobs[]|{name,conclusion}]' > "$out/jobs"
+gh api "$R/actions/runs/$(jq .id "$out/run")/jobs" --jq '[.jobs[]|{name,conclusion,html_url}]' > "$out/jobs"
 jq -s '.[0]+{jobs:.[1]}' "$out/run" "$out/jobs" > "$out/nightly.json"
 rm "$out/run" "$out/jobs"
