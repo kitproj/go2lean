@@ -608,9 +608,9 @@ func blankInside(ty types.Type) bool {
 }
 
 // rangeList translates for i, v := range x for a slice or an array x. Go
-// computes x once, and reads each element when its iteration starts. The
-// model reads x in each iteration, which is the same if the loop does not
-// change x and no other goroutine can.
+// computes x once, and reads each element when its iteration starts. For a
+// local we can repeat x if the loop cannot change it. For a shared map
+// entry we keep the original length and read each element from the cell.
 func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	t := sf.t
 	if s.Tok == token.ASSIGN {
@@ -619,10 +619,13 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		return
 	}
 	var x string
+	var read func() string
 	if sf.owned(s.X) {
 		tmp := sf.tmp()
 		sf.assignTo(tmp, s.X, s)
 		x = fmt.Sprintf("(.var %d)", tmp)
+	} else if first, next := sf.sharedEntryRange(s); next != nil {
+		x, read = first, next
 	} else {
 		obj, ok := sf.localRoot(s.X)
 		if !ok {
@@ -710,6 +713,9 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		sf.emit(s, fmt.Sprintf(".assign %d (.var %d)", key, i))
 	}
 	if v >= 0 {
+		if read != nil {
+			x = read()
+		}
 		sf.emit(s, fmt.Sprintf(".assign %d (.index %s (.var %d))", v, x, i))
 	}
 	sf.loops = append(sf.loops, loopLabels{brk: end, cont: cont})

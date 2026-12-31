@@ -386,10 +386,20 @@ for item, today, goal, met in items:
 
 names = dict(libraries="the libraries", unsound="the wrong translations", calls="the standard library")
 never = [names[k] for k in names if not E[k][0]]
-week_ago = NOW - timedelta(7)
+
+
+def since(value, goal, sign, first):
+    """The number at the start of the window, 7 or 14 days, that gives the date."""
+    for w in (7, 14):
+        was = value(NOW - timedelta(w))
+        if was is not None and (first is None or reach(NOW, (goal - value(NOW)) * sign, (value(NOW) - was) * sign / w) == first):
+            return f"{w} days ago: {was:,}"
+    return "7 days ago: not known"
+
+
 ga_parts = (f"The libraries: {date(E['libraries'][0])}. "
-            f"The wrong translations: {date(E['unsound'][0])} ({open_unsound(week_ago)} were open 7 days ago, and {open_unsound(NOW)} are open now). "
-            f"The standard library: {date(E['calls'][0])} ({calls(week_ago) or 0:,} calls 7 days ago, {calls(NOW):,} now, and {CALLS_GOAL:,} is the target).")
+            f"The wrong translations: {date(E['unsound'][0])} ({since(open_unsound, 0, -1, E['unsound'][0])}, now: {open_unsound(NOW)}, target: 0). "
+            f"The standard library: {date(E['calls'][0])} ({since(calls, CALLS_GOAL, 1, E['calls'][0])}, now: {calls(NOW):,}, target: {CALLS_GOAL:,} calls).")
 ga_why = f"<strong>Today there is no first date</strong>, because {' and '.join(never)} did not come closer to the target in the last 7 days, or in the last 14." if never else ""
 
 days = []
@@ -496,6 +506,7 @@ FINDINGS = [  # issue, project, what happens, links to the project
     (1590, "joho/godotenv v1.5.1", "Variable expansion has no size limit, so a short <code>.env</code> text can ask for a lot of memory. Our proof has a condition for it.", [("issue 310", "joho/godotenv/issues/310"), ("fix 311", "joho/godotenv/pull/311")]),
     (1591, "Masterminds/semver v3.5.0", "<code>New</code> does not check the prerelease, and can make two versions that are each less than the other: <code>1.0.0-1</code> and <code>1.0.0-01</code>. The versions that <code>NewVersion</code> returns are not affected.", [("issue 338", "Masterminds/semver/issues/338"), ("fix 331", "Masterminds/semver/pull/331"), ("fix 339", "Masterminds/semver/pull/339")]),
     (1611, "Masterminds/semver v3.5.0", "The constraints <code>&lt;=*</code>, <code>^*</code> and <code>!=*</code> compare with 0.0.0. So <code>&lt;=*</code> refuses 1.2.3. The project had fixes for all three open before our report.", [("issue 317", "Masterminds/semver/issues/317"), ("fix 316", "Masterminds/semver/pull/316"), ("fix 334", "Masterminds/semver/pull/334"), ("fix 335", "Masterminds/semver/pull/335")]),
+    (1644, "hashicorp/go-version v1.9.0", "<code>Compare</code> is not an order for all versions: <code>1.0.0-a</code> is less than <code>1.0.0-a.1</code>, which is less than <code>1.0.0-a.b</code>, which is less than <code>1.0.0-a</code>. So the result of a sort can depend on the order of the input. Our theorem is for the versions where it is an order.", []),
     (1612, "dustin/go-humanize v1.1.0", "<code>ParseBytes</code> refuses what <code>IBytes</code> writes for the largest <code>uint64</code>, <code>16 EiB</code>, because the text is rounded up. The package does not promise that this works, so the fix is a line in its documentation.", [("issue 210", "dustin/go-humanize/issues/210"), ("fix 211", "dustin/go-humanize/pull/211")]),
     (759, "joho/godotenv v1.5.1", "<code>Unmarshal</code> does not give back each value that <code>Marshal</code> writes. A value that ends in a backslash gives an error, and <code>007</code> comes back as <code>7</code>.", []),
     (749, "emirpasic/gods v1.18.1", "In <code>circularbuffer</code>, the value after a dequeued <code>nil</code> is lost.", []),

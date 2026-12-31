@@ -139,7 +139,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
 | [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
 | [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
-| [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2`. **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
+| [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2` (the parts after the first dot are numbers, with no leading zero, below 2^63). **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
 | [`iancoleman/strcase`](corpus/iancoleman-strcase/README.md) v0.3.0 | On a string of at most 2^39 bytes, `ToSnake` never panics and always ends. It changes only the case of ASCII letters, the separators (space, `_`, `-`, `.`) and the white space at the two ends. Nothing about where the `_` go, or about `ToCamel` |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
@@ -264,7 +264,7 @@ Still to do:
 
   - two loops over one map have the same order in the model, so `First(m) == First(m)` has a proof, and is false in Go ([#953](https://github.com/kitproj/go2lean/issues/953))
 
-  - a `//lean:trusted` function that waits, in a form that go2lean does not see, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
 ### Errors
 
@@ -385,6 +385,8 @@ Supported:
 - values: strings, structs, arrays, slices and maps, with one owner each
 
 - maps of pointers to structs, with the identity and the nil of each pointer
+
+- `range` over a slice in a shared map field (`d.Parents[k]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
 
@@ -639,8 +641,6 @@ Still to do:
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
-
-  - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
 
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
 
