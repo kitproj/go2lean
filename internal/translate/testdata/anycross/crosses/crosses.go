@@ -1,5 +1,5 @@
-// Package reject gives an any to package dep, or takes one from it (issue #1618).
-package reject
+// Package crosses gives an any to package dep, and takes one from it (issue #1618).
+package crosses
 
 import "example.com/anycross/dep"
 
@@ -33,7 +33,7 @@ func First(n int) bool {
 
 func Compared(n int) bool { return dep.Give(n) != nil }
 
-// The other call on the right side is not the one that _ drops.
+// A call that gives an any in one that takes it.
 func Inner(n int) {
 	_ = dep.Is(dep.Give(n))
 	_ = dep.Give(n) == nil

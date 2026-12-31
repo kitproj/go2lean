@@ -91,10 +91,6 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
-	// unusedCall is the call of an assignment such as _, x = f(), and
-	// unusedResults tells which of its results nothing uses.
-	unusedCall    *ast.CallExpr
-	unusedResults []bool
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -804,7 +800,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
-	if !t.checkGenericCall(call, fn, func(int) bool { return true }) {
+	if !t.checkGenericCall(call, fn) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -1689,14 +1685,6 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
-	}
-	if len(s.Rhs) == 1 {
-		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
-		f.unusedResults = nil
-		for _, l := range s.Lhs {
-			id, ok := l.(*ast.Ident)
-			f.unusedResults = append(f.unusedResults, ok && id.Name == "_")
-		}
 	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.

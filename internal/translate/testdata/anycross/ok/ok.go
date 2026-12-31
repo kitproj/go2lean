@@ -1,4 +1,4 @@
-// Package ok uses package dep with no any that crosses.
+// Package ok uses an any of package dep in a type argument, and drops one.
 package ok
 
 import "example.com/anycross/dep"
