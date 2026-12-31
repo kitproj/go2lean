@@ -103,6 +103,9 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 	addr := map[types.Object]bool{}
 	captured := map[types.Object]bool{}
 	part := map[types.Object]bool{} // a part of the variable is assigned
+	// The parameters that are a struct value, and that a function literal uses.
+	values := map[types.Object]bool{}
+	t.sysGoParams(order)
 	// root gives the variable that a field or an element is a part of.
 	var root func(e ast.Expr) types.Object
 	root = func(e ast.Expr) types.Object {
@@ -229,11 +232,22 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 				for _, obj := range t.sysCaptures(n) {
 					t.sysGiven[obj] = true
 					captured[obj] = true
+					if _, ptr := types.Unalias(obj.Type()).(*types.Pointer); !ptr && t.sysParamObj[obj] && sysStruct(obj.Type()) != nil && sysVal(obj.Type()) {
+						values[obj] = true
+						continue
+					}
 					t.sysFlat[obj] = true
 				}
 			}
 			return true
 		})
+	}
+	// A struct parameter comes as one value. If nothing changes it, the literal
+	// gets this value too, as for the other variables that do not change.
+	for obj := range values {
+		if part[obj] || addr[obj] || t.sysAssigned[obj] {
+			t.sysFlat[obj] = true
+		}
 	}
 	// A struct with one local for each field keeps them when a field
 	// changes. Each other variable with a part that changes is assigned.
@@ -260,6 +274,45 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 	for obj := range captured {
 		if cell(obj.Type()) && t.sysAssigned[obj] {
 			t.sysCells[obj] = true
+		}
+	}
+}
+
+// sysGoParams finds the parameters of the functions that the program only
+// starts with go (sysGoParam). The caller has the elements of an argument that is
+// or has a slice or a map too, but the check of the go statement (callArgs) is
+// that it cannot change them any more. A plain call has no such check: the caller
+// can change them after it.
+func (t *translator) sysGoParams(order []*ast.FuncDecl) {
+	t.sysGoParam = map[types.Object]bool{}
+	started := map[*ast.CallExpr]bool{}
+	plain := map[*ast.FuncDecl]bool{}
+	for _, fd := range order {
+		if fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.GoStmt:
+				started[n.Call] = true
+			case *ast.CallExpr:
+				if callee := t.sysTarget(n, t.sysByObj); callee != nil && !started[n] {
+					plain[callee] = true
+				}
+			}
+			return true
+		})
+	}
+	for _, fd := range order {
+		if plain[fd] || t.sysLitOf[fd] != nil {
+			continue
+		}
+		for _, f := range fd.Type.Params.List {
+			for _, id := range f.Names {
+				if obj := t.info.Defs[id]; obj != nil {
+					t.sysGoParam[obj] = true
+				}
+			}
 		}
 	}
 }
@@ -849,7 +902,7 @@ func (sf *sysFunc) captureArgs(lit *ast.FuncLit, at ast.Node) []string {
 		if sf.t.sysAssigned[obj] && !sf.isCell(obj) {
 			sf.errorf(at, "the variable "+obj.Name()+" in a function literal, which the program assigns after its declaration (only an integer, a boolean, a string, an array, a slice, a map, a context, a CancelFunc or an error can be shared this way)")
 		}
-		if sysHasRef(obj.Type()) && sf.t.sysParamObj[obj] && !sf.flat(obj) {
+		if sysHasRef(obj.Type()) && sf.t.sysParamObj[obj] && !sf.flat(obj) && !sf.t.sysGoParam[obj] {
 			// The caller of the function has the elements too.
 			sf.errorf(at, "the slice or map parameter "+obj.Name()+" in a function literal (copy it with slices.Clone or maps.Clone first)")
 		}
