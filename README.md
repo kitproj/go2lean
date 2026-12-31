@@ -294,8 +294,6 @@ Still to do:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
-  - a `//lean:trusted` function that writes through a function in an error that it recovers ([#1419](https://github.com/kitproj/go2lean/issues/1419))
-
 ### Functions as values
 
 Supported:
@@ -331,6 +329,8 @@ Supported:
 - pointers with one owner (lists, trees)
 
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
+
+- a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
