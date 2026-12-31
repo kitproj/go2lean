@@ -24,7 +24,7 @@ The check passes, and nobody wrote any Lean. It also shows that <code>Abs</code>
 <ul>
 <li><strong>Code where a bug is costly:</strong> parsers, validators, authorization checks, schedulers.</li>
 <li><strong>Concurrent code:</strong> no deadlock and no data race, in any order that the goroutines can run.</li>
-<li><strong>Code that agents write:</strong> put the check in CI, and lock the contracts, so that an agent can't get a green build with a weaker one.</li>
+<li><strong>Code that agents write:</strong> put the check in CI, lock the contracts, and have a person review each change of the lock file. Then an agent can't weaken a contract without your knowledge.</li>
 </ul>
 <h2>Try it</h2>
 <p>You need Go 1.24 or later, and <a href="https://github.com/leanprover/elan">elan</a>, which installs Lean. In the root of your Go module:</p>

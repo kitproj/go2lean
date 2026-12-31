@@ -473,7 +473,7 @@ FINDINGS = [  # issue, project, what happens, links to the project
     (759, "joho/godotenv v1.5.1", "<code>Unmarshal</code> does not give back each value that <code>Marshal</code> writes. A value that ends in a backslash gives an error, and <code>007</code> comes back as <code>7</code>.", []),
     (749, "emirpasic/gods v1.18.1", "In <code>circularbuffer</code>, the value after a dequeued <code>nil</code> is lost.", []),
     (752, "emirpasic/gods v1.18.1", "<code>IndexOf</code> of an <code>arraylist</code> can return an index past the end of the list: <code>IndexOf(nil)</code> of a list with one element gives 1.", []),
-    (755, "emirpasic/gods v1.18.1", "<code>Insert</code> of two or more values near the end of a <code>doublylinkedlist</code> puts them in the wrong place.", []),
+    (755, "emirpasic/gods v1.18.1", "<code>Insert</code> of two or more values near the end of a <code>doublylinkedlist</code> with five or more values puts them in the wrong place.", []),
     (756, "emirpasic/gods v1.18.1", "<code>Insert</code> with no values panics, for both kinds of linked list.", []),
 ]
 state_of = {i["n"]: i["s"] for i in load("issues.json")}
@@ -482,7 +482,7 @@ for number, project, text, links in FINDINGS:
     up = ", ".join(f'<a href="{UP}{path}">{label}</a>' for label, path in links)
     if number not in state_of:
         die(f"no issue #{number} for a finding")
-    where = f"With the project: {up}." if links else "Not reported to the project yet." if state_of[number] == "open" else "Closed on our side."
+    where = f"With the project: {up}." if links else "Not reported to the project yet." if state_of[number] == "open" else "Our issue is closed, and says why."
     found.append(f'<section><h3><code>{esc(project)}</code></h3><p>{text}</p><p class="small">{where} Our record: {issue(number)}.</p></section>')
 page("findings.html", f"{NAME}: what we found", f"""
 <h1>What we found on the way</h1>
