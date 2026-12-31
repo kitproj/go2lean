@@ -237,8 +237,8 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 
 	// Go.
 	var goTest strings.Builder
-	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
-	body := goHelpers + goShowHelper + goHeapHelpers(res) + goRefuteHelper +
+	fmt.Fprintf(&goTest, "package %s\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n\t\"math\"\n\t\"reflect\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\n", res.Package.Name())
+	body := goHelpers + goShowHelper + goPlainHelper + goHeapHelpers(res) + goRefuteHelper +
 		fmt.Sprintf("func TestGo2LeanDiff(t *testing.T) {\n\tgo2leanRefute(func() string {\n%s\t})\n}\n", goCall(*fn, vals, nil, scn))
 	goTest.WriteString(goDepImports(body))
 	goTest.WriteString(body)

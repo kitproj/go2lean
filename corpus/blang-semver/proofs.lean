@@ -930,4 +930,30 @@ theorem Versions.Less.correct : Versions.Less.spec := by
   go_verify [Versions.Less]
 go_spec Versions.Less.correct
 
+theorem isDigit_returns (r : Int32) : (Go2Lean.Unicode.IsDigit r).Returns := by
+  obtain ⟨v, hv, _⟩ := GoM.ok_of_triple (Go2Lean.Unicode.IsDigit.correct r) trivial
+  exact ⟨v, hv⟩
+
+theorem indexDigit (s : GoString) :
+    ⦃ True ⦄ Std.stringsIndexFunc s Go2Lean.Unicode.IsDigit
+    ⦃ fun r => -1 ≤ r.toInt ∧ r.toInt < (s.size : Int) ⦄ := by
+  apply Std.triple_of; intro _
+  obtain ⟨r, hr, h, _⟩ := GoM.ok_of_triple (Std.stringsIndexFunc_spec s _) isDigit_returns
+  exact ⟨r, hr, h⟩
+
+theorem splitComparatorVersion.correct : splitComparatorVersion.spec := by
+  intro s
+  unfold splitComparatorVersion
+  vcgen [indexDigit, -Std.stringsIndexFunc_spec]
+  all_goals go_norm
+  all_goals (try simp only [← Int64.toInt_inj] at *)
+  all_goals (try go_norm)
+  all_goals omega
+go_spec splitComparatorVersion.correct
+
+theorem expandWildcardVersion.correct : expandWildcardVersion.spec := by
+  intro parts
+  exact GoM.triple_true _
+go_spec expandWildcardVersion.correct
+
 end semver
