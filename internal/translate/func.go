@@ -810,6 +810,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if suffix := t.callInstance(call, fn); suffix != "" {
+		term += "_" + suffix // an instance of a function with union constraints
+	}
 	if t.deferOfPackageVar(call, fn) {
 		t.unsupportedShared(call, "a method with a pointer receiver on a value (it takes the address of the value)", RuleHeap)
 		return
