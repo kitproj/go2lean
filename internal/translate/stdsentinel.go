@@ -189,6 +189,13 @@ func realPath(dir string) string {
 // says nothing about a package that nothing imports with it. A package is its
 // directory, or its import path if go2lean cannot read it.
 func (t *translator) sharedNodes(root string) map[string]bool {
+	imports, importers := t.moduleGraph(root)
+	return reachNodes(reachNodes(map[string]bool{realPath(t.opts.Dir): true}, importers), imports)
+}
+
+// moduleGraph gives the packages that each package of the module at root, or of another module
+// that it needs, imports, and those that import it. A package is as in sharedNodes.
+func (t *translator) moduleGraph(root string) (imports, importers map[string][]string) {
 	outside := t.outsideFiles(root)
 	key := func(path string) string {
 		if n := outside.nodes[path]; n != nil && n.dir != "" {
@@ -196,7 +203,7 @@ func (t *translator) sharedNodes(root string) map[string]bool {
 		}
 		return path
 	}
-	imports, importers := map[string][]string{}, map[string][]string{}
+	imports, importers = map[string][]string{}, map[string][]string{}
 	edge := func(from, to string) {
 		imports[from] = append(imports[from], to)
 		importers[to] = append(importers[to], from)
@@ -217,19 +224,21 @@ func (t *translator) sharedNodes(root string) map[string]bool {
 			}
 		}
 	}
-	reach := func(from map[string]bool, next map[string][]string) map[string]bool {
-		seen, todo := map[string]bool{}, slices.Collect(maps.Keys(from))
-		for len(todo) > 0 {
-			n := todo[0]
-			todo = todo[1:]
-			if !seen[n] {
-				seen[n] = true
-				todo = append(todo, next[n]...)
-			}
+	return imports, importers
+}
+
+// reachNodes gives the nodes of from, and those that next gives for one of them, and so on.
+func reachNodes(from map[string]bool, next map[string][]string) map[string]bool {
+	seen, todo := map[string]bool{}, slices.Collect(maps.Keys(from))
+	for len(todo) > 0 {
+		n := todo[0]
+		todo = todo[1:]
+		if !seen[n] {
+			seen[n] = true
+			todo = append(todo, next[n]...)
 		}
-		return seen
 	}
-	return reach(reach(map[string]bool{realPath(t.opts.Dir): true}, importers), imports)
+	return seen
 }
 
 // noSentinelStd is the packages of the standard library whose functions read none

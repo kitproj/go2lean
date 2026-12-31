@@ -183,6 +183,8 @@ type bodyFlow struct {
 	waited     []ast.Node           // the start of each goroutine that the body waits for
 	fresh      map[*types.Var]uint8 // see isFresh
 	escapes    map[*ast.FuncLit]int // see litRuns
+	readers    uint8                // see reachesReader
+	lateNames  uint8                // see namesLate
 	// given are the parameters with a function of the translated code, which writes nothing
 	// (bodyWrites), and follows the variables that gives looks at.
 	given   []*types.Var
@@ -1584,7 +1586,11 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			if st.elem {
 				use &^= usedPast // the elements after it, of a slice that the caller has
 			}
-			if ps := allParams(fn.Type().(*types.Signature)); t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {
+			ps := allParams(fn.Type().(*types.Signature))
+			if len(ps) > 0 && t.hidesReader(fn, ps[min(j, len(ps)-1)].Type()) && b.runsHidden(fn) {
+				use |= usedWrite | usedLater
+			}
+			if t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {
 				use = usedWrite
 			}
 			if !b.inFollowed(e, st) {
@@ -1592,7 +1598,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			}
 			if use&usedDynamic != 0 && fn.Pkg() != t.pkg {
 				if use&usedHook != 0 {
-					use |= t.hookUse(t.typeOf(e))
+					use |= t.hookUse(nil, t.typeOf(e))
 				}
 				return use&^bothKinds | b.importedDynamic(c), use & bothKinds
 			}
@@ -1616,7 +1622,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			use |= t.methodUses(t.typeOf(e), true)
 		}
 		if use&usedHook != 0 && fn.Pkg() != t.pkg {
-			use |= t.hookUse(t.typeOf(e))
+			use |= t.hookUse(nil, t.typeOf(e))
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
@@ -1628,7 +1634,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use &^ bothKinds, use & bothKinds
 	}
-	if t.runsLater(fn) {
+	if b.runsLate(fn) {
 		return usedWrite | usedLater, 0
 	}
 	if use = b.callsBack(c, e, st, flow); use&usedKeep != 0 {
@@ -1667,7 +1673,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		return use | usedWrite, result
 	}
 	if !ok && t.takesHook(c, fn, e) {
-		use |= t.hookUse(t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
+		use |= t.hookUse(fn, t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
 	}
 	if len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type()) {
 		use |= usedHook

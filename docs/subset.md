@@ -297,6 +297,16 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**A delete and an insert in a slice whose elements hold memory (#1566).** `copy(s[i:], s[i+1:])` leaves the last element in the slice two times, and `copy(s[i+1:], s[i:])` the element `s[i]`.
+If the elements hold a pointer, a slice, a map or a value of a type parameter, these are two names for one memory, so such a copy is an error, but not if the next statement writes over one of the two:
+
+- `copy(s[i:], s[i+1:]); s[len(s)-1] = x`, a delete;
+- `copy(s[i+1:], s[i:]); s[i] = x`, an insert. The copy can be in an `if` with nothing else in it and no `else`: `if i < len(s) { copy(s[i+1:], s[i:]) }; s[i] = x`.
+
+Then the elements only moved. go2lean no longer knows the index of an element that has another name (`y := s[1]` before the delete), so a write to any element is an error if `y` is read later.
+`s` is a local, a parameter or a field of one (`n.edges`, `*s`), and `i` a constant, an `int` variable, or one with a constant added or taken.
+`x` is a constant, a variable or a literal of these: it cannot read `s`, call a function or panic, so nobody can see the slice between the two statements. Only `var` declarations with no value can be there (`var zero T`).
+
 **An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
 The result is new memory, so it is also the way to copy a slice.
 It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
@@ -373,6 +383,7 @@ The function must not panic where Go does not, so the place is read where the al
 These are errors, and the alias is then the error of the rules above:
 
 - a new value of the root or of a step of the path while the alias is live (`a = b`, `l.head = m`, `s.items = nil` for `e := &s.items[0]`), also through a call that writes it, `&a`, or another alias of it. For a path through a `//lean:heap` node (`q := &p.next.n`), a write of the same field of any node of the type is an error, also in a called function (issue #1096);
+- a new element of the slice while a name of it is live (`n := ps[1]` or `e := &ps[1].k`), also through a part of the slice: `copy(ps[1:], x)`, `clear(ps[1:])`, `set(ps[1:])`, `slices.Reverse(ps[1:])` and `ps[1:][0] = x` can each write `ps[1]` (issue #1687);
 - `append` to the root while the alias is live, because `append` can move the elements;
 - a new value of the alias itself (`p = &y`), and a use other than a read, a write or a call through it: a return of it, a store of it, a copy of it, a range over it, an `append` to it, and a use in a function literal, a `defer` or a `go`;
 - an alias whose name is also the name of another variable of the function, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
@@ -1615,6 +1626,8 @@ These models are in `lean/Go2Lean/Sys.lean`.
     `log.Print` runs the `Write` of the writer that `log.SetOutput` got, and the model does not. go2lean finds each place that registers such code in the package and in the packages that it imports, also in an `init` function, through an interface or through a function value:
     `log.SetOutput`, `(*log.Logger).SetOutput`, `log.New`, `slog.SetDefault`, `flag.Var`, `flag.Func`, `flag.BoolFunc` and `flag.TextVar` (also of a `*flag.FlagSet`), `(*flag.FlagSet).SetOutput`, and an assignment to a variable such as `rand.Reader` or `flag.Usage`.
     A function that can run the code (`log.Print`, `log.Writer`, `flag.Parse`, a read of `rand.Reader`), itself or in a call, is an error if the code changes a package-level variable or the heap, or memory that other code can have.
+    A package of the module that imports the checked one can register such code too, such as `main` (issue #1432). If a function of the package can run it, go2lean also translates each such package, and the function is an error if the code there changes the state of the package or of one that it imports, or memory of a type that the function gets.
+    If it cannot read a package that has one of these names, that is an error too. A test is no such package, and go2lean does not look at the packages of another module, or at files with a build tag that is not set.
     A writer that changes only its own memory is accepted (`log.SetOutput(&counter{})`).
     Other code can have the memory if the package has a variable, or a function has an argument, with a type that can hold the writer, a part of it, or a value that it is a part of: after `log.SetOutput(&b.sink)`, a function that logs cannot have a `*Box`.
     A local variable that a function literal changes counts only if the function takes its address, and a value of the library, such as a `*bytes.Buffer`, counts as a writer of the program does.
@@ -2259,7 +2272,7 @@ The translator knows:
   So is a parameter that a method of the standard library can keep in its receiver, if the receiver has a place for it:
   `r.Reset(b)` of a `*bytes.Reader` parameter (issue #1350).
   A method whose name says that it copies (`Write`, `Read`, `Load`, `Append`, `Encode` and the like) keeps nothing.
-  The library, or a function of another package of the program, can give the parameter to a method of the program: `io.ReadFull(r, b)` calls `r.Read(b)`, and `json.Unmarshal(b, v)` calls an `UnmarshalJSON`. go2lean does not follow which one. It counts what each method with such a name does with each argument, of each type of the package and of the packages that it imports: the names in `libraryHooks` (`internal/translate/trustederror.go`), those of the interfaces of the library that the program uses, and those that it calls itself. A `Push` counts only if its first parameter is an interface, as in `container/heap`, and a `Set` only if it is a string, as in `flag`, unless the program uses such an interface. The documentation of the library says that a method must not keep the argument, so most programs have none.
+  The library, or a function of another package of the program, can give the parameter to a method of the program: `io.ReadFull(r, b)` calls `r.Read(b)`, and `json.Unmarshal(b, v)` calls an `UnmarshalJSON`. go2lean does not follow which one. It counts what each method with such a name does with each argument, of each type of the package and of the packages that it imports: the names in `libraryHooks` (`internal/translate/trustederror.go`), those of the interfaces of the library that the program uses, and those that it calls itself. A method counts only for the packages of the library that can call it (`hookCallers`, issue #1692): `Scan` for `database/sql` and the scan functions of `fmt`, `UnmarshalJSON` for `encoding/json`. A name that is not in that table counts for each call, and `reflect`, the templates and `net/rpc` can call each method. A `Push` counts only if its first parameter is an interface, as in `container/heap`, and a `Set` only if it is a string, as in `flag`, unless the program uses such an interface. The documentation of the library says that a method must not keep the argument, so most programs have none.
 - **A package-level variable that assembly writes** is an error if the model uses it: an instruction in an assembly file of the package that has `·name(SB)` as the operand that it writes, a use in a macro that go2lean does not know, and a `DATA` line, which gives the variable its first value.
   An instruction that reads it, or takes its address, as for a table, is accepted.
   You trust that the assembly writes nothing through that address.
@@ -2271,6 +2284,9 @@ The translator knows:
   `*(*uint32)(unsafe.Pointer(&b[0])) = v` needs `4 <= len(b)`. go2lean does not check it, so say it in a `//lean:requires` line.
   A write past the length changes a longer slice of the caller, and the model does not have that write.
 - **A write after the return** (issue #906) is an error: a `go` statement, or a function that go2lean knows the library calls later (`time.AfterFunc`, `context.AfterFunc`, `http.HandleFunc`, `runtime.SetFinalizer`, a flag variable), that writes a parameter, the state or the memory of a result. go2lean accepts a goroutine that writes only if it sees that the body waits for it, in one of these forms: a local `var w sync.WaitGroup` with `w.Add(1)` just before `go func() { defer w.Done(); … }()` (or `w.Add(len(xs))` just before `for … := range xs`, for a slice `xs`, with one such `go` statement in each pass), and `w.Wait()` as a statement of the function body with no `return` before it; `w.Go(func() { … })`; or `defer close(c)` first in the goroutine and `<-c`.
+  `net/http` can read the body of a request after the call that sent it returned (issue #1544).
+  So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
+  A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2354,7 +2370,8 @@ The translator knows:
 
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
-- a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
+- a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
+- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
@@ -2615,6 +2632,17 @@ It does not look at the `init` functions of the standard library.
     It can find a node with `n := m[k]` or `n, ok := m[k]`, for a captured map `m` of pointers to structs and a key `k` that is a constant, or a text or a number that the handler has.
     It can test `ok` or `!ok`, and read the fields of `n` like those of a captured struct, also between the `Lock` and the `Unlock` of a lock of `n`.
     A section of another lock can find a node, but cannot read its fields: with no node, Go would panic there, and the lock would stay locked.
+    It can have a stream of events: a channel that the handler makes (`stream := make(chan T, 100)`) and puts in a map `streams := &sync.Map{}` of the function around it, with `streams.Store(id, stream)`.
+    `streams.Delete(id)` takes it out, also in a `defer`.
+    A key is a constant, a text or a number of the handler, such as `id := rand.Int()`.
+    `T` is a pointer to a struct, or a string, a boolean or an integer type with no name.
+    The program sends an event to each request in this form only: `streams.Range(func(key, value any) bool { select { case value.(chan T) <- e: default: }; return true })`, where `e` has no call and no receive.
+    The handler takes an event with `e := <-stream`, as a statement or as a case of a `select`, and reads the fields of `e` like those of a node.
+    Before that it can send itself the nodes of a captured map, with `for _, n := range m { stream <- n }`.
+    An event can get lost, as in Go, and the program cannot see that.
+    So a proof cannot say that a request gets an event.
+    A write to a node that comes after its event is a race with a read of a request.
+    Another use of the map or of the channel is an error, such as `Load`, `close` or a second name.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

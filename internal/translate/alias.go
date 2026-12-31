@@ -847,7 +847,11 @@ func (f *funcCtx) aliasPath(a *alias, e ast.Expr, top bool) bool {
 // field, "*" for the value behind a pointer (also in p.f with a pointer
 // p), and "[]" for an element, an entry or a part (any two may be the same
 // memory). ok is false if e is not a place.
-func (t *translator) aliasSteps(e ast.Expr) (root types.Object, steps []string, ok bool) {
+//
+// written: e is a place that the program writes. A part a[i:j] is then no step: its
+// elements are the elements of a, so a write of a[1:][0], or of the elements of a[1:],
+// is one of a[] (issue #1687).
+func (t *translator) aliasSteps(e ast.Expr, written bool) (root types.Object, steps []string, ok bool) {
 	var rev []string
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -877,7 +881,9 @@ func (t *translator) aliasSteps(e ast.Expr) (root types.Object, steps []string, 
 			rev = append(rev, "[]")
 			e = x.X
 		case *ast.SliceExpr:
-			rev = append(rev, "[]")
+			if !written {
+				rev = append(rev, "[]")
+			}
 			e = x.X
 		default:
 			return nil, nil, false
@@ -889,7 +895,7 @@ func (t *translator) aliasSteps(e ast.Expr) (root types.Object, steps []string, 
 // on: the prefix before each "*" and "[]" step, and for n := l.head the
 // place itself (n is the value at it).
 func (f *funcCtx) dependsOn(a *alias) (types.Object, [][]string) {
-	root, steps, ok := f.t.aliasSteps(a.place)
+	root, steps, ok := f.t.aliasSteps(a.place, false)
 	if !ok {
 		return nil, nil
 	}
@@ -927,7 +933,7 @@ func (f *funcCtx) writesOf(skip ast.Node) []aliasWrite {
 		if id, ok := e.(*ast.Ident); ok && (id.Name == "_" || t.info.Defs[id] != nil) {
 			return // a new variable
 		}
-		root, steps, ok := t.aliasSteps(e)
+		root, steps, ok := t.aliasSteps(e, true)
 		if !ok {
 			// A place that the check cannot follow: it writes all.
 			root, steps = nil, nil

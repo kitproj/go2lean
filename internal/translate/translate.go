@@ -900,6 +900,7 @@ type translator struct {
 	forging      map[*types.Func]forged          // forges
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
 	lateFuncs    map[*types.Func]bool            // of findLateFuncs
+	readerGivers map[*types.Func]bool            // of givesReader
 	acquiring    map[*types.Func]bool            // of acquires
 	waiting      map[bool]map[*types.Func]string // of canWaitIf
 	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven
@@ -928,7 +929,11 @@ type translator struct {
 	registered []*registered
 	regDeps    *[]*types.Package
 	gets       *libraryGets // programGets
-	litsWrite  *bool        // the result of captures, or nil before it ran
+	// regImporters is the result of registeringImporters, or nil before it ran. seenBelow, if it
+	// is not nil, is what eachVisible gives (registeredFor).
+	regImporters *[]string
+	seenBelow    *[]*types.Var
+	litsWrite    *bool // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
 	// hooks is the result of hookMethods, or nil before it ran.

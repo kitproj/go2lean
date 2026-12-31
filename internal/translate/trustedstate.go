@@ -46,6 +46,9 @@ type stateUse struct {
 	hidden map[string]bool
 	// deps are the packages of the program whose state it can use.
 	deps map[string]*types.Package
+	// changes are the paths of the packages whose state it can change. Unlike deps it has each
+	// one, also if this package does not import it or it has no model (registeredFor).
+	changes map[string]bool
 	// vars are the packages of the program of which it names a variable that
 	// can hold a function: any function of that package.
 	vars map[*types.Package]bool
@@ -75,7 +78,7 @@ type stateUse struct {
 }
 
 func newStateUse() *stateUse {
-	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{}, hidden: map[string]bool{},
+	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{}, hidden: map[string]bool{}, changes: map[string]bool{},
 		deps: map[string]*types.Package{}, vars: map[*types.Package]bool{}, given: map[*types.Func][]*types.TypeName{}}
 }
 
@@ -98,13 +101,29 @@ func (u *stateUse) addBody(o *stateUse) {
 // addFlags adds what holds for a function that calls one with the use o, and
 // tells if u changed.
 func (u *stateUse) addFlags(o *stateUse) bool {
-	was := *u
+	was, n := *u, len(u.changes)
+	maps.Copy(u.changes, o.changes)
 	u.input, u.late, u.lateResult = u.input || o.input, u.late || o.late, u.lateResult || o.lateResult
 	u.waited, u.recovers, u.reads = u.waited || o.waited, u.recovers || o.recovers, u.reads || o.reads
 	u.runs |= o.runs
 	u.thrown = u.thrown || o.thrown
 	u.held, u.funcs = u.held || o.held, u.funcs || o.funcs
-	return u.thrown != was.thrown || u.funcs != was.funcs || u.held != was.held || u.runs != was.runs || u.reads != was.reads || u.input != was.input || u.late != was.late || u.lateResult != was.lateResult || u.waited != was.waited || u.recovers != was.recovers
+	return len(u.changes) != n || u.thrown != was.thrown || u.funcs != was.funcs || u.held != was.held || u.runs != was.runs || u.reads != was.reads || u.input != was.input || u.late != was.late || u.lateResult != was.lateResult || u.waited != was.waited || u.recovers != was.recovers
+}
+
+// addChanges adds the packages of u.eff to u.changes, and tells if u changed.
+func (u *stateUse) addChanges() bool {
+	n := len(u.changes)
+	for tn := range u.eff.writes {
+		u.changes[tn.Pkg().Path()] = true
+	}
+	for tn := range u.eff.allocs {
+		u.changes[tn.Pkg().Path()] = true
+	}
+	for v := range u.eff.vars {
+		u.changes[v.Pkg().Path()] = true
+	}
+	return len(u.changes) != n
 }
 
 // Two elements of stateUse.dynamic: each method, and the ones of
@@ -260,6 +279,7 @@ func (t *translator) findStateUses() {
 				}
 			}
 			u.uses = u.uses || len(u.deps) > 0
+			changed = u.addChanges() || changed
 			if b.fd != nil && docHas(b.fd.Doc, "//lean:trusted") {
 				maps.Copy(u.hidden, u.dynamic)
 			}
