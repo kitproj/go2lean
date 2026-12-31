@@ -56,6 +56,8 @@ type sharedDeps struct {
 	// sentinelWrites are the results of moduleSentinelWrites, by the same
 	// directory.
 	sentinelWrites map[string][]sentinelWrite
+	// importers are the packages of importerOf, by directory.
+	importers map[string]*importerPkg
 }
 
 // NewSession makes a session with nothing analysed yet.

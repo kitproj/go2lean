@@ -1,12 +1,12 @@
 # What the headline functions need from the standard library
 
-Made by `scripts/stdlib-demand.sh` from [headlines.tsv](headlines.tsv), with go2lean at 504597954ed0 of 2026-12-31. Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
+Made by `scripts/stdlib-demand.sh` from [headlines.tsv](headlines.tsv), with go2lean at 5aaa634ef553 of 2026-12-31. Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
 
 - A **headline function** is a function that the headline theorems of a popular library are about. For a row with the status `guess`, nobody has written the theorems yet, and the function is only the likely main entry point.
 - A **gap** is a function or a type of the standard library that the headline function reaches and that has no model.
 - **Other blockers** are the different messages of `needs` about anything else that stops the function: constructs that the translator refuses, and types of other modules. A message can name a variable, so one construct can give several.
 
-Of the 33 headline functions, 12 have no blocker, 9 have only blockers outside the standard library, 12 have both, and **0 have only gaps of the standard library**: these are the ones that a new model alone would free.
+Of the 34 headline functions, 14 have no blocker, 8 have only blockers outside the standard library, 12 have both, and **0 have only gaps of the standard library**: these are the ones that a new model alone would free.
 
 ## The gaps, in order
 
@@ -43,7 +43,7 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | `encoding/json.Number.Float64` | 1 | 0 | github.com/mitchellh/mapstructure `Decode` (3, 72) | 2 | 2 |
 | `encoding/json.Number.Int64` | 1 | 0 | github.com/mitchellh/mapstructure `Decode` (3, 72) | 2 | 2 |
 | `io.StringWriter` | 1 | 0 | github.com/spf13/cobra `Command.Execute` (3, 124) | 1 | 21 |
-| `runtime.Frame` | 1 | 0 | github.com/sirupsen/logrus `Logger.Log` (15, 83) | 1 | 10 |
+| `runtime.Frame` | 1 | 0 | github.com/sirupsen/logrus `Logger.Log` (15, 83) | 1 | 11 |
 | `runtime.Frames.Next` | 1 | 0 | github.com/sirupsen/logrus `Logger.Log` (15, 83) | 1 | 3 |
 | `encoding.BinaryUnmarshaler` | 1 | 0 | github.com/kelseyhightower/envconfig `Process` (4, 40) | 1 | 2 |
 | `encoding.BinaryUnmarshaler.UnmarshalBinary` | 1 | 0 | github.com/kelseyhightower/envconfig `Process` (4, 40) | 1 | 1 |
@@ -79,6 +79,7 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | `flag.FlagSet.Visit` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 4 |
 | `flag.FlagSet.String` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 2 |
 | `flag.FlagSet.StringVar` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 2 |
+| `time.Location` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 2 |
 | `flag.FlagSet.Duration` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 1 |
 | `flag.FlagSet.DurationVar` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 1 |
 | `flag.FlagSet.Float64` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 1 |
@@ -97,8 +98,7 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | `io/fs.FileInfo.ModTime` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 1 |
 | `sort.StringSlice` | 0 | 1 | github.com/spf13/pflag `FlagSet.Parse` (8, 59) | 1 | 1 |
 | `sort.StringSlice.Sort` | 0 | 1 | github.com/spf13/pflag `FlagSet.Parse` (8, 59) | 1 | 1 |
-| `time.FixedZone` | 0 | 1 | github.com/pelletier/go-toml/v2 `Unmarshal` (5, 129) | 1 | 1 |
-| `time.Location` | 0 | 1 | github.com/urfave/cli/v2 `App.Run` (39, 222) | 1 | 1 |
+| `time.FixedZone` | 0 | 1 | github.com/pelletier/go-toml/v2 `Unmarshal` (5, 131) | 1 | 1 |
 
 ## The headline functions
 
@@ -127,9 +127,10 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | github.com/joho/godotenv | `UnmarshalBytes` | MVP | proved | 0 | 0 (0) |  |
 | github.com/kelseyhightower/envconfig | `Process` | MVP | guess | 5 | 40 (61) |  |
 | github.com/mitchellh/mapstructure | `Decode` | MVP | guess | 4 | 72 (286) |  |
-| github.com/oklog/ulid/v2 | `Parse` | MVP | guess | 0 | 1 (1) |  |
+| github.com/oklog/ulid/v2 | `ULID.String` | MVP | proved | 0 | 0 (0) |  |
+| github.com/oklog/ulid/v2 | `ULID.UnmarshalText` | MVP | proved | 0 | 0 (0) |  |
 | github.com/olekukonko/tablewriter | `Table.Render` | GA | guess | 0 | 82 (799) | yes |
-| github.com/pelletier/go-toml/v2 | `Unmarshal` | GA | guess | 6 | 129 (801) | yes |
+| github.com/pelletier/go-toml/v2 | `Unmarshal` | GA | guess | 6 | 131 (813) | yes |
 | github.com/pkg/errors | `Cause` | MVP | guess | 0 | 4 (5) |  |
 | github.com/pkg/errors | `Wrap` | MVP | guess | 1 | 3 (4) |  |
 | github.com/sirupsen/logrus | `Logger.Log` | MVP | guess | 16 | 83 (165) |  |
@@ -137,7 +138,7 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | github.com/spf13/pflag | `FlagSet.Parse` | GA | planned | 9 | 59 (94) |  |
 | github.com/tidwall/btree | `Map.Set` | GA | guess | 0 | 31 (101) |  |
 | github.com/tidwall/gjson | `ValidBytes` | MVP | proved | 0 | 0 (0) |  |
-| github.com/urfave/cli/v2 | `App.Run` | GA | guess | 40 | 222 (560) |  |
+| github.com/urfave/cli/v2 | `App.Run` | GA | guess | 40 | 222 (558) |  |
 | gopkg.in/yaml.v3 | `Unmarshal` | MVP | guess | 2 | 113 (713) |  |
 
 ## Limits
