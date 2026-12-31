@@ -686,6 +686,9 @@ func (t *translator) errTypeProblem(tn *types.TypeName) string {
 		if fn := errMethod(tn, m); fn != nil && t.inputs[fn.Origin()] {
 			return "an error type whose " + m + " method reads an input (the clock, a file, a reader, the order of a map, or s == nil for a slice s that can be empty: issue #138)"
 		}
+		if fn := errMethod(tn, m); fn != nil && t.heapFuncs[fn.Origin()] {
+			return "an error type whose " + m + " method uses a //lean:heap node or a package-level variable that changes (the model has the text of an error as a value, from the place where the program makes the error: issue #827)"
+		}
 	}
 	return ""
 }
