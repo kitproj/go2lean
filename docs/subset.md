@@ -313,7 +313,7 @@ A function type `func(A, B) C` is `Option (A → B → GoM C)`: `none` is nil, `
 **Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. In these cases it is not the same, or the copy would lose a write:
 
 - the literal changes a variable of the code around it (`n++` of a counter, or `a[i] = v`): Go shares the variable, and the model does not;
-- the code changes a variable that the literal uses, after the literal is made: later in the text, or in the same loop. This includes a recursive function literal (`var f func(int) int; f = func … f(…)`), because `f` is assigned after the literal that uses it;
+- the code changes a variable that the literal uses, after the literal is made: later in the text, or in the same loop. This includes a recursive function literal (`var f func(int) int; f = func … f(…)`), because `f` is assigned after the literal that uses it. The literal of `x := sort.Search(n, func(i int) bool { … })` is not one: it runs only during the call, so only a write in the same statement is an error (`k = sort.Search(n, …)` with a literal that reads `k`);
 - the literal writes one of its own parameters that is a slice, a map or a pointer, or returns a slice, a map or a pointer that it did not make: the memory would be shared with the code around it, as in "Shared memory" above;
 - the literal uses a loop variable in a module with Go before 1.22 (in Go 1.22 and later, each iteration has its own variable, so the literal can use it).
 
@@ -1095,12 +1095,14 @@ The translator rejects (issue #90):
 - a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, a library type with a state (such as `sync.Mutex`), or a slice, a map or a struct that holds a pointer to the type itself (Lean cannot nest the structure in itself), and two marked types that point to each other,
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
-- a use of the heap in a function literal, and a function that uses the heap as a function value,
+- a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
 - a call that can run a function value that go2lean does not see (a parameter, a field, an element), in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, also if the call gives it no node (issue #1151). This includes a call of a function that runs its parameter or a field (`each(xs, f)`, `d.Do()`), `slices.IndexFunc(xs, f)`, and a function value that comes back from a generic function (`id(f)()`). A literal, a named function, and a local variable or a result that only holds these are fine (`each(xs, func(x int) int { … })`). For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
 - in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
+
+**A read of the heap in the literal of `sort.Search`.** `i := sort.Search(len(p.edges), func(i int) bool { return p.edges[i].label >= c })` is accepted: the literal runs only during the call, and nothing writes the heap then. The model takes the heap before the statement, and the literal reads it (`Heap.loadAt`). The statement must be an assignment of this call alone to a variable. The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument: a call other than `len` or a conversion, a new node and an address are errors there.
 
 ## Lean modules for contracts (`//lean:import`)
 
@@ -1232,7 +1234,7 @@ Limits: the number of reachable states must be finite and small (the mutex examp
 | The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), the rest of `flag.FlagSet` (only a local `ContinueOnError` set can register flags and `Parse`), `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue` | #139 |
 | `os/exec` | #712 |
 | `sort.Sort` of a `sort.Interface` that is not `T(x)` (an interface of another package), `sort.Float64Slice`, and a function value behind a pointer (`*func(int) int`) | #45 |
-| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
+| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal (other than a read in the literal of `sort.Search`) or a goroutine, marked types of other packages | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
 | Embedded pointers and embedded types with methods | #357 |
 | Interfaces of other packages, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |

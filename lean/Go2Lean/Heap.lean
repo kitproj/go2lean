@@ -740,6 +740,23 @@ def at! [Inhabited α] (h : σ) (p : Option (Ref α)) : α :=
   let h ← get
   return (HasStore.store h).read r
 
+/-- `*p` in the heap `h`, for a function that has no heap of its own: a function
+literal that runs only while nothing writes the heap. It panics if `p` is nil. -/
+@[spec] def loadAt (h : σ) (p : Option (Ref α)) : GoM α :=
+  match p with
+  | some r => pure ((HasStore.store h).read r)
+  | none => throw (.panic "invalid memory address or nil pointer dereference")
+
+@[simp, go_simp] theorem loadAt_some (h : σ) (r : Ref α) :
+    loadAt h (some r) = pure ((HasStore.store h).read r) := rfl
+
+/-- `loadAt` returns if the pointer is not nil. -/
+@[go_simp] theorem loadAt_eq [Inhabited α] (h : σ) (p : Option (Ref α)) (hp : p ≠ none) :
+    loadAt h p = pure (at! h p) := by
+  cases p with
+  | none => exact absurd rfl hp
+  | some r => rfl
+
 /-- Go `*p = v`. It panics if `p` is nil. -/
 @[spec] def store (p : Option (Ref α)) (v : α) : HeapM σ Unit := do
   let r ← addr p
