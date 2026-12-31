@@ -395,6 +395,18 @@ The summaries are in `internal/translate/keeps.go`.
 
 The library functions follow these rules:
 
+- Direct calls on `encoding/base64.StdEncoding` support `EncodedLen`, `EncodeToString`, `Encode` and `DecodeString`.
+  The receiver must stay fixed.
+  The check rejects other uses that could replace the variable or expose its pointer, including in packages that can run with this one.
+  It can reject harmless uses too.
+  Raw and URL alphabets, custom encodings, aliases and method values are outside this model.
+- `Encode(dst, []byte(s))` requires a string conversion for fresh source storage and the usual writable destination.
+  It keeps the suffix beyond the encoded bytes.
+  A short destination panics.
+  Encoded strings must fit in a Go `int`.
+  `DecodeString` accepts CR and LF and nonzero trailing bits as Go's standard padded decoder does.
+  It returns complete bytes before an error and a `CorruptInputError` with the original byte offset.
+
 - `slices.Clone` and `maps.Clone` make a copy, as in Go, so the result can have a new name (`b := slices.Clone(a)`), if the elements are values.
   Go copies each element as it is, so for a slice, a map, a pointer or an interface in an element the two copies share its memory (`b := slices.Clone(a); b[0][0] = 3` changes `a[0][0]`), and the model copies deeply.
   It is an error for `slices.Clone`, `slices.Concat`, `slices.Repeat`, `slices.Collect` and `maps.Clone` when an element type has a slice, a map, a channel, an interface other than `error`, a type parameter, or a pointer that is not to a `//lean:heap` type (#519).

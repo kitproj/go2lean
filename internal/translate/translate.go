@@ -1338,6 +1338,11 @@ var stdModels = map[string]stdModel{
 	"path.Dir":              {lean: "Std.pathDir", contract: "Path.dir"},
 	"path.Ext":              {lean: "Std.pathExt", contract: "Path.ext"},
 	"path.IsAbs":            {lean: "Std.pathIsAbs", contract: "Path.isAbs"},
+	// The receiver and source restrictions are checked in checkBase64.
+	"encoding/base64.Encoding.DecodeString":   {lean: "Std.base64DecodeString", noKeep: true},
+	"encoding/base64.Encoding.Encode":         {lean: "Std.base64Encode", inout: []int{1}, noKeep: true},
+	"encoding/base64.Encoding.EncodeToString": {lean: "Std.base64EncodeToString", noKeep: true},
+	"encoding/base64.Encoding.EncodedLen":     {lean: "Std.base64EncodedLen", noKeep: true},
 	// The methods of binary.BigEndian and binary.LittleEndian: the receiver
 	// has no fields, and the model does not take it. The receiver is
 	// argument 0 of inout.
@@ -2171,6 +2176,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkNetip()
 	t.checkCsv()
 	t.checkJson()
+	t.checkBase64()
 	t.checkStdBuild()
 	t.checkFlagMut()
 	t.checkUrlValues()
