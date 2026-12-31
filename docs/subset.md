@@ -2762,7 +2762,12 @@ It does not look at the `init` functions of the standard library.
     A missing entry is a nil pointer. A use of it panics where Go panics, also at a `defer p.mu.Unlock()`.
     `T` must have a field that is an integer, a boolean, a string, a channel or an atomic value, also in a struct in it.
     The slices and the maps in the fields of a node are shared memory, so a `range` over `m[k].xs` needs `slices.Clone`.
-    Errors: a pointer that can be nil in a statement with a receive or a call, where Go does not say which is first (`m[k].n.Add(<-ch)`); `*p` and a field through a pointer in `//lean:always`, in a program that reads such a map; and a pointer to a struct in a slice, a channel, a field or a result.
+    Errors: a pointer that can be nil in a statement with a receive or a call, where Go does not say which is first (`m[k].n.Add(<-ch)`); `*p` and a field through a pointer in `//lean:always`, in a program that reads such a map; and a pointer to a struct in a slice, a field or a result.
+  - **A channel of pointers to structs** (`chan *node`, issue #928), for the same `T` as in a map.
+    The pointer keeps its identity on the way: a write by the sender after the send, and a use by the receiver with no lock, are a data race.
+    The forms are `ch <- p`, `ch <- &T{…}`, `ch <- nil`, `ch <- m[k]`, `p := <-ch`, `p, ok := <-ch`, `for p := range ch`, and the cases of a `select`.
+    A receive from a closed channel gives a nil pointer, and a use of it panics where Go panics.
+    A receive in another expression (`f(<-ch)`, `(<-ch).n`, `other <- <-ch`) is an error: give the pointer to a variable first.
   - A struct with no lock in it is a value:
     `q := p` copies it, `p == q` compares it (an error if it has a blank field), and it can be a parameter, a result and an element of a channel.
     A struct that has a `sync.Mutex`, a `sync.WaitGroup` or an atomic value, or whose address the program takes (`&c`, a method call, a function literal that uses it), has one cell for each field, as before; a field of it can be a string, an array, a slice or a map.
@@ -2854,7 +2859,7 @@ The Lean kernel then checks the certificate (`Conc.checkCert`): the first state 
 `Conc.cert_safe` and `Conc.cert_terminates` prove that this check is sufficient.
 The code that computes the certificate is not trusted: if it is wrong, the kernel check fails.
 
-Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels, of structs or of pointers to structs, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
+Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels or of structs with a lock in them, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
 For shared memory: a struct is not copied (`d := c`, a struct parameter, a value receiver) and is not a result of a function; a field is not a string, a slice, a map or a pointer to a struct; a loop variable is not shared (no `&i`, and no function literal that uses it if the body assigns it: copy it first); a channel, a pointer or a struct pointer that a function literal uses is not assigned after its declaration; a memory cell is never freed, so a loop that declares a shared variable in each pass must end; no variables of the package (issue #134); no `sync.Map`.
 Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
 

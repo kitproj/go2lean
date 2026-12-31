@@ -613,6 +613,12 @@ func (sf *sysFunc) assignStruct(obj types.Object, r ast.Expr, at ast.Node) {
 		sf.allocStruct(base, st, nil, at)
 		return
 	}
+	if u, ok := r.(*ast.UnaryExpr); ok && u.Op == token.ARROW && ptr {
+		v, ok := sf.tmp(), sf.tmp()
+		sf.emit(at, fmt.Sprintf(".recv %s %d %d", sf.expr(u.X), v, ok))
+		sf.recvPtr(obj, v, at)
+		return
+	}
 	if ix := sf.mapEntry(r); ix != nil && ptr {
 		sf.unpack(base, sf.width(obj.Type()), sf.entryValue(ix), at)
 		return

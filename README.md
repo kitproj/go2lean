@@ -415,7 +415,7 @@ Still to do:
 
 - in a concurrent program:
 
-  - pointers to structs in a slice, a channel, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
+  - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
   - timers such as `time.After` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
