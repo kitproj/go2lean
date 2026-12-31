@@ -22,7 +22,9 @@ type words struct {
 //lean:trusted
 //lean:requires w != nil
 //lean:ensures w != nil
-func poke(w *words) { *(*int)(unsafe.Add(unsafe.Pointer(&w.a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5 }
+func poke(w *words) {
+	*(*int)(unsafe.Add(unsafe.Pointer(&w.a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5
+}
 
 // Poke keeps no field after a panic: poke has the address of one.
 //
@@ -72,7 +74,9 @@ func SetAt(w *words, i int) (bad bool) {
 //lean:trusted
 //lean:requires w != nil
 //lean:ensures w != nil
-func pokeParen(w *words) { *(*int)(unsafe.Add(unsafe.Pointer(&(w).a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5 }
+func pokeParen(w *words) {
+	*(*int)(unsafe.Add(unsafe.Pointer(&(w).a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5
+}
 
 // PokeParen is the same with parentheses around the parameter.
 //
