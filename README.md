@@ -329,6 +329,8 @@ Supported:
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
+- the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
+
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
@@ -640,7 +642,5 @@ Still to do:
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
-
-  - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
 
   - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))
