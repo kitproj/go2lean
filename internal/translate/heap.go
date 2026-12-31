@@ -429,6 +429,9 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 				if found {
 					return false
 				}
+				if t.heapSearchLit(n) != nil {
+					found = true
+				}
 				if _, ok := n.(*ast.FuncLit); ok {
 					return false // checkHeapUses rejects it
 				}
@@ -544,13 +547,16 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 		}
 		return true
 	})
+	searches, inSearch := t.heapSearchLits(fd.Body), false
 	var walk func(n ast.Node, inLit bool)
 	walk = func(n ast.Node, inLit bool) {
 		ast.Inspect(n, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.FuncLit:
 				if n != nil && !inLit {
+					inSearch = searches[n]
 					walk(n.Body, true)
+					inSearch = false
 					return false
 				}
 			case *ast.Ident:
@@ -569,7 +575,7 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 					t.unsupportedIn(n, "a package-level variable that a function changes, in a function literal (the literal does not run in the state of the package)", issuePkgState)
 					return false
 				}
-				if t.heapDirect(n) {
+				if t.heapDirect(n) && !inSearch {
 					t.heapNeeds(n, "a read or a write of the heap in a function literal")
 					return false
 				}
@@ -743,6 +749,9 @@ func (t *translator) checkHeapLit(lit *ast.CompositeLit) {
 func (f *funcCtx) heapLoad(p string) string {
 	if f.pure {
 		return "(Heap.at! _h " + atom(p) + ")"
+	}
+	if f.heapNow != "" {
+		return "(← Heap.loadAt " + f.heapNow + " " + atom(p) + ")"
 	}
 	return "(← Heap.load " + atom(p) + ")"
 }
