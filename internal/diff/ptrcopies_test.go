@@ -274,6 +274,8 @@ func (g *ptrGen) stmt() {
 		}
 		g.line("x += getV(%s)", v)
 		g.ns = append(g.ns, v)
+	case k < 8 && g.r.Intn(4) == 0: // a parameter that is nil from here on (issue #1624)
+		g.line("%s = nil", g.pick([]string{"p", "p", "o"}))
 	case k < 8: // a copy into a variable
 		gd, e := g.nval()
 		g.guarded(gd, "%s = %s", g.pick(g.ns), e)
@@ -417,6 +419,13 @@ func ptrCase(name string, seed int64) aliasCase {
 		g := &ptrGen{r: r, ns: []string{"a"}, ms: []string{"b"}, sub: sub, c: len(sub)}
 		g.line("a, b := %s, %s", g.pick([]string{"newN(4)", "p", "l.head", "l.tail"}), g.pick([]string{"&M{x: 5}", "o", "l.m"}))
 		g.line("x += getV(a) + getX(b)")
+		if r.Intn(6) == 0 {
+			// The function writes a parameter, copies it and sets it to nil: the
+			// caller gets the memory back that the copy can write (issue #1624).
+			g.line("setV(p, %s)", g.num())
+			g.line("a = p")
+			g.line("p = nil")
+		}
 		for range min + r.Intn(4) {
 			g.stmt()
 		}

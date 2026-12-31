@@ -635,6 +635,7 @@ func TestAliasing(t *testing.T) {
 	cases = append(cases, ffCases()...)
 	cases = append(cases, awCases()...)
 	cases = append(cases, holdCases()...)
+	cases = append(cases, nilParamCases()...)
 	all := t.TempDir()
 	writeAliasPkg(t, all, cases)
 	// The cases that go2lean rejects: an error in the file of a case.
@@ -783,6 +784,13 @@ func TestAliasing(t *testing.T) {
 	t.Logf("memory in a new local: %d of %d cases accepted", held, heldAll)
 	if held == 0 {
 		t.Error("no case of memory in a new local is accepted")
+	}
+	// A copy of a parameter that the function sets to nil: each use that writes is an
+	// error, and one that only reads is not (issue #1624).
+	for _, c := range cases {
+		if strings.HasPrefix(c.name, "np_") && rejected[c.name] != !strings.HasSuffix(c.name, "_read") {
+			t.Errorf("%s: rejected is %v", c.name, rejected[c.name])
+		}
 	}
 	// Each function value that uses memory of its own has cases in fields
 	// that go2lean accepts (issue #91).
