@@ -118,6 +118,23 @@ def GoAny.key (x : GoAny) : GoM AnyKey :=
   vcgen [GoAny.key]
   case vc1 h hn => exact hn h
 
+/-! The trust in `AnyMap` needs these facts: a change that breaks one must not build. -/
+
+/-- No `//lean:may_panic` permits the stop. -/
+theorem GoError.not_mayPanic_otherKey : ¬ GoError.mayPanic .otherKey := id
+
+/-- An error is not plain: Go compares the addresses of two values of `errors.New`. -/
+theorem GoAny.not_plain_err (e : Err) : (GoAny.err e).plain = false := rfl
+
+/-- A slice in a field is not plain, also a nil one: Go panics for the key `S{}` of
+`type S struct{ s []int }`. -/
+theorem GoAny.not_plain_list (type : String) (vs : List GoAny) :
+    (GoAny.named type [.list vs]).plain = false := rfl
+
+/-- Two types with the same underlying value give two keys. -/
+theorem GoAny.same_types (a b : String) (h : a ≠ b) (fs gs : List GoAny) :
+    (GoAny.named a fs).same (.named b gs) = false := by simp [GoAny.same, h]
+
 /-- A Go map `map[any]V`. -/
 inductive AnyMap (V : Type) where
   | known (m : GoMap AnyKey V)
@@ -244,10 +261,11 @@ def rangeSlice (m : AnyMap V) : GoIO (Slice (GoAny × V)) := do
 
 /-- The map of a literal, if each key is plain: `known` of the same literal with `AnyKey`. -/
 @[spec] theorem ofList_spec (l : List (GoAny × V)) :
-    ⦃ (∀ e ∈ l, e.1.plain = true) ∧ l.length < 2 ^ 63 ⦄ ofList l
+    ⦃ (l.all fun e => e.1.plain) = true ∧ l.length < 2 ^ 63 ⦄ ofList l
     ⦃ fun r => ∃ l', l'.map (fun (k, v) => (k.val, v)) = l ∧ r = .known (GoMap.ofList l') ⦄ := by
   apply Std.triple_of
   rintro ⟨hp, hs⟩
+  replace hp : ∀ e ∈ l, e.1.plain = true := List.all_eq_true.mp hp
   suffices h : ∀ (l : List (GoAny × V)) (g : GoMap AnyKey V), g.live = true →
       g.size + l.length < 2 ^ 63 → (∀ e ∈ l, e.1.plain = true) →
       ∃ l' : List (AnyKey × V), l'.map (fun (k, v) => (k.val, v)) = l ∧

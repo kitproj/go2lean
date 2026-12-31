@@ -1987,9 +1987,11 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			return root, append(steps, step{kind: 'i', index: tn}), ok
 		}
 		root, steps, ok := f.path(x.X, ind)
-		i := f.value(x.Index)
+		var i string
 		if ty := t.info.Types[x.X].Type; t.isAnyMap(ty) {
 			i = f.anyMapKey(x.Index, ty.Underlying().(*types.Map))
+		} else {
+			i = f.value(x.Index)
 		}
 		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
