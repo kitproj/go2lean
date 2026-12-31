@@ -57,3 +57,17 @@ func TestDepGenericNamed(t *testing.T) {
 		golden.Check(t, dir, gen, err)
 	}
 }
+
+// An any that crosses packages is an error with a reason: its model would not build
+// (issue #1618).
+func TestAnyCrosses(t *testing.T) {
+	for _, name := range []string{"ok", "reject"} {
+		dir := filepath.Join("testdata", "anycross", name)
+		var gen string
+		res, err := Dir(dir, Options{})
+		if err == nil {
+			gen = res.Gen
+		}
+		golden.Check(t, dir, gen, err)
+	}
+}

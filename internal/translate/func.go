@@ -86,6 +86,10 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
+	// unusedCall is the call of an assignment such as _, x = f(), and
+	// unusedResults tells which of its results nothing uses.
+	unusedCall    *ast.CallExpr
+	unusedResults []bool
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -345,6 +349,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
 		f.checkTrustedGives()
+		f.checkTrustedStateful()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedErrorWrites()
@@ -792,7 +797,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
-	if !t.checkGenericCall(call, fn) {
+	if !t.checkGenericCall(call, fn, func(int) bool { return true }) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -1674,6 +1679,14 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
+	}
+	if len(s.Rhs) == 1 {
+		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+		f.unusedResults = nil
+		for _, l := range s.Lhs {
+			id, ok := l.(*ast.Ident)
+			f.unusedResults = append(f.unusedResults, ok && id.Name == "_")
+		}
 	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.
@@ -2595,7 +2608,7 @@ func (f *funcCtx) checkAliasing() {
 			checkLit(e, nil)
 			// A move or a copy that is not written (issue #87):
 			// localCopies, sharedCopies and checkStores follow the copy.
-			if isSliceVar(e) {
+			if isSliceVar(e) && !(f.storesParam(e) && f.inParam(moved) && f.pairsFollowCopy(at)) {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
@@ -2627,7 +2640,7 @@ func (f *funcCtx) checkAliasing() {
 				if t.readStore(lhs, r) && f.litOf(n) == nil {
 					continue // the pairs follow it (readfield.go)
 				}
-				if isSliceVar(r) {
+				if isSliceVar(r) && !(f.storesParam(r) && f.inParam(lhs) && f.pairsFollowCopy(n)) {
 					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
@@ -2782,6 +2795,24 @@ func (f *funcCtx) checkAliasing() {
 // goroutine can write the memory, and sysshared.go counts on the errors here.
 func (f *funcCtx) pairsFollowCopy(at ast.Node) bool {
 	return !f.t.hasSystem && !docHas(f.fd.Doc, "//lean:trusted") && f.litOf(at) == nil
+}
+
+// storesParam tells whether e is a parameter that the function only reads, or a
+// place in one. If it goes into another parameter, the callers know that the two
+// share memory: the summary of the pairs has it (stores, in pairflow.go).
+func (f *funcCtx) storesParam(e ast.Expr) bool {
+	v := f.rootVar(e)
+	return v != nil && f.isParamVar(v) && !slices.Contains(f.inout, types.Object(v))
+}
+
+// inParam tells whether l is a place behind a parameter that the caller gets
+// back.
+func (f *funcCtx) inParam(l ast.Expr) bool {
+	if l == nil || isIdent(l) {
+		return false
+	}
+	v := f.rootVar(l)
+	return v != nil && slices.Contains(f.inout, types.Object(v))
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {

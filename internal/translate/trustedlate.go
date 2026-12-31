@@ -199,10 +199,10 @@ func (b *bodyFlow) ownFunc(e ast.Expr, seen map[*types.Var]bool) bool {
 		}
 		seen[v] = true
 		vals, all := b.valuesOf(v)
-		return all && !slices.ContainsFunc(vals, func(e ast.Expr) bool { return !b.ownFunc(e, seen) })
+		return all && !b.canGetFunc(v) && !slices.ContainsFunc(vals, func(e ast.Expr) bool { return !b.ownFunc(e, seen) })
 	case *ast.SelectorExpr:
-		if s := t.info.Selections[x]; s != nil && s.Kind() == types.FieldVal {
-			return b.ownFunc(x.X, seen)
+		if s := t.info.Selections[x]; s != nil && s.Kind() != types.MethodExpr {
+			return b.ownFunc(x.X, seen) // the receiver of a method value can have a function too
 		}
 		_, isFunc := t.info.Uses[x.Sel].(*types.Func)
 		return isFunc
@@ -225,6 +225,79 @@ func (b *bodyFlow) ownFunc(e ast.Expr, seen map[*types.Var]bool) bool {
 		return t.info.Types[x.Fun].IsType() && len(x.Args) == 1 && b.ownFunc(x.Args[0], seen)
 	}
 	return false
+}
+
+// canGetFunc tells if the local variable v can get a function in another way than by the values that
+// valuesOf gives: each use of v that is not one of a few that only read it counts, such as an
+// assignment to a part of it (r.run = f), its address, and a copy that shares memory with it.
+func (b *bodyFlow) canGetFunc(v *types.Var) (can bool) {
+	t := b.t
+	var stack []ast.Node
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		if id, ok := n.(*ast.Ident); !ok || t.info.Uses[id] != v {
+			return true
+		}
+		place, parent := t.wholePlace(stack)
+		ty := t.typeOf(place)
+		if ty != nil && !holdsCode(ty) && !t.holdsInterface(ty) {
+			return true // a part with no function
+		}
+		if ty == nil || parent == nil {
+			can = true
+			return true
+		}
+		switch p := parent.(type) {
+		case *ast.CallExpr:
+			if p.Fun == place {
+				return true // v.f(x)
+			}
+		case *ast.AssignStmt:
+			if slices.Contains(p.Lhs, place) {
+				can = can || place != ast.Expr(n.(*ast.Ident)) // valuesOf has v = x
+				return true
+			}
+		case *ast.RangeStmt:
+			can = can || p.Key == place || p.Value == place
+		case *ast.UnaryExpr:
+			can = can || p.Op == token.AND
+		case *ast.SliceExpr:
+			can = true // of an array
+		case *ast.SelectorExpr:
+			// A method with a pointer receiver gets the address.
+			m, ok := t.info.Uses[p.Sel].(*types.Func)
+			can = can || !ok || t.isPointerMethod(m)
+		}
+		can = can || t.sharesFunc(ty)
+		return true
+	})
+	return can
+}
+
+func (t *translator) isPointerMethod(m *types.Func) bool {
+	r := m.Type().(*types.Signature).Recv()
+	if r == nil {
+		return false
+	}
+	_, ok := r.Type().Underlying().(*types.Pointer)
+	return ok
+}
+
+// sharesFunc tells if a copy of a value of the type shares memory with it that can hold a function.
+func (t *translator) sharesFunc(ty types.Type) (shares bool) {
+	typesIn(ty, func(ty types.Type) {
+		switch ty.Underlying().(type) {
+		case *types.Pointer, *types.Slice, *types.Map, *types.Chan:
+			shares = shares || holdsCode(ty) || t.holdsInterface(ty)
+		case *types.Interface:
+			shares = true
+		}
+	})
+	return shares
 }
 
 // libraryLate gives the methods of the program that the library calls in the call c, or none

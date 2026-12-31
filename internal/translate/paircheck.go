@@ -534,7 +534,7 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 			}
 			u := r.b.v
 			g, ghost := fl.ghostOf[u]
-			if ghost && fl.params[g] == r.a.v {
+			if ghost && fl.params[g] == fl.paramOf(r.a.v) || fl.paramOf(u) == fl.paramOf(r.a.v) && u != r.a.v {
 				continue // its own memory
 			}
 			if !ghost && !fl.inout[u] && !isGlobalVar(u) {
@@ -556,6 +556,9 @@ func (fl *pairFlow) checkLeave(s shareState, at ast.Node) {
 				c.seen[pos] = true
 				fl.t.unsupportedShared(at, why+" that puts the memory of "+fl.name(r.b)+" in the //lean:reads field of "+fl.name(r.a)+": its callers can be code that go2lean does not see", RuleSummary)
 				continue
+			}
+			if ghost && !fl.inout[fl.params[g]] && !fl.t.hasSystem && c.readLeave() == "" {
+				continue // the function only reads it, and the caller has the pair (stores)
 			}
 			c.seen[pos] = true
 			fl.t.unsupportedShared(at, "the parameter "+fl.name(r.a)+", which the caller gets back, holds memory that has a second name, "+fl.name(r.b)+": in Go a write through one name is seen through the other, and the model gives the caller two copies (store a new value)", RuleHeap)
@@ -645,10 +648,9 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 	if fn == nil {
 		return
 	}
-	if t.shareSums == nil {
-		return
-	}
-	if sum, _ := t.shareSums.of(fn); sum == nil {
+	// shareSumOf computes the summaries if no function before this one did: the
+	// order of the declarations does not change what is refused (issue #1020).
+	if sum, _ := t.shareSumOf(fn); sum == nil {
 		return
 	} else if _, _, ok := selfShares(sum); !ok {
 		return
