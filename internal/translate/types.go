@@ -173,7 +173,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			if n.Obj().Pkg() != t.pkg {
 				return t.heapNeeds(at, "a pointer to the //lean:heap type "+n.Obj().Name()+" of another package")
 			}
-			return "(Option (" + t.heapRef(n.Obj()) + "))"
+			return "(Option (" + t.heapRef(n, at) + "))"
 		}
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		t.noFuncIn(ty.Elem(), at, "a pointer")

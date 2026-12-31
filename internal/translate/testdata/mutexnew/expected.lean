@@ -452,4 +452,39 @@ abbrev RangeValueOnly.spec : Prop :=
   ∀ (m : (GoMap S Int64)),
     ⦃ fun _ => True ⦄ RangeValueOnly m ⦃ fun _ _ => True ⦄
 
+/-- `func lockOf(s *S)` (input.go:226) -/
+def lockOf (s : (Option S)) : GoIO (Option S) := do
+  let mut s_1 := s
+  let r ← Std.lockSharedPtr ((← Ptr.get s_1).mu) s_1
+  s_1 := r
+  return s_1
+
+/-- The contract of `lockOf`. -/
+abbrev lockOf.spec : Prop :=
+  ∀ (s : (Option S)),
+    ⦃ fun _ => True ⦄ lockOf s ⦃ fun _ _ => True ⦄
+
+/-- `func UnlockRanged() int` (input.go:230) -/
+def UnlockRanged : GoIO Int64 := do
+  let xs := (Slice.ofList [some ({ n := 1 } : S)] : (Slice (Option S)))
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done _w =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let mut t : (Option S) := (← xs.get i)
+    i := i + 1
+    let r ← lockOf t
+    t := r
+    let _ ← Std.mutexUnlock ((← Ptr.get t).mu)
+  return 1
+
+/-- The contract of `UnlockRanged`. -/
+abbrev UnlockRanged.spec : Prop :=
+  ⦃ fun _ => True ⦄ UnlockRanged ⦃ fun _ _ => True ⦄
+
 end mutexnew

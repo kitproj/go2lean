@@ -325,6 +325,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.resultTypeText = resultType
 
 	t.checkHeapUses(fd)
+	t.checkHeapInstances(fd)
 	t.checkStateUses(fd)
 	t.checkHeapOrder(fd)
 	t.checkHeapInout(fd)
@@ -813,6 +814,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if suffix := t.callInstance(call, fn); suffix != "" {
+		term += "_" + suffix // an instance of a function with union constraints
+	}
 	if t.deferOfPackageVar(call, fn) {
 		t.unsupportedShared(call, "a method with a pointer receiver on a value (it takes the address of the value)", RuleHeap)
 		return
@@ -835,7 +839,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
 		term += " " + tn
 	}
-	f.deferred = append(f.deferred, "let _ ← "+term)
+	f.deferred = append(f.deferred, "let _ ← "+f.liftInstance(call, fn, term))
 }
 
 // deferArgs gives the Lean values of the receiver and the arguments of a
@@ -902,7 +906,7 @@ func (f *funcCtx) runDeferred(ind int) {
 // (see inputs.go), else GoM.
 func (f *funcCtx) monad() string {
 	if f.heap {
-		return "(HeapM " + f.t.memName() + ")"
+		return "(HeapM " + f.t.memIn(f.t.funcObj(f.fd)) + ")"
 	}
 	if f.io {
 		return "GoIO"
@@ -1033,8 +1037,8 @@ func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, pos
 	if eff == nil {
 		eff = newHeapEffect()
 	}
-	frame := t.frameText(eff, f.io, h, h0)
-	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memName()))
+	frame := t.frameText(t.funcObj(f.fd), eff, f.io, h, h0)
+	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memIn(t.funcObj(f.fd))))
 	fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
 	fmt.Fprintf(&b, "    ⦃ fun %s => %s = %s ∧ %s ⦄ %s\n", h, h, h0, atom(pre), call)
 	fmt.Fprintf(&b, "    ⦃ fun %s %s => %s", resPat, h, atom(post))

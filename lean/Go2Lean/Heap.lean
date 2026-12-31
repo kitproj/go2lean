@@ -1028,6 +1028,8 @@ def nameHyps (g : MVarId) : MetaM MVarId := do
         g.withContext do g.rename fv (← freshHypName (Name.mkSimple ("h" ++ nm)))
       else if d.userName != `h0 && !(← isProp t) && !t.isFVar then
         -- A heap after a step (a call, a loop): h1, h2, … in order.
+        -- A type parameter `T : Type` is in the context too: it has no world.
+        unless ← isDefEq (← inferType t) (mkSort Level.one) do return g
         let some _ ← observing? (synthInstance (← mkAppM ``HasWorld #[t])) | return g
         -- A heap that no fact and no goal uses takes no name.
         if d.userName.hasMacroScopes then

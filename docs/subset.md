@@ -34,7 +34,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `string(p)` and `[]byte(s)` for `p []byte` | Copies, as in Go. |
 | 3-index slices `a[lo:hi:max]` | The value is `a[lo:hi]`. `s = s[:len(s):len(s)]` for a parameter `s` changes nothing in the model, so a function that writes `s` can have it. A proof shows that `max` is at most `len(a)`, as for the upper bound of the slice expressions above. After that statement, `s` has no room past its length ([Recover](#recover)). |
 | Append functions: a function that returns `append(p, …)` or `append(p, b...)` on its slice parameter `p` (or `p`, or the result of another append function on `p`), or that appends to `p` with `p = append(p, …)` before it returns `p` (issue #121) | The caller must assign the result to the same variable, `v = F(v, …)`, or return it from an append function for the same parameter. Then the old slice has no other name, so the memory that Go shares cannot be seen. |
-| Generic functions whose constraints are unions of types, such as `[T string \| []byte]` | Translated once for each combination of the types (`F_string`, `F_slice_byte`). A call uses the instance of its type arguments. A function with a generic struct of its own type parameter in the signature is translated once: see "Generic functions, types and methods" below. |
+| Generic functions whose constraints are unions of types, such as `[T string \| []byte]` | Translated once for each combination of the types (`F_string`, `F_slice_byte`). A call uses the instance of its type arguments, also in a `defer`. A function with a generic struct of its own type parameter in the signature is translated once: see "Generic functions, types and methods" below. |
 | `uintptr` | 64 bits, as on the platforms of the releases. |
 | Loop conditions with calls or slice expressions | The condition is evaluated at the start of each iteration in the model; the invariant does not repeat it. |
 | Structs (values), struct literals, field assignment | |
@@ -636,6 +636,15 @@ For another one, give the function value a copy (`f(slices.Clone(table))`) or a 
 The model of an error is a value. So code that is left out of the model must not give a variable that changes an error that shares memory with other code, if the variable is an `error` or has one in it: after `last = E{b}`, a write to `b` changes `last.Error()` in Go.
 A new error is accepted: `errors.New(s)`, `&E{n}`, `E{slices.Clone(b)}`.
 An error that go2lean does not know (`last = err`) is accepted only if the program has no error type with a slice, a map or a pointer in it, and none that is a pointer to a struct with a field.
+
+**A string of a slice in code that is left out (issue #1535).**
+A string of the model has no memory.
+So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
+This holds also if a helper gives the string back, or if a function with a contract sets the variable.
+If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
+The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`.
+Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
+Else make a new string: `string(b)`, `strings.Clone(s)`.
 
 **The memory of a node in code that is left out (issue #1434).**
 The model has no function that nothing with a contract uses and that go2lean cannot translate or need not.
@@ -2476,7 +2485,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 
 The translator rejects (issue #90):
 
-- `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
+- `//lean:heap` on a type that is not a struct, or a marked type of another package (for a generic type see "A generic node" below),
 - a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
@@ -2495,6 +2504,47 @@ The model takes the heap before the statement, and the literal reads it (`Heap.l
 The statement must be an assignment of this call alone to a variable.
 The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
 A call other than `len` or a conversion, a new node and an address are errors there.
+
+### A generic node
+
+A generic struct can be marked `//lean:heap` (#1566):
+
+```go
+//lean:heap
+type node[T any] struct {
+	value T
+	next  *node[T]
+}
+
+func (l *List[T]) Push(v T) { l.head = &node[T]{value: v, next: l.head} }
+
+func Two(a, b int) int {
+	l := &List[int]{}
+	l.Push(a)
+	l.Push(b)
+	return l.Top()
+}
+```
+
+A function that uses a generic node runs in a heap of its own, `MemOf T`, which has the nodes for its `T`.
+Its contract holds for each `T`, and can read the nodes.
+A function with no type parameters runs in `Mem`, which has a store for each instance that it and the others use (`node[int]`, `node[string]`).
+It calls the generic functions through a view of that store.
+
+The rules:
+
+- The generic marked types of a package have the same type parameters, with the constraints `any`, `comparable` or `cmp.Ordered`.
+- A function that reads, writes or makes a generic node has exactly these type parameters, in the same order (`func swap[A, B any]` does not fit a `node[T any]`).
+  It uses the nodes and the functions of the heap at its own type parameters only: not a `node[int]`, a node of a type that is not generic, or a package-level variable that a function changes.
+- Another function gets to the nodes only by a call.
+  It cannot read `l.head.value` of a `List[int]`, also not in its contract, and it cannot make a `node[int]`: `node[int]` and `node[int64]` are one type in Lean, so the type of an address does not say which store it is in.
+- The type argument of such a call has no memory in it: not a slice, a map, a pointer (also to a node), a function, an interface, or a struct or an array with one of these.
+  The node would share that memory with the caller.
+- The struct has a field with a size for each `T`: `type box[T any] struct{ v T }` is an error, because `box[struct{}]` has size zero.
+- A `//lean:trusted` function cannot use a generic node, or call a function that does.
+
+A package can use its own generic nodes only.
+A call from another package is an error (#598).
 
 ### An any in a node
 
@@ -2587,6 +2637,7 @@ If an `init` function of the program waits forever or panics, no function runs, 
 The function `main` is the program, so for a `//lean:system` `main` go2lean also looks at the code that Go runs before it: the `init` functions and the values of the package-level variables, of the package and of each package that it imports, directly or not (issue #1424).
 It rejects `main` if this code has something that can wait, panic, go on forever or start a goroutine: a channel operation, `select`, `go`, `panic`, a loop that is not a `range` or a count to a fixed bound, an index of a slice or a string, or one of an array that is not a constant, an assignment to an element or a field, a read through a pointer, a method of an interface value, `append` or `copy` of elements that can hold memory (a slice, a map, a pointer, an interface), a `make` of more than 1 GiB, or a call of a function that is not known to be pure.
 It does not look at the `init` functions of the standard library.
+Only `make` has a limit of size. go2lean accepts code that needs too much memory, or too long a time, in another way: `new([1 << 46]byte)`, `s += s` in a loop of 60 turns, or a count to `1 << 62`. Such a program does not reach `main`, and the proof is about one that does.
 
 - `go2lean explore` searches all the interleavings and prints the steps to a deadlock, a panic, a data race, a `WAITGROUP RACE` (see "WaitGroup") or a state where a `//lean:always` condition is false, with their Go positions.
 - `go2lean run-diff` compares the model with Go: it runs the program many times (`-runs`, 200 by default), half of them with the race detector, with random delays before the statements, with one or two slow statements (each pair in turn), and with more than one `GOMAXPROCS`.
