@@ -23,6 +23,10 @@ import (
 // function value, and no write to an element, since a slice shares its elements
 // with the field. jsonPure is a list of what it can have. A panic is no problem:
 // net/http recovers it, and the unlock of the node is deferred.
+//
+// The handler can call the Error of the error that the method gives, with no lock.
+// So this error is one of the library: the method has no value of a type with a
+// method Error, and no interface but an error that a function gives it.
 
 // jsonPure says why a method that json.Marshal calls can do more than that, or
 // "". The method can be in another package of the program.
@@ -215,6 +219,64 @@ func (p *jsonPurity) stmt(s ast.Stmt) string {
 	return "a statement that is not in the list of the documentation"
 }
 
+// jsonNoError says why a value of the type can be or have an error with code of
+// the program, or "". The type error itself is no problem: its values come from
+// elsewhere.
+func jsonNoError(ty types.Type) string {
+	if ty == nil {
+		return "a value with no type"
+	}
+	if tup, ok := ty.(*types.Tuple); ok {
+		for v := range tup.Variables() {
+			if why := jsonNoError(v.Type()); why != "" {
+				return why
+			}
+		}
+		return ""
+	}
+	if types.Identical(ty, types.Universe.Lookup("error").Type()) {
+		return ""
+	}
+	return jsonNoInterface(ty, map[types.Type]bool{})
+}
+
+func jsonNoInterface(ty types.Type, seen map[types.Type]bool) string {
+	ty = types.Unalias(ty)
+	if seen[ty] {
+		return ""
+	}
+	seen[ty] = true
+	if !types.IsInterface(ty) {
+		ms := types.NewMethodSet(types.NewPointer(ty))
+		for i := range ms.Len() {
+			if ms.At(i).Obj().Name() == "Error" {
+				return "a value of a type with a method Error"
+			}
+		}
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return ""
+	case *types.Slice:
+		return jsonNoInterface(u.Elem(), seen)
+	case *types.Array:
+		return jsonNoInterface(u.Elem(), seen)
+	case *types.Map:
+		if why := jsonNoInterface(u.Key(), seen); why != "" {
+			return why
+		}
+		return jsonNoInterface(u.Elem(), seen)
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if why := jsonNoInterface(u.Field(i).Type(), seen); why != "" {
+				return why
+			}
+		}
+		return ""
+	}
+	return "a value of the type " + ty.String()
+}
+
 // local says that the target of an assignment is a local variable. A field or an
 // element of one is an error.
 func (p *jsonPurity) local(e ast.Expr) string {
@@ -238,6 +300,9 @@ func (p *jsonPurity) exprs(list []ast.Expr) string {
 }
 
 func (p *jsonPurity) expr(e ast.Expr) string {
+	if why := jsonNoError(p.t.info.TypeOf(e)); why != "" {
+		return why
+	}
 	if tv := p.t.info.Types[e]; tv.Value != nil || tv.IsNil() {
 		return ""
 	}

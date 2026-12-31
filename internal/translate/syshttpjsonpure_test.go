@@ -8,7 +8,8 @@ import (
 )
 
 const pureSource = `package handlers
-import ("encoding/json"; "fmt"; "net/http"; "strings"; "sync")
+import ("encoding/json"; "errors"; "fmt"; "net/http"; "strings"; "sync")
+var errTwo = errors.New("x")
 type port struct { Host, Container uint16 }
 func (p port) String() string { if p.Host == p.Container { return fmt.Sprint(p.Host) }; return fmt.Sprintf("%d:%d", p.Container, p.Host) }
 func (p port) loop() string { return p.loop() }
@@ -23,6 +24,13 @@ type node struct {
 	Task task
 	mu sync.RWMutex
 }
+type bad int
+func (bad) Error() string { count++; return "bad" }
+type worse struct { n int }
+func (*worse) Error() string { count++; return "worse" }
+var errOne error = bad(1)
+func fail() error { return bad(1) }
+func fails() ([]byte, error) { return nil, bad(1) }
 var count int
 var table = []string{"a"}
 func bump() string { count++; return "x" }
@@ -69,6 +77,18 @@ func TestHTTPMarshalFieldMethods(t *testing.T) {
 		{"copy with a result", `n := copy(p, ports{{1, 2}}); return json.Marshal(n)`, false},
 		{"print with a result", `n, _ := fmt.Println("x"); return json.Marshal(n)`, false},
 		{"address", `q := &p[0]; return json.Marshal(q == nil)`, false},
+		{"error of the program", `return nil, bad(1)`, false},
+		{"error of the program in a variable", `var e error = bad(1); return nil, e`, false},
+		{"error of the program in an assignment", `var e error; e = bad(1); return nil, e`, false},
+		{"error of the program from a function", `return nil, fail()`, false},
+		{"error of the program from two results", `b, err := fails(); return b, err`, false},
+		{"error of the program with a pointer", `return nil, &worse{}`, false},
+		{"error of the program in a slice", `for _, e := range []error{bad(1)} { return nil, e }; return json.Marshal(1)`, false},
+		{"error of the program in a struct", `x := struct{ E error }{bad(1)}; return nil, x.E`, false},
+		{"error of the program that wraps", `return nil, fmt.Errorf("x: %w", bad(1))`, false},
+		{"error in an any", `var x any = bad(1); e, _ := x.(error); return nil, e`, false},
+		{"error of the package", `return nil, errOne`, false},
+		{"error of the library", `b, err := json.Marshal(len(p)); if err != nil { return nil, err }; return b, errors.New("x")`, true},
 		{"variable of the package", `count++; return json.Marshal(1)`, false},
 		{"read of a variable of the package", `return json.Marshal(table)`, false},
 		{"read of a number of the package", `return json.Marshal(count)`, false},
@@ -103,6 +123,38 @@ func TestHTTPMarshalFieldMethods(t *testing.T) {
 			src := strings.NewReplacer("METHOD", `func (p ports) MarshalJSON() ([]byte, error) { `+tc.body+` }`, "PROGRAM", "").Replace(pureSource)
 			_, err := Sources(map[string][]byte{"handler.go": []byte(src)}, Options{})
 			if tc.ok && err != nil || !tc.ok && (err == nil || !strings.Contains(err.Error(), "json.Marshal")) {
+				t.Errorf("error: %v", err)
+			}
+		})
+	}
+}
+
+// encoding/json ignores a method MarshalJSON with another signature.
+func TestHTTPMarshalSignatures(t *testing.T) {
+	const field = `func (p ports) MarshalJSON() ([]byte, error) { return nil, nil }`
+	const node = `func (n *node) MarshalJSON() ([]byte, error) {`
+	for _, tc := range []struct{ name, method, node string }{
+		{"field: no error", `func (p ports) MarshalJSON() []byte { return nil }`, node},
+		{"field: number", `func (p ports) MarshalJSON() int { return 1 }`, node},
+		{"field: parameter", `func (p ports) MarshalJSON(x int) ([]byte, error) { return nil, nil }`, node},
+		{"field: parameters", `func (p ports) MarshalJSON(x ...int) ([]byte, error) { return nil, nil }`, node},
+		{"field: string", `func (p ports) MarshalJSON() (string, error) { return "", nil }`, node},
+		{"field: other bytes", `type raw []byte; func (p ports) MarshalJSON() (raw, error) { return nil, nil }`, node},
+		{"field: other error", `type fault interface { error }; func (p ports) MarshalJSON() ([]byte, fault) { return nil, nil }`, node},
+		{"field: any", `func (p ports) MarshalJSON() ([]byte, any) { return nil, nil }`, node},
+		{"node: any", field, `func (n *node) MarshalJSON() (any, error) {`},
+		{"node: any for the error", field, `func (n *node) MarshalJSON() ([]byte, any) {`},
+		{"node: parameter", field, `func (n *node) MarshalJSON(x ...int) ([]byte, error) {`},
+		{"node: other bytes", `type raw []byte; ` + field, `func (n *node) MarshalJSON() (raw, error) {`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !strings.Contains(pureSource, node) {
+				t.Fatal("no method of the node")
+			}
+			src := strings.NewReplacer("METHOD", tc.method, "PROGRAM", "", node, tc.node).Replace(pureSource)
+			_, err := Sources(map[string][]byte{"handler.go": []byte(src)}, Options{})
+			if err == nil || !strings.Contains(err.Error(), "json.Marshal") {
 				t.Errorf("error: %v", err)
 			}
 		})

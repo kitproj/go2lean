@@ -191,6 +191,9 @@ func (t *translator) jsonFieldMethod(ty types.Type, hooks []string) (*ast.FuncDe
 		return nil, why
 	}
 	fn := sel.Obj().(*types.Func)
+	if !jsonMarshaler(fn) {
+		return nil, why + " with another signature than json.Marshaler"
+	}
 	if pure := t.jsonPure(fn); pure != "" {
 		return nil, why + " with " + pure
 	}
@@ -242,6 +245,15 @@ func jsonHooksOf(ty types.Type) []string {
 	return out
 }
 
+// jsonMarshaler says that the method MarshalJSON has the signature of
+// json.Marshaler. encoding/json ignores another one, and reads the fields.
+func jsonMarshaler(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	return !sig.Variadic() && sig.Params().Len() == 0 && sig.Results().Len() == 2 &&
+		types.Identical(sig.Results().At(0).Type(), types.NewSlice(types.Typ[types.Byte])) &&
+		types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type())
+}
+
 // jsonMethod gives the MarshalJSON of the struct type el, in the form above, and
 // the field of its lock.
 func (t *translator) jsonMethod(el types.Type) (*ast.FuncDecl, int) {
@@ -260,6 +272,9 @@ func (t *translator) jsonMethod(el types.Type) (*ast.FuncDecl, int) {
 		}
 	}
 	if fd == nil || hasDirective(fd.Doc) || len(fd.Recv.List[0].Names) != 1 || len(fd.Body.List) != 4 {
+		return nil, 0
+	}
+	if fn, _ := t.info.Defs[fd.Name].(*types.Func); fn == nil || !jsonMarshaler(fn) {
 		return nil, 0
 	}
 	recv := t.info.Defs[fd.Recv.List[0].Names[0]]
