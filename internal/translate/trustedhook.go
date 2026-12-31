@@ -17,7 +17,7 @@ import (
 // or another function, then uses the client.
 
 // hookTypes are the types of the library with fields for code that can run after a call returned.
-var hookTypes = []string{"net/http.Transport", "net/http/httptrace.ClientTrace", "net.Dialer", "net.Resolver", "net.ListenConfig", "crypto/tls.Config"}
+var hookTypes = []string{"net/http.Server", "net/http.Transport", "net/http/httptrace.ClientTrace", "net.Dialer", "net.Resolver", "net.ListenConfig", "crypto/tls.Config"}
 
 // hookField tells if v is a field of a struct of the library, also of a type of the program with the
 // same fields (type C http.Client), and if it is one of hookTypes.

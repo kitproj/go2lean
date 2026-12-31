@@ -786,7 +786,7 @@ func (t *translator) runsLater(fn *types.Func) bool {
 		return strings.HasSuffix(fn.Name(), "Var") || strings.HasSuffix(fn.Name(), "Func")
 	}
 	return slices.Contains([]string{"time.AfterFunc", "context.AfterFunc", "runtime.SetFinalizer", "runtime.AddCleanup",
-		"net/http.Handle", "net/http.HandleFunc", "expvar.Publish", "log.SetOutput", "log/slog.SetDefault", "database/sql.Register",
+		"net/http.Handle", "net/http.HandleFunc", "net/http.TimeoutHandler", "net/http.NewFileTransport", "net/http.NewFileTransportFS", "expvar.Publish", "log.SetOutput", "log/slog.SetDefault", "database/sql.Register",
 		"sync.WaitGroup.Go", "golang.org/x/sync/errgroup.Group.Go", "golang.org/x/sync/errgroup.Group.TryGo",
 		"net/http.Server.RegisterOnShutdown", "net/http.Transport.RegisterProtocol", "os/exec.Cmd.Start",
 		"net/http/httptest.NewServer", "net/http/httptest.NewTLSServer", "net/http/httptest.NewUnstartedServer",
