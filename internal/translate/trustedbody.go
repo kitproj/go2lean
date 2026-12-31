@@ -204,7 +204,8 @@ type bodyFlow struct {
 	past      *pastReads                  // of findPast, or nil before it ran
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
-	recovered bool
+	recovered  bool
+	followText bool // text follows an argument into the functions of the package (textParam)
 	// onCall gets each call that memory finds with the memory in the argument e.
 	onCall func(c *ast.CallExpr, e ast.Expr)
 }
