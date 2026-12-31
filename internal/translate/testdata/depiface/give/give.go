@@ -1,5 +1,5 @@
 // Package give gives a value of the library to package runs, which calls a method of it and
-// does not see its type. The state can change in each function but Quiet and QuietJSON (issue #1718).
+// does not see its type. The state can change in each function but Quiet (issue #1718).
 package give
 
 import (
@@ -39,7 +39,3 @@ func Decode(p *Node) { runs.Dec(json.NewDecoder(strings.NewReader(`{"N":1}`)), p
 //lean:trusted
 //lean:ensures true
 func Quiet() { _ = runs.Text(Err{1}) }
-
-//lean:trusted
-//lean:ensures true
-func QuietJSON() { _ = runs.JSON(Err{1}) }

@@ -147,19 +147,4 @@ abbrev Quiet.spec : Prop :=
 axiom Quiet.trusted : Quiet.spec
 go_spec Quiet.trusted
 
-/-- `func QuietJSON()` (give.go:45), trusted: go2lean did not translate its body. -/
-opaque QuietJSON : (HeapM Mem) Unit :=
-  placeholder "QuietJSON" fun _ => default
-
-/-- The contract of `QuietJSON`. -/
-abbrev QuietJSON.spec : Prop :=
-  ∀ (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ QuietJSON
-    ⦃ fun _ h => True ∧
-        (h.heapNode = h0.heapNode) ⦄
-
-/-- The contract of `QuietJSON` is trusted (//lean:trusted). -/
-axiom QuietJSON.trusted : QuietJSON.spec
-go_spec QuietJSON.trusted
-
 end give

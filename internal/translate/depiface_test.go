@@ -8,9 +8,9 @@ import (
 )
 
 // A method of an interface of another package can be any code: the state can change in a
-// trusted function that calls one (issues #1713 and #1718).
+// trusted function that calls one, but not in package quiet (issues #1713 and #1718).
 func TestDepIface(t *testing.T) {
-	for _, name := range []string{"use", "give", "later"} {
+	for _, name := range []string{"use", "give", "later", "quiet"} {
 		dir := filepath.Join("testdata", "depiface", name)
 		res, err := Dir(dir, Options{})
 		if err != nil {
