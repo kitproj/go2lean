@@ -41,6 +41,16 @@ example (h : callerPCs 7 (%d) = Slice.ofList %s) :
 	}
 	// More frames than fit. Go never exposes the rest to the caller.
 	check(0, []uintptr{42}, []uintptr{5, 6}, []uintptr{5}, 1)
+	// The second call uses the next tick and overwrites just one entry.
+	src.WriteString(`
+example (a : callerPCs 7 0 = Slice.ofList [7,8]) (b : callerPCs 8 0 = Slice.ofList [9]) :
+    (do
+      let (_, pc) ← Std.runtimeCallers 0 (Slice.ofList [1,2,3])
+      Std.runtimeCallers 0 pc : GoIO (GoInt × Slice UInt64)).run {tick := 7} =
+        .ok ((1, Slice.ofList [9,8,3]), {tick := 9}) := by
+  simp only [StateT.run_bind, Std.runtimeCallers_run, a, b, Slice.copyInto, pure_bind, Nat.reduceAdd]
+  rfl
+`)
 	if out, err := runLeanFile(lean, src.String(), false); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
