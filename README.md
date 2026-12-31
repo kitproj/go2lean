@@ -483,9 +483,11 @@ Supported:
 
 - `flag` (including read-only `FlagSet` methods and `Lookup` metadata, and registration and `Parse` of a local `ContinueOnError` set, including `Var` with an owned named string and identity callbacks)
 
-- `log`, `regexp`, `net/url` functions
+- `log`, `regexp`
 
-- `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`) (a proof does not know the result for the few URLs on which Go 1.24 to 1.28 differ, and `Parse` and `ParseQuery` are errors in a module that can change `GODEBUG`: [the rules](docs/subset.md#neturl-and-regexp))
+- `net/url` functions (a proof does not know the result for the few URLs on which Go 1.24 to 1.28 differ, and `Parse` and `ParseQuery` are errors in a module that can change `GODEBUG`: [the rules](docs/subset.md#neturl-and-regexp))
+
+- `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`)
 
 - `html.EscapeString`, `http.CanonicalHeaderKey`
 
