@@ -329,6 +329,8 @@ Supported:
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
+- the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
+
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
