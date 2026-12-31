@@ -389,6 +389,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.ctxTypes(order)
 	t.checkStartup(entry)
 	t.sysHTTP = t.httpServers(order)
+	t.httpStreamMaps(order)
 	for _, fd := range t.httpReads(t.sysHTTP.all) {
 		index[fd] = len(order)
 		order = append(order, fd)
@@ -746,7 +747,7 @@ func (sf *sysFunc) local(obj types.Object) int {
 	if i, ok := sf.locals[obj]; ok {
 		return i
 	}
-	if name := obj.Name(); name != "" && name != "_" && !sysVarType(obj.Type()) {
+	if name := obj.Name(); name != "" && name != "_" && !sysVarType(obj.Type()) && sf.t.sysHTTP.streams[obj] == nil {
 		sf.noModel(obj)
 	}
 	i := sf.nlocals
@@ -918,6 +919,10 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 	sf.orderCheck(s)
 	if server := t.sysHTTP.setup[s]; server != nil {
 		sf.httpSetup(server, s)
+		return
+	}
+	if m := t.sysHTTP.streamStmts[s]; m != nil {
+		sf.streamStmt(s, m)
 		return
 	}
 	switch s := s.(type) {
