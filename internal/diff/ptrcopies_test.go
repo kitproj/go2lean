@@ -122,6 +122,25 @@ func cut(l *L) {
 func push(l *L, c int) {
 	l.head = &N{v: c, next: l.head}
 }
+
+// These put a parameter in another one (issue #1620).
+func setHead(l *L, p *N) {
+	l.head = p
+}
+
+func setM(l *L, m *M) {
+	l.m = m
+}
+
+func link(p, q *N) {
+	if p != nil {
+		p.next = q
+	}
+}
+
+func wrap(l *L, p *N, m *M) {
+	l.tail = &N{v: 60, next: p, w: m}
+}
 `
 
 // ptrGen writes the statements of one function.
@@ -286,7 +305,7 @@ func (g *ptrGen) stmt() {
 	case k < 26 && g.sub != "" && g.r.Intn(2) == 0:
 		g.line("%s(l, k, %s, %s, x)", g.sub, g.pick(g.ns), g.pick(g.ms))
 	case k < 26: // a call
-		switch g.r.Intn(9) {
+		switch g.r.Intn(13) {
 		case 0:
 			g.line("x += bump(%s)", g.pick([]string{"l", "k"}))
 		case 1:
@@ -302,6 +321,17 @@ func (g *ptrGen) stmt() {
 		case 5:
 			gd, p := g.nplace()
 			g.guarded(gd, "x = x*3 + digN(%s)", p)
+		case 6:
+			gd, p := g.nplace()
+			g.guarded(gd, "setHead(%s, %s)", g.pick([]string{"l", "k"}), p)
+		case 7:
+			gd, p := g.mplace()
+			g.guarded(gd, "setM(%s, %s)", g.pick([]string{"l", "k"}), p)
+		case 8:
+			gd, p := g.nplace()
+			g.guarded(gd, "link(%s, %s)", g.pick(g.ns), p)
+		case 9:
+			g.line("wrap(%s, %s, %s)", g.pick([]string{"l", "k"}), g.pick(g.ns), g.pick(g.ms))
 		default:
 			gd, p := g.nplace()
 			g.guarded(gd, "setV(%s, %s)", p, g.num())

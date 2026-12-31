@@ -60,7 +60,7 @@ An account for each agent, and lane claims as git refs, are proposals, not rules
 
 ### Goals
 
-A goal is an outcome with a measurable "done when". There are two: `goal:mvp` (20 popular Go libraries proved, and Kit) and `goal:ga` (the remainder of the bar). [#255](https://github.com/kitproj/go2lean/issues/255) defines both.
+A goal is an outcome with a measurable "done when". There are two: `goal:mvp` (20 projects: 19 popular Go libraries proved, and Kit) and `goal:ga` (the remainder of the bar). [#255](https://github.com/kitproj/go2lean/issues/255) defines both.
 The table under "Goals" in [#1468](https://github.com/kitproj/go2lean/issues/1468) lists each goal and the lanes that serve it. At most two goals are active at once, and soundness is a standing lane, not a goal.
 No harness owns a goal: lanes from Claude and from Codex serve it. No lane waits on the other harness, which may have stopped: its leases expire, and you may take the lane over then.
 Priorities come from the maintainer, or else from the order in the goal's issue.
