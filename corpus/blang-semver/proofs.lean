@@ -773,6 +773,8 @@ theorem ParseTolerant.correct : ParseTolerant.spec := by
 
 theorem PRVersion.String.correct : PRVersion.String.spec := by
   intro v
+  have h := Std.formatUint_size v.VersionNum 10 (by decide)
+  simp only [GoString.size] at h
   go_verify [PRVersion.String]
 go_spec PRVersion.String.correct
 
@@ -955,5 +957,141 @@ theorem expandWildcardVersion.correct : expandWildcardVersion.spec := by
   intro parts
   exact GoM.triple_true _
 go_spec expandWildcardVersion.correct
+
+/-! ## `Version.String`
+
+It does not panic if the lists have at most 2^20 parts of at most 2^40 bytes each: the text is
+then less than 2^62 bytes. The specs here say only the size of each append. -/
+
+theorem pushAll_size {α : Type} [Inhabited α] (a b : Slice α) :
+    ⦃ a.size + b.size < 2 ^ 63 ⦄ a.pushAll b ⦃ fun r => r.size = a.size + b.size ⦄ := by
+  apply Std.triple_of; intro h
+  obtain ⟨r, hr, h2, -⟩ := GoM.ok_of_triple (Slice.pushAll_spec a b) h
+  exact ⟨r, hr, h2⟩
+
+theorem appendUint_size (dst : Slice UInt8) (u : UInt64) :
+    ⦃ dst.size + 66 < 2 ^ 63 ⦄ Std.strconvAppendUint dst u 10 ⦃ fun r => r.size ≤ dst.size + 66 ⦄ := by
+  apply Std.triple_of; intro h
+  obtain ⟨r, hr, -, -, h2⟩ := GoM.ok_of_triple (Std.strconvAppendUint_spec dst u 10) ⟨by decide, h⟩
+  exact ⟨r, hr, h2⟩
+
+theorem toSlice_size (s : GoString) : (GoString.toSlice s).data.size = s.data.size := rfl
+
+/-- The precondition as a hypothesis. -/
+theorem triple_of_pre {α : Type} {P : Prop} {x : GoM α} {Q : α → Prop}
+    (h : P → ⦃ True ⦄ x ⦃ Q ⦄) : ⦃ P ⦄ x ⦃ Q ⦄ :=
+  Std.triple_of fun hp => GoM.ok_of_triple (h hp) trivial
+
+/-- The step of an index that is less than a length does not wrap. -/
+theorem index_step {i : Int64} {n : Nat} (h0 : 0 ≤ i.toInt) (h : i.toInt < n) (hn : n < 2 ^ 63) :
+    (i + 1).toInt = i.toInt + 1 := by
+  rw [Int64.toInt_add, show (1 : Int64).toInt = 1 from rfl]
+  apply Int.bmod_eq_of_le <;> omega
+
+theorem Version.String.correct : Version.String.spec := by
+  intro v
+  apply triple_of_pre
+  intro ⟨⟨hp, hb⟩, hP, hB⟩
+  have hP' : ∀ k : Nat, (v.Pre.at! k).VersionStr.data.size ≤ 1099511627776 := by
+    intro k
+    by_cases h : k < v.Pre.size
+    · have := hP k ⟨by omega, by omega⟩
+      simp only [Int.toNat_natCast, GoString.size] at this
+      omega
+    · simp only [Slice.size_eq] at h
+      rw [show v.Pre.at! k = default from getElem!_neg _ _ h]
+      decide
+  have hB' : ∀ k : Nat, (v.Build.at! k).data.size ≤ 1099511627776 := by
+    intro k
+    by_cases h : k < v.Build.size
+    · have := hB k ⟨by omega, by omega⟩
+      simp only [Int.toNat_natCast, GoString.size] at this
+      omega
+    · simp only [Slice.size_eq] at h
+      rw [show v.Build.at! k = default from getElem!_neg _ _ h]
+      decide
+  clear hP hB
+  simp only [Slice.at!] at hP' hB'
+  have hP0 := hP' 0
+  have hB0 := hB' 0
+  have hlp : v.Pre.len.toInt = v.Pre.data.size := Slice.toInt_len _
+  have hlb : v.Build.len.toInt = v.Build.data.size := Slice.toInt_len _
+  vcgen [Version.String, pushAll_size, appendUint_size, -Slice.pushAll_spec, -Std.strconvAppendUint_spec]
+  all_goals try (go_norm; omega)
+  all_goals go_zeta
+  all_goals simp only [toSlice_size, show Int64.toInt 0 = 0 from rfl, show Int64.toInt 1 = 1 from rfl, Int.toNat_zero, Int.toNat_one, Slice.toInt_len, Slice.size_eq, Go2Lean.natCast_eq_cast] at *
+  all_goals try omega
+  -- The bodies of the two loops: the element of this pass, and the next index.
+  case vc33 =>
+    have hlt := ‹i_1 < Slice.len (_ : Slice GoString)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice GoString).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i_1.toInt.toNat (by omega)
+    have hm := hB' (1 + i_1.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+  case vc38 =>
+    have hlt := ‹i_1 < Slice.len (_ : Slice GoString)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice GoString).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i_1.toInt.toNat (by omega)
+    have hm := hB' (1 + i_1.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+  case vc72 =>
+    have hlt := ‹i_1 < Slice.len (_ : Slice GoString)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice GoString).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i_1.toInt.toNat (by omega)
+    have hm := hB' (1 + i_1.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+  case vc77 =>
+    have hlt := ‹i_1 < Slice.len (_ : Slice GoString)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice GoString).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i_1.toInt.toNat (by omega)
+    have hm := hB' (1 + i_1.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+  case vc47 =>
+    have hlt := ‹i < Slice.len (_ : Slice PRVersion)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice PRVersion).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i.toInt.toNat (by omega)
+    have hm := hP' (1 + i.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+  case vc52 =>
+    have hlt := ‹i < Slice.len (_ : Slice PRVersion)›
+    have hs := ‹(_ : Int) = _ - 1 ∧ ∀ k : Nat, k < (_ : Slice PRVersion).data.size → _›
+    simp only [Lean.Order.meet_prop_eq_and, Int64.lt_iff_toInt_lt, Slice.toInt_len, Slice.size_eq] at *
+    have he := hs.2 i.toInt.toNat (by omega)
+    have hm := hP' (1 + i.toInt.toNat)
+    rw [← he] at hm
+    first
+      | omega
+      | (rw [index_step (by omega) hlt (by omega)]; omega)
+go_spec Version.String.correct
+
+theorem FinalizeVersion.correct : FinalizeVersion.spec := by
+  intro s
+  go_verify [FinalizeVersion]
+go_spec FinalizeVersion.correct
+
+theorem Version.Value.correct : Version.Value.spec := by
+  intro v
+  go_verify [Version.Value]
+go_spec Version.Value.correct
 
 end semver
