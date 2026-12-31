@@ -658,8 +658,10 @@ A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are acc
 **A node with two types (issue #1730).**
 A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
 The model has a store for each marked type, so a `*a` and a `*b` are never one node.
-If the first type has no mark, it is an error only if another marked type can have these fields too.
+If the first type has no mark, it is an error only if another place can have these fields too: a node of another marked type, or a part of a node or of a package-level variable (`(*b)(&p.in)`, `(*b)(&p.list[0])`).
+If `T` is a marked type of another package of the program, the error is at the `package` clause of the file with the conversion.
 A conversion to a pointer to a type with no mark, `(*alias)(p)`, is permitted there. Do not give a function the node and that pointer: a pointer to a type with no mark is a value in the model, as for two such pointers to one value.
+The same is true for a slice and a node that you make from an element of it, `f(xs, (*b)(&xs[0]))`.
 
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.

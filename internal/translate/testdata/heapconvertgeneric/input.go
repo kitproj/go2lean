@@ -32,3 +32,23 @@ func F(ch chan int) int {
 	p := &cell[int]{}
 	return f(p, (*cell[int64])(p))
 }
+
+// A field of the type parameter has the fields of a marked type in one instance.
+type pair struct{ x, y uint8 }
+
+//lean:heap
+type box[T any] struct {
+	v T
+	n int
+}
+
+//lean:heap
+type node struct{ x, y uint8 }
+
+//lean:requires p != nil
+func (p *node) Get() uint8 { return p.x }
+
+func Part() *node {
+	p := &box[pair]{}
+	return (*node)(&p.v)
+}

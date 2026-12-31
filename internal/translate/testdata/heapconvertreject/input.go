@@ -87,3 +87,57 @@ func j(p *v, q *v2) (r bool) {
 }
 
 func J() bool { return j(one, two()) }
+
+// A pointer to a part of a node: a field, or an element in it.
+type part struct{ x, y uint8 }
+
+//lean:heap
+type owner struct {
+	in part
+	k  int
+}
+
+//lean:heap
+type whole struct{ x, y uint8 }
+
+//lean:requires p != nil && q != nil
+//lean:ensures r == 1
+func setPart(p *owner, q *whole) (r uint8) {
+	p.in.x = 1
+	q.x = 2
+	return p.in.x
+}
+
+func Part() uint8 {
+	p := &owner{}
+	return setPart(p, (*whole)(&p.in))
+}
+
+type item struct{ u, v uint16 }
+
+//lean:heap
+type items struct{ list []item }
+
+//lean:heap
+type front struct{ u, v uint16 }
+
+//lean:requires q != nil && p != nil
+func (q *front) Sum(p *items) int { return len(p.list) + int(q.u) }
+
+func Elem() *front {
+	p := &items{list: []item{{1, 2}}}
+	return (*front)(&p.list[0])
+}
+
+// The place is a package-level variable.
+type config struct{ level uint32 }
+
+var current config
+
+//lean:heap
+type setting struct{ level uint32 }
+
+//lean:requires s != nil
+func (s *setting) Get() uint32 { return s.level }
+
+func Var() *setting { return (*setting)(&current) }

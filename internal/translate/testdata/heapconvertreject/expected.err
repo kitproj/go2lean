@@ -6,3 +6,9 @@ input.go:53:6: unsupported: a conversion of a pointer to a pointer to the //lean
     Use one type for the node, or copy it.
 input.go:74:6: unsupported: a conversion of a pointer to a pointer to the //lean:heap type v2, at input.go:79:31 (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)
     Use one type for the node, or copy it.
+input.go:101:6: unsupported: a conversion of a pointer to a pointer to the //lean:heap type whole, at input.go:113:20 (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)
+    Use one type for the node, or copy it.
+input.go:122:6: unsupported: a conversion of a pointer to a pointer to the //lean:heap type front, at input.go:129:9 (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)
+    Use one type for the node, or copy it.
+input.go:138:6: unsupported: a conversion of a pointer to a pointer to the //lean:heap type setting, at input.go:143:30 (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)
+    Use one type for the node, or copy it.

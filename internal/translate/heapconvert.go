@@ -3,6 +3,8 @@ package translate
 import (
 	"go/ast"
 	"go/types"
+	"maps"
+	"slices"
 )
 
 // checkNodeConversions rejects a marked type if code of the package converts a pointer to
@@ -22,11 +24,17 @@ import (
 //
 //	type FreeList FreeListG[Item] // google/btree
 //
+// But the pointer can also be one to a part of a node, or of a package-level variable:
+// (*b)(&p.in), where p.in has the fields of b.
+//
+// If b is a type of another package, the error is at the package clause of the file: an error
+// in F would go with F.
+//
 // A pointer to a plain type is a value in the model. A caller that is left out must not give a
 // function two names for one value, and a node and a plain pointer to it are two such names.
 func (t *translator) checkNodeConversions() {
-	if len(t.markedTypes()) == 0 {
-		return // a marked type of another package is a value here
+	if len(t.allMarkedTypes()) == 0 {
+		return
 	}
 	specs := map[types.Object]*ast.TypeSpec{}
 	for _, file := range t.files {
@@ -40,6 +48,7 @@ func (t *translator) checkNodeConversions() {
 			}
 		}
 	}
+	found := map[*types.TypeName]bool{}
 	for _, file := range t.files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
@@ -47,13 +56,16 @@ func (t *translator) checkNodeConversions() {
 				return true
 			}
 			tn := t.madeNode(t.typeOf(c.Args[0]), t.typeOf(c))
-			s := specs[tn]
-			if tn == nil || s == nil {
+			if tn == nil || found[tn] {
 				return true
 			}
-			delete(specs, tn) // one error for each type
+			found[tn] = true // one error for each type
+			var at ast.Node = file.Name
+			if s := specs[tn]; s != nil {
+				at = s
+			}
 			what := "a conversion of a pointer to a pointer to the //lean:heap type " + tn.Name()
-			t.unsupportedFix(s, what,
+			t.unsupportedFix(at, what,
 				what+", at "+t.filePos(c.Pos())+" (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)",
 				"Use one type for the node, or copy it.")
 			return true
@@ -66,7 +78,7 @@ func (t *translator) checkNodeConversions() {
 // of its constraint.
 func (t *translator) madeNode(from, to types.Type) *types.TypeName {
 	for _, b := range pointedTo(to) {
-		n := heapNamed(b)
+		n := t.nodeType(b)
 		if n == nil {
 			continue
 		}
@@ -79,15 +91,34 @@ func (t *translator) madeNode(from, to types.Type) *types.TypeName {
 	return nil
 }
 
-// otherStore tells if a marked type other than n, or another instance of n, can have the
-// fields of n.
+// otherStore tells if a place of the state other than a whole node of n can have the fields
+// of n: a node of another marked type, or of another instance of n, or a part of a node or of
+// a package-level variable.
 func (t *translator) otherStore(n *types.Named) bool {
-	for _, tn := range t.markedTypes() {
+	generic := func(ty types.Type) bool {
+		o, ok := types.Unalias(ty).(*types.Named)
+		return ok && o.TypeParams().Len() > 0 && o.TypeArgs().Len() == 0 || hasTypeParam(ty, map[types.Type]bool{})
+	}
+	same := func(ty types.Type) bool {
+		if _, ok := ty.Underlying().(*types.Struct); !ok || isTypeParam(ty) {
+			return false
+		}
+		// An instance can have the fields of n if the names are the same.
+		return types.IdenticalIgnoreTags(ty.Underlying(), n.Underlying()) ||
+			(generic(ty) || generic(n)) && sameNames(ty.Underlying(), n.Underlying())
+	}
+	part := false
+	parts := func(ty types.Type) {
+		typesIn(ty, func(ty types.Type) {
+			// A pointer to a marked type goes to a whole node.
+			part = part || t.nodeType(ty) == nil && same(ty)
+		})
+	}
+	for _, tn := range t.allMarkedTypes() {
 		o := tn.Type().(*types.Named)
 		switch {
 		case o.Obj() != n.Origin().Obj():
-			if generic := o.TypeParams().Len() > 0 || n.TypeArgs().Len() > 0; generic && sameNames(o.Underlying(), n.Underlying()) ||
-				types.IdenticalIgnoreTags(o.Underlying(), n.Underlying()) {
+			if same(o) {
 				return true
 			}
 		case o.TypeParams().Len() > 0:
@@ -100,8 +131,51 @@ func (t *translator) otherStore(n *types.Named) bool {
 				}
 			}
 		}
+		for i, st := 0, o.Underlying().(*types.Struct); i < st.NumFields(); i++ {
+			parts(st.Field(i).Type())
+		}
 	}
-	return false
+	// A field of a type parameter has the type of the argument.
+	for _, inst := range t.info.Instances {
+		for ty := range inst.TypeArgs.Types() {
+			parts(ty)
+		}
+	}
+	for _, pkg := range append([]*types.Package{t.pkg}, t.programImports()...) {
+		for _, name := range pkg.Scope().Names() {
+			if v, ok := pkg.Scope().Lookup(name).(*types.Var); ok {
+				parts(v.Type())
+			}
+		}
+	}
+	return part
+}
+
+// nodeType gives the type if it is a marked type of the program: heapNamed knows only those
+// of this package.
+func (t *translator) nodeType(ty types.Type) *types.Named {
+	if n := heapNamed(ty); n != nil {
+		return n
+	}
+	n, ok := types.Unalias(ty).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || !t.isDep(n.Obj().Pkg()) || !t.depModelOfPkg(n.Obj().Pkg()).marked[n.Obj().Name()] {
+		return nil
+	}
+	return n
+}
+
+// allMarkedTypes gives the marked types of the package and of the packages of the program that
+// it imports, directly or not.
+func (t *translator) allMarkedTypes() []*types.TypeName {
+	out := slices.Clone(t.markedTypes())
+	for _, pkg := range t.programImports() {
+		for _, name := range slices.Sorted(maps.Keys(t.depModelOfPkg(pkg).marked)) {
+			if tn, ok := pkg.Scope().Lookup(name).(*types.TypeName); ok {
+				out = append(out, tn)
+			}
+		}
+	}
+	return out
 }
 
 // sameNames tells if two structs have fields with the same names, as an instance of each that
