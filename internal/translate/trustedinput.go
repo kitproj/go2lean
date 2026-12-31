@@ -68,7 +68,9 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 			return !b.anyOrder(n)
 		}
 	case *ast.CallExpr:
-		if t.inputCall(n) {
+		// The functions that go over a map in its order have rules of their
+		// own here: sortedKeys, and a function literal that shows no order.
+		if t.inputCall(n) && !t.mapOrderCall(n) {
 			return true
 		}
 		if tv := t.info.Types[n.Fun]; tv.IsType() {

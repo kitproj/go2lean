@@ -67,13 +67,13 @@ abbrev Mapper.Set.spec : Prop :=
     ⦃ True ⦄ Mapper.Set (K := K) (V := V) m key value ⦃ fun _ => True ⦄
 
 /-- `func (m Mapper[K, V]) Keys() []K` (input.go:26) -/
-def Mapper.Keys {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (m : (Mapper K V)) : GoM (Slice K) := do
+def Mapper.Keys {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (m : (Mapper K V)) : GoIO (Slice K) := do
   let mut keys : (Slice K) := (← (Slice.makeCap 0 m.len : GoM (Slice K)))
-  let xs := m.orderSlice
+  let xs ← m.rangeSlice
   let n := xs.len
   let mut i : Int64 := 0
   while i < n
-    invariant done =>
+    invariant done _w =>
       (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
         ((xs.size : Int) = n.toInt) ∧
         (done → ¬ i < n)
@@ -88,7 +88,7 @@ def Mapper.Keys {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (m : (M
 /-- The contract of `Keys`. -/
 abbrev Mapper.Keys.spec : Prop :=
   ∀ {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (m : (Mapper K V)),
-    ⦃ True ⦄ Mapper.Keys (K := K) (V := V) m ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ Mapper.Keys (K := K) (V := V) m ⦃ fun _ _ => True ⦄
 
 /-- `func (m Mapper[_, V]) Len() int` (input.go:35) -/
 def Mapper.Len {T0' V : Type} [Inhabited T0'] [DecidableEq T0'] [Inhabited V] (m : (Mapper T0' V)) : GoM Int64 := do

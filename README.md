@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -169,7 +169,7 @@ For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
 - **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 37.9% (counted later, with [#1705](https://github.com/kitproj/go2lean/pull/1705)). Of the 2,960 uses of a declaration from another package of the same module, 1,124 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Multi-package programs:** 43.4% (counted later, with [#1712](https://github.com/kitproj/go2lean/pull/1712)). Of the 2,960 uses of a declaration from another package of the same module, 1,285 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -259,11 +259,11 @@ Still to do:
 
 - `slices.Equal`, `Contains`, `Index`, `Compact` and `maps.Equal` on elements with a pointer or an interface, and `slices.Clone`, `Concat`, `Repeat`, `Collect`, `SortedFunc`, `SortedStableFunc` and `maps.Clone` on elements with a slice, map, pointer or interface, are errors (the model has no pointer identity and copies deeply: [the rules](docs/subset.md))
 
+- a loop over a map in a function literal, an `Error` method or a function that calls itself is an error, as its order is an input ([why](docs/subset.md#maps))
+
 - slice capacity: a slice expression past the length, up to the capacity, has no proof (to return as Go does: [#412](https://github.com/kitproj/go2lean/issues/412))
 
 - known cases where a proof can be false:
-
-  - two loops over one map have the same order in the model, so `First(m) == First(m)` has a proof, and is false in Go ([#953](https://github.com/kitproj/go2lean/issues/953))
 
   - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
@@ -354,6 +354,8 @@ Supported:
 - heap for `//lean:heap` types with frames and `old()`
 
 - trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
+
+- an `any` in a `//lean:heap` node (`value any`), if the program puts no memory in an `any` ([the rules](docs/subset.md#an-any-in-a-node))
 
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
 
@@ -586,6 +588,8 @@ Supported:
 - an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
+
+- a value whose `String` or `Error` method has an effect, in a call of another package that can [neither print nor keep it](docs/subset.md)
 
 Still to do:
 

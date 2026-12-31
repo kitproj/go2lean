@@ -46,29 +46,26 @@ func (t *translator) httpJSONCalls() *httpJSON {
 		return t.httpJSON
 	}
 	t.httpJSON = &httpJSON{calls: map[*ast.CallExpr]bool{}, methods: map[*ast.CallExpr][]*ast.FuncDecl{}}
-	for _, f := range t.files {
-		ast.Inspect(f, func(n ast.Node) bool {
+	for _, lit := range t.httpHandlerLits() {
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
-			if !ok || len(c.Args) != 2 {
+			if !ok || !t.jsonMarshal(c) {
 				return true
 			}
-			lit, ok := ast.Unparen(c.Args[1]).(*ast.FuncLit)
-			if fn := t.callee(c); !ok || fn == nil || fn.FullName() != "(*net/http.ServeMux).HandleFunc" {
+			ms, why := t.jsonReads(t.info.TypeOf(c.Args[0]))
+			if why != "" {
 				return true
 			}
-			ast.Inspect(lit.Body, func(n ast.Node) bool {
-				if c, ok := n.(*ast.CallExpr); ok && t.jsonMarshal(c) {
-					if ms, why := t.jsonReads(t.info.TypeOf(c.Args[0])); why == "" {
+			t.httpJSON.calls[c] = true
+			t.httpJSON.methods[c] = ms
+			for _, m := range ms {
+				ast.Inspect(m.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok && t.jsonMarshal(c) {
 						t.httpJSON.calls[c] = true
-						for _, m := range ms {
-							t.httpJSON.methods[c] = append(t.httpJSON.methods[c], m)
-							ret := m.Body.List[len(m.Body.List)-1].(*ast.ReturnStmt)
-							t.httpJSON.calls[ast.Unparen(ret.Results[0]).(*ast.CallExpr)] = true
-						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 			return true
 		})
 	}
@@ -109,11 +106,22 @@ func (t *translator) jsonReads(ty types.Type) (methods []*ast.FuncDecl, why stri
 	value = func(ty types.Type, direct bool) string {
 		ty = types.Unalias(ty)
 		if hooks := jsonHooksOf(ty); len(hooks) != 0 {
-			return "a method " + hooks[0]
+			m, why := t.jsonFieldMethod(ty, hooks)
+			if m != nil && !slices.Contains(methods, m) {
+				methods = append(methods, m)
+			}
+			return why
 		}
 		switch u := ty.Underlying().(type) {
 		case *types.Basic:
 			if u.Info()&(types.IsString|types.IsInteger|types.IsBoolean) != 0 {
+				return ""
+			}
+		case *types.Pointer:
+			// The model has no value for such a field of a struct, and each
+			// statement that gives it one is an error (fieldKind). So it is
+			// nil, and JSON gives null with no call.
+			if direct && !sysIntBool(u.Elem()) {
 				return ""
 			}
 		case *types.Slice:
@@ -167,6 +175,49 @@ func (t *translator) jsonFields(st *types.Struct, value func(ty types.Type, dire
 	return ""
 }
 
+// jsonFieldMethod says why the methods hooks of the type ty of a field are an
+// error, or "". It gives the method if it is one of this package.
+func (t *translator) jsonFieldMethod(ty types.Type, hooks []string) (*ast.FuncDecl, string) {
+	why := "a method " + hooks[0]
+	sel := types.NewMethodSet(ty).Lookup(nil, "MarshalJSON")
+	if len(hooks) != 1 || sel == nil || len(sel.Index()) != 1 || !sysVal(ty) || jsonHasNodes(ty) {
+		return nil, why
+	}
+	fn := sel.Obj().(*types.Func)
+	if !jsonMarshaler(fn) {
+		return nil, why + " with another signature than json.Marshaler"
+	}
+	if pure := t.jsonPure(fn); pure != "" {
+		return nil, why + " with " + pure
+	}
+	var fd *ast.FuncDecl
+	t.eachFunc(func(d *ast.FuncDecl, f *types.Func) {
+		if f == fn {
+			fd = d
+		}
+	})
+	return fd, ""
+}
+
+// jsonHasNodes says that a value of the type has a map of pointers in it.
+func jsonHasNodes(ty types.Type) bool {
+	switch u := ty.Underlying().(type) {
+	case *types.Map:
+		return sysMapPtr(ty) || jsonHasNodes(u.Elem())
+	case *types.Slice:
+		return jsonHasNodes(u.Elem())
+	case *types.Array:
+		return jsonHasNodes(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if jsonHasNodes(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // jsonField says that a version of encoding/json can read the field i.
 func jsonField(st *types.Struct, i int) bool {
 	return st.Field(i).Exported() && reflect.StructTag(st.Tag(i)).Get("json") != "-"
@@ -187,6 +238,15 @@ func jsonHooksOf(ty types.Type) []string {
 	return out
 }
 
+// jsonMarshaler says that the method MarshalJSON has the signature of
+// json.Marshaler. encoding/json ignores another one, and reads the fields.
+func jsonMarshaler(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	return !sig.Variadic() && sig.Params().Len() == 0 && sig.Results().Len() == 2 &&
+		types.Identical(sig.Results().At(0).Type(), types.NewSlice(types.Typ[types.Byte])) &&
+		types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type())
+}
+
 // jsonMethod gives the MarshalJSON of the struct type el, in the form above, and
 // the field of its lock.
 func (t *translator) jsonMethod(el types.Type) (*ast.FuncDecl, int) {
@@ -205,6 +265,9 @@ func (t *translator) jsonMethod(el types.Type) (*ast.FuncDecl, int) {
 		}
 	}
 	if fd == nil || hasDirective(fd.Doc) || len(fd.Recv.List[0].Names) != 1 || len(fd.Body.List) != 4 {
+		return nil, 0
+	}
+	if fn, _ := t.info.Defs[fd.Name].(*types.Func); fn == nil || !jsonMarshaler(fn) {
 		return nil, 0
 	}
 	recv := t.info.Defs[fd.Recv.List[0].Names[0]]
@@ -414,8 +477,15 @@ func (sf *sysFunc) jsonStruct(base int, st *types.Struct, at ast.Node) {
 			case "cell":
 				sf.jsonValue(sf.jsonLoad(base, at), ty, at)
 			case "struct":
-				sf.jsonStruct(base, sysStruct(ty), at)
+				if len(jsonHooksOf(ty)) != 0 {
+					sf.jsonCopy(base, sysStruct(ty), at) // its method gets a copy
+				} else {
+					sf.jsonStruct(base, sysStruct(ty), at)
+				}
 			default:
+				if _, ptr := types.Unalias(ty).(*types.Pointer); ptr {
+					break // nil: see jsonReads
+				}
 				sf.errorf(at, "json.Marshal of the field "+st.Field(i).Name())
 			}
 		}

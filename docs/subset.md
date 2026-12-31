@@ -59,7 +59,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `sort.Slice`, `sort.SliceStable`, `slices.SortFunc`, `slices.SortStableFunc`, `sort.Search`, `slices.IndexFunc`, `slices.ContainsFunc`, `slices.DeleteFunc` | Lean models with proved specs (`lean/Go2Lean/Funcs.lean`). See "Function values" below. |
 | `slices.MaxFunc`, `slices.MinFunc`, `slices.IsSortedFunc`, `slices.EqualFunc`, `slices.CompareFunc`, `slices.CompactFunc`, `slices.BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find` | Lean models with proved specs (`lean/Go2Lean/SlicesFunc.lean`). See "Function values" below. |
 | `maps.Equal`, `maps.EqualFunc`, `maps.DeleteFunc` | Lean models with proved specs (`lean/Go2Lean/MapsFunc.lean`). `maps.DeleteFunc` writes its map argument: the argument is in-out. `EqualFunc` and `DeleteFunc` call the function in the order of `range`, which a proof does not know. |
-| `slices.Collect(g(x))`, `slices.Sorted(g(x))`, `slices.SortedFunc(g(x), cmp)` and `slices.SortedStableFunc(g(x), cmp)` for `g` one of `maps.Keys`, `maps.Values` and `slices.Values` | Lean models with proved specs (`lean/Go2Lean/MapsSeq.lean`): the keys or values in the order of `range` (`GoMap.order`, which a proof does not know, but which is the same for two calls with one map: a known gap, issue #953; its spec says that the keys are the keys of the map, each once), sorted for `slices.Sorted`, and sorted by `cmp` for `SortedFunc` and `SortedStableFunc`, as `slices.SortFunc` (of the keys or values of a map, the order of the map is not known, so `SortedStableFunc` does not say the order of equal elements either). go2lean has no model of `iter.Seq`, so the sequence must be the call `g(x)` itself: `seq := maps.Keys(m)` and a sequence of another function are errors. So are `Collect`, `SortedFunc` and `SortedStableFunc` of elements that have a slice, a map, a pointer or an interface: the new slice shares their memory (issue #1003), as for `slices.Clone`. |
+| `slices.Collect(g(x))`, `slices.Sorted(g(x))`, `slices.SortedFunc(g(x), cmp)` and `slices.SortedStableFunc(g(x), cmp)` for `g` one of `maps.Keys`, `maps.Values` and `slices.Values` | Lean models with proved specs (`lean/Go2Lean/MapsSeq.lean`): the keys or values in the order of `range` (`GoMap.orderAt`, which a proof does not know and which is new for each call, so `Collect`, `SortedFunc` and `SortedStableFunc` of a map are inputs, and `Sorted` is not, issue #1578; its spec says that the keys are the keys of the map, each once), sorted for `slices.Sorted`, and sorted by `cmp` for `SortedFunc` and `SortedStableFunc`, as `slices.SortFunc` (of the keys or values of a map, the order of the map is not known, so `SortedStableFunc` does not say the order of equal elements either). go2lean has no model of `iter.Seq`, so the sequence must be the call `g(x)` itself: `seq := maps.Keys(m)` and a sequence of another function are errors. So are `Collect`, `SortedFunc` and `SortedStableFunc` of elements that have a slice, a map, a pointer or an interface: the new slice shares their memory (issue #1003), as for `slices.Clone`. |
 | `sort.Sort(T(x))`, `sort.Stable(T(x))` and `sort.IsSorted(T(x))` for a named slice type `T` of the package with `Len`, `Less` and `Swap` in the standard form, for `sort.IntSlice` and `sort.StringSlice`, and for `sort.Reverse(T(x))` | The model of `sort.Slice` (or `sort.SliceIsSorted`) with the `Less` method as the less function, `<` for `IntSlice` and `StringSlice`, and the arguments swapped for `Reverse`. The type and its three methods are also translated, as for any named type. See "Function values" below. |
 | `strings.IndexFunc`, `strings.LastIndexFunc`, `strings.TrimFunc`, `strings.TrimLeftFunc`, `strings.TrimRightFunc`, `strings.Map`, `strings.FieldsFunc` | Lean models with proved specs (`lean/Go2Lean/StringsFunc.lean`), over the runes of the string. See "Function values" below. |
 | `sort.Strings`, `slices.Sort`, `slices.Contains`, `slices.Index`, `slices.Equal`, `slices.Clone`, `slices.Reverse`, `slices.Insert`, `slices.Delete`, `maps.Clone`, `maps.Copy`, `cmp.Compare`, `cmp.Or` | Lean models with proved specs (`lean/Go2Lean/Slices.lean`). The element type of `slices.Sort` and the type of `cmp.Compare` must be an integer type or `string`. See "Shared memory" below. |
@@ -945,12 +945,15 @@ Comparing two pointers to a zero-sized type that is not on the heap is already r
 
 The model of a map is a list of its entries, with no key two times (`lean/Go2Lean/Map.lean`). Contracts use `m[k]` (the value, or the zero value), `has(m, k)`, `len(m)` and `m != nil`.
 
-`for k, v := range m` reads the entries in the order `GoMap.order`, a permutation of the entries that the proofs do not know: its only property is that it is a permutation (`order_perm`).
-So a proof of a function with one `range` over a map holds for each order, as Go requires.
-**Two loops over one map, or over two equal maps, have one order in the model, and Go can give them two** (issue #953):
-`First(m) == First(m)`, for a function that gives the first key, has a proof and is false in Go.
-The same holds for two calls that read a map in its order, such as `slices.Collect(maps.Keys(m))` or `slices.Collect(maps.Values(m))`.
-Do not compare what two of these see, unless it does not depend on the order.
+`for k, v := range m` reads the entries in an order that the proofs do not know (`GoMap.orderAt`): its only property is that it is a permutation of the entries.
+So a proof of a function with a `range` over a map holds for each order, as Go requires.
+Each run of a loop has an order of its own, as in Go, also for two loops over one map or one loop that runs two times (issue #1578): `First(m) == First(m)`, for a function that gives the first key, has no proof.
+So the order is an input, as the clock is: the function runs in `GoIO`, and so does each function that calls it.
+The same holds for `slices.Collect`, `slices.SortedFunc` and `slices.SortedStableFunc` of `maps.Keys(m)` or `maps.Values(m)`, and for `maps.EqualFunc` and `maps.DeleteFunc`, which call their function in the order of the map.
+`slices.Sorted` of the keys or the values gives the same for each order (`Std.mapsKeysSorted_order`), so it is no input.
+A loop over a map is an error where the model cannot read an input: in a function literal, a function that calls itself, an `Error` method, and a function that is used as a value or called through an interface.
+An `init` function can have one: it runs one time, and it reads this input and no other.
+Go over the sorted keys there (`for _, k := range slices.Sorted(maps.Keys(m))`), or move the loop to a function of its own.
 The loop must not change the map: no write or `delete` of an entry, also by a call that writes the map (see "Writes in a range loop" below).
 The differential test runs the Lean model with the order of the entries, and Go with its random order, so a function whose result depends on the order shows as a difference.
 A contract about which key comes first (`first == 1`) is not provable, because the model does not know the order, and `go2lean refute` says "Cannot decide: the model reaches GoMap.order" and not that the contract is false (a test in `cmd/go2lean/refute_test.go`).
@@ -1155,6 +1158,9 @@ For a call with several results as the arguments (`fmt.Println(f())`), each resu
 A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 A value given to code of another package of the program (an argument for an interface, a type parameter or a function, a receiver) is checked at the call, and a type argument, and a pointer to it, where the code writes it, also in a signature or a type declaration (issue #876; so `dep.Box[A]` in the signature of a `//lean:trusted` function is rejected if fmt can reach such a method from `A`, also if `dep` never prints it), because that code does not see each type of its callers: it is rejected if fmt can reach such a method from a type that the other package does not see, also through a field of it (issues #667, #822).
+A call is accepted if the function can neither print the value nor keep it.
+It, and each function that it calls, must not call a method of an interface, give an interface to the library (so it uses no `fmt`), call a function value, use a package-level variable, or start a goroutine.
+Such a function only moves the value (`dep.Mk(x)`, `l.Add(x)`), so the check is at the call that gets it next: a print, or a call such as `dep.Mk(x).Show()`.
 A `String` or `Error` of such a type counts with any type of the program inside the values that its receiver holds (issue #882).
 That is what the receiver holds, not what the body prints: if the package that is called, or another one that yours imports, has a type with a `String` or `Error` that is not pure, an error that wraps an error, or that has an `any` field, can hold it, so the argument is rejected also if the error never holds such a value, or never prints it.
 A generic function can make a `*T` with `new(T)` or `&x`, so a type argument `A` with such a method on `*A` only is rejected too, also if the function prints only the value (issue #869).
@@ -1204,7 +1210,7 @@ The code between them does not give `err` to another function, copy it to anothe
 The print is not in a `defer` or `go` statement, which runs after, or together with, the code that follows.
 An error that other code can have, `io.EOF` and `errors.Join` are often not known in such a program.
 
-The methods of a package of another module count by their source, with the rule for a package that yours imports, and one more: the text must be the same at each call, since code that go2lean does not translate can change it between two prints (issue #930; #953 is open for the same with a range over a map in your own code).
+The methods of a package of another module count by their source, with the rule for a package that yours imports, and one more: the text must be the same at each call, since code that go2lean does not translate can change it between two prints (issue #930).
 So such a method is accepted only for a value with no pointer, slice, map, channel or interface in it, and if its body does not range over a map, print an address, compare pointers or read a capacity.
 An error that is a pointer (`&NotFoundError{...}`), or that wraps another one, is rejected.
 So `fmt.Errorf("...: %w", err)` with an `err` of unknown origin is still rejected in a program that imports a large library, if any `Error` in it is not pure.
@@ -1364,6 +1370,7 @@ In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterati
 An invariant must hold before the loop, after each pass, and at a plain `break`.
 At a `break` it speaks of the values that the variables have there, without the post statement.
 If a fact does not hold at a `break`, give the invariant the condition under which it holds (`!found ==> i <= n`), or make it a fact that is true at both ends.
+If it holds only when the loop has ended, use `ended() ==> …` (see [contracts.md](contracts.md)).
 An invariant need not hold at a `return` in the loop, if the function has no `defer` or if a deferred function recovers (see below).
 At a jump to an outer loop or out of it (`continue outer`, `break outer`, a `goto`), the invariants of the loops inside the target that the jump leaves need not hold: the invariant of `outer` itself must hold at `break outer`, and at `continue outer` after the post statement (see "Labels and goto").
 
@@ -2266,6 +2273,12 @@ The translator knows:
   If the body does not write it, say so: `//lean:ensures len(xs) == old(len(xs))` and `//lean:ensures forall i :: 0 <= i && i < len(xs) ==> xs[i] == old(xs[i])`.
 - **A result with the memory of a parameter** counts as a second name for it, so a later write of one name is an error if the other is read after it.
   Where the body, or a function of the package that it calls, has `unsafe.Pointer`, a channel, a function value (a literal, `m.Store` without a call, an iterator), `defer`, `go`, or a call of the library or through an interface that can put one argument in another (`m.Store(k, v)`), go2lean does not see which part of the parameter the result has: it takes any part of each parameter that can reach a result, and takes two results, or two parts of one, to share memory if their types can.
+- **A method of an interface of another package** (issues #1713 and #1718).
+  The interface can hold a value of any type, also one of the standard library that the other package gives.
+  So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
+  A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
+  A call of `Error()` of an `error` can run each `Error`, `String`, `GoString` and `Format` of the program, as the error of the library can print a value in it (the `Addr` of a `*net.OpError`, issue #1721).
+  The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
@@ -2303,6 +2316,9 @@ The translator knows:
   `net/http` can read the body of a request after the call that sent it returned (issue #1544).
   So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
   A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
+  It can also call code of the program then (issues #1681 and #1686): a function in a field of an `http.Server`, an `http.Transport`, an `httptrace.ClientTrace`, a `net.Dialer`, a `net.Resolver`, a `net.ListenConfig` or a `tls.Config` counts as code that runs later.
+  The library calls a value in a field of another struct before the call returns, such as the `Transport` of an `http.Client` or an `httputil.ReverseProxy`, so it counts only if it starts code that runs later itself.
+  It counts where the body, or a function that it calls, puts it in the field, also if nothing uses the client then.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2388,7 +2404,6 @@ The translator knows:
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
-- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
@@ -2466,7 +2481,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
-- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+- a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
@@ -2484,6 +2499,25 @@ The model takes the heap before the statement, and the literal reads it (`Heap.l
 The statement must be an assignment of this call alone to a variable.
 The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
 A call other than `len` or a conversion, a new node and an address are errors there.
+
+### An any in a node
+
+A field of a marked type can be an `any`, or have one in it (`value any`, `[]any`, `map[string]any`), as in the lists and trees of `emirpasic/gods` (#1566).
+Not the key of a map.
+The heap has the value that the `any` holds, so that value must not change when other code writes memory: after `n.value = S{xs: xs}`, Go sees `xs[0] = 1` through the node, and the model would not.
+So in a program with such a node, which is the package and the packages that it imports, these are errors, also where no node is near:
+
+- a type that can hold memory put in an `any`, or taken out of one (`any(s)`, `v.(S)`, `case S:`): a struct or an array with a slice, a map, a pointer, a function, a channel, an `error` or another interface in it, and each of these itself.
+  An `any` in the struct is fine, since the rule holds for what that one has.
+  An `error` in an `any` is an error too, also `case error:`, but not a value of an error type that holds no memory (`type E struct{ code int }`);
+- a function or a variable of another package that can give an `any` to its caller (a result, a `*T` or a `[]any` parameter, a function parameter), if that package and its imports have no such node: then it has none of these errors, and can put memory in an `any`.
+  A function that only gets an `any` is fine (`utils.IntComparator(a, b)`);
+- a `//lean:trusted` function with an `any` in its signature, also in a node;
+- a package-level variable that a function changes and that can reach such a node (`var head *node`): code that is left out of the model could put memory in the node and keep it.
+
+A caller that go2lean does not translate can give any value (`l.Add([]int{1})`).
+The code that go2lean translates cannot write the memory in it through the `any`.
+It can write it through another argument, so a caller must not give a function a node and a slice that share memory (`l.Add(S{xs: b}); F(l, b)`), as for any two arguments.
 
 ## Lean modules for contracts (`//lean:import`)
 
@@ -2639,6 +2673,7 @@ It does not look at the `init` functions of the standard library.
     The model can report a deadlock while waiting for the network and cannot prove `//lean:terminates` for a system with a server.
   - Each handler uses its server-provided writer directly.
     It can set constant headers, write constant text with `w.Write` or `fmt.Fprintf`, call `http.Error` with a constant error status, flush with `w.(http.Flusher).Flush()`, in this form only (a flusher in a variable is an error), and serve a regular file with `http.ServeFile(w, r, "path")`.
+    It can write an embedded file with `w.Write([]byte(page))`, for a variable `page` of the package that is a `string` with a `//go:embed` line, that is not exported, and that the package uses in no other way.
     It can test a file with `os.Stat("path")`, whose error can be nil or not each time.
     It can read a file: `f, err := os.Open("path")` for a regular file, `f.Close()`, also with `defer`, `_, err := f.Seek(…)` with constants, `s := bufio.NewScanner(f)`, `for s.Scan() { … }`, `x := s.Text()` and `err := s.Err()`.
     A path is a constant. The path of `os.Open` can also be memory that the handler captures, or a field of a node (see below), and must then name a regular file too. The lines and the errors are unknown.
@@ -2675,7 +2710,12 @@ It does not look at the `init` functions of the standard library.
     The model reads each field that JSON can have, and the nodes in the maps of `x`.
     `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
     The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
-    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
+    A field of a node can also be another pointer: it is always nil, as each statement that gives it a value is an error.
+    The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
+    Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
+    It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
+    Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
