@@ -18,7 +18,7 @@ input.go:56:31: unsupported: a call that can set a pointer, slice or map paramet
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:59:34: unsupported: a call that can set a pointer, slice or map parameter through its address: in Go the caller keeps its own value, and the model gives the caller the value of the new one (copy the parameter to a new variable, or return the new value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:62:36: unsupported: a call that can set a pointer, slice or map parameter through its address: in Go the caller keeps its own value, and the model gives the caller the value of the new one (copy the parameter to a new variable, or return the new value)
+input.go:62:40: unsupported: a call that can set a pointer, slice or map parameter through its address: in Go the caller keeps its own value, and the model gives the caller the value of the new one (copy the parameter to a new variable, or return the new value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:65:26: unsupported: defer of a call that writes a slice or pointer argument
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

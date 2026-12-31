@@ -167,3 +167,45 @@ func fn(s *S, x T, n int, w time.Time) (r *T, i int) {
 		}
 	}
 }
+
+// TestLastAddressOther checks that a function that a concurrent program can run, and a
+// trusted function, keep their addresses.
+func TestLastAddressOther(t *testing.T) {
+	const src = `package p
+
+type S struct{ q *int }
+
+//lean:system
+func Run() { use(&S{}) }
+
+func use(s *S) { n := 1; s.q = &n }
+
+//lean:trusted
+func Trusted(s *S, n int) { s.q = &n }
+
+func Plain(s *S, n int) { s.q = &n }
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}, Scopes: map[ast.Node]*types.Scope{}}
+	pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{f}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lowerLastAddress(pkg, info, []*ast.File{f}) == nil {
+		t.Fatal("nothing changed")
+	}
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		n := map[string]int{"Run": 1, "use": 2, "Trusted": 1, "Plain": 3}[fd.Name.Name]
+		if got := len(fd.Body.List); got != n {
+			t.Errorf("%s has %d statements, want %d", fd.Name.Name, got, n)
+		}
+	}
+}

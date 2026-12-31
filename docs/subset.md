@@ -256,6 +256,8 @@ It is an error, as before, if:
 - the variable is a named result, or the function has a `goto`;
 - the value holds a lock, an atomic or a `strings.Builder`, which Go does not permit to copy.
 
+A function that a concurrent program can run keeps the rules for concurrent programs, and the body of a `//lean:trusted` function does not change.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.

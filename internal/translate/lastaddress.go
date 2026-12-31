@@ -24,14 +24,19 @@ import (
 // gives a function that takes the change back, or nil if there is none. The caller
 // type-checks the files again.
 //
+// A concurrent program has a rule of its own for &v, a cell that the goroutines share,
+// so a function that one can run stays as it is. The body of a trusted function is what
+// Go runs, and other checks read it, so it stays too.
+//
 // Each new node has a position in the statement that it comes from, since many checks
 // compare positions to see what comes first.
 func lowerLastAddress(pkg *types.Package, info *types.Info, files []*ast.File) (undo func()) {
+	system := systemReach(info, files)
 	var old []func()
 	for _, file := range files {
 		for _, d := range file.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
+			if !ok || fd.Body == nil || system[info.Defs[fd.Name]] || docHas(fd.Doc, "//lean:trusted") {
 				continue
 			}
 			names := map[string]bool{}
