@@ -161,6 +161,10 @@ func TestAcquiresPackage(t *testing.T) {
 		{"type S struct{ ready int32 }\n\nvar s = &S{}\n\nfunc get() (r *S) { r = s; return }\n\nfunc (c *S) wt() { for atomic.LoadInt32(&c.ready) == 0 { } }\n\n" + tr + "func h() { c := get(); c.wt() }", true},
 		{"type S struct{ ready int32 }\n\nvar s = &S{}\n\nfunc get() (*S, error) { return s, nil }\n\nfunc (c *S) wt() { for atomic.LoadInt32(&c.ready) == 0 { } }\n\n" + tr + "func h() { c, _ := get(); c.wt() }", true},
 		{"type S struct{ ready int32 }\n\nvar s = &S{}\n\nfunc id(c *S) *S { return c }\n\nfunc (c *S) wt() { for atomic.LoadInt32(&c.ready) == 0 { } }\n\n" + tr + "func h() { id(id(s)).wt() }", true},
+		{"type S struct{ mu sync.Mutex }\n\nvar s = &S{}\n\nfunc next(c *S) *S { return c }\n\n" + tr + "func h() { c := s; c = next(c); c.mu.Lock() }", true},
+		{"var mu sync.RWMutex\n\nfunc k(l sync.Locker) { l.Lock() }\n\n" + tr + "func h() { k(mu.RLocker()) }", true},
+		{"var w []int32\n\nfunc k(p []int32) { atomic.LoadInt32(&p[0]) }\n\n" + tr + "func h() { k(w) }", true},
+		{"func k(c chan int) { <-c }\n\n" + tr + "func h() { var x any = make(chan int); c, _ := x.(chan int); k(c) }", true},
 		// Something of the body itself that other code gets.
 		{"var cur atomic.Pointer[chan int]\n\n" + tr + "func h() { c := make(chan int); cur.Store(&c); <-c }", true},
 		{"var cur atomic.Pointer[chan int]\n\nfunc pub(c chan int) { cur.Store(&c) }\n\n" + tr + "func h() { c := make(chan int); pub(c); <-c }", true},
@@ -172,6 +176,8 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var cur atomic.Pointer[chan int]\n\n" + tr + "func h() { c := make(chan int); f := cur.Store; f(&c); <-c }", true},
 		// An interface with a type of another package.
 		{"type B interface{ Block() }\n\nvar b B\n\nfunc Set(x B) { b = x }\n\n" + tr + "func h() { b.Block() }", true},
+		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\nvar X B = E{}\n\n" + tr + "func h() { X.Block() }", true},
+		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\nfunc mk() B { return E{} }\n\nvar b = mk()\n\n" + tr + "func h() { b.Block() }", true},
 		{"type B interface{ Block() }\n\nvar b *B\n\n" + tr + "func h() { (*b).Block() }", true},
 		{"type B interface{ Block() }\n\nvar X struct{ b B }\n\n" + tr + "func h() { X.b.Block() }", true},
 		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\nvar b B = E{}\n\nfunc Set() *B { return &b }\n\n" + tr + "func h() { b.Block() }", true},

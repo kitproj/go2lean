@@ -596,9 +596,13 @@ func (b *bodyFlow) syncIn(e ast.Expr) acquireFrom {
 // fromOwnCalls tells if the local variable v gets only the results of calls that give something new.
 func (b *bodyFlow) fromOwnCalls(v *types.Var) bool {
 	t := b.t
-	if v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() || b.ownCalls[v] {
-		return b.ownCalls[v]
+	if own, ok := b.ownCalls[v]; ok || v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() {
+		return own
 	}
+	if b.ownCalls == nil {
+		b.ownCalls = map[*types.Var]bool{}
+	}
+	b.ownCalls[v] = false // for a variable that takes a value from itself
 	own, found := true, false
 	get := func(lhs, rhs []ast.Expr) {
 		for i, l := range lhs {
@@ -633,9 +637,6 @@ func (b *bodyFlow) fromOwnCalls(v *types.Var) bool {
 		}
 		return true
 	})
-	if b.ownCalls == nil {
-		b.ownCalls = map[*types.Var]bool{}
-	}
 	b.ownCalls[v] = own && found
 	return own && found
 }
