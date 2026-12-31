@@ -289,10 +289,6 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a library value that prints a value of yours ([#826](https://github.com/kitproj/go2lean/issues/826))
-
-  - perhaps a generic error type with a `reflect.Value` field that its `Error` prints ([#961](https://github.com/kitproj/go2lean/issues/961))
-
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
 ### Functions as values
