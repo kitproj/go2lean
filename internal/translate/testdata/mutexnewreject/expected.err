@@ -37,7 +37,11 @@ input.go:221:2: an Unlock of p.in.mu, which this function unlocked or never lock
 input.go:230:19: a copy of m, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
 input.go:238:9: a copy of s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
 input.go:246:11: a copy of s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
+input.go:246:11: unsupported: a value of type S as an any: the type is or has in it sync.Mutex, which has no form in an any
+    Give the any a type without it, or a basic type.
 input.go:247:7: a copy of x.(S), which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
+input.go:247:7: unsupported: an assertion or a case of type S on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:256:18: a copy of s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
 input.go:263:8: unsupported: append other than a = append(a, …)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
@@ -78,13 +82,23 @@ input.go:395:2: unsupported: defer of a function literal (put the code before ea
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:396:2: an Unlock of s.mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)
 input.go:404:10: a copy of m["a"], which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
+input.go:410:11: unsupported: a value of type S as an any: the type is or has in it sync.Mutex, which has no form in an any
+    Give the any a type without it, or a basic type.
 input.go:411:10: a copy of v.(S), which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
+input.go:411:10: unsupported: an assertion or a case of type S on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:412:2: unsupported: the name x
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:418:6: unsupported: var with a multi-value call
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:418:13: a copy of m["a"], which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
 input.go:419:2: unsupported: the name x
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:424:11: unsupported: a value of type S as an any: the type is or has in it sync.Mutex, which has no form in an any
+    Give the any a type without it, or a basic type.
 input.go:426:2: a copy to x, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
+input.go:426:2: unsupported: an assertion or a case of type S on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:440:2: an Unlock of p.xs[len(p.xs) - 1].mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)
 input.go:446:2: an Unlock of s.mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)
 input.go:452:2: an Unlock of s.mu, which this function unlocked or never locked (in Go a fatal error ends the program: unlock of unlocked mutex; the model of a mutex has no state)

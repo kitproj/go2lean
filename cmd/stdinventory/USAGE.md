@@ -20,11 +20,11 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 851 of 11,123 declarations have mappings.
-The table counts 77 translations, 657 hand models and 117 entries with
-unknown results. In the survey below, 5,035 of 6,133 direct call sites
-target a mapped declaration (82.09%). Of those same 6,133 calls, 1,534
-target entries marked exact after excluding known restrictions (25.01%),
+With the pinned toolchain, 855 of 11,123 declarations have mappings.
+The table counts 77 translations, 661 hand models and 117 entries with
+unknown results. In the survey below, 5,042 of 6,133 direct call sites
+target a mapped declaration (82.21%). Of those same 6,133 calls, 1,541
+target entries marked exact after excluding known restrictions (25.12%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
 calls, and nine `net/netip` value operations. Three of the header calls have dynamic arguments, and three are
@@ -62,7 +62,16 @@ each of `debug.Stack`, `os.MkdirTemp`, `os.RemoveAll`, `runtime.NumCPU` and
 `runtime.Version`. The other two are the `os.Chmod` call in urfave/cli, whose
 mode is not a constant, and the `debug.Stack` call in a function literal in chi
 (middleware/recoverer.go:34). The scan does not mark them as restricted.
-The README uses 3,921 sites (63.93%) after subtracting the restricted
+All seven direct `base64.StdEncoding` sites pass the call checks. The scan
+checks the receiver and the fresh source of `Encode`. The translator also
+checks for replacement and escape of the encoding. On the same 25 pins,
+`needs -all` loses seven missing calls and pflag's `bytesBase64Value.String`
+and `Set` translate. Other diagnostics remain in pflag's conversion helper,
+chi's initializer and yaml's decoder and encoder. In particular, yaml uses
+a fresh `[]byte(s)` source, but creating the two slices of its destination
+buffer still fails the shared-memory check.
+
+The README uses 3,928 sites (64.04%) after subtracting the restricted
 `reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`
 and `io.MultiWriter` sites and the 16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
