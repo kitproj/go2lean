@@ -280,6 +280,10 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
+The result is new memory, so it is also the way to copy a slice.
+It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
+
 Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append.
 If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above).
 These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), unless the function is an append function for it (see below), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
@@ -1104,7 +1108,9 @@ A `String` or `Error` of such a type counts with any type of the program inside 
 That is what the receiver holds, not what the body prints: if the package that is called, or another one that yours imports, has a type with a `String` or `Error` that is not pure, an error that wraps an error, or that has an `any` field, can hold it, so the argument is rejected also if the error never holds such a value, or never prints it.
 A generic function can make a `*T` with `new(T)` or `&x`, so a type argument `A` with such a method on `*A` only is rejected too, also if the function prints only the value (issue #869).
 An interface with a method that has a type parameter (`interface{ Get() T }`) counts as implemented by each type with methods of those names (issue #871).
-Not checked: a value inside one of a type of the standard library whose `String` prints it, as `context.WithValue`, `expvar.Map` and `*net.OpError` do, or one that fmt looks into, as `reflect.Value` and `sql.Null` (issue #826).
+A value of the standard library can print a value of the program too (issue #826). The `Error` of a `*net.OpError` calls the `String` of a `net.Addr`, so a print of an `error`, and a call of `err.Error()`, is rejected if the program has a type with the methods of `net.Addr` whose `String` is not pure.
+Not checked: a `*quick.CheckError` and a `*quick.CheckEqualError` of `testing/quick`, whose `Error` prints values of the program with `%#v`.
+Inside the `String` and `Error` methods of the program, a `reflect.Value`, a context, an `expvar.Map`, a `sql.Null`, a `slog.Attr`, and an interface that can hold one of them, count as a value of any type of the program (issue #961).
 The same rule covers the `String` and `Error` methods (issue #643), which fmt also calls and the model drops: an argument that can be printed by a user-defined `String` or `Error` method that is not pure is rejected.
 A method is pure (`internal/translate/fmtpure.go`) if it reads its receiver, its fields and its arguments, constants and locals, assigns only locals, ends (issue #769), and calls only:
   - pure functions and methods of the package, with no recursion;
@@ -1959,7 +1965,10 @@ The calendar is the proleptic Gregorian calendar, in UTC:
 `Format(layout)` is Go's scan of the layout (`nextStdChunk` and `appendFormat`) for a time in UTC, with all the elements of a layout (`2006`, `Jan`, `Monday`, `15`, `PM`, `.000`, `.999`, `Z07:00`, `-0700`, `MST` and the others), so the common layouts (`time.RFC3339`, `time.DateTime` and so on) give the text that Go gives.
 `m.String()` and `wd.String()` of a `time.Month` and a `time.Weekday` give the names.
 - **Debug text.** Use `t.UTC().String()`. The call to `UTC` sets the zone and clears the monotonic clock reading before Go formats the text.
-- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, and `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
+- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`, and `time.Date(…, loc)` does not use `loc`.
+  You must check that each `time.Time` and each `*time.Location` that a function gets is in UTC, also a parameter, a field and the result of a `//lean:trusted` function: go2lean assumes it and does not check it (issue #1313).
+  With another zone, a contract about the fields or the text of a time can be proved and be false in Go: `result == true` for `return t.In(loc).Hour() == t.UTC().Hour()` with a `loc` of Europe/Paris, or for `return t.Hour() == t.UTC().Hour()` with a `t` in that zone.
+  Call `.UTC()` before you read a field of a time that can have another zone, and give `time.Date` only `time.UTC`: with another `loc` its instant is another one too. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
 - **Parse.** `time.Parse(layout, value)` and `time.ParseDuration(s)` give `opaque` values and errors of their arguments (`parseTimeValue`, `parseTimeError`, `parseDurationValue`, `parseDurationError`). A proof knows that the same text gives the same result, and nothing else, so `run-diff` cannot compare them.
 
 - **Unix units.** `time.UnixMilli` and `time.UnixMicro` accept all `int64` counts. The methods `t.UnixMilli()` and `t.UnixMicro()` round down, also for times before the epoch. The model wraps results that exceed the `int64` range, for which Go leaves the result undefined.
@@ -2556,6 +2565,9 @@ It does not look at the `init` functions of the standard library.
     A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
     It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
     A string is then a text as above, and a number or a boolean can only be an argument of `fmt.Fprintf`. The values are unknown.
+    It can find a node with `n := m[k]` or `n, ok := m[k]`, for a captured map `m` of pointers to structs and a key `k` that is a constant, or a text or a number that the handler has.
+    It can test `ok` or `!ok`, and read the fields of `n` like those of a captured struct, also between the `Lock` and the `Unlock` of a lock of `n`.
+    A section of another lock can find a node, but cannot read its fields: with no node, Go would panic there, and the lock would stay locked.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

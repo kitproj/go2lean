@@ -24,7 +24,7 @@ import (
 // methods can run code of the program, change shared memory or panic.
 type sysHTTPHandler struct {
 	*sysFunc
-	lit    *ast.FuncLit
+	reads  *httpHandlerReads
 	writer *types.Var
 	req    *types.Var
 	done   int
@@ -38,6 +38,8 @@ type sysHTTPHandler struct {
 	texts map[types.Object]bool
 	// The numbers and booleans that it read from shared memory.
 	values map[types.Object]bool
+	// The ok of n, ok := m[k], a boolean in the model.
+	found map[types.Object]int
 	// The files that the handler opened and the scanners on them, in
 	// variables that nothing assigns again. No other code has them.
 	files, scanners map[types.Object]bool
@@ -48,9 +50,11 @@ type sysHTTPHandler struct {
 
 func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 	sig := sf.t.info.Types[lit].Type.(*types.Signature)
+	reads, _ := sf.t.httpHandlerReads(lit)
 	h := sysHTTPHandler{
 		sysFunc: sf,
-		lit:     lit,
+		reads:   reads,
+		found:   map[types.Object]int{},
 		writer:  sig.Params().At(0),
 		req:     sig.Params().At(1),
 		done:    sf.newLabel(),
@@ -410,10 +414,43 @@ func (h *sysHTTPHandler) assigns(st ast.Stmt, obj types.Object) bool {
 	return found
 }
 
+// keys says that the handler can have each key of the lookups of r with no
+// effect: a constant, a text or a number.
+func (h *sysHTTPHandler) keys(r *httpRun) bool {
+	for _, ix := range r.finds {
+		if h.t.info.Types[ix.Index].Value == nil && !h.text(ix.Index) && !h.values[h.variable(ix.Index)] {
+			return false
+		}
+	}
+	return true
+}
+
+// foundTest gives the condition ok or !ok for the ok of a lookup, or "".
+func (h *sysHTTPHandler) foundTest(e ast.Expr) string {
+	e = ast.Unparen(e)
+	if not, isNot := e.(*ast.UnaryExpr); isNot && not.Op == token.NOT {
+		if cond := h.foundTest(not.X); cond != "" {
+			return "(.not " + cond + ")"
+		}
+		return ""
+	}
+	if v, ok := h.found[h.variable(e)]; ok {
+		return fmt.Sprintf("(.var %d)", v)
+	}
+	return ""
+}
+
 func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
-	test, ok := ast.Unparen(s.Cond).(*ast.BinaryExpr)
 	other, _ := s.Else.(*ast.BlockStmt)
-	if !ok || s.Else != nil && other == nil || !isNil(h.t.info, test.Y) {
+	if s.Else != nil && other == nil {
+		return false
+	}
+	if cond := h.foundTest(s.Cond); cond != "" && s.Init == nil {
+		h.arms(s, cond, other, nil, nil)
+		return true
+	}
+	test, ok := ast.Unparen(s.Cond).(*ast.BinaryExpr)
+	if !ok || !isNil(h.t.info, test.Y) {
 		return false
 	}
 	if s.Init != nil {
@@ -432,19 +469,25 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 		cond = "(.not " + cond + ")"
 		yes, no = no, yes
 	}
+	h.arms(s, cond, other, yes, no)
+	return true
+}
+
+// arms translates the blocks of an if. yes and no are the errors that are not
+// nil in each.
+func (h *sysHTTPHandler) arms(s *ast.IfStmt, cond string, other *ast.BlockStmt, yes, no types.Object) {
 	otherwise := h.newLabel()
-	h.jz(test, cond, otherwise)
+	h.jz(s.Cond, cond, otherwise)
 	h.body(s.Body.List, yes)
 	if other == nil {
 		h.setLabel(otherwise)
-		return true
+		return
 	}
 	end := h.newLabel()
 	h.jmp(s, end)
 	h.setLabel(otherwise)
 	h.body(other.List, no)
 	h.setLabel(end)
-	return true
 }
 
 // body translates the statements of a block. nonnil is an error variable that a
@@ -458,16 +501,23 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 		if i > 0 && nonnil != nil && h.assigns(list[i-1], nonnil) {
 			nonnil = nil
 		}
-		if n, vars := h.t.httpRead(h.lit, list[i:]); n > 0 {
+		if r := h.reads.read(list[i:]); r != nil && h.keys(r) {
 			// The goroutine of the reads does it (syshttpreads.go).
-			for _, v := range vars {
+			for _, v := range r.values {
 				if v.Type().Underlying().(*types.Basic).Info()&types.IsString != 0 {
 					h.texts[v] = true
 				} else {
 					h.values[v] = true
 				}
 			}
-			read = n - 1
+			for _, st := range r.list {
+				if a, _ := st.(*ast.AssignStmt); r.finds[a] != nil && len(a.Lhs) == 2 {
+					if ok := h.t.info.Defs[a.Lhs[1].(*ast.Ident)]; ok != nil {
+						h.found[ok] = h.choiceVar(a)
+					}
+				}
+			}
+			read = len(r.list) - 1
 			continue
 		}
 		switch s := st.(type) {
@@ -505,6 +555,6 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e, alone or between Lock and Unlock)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e or a node from a captured map, alone or between Lock and Unlock)")
 	}
 }
