@@ -14,7 +14,7 @@ One Lean theorem, `ValidBytes_iff`, says both.
 `make corpus` checks these, under the axiom check, with no `//lean:trusted` contract:
 
 - **`ValidBytes_iff`**: for each input of at most 2^20 bytes, the call returns, and it gives true exactly for the inputs that `JSON.Text` accepts.
-- The contracts of the 31 functions that go2lean translates. They say that the function does not panic and that it ends, under the `//lean:requires` lines in `contracts.patch`. For the checker (`validpayload`, `validany`, `validobject`, `validarray` and the functions that they call), one of these lines is the length of 1 MB.
+- The contracts of the 30 functions that go2lean translates, and of one function literal. They say that the function does not panic and that it ends, under the `//lean:requires` lines in `contracts.patch`. For the checker (`validpayload`, `validany`, `validobject`, `validarray` and the functions that they call), one of these lines is the length of 1 MB.
 
 ## The grammar
 
@@ -30,7 +30,7 @@ After the definition, `proofs.lean` has some short texts that Lean accepts or re
 ## What the proofs do not cover
 
 - **`Valid`.** It runs the same checker on the bytes of a string, but it gets them with `unsafe` (`stringBytes`), which go2lean refuses. Nothing here is proved about `Valid`.
-- **`Get`, `Parse`, `GetMany`, `ForEach`** and the path language: 80 of the 111 functions are not translated.
+- **`Get`, `Parse`, `GetMany`, `ForEach`** and the path language: 81 of the 111 functions are not translated.
 - **An input of more than 1 MB.**
 - **Time and memory.** [docs/trust.md](../../docs/trust.md) has the general limits, "The depth of a recursion" among them, and says what else is trusted.
 
