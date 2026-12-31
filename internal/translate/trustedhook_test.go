@@ -45,10 +45,11 @@ func TestTrustedHook(t *testing.T) {
 		{b + "c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}; _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},
 		{b + "c := &http.Client{Transport: &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) { var d net.Dialer; return d.DialContext(c, \"unix\", u) }}}; _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},
 		{b + "c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 3}).DialContext}}; _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},
+		{b + "c := &http.Client{Transport: &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) { conn, err := net.Dial(\"unix\", u); if err != nil { return nil, err }; conn.SetDeadline(time.Now()); return conn, nil }}}; _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},
 		{b + "c := dep.Plain(); _, err := c.Post(u, \"\", bytes.NewReader(b)); return err }", false},
 	} {
 		src := "package p\n\n"
-		for _, path := range []string{"bytes", "context", "crypto/tls", "crypto/x509", "net", "net/http", "net/http/httptrace", "syscall", "m/dep"} {
+		for _, path := range []string{"bytes", "context", "crypto/tls", "crypto/x509", "net", "net/http", "net/http/httptrace", "syscall", "time", "m/dep"} {
 			if strings.Contains(strings.ReplaceAll(c.code, "&", " "), path[strings.LastIndex(path, "/")+1:]+".") {
 				src += "import \"" + path + "\"\n\n"
 			}

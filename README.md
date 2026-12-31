@@ -334,6 +334,8 @@ Supported:
 
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
+- a delete or an insert in a slice whose elements hold memory (`copy(s[i:], s[i+1:]); s[len(s)-1] = nil`, `copy(s[i+1:], s[i:]); s[i] = x`)
+
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
@@ -400,7 +402,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and handlers that respond and only read shared memory](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond, only read shared memory and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 

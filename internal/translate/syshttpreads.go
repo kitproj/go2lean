@@ -47,13 +47,16 @@ type httpRun struct {
 	finds  map[*ast.AssignStmt]*ast.IndexExpr // the lookups of a node
 	uses   []types.Object                     // the nodes that it reads
 	path   ast.Expr                           // e of f, err := os.Open(e), or nil
+	seed   *ast.RangeStmt                     // a loop that sends the nodes of a map, or nil
+	event  *httpStream                        // of e := <-stream, or nil
 }
 
 // httpHandlerReads finds the reads of a handler.
 type httpHandlerReads struct {
-	t     *translator
-	lit   *ast.FuncLit
-	nodes map[types.Object]*httpRun // where the handler finds each node
+	t       *translator
+	lit     *ast.FuncLit
+	nodes   map[types.Object]*httpRun    // where the handler finds each node
+	streams map[types.Object]*httpStream // the channels that the handler makes
 }
 
 func (t *translator) httpHandlerReads(lit *ast.FuncLit) (*httpHandlerReads, []*httpRun) {
@@ -69,6 +72,16 @@ func (t *translator) httpHandlerReads(lit *ast.FuncLit) (*httpHandlerReads, []*h
 			return true
 		})
 	}
+	h.findStreams()
+	// The events are nodes, each found where the handler takes it.
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if st, ok := n.(ast.Stmt); ok {
+			if e, s := h.event(st); s != nil && sysPtr(s.elem) {
+				h.nodes[e] = &httpRun{list: []ast.Stmt{st}, event: s}
+			}
+		}
+		return true
+	})
 	// The names of the nodes first: a read needs them.
 	lists(func(list []ast.Stmt) {
 		for _, st := range list {
@@ -109,6 +122,10 @@ func (h *httpHandlerReads) read(list []ast.Stmt) *httpRun {
 	r := &httpRun{finds: map[*ast.AssignStmt]*ast.IndexExpr{}}
 	if h.one(r, list[0]) {
 		r.list = list[:1]
+		return r
+	}
+	if s, ok := list[0].(*ast.RangeStmt); ok && h.seed(s) != nil {
+		r.list, r.seed = list[:1], s
 		return r
 	}
 	if e := h.path(list[0]); e != nil {
@@ -283,6 +300,15 @@ func (t *translator) httpReads(servers []*sysHTTPServer) []*ast.FuncDecl {
 			// The literal has the place of the handler, so that sysCaptures
 			// finds the same variables around it.
 			body := &ast.BlockStmt{Lbrace: lit.Body.Lbrace, Rbrace: lit.Body.Rbrace}
+			// And the maps that a stream is in.
+			ast.Inspect(lit.Body, func(n ast.Node) bool {
+				if st, ok := n.(*ast.ExprStmt); ok {
+					if _, s := h.store(st); s != nil {
+						body.List = append(body.List, st)
+					}
+				}
+				return true
+			})
 			var chains [][]*httpRun
 			for _, r := range runs {
 				body.List = append(body.List, r.list...)
@@ -303,6 +329,10 @@ func (t *translator) httpReads(servers []*sysHTTPServer) []*ast.FuncDecl {
 					}
 					for a := range r.finds {
 						found[h.defined(a.Lhs[0])] = true
+					}
+					if r.event != nil {
+						e, _ := h.event(r.list[0])
+						found[e] = true
 					}
 					done[r] = done[r] || ok
 				}
@@ -343,6 +373,10 @@ func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int
 			for _, st := range r.list {
 				if a, ok := st.(*ast.AssignStmt); ok && r.finds[a] != nil {
 					sf.anyNode(a, r.finds[a])
+				} else if r.event != nil {
+					sf.anyEvent(sf.t.info.Defs[a.Lhs[0].(*ast.Ident)], r.event, st)
+				} else if r.seed != nil {
+					sf.emit(st, fmt.Sprintf(".assign %d %s", sf.tmp(), sf.expr(r.seed.X)))
 				} else if r.path != nil {
 					sf.emit(st, fmt.Sprintf(".assign %d %s", sf.tmp(), sf.expr(r.path)))
 				} else {
@@ -359,9 +393,12 @@ func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int
 // anyNode gives the variable of n := m[k] the pointer of any entry of m. It
 // stays nil if there is none.
 func (sf *sysFunc) anyNode(a *ast.AssignStmt, ix *ast.IndexExpr) {
+	sf.anyEntry(sf.t.info.Defs[a.Lhs[0].(*ast.Ident)], ix.X, a)
+}
+
+func (sf *sysFunc) anyEntry(n types.Object, from ast.Expr, a ast.Node) {
 	m, i := sf.tmp(), sf.tmp()
-	sf.emit(a, fmt.Sprintf(".assign %d %s", m, sf.expr(ix.X)))
-	n := sf.t.info.Defs[a.Lhs[0].(*ast.Ident)]
+	sf.emit(a, fmt.Sprintf(".assign %d %s", m, sf.expr(from)))
 	if n == nil {
 		return // _, ok := m[k]
 	}
