@@ -77,7 +77,7 @@ func (t *translator) lookAtImporter(dir string) (it *translator, name, why strin
 	if rel, err := filepath.Rel(realPath(moduleRoot(t.opts.Dir)), dir); err == nil {
 		name = "./" + filepath.ToSlash(rel)
 	}
-	if im := t.importerLooks[dir]; im != nil {
+	if im := t.importedBy[dir]; im != nil {
 		return im, name, ""
 	}
 	// With no session, the package has types of its own, so the marks are only for this look.
@@ -92,10 +92,10 @@ func (t *translator) lookAtImporter(dir string) (it *translator, name, why strin
 		why, _, _ = strings.Cut(err.Error(), "\n")
 		return nil, name, "go2lean cannot read the package in " + name + ", which imports this one (" + why + ")"
 	}
-	if t.importerLooks == nil {
-		t.importerLooks = map[string]*translator{}
+	if t.importedBy == nil {
+		t.importedBy = map[string]*translator{}
 	}
-	t.importerLooks[dir] = it
+	t.importedBy[dir] = it
 	return it, name, ""
 }
 
