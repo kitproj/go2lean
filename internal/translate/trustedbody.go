@@ -201,6 +201,8 @@ type bodyFlow struct {
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
 	recovered bool
+	// onCall gets each call that memory finds with the memory in the argument e.
+	onCall func(c *ast.CallExpr, e ast.Expr)
 }
 
 func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
@@ -1566,6 +1568,9 @@ func (b *bodyFlow) lost() memUse {
 
 func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flow flowTo) (use, result memUse) {
 	t := b.t
+	if b.onCall != nil {
+		b.onCall(c, e)
+	}
 	fn := t.callee(c)
 	if fn == nil {
 		return b.funcUse(c.Fun, j, len(c.Args), st, flow), 0
