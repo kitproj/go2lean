@@ -647,4 +647,4 @@ Still to do:
 
   - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
 
-  - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))
+  - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))

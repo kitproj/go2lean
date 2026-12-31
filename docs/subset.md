@@ -2220,6 +2220,7 @@ The translator knows:
   So is a parameter that a method of the standard library can keep in its receiver, if the receiver has a place for it:
   `r.Reset(b)` of a `*bytes.Reader` parameter (issue #1350).
   A method whose name says that it copies (`Write`, `Read`, `Load`, `Append`, `Encode` and the like) keeps nothing.
+  A function of another package of the program can give the parameter to a method of an interface of the library, such as `w.Write(b)`. go2lean then counts what each `Write`, `Read` or other method that the library calls does with its argument, for the types that the package sees.
 - **A package-level variable that assembly writes** is an error if the model uses it: an instruction in an assembly file of the package that has `·name(SB)` as the operand that it writes, a use in a macro that go2lean does not know, and a `DATA` line, which gives the variable its first value.
   An instruction that reads it, or takes its address, as for a table, is accepted.
   You trust that the assembly writes nothing through that address.
@@ -2282,7 +2283,7 @@ The translator knows:
   So a program that declares an error type with such a place (`type E struct{ Path []string }`) cannot have a trusted function that writes a parameter and returns an `error` (`json.Unmarshal(b, p)`, `rand.Read(b)`), also if no code makes an `E` (issue #912): go2lean does not see each way to put memory in it (`reflect`, `encoding/json/v2`, code that the library calls).
   A type with only numbers, strings and other errors in it (`type E struct{ Line int; Err error }`) has no such place.
   In a program that declares no such type, the function is accepted if it only writes the parameter and no code of the program makes or fills such an error of the standard library (`&exec.ExitError{Stderr: b}`).
-  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), you must check that the code it gets does not put another parameter in an error (issue #978); you must also check that no package fills an error of the library through `reflect`.
+  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), code of the program that go2lean sees cannot put another parameter in an error there: a trusted function must not give an interface of the library a value with a method that gives the memory of its argument back in an error, a function or an interface (`return 0, my(b)` in a `Read`, issue #978). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
   If the program declares such a type, return a `bool`, a number or a string from the trusted function, and make the error in code that go2lean translates.
   A function literal that reads a parameter is such a result too: the caller can write the parameter before it calls the function.
 - **A function that the body gives to the translated code** (issue #1393) must not write its arguments, or keep them for a later write: a function value of the model never does.
@@ -2304,9 +2305,8 @@ The translator knows:
 
 **What go2lean does not see, and you must check:**
 
-- a value or a function that the body registers in the library in another way than the ones above:
-  `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
-  A function that can run the code of the forms of `log` and `flag` (issue #1399), or of a table that go2lean knows (issue #1438), is an error if it does;
+- a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
+  For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).

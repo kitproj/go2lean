@@ -1578,6 +1578,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		if use&usedCalls != 0 {
 			use |= t.methodUses(t.typeOf(e), true)
+			if fn.Pkg() != t.pkg {
+				use |= t.libraryArgUses()
+			}
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
@@ -2068,6 +2071,23 @@ func (t *translator) methodUses(ty types.Type, known bool) (use memUse) {
 		asked[nil] = true
 	}
 	return own | use
+}
+
+// libraryArgUses gives what the methods of libraryCalls that this package sees can do with an
+// argument, other than what they must do: a Write that keeps its argument, or writes it. A
+// function of another package that gives memory to such a method does not see these (issue #911).
+func (t *translator) libraryArgUses() (use memUse) {
+	for _, m := range t.allMethods() {
+		if !libraryCalls[m.Name()] {
+			continue
+		}
+		for i := range m.Signature().Params().Len() {
+			if u := offsetUse(t.paramUse(m, i+1)); u&usedKeep != 0 || m.Name() == "Write" {
+				use |= u & methodUse
+			}
+		}
+	}
+	return use
 }
 
 // libraryCalls are the methods of a value of the program that the functions

@@ -186,6 +186,8 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 		switch {
 		case name == "Write" && arg&(usedWrite|usedAppend) != 0:
 			return "can write its argument"
+		case arg&usedHidden != 0:
+			return "can give the memory of its argument back in an error, a function or an interface"
 		case onlyArg:
 			return ""
 		case u == nil:
