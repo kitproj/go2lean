@@ -2,7 +2,7 @@ module	version	bar	package	function	tags	status
 github.com/iancoleman/strcase	v0.3.0	MVP	.	ToSnake	-	guess
 github.com/cespare/xxhash/v2	v2.3.0	MVP	.	Sum64	purego	proved
 github.com/joho/godotenv	v1.5.1	MVP	.	UnmarshalBytes	-	proved
-github.com/hashicorp/go-version	v1.9.0	MVP	.	Version.Compare	-	planned
+github.com/hashicorp/go-version	v1.9.0	MVP	.	Version.Compare	-	proved
 github.com/oklog/ulid/v2	v2.1.2	MVP	.	Parse	-	guess
 github.com/blang/semver/v4	v4.0.0	MVP	.	Parse	-	proved
 github.com/blang/semver/v4	v4.0.0	MVP	.	Version.Compare	-	proved

@@ -1,6 +1,6 @@
 # What the headline functions need from the standard library
 
-Made by `scripts/stdlib-demand.sh` from [headlines.tsv](headlines.tsv), with go2lean at f74c7be7 of 2026-12-31. Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
+Made by `scripts/stdlib-demand.sh` from [headlines.tsv](headlines.tsv), with go2lean at 521079f3 of 2026-12-31. Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
 
 - A **headline function** is a function that the headline theorems of a popular library are about. For a row with the status `guess`, nobody has written the theorems yet, and the function is only the likely main entry point.
 - A **gap** is a function or a type of the standard library that the headline function reaches and that has no model.
@@ -120,7 +120,7 @@ By the MVP functions that they block, then the GA functions, then the modules of
 | github.com/google/uuid | `Parse` | MVP | proved | 0 | 0 (0) |  |
 | github.com/google/uuid | `UUID.String` | MVP | proved | 0 | 0 (0) |  |
 | github.com/gorilla/mux | `Router.ServeHTTP` | MVP | guess | 11 | 10 (22) |  |
-| github.com/hashicorp/go-version | `Version.Compare` | MVP | planned | 0 | 0 (0) |  |
+| github.com/hashicorp/go-version | `Version.Compare` | MVP | proved | 0 | 0 (0) |  |
 | github.com/hashicorp/golang-lru/v2 | `Cache.Add` | MVP | guess | 0 | 2 (3) | yes |
 | github.com/hashicorp/golang-lru/v2 | `Cache.Get` | MVP | guess | 0 | 2 (3) | yes |
 | github.com/iancoleman/strcase | `ToSnake` | MVP | guess | 0 | 0 (0) |  |
