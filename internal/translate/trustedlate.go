@@ -372,6 +372,12 @@ func (t *translator) findLateFuncs() {
 	}
 }
 
+// isLate is runsLateFunc for code that did not call findLateFuncs.
+func (t *translator) isLate(fn *types.Func) bool {
+	t.findLateFuncs()
+	return t.runsLateFunc(fn)
+}
+
 // runsLateFunc tells if the function fn of the program has late code (findLateFuncs).
 func (t *translator) runsLateFunc(fn *types.Func) bool {
 	if fn.Pkg() == t.pkg {

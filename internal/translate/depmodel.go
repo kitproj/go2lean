@@ -294,8 +294,6 @@ type depFacts struct {
 	textBytes map[string]bool
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
-	// sends has each function (translator.sendsRequest).
-	sends map[string]bool
 	// acquires has each function (translator.acquires).
 	acquires    map[string]bool
 	anyAcquires bool // translator.anyAcquires
@@ -326,7 +324,7 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, sends: map[string]bool{}, acquires: map[string]bool{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
@@ -337,7 +335,6 @@ func (t *translator) findFacts() (d *depFacts) {
 	d.forgeSigs = t.forgingSigs
 	t.findLateFuncs()
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.lateFuncs[funcKey(fn)] = t.lateFuncs[fn] })
-	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.sends[funcKey(fn)] = t.sendsRequest(fn) })
 	d.lateFuncs[""] = t.anyLate()
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name

@@ -192,6 +192,8 @@ func TestTrustedLateRequest(t *testing.T) {
 		{w + "f := http.DefaultClient.Do; r, _ := http.NewRequest(\"POST\", url, w); f(r) }", true},
 		{w + "n := w.n; http.Post(url, \"\", strings.NewReader(\"a\")); println(n) }", false},
 		{b + "post(url, bytes.NewReader(b)) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", false},
+		{w + "post2(url, w) }\n\n//lean:trusted\nfunc post2(url string, r io.Reader) { post(url, r) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
+		{w + "r := &http.Request{Body: io.NopCloser(w)}; do(r) }\n\nfunc do(r *http.Request) { http.DefaultClient.Do(r) }", true},
 		{st + "post(url, &W{}) }\n\n//lean:trusted\nfunc post(url string, r io.Reader) { http.Post(url, \"\", r) }", true},
 	} {
 		_, err := Sources(map[string][]byte{"p.go": []byte(pre + c.code + "\n")}, Options{})

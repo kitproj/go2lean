@@ -1533,9 +1533,6 @@ func (b *bodyFlow) lost() memUse {
 func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, flow flowTo) (use, result memUse) {
 	t := b.t
 	fn := t.callee(c)
-	if b.namesLate() {
-		return usedWrite | usedLater, 0
-	}
 	if fn == nil {
 		return b.funcUse(c.Fun, j, len(c.Args), st, flow), 0
 	}
@@ -1550,7 +1547,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		} else {
 			use = t.paramUse(fn, j)
 			ps := allParams(fn.Type().(*types.Signature))
-			if len(ps) > 0 && hidesReader(ps[min(j, len(ps)-1)].Type()) && b.runsParamLate(fn) {
+			if len(ps) > 0 && hidesReader(ps[min(j, len(ps)-1)].Type()) && t.isLate(fn) {
 				use |= usedWrite | usedLater
 			}
 			if t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {
