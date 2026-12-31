@@ -25,7 +25,7 @@ structure P where
   of
     | .named n [f0, f1] => if n = "local:trustedhidden.T" then do return { Name := ← AnyForm.string.of f0, Xs := ← (AnyForm.slice AnyForm.int).of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `P` in an `any`. -/
 @[simp, go_simp] def P.anyForm : AnyForm P where
@@ -33,7 +33,7 @@ structure P where
   of
     | .named n [f0, f1] => if n = "local:trustedhidden.P" then do return { Name := ← AnyForm.string.of f0, N := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func IsNil(s []int) bool` (input.go:28), trusted: go2lean did not translate its body. -/
 opaque IsNil (s : (Slice Int64)) : GoIO Bool :=

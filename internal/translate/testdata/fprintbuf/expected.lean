@@ -24,7 +24,7 @@ structure Point where
   of
     | .named n [f0] => if n = "local:fprintbuf.Point" then do return { X := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func Basic(n int, u uint8, s string, ok bool, f float64) string` (input.go:12) -/
 def Basic (n : Int64) (u : UInt8) (s : GoString) (ok : Bool) (f : Float) : GoM GoString := do

@@ -21,7 +21,7 @@ abbrev Code := Int64
   of
     | .named n [f0] => if n = "local:anyifacekey.Err" then do return { N := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func (e *Err) Error() string` (input.go:37) -/
 def Err'.Error (e : (Option Err')) : GoM GoString := do

@@ -23,7 +23,7 @@ structure Dev where
   of
     | .named n [f0] => if n = "local:main.Dev" then do return { n := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Mu` in an `any`. -/
 @[simp, go_simp] def Mu.anyForm : AnyForm Mu where
@@ -31,7 +31,7 @@ structure Dev where
   of
     | .named n [f0] => if n = "local:main.Mu" then do return { n := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `type Reader interface`: the struct types of the package that implement it, or nil. -/
 inductive Reader where

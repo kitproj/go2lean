@@ -2607,7 +2607,7 @@ func (f *funcCtx) checkAliasing() {
 			checkLit(e, nil)
 			// A move or a copy that is not written (issue #87):
 			// localCopies, sharedCopies and checkStores follow the copy.
-			if isSliceVar(e) {
+			if isSliceVar(e) && !(f.storesParam(e) && f.inParam(moved) && f.pairsFollowCopy(at)) {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
@@ -2639,7 +2639,7 @@ func (f *funcCtx) checkAliasing() {
 				if t.readStore(lhs, r) && f.litOf(n) == nil {
 					continue // the pairs follow it (readfield.go)
 				}
-				if isSliceVar(r) {
+				if isSliceVar(r) && !(f.storesParam(r) && f.inParam(lhs) && f.pairsFollowCopy(n)) {
 					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
@@ -2794,6 +2794,24 @@ func (f *funcCtx) checkAliasing() {
 // goroutine can write the memory, and sysshared.go counts on the errors here.
 func (f *funcCtx) pairsFollowCopy(at ast.Node) bool {
 	return !f.t.hasSystem && !docHas(f.fd.Doc, "//lean:trusted") && f.litOf(at) == nil
+}
+
+// storesParam tells whether e is a parameter that the function only reads, or a
+// place in one. If it goes into another parameter, the callers know that the two
+// share memory: the summary of the pairs has it (stores, in pairflow.go).
+func (f *funcCtx) storesParam(e ast.Expr) bool {
+	v := f.rootVar(e)
+	return v != nil && f.isParamVar(v) && !slices.Contains(f.inout, types.Object(v))
+}
+
+// inParam tells whether l is a place behind a parameter that the caller gets
+// back.
+func (f *funcCtx) inParam(l ast.Expr) bool {
+	if l == nil || isIdent(l) {
+		return false
+	}
+	v := f.rootVar(l)
+	return v != nil && slices.Contains(f.inout, types.Object(v))
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {

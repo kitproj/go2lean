@@ -218,7 +218,7 @@ func (t *translator) makeAnyForm(ty *types.Named) (name, text, why string) {
 	b.WriteString(head + " where\n")
 	fmt.Fprintf(&b, "  to x := .named %q [%s]\n", id, strings.Join(to, ", "))
 	fmt.Fprintf(&b, "  of\n    | .named n [%s] => if n = %q then do return { %s } else none\n    | _ => none\n", strings.Join(pats, ", "), id, strings.Join(inits, ", "))
-	b.WriteString("  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl\n")
+	b.WriteString("  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl\n")
 	return name, b.String(), ""
 }
 

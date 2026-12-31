@@ -32,7 +32,7 @@ structure PtrErr where
   of
     | .named n [f0, f1] => if n = "local:anytypes.Point" then do return { X := ← AnyForm.int.of f0, Y := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Kind` in an `any`. -/
 @[simp, go_simp] def Kind.anyForm : AnyForm Kind := .named "local:anytypes.Kind" AnyForm.uint8
@@ -43,7 +43,7 @@ structure PtrErr where
   of
     | .named n [f0] => if n = "local:anytypes.PtrErr" then do return { Code := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `var ErrOther = errors.New(…)` (no function changes it): a sentinel error. -/
 @[go_simp] def ErrOther : Option Go2Lean.Err :=

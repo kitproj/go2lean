@@ -18,7 +18,7 @@ structure T where
   of
     | .named n [f0] => if n = "local:deferwrite.T" then do return { n := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func see(s []int)` (input.go:5) -/
 def see (s : (Slice Int64)) : GoM Unit := do

@@ -18,7 +18,7 @@ structure box where
   of
     | .named n [f0] => if n = "local:trustedorder.box" then do return { n := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func Pointer(m map[int]int) int` (input.go:16), trusted: go2lean did not translate its body. -/
 opaque Pointer (m : (GoMap Int64 Int64)) : GoIO Int64 :=

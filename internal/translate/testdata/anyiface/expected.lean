@@ -33,7 +33,7 @@ abbrev Name := GoString
   of
     | .named n [f0] => if n = "local:anyiface.Sq" then do return { S := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Rect` in an `any`. -/
 @[simp, go_simp] def Rect.anyForm : AnyForm Rect where
@@ -41,7 +41,7 @@ abbrev Name := GoString
   of
     | .named n [f0, f1] => if n = "local:anyiface.Rect" then do return { W := ← AnyForm.int.of f0, H := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Name` in an `any`. -/
 @[simp, go_simp] def Name.anyForm : AnyForm Name := .named "local:anyiface.Name" AnyForm.string
@@ -52,7 +52,7 @@ abbrev Name := GoString
   of
     | .named n [f0, f1] => if n = "local:anyiface.Pt" then do return { X := ← AnyForm.int.of f0, Y := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `type Shape interface`: the struct types of the package that implement it, or nil. -/
 inductive Shape where

@@ -21,7 +21,7 @@ structure box where
   of
     | .named n [f0] => if n = "local:trustedmem.box" then do return { e := ← AnyForm.error.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func (m my) Error() string` (input.go:29) -/
 def my.Error (m : my) : GoM GoString := do

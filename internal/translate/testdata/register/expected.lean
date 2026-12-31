@@ -34,7 +34,7 @@ abbrev word := GoString
   of
     | .named n [] => if n = "local:register.calls" then do return {  } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `tail` in an `any`. -/
 @[simp, go_simp] def tail.anyForm : AnyForm tail where
@@ -42,7 +42,7 @@ abbrev word := GoString
   of
     | .named n [f0] => if n = "local:register.tail" then do return { n := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of

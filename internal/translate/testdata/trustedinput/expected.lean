@@ -18,7 +18,7 @@ structure box where
   of
     | .named n [f0] => if n = "local:trustedinput.box" then do return { p := ← (AnyForm.ptr AnyForm.int).of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `var errOwn = errors.New(…)` (no function changes it): a sentinel error. -/
 @[go_simp] def errOwn : Option Go2Lean.Err :=

@@ -45,7 +45,7 @@ structure Odder where
   of
     | .named n [f0, f1] => if n = "example.com/anyform/use.Pt" then do return { X := ← Kind.anyForm.of f0, n := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Kind` in an `any`. -/
 @[simp, go_simp] def anyForm_dep_Kind' : AnyForm _root_.dep.Kind := .named "example.com/anyform/dep.Kind" AnyForm.int
@@ -56,7 +56,7 @@ structure Odder where
   of
     | .named n [f0, f1] => if n = "example.com/anyform/dep.Pt" then do return { X := ← anyForm_dep_Kind'.of f0, n := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Pair` in an `any`. -/
 @[simp, go_simp] def Pair.anyForm : AnyForm Pair where
@@ -64,7 +64,7 @@ structure Odder where
   of
     | .named n [f0, f1, f2, f3, f4] => if n = "example.com/anyform/use.Pair" then do return { Mine := ← Pt.anyForm.of f0, Theirs := ← anyForm_dep_Pt'.of f1, Kinds := ← (AnyForm.slice anyForm_dep_Kind').of f2, byte := ← AnyForm.uint8.of f3, rune := ← AnyForm.int32.of f4 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Odd` in an `any`. -/
 @[simp, go_simp] def Odd.anyForm : AnyForm Odd where
@@ -72,7 +72,7 @@ structure Odder where
   of
     | .named n [f0] => if n = "example.com/anyform/use.Odd" then do return { anyForm' := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Odder` in an `any`. -/
 @[simp, go_simp] def Odder.anyForm : AnyForm Odder where
@@ -80,7 +80,7 @@ structure Odder where
   of
     | .named n [f0] => if n = "example.com/anyform/use.Odder" then do return { N := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func (o Odder) anyForm() int` (use.go:27) -/
 def Odder.anyForm' (o : Odder) : GoM Int64 := do

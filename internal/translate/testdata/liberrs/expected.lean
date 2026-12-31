@@ -23,7 +23,7 @@ structure Exec' where
   of
     | .named n [f0] => if n = "local:liberrs.Exec" then do return { N := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `type Lone interface`: the struct types of the package that implement it, or nil. -/
 inductive Lone where

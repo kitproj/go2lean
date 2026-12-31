@@ -19,7 +19,7 @@ structure Pure where
   of
     | .named n [f0] => if n = "example.com/fmtcross/ok.Pure" then do return { X := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func ( Pure) String() string` (ok.go:9) -/
 def Pure.String (arg0 : Pure) : GoM GoString := do

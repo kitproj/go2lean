@@ -44,7 +44,7 @@ structure CodeErr where
   of
     | .named n [f0, f1] => if n = "github.com/kitproj/go2lean/examples/lang.Pair" then do return { A := ← AnyForm.int.of f0, B := ← AnyForm.int.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `Color` in an `any`. -/
 @[simp, go_simp] def Color.anyForm : AnyForm Color := .named "github.com/kitproj/go2lean/examples/lang.Color" AnyForm.uint8
@@ -64,7 +64,7 @@ structure CodeErr where
   of
     | .named n [f0] => if n = "github.com/kitproj/go2lean/examples/lang.Square" then do return { Side := ← AnyForm.int.of f0 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `type Shape interface`: the struct types of the package that implement it, or nil. -/
 inductive Shape where

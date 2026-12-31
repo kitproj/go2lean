@@ -32,7 +32,7 @@ structure Known where
   of
     | .named n [f0, f1] => if n = "local:errtree.Code" then do return { code := ← AnyForm.int.of f0, err := ← AnyForm.error.of f1 } else none
     | _ => none
-  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `var ErrX = errors.New(…)` (no function changes it): a sentinel error. -/
 @[go_simp] def ErrX : Option Go2Lean.Err :=
