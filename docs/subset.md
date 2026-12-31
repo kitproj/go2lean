@@ -2911,6 +2911,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     Use a channel with no buffer, receive in one goroutine only, do not use the result, or share the memory with `sync/atomic` only.
     A pool with no such memory (`examples/pool`) is accepted.
     A variable, a parameter and a function literal keep the name of a channel; a channel from a field, a slice, a map or a result of a function counts as each channel with a capacity in the program.
+    An exception is a field of a struct value, or an element of a slice with a constant index, that nothing changes after its literal: it keeps the name too.
   - **A send and a `close` of one channel** (issue #1378).
     Go's race detector reports the two if nothing orders them.
     The value or the `ok` of a receive from a buffered channel, and the `default` case of a `select`, can show that the send is over with no order in Go, and no state of the model has the two.
