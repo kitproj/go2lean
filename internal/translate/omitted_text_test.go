@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,12 @@ func TestOmittedText(t *testing.T) {
 		{"func Set() []byte { " + own + "last = unsafe.String(&b[0], len(b)); return b }", true},
 		{"func Set() bool { " + own + "last = unsafe.String(&b[0], len(b)); return G(b) }", true},
 		{"func Set() bool { var b [3]byte; println(); last = unsafe.String(&b[0], len(b)); return G(b[:]) }", true},
+
+		{"func Set(b []byte) { c := make(chan string, 1); c <- unsafe.String(&b[0], 1); last = <-c }", true},
+		{"func Set(b []byte) { f := func() string { return unsafe.String(&b[0], 1) }; last = f() }", true},
+		{"func conv[T any](b []byte) T { return *(*T)(unsafe.Pointer(&b)) }\n\nfunc Set(b []byte) { last = conv[string](b) }", true},
+		{"func Text(b []byte) (s string) { defer func() { last = s }(); return unsafe.String(&b[0], 1) }", true},
+		{"func init() { b := []byte{1}; last = unsafe.String(&b[0], 1); keep = b }\n\nvar keep []byte\n\n//lean:ensures true\nfunc Drop() { keep = nil }", true},
 
 		{"func Set(b []byte) { last = string(b); println(unsafe.String(&b[0], len(b))) }", false},
 		{"func Set(b []byte) { last = strings.Clone(unsafe.String(&b[0], len(b))) }", false},
@@ -113,6 +120,19 @@ func G(b []byte) (r bool) {
 		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
 		if tc.bad && (err == nil || !strings.Contains(err.Error(), "issue #1535") && !strings.Contains(err.Error(), "that is not new")) || !tc.bad && err != nil {
 			t.Errorf("%s\n\terror = %v, want an error: %v", tc.code, err, tc.bad)
+		}
+	}
+}
+
+// TestOmittedTextDep has a helper of another package that gives such a string.
+func TestOmittedTextDep(t *testing.T) {
+	const dep = "package dep\n\nimport \"unsafe\"\n\nfunc B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc Text(b []byte) string { return string(b) }\n"
+	for f, bad := range map[string]bool{"B2s": true, "Text": false} {
+		src := "package p\n\nimport \"m/dep\"\n\nvar last string\n\nfunc Set(b []byte) { println(); last = dep." + f + "(b) }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n"
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": dep, "p/p.go": src})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		if bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !bad && err != nil {
+			t.Errorf("%s: error = %v, want an error: %v", f, err, bad)
 		}
 	}
 }
