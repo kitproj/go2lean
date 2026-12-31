@@ -84,7 +84,20 @@ abbrev again.spec : Prop :=
 axiom again.trusted : again.spec
 go_spec again.trusted
 
-/-- `func inside(f func()) (n int)` (input.go:56), trusted: go2lean did not translate its body. -/
+/-- `func wrapped(f func(), n int)` (input.go:56), trusted: go2lean did not translate its body. -/
+opaque wrapped (f : (Option (Unit → GoM Unit))) (n : Int64) : GoM Unit :=
+  placeholder "wrapped" fun _ => default
+
+/-- The contract of `wrapped`. -/
+abbrev wrapped.spec : Prop :=
+  ∀ (f : (Option (Unit → GoM Unit))) (n : Int64),
+    ⦃ True ⦄ wrapped f n ⦃ fun _ => True ⦄
+
+/-- The contract of `wrapped` is trusted (//lean:trusted). -/
+axiom wrapped.trusted : wrapped.spec
+go_spec wrapped.trusted
+
+/-- `func inside(f func()) (n int)` (input.go:76), trusted: go2lean did not translate its body. -/
 opaque inside (f : (Option (Unit → GoM Unit))) : GoM Int64 :=
   placeholder "inside" fun _ => default
 
@@ -97,7 +110,7 @@ abbrev inside.spec : Prop :=
 axiom inside.trusted : inside.spec
 go_spec inside.trusted
 
-/-- `func ends(f func()) (ok bool)` (input.go:68), trusted: go2lean did not translate its body. -/
+/-- `func ends(f func()) (ok bool)` (input.go:88), trusted: go2lean did not translate its body. -/
 opaque ends (f : (Option (Unit → GoM Unit))) : GoM Bool :=
   placeholder "ends" fun _ => default
 
@@ -110,7 +123,7 @@ abbrev ends.spec : Prop :=
 axiom ends.trusted : ends.spec
 go_spec ends.trusted
 
-/-- `func Uses(err error) (n int)` (input.go:77) -/
+/-- `func Uses(err error) (n int)` (input.go:97) -/
 def Uses (err : (Option Go2Lean.Err)) : GoIO Int64 := do
   let mut n : Int64 := 0
   let f : (Option (Unit → GoM Unit)) := some (fun (_ : Unit) => do

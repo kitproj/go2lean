@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The seven below are in the 19, so we have 7 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The eight below are in the 19, so we have 8 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -139,6 +139,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
 | [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
 | [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
+| [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2`. **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -287,10 +288,6 @@ Still to do:
 - `fmt` of an error, and `err.Error()`, if go2lean cannot tell that the `Error` methods that can run are pure and do not panic ([the rules](docs/subset.md#errors))
 
 - known cases where a proof can be false:
-
-  - a library value that prints a value of yours ([#826](https://github.com/kitproj/go2lean/issues/826))
-
-  - perhaps a generic error type with a `reflect.Value` field that its `Error` prints ([#961](https://github.com/kitproj/go2lean/issues/961))
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
@@ -556,7 +553,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value of the library ([#1437](https://github.com/kitproj/go2lean/issues/1437))
 
 ### Multi-package programs
 

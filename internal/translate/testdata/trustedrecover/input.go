@@ -53,6 +53,26 @@ func again(f func()) (n int) {
 }
 
 //lean:trusted
+func wrapped(f func(), n int) {
+	defer func() {
+		r := recover()
+		switch x := r.(type) {
+		case string:
+			panic(x)
+		case *failure:
+			panic(x)
+		}
+		if e, ok := r.(error); ok && n == 0 {
+			panic(e)
+		} else if ok {
+			panic(fmt.Errorf("x: %w", r.(error)))
+		}
+		panic(fmt.Errorf("x: %v", r))
+	}()
+	f()
+}
+
+//lean:trusted
 func inside(f func()) (n int) {
 	defer func() {
 		var e *failure
