@@ -2228,6 +2228,8 @@ The translator knows:
   This is so for a `Lock` or a `Load` of what the body does not make itself, a use of a channel that comes from another place (also `ctx.Done()`), and a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, in the body or in a function of the program that it calls.
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
+  The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
+  A mutex that is a field of the writer counts as one that guards only the writer.
 
 **What go2lean does not see, and you must check:**
 
@@ -2480,7 +2482,11 @@ It does not look at the `init` functions of the standard library.
     Its message can be passed to `http.Error` under a non-nil guard, until the variable is assigned again.
     The model runs the handler's branches and returns, with zero or more requests.
     A proof cannot inspect the wire response, request fields or route selection.
-    Captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
+    A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
+    It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
+    A string is then a text as above, and a number or a boolean can only be an argument of `fmt.Fprintf`. The values are unknown.
+    A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
+    Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
     Programs that can install callbacks through `net.DefaultResolver`, `log.Default`, `log.SetOutput`, `slog.SetDefault`, or replacements for the supported response error variables, `io.Discard` and `crypto/rand.Reader` (which `http.ServeFile` reads) are rejected. go2lean looks for them in the files of the module, and in the packages of other modules that a package of the module imports together with this one, directly or not (issue #1477).
     **What you must trust:** that no other package of the program uses them, for example one that only a `main` in another module imports.

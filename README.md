@@ -398,7 +398,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and isolated response handlers](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond and only read shared memory](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 

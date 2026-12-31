@@ -125,6 +125,36 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"init ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { if _, e = w.Write([]byte(\"y\")); e == nil { }; http.Error(w, e.Error(), 500) }"},
 		{"open ends a guard", "_, e := w.Write([]byte(\"x\")); if e != nil { f, e2 := os.Open(\"x\"); f.Close(); if e2 == nil { http.Error(w, e2.Error(), 500) } }"},
 		{"scan loop ends a guard", "f, e := os.Open(\"x\"); s := bufio.NewScanner(f); if e != nil { for s.Scan() { http.Error(w, e.Error(), 500); _, e = w.Write([]byte(\"y\")) } }"},
+		{"write of a captured field", "shared.n = 1"},
+		{"write in a section", "mu.Lock(); shared.n = 1; mu.Unlock()"},
+		{"increment in a section", "mu.Lock(); shared.n++; mu.Unlock()"},
+		{"lock with no unlock", "mu.Lock(); x := shared.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"unlock alone", "mu.Unlock()"},
+		{"wrong unlock", "shared.rw.RLock(); x := shared.n; shared.rw.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"unlock of another lock", "mu.Lock(); x := shared.n; shared.rw.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"nested locks", "mu.Lock(); shared.rw.RLock(); x := shared.n; shared.rw.RUnlock(); mu.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"wait in a section", "mu.Lock(); <-r.Context().Done(); mu.Unlock()"},
+		{"receive in a section", "mu.Lock(); x := <-events; mu.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"write of the response in a section", "mu.Lock(); x := shared.n; fmt.Fprintf(w, \"%d\", x); mu.Unlock()"},
+		{"return in a section", "mu.Lock(); if shared.n > 0 { return }; mu.Unlock()"},
+		{"deferred unlock", "mu.Lock(); defer mu.Unlock()"},
+		{"test of a read value", "x := shared.n; if x > 0 { return }"},
+		{"read in a condition", "if shared.n > 0 { return }"},
+		{"read as an argument", "fmt.Fprintf(w, \"%d\", shared.n)"},
+		{"read value to a channel", "x := shared.n; events <- x"},
+		{"read value to memory", "x := shared.n; shared.n = x"},
+		{"change of a read value", "x := shared.n; x++; fmt.Fprintf(w, \"%d\", x)"},
+		{"named type", "x := shared.name; fmt.Fprintf(w, \"%s\", x)"},
+		{"pointer", "x := shared.p; fmt.Fprintf(w, \"%p\", x)"},
+		{"struct", "x := shared; fmt.Fprintf(w, \"%v\", x)"},
+		{"slice element", "x := shared.xs[0]; fmt.Fprintf(w, \"%d\", x)"},
+		{"sum", "x := shared.n + 1; fmt.Fprintf(w, \"%d\", x)"},
+		{"call", "x := message(); w.Write([]byte(x))"},
+		{"copy of a text", "x := r.PathValue(\"a\"); y := x; w.Write([]byte(y))"},
+		{"package variable", "x := status; fmt.Fprintf(w, \"%d\", x)"},
+		{"address", "x := &shared.n; fmt.Fprintf(w, \"%d\", *x)"},
+		{"read into an old variable", "x := shared.n; x = shared.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"format from a number", "x := shared.n; fmt.Fprintf(w, message(), x)"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -136,6 +166,8 @@ import "os"
 import "time"
 import "context"
 import "bufio"
+import "sync"
+type sharedState struct { rw sync.RWMutex; n int; name text; p *int; xs []int }
 var file *os.File
 var scan *bufio.Scanner
 func split(d []byte, end bool) (int, []byte, error) { status++; return 0, nil, nil }
@@ -161,6 +193,11 @@ func Run() {
 	events := make(chan int)
 	base := context.Background()
 	_, _ = events, base
+	shared := &sharedState{}
+	shared.n = 1
+	var mu sync.Mutex
+	mu.Lock()
+	mu.Unlock()
 	var captured2 *os.File
 	_ = captured2
 	m := http.NewServeMux()
