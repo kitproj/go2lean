@@ -505,6 +505,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			undo()
 		}
 	}
+	// The address of a variable that nothing uses again is a new pointer
+	// (lastaddress.go).
+	if undo := lowerLastAddress(pkg, info, files); undo != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undo()
+		}
+	}
 	// An embedded struct is a field with a name (embed.go), before any analysis.
 	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
 	if undoEmbeds != nil {
@@ -763,6 +775,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	flagDefaultRisk    *bool          // cached result of the program scan for PrintDefaults
 	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package

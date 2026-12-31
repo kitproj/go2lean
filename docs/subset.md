@@ -242,6 +242,23 @@ The caller then has two names for the memory, `p` and `v.f`, and go2lean knows i
 The three statements must follow each other, `v` must be the new struct, `f` a field of it, and `p` and `x` variables.
 In other forms a write through one of the two names after the store is an error.
 
+**The address of a variable that nothing uses again (#1566).** `o.level = &l`, `v, err := parse(s); p := &v; return p, err`, `&Stamp{at: &at}` and `append(ps, &n)` give the memory of a variable to a pointer.
+If nothing else uses the variable after that, go2lean reads `o.level = &l` as `lNew := new(Level); *lNew = l; o.level = lNew`: only the pointer names the memory, so nobody can see that it is new.
+The model then has the name `lNew`, or the name of the pointer in `p := &v`.
+In `p := &v` it does so only if the function gives `p` to another place (`return p`, `h.v = p`). If not, `p` is an alias of the place `v` (issue #86), with no new memory.
+What the variable holds follows the other rules: with `v := V{items: items}; h.v = &v` the caller still has a second name for the items.
+The address must be a value that a statement in a block assigns or returns, a value of a literal there, or an argument that an `append` there adds. The variable is a local or a parameter.
+It is an error, as before, if:
+
+- the variable has another use in the statement, or below it in the function;
+- a function literal inside the function that declares the variable uses it;
+- something else can have its address: `&v`, `&v.f`, `v[:]` of an array, or a call of a method with a pointer receiver (`v.Init()`);
+- a loop has the statement in it and not the variable, or the variable is one of the `for` or `range` itself;
+- the variable is a named result, or the function has a `goto`;
+- the value holds a lock, an atomic or a `strings.Builder`, which Go does not permit to copy.
+
+A function that a concurrent program can run keeps the rules for concurrent programs, and the body of a `//lean:trusted` function does not change.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
@@ -1558,6 +1575,15 @@ These models are in `lean/Go2Lean/Sys.lean`.
   - *Flags.* `flag.Args()` is an `opaque` slice and `flag.NArg()` is its length, `flag.Arg(i)` is its element `i` or the empty string.
     `flag.Duration` is like `flag.Int`. `flag.StringVar(&x, name, value, usage)`, `IntVar`, `BoolVar` and `DurationVar` set `x` to the value of the flag `name`, as `flag.String` gives a pointer to it.
     The first argument must be `&x` where `x` is a local variable of the function: a pointer variable, a parameter or a field is an error (see the next item).
+  - *Printing flag defaults.*
+    A direct call of `flag.PrintDefaults()` assumes the original command line, built-in values and the default writer.
+    It discards the text and ordinary write errors and takes a fresh input for possible failure on each call in `GoIO` (`//lean:may_panic`).
+    A call in a function literal is rejected (#138).
+    The check looks for uses of `flag.CommandLine`, `Var`, `TextVar`, `Func`, `BoolFunc`, `Lookup`, `Visit` and `VisitAll` in packages that can run together, including importers and their dependencies.
+    These can expose mutable flags or install callbacks or writers.
+    Even harmless references and shadowed names can cause a refusal.
+    Replacing `flag.Usage` alone does not affect this call.
+    The method on a local `FlagSet` remains unsupported.
   - *Registering flags and `flag.Parse`* (issue #527).
     Go panics when a flag name is registered twice, `flag.Parse` can end the program (status 2 for a bad argument, 0 for `-h`) and it changes the registered variables.
     So: the name of `flag.String`, `Int`, `Bool`, `Duration` and the `Var` forms must be a constant that no other registration of the package has, and the function that registers must run at most once as far as the package shows (`main`, `init`, a function with no call, or one call that is outside a loop and a function literal, in a function with the same property); the contract of a function that registers assumes a fresh set of flags.
@@ -2148,7 +2174,7 @@ The translator rejects the code where two pointers to the same value can both be
 - in a `//lean:trusted` function, in a function literal, and in a package with a `//lean:system` function: each copy of a pointer in a function that writes through a pointer, other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`,
 - a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
 - two arguments of a call that can be the same memory, where the call writes one of them,
-- the address of a variable (`&x`), other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
+- the address of a variable (`&x`) that the function uses again, other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
 
 A cycle cannot be built.
 
@@ -2345,8 +2371,8 @@ The translator knows:
   A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.
   Such a function is a literal that writes a variable or the memory of a variable outside it, or gives that memory away, or that uses a channel; a method value of a receiver that the method writes; a function from an interface, an error or another module; or the body of a `range` over a function that can stop the loop.
   You must check that a function of the list is used so: the environment does not change, and a method of the library does not depend on something else than its receiver and arguments.
-  The list is wrong for some functions, and go2lean takes two calls as equal although they are not (issue #897):
-  `maps.DeleteFunc` and `maps.EqualFunc` (the order of the calls of the function). go2lean also does not see a `range` over a map that assigns with `=` (`for _, x = range m`), an address printed with a format that is not a constant or by a template, `f := fmt.Sprint`, `==` of a type parameter with a pointer as its argument (issue #1122), and `reflect.DeepEqual`, which takes two equal addresses as equal also if there is a NaN behind them.
+  The order of a map is an input also in `for _, x = range m` with `=`, and in `maps.DeleteFunc` and `maps.EqualFunc` (issue #897). These two are no input with a function literal that does the same in each order: it assigns only its own variables, reads no slice, map or pointer from outside (the map itself changes), and has no loop, no index, no type assertion, no division by a variable and nothing else that can panic. It can call conversions, `len`, functions of `cmp`, and the functions of `strings`, `strconv`, `unicode` and `unicode/utf8` that only read and cannot panic.
+  A function of `fmt` as a value (`f := fmt.Sprint`) is an input, and so is `reflect.DeepEqual` of pointers, slices, maps or interfaces that can have a float or a function behind them: two equal addresses are equal, also with a NaN there.
 
 **The default frame.** The translator adds to each postcondition what the function does not change, from the code: the world, if the function does no input or output; each store that it does not write (`h.heapT = h0.heapT`); for a store that it writes but where it makes no node, that it makes no node (`h.heapT.next = h0.heapT.next`) and that each field that it does not write keeps its value in each node.
 A function that makes nodes of a type gets no frame for that store.
@@ -2556,7 +2582,7 @@ It does not look at the `init` functions of the standard library.
     It can set constant headers, write constant text with `w.Write` or `fmt.Fprintf`, call `http.Error` with a constant error status, flush with `w.(http.Flusher).Flush()`, in this form only (a flusher in a variable is an error), and serve a regular file with `http.ServeFile(w, r, "path")`.
     It can test a file with `os.Stat("path")`, whose error can be nil or not each time.
     It can read a file: `f, err := os.Open("path")` for a regular file, `f.Close()`, also with `defer`, `_, err := f.Seek(…)` with constants, `s := bufio.NewScanner(f)`, `for s.Scan() { … }`, `x := s.Text()` and `err := s.Err()`.
-    Each path is a constant, and the lines and the errors are unknown.
+    A path is a constant. The path of `os.Open` can also be memory that the handler captures, or a field of a node (see below), and must then name a regular file too. The lines and the errors are unknown.
     It can loop with `for { … }` (no condition), and use `break` and `continue` with no label.
     It can wait with `<-r.Context().Done()` and `<-time.After(d)` for a constant `d`, as a statement or as the cases of a `select`, also with a `default`; any case can run each time.
     `x := r.PathValue("name")` gives a text, as `s.Text()` does, that the handler can write, and that it cannot assign, test or use as a path.

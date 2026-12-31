@@ -369,3 +369,40 @@ func (sf *sysFunc) httpShutdown(c *ast.CallExpr, phase, stop, done string) strin
 	sf.setLabel(end)
 	return fmt.Sprintf("(.var %d)", result)
 }
+
+// httpOnlyAddr gives the address of each server, as a text that the program can
+// build without having an unknown string: it goes to the network, and s.Addr
+// only to the functions that print. It gives none if the program uses an s.Addr
+// in another way, as in a comparison or as the key of a map.
+func (t *translator) httpOnlyAddr(order []*ast.FuncDecl) map[ast.Expr]bool {
+	printed := map[ast.Expr]bool{}
+	for _, fd := range order {
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && t.sysTextFunc(c) == "print" {
+				for _, a := range c.Args {
+					printed[ast.Unparen(a)] = true
+				}
+			}
+			return true
+		})
+	}
+	for sel := range t.sysHTTP.addresses {
+		if !printed[sel] {
+			return nil
+		}
+	}
+	out := map[ast.Expr]bool{}
+	for _, s := range t.sysHTTP.all {
+		// Only the call or the sum itself: pick(fmt.Sprint(n)) gives the text to pick.
+		for e := s.addr; e != nil; {
+			e = ast.Unparen(e)
+			out[e] = true
+			sum, ok := e.(*ast.BinaryExpr)
+			if !ok {
+				break
+			}
+			e = sum.X // a + b + c is (a + b) + c
+		}
+	}
+	return out
+}
