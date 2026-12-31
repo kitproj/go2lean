@@ -196,6 +196,7 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var out io.Writer = os.Stdout\n\nfunc Set(w io.Writer) { out = w }\n\n" + tr + "func h() { out.Write(nil) }", true},
 		{"var l = list.New()\n\n" + tr + "func h() { l.Front().Value.(func())() }", true},
 		// accepted
+		{"var tab = []int{1, 2}\n\nvar x int32\n\nfunc l() int32 { return atomic.LoadInt32(&x) }\n\n" + tr + "func h() { for _, v := range tab { println(v) } }", false},
 		{"var s = struct{ n *int }{new(int)}\n\n" + tr + "func h() { t := s; println(*t.n) }", false},
 		{"var f func()\n\nvar n int\n\n" + tr + "func h() { f = nil; n = 2 }", false},
 		{"var typ = reflect.TypeOf(1)\n\n" + tr + "func h() { println(typ.String()) }", false},
@@ -337,6 +338,31 @@ func TestAcquiresCopied(t *testing.T) {
 		_, err := Dir(filepath.Join(dir, "p"), Options{})
 		if err == nil || !strings.Contains(err.Error(), "(issue #1556)") {
 			t.Errorf("%s: %.250v", b, err)
+		}
+	}
+}
+
+// TestAcquiresWords has a word of one package that another package waits for.
+func TestAcquiresWords(t *testing.T) {
+	const k = "package k\n\nimport \"sync/atomic\"\n\nvar cur atomic.Pointer[int32]\n\nvar w = new(int32)\n\ntype T struct{ P *int32 }\n\nfunc Pub(p *int32) { cur.Store(p) }\n\nfunc Fill(t *T) { t.P = w }\n\nfunc (t *T) Set() { t.P = w }\n\nfunc Num() int32 { return *w }\n"
+	for _, tc := range []struct {
+		body string
+		bad  bool
+	}{
+		{"p := new(int32); k.Pub(p); for atomic.LoadInt32(p) == 0 { }", true},
+		{"t := &k.T{}; k.Fill(t); for atomic.LoadInt32(t.P) == 0 { }", true},
+		{"t := &k.T{}; t.Set(); for atomic.LoadInt32(t.P) == 0 { }", true},
+		{"p := new(int32); k.Pub(p)", false},
+	} {
+		imp := "import \"m/k\"\n\n"
+		if tc.bad {
+			imp += "import \"sync/atomic\"\n\n"
+		}
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": k, "sig/s.go": "package sig\n\n" + imp + "func H() { " + tc.body + " }\n",
+			"p/p.go": "package p\n\nimport \"m/sig\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc h() { sig.H() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; h(); return x == g.N }\n"})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		if got := err != nil && strings.Contains(err.Error(), "(issue #1556)"); got != tc.bad || !tc.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error of issue #1556: %v", tc.body, err, tc.bad)
 		}
 	}
 }

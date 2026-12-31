@@ -296,8 +296,8 @@ type depFacts struct {
 	lateFuncs map[string]bool
 	// acquires has each function (translator.acquires).
 	acquires map[string]bool
-	// waits says for each function why it can wait, or "" (translator.canWait).
-	waits map[string]string
+	// waits says for each function why it can wait, or "" (translator.canWaitIf).
+	waits map[bool]map[string]string
 	// acquiresGiven has each function (translator.acquiresGiven).
 	acquiresGiven map[string]acquireFrom
 	// givesSync has each function (translator.givesSync).
@@ -331,13 +331,15 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}, waits: map[string]string{}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
 		d.textBytes[funcKey(fn)] = t.textBytes[fn]
 		d.acquires[funcKey(fn)] = t.acquires(fn)
-		d.waits[funcKey(fn)] = t.canWait(fn)
+		for _, words := range []bool{false, true} {
+			d.waits[words][funcKey(fn)] = t.canWaitIf(fn, words)
+		}
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})

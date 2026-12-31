@@ -21,29 +21,38 @@ import (
 
 // canWait says why code that fn runs can wait for something that comes from a package-level
 // variable, or is "".
-func (t *translator) canWait(fn *types.Func) string {
+func (t *translator) canWait(fn *types.Func) string { return t.canWaitIf(fn, t.programLoadsWords()) }
+
+// canWaitIf is canWait. words tells if the program uses a function such as atomic.LoadInt32: a package
+// can have the word, and one that imports it can wait for it.
+func (t *translator) canWaitIf(fn *types.Func, words bool) string {
 	fn = fn.Origin()
 	if fn.Pkg() != t.pkg {
-		why, known := t.depFactsOf(fn.Pkg()).waits[funcKey(fn)]
+		why, known := t.depFactsOf(fn.Pkg()).waits[words][funcKey(fn)]
 		if !known {
 			return "go2lean cannot read " + fn.Pkg().Path()
 		}
 		return why
 	}
-	if t.waiting == nil {
-		t.waiting = map[*types.Func]string{}
+	waiting := t.waiting[words]
+	if waiting == nil {
+		waiting = map[*types.Func]string{}
+		if t.waiting == nil {
+			t.waiting = map[bool]map[*types.Func]string{}
+		}
+		t.waiting[words] = waiting
 		calls := map[*types.Func][]*types.Func{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
 				return
 			}
-			t.waiting[fn] = t.canWaitHere(fd, fn)
+			waiting[fn] = t.canWaitHere(fd, fn, words)
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				for _, g := range t.calledBy(n) {
 					if g.Pkg() == t.pkg {
 						calls[fn] = append(calls[fn], g)
-					} else if why := t.canWait(g); why != "" && t.waiting[fn] == "" {
-						t.waiting[fn] = why
+					} else if why := t.canWaitIf(g, words); why != "" && waiting[fn] == "" {
+						waiting[fn] = why
 					}
 				}
 				return true
@@ -53,18 +62,18 @@ func (t *translator) canWait(fn *types.Func) string {
 			changed = false
 			t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 				for _, g := range calls[fn] {
-					if t.waiting[fn] == "" && t.waiting[g] != "" {
-						t.waiting[fn], changed = t.waiting[g], true
+					if waiting[fn] == "" && waiting[g] != "" {
+						waiting[fn], changed = waiting[g], true
 					}
 				}
 			})
 		}
 	}
-	return t.waiting[fn]
+	return waiting[fn]
 }
 
 // canWaitHere is canWait for the body of fd itself.
-func (t *translator) canWaitHere(fd *ast.FuncDecl, fn *types.Func) (why string) {
+func (t *translator) canWaitHere(fd *ast.FuncDecl, fn *types.Func, words bool) (why string) {
 	var stack []ast.Node
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if n == nil {
@@ -76,7 +85,7 @@ func (t *translator) canWaitHere(fd *ast.FuncDecl, fn *types.Func) (why string) 
 		if !ok || why != "" {
 			return true
 		}
-		if v, ok := t.info.Uses[id].(*types.Var); ok && !v.IsField() && isGlobalVar(v) && t.takesSync(v, stack) {
+		if v, ok := t.info.Uses[id].(*types.Var); ok && !v.IsField() && isGlobalVar(v) && t.takesSync(v, stack, words) {
 			why = fn.Name() + " uses the package-level variable " + v.Name() + ", which can hold a mutex, a channel, a context or a function"
 		}
 		return true
@@ -86,7 +95,7 @@ func (t *translator) canWaitHere(fd *ast.FuncDecl, fn *types.Func) (why string) 
 
 // takesSync tells if the use of the package-level variable v at the end of the stack takes
 // something out of it that code can wait for.
-func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
+func (t *translator) takesSync(v *types.Var, stack []ast.Node, words bool) bool {
 	place, parent := t.wholePlace(stack)
 	if parent == nil {
 		return true
@@ -111,7 +120,7 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 			// cur.Store(&c) is one that it can use, and mu.RLocker() is the mutex.
 			c, ok := call.(*ast.CallExpr)
 			return !ok || c.Fun != ast.Expr(p) || p.Sel.Name == "RLocker" || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
-				return t.typeOf(a) != nil && t.holdsShared(t.typeOf(a))
+				return t.typeOf(a) != nil && t.holdsShared(t.typeOf(a), words)
 			})
 		}
 	case *ast.AssignStmt:
@@ -132,10 +141,10 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 			return false
 		}
 		if tys, ok := t.valueTypes(v); ok && types.IsInterface(ty) {
-			return slices.ContainsFunc(tys, t.holdsShared)
+			return slices.ContainsFunc(tys, func(ty types.Type) bool { return t.holdsShared(ty, words) })
 		}
 	}
-	if t.holdsShared(ty) {
+	if t.holdsShared(ty, words) {
 		return true
 	}
 	// The address of a word (p := &s.ready), other than for atomic.StoreInt32(&s.ready, 1).
@@ -147,20 +156,22 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 				return false
 			}
 		}
-		return p.Op == token.AND && t.holdsShared(types.NewPointer(ty))
+		return p.Op == token.AND && t.holdsShared(types.NewPointer(ty), words)
 	case *ast.SliceExpr:
-		return t.holdsShared(types.NewPointer(ty))
+		return t.holdsShared(types.NewPointer(ty), words)
 	case *ast.SelectorExpr: // a method with a pointer receiver
-		return t.holdsShared(types.NewPointer(ty))
+		return t.holdsShared(types.NewPointer(ty), words)
 	}
 	return false
 }
 
-// holdsShared is holdsSync, also for a pointer to a word if a function of the program uses it with a
-// function of sync/atomic that acquires.
-func (t *translator) holdsShared(ty types.Type) bool {
-	return t.holdsSync(ty) || holdsWord(ty) && t.programLoadsWords()
+// holdsShared is holdsSync, with words also for a pointer to a word that a function of sync/atomic
+// can use.
+func (t *translator) holdsShared(ty types.Type, words bool) bool {
+	return t.holdsSync(ty) || words && holdsWord(ty)
 }
+
+// programLoadsWords is loadsWords for the package and the ones that it imports.
 
 func (t *translator) programLoadsWords() bool {
 	return t.loadsWords() || slices.ContainsFunc(t.programImports(), func(p *types.Package) bool { return t.isDep(p) && t.depFactsOf(p).loadsWords })
@@ -814,7 +825,7 @@ func holdsWord(ty types.Type) (found bool) {
 		typesIn(ty, func(ty types.Type) {
 			switch u := ty.Underlying().(type) {
 			case *types.Basic:
-				found = found || u.Info()&types.IsInteger != 0 || u.Kind() == types.UnsafePointer
+				found = found || slices.Contains([]types.BasicKind{types.Int32, types.Int64, types.Uint32, types.Uint64, types.Uintptr, types.UnsafePointer}, u.Kind())
 			case *types.Pointer:
 				found = true
 			}
