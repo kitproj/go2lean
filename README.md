@@ -576,6 +576,8 @@ Supported:
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
+- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it
+
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
 
 Still to do:
@@ -584,7 +586,7 @@ Still to do:
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
-- an `any` that is given to a function of another package or comes from one ([#1618](https://github.com/kitproj/go2lean/issues/1618))
+- an `any` in a field of a struct or in a named type ([#1618](https://github.com/kitproj/go2lean/issues/1618))
 
 - printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146))
 

@@ -837,7 +837,7 @@ A local error type uses the error case, and a nil `error` makes a nil empty inte
 |---|---|
 | `x.(T)` on an `any` | `T` is a supported dynamic type, `error`, or another empty interface with a model. It panics if the assertion fails. An assertion to an empty interface succeeds for every non-nil interface value. |
 | `v, ok := x.(T)` on an `any` | The zero value of `T` and false if the dynamic type is not `T`. |
-| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. The value can be used only if `x` is a local variable that gets only values of this package that are not errors (see below). It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it). |
+| `x.(I)`, `v, ok := x.(I)` on an `any`, for an interface `I` of the package | The cases of `GoAny` whose type implements `I` (with its value methods), as the case of `I`. The value can be used only if `x` is a local variable that gets only values of basic types and of this package that are not errors (see below). It is an error if a named type that is not a struct implements `I` (the sum type of `I` has no case for it). |
 | `_, ok := x.(I)` on an `any`, for another interface (`fmt.Stringer`, `interface{ Area() int }`) | The same test, but the model has no type for `I`, so the value must not be used: `_` for `v`, and a case of a type switch whose value is not used. |
 | `switch v := x.(type)` on an `any` | The cases are `nil`, the types above, and `default`. A case with more than one type gives `v` the type of `x`. The cases run in order. |
 | `err.(T)`, `v, ok := err.(T)` and `switch e := err.(type)` on an `error` | `T` is an error type of the package (`CodeErr` or `*CodeErr`) or a supported empty interface, and `nil` is a case. An assertion tests the error itself. `errors.As` walks the chain. |
@@ -848,7 +848,7 @@ An interface with only `Error() string` holds each error.
 For another interface the model knows the answer for the errors that it makes (`errors.New`, `fmt.Errorf`, `errors.Join`, `*strconv.NumError`, `*exec.ExitError`) and for the error types of the package.
 For an error of another type, such as one that an importing package gives, the answer is unknown (issue #1071): a proof cannot use it.
 The answer is unknown too for a named type that the package does not know, as another package can have one that implements the interface (issue #1618).
-So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of types that are known and are not errors.
+So the value of an assertion to an interface of the package (`s, ok := x.(Shape)`) can be used only if `x` is a variable that the function declares (not a parameter) whose address is not taken and to which the function assigns only values of basic types and of types of this package, and no errors.
 Else a use of the value is an error, because the sum type of the interface has no case for such a value: use a case for each struct type (`case Sq: return s.Area()`).
 `_, ok := x.(Shape)` and a case that does not use its value are permitted.
 (In v0.38 and earlier, a `case Shape` after a `case error` could use the value.)
@@ -862,7 +862,11 @@ An assertion to a type parameter, or to an interface with a type parameter in a 
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
-go2lean does not follow the type of a value into another package yet, so a call of a function of another package that takes an `any`, or that gives one that has a name in the caller or is in an expression, is an error (also `dep.Give(n) != nil` and `switch dep.Give(n).(type)`).
+An `any` can go to a function of another package and come from one, and it can hold a value of a type of another package.
+In both packages it is the same `GoAny`, and the name of a type in it has the import path of the package of the type.
+An assertion to an error type of another package (`x.(dep.CodeErr)`) is an error.
+A model does not print an `any` with `fmt`.
+A `//lean:trusted` function can, so a call that gives an `any` to another package is an error if a type of the program has a `String` or `Error` method with an effect (issue #667).
 A type parameter of the other package can be an `any` of the caller (`gens.Id(x)`).
 
 A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
@@ -2059,6 +2063,7 @@ def Next : (HeapM Mem) Int64 := do
   A pointer to a struct that is not a `//lean:heap` type (an owned pointer, `Option` in the model) is `nil` or `&T{...}` for `refute`, as a parameter or a field (issue #146); `run-diff` does not make these.
   `refute` writes a float argument as you typed it (`-1.5`), and `refute F -- -1` ends the flags at `--`.
   A struct with a `String` method is compared by its fields, as the model prints it.
+  An `any` is compared by its dynamic type and the value in it: `example.com/m/a.Kind{int(1)}`.
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
   A type that is an exception makes the Lean or the Go side of the test fail to compile: in `run-diff` for the whole package, in `refute` only if the function has the type.
   The exceptions are:

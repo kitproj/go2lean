@@ -143,7 +143,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString(leanResult)
 	lean.WriteString(leanShowInstances(res, calledFuncs(calls)))
 	if len(res.Any) > 0 {
-		lean.WriteString(leanShowAny(res.Any))
+		lean.WriteString(leanShowAny)
 	}
 	// The calls with pointers to marked types are actions of HeapM: they make
 	// the nodes, call the function and print the nodes it reaches (#327).
@@ -313,7 +313,7 @@ func goTestBody(res *translate.Result, calls []call, holds map[string][]string) 
 	goTest.WriteString(goHelpers)
 	goTest.WriteString(goChildHelpers)
 	goTest.WriteString(goShowHelper)
-	goTest.WriteString(goPlainHelper)
+	goTest.WriteString(goPlain(res))
 	goTest.WriteString(goHeapHelpers(res))
 	// With package-level variables that change (issue #134), a panic ends
 	// the program in the model: the next call runs in a new process, from
@@ -1267,8 +1267,9 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 			shown[i] = "go2leanShow(" + s + ")"
 			continue
 		}
-		if hidesString(shownTypes[i], fn.Obj.Pkg()) {
-			shown[i] = "go2leanPlain(reflect.ValueOf(" + s + "))"
+		if hidesString(shownTypes[i], fn.Obj.Pkg()) || showsAny(shownTypes[i], map[types.Type]bool{}) {
+			// Through the address: reflect.ValueOf of an any gives the value in it.
+			shown[i] = "go2leanPlain(reflect.ValueOf(&" + s + ").Elem())"
 			continue
 		}
 		if i < sig.Results().Len() {
@@ -1577,24 +1578,44 @@ func callStringAs(fn translate.Func, args []value, plain bool) string {
 	return fn.Name + "(" + strings.Join(ss, ", ") + ")"
 }
 
-// noInstance is the text of a value in an any that the Lean side cannot print.
-// Go cannot give it, as go2leanEsc escapes each byte that is not ASCII. So
-// such a value always shows as a difference, never as an agreement.
-const noInstance = "«no instance»"
+// leanShowAny prints an any: its dynamic type, and the value. go2leanAny does it
+// in Go. The text of fmt would hide the type (an int and an int64 have the same
+// one), and it has the result of a String method, which the model does not run.
+const leanShowAny = `
+partial def go2leanShowAny : GoAny → String
+  | .nil => "<nil>"
+  | .err e => goShow (some e)
+  | .bool v => "bool(" ++ goShow v ++ ")"
+  | .int v => "int(" ++ goShow v ++ ")"
+  | .int8 v => "int8(" ++ goShow v ++ ")"
+  | .int16 v => "int16(" ++ goShow v ++ ")"
+  | .int32 v => "int32(" ++ goShow v ++ ")"
+  | .int64 v => "int64(" ++ goShow v ++ ")"
+  | .uint v => "uint(" ++ goShow v ++ ")"
+  | .uint8 v => "uint8(" ++ goShow v ++ ")"
+  | .uint16 v => "uint16(" ++ goShow v ++ ")"
+  | .uint32 v => "uint32(" ++ goShow v ++ ")"
+  | .uint64 v => "uint64(" ++ goShow v ++ ")"
+  | .uintptr v => "uintptr(" ++ goShow v ++ ")"
+  | .string v => "string(" ++ goShow v ++ ")"
+  | .float64 v => "float64(" ++ goShow v ++ ")"
+  | .float32 v => "float32(" ++ goShow v ++ ")"
+  | .named n fs => n ++ "{" ++ " ".intercalate (fs.map go2leanShowAny) ++ "}"
+  | .list vs => "[" ++ " ".intercalate (vs.map go2leanShowAny) ++ "]"
+  | .ptr v => "&" ++ go2leanShowAny v
 
-// leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
-func leanShowAny(cases []translate.AnyCase) string {
-	var b strings.Builder
-	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n  | x =>\n")
+instance : GoShow GoAny := ⟨go2leanShowAny⟩
+`
+
+// ownAnyPath gives the text of the package under test in the name of a type in an
+// any. It is empty if the package has no type that can be in one.
+func ownAnyPath(cases []translate.AnyCase) string {
 	for _, c := range cases {
-		show := "goShow v"
-		if !leanPrints(c.Type) {
-			show = strconv.Quote(noInstance)
+		if n, ok := c.Type.(*types.Named); ok {
+			return strings.TrimSuffix(c.ID, "."+n.Obj().Name())
 		}
-		fmt.Fprintf(&b, "    if let some v := %s then (fun _ => %s) v else\n", c.Of("x"), show)
 	}
-	fmt.Fprintf(&b, "    %q⟩\n", noInstance)
-	return b.String()
+	return ""
 }
 
 // printsError tells if fmt prints a value of type t with its Error method.

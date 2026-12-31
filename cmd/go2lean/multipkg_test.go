@@ -188,7 +188,7 @@ func TestMultiPkg(t *testing.T) {
 		t.Errorf("refute ./regr.Next 4 = %d:\n%s", code, out)
 	}
 	// run-diff does not make or build the models of the other packages.
-	pkgs := []string{"regs", "nest", "v2", "same", "anyq"}
+	pkgs := []string{"regs", "nest", "v2", "same", "anyq", "anyuse"}
 	build := []string{"build"}
 	for _, p := range pkgs {
 		if out, code := go2lean("gen", "./"+p); code != 0 {
@@ -208,6 +208,11 @@ func TestMultiPkg(t *testing.T) {
 				t.Errorf("run-diff ./anyq = %d:\n%s", code, out)
 			}
 			continue
+		}
+		// Of the calls of anyuse, only those that ask if a type of another package
+		// implements an interface have a result that the model does not know.
+		if p == "anyuse" && (!strings.Contains(out, "model unknown (dynImplements)") || strings.Count(out, "model unknown (") != 1) {
+			t.Errorf("run-diff ./anyuse = %d:\n%s", code, out)
 		}
 		if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, ": 0 calls") {
 			t.Errorf("run-diff ./%s = %d:\n%s", p, code, out)

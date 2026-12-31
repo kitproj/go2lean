@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/kitproj/go2lean/internal/translate"
 )
 
 // lockTestPkg sets testPkg and testDeps for a test.
@@ -196,15 +194,6 @@ var (
 	}
 	if n != 14 {
 		t.Errorf("%d variables, want 14", n)
-	}
-	// An any that holds a type with no instance prints a text that Go cannot
-	// give, so that the file builds and no value agrees by accident.
-	far, own := pkg.Scope().Lookup("No1").Type(), pkg.Scope().Lookup("Yes2").Type()
-	got := leanShowAny([]translate.AnyCase{{Ctor: "far", Type: far}, {Ctor: "own", Type: own}})
-	for _, w := range []string{".far v => some v | _ => none) then (fun _ => \"«no instance»\") v else", ".own v => some v | _ => none) then (fun _ => goShow v) v else", "else\n    \"«no instance»\"⟩"} {
-		if !strings.Contains(got, w) {
-			t.Errorf("no %q in:\n%s", w, got)
-		}
 	}
 }
 

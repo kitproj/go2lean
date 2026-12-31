@@ -70,7 +70,7 @@ func (t *translator) anyCtor(ty types.Type) (string, bool) {
 		c, ok := anyBasic[ty.Kind()]
 		return c, ok
 	case *types.Named:
-		if ty.Obj().Pkg() != t.pkg {
+		if ty.Obj().Pkg() != t.pkg && !t.isDep(ty.Obj().Pkg()) {
 			return "", false
 		}
 		if form, why := t.anyForm(ty); why == "" {
@@ -232,11 +232,11 @@ func errorIface() *types.Interface {
 func (t *translator) anyCases(structs []*types.TypeName, named []*types.TypeName) []AnyCase {
 	var out []AnyCase
 	for _, k := range anyBasicOrder {
-		out = append(out, AnyCase{anyBasic[k], types.Typ[k]})
+		out = append(out, AnyCase{Ctor: anyBasic[k], Type: types.Typ[k]})
 	}
 	for _, tn := range append(append([]*types.TypeName{}, named...), structs...) {
 		if c, ok := t.anyCtor(tn.Type()); ok {
-			out = append(out, AnyCase{c, tn.Type()})
+			out = append(out, AnyCase{c, tn.Type(), t.anyID(tn)})
 		}
 	}
 	return out
@@ -274,14 +274,14 @@ func (f *funcCtx) toAny(e ast.Expr) string {
 	if c, ok := t.anyCtor(from); ok {
 		return "(" + anyTo(c) + " " + atom(f.value(e)) + ")"
 	}
-	if named, ok := types.Unalias(from).(*types.Named); ok && named.Obj().Pkg() == t.pkg {
+	if named, ok := types.Unalias(from).(*types.Named); ok && (named.Obj().Pkg() == t.pkg || t.isDep(named.Obj().Pkg())) {
 		if _, why := t.anyForm(named); why != "" && why != types.TypeString(named, t.qualifier) {
 			return t.unsupportedFix(e, "a value of a type that has no form in an any",
 				"a value of type "+types.TypeString(from, t.qualifier)+" as an any: the type is or has in it "+why+", which has no form in an any",
 				"Give the any a type without it, or a basic type.")
 		}
 	}
-	return t.unsupported(e, "a value of type "+types.TypeString(from, t.qualifier)+" as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)")
+	return t.unsupported(e, "a value of type "+types.TypeString(from, t.qualifier)+" as an any (go2lean has basic types, errors, structs, and named types that are not functions and have no Error method)")
 }
 
 // anyTo gives the function that puts a value of the case c (anyCtor) in an any, and
@@ -340,7 +340,7 @@ func (f *funcCtx) probeOf(at ast.Node, x string, subject, target types.Type, noE
 		if iface, ok := target.Underlying().(*types.Interface); ok {
 			return f.ifaceProbe(at, x, target, iface, noError, known)
 		}
-		t.unsupported(at, "an assertion or a case of type "+types.TypeString(target, t.qualifier)+" on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)")
+		t.unsupported(at, "an assertion or a case of type "+types.TypeString(target, t.qualifier)+" on an any (go2lean has basic types, the error types of the package, structs, named types that are not functions and have no Error method, and interfaces)")
 	case isError(subject):
 		if isAny(target) {
 			t.usesAny = true
@@ -486,6 +486,18 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 	if !noError || !known {
 		it = nil
 	}
+	// Lean reads a call in x once, and only outside of the arms of the match.
+	val, as := x, ""
+	if strings.Contains(x, "←") {
+		val = f.tmp("av")
+		as = val + "@"
+	}
+	pat := func(p string) string {
+		if as == "" {
+			return "| " + p
+		}
+		return "| " + as + "(" + p + ")"
+	}
 	var arms []string
 	// A named type that the package does not know can implement I too: another
 	// package can give one (GoAny.dynImplements).
@@ -494,7 +506,7 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 		named, _ := c.Type.(*types.Named)
 		if named == nil {
 			if types.Implements(c.Type, iface) { // the empty interface
-				arms = append(arms, fmt.Sprintf("| .%s _ => some %s", c.Ctor, x))
+				arms = append(arms, fmt.Sprintf("%s => some %s", pat("."+c.Ctor+" _"), val))
 			}
 			continue
 		}
@@ -514,7 +526,7 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 		arms = append(arms, fmt.Sprintf("| .named %s fs => (%s.of (.named %s fs)).map %s.%s", id, c.Ctor, id, leanName(it.Name()), leanName(named.Obj().Name())))
 	}
 	if it == nil {
-		arms = append(arms, fmt.Sprintf("| .named n _ => if GoAny.implements [%s] [%s] %q n then some %s else none", strings.Join(yes, ", "), strings.Join(not, ", "), ifaceKey(iface), x))
+		arms = append(arms, fmt.Sprintf("%s => if GoAny.implements [%s] [%s] %q n then some %s else none", pat(".named n _"), strings.Join(yes, ", "), strings.Join(not, ", "), ifaceKey(iface), val))
 	}
 	verdict, no, exit := "none", "", false
 	if !noError {
@@ -522,13 +534,13 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 	}
 	switch verdict {
 	case "all":
-		arms = append(arms, fmt.Sprintf("| .err _ => some %s", x))
+		arms = append(arms, fmt.Sprintf("%s => some %s", pat(".err _"), val))
 	case "some":
 		cond := fmt.Sprintf("Err.implements %s %q e", no, ifaceKey(iface))
 		if exit {
 			cond = "(Err.asType Exec.ExitError true e).isSome || " + cond
 		}
-		arms = append(arms, fmt.Sprintf("| .err e => if %s then some %s else none", cond, x))
+		arms = append(arms, fmt.Sprintf("%s => if %s then some %s else none", pat(".err e"), cond, val))
 	case "":
 		t.unsupported(at, "an assertion or a case of type "+name+" on an any: an error in the any can implement it, and the model does not know the dynamic type of an error")
 		return probe{}
@@ -547,17 +559,20 @@ func (f *funcCtx) ifaceProbe(at ast.Node, x string, target types.Type, iface *ty
 
 // holdsNoError tells if e, an any, is a local variable that never holds an
 // error: the function assigns only values of types that are known and are not
-// errors to it, and does not take its address.
-func (f *funcCtx) holdsNoError(e ast.Expr) bool {
+// errors to it, and does not take its address. known tells if each of them is also
+// a type of this package or a basic type: ifaceProbe has no other type in its list,
+// so it would say that a type of another package does not implement the interface.
+func (f *funcCtx) holdsNoError(e ast.Expr) (noError, known bool) {
 	t := f.t
 	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok || f.fd == nil || f.fd.Body == nil {
-		return false
+		return false, false
 	}
 	v, ok := t.info.Uses[id].(*types.Var)
 	if !ok {
-		return false
+		return false, false
 	}
+	known = true
 	is := func(e ast.Expr) bool {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		return ok && (t.info.Uses[id] == v || t.info.Defs[id] == v)
@@ -573,6 +588,9 @@ func (f *funcCtx) holdsNoError(e ast.Expr) bool {
 			}
 		}
 		ty := t.info.Types[e].Type
+		if n, ok := types.Unalias(ty).(*types.Named); ok && n.Obj().Pkg() != t.pkg {
+			known = false
+		}
 		return ty != nil && !types.IsInterface(ty) && !types.Implements(ty, errorIface())
 	}
 	declared, good := false, true
@@ -601,7 +619,7 @@ func (f *funcCtx) holdsNoError(e ast.Expr) bool {
 		}
 		return good
 	})
-	return declared && good
+	return declared && good, declared && good && known
 }
 
 // opaqueUse reports a use of the value of an assertion to an interface that
@@ -637,7 +655,8 @@ func (t *translator) dynSubject(ty types.Type) bool {
 func (f *funcCtx) assertExpr(e *ast.TypeAssertExpr) string {
 	t := f.t
 	subject := t.info.Types[e.X].Type
-	p := f.probeOf(e, atom(f.value(e.X)), subject, t.info.Types[e.Type].Type, f.holdsNoError(e.X), f.holdsNoError(e.X))
+	noError, known := f.holdsNoError(e.X)
+	p := f.probeOf(e, atom(f.value(e.X)), subject, t.info.Types[e.Type].Type, noError, known)
 	if !p.ok {
 		return "sorry"
 	}
@@ -661,7 +680,8 @@ func (f *funcCtx) assertOk(e *ast.TypeAssertExpr, blankValue bool) (string, bool
 	t := f.t
 	subject := t.info.Types[e.X].Type
 	target := t.info.Types[e.Type].Type
-	p := f.probeOf(e, atom(f.value(e.X)), subject, target, f.holdsNoError(e.X), f.holdsNoError(e.X))
+	noError, known := f.holdsNoError(e.X)
+	p := f.probeOf(e, atom(f.value(e.X)), subject, target, noError, known)
 	if !p.ok {
 		return "", false
 	}
@@ -692,8 +712,7 @@ func (f *funcCtx) dynTypeSwitch(s *ast.TypeSwitchStmt, x ast.Expr, subject types
 	}
 	var def *ast.CaseClause
 	first := true
-	noError := f.holdsNoError(x)
-	known := noError
+	noError, known := f.holdsNoError(x)
 	f.switches++
 	for _, c := range s.Body.List {
 		cc := c.(*ast.CaseClause)

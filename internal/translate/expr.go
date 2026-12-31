@@ -972,7 +972,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
-	if !t.checkGenericCall(c, fn, func(i int) bool { return f.stmtCall == c || f.unusedCall == c && f.unusedResults[i] }) {
+	if !t.checkGenericCall(c, fn) {
 		return "sorry"
 	}
 	s := t.callableLeanName(fn)
@@ -1362,13 +1362,8 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 		var pairs []string
 		for _, el := range e.Elts {
 			kv := el.(*ast.KeyValueExpr)
-			var val string
-			if isNil(t.info, kv.Value) {
-				// nil of the type of the values (a function value, a pointer).
-				val = f.valueAs(kv.Value, ty.Underlying().(*types.Map).Elem())
-			} else {
-				val = f.value(kv.Value)
-			}
+			// The value can be nil, or a value of a type that an any or an interface holds.
+			val := f.valueAs(kv.Value, ty.Underlying().(*types.Map).Elem())
 			pairs = append(pairs, "("+strip(f.value(kv.Key))+", "+strip(val)+")")
 		}
 		return fmt.Sprintf("(GoMap.ofList [%s] : %s)", strings.Join(pairs, ", "), t.leanType(ty, e))
@@ -1504,11 +1499,8 @@ func (f *funcCtx) floatConversion(c *ast.CallExpr, from, to types.Type) string {
 // checkGenericCall refuses a call of fn with a type argument, or with elements of
 // a library function, that the model does not have. It gives false if the call has
 // no term. Each place that makes the term of a call must use it (issue #1575: a
-// defer statement did not). unused is for anyCrosses.
-func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
-	if t.anyCrosses(c, fn, unused) {
-		return false
-	}
+// defer statement did not).
+func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
 	if t.floatTypeArg(c) {
 		t.unsupported(c, "a call of a generic function with a float type argument (NaN is not equal to itself, so the model has no equality or order of floats)")
 		return false
@@ -1522,35 +1514,6 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, unused fu
 		}
 	}
 	t.checkLibElems(c, fn)
-	return true
-}
-
-// anyCrosses refuses a call of fn, a function of another package of the program,
-// that gives it an any or takes one from it. GoAny is one type for all packages,
-// but the checks of the String and Error methods and of shared memory do not follow
-// a value in an any into another package yet (issue #1618). A type parameter is not an any here, also if its type argument is one:
-// the other package cannot look into it. unused tells that nothing uses
-// the result with an index: its name is _, or the call is a statement.
-func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
-	if !t.isDep(fn.Pkg()) || t.opts.Defect == "any-crosses" {
-		return false
-	}
-	sig := fn.Origin().Type().(*types.Signature)
-	what := ""
-	if holdsAny(sig.Params()) {
-		what = "takes"
-	}
-	for i := range sig.Results().Len() {
-		if what == "" && holdsAny(sig.Results().At(i).Type()) && !unused(i) {
-			what = "gives"
-		}
-	}
-	if what == "" {
-		return false
-	}
-	t.unsupportedFix(c, "a call of a function of another package that takes or gives an any",
-		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: go2lean does not follow the type of the value into another package yet (issue #1618)",
-		"Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.")
 	return true
 }
 

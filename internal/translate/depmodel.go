@@ -395,9 +395,6 @@ func (t *translator) depOptions(p *types.Package) Options {
 	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depModels: t.opts.depModels, depFacts: t.opts.depFacts}
-	if t.opts.Defect == "any-crosses" {
-		opts.Defect = t.opts.Defect
-	}
 	if opts.rootModule = t.opts.rootModule; opts.rootModule == "" {
 		opts.rootModule = t.opts.ModulePath
 	}
