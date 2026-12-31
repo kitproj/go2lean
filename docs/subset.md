@@ -1522,6 +1522,14 @@ These models are in `lean/Go2Lean/Sys.lean`.
   They are `opaque` functions of the key or the name, so a proof cannot use a value, and the model gives the same value for the same name.
   This is true if the program does not change its environment or flags (`os.Setenv` does not change what `os.Getenv` gives: see "Files, the environment, flags, loggers and sync.Once").
   `time.Now()` is `nowTime` of a tick, an `opaque` value, so no proof can learn it (see "Time").
+- **Stack addresses.**
+  A direct `runtime.Callers(skip, pc)` takes a fresh input in `GoIO` for the return addresses after the requested skip.
+  The model copies at most `len(pc)` addresses into the writable destination and returns the number copied.
+  It preserves the length and all entries after that prefix, including the whole slice when the count is zero.
+  The proof cannot infer the call stack, the number of available frames or the identity of an address.
+  Use a qualified call, including with a renamed import.
+  An unqualified call through a dot import, a call in a function literal and a destination with unsupported aliases are rejected.
+  `runtime.CallersFrames` is outside this model.
 - **The world of the inputs** (issue #138).
   `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
   Go can give two values for two calls with the same arguments.

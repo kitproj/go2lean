@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 856 of 11,123 declarations have mappings.
-The table counts 77 translations, 662 hand models and 117 entries with
-unknown results. In the survey below, 5,049 of 6,133 direct call sites
-target a mapped declaration (82.32%). Of those same 6,133 calls, 1,541
+With the pinned toolchain, 857 of 11,123 declarations have mappings.
+The table counts 77 translations, 662 hand models and 118 entries with
+unknown results. In the survey below, 5,052 of 6,133 direct call sites
+target a mapped declaration (82.37%). Of those same 6,133 calls, 1,541
 target entries marked exact after excluding known restrictions (25.12%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
@@ -77,8 +77,15 @@ Exclude the seventh call by hand. In tablewriter's cmd/csv2table/csv2table.go:48
 it reads an input in a function literal, which `needs -all` rejects (#138).
 The six counted calls assume discarded output and leave the exact count unchanged.
 
-The README uses 3,934 sites (64.14%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`, `flag.PrintDefaults`
+Of three mapped `runtime.Callers` calls, count pkg/errors stack.go:166 and
+logrus entry.go:257. Exclude logrus entry.go:241 by hand because it reads an
+input in a function literal (#138). The two direct calls still have later
+slice expressions that fail the shared-memory check at stack.go:167 and
+entry.go:258. Neither enclosing function becomes translatable.
+The addresses are opaque, so the exact count stays the same.
+
+The README uses 3,936 sites (64.17%) after subtracting the restricted
+`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`, `flag.PrintDefaults`, `runtime.Callers`
 and `io.MultiWriter` sites and the 16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
