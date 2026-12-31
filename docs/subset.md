@@ -803,7 +803,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   A conversion that changes the value, such as `string(r)` of a rune, is an error.
 - A struct with a blank field (`_ int`) is an error (issue #341): a positional literal sets the field, and Go does not compare it with `==`, so a field of the model would give a wrong `==`. In a concurrent program such a struct is accepted (padding is common there), and a comparison of two of them, or of values that hold them, is an error (issue #1141).
 - In `any`, a named type is a case of its own, so `any(Red)` is not `any(uint8(0))` (see "Any and type assertions").
-- A struct field can have the type, and `any` and the interfaces of the package cannot be in a struct or in a named type (see below).
+- A struct field can have the type, and an interface of the package cannot be in a struct or in a named type (see below).
 - **Functions.** A value of a named type of a function is a function value (see "Function values"): a call `o(x)`, `nil` (a function that panics when it is called), a conversion `Op(f)` and back, a field, and methods with a value receiver (`func (o Op) Apply(x int) int { return o(x) }`).
   A method with a pointer receiver is an error, as is a function value behind a pointer, and so is `o == nil`.
   Such a type has no case in `any`.
@@ -890,7 +890,10 @@ An assertion to a type that `GoAny` has no form for (a pointer to a struct that 
 A struct can have a slice, an array, a pointer or a float in a field.
 It has no form, with the reason in the error, if a field has a map, a function, a channel, a mutex, an error type of the program, a generic type, an interface other than `error`, or the struct itself.
 An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument.
-`==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type.
+An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
+A field of type `any` has the form of the value that it holds, so a struct with one can be in an `any` too.
+`==` between two `any` values is an error, and so is `==`, a `switch` or a map key with a type that has an `any` in it.
+An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
@@ -903,7 +906,7 @@ A type parameter of the other package can be an `any` of the caller (`gens.Id(x)
 
 A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
 A proof is for those too.
-The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`: it could be true for each value of Go, and false for such a one.
+The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`, or a value with an `any` in it: it could be true for each value of Go, and false for such a one.
 The same holds for a call whose argument or receiver has a type parameter, because it can be an `any`.
 
 **Proofs written for the `GoAny` of a package** (v0.38 and earlier).

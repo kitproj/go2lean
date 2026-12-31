@@ -597,6 +597,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			if t.keyNeedsPointerIdentity(xt) {
 				return val{s: t.unsupportedShared(e, "comparison of "+types.TypeString(xt, t.qualifier)+", which has a pointer that is not to a //lean:heap type (the value model compares the pointed-to values, not the addresses)", RuleHeap)}
 			}
+			if holdsAny(xt) {
+				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+", which has an any in it (Go compares the dynamic types and then the values, by their addresses for a pointer or an error, and the model has no addresses)")}
+			}
 			if containsError(xt, map[types.Type]bool{}) {
 				return val{s: t.unsupportedIn(e, "comparison of structs with an error field (each errors.New makes a new error)", issueErrors)}
 			}
@@ -1541,35 +1544,57 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func) bool {
 	return true
 }
 
-// holdsAny tells if ty is an any, or has one in it that its Lean type shows. A
-// named type is not searched: the model of a package has none with an any in it.
+// holdsAny tells if ty is an any, or has one in it: also in a field, a named type, a
+// type argument, or the signature of a function.
 func holdsAny(ty types.Type) bool {
+	return holdsAnyIn(ty, func() bool { return false }, map[types.Type]bool{})
+}
+
+// holdsAnyIn is holdsAny; iface is the answer for an interface with methods.
+func holdsAnyIn(ty types.Type, iface func() bool, seen map[types.Type]bool) bool {
+	ty = types.Unalias(ty)
 	if isAny(ty) {
 		return true
 	}
-	switch u := types.Unalias(ty).(type) {
+	if seen[ty] {
+		return false
+	}
+	seen[ty] = true
+	switch u := ty.(type) {
+	case *types.Interface:
+		return !isError(ty) && iface()
 	case *types.Pointer:
-		return holdsAny(u.Elem())
+		return holdsAnyIn(u.Elem(), iface, seen)
 	case *types.Slice:
-		return holdsAny(u.Elem())
+		return holdsAnyIn(u.Elem(), iface, seen)
 	case *types.Array:
-		return holdsAny(u.Elem())
+		return holdsAnyIn(u.Elem(), iface, seen)
 	case *types.Map:
-		return holdsAny(u.Key()) || holdsAny(u.Elem())
+		return holdsAnyIn(u.Key(), iface, seen) || holdsAnyIn(u.Elem(), iface, seen)
 	case *types.Signature:
-		return holdsAny(u.Params()) || holdsAny(u.Results())
+		return holdsAnyIn(u.Params(), iface, seen) || holdsAnyIn(u.Results(), iface, seen)
 	case *types.Tuple:
 		for i := range u.Len() {
-			if holdsAny(u.At(i).Type()) {
+			if holdsAnyIn(u.At(i).Type(), iface, seen) {
+				return true
+			}
+		}
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if holdsAnyIn(u.Field(i).Type(), iface, seen) {
 				return true
 			}
 		}
 	case *types.Named:
+		if isError(ty) {
+			return false
+		}
 		for i := range u.TypeArgs().Len() {
-			if holdsAny(u.TypeArgs().At(i)) {
+			if holdsAnyIn(u.TypeArgs().At(i), iface, seen) {
 				return true
 			}
 		}
+		return holdsAnyIn(u.Underlying(), iface, seen)
 	}
 	return false
 }

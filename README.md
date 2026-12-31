@@ -166,10 +166,10 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 30 December 2026, at commit 617ea94b), and we show the count here and not in the bar:
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 70.3%. Of the 1,974 functions that only this area can stop, 1,389 translate. Of all 4,578 functions with a pointer, a slice or a map, 30.3% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them, and 42 others are new.
-- **Multi-package programs:** 33.6%. Of the 3,057 uses of a declaration from another package of the same module, 1,030 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
+- **Multi-package programs:** 33.8%. Of the 3,057 uses of a declaration from another package of the same module, 1,035 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -581,7 +581,7 @@ Supported:
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
-- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it
+- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
 
@@ -591,7 +591,7 @@ Still to do:
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
-- an `any` in a field of a struct or in a named type ([#1618](https://github.com/kitproj/go2lean/issues/1618))
+- an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
 
 - printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146))
 

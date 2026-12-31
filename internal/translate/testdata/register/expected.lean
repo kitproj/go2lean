@@ -7,6 +7,12 @@ set_option linter.unusedVariables false
 
 namespace register
 
+/-- `type lines struct` -/
+structure lines where
+  n : Int64 := 0
+  last : GoAny := GoAny.nil
+  deriving Repr, Inhabited
+
 /-- `type calls struct` -/
 structure calls where
   deriving Repr, DecidableEq, Inhabited
@@ -27,6 +33,14 @@ abbrev word := GoString
 
 /-- The form of `word` in an `any`. -/
 @[simp, go_simp] def word.anyForm : AnyForm word := .named "local:register.word" AnyForm.string
+
+/-- The form of `lines` in an `any`. -/
+@[simp, go_simp] def lines.anyForm : AnyForm lines where
+  to x := .named "local:register.lines" [AnyForm.int.to x.n, AnyForm.any.to x.last]
+  of
+    | .named n [f0, f1] => if n = "local:register.lines" then do return { n := ← AnyForm.int.of f0, last := ← AnyForm.any.of f1 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- The form of `calls` in an `any`. -/
 @[simp, go_simp] def calls.anyForm : AnyForm calls where
