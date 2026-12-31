@@ -355,33 +355,17 @@ func heapStoreArgs(n string, tn *types.TypeName, full func(string) string) strin
 func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) string {
 	mem := t.memName()
 	var b strings.Builder
-	// With a generic marked type: ps are the parameters of Mem, bind the binders of an
-	// instance or a theorem, args the arguments of Mem and of each marked type.
-	ps, bind, args, memTy := "", "", "", mem
-	if g := t.heapGeneric(); g != nil {
-		ps = t.typeParamBinders(g, nil)
-		bind, _ = strings.CutPrefix(ps, " (")
-		names, insts, _ := strings.Cut(bind, ")")
-		bind = " {" + names + "}" + insts
-		args = t.memArgs(g.TypeParams())
-		memTy = "(" + mem + args + ")"
-	}
-	full := func(name string) string {
-		if args == "" {
-			return name
-		}
-		return "(" + name + args + ")"
-	}
 	b.WriteString("\n/-- The state of the package (issues #90, #134): the world of the inputs,\none store for each type marked `//lean:heap`, and the package-level\nvariables that a function changes, with their values after the init\nfunctions. -/\n")
-	fmt.Fprintf(&b, "structure %s%s where\n", mem, ps)
+	fmt.Fprintf(&b, "structure %s where\n", mem)
 	b.WriteString("  world : World := {}\n")
 	own := map[packageSlot]string{}
 	path := t.opts.PkgPath
 	for _, tn := range heaps {
 		fld := storeField(tn)
 		own[packageSlot{path, fld}] = fld
-		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, heapStoreArgs(t.typeRef(tn.Name()), tn, full))
+		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, HeapStoreArgs(t.typeRef(tn.Name()), tn))
 	}
+	b.WriteString(t.instFields())
 	for _, o := range vars {
 		// stateInit has the type and the initial value: "T := v".
 		fld := t.stateVars[o]
@@ -390,22 +374,14 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 	}
 	t.packageFields(&b, own)
 	b.WriteString("  deriving Inhabited\n\n")
-	fmt.Fprintf(&b, "instance%s : HasWorld %s := ⟨%s.world, fun h w => { h with world := w }, fun _ _ => rfl⟩\n", bind, memTy, mem)
-	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.world_eq%s (h : %s) : HasWorld.world h = h.world := rfl\n", mem, bind, memTy)
-	fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setWorld_eq%s (h : %s) (w : World) :\n    HasWorld.setWorld h w = { h with world := w } := rfl\n", mem, bind, memTy)
+	b.WriteString(memInstances(mem, "", mem))
 	for _, tn := range heaps {
-		n, fld := t.typeRef(tn.Name()), storeField(tn)
-		store := heapStoreArgs(n, tn, full)
-		if tag := HeapTag(tn); tag != "" {
-			fmt.Fprintf(&b, "\ninstance%s : RefTo %s %s := ⟨⟩", bind, full(n+tag), full(n))
-		}
-		fmt.Fprintf(&b, "\ninstance%s : HasStore %s %s := ⟨%s.%s, fun h s => { h with %s := s }, fun _ _ => rfl⟩\n", bind, memTy, store, mem, fld, fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.store_%s%s (h : %s) : HasStore.store (α := %s) h = h.%s := rfl\n", mem, tn.Name(), bind, memTy, full(n+HeapTag(tn)), fld)
-		fmt.Fprintf(&b, "@[simp, go_simp, heap_simp] theorem %s.setStore_%s%s (h : %s) (s : Store %s) :\n    HasStore.setStore h s = { h with %s := s } := rfl\n", mem, tn.Name(), bind, memTy, store, fld)
+		b.WriteString(storeInstances(t.typeRef(tn.Name()), tn, mem, "", mem, func(n string) string { return n }))
 	}
+	b.WriteString(t.instViews())
 	t.packageProjections(&b)
 	if len(t.outsideCalls) > 0 {
-		fmt.Fprintf(&b, "\n/-- The state after a method of a value of the caller ran, for the tick of the call (issue\n#1161): the method can write all of it, and go2lean does not know what. -/\nopaque %s.unknown%s (tick : Nat) (h : %s) : %s := h\n", mem, bind, memTy, memTy)
+		fmt.Fprintf(&b, "\n/-- The state after a method of a value of the caller ran, for the tick of the call (issue\n#1161): the method can write all of it, and go2lean does not know what. -/\nopaque %s.unknown (tick : Nat) (h : %s) : %s := h\n", mem, mem, mem)
 	}
 	return b.String()
 }
@@ -495,6 +471,7 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 		}
 	}
 	t.findOutsideCalls(funcs)
+	t.findGenericHeap(funcs)
 }
 
 // A map compares keys using Go equality, including fields and array
@@ -1262,13 +1239,14 @@ func (t *translator) findHeapEffects(funcs []*ast.FuncDecl) {
 // The world of the inputs is the same if the function reads no input, and
 // each package-level variable that changes and that the function does not
 // write is the same (issue #134).
-func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []string {
+func (t *translator) frameText(fn *types.Func, eff *heapEffect, io bool, now, old string) []string {
 	var out []string
 	if !io {
 		out = append(out, fmt.Sprintf("%s.world = %s.world", now, old))
 	}
-	for _, tn := range t.heapStores {
-		fld := storeField(tn)
+	stores, vars := t.storesOf(fn)
+	for _, st := range stores {
+		tn, fld := st.tn, st.field
 		if !eff.touches(tn) {
 			out = append(out, fmt.Sprintf("%s.%s = %s.%s", now, fld, old, fld))
 			continue
@@ -1293,7 +1271,7 @@ func (t *translator) frameText(eff *heapEffect, io bool, now, old string) []stri
 			out = append(out, "(∀ r, "+strings.Join(same, " ∧ ")+")")
 		}
 	}
-	for _, v := range t.stateFields() {
+	for _, v := range vars {
 		if !eff.vars[v] {
 			fld := t.stateVars[v]
 			out = append(out, fmt.Sprintf("%s.%s = %s.%s", now, fld, old, fld))
@@ -1323,14 +1301,15 @@ func (f *funcCtx) loopFrame(entry string, parts ...ast.Node) []string {
 	} else {
 		out = append(out, fmt.Sprintf("_h.world = %s.world", entry))
 	}
-	for _, tn := range t.heapStores {
-		if eff.touches(tn) {
+	stores, vars := t.storesOf(t.funcObj(f.fd))
+	for _, st := range stores {
+		if eff.touches(st.tn) {
 			all = false
 			continue
 		}
-		out = append(out, fmt.Sprintf("_h.%s = %s.%s", storeField(tn), entry, storeField(tn)))
+		out = append(out, fmt.Sprintf("_h.%s = %s.%s", st.field, entry, st.field))
 	}
-	for _, v := range t.stateFields() {
+	for _, v := range vars {
 		if eff.vars[v] {
 			all = false
 			continue

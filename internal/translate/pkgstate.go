@@ -247,7 +247,7 @@ func (t *translator) stateRoot(l ast.Expr) types.Object {
 // hasState tells if the package has a state Mem: a //lean:heap type or a
 // package-level variable that changes.
 func (t *translator) hasState() bool {
-	return len(t.heapStores) > 0 || len(t.stateFields()) > 0 || len(t.packageViews) > 0
+	return len(t.heapStores) > 0 || len(t.genericStores) > 0 || len(t.stateFields()) > 0 || len(t.packageViews) > 0
 }
 
 // stateFields gives the variables that are fields of Mem, in the order of

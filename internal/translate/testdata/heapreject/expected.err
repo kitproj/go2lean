@@ -34,7 +34,7 @@ input.go:88:9: unsupported: a pointer to a //lean:heap type as an interface valu
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:94:19: //lean:decreases: length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, with p a variable of the function
 input.go:94:19: //lean:decreases needs an integer expression
-input.go:114:6: unsupported: //lean:heap on a generic type
+input.go:114:6: unsupported: the //lean:heap type Generic has size zero (no fields, or only fields of size zero, or an array of length zero): Go may give two allocations of it the same address, so a comparison of two pointers to it is unspecified, and the model has distinct addresses; add a field, or do not use a pointer to it (issue #450)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:118:18: unsupported: a pointer to a //lean:heap type as an interface value (the sum type of an interface has values of the value model)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90

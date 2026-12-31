@@ -899,7 +899,7 @@ func (f *funcCtx) runDeferred(ind int) {
 // (see inputs.go), else GoM.
 func (f *funcCtx) monad() string {
 	if f.heap {
-		return "(HeapM " + f.t.memIn(f.t.funcObj(f.fd).Signature()) + ")"
+		return "(HeapM " + f.t.memIn(f.t.funcObj(f.fd)) + ")"
 	}
 	if f.io {
 		return "GoIO"
@@ -1030,8 +1030,8 @@ func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, pos
 	if eff == nil {
 		eff = newHeapEffect()
 	}
-	frame := t.frameText(eff, f.io, h, h0)
-	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memIn(t.funcObj(f.fd).Signature())))
+	frame := t.frameText(t.funcObj(f.fd), eff, f.io, h, h0)
+	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memIn(t.funcObj(f.fd))))
 	fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
 	fmt.Fprintf(&b, "    ⦃ fun %s => %s = %s ∧ %s ⦄ %s\n", h, h, h0, atom(pre), call)
 	fmt.Fprintf(&b, "    ⦃ fun %s %s => %s", resPat, h, atom(post))
