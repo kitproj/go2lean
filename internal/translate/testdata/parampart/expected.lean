@@ -145,4 +145,16 @@ abbrev Trim.spec : Prop :=
   ∀ (b : (Slice UInt8)),
     ⦃ True ⦄ Trim b ⦃ fun _ => True ⦄
 
+/-- `func Append(n int) int` (input.go:78) -/
+def Append (n : Int64) : GoM Int64 := do
+  let mut a : (Slice Int64) := (Slice.ofList [1, n] : (Slice Int64))
+  let b : (Slice Int64) := (← (default : (Slice Int64)).pushAll a)
+  a ← a.set 1 5
+  return (← b.get 1)
+
+/-- The contract of `Append`. -/
+abbrev Append.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Append n ⦃ fun _ => True ⦄
+
 end parampart
