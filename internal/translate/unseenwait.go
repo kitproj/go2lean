@@ -91,6 +91,10 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 	if parent == nil {
 		return true
 	}
+	var call ast.Node // the parent of a method
+	if i := slices.Index(stack, parent); i > 0 {
+		call = stack[i-1]
+	}
 	ty := t.typeOf(place)
 	if ty == nil {
 		return true
@@ -103,7 +107,12 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 	switch p := parent.(type) {
 	case *ast.SelectorExpr: // a method
 		if path, _, _ := sysNamed(ty); path == "sync" || path == "sync/atomic" {
-			return false // acquiresHere looks at it
+			// acquiresHere looks at a Lock or a Load. A value that other code gets with
+			// cur.Store(&c) is one that it can use, and mu.RLocker() is the mutex.
+			c, ok := call.(*ast.CallExpr)
+			return !ok || c.Fun != ast.Expr(p) || p.Sel.Name == "RLocker" || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
+				return t.typeOf(a) != nil && t.holdsSync(t.typeOf(a))
+			})
 		}
 	case *ast.AssignStmt:
 		if p.Tok == token.ASSIGN && slices.Contains(p.Lhs, place) {
@@ -118,8 +127,13 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 			return false
 		}
 	}
-	if place == stack[len(stack)-1] && t.isKnownFunc(v) {
-		return false
+	if place == stack[len(stack)-1] {
+		if t.isKnownFunc(v) {
+			return false
+		}
+		if tys, ok := t.valueTypes(v); ok && types.IsInterface(ty) {
+			return slices.ContainsFunc(tys, t.holdsSync)
+		}
 	}
 	return t.holdsSync(ty)
 }
@@ -172,6 +186,65 @@ func (t *translator) isChanged(v *types.Var) (changed bool) {
 	return changed
 }
 
+// hasOwnMethods tells if the interface has a method that no other package can declare.
+func hasOwnMethods(i *types.Interface) bool {
+	for m := range i.Methods() {
+		if !m.Exported() {
+			return true
+		}
+	}
+	return false
+}
+
+// valueTypes gives the types of the values that the statements of the package give to its variable v,
+// if go2lean sees each value and none of them is an interface.
+func (t *translator) valueTypes(v *types.Var) (tys []types.Type, all bool) {
+	if v.Pkg() != t.pkg || v.Exported() {
+		return nil, false
+	}
+	all = true
+	is := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && t.info.ObjectOf(id) == v
+	}
+	add := func(lhs, rhs []ast.Expr) {
+		for i, l := range lhs {
+			if !is(l) {
+				continue
+			}
+			if len(lhs) != len(rhs) {
+				all = false
+			} else if !isNil(t.info, rhs[i]) {
+				ty := t.typeOf(rhs[i])
+				all = all && ty != nil && !types.IsInterface(ty)
+				tys = append(tys, ty)
+			}
+		}
+	}
+	for _, f := range t.files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				if len(n.Values) > 0 {
+					names := make([]ast.Expr, len(n.Names))
+					for i, id := range n.Names {
+						names[i] = id
+					}
+					add(names, n.Values)
+				}
+			case *ast.AssignStmt:
+				add(n.Lhs, n.Rhs)
+			case *ast.RangeStmt:
+				all = all && !(n.Key != nil && is(n.Key)) && !(n.Value != nil && is(n.Value))
+			case *ast.UnaryExpr:
+				all = all && !(n.Op == token.AND && is(n.X))
+			}
+			return true
+		})
+	}
+	return tys, all
+}
+
 func (t *translator) ofProgram(p *types.Package) bool {
 	return p == t.pkg || t.isDep(p)
 }
@@ -190,6 +263,9 @@ func (t *translator) holdsSync(ty types.Type) bool {
 		library := ok && !t.ofProgram(n.Obj().Pkg()) // also error, with no package
 		if library {
 			// Another type of the library: docs/subset.md says what go2lean does not see.
+			if _, isFunc := ty.Underlying().(*types.Signature); isFunc {
+				return true
+			}
 			switch path, name, _ := sysNamed(ty); path {
 			case "sync", "sync/atomic":
 				return true
@@ -201,9 +277,6 @@ func (t *translator) holdsSync(ty types.Type) bool {
 				if name == "PipeReader" || name == "PipeWriter" {
 					return true
 				}
-			}
-			if _, isFunc := ty.Underlying().(*types.Signature); isFunc {
-				return true
 			}
 			for a := range n.TypeArgs().Types() {
 				if holds(a) {
@@ -238,7 +311,9 @@ func (t *translator) holdsSync(ty types.Type) bool {
 				}
 			}
 		case *types.Interface:
-			if u.NumMethods() == 0 {
+			// Another package can put a type of its own in it, except in an error, where go2lean
+			// looks at the types that it knows.
+			if !isError(ty) && !hasOwnMethods(u) {
 				return true
 			}
 			for m := range u.Methods() {
@@ -393,18 +468,24 @@ func (t *translator) acquireMethod(fn *types.Func) (does, guards bool) {
 	return false, false
 }
 
-// acquiresGiven tells if the function fn can acquire something that its caller gives, itself or in
-// a function that it calls. For the caller, that is as if it did it itself.
-func (t *translator) acquiresGiven(fn *types.Func) bool {
+// acquiresGiven tells what the function fn can acquire that it did not make itself, itself or in a
+// function that it calls. What fn gets from its caller is for the caller as if it did it itself.
+func (t *translator) acquiresGiven(fn *types.Func) acquireFrom {
 	fn = fn.Origin()
 	if fn.Pkg() != t.pkg {
-		does, known := t.depFactsOf(fn.Pkg()).acquiresGiven[funcKey(fn)]
-		return does || !known
+		from, known := t.depFactsOf(fn.Pkg()).acquiresGiven[funcKey(fn)]
+		if !known {
+			return fromOther
+		}
+		return from
 	}
 	if t.acquireGiven == nil {
-		t.acquireGiven = map[*types.Func]bool{}
-		// The functions that get something that the body did not make.
-		calls := map[*types.Func][]*types.Func{}
+		t.acquireGiven = map[*types.Func]acquireFrom{}
+		type call struct {
+			fn   *types.Func
+			args acquireFrom // where the arguments come from
+		}
+		calls := map[*types.Func][]call{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
 				return
@@ -412,35 +493,40 @@ func (t *translator) acquiresGiven(fn *types.Func) bool {
 			t.acquireGiven[fn] = t.acquiresHere(fd, true)
 			b := t.newBodyFlow(fd)
 			b.fresh = map[*types.Var]uint8{}
-			own := map[ast.Node]bool{} // the names of the functions of calls with only own memory
+			args := map[ast.Node]acquireFrom{} // of the calls, and of the names of their functions
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if c, ok := n.(*ast.CallExpr); ok && !slices.ContainsFunc(recvArgs(t, c), func(a ast.Expr) bool { return !b.ownSync(a) }) {
+				if c, ok := n.(*ast.CallExpr); ok {
+					from := b.syncOf(recvArgs(t, c)...)
+					args[c] = from
 					switch f := ast.Unparen(c.Fun).(type) {
 					case *ast.Ident:
-						own[f] = true
+						args[f] = from
 					case *ast.SelectorExpr:
-						own[f.Sel] = true
+						args[f.Sel] = from
 					}
-					return true
 				}
-				if own[n] {
-					return true
+				from, ok := args[n]
+				if !ok {
+					from = fromOther // a function value
 				}
 				for _, g := range t.calledBy(n) {
-					if g.Pkg() == t.pkg {
-						calls[fn] = append(calls[fn], g)
-					} else if t.acquiresGiven(g) {
-						t.acquireGiven[fn] = true
-					}
+					calls[fn] = append(calls[fn], call{g, from})
 				}
 				return true
 			})
 		})
 		for changed := true; changed; {
 			changed = false
-			for fn, gs := range calls {
-				if !t.acquireGiven[fn] && slices.ContainsFunc(gs, func(g *types.Func) bool { return t.acquireGiven[g] }) {
-					t.acquireGiven[fn], changed = true, true
+			for fn, cs := range calls {
+				for _, c := range cs {
+					from := t.acquiresGiven(c.fn)
+					switch {
+					case from == fromCaller, from == guarded && c.args != fromCaller:
+						from = c.args
+					}
+					if from > t.acquireGiven[fn] {
+						t.acquireGiven[fn], changed = from, true
+					}
 				}
 			}
 		}
@@ -448,35 +534,159 @@ func (t *translator) acquiresGiven(fn *types.Func) bool {
 	return t.acquireGiven[fn]
 }
 
-// ownSync tells if the value of e has nothing to acquire, or only what the body made.
-func (b *bodyFlow) ownSync(e ast.Expr) bool {
+// syncOf tells where the values of the expressions have something to acquire from.
+func (b *bodyFlow) syncOf(es ...ast.Expr) (from acquireFrom) {
+	for _, e := range es {
+		from = max(from, b.syncIn(e))
+	}
+	return from
+}
+
+func (b *bodyFlow) syncIn(e ast.Expr) acquireFrom {
 	t := b.t
 	ty := t.typeOf(e)
 	if ty == nil {
-		return false
+		return fromOther
 	}
 	if isNil(t.info, e) || t.info.Types[e].IsType() || !t.holdsSync(ty) && !holdsWord(ty) {
-		return true
+		return ownOnly
 	}
 	switch x := ast.Unparen(e).(type) {
 	case *ast.FuncLit:
-		return true // its body is a part of this one
+		return ownOnly // its body is a part of this one
 	case *ast.CompositeLit:
-		return !slices.ContainsFunc(x.Elts, func(el ast.Expr) bool {
+		from := ownOnly
+		for _, el := range x.Elts {
 			if kv, ok := el.(*ast.KeyValueExpr); ok {
 				el = kv.Value
 			}
-			return !b.ownSync(el)
-		})
+			from = max(from, b.syncIn(el))
+		}
+		return from
 	case *ast.UnaryExpr:
 		if _, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok && x.Op == token.AND {
-			return b.ownSync(x.X)
+			return b.syncIn(x.X)
 		}
 	case *ast.CallExpr:
-		return !slices.ContainsFunc(recvArgs(t, x), func(a ast.Expr) bool { return !b.ownSync(a) })
+		args := b.syncOf(recvArgs(t, x)...)
+		fn := t.callee(x)
+		if t.info.Types[x.Fun].IsType() || t.info.Types[x.Fun].IsBuiltin() || fn != nil && !t.ofProgram(fn.Pkg()) {
+			return args
+		} else if fn == nil || typeOfRecv(fn) != types.Typ[types.Invalid] && types.IsInterface(typeOfRecv(fn)) {
+			return fromOther
+		}
+		if from := t.givesSync(fn); from != fromCaller {
+			return from
+		}
+		return args
 	}
-	v := rootOf(t.info, e)
-	return v != nil && !isGlobalVar(v) && b.isFresh(v) && !b.copiesSync()
+	switch v := rootOf(t.info, e); {
+	case v == nil || isGlobalVar(v):
+		return fromOther
+	case slices.Contains(allParams(t.funcObj(b.fd).Type().(*types.Signature)), v):
+		return fromCaller
+	case !b.isFresh(v) && !b.fromOwnCalls(v):
+		return fromOther
+	case b.copiesSync():
+		return fromCaller
+	}
+	return ownOnly
+}
+
+// fromOwnCalls tells if the local variable v gets only the results of calls that give something new.
+func (b *bodyFlow) fromOwnCalls(v *types.Var) bool {
+	t := b.t
+	if v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() || b.ownCalls[v] {
+		return b.ownCalls[v]
+	}
+	own, found := true, false
+	get := func(lhs, rhs []ast.Expr) {
+		for i, l := range lhs {
+			id, ok := ast.Unparen(l).(*ast.Ident)
+			if !ok || t.info.ObjectOf(id) != v {
+				continue
+			}
+			found = true
+			var e ast.Expr
+			if len(rhs) == 1 {
+				e = rhs[0]
+			} else if i < len(rhs) {
+				e = rhs[i]
+			}
+			c, ok := e.(*ast.CallExpr)
+			own = own && ok && b.syncIn(c) == ownOnly
+		}
+	}
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			get(n.Lhs, n.Rhs)
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if t.info.Defs[id] == v {
+					get([]ast.Expr{id}, n.Values[min(i, len(n.Values)):])
+				}
+			}
+		case *ast.UnaryExpr:
+			id, ok := ast.Unparen(n.X).(*ast.Ident)
+			own = own && !(n.Op == token.AND && ok && t.info.Uses[id] == v)
+		}
+		return true
+	})
+	if b.ownCalls == nil {
+		b.ownCalls = map[*types.Var]bool{}
+	}
+	b.ownCalls[v] = own && found
+	return own && found
+}
+
+// givesSync tells where the results of the function fn of the program have something to acquire from.
+func (t *translator) givesSync(fn *types.Func) acquireFrom {
+	fn = fn.Origin()
+	if fn.Pkg() != t.pkg {
+		from, known := t.depFactsOf(fn.Pkg()).givesSync[funcKey(fn)]
+		if !known {
+			return fromOther
+		}
+		return from
+	}
+	if t.syncGiven == nil {
+		t.syncGiven = map[*types.Func]acquireFrom{}
+		for changed := true; changed; {
+			changed = false
+			t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+				if from := t.givesSyncHere(fd, fn); from > t.syncGiven[fn] {
+					t.syncGiven[fn], changed = from, true
+				}
+			})
+		}
+	}
+	return t.syncGiven[fn]
+}
+
+func (t *translator) givesSyncHere(fd *ast.FuncDecl, fn *types.Func) (from acquireFrom) {
+	res := fn.Type().(*types.Signature).Results()
+	if ty := types.Type(res); fd.Body == nil || !t.holdsSync(ty) && !holdsWord(ty) {
+		if fd.Body == nil {
+			return fromOther
+		}
+		return ownOnly
+	}
+	b := t.newBodyFlow(fd)
+	b.fresh = map[*types.Var]uint8{}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			from = max(from, b.syncOf(n.Results...))
+			if len(n.Results) == 0 && res.Len() > 0 {
+				from = fromOther // named results
+			}
+		}
+		return true
+	})
+	return from
 }
 
 // copiesSync tells if the body uses something to acquire that it got in a parameter in another way
@@ -546,16 +756,27 @@ func (t *translator) wholePlace(stack []ast.Node) (place ast.Expr, parent ast.No
 	return place, nil
 }
 
-// holdsWord tells if the type has a pointer that a function of sync/atomic takes.
+// holdsWord tells if the type has a pointer to memory with a word that a function of sync/atomic takes.
 func holdsWord(ty types.Type) (found bool) {
-	typesIn(ty, func(ty types.Type) {
-		if p, ok := ty.Underlying().(*types.Pointer); ok {
-			switch u := p.Elem().Underlying().(type) {
+	word := func(ty types.Type) (found bool) {
+		typesIn(ty, func(ty types.Type) {
+			switch u := ty.Underlying().(type) {
 			case *types.Basic:
 				found = found || u.Info()&types.IsInteger != 0 || u.Kind() == types.UnsafePointer
 			case *types.Pointer:
 				found = true
 			}
+		})
+		return found
+	}
+	typesIn(ty, func(ty types.Type) {
+		switch u := ty.Underlying().(type) {
+		case *types.Pointer:
+			found = found || word(u.Elem())
+		case *types.Slice:
+			found = found || word(u.Elem())
+		case *types.Basic:
+			found = found || u.Kind() == types.UnsafePointer
 		}
 	})
 	return found

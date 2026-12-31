@@ -2221,6 +2221,8 @@ The translator knows:
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
   In the functions that a trusted function calls, also in another package, go2lean does not ask which form the wait has: each use of a package-level variable that can hold a mutex, a channel, a context, a function or an interface with one of them counts, and so does a mutex or the like that the trusted function gives to one that acquires it.
   A comparison with `nil`, `len`, an assignment to the variable, and an unexported `var now = time.Now` that nothing changes do not count.
+  An interface counts, since another package can put a type of its own in it, unless the variable is unexported and gets only values whose type go2lean sees, or the interface has an unexported method.
+  Something that the body makes and gives to other code through such a variable (`cur.Store(&c)`) counts too.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
 
 **What go2lean does not see, and you must check:**
@@ -2237,6 +2239,7 @@ The translator knows:
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
 - a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
   A comparison of two addresses is an input too (#1381), since two pointers to equal values are equal in the model:
