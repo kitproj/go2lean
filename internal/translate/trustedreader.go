@@ -21,21 +21,24 @@ func (b *bodyFlow) readerUse(p *types.Var) (use memUse) {
 	b.readers = false
 	sig := b.t.funcObj(b.fd).Type().(*types.Signature)
 	for v := range sig.Results().Variables() {
-		if holdsReader(v.Type()) {
+		if b.t.holdsBytesReader(v.Type()) {
 			use |= with & (usedResult | usedHidden | opaqueResult)
+			if with&usedKeep != 0 {
+				use |= with & usedLost // in a result that a defer sets
+			}
 		}
 	}
 	if with&usedKeep == 0 {
 		return use
 	}
 	for _, q := range allParams(sig) {
-		if q != p && holdsReader(q.Type()) {
+		if q != p && b.t.holdsBytesReader(q.Type()) {
 			use |= with & usedLost
 		}
 	}
 	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
-			if v, ok := b.t.info.Uses[id].(*types.Var); ok && !v.IsField() && isGlobalVar(v) && b.t.ofProgram(v.Pkg()) && holdsReader(v.Type()) {
+			if v, ok := b.t.info.Uses[id].(*types.Var); ok && !v.IsField() && isGlobalVar(v) && b.t.ofProgram(v.Pkg()) && b.t.holdsBytesReader(v.Type()) {
 				use |= with & usedLost
 			}
 		}
@@ -56,12 +59,40 @@ func (b *bodyFlow) makesReader() (found bool) {
 	return found
 }
 
-// holdsReader tells if a value of the type can have a *bytes.Reader in it.
-func holdsReader(ty types.Type) (found bool) {
+// holdsBytesReader tells if a value of the type can have a *bytes.Reader in it: an error can if an error
+// type of the program can.
+func (t *translator) holdsBytesReader(ty types.Type) (found bool) {
 	typesIn(ty, func(ty types.Type) {
+		found = found || isError(ty) && t.errorHasReader()
 		path, name, _ := sysNamed(ty)
 		_, isFunc := ty.Underlying().(*types.Signature)
 		found = found || path == "bytes" && name == "Reader" || isFunc || isTypeParam(ty) || types.IsInterface(ty) && !isError(ty)
+	})
+	return found
+}
+
+// errorHasReader tells if a type of the program with an Error method can have a *bytes.Reader in it.
+func (t *translator) errorHasReader() bool {
+	const yes, no = 1, 2
+	if t.readerErrors == 0 {
+		t.readerErrors = no // an error in an error counts by its own type
+		for _, m := range t.namedMethods("Error") {
+			if t.holdsBytesReader(typeOfRecv(m)) {
+				t.readerErrors = yes
+			}
+		}
+	}
+	return t.readerErrors == yes
+}
+
+// usesReader tells if the body has an expression with the type *bytes.Reader.
+func (t *translator) usesReader(body *ast.BlockStmt) (found bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok && !found && t.typeOf(e) != nil {
+			path, name, _ := sysNamed(t.typeOf(e))
+			found = path == "bytes" && name == "Reader"
+		}
+		return !found
 	})
 	return found
 }

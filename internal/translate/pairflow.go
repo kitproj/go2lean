@@ -996,6 +996,8 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 		return shareVal{} // csv.go accepts only the uses that the model has
 	case "bytes.NewReader":
 		return all(true) // stdReads does not say so: see readerUse
+	case "io.ReadAll":
+		return shareVal{} // new memory, also of a bytes.Reader
 	case "cmp.Or", "slices.MaxFunc", "slices.MinFunc":
 		return all(false) // one of the arguments, or an element of one
 	case "fmt.Errorf", "errors.Join", "errors.Unwrap":
@@ -2183,13 +2185,18 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 // way that the flow does not follow: each result can have the memory of each
 // parameter that bodyFlow does not keep out of the results.
 func (fl *pairFlow) addHidden(fd *ast.FuncDecl, fn *types.Func) {
-	if !docHas(fd.Doc, "//lean:trusted") || fl.t.pairsFollow(fd.Body, map[*ast.BlockStmt]bool{}) {
+	if !docHas(fd.Doc, "//lean:trusted") {
 		return
 	}
 	t := fl.t
+	// The flow does not follow a bytes.Reader through a pointer to a result (p := &r; *p = x).
+	follow := t.pairsFollow(fd.Body, map[*ast.BlockStmt]bool{})
+	if follow && !t.usesReader(fd.Body) {
+		return
+	}
 	res := func(i int) sharePlace { return sharePlace{path: []string{sumRes + strconv.Itoa(i)}} }
 	for i, r := range fl.results {
-		if !fl.holds(r.Type()) || isError(r.Type()) {
+		if !fl.holds(r.Type()) || isError(r.Type()) || follow && !t.holdsBytesReader(r.Type()) {
 			continue
 		}
 		for k, p := range fl.params {
