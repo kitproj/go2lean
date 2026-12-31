@@ -87,29 +87,8 @@ func (t *translator) canWaitHere(fd *ast.FuncDecl, fn *types.Func) (why string) 
 // takesSync tells if the use of the package-level variable v at the end of the stack takes
 // something out of it that code can wait for.
 func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
-	i := len(stack) - 1
-	place := stack[i].(ast.Expr)
-	// The whole place: v.a[i].b.
-climb:
-	for ; i > 0; i-- {
-		switch p := stack[i-1].(type) {
-		case *ast.SelectorExpr:
-			if p.X == place && (t.info.Selections[p] == nil || t.info.Selections[p].Kind() != types.FieldVal) {
-				break climb
-			}
-			place = p
-		case *ast.IndexExpr:
-			if p.X != place {
-				break climb
-			}
-			place = p
-		case *ast.ParenExpr, *ast.StarExpr:
-			place = p.(ast.Expr)
-		default:
-			break climb
-		}
-	}
-	if i == 0 {
+	place, parent := t.wholePlace(stack)
+	if parent == nil {
 		return true
 	}
 	ty := t.typeOf(place)
@@ -121,7 +100,7 @@ climb:
 			return false // the C of a time.Timer
 		}
 	}
-	switch p := stack[i-1].(type) {
+	switch p := parent.(type) {
 	case *ast.SelectorExpr: // a method
 		if path, _, _ := sysNamed(ty); path == "sync" || path == "sync/atomic" {
 			return false // acquiresHere looks at it
@@ -497,7 +476,74 @@ func (b *bodyFlow) ownSync(e ast.Expr) bool {
 		return !slices.ContainsFunc(recvArgs(t, x), func(a ast.Expr) bool { return !b.ownSync(a) })
 	}
 	v := rootOf(t.info, e)
-	return v != nil && !isGlobalVar(v) && b.isFresh(v)
+	return v != nil && !isGlobalVar(v) && b.isFresh(v) && !b.copiesSync()
+}
+
+// copiesSync tells if the body uses something to acquire that it got in a parameter in another way
+// than to call a method of it or to compare it with nil: then each local variable can have it.
+func (b *bodyFlow) copiesSync() bool {
+	t := b.t
+	if b.syncCopies == 0 {
+		b.syncCopies = 1
+		params := allParams(t.funcObj(b.fd).Type().(*types.Signature))
+		var stack []ast.Node
+		ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if v, ok := t.info.Uses[id].(*types.Var); !ok || !slices.Contains(params, v) {
+				return true
+			}
+			place, parent := t.wholePlace(stack)
+			switch p := parent.(type) {
+			case *ast.SelectorExpr:
+				if path, _, _ := sysNamed(t.typeOf(p.X)); path == "sync" || path == "sync/atomic" {
+					return true
+				}
+			case *ast.BinaryExpr:
+				if isNil(t.info, p.X) || isNil(t.info, p.Y) {
+					return true
+				}
+			}
+			if ty := t.typeOf(place); ty == nil || t.holdsSync(ty) || holdsWord(ty) {
+				b.syncCopies = 2
+			}
+			return true
+		})
+	}
+	return b.syncCopies == 2
+}
+
+// wholePlace gives the place around the identifier at the end of the stack, such as v.a[i].b, and
+// the node that uses it.
+func (t *translator) wholePlace(stack []ast.Node) (place ast.Expr, parent ast.Node) {
+	i := len(stack) - 1
+	place = stack[i].(ast.Expr)
+	for ; i > 0; i-- {
+		switch p := stack[i-1].(type) {
+		case *ast.SelectorExpr:
+			if p.X == place && (t.info.Selections[p] == nil || t.info.Selections[p].Kind() != types.FieldVal) {
+				return place, p
+			}
+			place = p
+		case *ast.IndexExpr:
+			if p.X != place {
+				return place, p
+			}
+			place = p
+		case *ast.ParenExpr, *ast.StarExpr:
+			place = p.(ast.Expr)
+		default:
+			return place, p
+		}
+	}
+	return place, nil
 }
 
 // holdsWord tells if the type has a pointer that a function of sync/atomic takes.

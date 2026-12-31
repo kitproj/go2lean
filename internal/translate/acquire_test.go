@@ -258,3 +258,31 @@ func TestAcquiresOwn(t *testing.T) {
 		}
 	}
 }
+
+// TestAcquiresCopied has trusted functions that put a parameter in a variable of their own, and give
+// that one to a function that locks it.
+func TestAcquiresCopied(t *testing.T) {
+	const sig = "package sig\n\nimport \"sync\"\n\ntype T struct{ L sync.Locker }\n\nfunc K(ls ...sync.Locker) { for _, l := range ls { l.Unlock(); l.Lock() } }\n\nfunc KA(l [1]sync.Locker) { for _, l := range l { l.Unlock(); l.Lock() } }\n\nfunc KT(t *T) { l := t.L; l.Lock() }\n\nfunc KV(t T) { l := t.L; l.Lock() }\n\nfunc (t *T) Set(l sync.Locker) { t.L = l }\n\nfunc (t T) Do() { l := t.L; l.Lock() }\n\nfunc F(f func()) { f() }\n"
+	for _, b := range []string{
+		"a := []sync.Locker{nil}; a[0] = m; sig.K(a...)",
+		"var a [1]sync.Locker; a[0] = m; sig.KA(a)",
+		"var t sig.T; t.L = m; sig.KV(t)",
+		"var t sig.T; t.L = m; sig.KT(&t)",
+		"t := &sig.T{}; t.L = m; sig.KT(t)",
+		"t := &sig.T{}; p := &t.L; *p = m; sig.KT(t)",
+		"t := &sig.T{}; t.Set(m); sig.KT(t)",
+		"t := &sig.T{}; t.Set(m); f := t.Do; f()",
+		"t := &sig.T{}; t.Set(m); sig.F(t.Do)",
+		"var ls []sync.Locker; ls = append(ls, m); sig.K(ls...)",
+		"var a [1]sync.Locker; for _, a[0] = range []sync.Locker{m} { }; sig.KA(a)",
+		"var a [1]sync.Locker; copy(a[:], []sync.Locker{m}); sig.KA(a)",
+		"f := func() { l := sync.Locker(m); l.Lock() }; sig.F(f)",
+	} {
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "sig/s.go": sig,
+			"p/p.go": "package p\n\nimport (\n\t\"sync\"\n\t\"m/sig\"\n)\n\ntype G struct{ N int }\n\nvar _ sig.T\n\n//lean:trusted\n//lean:requires m != nil\n//lean:ensures true\nfunc hh(m *sync.Mutex) { " + b + " }\n\n//lean:requires g != nil && m != nil\nfunc Same(m *sync.Mutex, g *G) bool { x := g.N; hh(m); return x == g.N }\n"})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
+		if err == nil || !strings.Contains(err.Error(), "(issue #1556)") {
+			t.Errorf("%s: %.250v", b, err)
+		}
+	}
+}
