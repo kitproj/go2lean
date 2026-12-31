@@ -431,6 +431,20 @@ func (f *funcCtx) trustedRange(se *ast.SliceExpr) bool {
 	return ok && !mayShare(s.Elem())
 }
 
+// rangedPart tells whether se is the X of a range, for _, x := range s[i:j], over a part
+// of a slice. No variable has the part, so nothing keeps it. Go reads its elements from the
+// memory of s at each pass and the model reads them before the loop, and checkRanges
+// rejects a write of them in the body. It does not follow the elements of an array. A
+// trusted function has a rule of its own (trustedRange).
+func (f *funcCtx) rangedPart(se *ast.SliceExpr) bool {
+	r, ok := f.parentOf(se).(*ast.RangeStmt)
+	if !ok || ast.Unparen(r.X) != se || se.Slice3 || docHas(f.fd.Doc, "//lean:trusted") {
+		return false
+	}
+	_, ok = f.t.typeOf(se.X).Underlying().(*types.Slice)
+	return ok
+}
+
 // consumedView tells whether the slice expression se, in a function that
 // writes a slice, is used at once and not kept, so that its copy in the
 // model is the same as the memory that Go shares: a[i:j][k] (an element),
