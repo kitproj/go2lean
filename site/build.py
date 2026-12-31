@@ -320,9 +320,12 @@ for r in rows(bar):
         targets[r[0]] = int(r[2][:-1])
 areas = {}
 for r in rows((ROOT / "README.md").read_text()):
-    if r[0] in targets and len(r) == 4:
+    name = re.sub(r"\[(.+?)\]\(.*?\)", r"\1", r[0])
+    if name in targets and len(r) == 3:
         share = re.search(r"([\d.]+)%", r[1])
-        areas[r[0]] = float(share[1]) if share else die(f"the README has no percentage for {r[0]}")
+        areas[name] = float(share[1]) if share else die(f"the README has no percentage for {name}")
+        if r[2] != f"{targets[name]}%":
+            die(f"#255 and the README have another target for {name}")
 if len(targets) != 8 or set(targets) != set(areas):
     die("the areas of #255 and of the README table differ")
 
