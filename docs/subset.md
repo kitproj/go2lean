@@ -236,6 +236,12 @@ The caller then has two names for one memory, `c.in` and `in`, and go2lean knows
 In the function it is an error if it writes the parameter that it stores, or puts it in two places.
 So it is in a function literal, in a method that an interface can call, in a `//lean:trusted` function and in a package with a `//lean:system` function: there the caller does not know the function, or another goroutine can write the memory.
 
+**A parameter that the function writes, in a new struct (#1566).** A function can write a pointer parameter, store it in a field of a struct that it makes, and give the struct back: `*p = x; v := new(T); v.f = p; return v`.
+The caller then has two names for the memory, `p` and `v.f`, and go2lean knows it at each call: a write through one name is an error there if the other is read later.
+`v := new(T); v.f = p; *v.f = x` is the same program, and go2lean reads it as `v := new(T); *p = x; v.f = p`: nothing else has the new struct, so nobody can see the order.
+The three statements must follow each other, `v` must be the new struct, `f` a field of it, and `p` and `x` variables.
+In other forms a write through one of the two names after the store is an error.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
@@ -2192,6 +2198,11 @@ The translator knows:
   So it is an error if the program has a type that can be the value, with such a method (`Error`, `Is`, `As`, `Unwrap`, `Format`, `GoString`, or a method of the interface) that uses a package-level variable that changes or the heap, writes its receiver, or reads an input, or with a `Write` that writes its argument (issue #1396: the documentation of `io.Writer` says that it must not, and in the model of `w.Write(b)` the slice `b` stays the same). go2lean does not look which type the body gives.
   A logger can also get such a writer from `SetOutput` in a trusted body or in an `init` function, so `log.Writer()` and `l.Writer()` are errors in a program that has one.
 - **The memory of an error that the function gets** (issues #942 and #1392): the function is an error if it can write the value behind an error in one of its parameters: `e.(*E).n = 7`, or `errors.As(err, &p)` and then `p.Op = "zz"`. The model of an error is a value, so the caller would keep the old one. A function that only reads the error is accepted.
+- **The memory of a value that the function recovers** (issue #1419): the code that panics can have this memory too, for example `panic(err)` with a pointer behind `err`.
+  So it is an error if the function, or a function that it calls, can write the memory of the value of `recover()` (`recover().(*E).n = 7`), keep it, or give it back as anything but an error.
+  This is so also if the function itself makes the panic.
+  The function can read the value, print it, wrap it, panic with it again, and give it back as an error.
+  In translated code, a `panic` with an error that has a function in it is an error: the function can give memory of the program.
 - **An append to a slice parameter** is an error, also `s[:cap(s)]`: the write after the end of the slice changes a longer slice of the caller. Append to a copy (`append([]T(nil), s...)`), or take a pointer to the slice. An append to a full slice expression with the length as its capacity, `append(s[:len(s):len(s)], x)`, is accepted: it writes nothing after the end.
 - **Another parameter with memory in it** (a struct with a slice, an array of pointers, an interface of the package or `any`, a type parameter) that the body can write is an error, as the function cannot give its final value back.
   A method call on a parameter `j J` is fine if `J` is an interface of the package, no method of the program with that name writes, and the package has no other value with that method.

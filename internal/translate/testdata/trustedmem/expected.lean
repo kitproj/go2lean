@@ -265,20 +265,7 @@ abbrev Chunks.spec : Prop :=
 axiom Chunks.trusted : Chunks.spec
 go_spec Chunks.trusted
 
-/-- `func Panic(s []int)` (input.go:93), trusted: go2lean did not translate its body. -/
-opaque Panic (s : (Slice Int64)) : GoM (Slice Int64) :=
-  placeholder "Panic" fun _ => default
-
-/-- The contract of `Panic`. -/
-abbrev Panic.spec : Prop :=
-  ∀ (s : (Slice Int64)),
-    ⦃ True ⦄ Panic s ⦃ fun _ => True ⦄
-
-/-- The contract of `Panic` is trusted (//lean:trusted). -/
-axiom Panic.trusted : Panic.spec
-go_spec Panic.trusted
-
-/-- `func Address(s []int)` (input.go:96), trusted: go2lean did not translate its body. -/
+/-- `func Address(s []int)` (input.go:93), trusted: go2lean did not translate its body. -/
 opaque Address (s : (Slice Int64)) : GoIO (Slice Int64) :=
   placeholder "Address" fun _ => default
 
@@ -291,7 +278,7 @@ abbrev Address.spec : Prop :=
 axiom Address.trusted : Address.spec
 go_spec Address.trusted
 
-/-- `func Number(s []int)` (input.go:99), trusted: go2lean did not translate its body. -/
+/-- `func Number(s []int)` (input.go:96), trusted: go2lean did not translate its body. -/
 opaque Number (s : (Slice Int64)) : GoIO (Slice Int64) :=
   placeholder "Number" fun _ => default
 
@@ -304,7 +291,7 @@ abbrev Number.spec : Prop :=
 axiom Number.trusted : Number.spec
 go_spec Number.trusted
 
-/-- `func Map(s []int)` (input.go:105), trusted: go2lean did not translate its body. -/
+/-- `func Map(s []int)` (input.go:102), trusted: go2lean did not translate its body. -/
 opaque Map (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Map" fun _ => default
 
@@ -317,7 +304,7 @@ abbrev Map.spec : Prop :=
 axiom Map.trusted : Map.spec
 go_spec Map.trusted
 
-/-- `func List(s []int)` (input.go:108), trusted: go2lean did not translate its body. -/
+/-- `func List(s []int)` (input.go:105), trusted: go2lean did not translate its body. -/
 opaque List (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "List" fun _ => default
 
@@ -330,7 +317,7 @@ abbrev List.spec : Prop :=
 axiom List.trusted : List.spec
 go_spec List.trusted
 
-/-- `func Switch(s []int)` (input.go:111), trusted: go2lean did not translate its body. -/
+/-- `func Switch(s []int)` (input.go:108), trusted: go2lean did not translate its body. -/
 opaque Switch (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Switch" fun _ => default
 
@@ -343,7 +330,7 @@ abbrev Switch.spec : Prop :=
 axiom Switch.trusted : Switch.spec
 go_spec Switch.trusted
 
-/-- `func Method(s []int)` (input.go:119), trusted: go2lean did not translate its body. -/
+/-- `func Method(s []int)` (input.go:116), trusted: go2lean did not translate its body. -/
 opaque Method (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "Method" fun _ => default
 
@@ -356,7 +343,7 @@ abbrev Method.spec : Prop :=
 axiom Method.trusted : Method.spec
 go_spec Method.trusted
 
-/-- `func Writer(s []byte)` (input.go:122), trusted: go2lean did not translate its body. -/
+/-- `func Writer(s []byte)` (input.go:119), trusted: go2lean did not translate its body. -/
 opaque Writer (s : (Slice UInt8)) : GoIO (Slice UInt8) :=
   placeholder "Writer" fun _ => default
 
@@ -369,7 +356,7 @@ abbrev Writer.spec : Prop :=
 axiom Writer.trusted : Writer.spec
 go_spec Writer.trusted
 
-/-- `func Sort(s []int)` (input.go:125), trusted: go2lean did not translate its body. -/
+/-- `func Sort(s []int)` (input.go:122), trusted: go2lean did not translate its body. -/
 opaque «Sort» (s : (Slice Int64)) : GoM (Slice Int64) :=
   placeholder "«Sort»" fun _ => default
 
@@ -382,7 +369,7 @@ abbrev «Sort».spec : Prop :=
 axiom «Sort».trusted : «Sort».spec
 go_spec «Sort».trusted
 
-/-- `func Into(b []byte, p *int)` (input.go:128), trusted: go2lean did not translate its body. -/
+/-- `func Into(b []byte, p *int)` (input.go:125), trusted: go2lean did not translate its body. -/
 opaque Into (b : (Slice UInt8)) (p : (Option Int64)) : GoM (Option Int64) :=
   placeholder "Into" fun _ => default
 
@@ -395,7 +382,7 @@ abbrev Into.spec : Prop :=
 axiom Into.trusted : Into.spec
 go_spec Into.trusted
 
-/-- `func Shared(s []int) []int` (input.go:133), trusted: go2lean did not translate its body. -/
+/-- `func Shared(s []int) []int` (input.go:130), trusted: go2lean did not translate its body. -/
 opaque Shared (s : (Slice Int64)) : GoIO ((Slice Int64) × (Slice Int64)) :=
   placeholder "Shared" fun _ => default
 
@@ -408,7 +395,7 @@ abbrev Shared.spec : Prop :=
 axiom Shared.trusted : Shared.spec
 go_spec Shared.trusted
 
-/-- `func Mac(k []byte, b []byte) []byte` (input.go:138), trusted: go2lean did not translate its body. -/
+/-- `func Mac(k []byte, b []byte) []byte` (input.go:135), trusted: go2lean did not translate its body. -/
 opaque Mac (k : (Slice UInt8)) (b : (Slice UInt8)) : GoIO (Slice UInt8) :=
   placeholder "Mac" fun _ => default
 
@@ -421,7 +408,7 @@ abbrev Mac.spec : Prop :=
 axiom Mac.trusted : Mac.spec
 go_spec Mac.trusted
 
-/-- `func Post(b []byte) error` (input.go:141), trusted: go2lean did not translate its body. -/
+/-- `func Post(b []byte) error` (input.go:138), trusted: go2lean did not translate its body. -/
 opaque Post (b : (Slice UInt8)) : GoIO (Option Go2Lean.Err) :=
   placeholder "Post" fun _ => default
 
@@ -434,7 +421,7 @@ abbrev Post.spec : Prop :=
 axiom Post.trusted : Post.spec
 go_spec Post.trusted
 
-/-- `func Decode(b []byte) int` (input.go:144), trusted: go2lean did not translate its body. -/
+/-- `func Decode(b []byte) int` (input.go:141), trusted: go2lean did not translate its body. -/
 opaque Decode (b : (Slice UInt8)) : GoM Int64 :=
   placeholder "Decode" fun _ => default
 
@@ -447,7 +434,7 @@ abbrev Decode.spec : Prop :=
 axiom Decode.trusted : Decode.spec
 go_spec Decode.trusted
 
-/-- `func Command(s []string) error` (input.go:147), trusted: go2lean did not translate its body. -/
+/-- `func Command(s []string) error` (input.go:144), trusted: go2lean did not translate its body. -/
 opaque Command (s : (Slice GoString)) : GoIO (Option Go2Lean.Err) :=
   placeholder "Command" fun _ => default
 
@@ -460,7 +447,7 @@ abbrev Command.spec : Prop :=
 axiom Command.trusted : Command.spec
 go_spec Command.trusted
 
-/-- `func Log(s []int)` (input.go:150), trusted: go2lean did not translate its body. -/
+/-- `func Log(s []int)` (input.go:147), trusted: go2lean did not translate its body. -/
 opaque Log (s : (Slice Int64)) : GoM Unit :=
   placeholder "Log" fun _ => default
 
@@ -473,7 +460,7 @@ abbrev Log.spec : Prop :=
 axiom Log.trusted : Log.spec
 go_spec Log.trusted
 
-/-- `func Kind(x any) string` (input.go:153), trusted: go2lean did not translate its body. -/
+/-- `func Kind(x any) string` (input.go:150), trusted: go2lean did not translate its body. -/
 opaque Kind (x : GoAny) : GoM GoString :=
   placeholder "Kind" fun _ => default
 
@@ -486,7 +473,7 @@ abbrev Kind.spec : Prop :=
 axiom Kind.trusted : Kind.spec
 go_spec Kind.trusted
 
-/-- `func Size[T any](x T) int` (input.go:156), trusted: go2lean did not translate its body. -/
+/-- `func Size[T any](x T) int` (input.go:153), trusted: go2lean did not translate its body. -/
 opaque Size {T : Type} [Inhabited T] (x : T) : GoM Int64 :=
   placeholder "Size" fun _ => default
 
@@ -499,7 +486,7 @@ abbrev Size.spec : Prop :=
 axiom Size.trusted : Size.spec
 go_spec Size.trusted
 
-/-- `func Say(w io.Writer, e error)` (input.go:159), trusted: go2lean did not translate its body. -/
+/-- `func Say(w io.Writer, e error)` (input.go:156), trusted: go2lean did not translate its body. -/
 opaque Say (w : Go2Lean.Writer) (e : (Option Go2Lean.Err)) : GoIO Unit :=
   placeholder "Say" fun _ => default
 
@@ -512,7 +499,7 @@ abbrev Say.spec : Prop :=
 axiom Say.trusted : Say.spec
 go_spec Say.trusted
 
-/-- `func Run(s []int, b []byte) int` (input.go:162) -/
+/-- `func Run(s []int, b []byte) int` (input.go:159) -/
 def Run (s : (Slice Int64)) (b : (Slice UInt8)) : GoM (Int64 × (Slice Int64) × (Slice UInt8)) := do
   let mut s_1 := s
   let mut b_1 := b
