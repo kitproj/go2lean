@@ -768,6 +768,15 @@ func shiftIf(op token.Token, xs, n, lt string, w int, signed bool) string {
 }
 
 func (f *funcCtx) call(c *ast.CallExpr) val {
+	v := f.callValue(c)
+	if f.t.outsideCalls[c] && !f.outsideDone[c] {
+		v.s = "(← Heap.outside " + f.t.memName() + ".unknown (do return " + v.s + "))"
+	}
+	return v
+}
+
+// callValue is call without the unknown state after a call of outsideCalls.
+func (f *funcCtx) callValue(c *ast.CallExpr) val {
 	t := f.t
 	if tv := t.info.Types[c.Fun]; tv.IsType() {
 		return val{s: f.conversion(c, tv.Type)}
@@ -938,6 +947,18 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
+	if !f.t.outsideCalls[c] {
+		return f.seenTerm(c)
+	}
+	if f.outsideDone == nil {
+		f.outsideDone = map[*ast.CallExpr]bool{}
+	}
+	f.outsideDone[c] = true
+	return "Heap.outside " + f.t.memName() + ".unknown (do return (← " + f.seenTerm(c) + "))"
+}
+
+// seenTerm is callTerm without the unknown state after a call of outsideCalls.
+func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 	t := f.t
 	if s, ok := f.stateCall(c); ok {
 		return s

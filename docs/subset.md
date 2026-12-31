@@ -2338,7 +2338,7 @@ The translator knows:
   If the function of the other package calls a method of an interface of its own, go2lean counts what the methods of this package do, and those of the types in the arguments of the call.
   If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), go2lean looks for the methods of the program that give the memory of their argument back in an error, a function or an interface (`return 0, my(b)` in a `Read`, issue #978), in the types that the package sees.
   If there is one, it is an error to give its value to an interface of the library in a trusted function, and to call a method or a function of the library with that memory next to an interface (`r.Read(b)`, `io.ReadFull(r, b)`) in a function that go2lean translates.
-  A package that imports the function can still give it such a value: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
+  A package that imports the function can still give it such a value, such as a `Read` that gives its argument back in an error: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
   If the program declares such a type, return a `bool`, a number or a string from the trusted function, and make the error in code that go2lean translates.
   A function literal that reads a parameter is such a result too: the caller can write the parameter before it calls the function.
 - **A function that the body gives to the translated code** (issue #1393) must not write its arguments, or keep them for a later write: a function value of the model never does.
@@ -2409,6 +2409,15 @@ A function that makes nodes of a type gets no frame for that store.
 A loop gets the same frame in its invariant, from the heap before the loop.
 The proof of the contract proves the frame, so the frame is not trusted.
 The frame of a `//lean:trusted` function is a part of its axiom, and go2lean makes it from what the body can do (above).
+
+**Where the state is unknown (issue #1161).** A caller can give an `error`, an `io.Reader` or another value of an interface of the library whose method writes the heap or calls a function of the package that changes a variable.
+So in a function that uses the state, a call that can run such a method makes all of the state unknown: the model of the call is `Heap.outside Mem.unknown (…)`, where `Mem.unknown` is an `opaque` function with no axiom.
+The function gets no frame, and neither does a function that calls it. It runs with the world of the inputs, as a function that reads an input.
+
+- *Which calls.* A method of such a value (`err.Error()`, `r.Read(b)`), a function of the library that gets one (`io.ReadFull(r, b)`, `errors.Is(err, X)`, `fmt.Errorf("%w", err)`, `fmt.Fprintln(w, …)`), and a function of the program, also a `//lean:trusted` one or one of another package, that does one of these.
+- *Which values.* A parameter or the receiver, a package-level variable that changes, a value from a field of a node, and each value that can have one of these in it: a struct, a slice, a map, a pointer, an `any`, a wrapped error, or the result of a call. A value that the function or the program made is known (`errors.New("a")`, `io.EOF`, `bufio.NewScanner(strings.NewReader(s))`, `os.Stderr`). So is a value of an interface of the program, because the model has only the types of the program for it.
+- *What a contract can say.* What the function writes after the call (`count = n`), its results and its arguments. A loop invariant cannot say that the state stays the same if the body has such a call. See `examples/outside`.
+- *Errors.* Such a call in a function literal, a `defer` or a `go` statement, a call that writes a part of the state through an argument (`io.ReadFull(r, buf[:])` for a package-level `buf`), and a read of the state in the same statement (`count + len(err.Error())`), because Go does not say which is first.
 
 **Definitions for contracts (`//lean:def`).** A contract can call a function of the package whose comment has `//lean:def` and a Lean body after it, on one or more lines:
 
