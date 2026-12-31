@@ -74,7 +74,7 @@ func tableRuns(fn *types.Func) library {
 		return hashTable | resolver
 	case path == "database/sql":
 		return sqlTable | resolver
-	case path == "net" && dials(fn.Name()), path == "net/smtp":
+	case path == "net" && dials(fn.Name()), path == "net/smtp", path == "net/textproto", path == "net/rpc/jsonrpc", path == "log/syslog":
 		return resolver
 	case path == "net/rpc":
 		return rpcTable | resolver
@@ -85,6 +85,9 @@ func tableRuns(fn *types.Func) library {
 	case path == "net/http" && slices.Contains([]string{"ServeHTTP", "Serve", "ServeTLS", "ListenAndServe", "ListenAndServeTLS"}, fn.Name()),
 		path == "net/http/httptest" && slices.Contains([]string{"NewServer", "NewTLSServer", "NewUnstartedServer"}, fn.Name()):
 		// ServeHTTP also of a type that has a ServeMux, such as a http.HandlerFunc
+		if strings.HasPrefix(fn.Name(), "Listen") {
+			return httpMux | resolver
+		}
 		return httpMux
 	}
 	return 0

@@ -70,6 +70,10 @@ func TestLibraryTable(t *testing.T) {
 		{"resolver", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `net.LookupHost("a")`, false},
 		{"field of the resolver", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc setup() { r := net.DefaultResolver; r.Dial = dial }", `http.Get("http://a")`, false},
 		{"resolver in an interface", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `var d interface{ Dial(string, string) (net.Conn, error) } = new(net.Dialer); d.Dial("tcp", "a:1")`, false},
+		{"resolver of a server", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `http.ListenAndServe("a:1", nil)`, false},
+		{"resolver of textproto", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `textproto.Dial("tcp", "a:1")`, false},
+		{"resolver of jsonrpc", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `jsonrpc.Dial("tcp", "a:1")`, false},
+		{"resolver of syslog", "func dial(context.Context, string, string) (net.Conn, error) { N++; return nil, nil }\nfunc init() { net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial} }", `syslog.Dial("tcp", "a:1", 0, "")`, false},
 		{"server", hand + `func init() { http.HandleFunc("/", hand) }`, `http.ListenAndServe("", nil)`, false},
 		{"server of a test", hand + `func init() { http.HandleFunc("/", hand) }`, `httptest.NewServer(http.DefaultServeMux)`, false},
 		{"in the writer of the log", value + sink + `_ = expvar.Get("x").String()` + wrote + `func init() { expvar.Publish("x", expvar.Func(inc)); log.SetOutput(sink{}) }`, "", false},
@@ -103,7 +107,7 @@ func TestLibraryTable(t *testing.T) {
 			}
 			src := "var N byte\n" + c.code + "\n//lean:may_panic\n//lean:ensures r == 0\nfunc F() (r byte) { N = 0; " + call + "; return N }\n"
 			imports := "package p\n"
-			for _, p := range []string{"archive/zip", "context", "crypto", "crypto/rsa", "database/sql", "database/sql/driver", "encoding/csv", "expvar", "fmt", "hash", "image", "io", "io/fs", "log", "log/slog", "net", "net/http", "net/http/httptest", "net/http/httputil", "net/rpc", "net/url", "strings", "time"} {
+			for _, p := range []string{"archive/zip", "context", "crypto", "crypto/rsa", "database/sql", "database/sql/driver", "encoding/csv", "expvar", "fmt", "hash", "image", "io", "io/fs", "log", "log/slog", "log/syslog", "net", "net/http", "net/http/httptest", "net/http/httputil", "net/rpc", "net/rpc/jsonrpc", "net/textproto", "net/url", "strings", "time"} {
 				if regexp.MustCompile(`\b` + p[strings.LastIndex(p, "/")+1:] + `\.[A-Z]`).MatchString(src) {
 					imports += "import \"" + p + "\"\n"
 				}

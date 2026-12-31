@@ -1599,7 +1599,7 @@ These models are in `lean/Go2Lean/Sys.lean`.
     | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
     | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
     | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface, `http.Serve`, `http.ListenAndServe`, the methods of a `http.Server` with these names, `httptest.NewServer` |
-    | `net.DefaultResolver`, a field of a `net.Resolver` | the functions of `net` that dial, listen, look up or resolve, `net/smtp`, `net/rpc`, `crypto/tls`, `database/sql`, and what uses `http.DefaultClient` |
+    | `net.DefaultResolver`, a field of a `net.Resolver` | the functions of `net` that dial, listen, look up or resolve, `net/smtp`, `net/textproto`, `net/rpc`, `log/syslog`, `crypto/tls`, `database/sql`, `http.ListenAndServe`, and what uses `http.DefaultClient` |
 
     A call of a method of an interface counts too, if a type in the table can have it: `d.Do(r)` for a `d` of the type `interface{ Do(*http.Request) (*http.Response, error) }`.
     go2lean does not see which entry the function uses.
