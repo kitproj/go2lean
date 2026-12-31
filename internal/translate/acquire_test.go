@@ -251,8 +251,8 @@ func TestAcquiresGiven(t *testing.T) {
 
 // TestAcquiresOwn has a trusted function that gives what it made itself to a function that locks.
 func TestAcquiresOwn(t *testing.T) {
-	for _, body := range []string{"k(&sync.Map{})", "n := &sync.Map{}; k(n)", "k(new(sync.Map))", "var n sync.Map; k(&n)"} {
-		src := "package p\n\nimport \"sync\"\n\ntype G struct{ N int }\n\nfunc k(m *sync.Map) { m.Load(1) }\n\n//lean:trusted\nfunc h() { " + body + " }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; h(); return x == g.N }\n"
+	for _, body := range []string{"k(&sync.Map{})", "n := &sync.Map{}; k(n)", "k(new(sync.Map))", "var n sync.Map; k(&n)", "n := &sync.Map{}; m.Unlock(); k(n)", "n := &sync.Map{}; if m != nil { k(n) }"} {
+		src := "package p\n\nimport \"sync\"\n\ntype G struct{ N int }\n\nfunc k(m *sync.Map) { m.Load(1) }\n\n//lean:trusted\nfunc h(m *sync.Mutex) { " + body + " }\n\n//lean:requires g != nil\nfunc Same(m *sync.Mutex, g *G) bool { x := g.N; h(m); return x == g.N }\n"
 		if _, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{}); err != nil && strings.Contains(err.Error(), "(issue #1556)") {
 			t.Errorf("%s: error = %v", body, err)
 		}
