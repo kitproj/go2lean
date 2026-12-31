@@ -162,4 +162,63 @@ theorem Collatz.correct : Collatz.spec := fun n steps =>
   (Collatz.correct_below (Collatz.measure n steps + 1)) n steps (Nat.lt_succ_self _)
 go_spec Collatz.correct
 
+theorem Branch.Find.correct_below (bound : Nat) : Branch.Find.specBelow bound := by
+  induction bound with
+  | zero =>
+    all_goals (intros; omega)
+  | succ bound ih =>
+    intro p v h0 below
+    refine Heap.recStart (fun h => Branch.Find.eq_def p v h) ?_
+    try dsimp only
+    simp only [Heap.recur_eq]
+    go_verify_heap [ih, lower]
+
+theorem Branch.Find.correct : Branch.Find.spec := fun p v h0 =>
+  (Branch.Find.correct_below (Branch.Find.measure p v h0 + 1)) p v h0 (Nat.lt_succ_self _)
+go_spec Branch.Find.correct
+
+theorem Insert.correct_below (bound : Nat) : Insert.specBelow bound := by
+  induction bound with
+  | zero =>
+    all_goals (intros; omega)
+  | succ bound ih =>
+    intro p v d h0 below
+    refine Heap.recStart (fun h => Insert.eq_def p v d h) ?_
+    try dsimp only
+    simp only [Heap.recur_eq]
+    go_verify_heap [ih]
+
+theorem Insert.correct : Insert.spec := fun p v d h0 =>
+  (Insert.correct_below (Insert.measure p v d h0 + 1)) p v d h0 (Nat.lt_succ_self _)
+go_spec Insert.correct
+
+theorem Ping.correct_below (bound : Nat) : Ping.specBelow bound ∧ Pong.specBelow bound := by
+  induction bound with
+  | zero =>
+    refine ⟨?_, ?_⟩
+    all_goals (intros; omega)
+  | succ bound ih =>
+    obtain ⟨ih1, ih2⟩ := ih
+    refine ⟨?_, ?_⟩
+    · -- Ping
+      intro n h0 below
+      refine Heap.recStart (fun h => Ping.eq_def n h) ?_
+      try dsimp only
+      simp only [Heap.recur_eq]
+      go_verify_heap [ih1, ih2]
+    · -- Pong
+      intro n h0 below
+      refine Heap.recStart (fun h => Pong.eq_def n h) ?_
+      try dsimp only
+      simp only [Heap.recur_eq]
+      go_verify_heap [ih1, ih2]
+
+theorem Ping.correct : Ping.spec := fun n h0 =>
+  (Ping.correct_below (Ping.measure n h0 + 1)).1 n h0 (Nat.lt_succ_self _)
+go_spec Ping.correct
+
+theorem Pong.correct : Pong.spec := fun n h0 =>
+  (Ping.correct_below (Pong.measure n h0 + 1)).2 n h0 (Nat.lt_succ_self _)
+go_spec Pong.correct
+
 end examples.recursion

@@ -1457,6 +1457,26 @@ A function with type parameters can call itself only with the same type paramete
 A function literal that calls itself (`var f func(int) int; f = …`) needs the measure in the comment before it (see "Function values").
 A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list.
 
+**With `//lean:heap` nodes or package variables that change (issue #1566).** The measure can read them: it is the value at the call.
+A recursion down a tree can use a field of the node, and one along a list can use its length:
+
+```go
+//lean:requires lower()
+//lean:decreases p.Height
+func (p *Node) Find(v int) (*Node, bool)
+
+//lean:decreases length(p)
+func Double(p *Item) int // calls Double(p.Next)
+```
+
+- The measure of a call is that of the state just before the call, and it must be less than that of the function at its own call.
+  So a write before the call counts (`calls--` with the measure `calls`).
+- The code can have a cycle of nodes, where such a recursion does not end. The proof excludes it: say in the `//lean:requires` lines what makes the measure smaller, for example with a `//lean:def` function that says that each child has a smaller `Height`.
+  A number of levels, `d` in `Insert(p.L, v, d-1)`, needs no such condition.
+- `length(p)` follows the one field `f` that the recursive calls pass (`F(p.f)`). With two of them (`p.L` and `p.R`), it is an error.
+
+See `examples/recursion/tree.go`.
+
 ## Loops that need not end
 
 A loop that polls, or that ends for a reason that no one can prove, has no measure. With `//lean:may_block` in the doc comment of the function (issue #1140), its `for` loops need no `//lean:decreases`, and the contract is weaker: *if* the function returns, then the `ensures` lines are true.
@@ -2259,7 +2279,8 @@ The translator knows:
 - pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
 - methods with a pointer receiver,
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
-- `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
+- `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`),
+- a function that calls itself, with a measure that can read the nodes (see "Recursion").
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
 
@@ -2490,7 +2511,7 @@ The translator rejects (issue #90):
   For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
-- in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
+- in a contract: `length(p)` (only in the `//lean:decreases` of a loop or of a function that calls itself), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
 
 **A read of the heap in the literal of `sort.Search`.** `i := sort.Search(len(p.edges), func(i int) bool { return p.edges[i].label >= c })` is accepted: the literal runs only during the call, and nothing writes the heap then.

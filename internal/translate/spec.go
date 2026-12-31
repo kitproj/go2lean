@@ -1203,11 +1203,11 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			// measure of a loop that walks it.
 			id, _ := ast.Unparen(e.Args[0]).(*ast.Ident)
 			if id == nil || c.d.kind != "decreases" {
-				return c.errorf("length(p) of a //lean:heap pointer is permitted only in the //lean:decreases of a loop that walks a list, p = p.next (issue #90)")
+				return c.errorf("length(p) of a //lean:heap pointer is permitted only in the //lean:decreases of a loop that walks a list, p = p.next, or of a function that calls itself with p.next (issue #90)")
 			}
 			s, ok := c.f.heapMeasure(c.info.Uses[id], tn, e)
 			if !ok || !c.f.heap {
-				return c.errorf("length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, with p a variable of the function")
+				return c.errorf("length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, or a function that calls itself with p.f for one field f, with p a variable of the function")
 			}
 			return specVal{s: s, kind: kInt}
 		}
