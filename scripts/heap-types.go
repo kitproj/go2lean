@@ -175,7 +175,9 @@ func module(bin, dir, mod string) []heapType {
 		check(os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0o644))
 	}
 	var rep struct {
-		Unsupported []struct {
+		// All the sections with errors: the constructs, the types and functions of the
+		// library with no model, and the types of other modules.
+		Unsupported, Models, OtherModules []struct {
 			Name      string
 			Positions []string
 		}
@@ -194,7 +196,7 @@ func module(bin, dir, mod string) []heapType {
 		why := map[string]int{}
 		decl := fmt.Sprintf("%s:%d:", p.file, p.line)
 		use := regexp.MustCompile(`(a value|\*p) of the //lean:heap type ` + regexp.QuoteMeta(p.name) + `\b`)
-		for _, u := range rep.Unsupported {
+		for _, u := range slices.Concat(rep.Unsupported, rep.Models, rep.OtherModules) {
 			for _, pos := range u.Positions {
 				switch {
 				case use.MatchString(u.Name) && filepath.Dir(pos) == filepath.Dir(p.file):
