@@ -259,11 +259,11 @@ Still to do:
 
 - `slices.Equal`, `Contains`, `Index`, `Compact` and `maps.Equal` on elements with a pointer or an interface, and `slices.Clone`, `Concat`, `Repeat`, `Collect`, `SortedFunc`, `SortedStableFunc` and `maps.Clone` on elements with a slice, map, pointer or interface, are errors (the model has no pointer identity and copies deeply: [the rules](docs/subset.md))
 
+- a loop over a map in a function literal, an `Error` method or a function that calls itself is an error, as its order is an input ([why](docs/subset.md#maps))
+
 - slice capacity: a slice expression past the length, up to the capacity, has no proof (to return as Go does: [#412](https://github.com/kitproj/go2lean/issues/412))
 
 - known cases where a proof can be false:
-
-  - two loops over one map have the same order in the model, so `First(m) == First(m)` has a proof, and is false in Go ([#953](https://github.com/kitproj/go2lean/issues/953))
 
   - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 

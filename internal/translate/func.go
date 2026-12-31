@@ -125,6 +125,9 @@ type funcCtx struct {
 	mayBlock, canBlock bool
 	// io: the function reads an input and runs in GoIO (see inputs.go).
 	io bool
+	// orderOnly: an init function in GoIO, which reads the order of a map and no
+	// other input (initReadsOrder).
+	orderOnly bool
 	// heap: the function uses the heap of the marked types and runs in
 	// HeapM (see heap.go). It can read inputs too: the heap has the world.
 	heap bool
@@ -3550,8 +3553,14 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		f.line(ind, fmt.Sprintf("let %s : %s := %s", n, t.leanType(xt, s), strip(f.value(s.X))))
 	case *types.Map:
 		// for k, v := range m: the entries in an order that the proof does
-		// not know (GoMap.order), so the proof holds for each order.
-		src = f.rangePairs(s, "orderSlice", ind)
+		// not know, new for each run of the loop, so it is an input (see
+		// inputs.go) and the proof holds for each order.
+		if where := f.noOrder(); where != "" {
+			t.unsupported(s.X, "a loop over a map "+where+": "+mapOrderReason)
+			f.insideRange(s, ind)
+			return
+		}
+		src = f.rangePairs(s, "rangeSlice", ind)
 		if src == "" {
 			return
 		}
@@ -3666,7 +3675,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 }
 
 // rangePairs starts a range loop over a map or a string: it gives the name
-// of a slice of pairs (fn is GoMap.orderSlice or GoString.runeSlice). The
+// of a slice of pairs (fn is GoMap.rangeSlice or GoString.runeSlice). The
 // range expression is a variable that the body does not change, a call
 // (issue #68), or another expression, which Go evaluates one time, before
 // the loop. A string
@@ -3675,9 +3684,13 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 // (checkRanges).
 func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	t := f.t
+	let := "let %s := %s.%s"
+	if fn == "rangeSlice" {
+		let = "let %s ← %s.%s"
+	}
 	if rangeCallOf(t, s.X) != nil {
 		src := f.tmp("xs")
-		f.line(ind, fmt.Sprintf("let %s := %s.%s", src, atom(f.value(s.X)), fn))
+		f.line(ind, fmt.Sprintf(let, src, atom(f.value(s.X)), fn))
 		return src
 	}
 	id, ok := ast.Unparen(s.X).(*ast.Ident)
@@ -3688,7 +3701,7 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 		// of a map in the body is an error (checkRanges); a write of the
 		// place itself (e.Data = nil) is not, as Go goes on with the old map.
 		src := f.tmp("xs")
-		f.line(ind, fmt.Sprintf("let %s := %s.%s", src, atom(f.value(s.X)), fn))
+		f.line(ind, fmt.Sprintf(let, src, atom(f.value(s.X)), fn))
 		return src
 	}
 	obj := t.info.Uses[id]
@@ -3720,7 +3733,7 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 		return true
 	})
 	src := f.tmp("xs")
-	f.line(ind, fmt.Sprintf("let %s := %s.%s", src, f.ident(id), fn))
+	f.line(ind, fmt.Sprintf(let, src, f.ident(id), fn))
 	return src
 }
 

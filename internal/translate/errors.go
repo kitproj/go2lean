@@ -684,7 +684,7 @@ func (t *translator) errTypeProblem(tn *types.TypeName) string {
 			}
 		}
 		if fn := errMethod(tn, m); fn != nil && t.inputs[fn.Origin()] {
-			return "an error type whose " + m + " method reads an input (the clock, a file, a reader, or s == nil for a slice s that can be empty: issue #138)"
+			return "an error type whose " + m + " method reads an input (the clock, a file, a reader, the order of a map, or s == nil for a slice s that can be empty: issue #138)"
 		}
 	}
 	return ""
