@@ -196,7 +196,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 			return "uses the state"
 		case use&(usedWrite|opaqueWrite) != 0:
 			return "can write its receiver"
-		case u.input:
+		case u.input || use&usedCap != 0:
 			return "reads an input"
 		}
 		return ""

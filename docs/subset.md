@@ -2327,8 +2327,14 @@ The translator knows:
   A method `Encode`, `EncodeElement`, `Execute`, `ExecuteTemplate` or `MarshalJSON` of an interface is one too if an argument (for `MarshalJSON`, the receiver) can hold a slice, also of an interface of the program such as `interface{ Execute(args []string) error }`: a value of the library can be behind it.
   It is no input if the results of the `Marshal` are dropped, or if the body only calls methods such as `Len`, `Index` or `SetInt` on `reflect.ValueOf(s)`, in one expression.
   A trusted function that reads an input cannot give a function value: a function value of the model gives the same result for the same arguments.
-  **A proof can be false** where go2lean does not see that the body reads something of the slice that the model does not have (issue #1076):
-  `s[:n]` with `n` above `len(s)`, `bytes.Buffer.Cap`, `bytes.Buffer.Available`, and a read of the header through `unsafe.Pointer(&s)`, of a slice or of a string that the body makes from a slice (`x := unsafe.String(unsafe.SliceData(s), len(s))` and then `*(*unsafe.Pointer)(unsafe.Pointer(&x))`).
+  The same holds for the capacity and the header of a slice that the function gets (issue #1076):
+  `s[:n]` with an `n` that is not visibly at most `len(s)`, also of an element (`s[0][:2]`), of a field (`p.s[:2]`, issue #1530) and in a helper;
+  `Cap` and `Available` of a `bytes.Buffer`, `Cap` of a `strings.Builder`, and a method `Cap() int` or `Available() int` of an interface;
+  and a read through `unsafe` of the pointer or the capacity in a slice or a string, or of any pointer as a number (`*(*uintptr)(unsafe.Pointer(&p))`).
+  go2lean compares the words of the two types at the place where the pointer goes, so the length of a slice, a field next to one, and a slice that the code sees as a string are no input.
+  If it does not see what the code does with the address of a slice, that is an input too.
+  `p.s[:n:len(p.s)]` is no input: Go panics if `n` is more than the length.
+  A bound is visible too if a `//lean:requires` of the function says `n <= len(s)` or `len(p.s) >= n`, alone or with `&&`, for a parameter `n` and a slice that the body does not change.
   A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.
   Such a function is a literal that writes a variable or the memory of a variable outside it, or gives that memory away, or that uses a channel; a method value of a receiver that the method writes; a function from an interface, an error or another module; or the body of a `range` over a function that can stop the loop.
   You must check that a function of the list is used so: the environment does not change, and a method of the library does not depend on something else than its receiver and arguments.
