@@ -685,7 +685,7 @@ func (c *specCtx) anyMapRead(e ast.Expr) bool {
 
 func (c *specCtx) expr(e ast.Expr) specVal {
 	if c.anyMapRead(e) {
-		return c.errorf("a contract cannot read a map with an any key (issue #340): write a function with //lean:def, whose Lean text can say m = .known g and k.plain = true (lean/Go2Lean/AnyMap.lean)")
+		return c.errorf("a contract cannot read a map with an any key (issue #340): write a function with //lean:def, whose Lean text can say m ≠ .other, k.plain = true and m.look k (lean/Go2Lean/AnyMap.lean)")
 	}
 	tv := c.info.Types[e]
 	if tv.Value != nil && (c.constLen || !c.readsArrayLen(e, nil)) {

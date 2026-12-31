@@ -265,7 +265,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
 ### Errors
 
