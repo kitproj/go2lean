@@ -652,18 +652,50 @@ func (b *bodyFlow) whenRuns(n ast.Node) (when int) {
 
 // litRuns tells when the function literal lit runs.
 func (b *bodyFlow) litRuns(lit *ast.FuncLit) int {
-	if r, ok := b.escapes[lit]; ok {
-		return r
+	b.settle()
+	return b.escapes[lit]
+}
+
+// settle computes when each function literal of the body runs (escapes), and
+// when a function that a variable has does (varRuns). One can depend on another
+// in a cycle: two literals that call each other, or two variables that a loop
+// swaps (issue #1430). So it starts with runsNow for each, and repeats until
+// nothing changes. A new entry of late can change them.
+func (b *bodyFlow) settle() {
+	if b.escapes != nil && b.settledAt == len(b.late) {
+		return
 	}
-	b.escapes[lit] = runsNow // a literal that calls itself
-	r := b.valueRuns(lit)
-	b.escapes[lit] = r
-	return r
+	b.escapes, b.varRuns, b.settledAt = map[*ast.FuncLit]int{}, map[*types.Var]int{}, len(b.late)
+	var lits []*ast.FuncLit
+	for n := range b.parent {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			lits = append(lits, lit)
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, lit := range lits {
+			if r := b.valueRuns(lit); r > b.escapes[lit] {
+				b.escapes[lit], changed = r, true
+			}
+		}
+		for v, uses := range b.uses {
+			for _, u := range uses {
+				if as, ok := b.parent[u].(*ast.AssignStmt); ok && slices.Contains(as.Lhs, ast.Expr(u)) {
+					continue
+				}
+				if r := b.valueRuns(u); r > b.varRuns[v] {
+					b.varRuns[v], changed = r, true
+				}
+			}
+		}
+	}
 }
 
 // valueRuns tells when the function in e runs, for a function literal or a
 // variable that has one.
 func (b *bodyFlow) valueRuns(e ast.Expr) int {
+	b.settle()
 	t := b.t
 	up := b.parent[e]
 	for {
@@ -685,14 +717,7 @@ func (b *bodyFlow) valueRuns(e ast.Expr) int {
 		if !ok || isGlobalVar(v) || b.results[v] {
 			return runsKept
 		}
-		when := runsNow
-		for _, u := range b.uses[v] {
-			if as, ok := b.parent[u].(*ast.AssignStmt); ok && slices.Contains(as.Lhs, ast.Expr(u)) {
-				continue
-			}
-			when = max(when, b.valueRuns(u))
-		}
-		return when
+		return b.varRuns[v]
 	}
 	switch p := up.(type) {
 	case *ast.CallExpr:
@@ -758,7 +783,7 @@ func (t *translator) onlyCalls(fn *types.Func, j int) bool {
 		for changed := true; changed; {
 			changed = false
 			for fn, b := range flows {
-				b.escapes = map[*ast.FuncLit]int{}
+				b.escapes = nil // settle again
 				for k, only := range t.callsOnly[fn] {
 					if !only {
 						continue
