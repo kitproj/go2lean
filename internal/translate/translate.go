@@ -775,6 +775,7 @@ type translator struct {
 	// and the variables that are shared memory (sysshared.go).
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
+	flagDefaultRisk    *bool          // cached result of the program scan for PrintDefaults
 	stdSentinelWrites  *string        // the result of findStdSentinelWrite, once computed
 	contextErrsChecked bool           // contextErrChanges has looked at the package
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
