@@ -1095,11 +1095,76 @@ func (b *bodyFlow) requiresLen(s, n ast.Expr) bool {
 	return false
 }
 
+// pastValue tells if the body can read with unsafe at an offset outside of the value that the
+// parameter p points to. An offset that go2lean does not know can be one.
+func (b *bodyFlow) pastValue(p *types.Var) (past bool) {
+	t := b.t
+	ptr, ok := p.Type().Underlying().(*types.Pointer)
+	if !ok || isHeapPtr(p.Type()) || sizeUnknown(ptr.Elem()) || b.fd.Body == nil {
+		return false
+	}
+	size := layoutSizes.Sizeof(ptr.Elem())
+	var from func(e ast.Expr, seen map[types.Object]bool) bool
+	from = func(e ast.Expr, seen map[types.Object]bool) (found bool) {
+		ast.Inspect(e, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && !found {
+				o := t.info.Uses[id]
+				if o == p {
+					found = true
+				} else if o != nil && !seen[o] {
+					seen[o] = true
+					found = slices.ContainsFunc(b.sources[o], func(v ast.Expr) bool { return v != nil && from(v, seen) })
+				}
+			}
+			return !found
+		})
+		return found
+	}
+	reads := func(e ast.Expr, n int64) {
+		if b.sources == nil {
+			b.sources = t.valueSources(b.fd)
+		}
+		if past || !from(e, map[types.Object]bool{}) {
+			return
+		}
+		for _, m := range t.placesOf(e, b.sources) {
+			if m.ty != nil && types.Identical(m.ty, ptr.Elem()) {
+				past = past || m.mod != 0 || m.off < 0 || n < 0 || m.off+n > size
+			}
+		}
+	}
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || past {
+			return !past
+		}
+		to, isPtr := t.typeOf(c).Underlying().(*types.Pointer)
+		switch {
+		case t.info.Types[c.Fun].IsType() && isPtr && isUnsafePointer(t.typeOf(c.Args[0])) && !sizeUnknown(to.Elem()):
+			reads(c.Args[0], layoutSizes.Sizeof(to.Elem()))
+		case t.isUnsafeCall(c, "Slice"), t.isUnsafeCall(c, "String"):
+			el, ok := t.typeOf(c.Args[0]).Underlying().(*types.Pointer)
+			if !ok || sizeUnknown(el.Elem()) {
+				break
+			}
+			n := int64(-1) // not known
+			if v := t.info.Types[c.Args[1]].Value; v != nil {
+				if k, ok := constant.Int64Val(constant.ToInt(v)); ok {
+					n = k * layoutSizes.Sizeof(el.Elem())
+				}
+			}
+			reads(c.Args[0], n)
+		}
+		return true
+	})
+	return past
+}
+
 // showsCap tells if the trusted function fn can show the capacity of a slice that it gets
-// (usedCap).
+// (usedCap), or what is next to a value whose address it gets (usedPast).
 func (t *translator) showsCap(fn *types.Func) (shows bool) {
 	for i := range allParams(fn.Signature()) {
-		shows = shows || t.paramUse(fn, i)&usedCap != 0
+		shows = shows || t.paramUse(fn, i)&(usedCap|usedPast) != 0
 	}
 	return shows
 }

@@ -75,6 +75,10 @@ const (
 	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
 	// usedCap in a body that calls the function, as nothing proves the condition there.
 	usedCapIf
+	// usedPast: the parameter is a pointer, and it can read with unsafe at an offset past the
+	// value that the pointer points to (pastValue). For the address of a field, that can be the
+	// header of a slice or an address in the same struct (issue #1674).
+	usedPast
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -680,6 +684,9 @@ func (b *bodyFlow) param(p *types.Var) (use memUse) {
 	}
 	if !holdsVisible(p.Type()) {
 		return use
+	}
+	if b.pastValue(p) {
+		use |= usedPast
 	}
 	b.followed = p
 	for _, id := range b.uses[p] {
@@ -1567,6 +1574,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			use = t.paramUse(fn, j)
 			if use&usedCapIf != 0 {
 				use = use&^usedCapIf | usedCap
+			}
+			if st.elem {
+				use &^= usedPast // the elements after it, of a slice that the caller has
 			}
 			if ps := allParams(fn.Type().(*types.Signature)); t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {
 				use = usedWrite
