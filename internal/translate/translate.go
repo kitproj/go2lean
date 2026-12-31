@@ -934,6 +934,8 @@ type translator struct {
 	litsWrite  *bool        // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
+	// hooks is the result of hookMethods, or nil before it ran.
+	hooks *[]hookMethod
 	// memErrors is the result of ownMemError, or nil before it ran.
 	memErrors *bool
 	// madeErrors is the result of makesErrors, or nil before it ran.

@@ -2251,6 +2251,7 @@ The translator knows:
   So is a parameter that a method of the standard library can keep in its receiver, if the receiver has a place for it:
   `r.Reset(b)` of a `*bytes.Reader` parameter (issue #1350).
   A method whose name says that it copies (`Write`, `Read`, `Load`, `Append`, `Encode` and the like) keeps nothing.
+  The library, or a function of another package of the program, can give the parameter to a method of the program: `io.ReadFull(r, b)` calls `r.Read(b)`, and `json.Unmarshal(b, v)` calls an `UnmarshalJSON`. go2lean does not follow which one. It counts what each method with such a name does with each argument, of each type of the package and of the packages that it imports: the names in `libraryHooks` (`internal/translate/trustederror.go`), those of the interfaces of the library that the program uses, and those that it calls itself. A `Push` counts only if its first parameter is an interface, as in `container/heap`, and a `Set` only if it is a string, as in `flag`, unless the program uses such an interface. The documentation of the library says that a method must not keep the argument, so most programs have none.
 - **A package-level variable that assembly writes** is an error if the model uses it: an instruction in an assembly file of the package that has `·name(SB)` as the operand that it writes, a use in a macro that go2lean does not know, and a `DATA` line, which gives the variable its first value.
   An instruction that reads it, or takes its address, as for a table, is accepted.
   You trust that the assembly writes nothing through that address.
@@ -2313,7 +2314,10 @@ The translator knows:
   So a program that declares an error type with such a place (`type E struct{ Path []string }`) cannot have a trusted function that writes a parameter and returns an `error` (`json.Unmarshal(b, p)`, `rand.Read(b)`), also if no code makes an `E` (issue #912): go2lean does not see each way to put memory in it (`reflect`, `encoding/json/v2`, code that the library calls).
   A type with only numbers, strings and other errors in it (`type E struct{ Line int; Err error }`) has no such place.
   In a program that declares no such type, the function is accepted if it only writes the parameter and no code of the program makes or fills such an error of the standard library (`&exec.ExitError{Stderr: b}`).
-  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), you must check that the code it gets does not put another parameter in an error (issue #978); you must also check that no package fills an error of the library through `reflect`.
+  If the function of the other package calls a method of an interface of its own, go2lean counts what the methods of this package do, and those of the types in the arguments of the call.
+  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), go2lean looks for the methods of the program that give the memory of their argument back in an error, a function or an interface (`return 0, my(b)` in a `Read`, issue #978), in the types that the package sees.
+  If there is one, it is an error to give its value to an interface of the library in a trusted function, and to call a method or a function of the library with that memory next to an interface (`r.Read(b)`, `io.ReadFull(r, b)`) in a function that go2lean translates.
+  A package that imports the function can still give it such a value: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
   If the program declares such a type, return a `bool`, a number or a string from the trusted function, and make the error in code that go2lean translates.
   A function literal that reads a parameter is such a result too: the caller can write the parameter before it calls the function.
 - **A function that the body gives to the translated code** (issue #1393) must not write its arguments, or keep them for a later write: a function value of the model never does.
@@ -2340,9 +2344,8 @@ The translator knows:
 
 **What go2lean does not see, and you must check:**
 
-- a value or a function that the body registers in the library in another way than the ones above:
-  `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
-  A function that can run the code of the forms of `log` and `flag` (issue #1399), or of a table that go2lean knows (issue #1438), is an error if it does;
+- a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
+  For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).

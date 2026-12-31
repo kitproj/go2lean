@@ -75,6 +75,9 @@ const (
 	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
 	// usedCap in a body that calls the function, as nothing proves the condition there.
 	usedCapIf
+	// usedHook: the library can give it to a method of the program with a name of libraryHooks.
+	// A package that calls the function can have such methods that this one does not see.
+	usedHook
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -1577,6 +1580,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 				use = offsetUse(use)
 			}
 			if use&usedDynamic != 0 && fn.Pkg() != t.pkg {
+				if use&usedHook != 0 {
+					use |= t.hookUse(t.typeOf(e))
+				}
 				return use&^bothKinds | b.importedDynamic(c), use & bothKinds
 			}
 		}
@@ -1597,6 +1603,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		if use&usedCalls != 0 {
 			use |= t.methodUses(t.typeOf(e), true)
+		}
+		if use&usedHook != 0 && fn.Pkg() != t.pkg {
+			use |= t.hookUse(t.typeOf(e))
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
@@ -1646,8 +1655,14 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use | usedWrite, result
 	}
-	if (len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type())) && t.takesCode(t.funcObj(b.fd).Type().(*types.Signature)) {
-		use |= usedCalls // a method that only the caller sees can get the memory
+	if !ok && t.takesHook(c, fn, e) {
+		use |= t.hookUse(t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
+	}
+	if len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type()) {
+		use |= usedHook
+		if t.takesCode(t.funcObj(b.fd).Type().(*types.Signature)) {
+			use |= usedCalls // a method that only the caller sees can get the memory
+		}
 	}
 	for _, m := range r.calls {
 		use |= inError(t.namedUse(m, 1)) & methodUse // a method of the program gets the memory
@@ -1797,8 +1812,9 @@ func (b *bodyFlow) dynamicUse(c *ast.CallExpr, fn *types.Func, j int) memUse {
 
 // importedDynamic gives the use of an argument of the call c of a function of
 // another package that gives the argument to a method of an interface value
-// (usedDynamic). This package can give it a value with any of its methods, or
-// a value of the library whose methods go2lean does not know.
+// (usedDynamic). This package can give it a value with any of its methods, a value of an
+// argument with a type of a third package (issue #911), one that a function in an argument gives,
+// or a value of the library whose methods go2lean does not know.
 func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 	t := b.t
 	for _, a := range recvArgs(t, c) {
@@ -1806,12 +1822,16 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 		if p, isPtr := types.Unalias(t.typeOf(a)).(*types.Pointer); isPtr {
 			n, ok = types.Unalias(p.Elem()).(*types.Named)
 		}
-		if ok && (n.Obj().Pkg() != t.pkg && !t.isDep(n.Obj().Pkg()) || t.embeds(n)) || t.holdsInterface(t.typeOf(a)) {
+		if ok && (n.Obj().Pkg() != t.pkg && !t.isDep(n.Obj().Pkg()) || t.embeds(n)) || t.holdsInterface(t.typeOf(a)) || holdsCode(t.typeOf(a)) {
 			return b.lost()
 		}
 	}
 	use := usedWrite
-	for _, m := range t.allMethods() {
+	methods := t.allMethods()
+	for _, a := range recvArgs(t, c) {
+		methods = append(methods, t.depMethodsIn(t.typeOf(a))...)
+	}
+	for _, m := range methods {
 		for i := range allParams(m.Type().(*types.Signature)) {
 			use |= offsetUse(t.paramUse(m, i)) & (methodUse &^ usedWrite)
 			if t.paramUse(m, i)&usedGiven != 0 {
@@ -1820,6 +1840,18 @@ func (b *bodyFlow) importedDynamic(c *ast.CallExpr) memUse {
 		}
 	}
 	return use
+}
+
+// depMethodsIn gives the methods of the types of other packages of the program in ty.
+func (t *translator) depMethodsIn(ty types.Type) (out []*types.Func) {
+	typesIn(ty, func(ty types.Type) {
+		if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != nil && t.isDep(n.Obj().Pkg()) {
+			for m := range n.Origin().Methods() {
+				out = append(out, m)
+			}
+		}
+	})
+	return out
 }
 
 // namedUse gives what the methods with the name in the program that this

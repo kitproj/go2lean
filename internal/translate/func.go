@@ -364,6 +364,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	} else {
 		t.checkHandOut(fd.Body)
 		f.checkAcquires()
+		f.checkHooks()
 	}
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)

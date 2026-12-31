@@ -768,7 +768,11 @@ func (t *translator) findPools() {
 	before.findParamUses()
 	for _, c := range checks {
 		// All of a table is numbers, so a number at an offset in it is never an address.
-		switch use := before.paramUse(c.fn, c.arg) &^ (usedWrite | usedOffset); {
+		use := before.paramUse(c.fn, c.arg)
+		if use&usedHook != 0 && c.fn.Pkg() != t.pkg {
+			use |= before.hookUse(allParams(c.fn.Signature())[c.arg].Type())
+		}
+		switch use := use &^ (usedWrite | usedOffset | usedHook); {
 		case use == usedHeld:
 			reject(c.pool, c.call, "a call that gives a table to "+c.fn.Name()+", where a function literal, a go statement or the library can still have it later")
 		case use != 0:
