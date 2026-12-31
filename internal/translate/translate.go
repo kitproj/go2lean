@@ -886,14 +886,18 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool   // of retypes
-	forging      map[*types.Func]forged // forges
-	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
-	lateFuncs    map[*types.Func]bool   // of findLateFuncs
-	acquiring    map[*types.Func]bool   // of acquires
-	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
-	steppedVars  map[types.Object]bool  // those with u += n
-	textWrites   map[ast.Expr]bool      // of findTextBytes
+	retyping     map[*types.Func]bool            // of retypes
+	forging      map[*types.Func]forged          // forges
+	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool            // of findLateFuncs
+	acquiring    map[*types.Func]bool            // of acquires
+	waiting      map[bool]map[*types.Func]string // of canWaitIf
+	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven
+	syncGiven    map[*types.Func]acquireFrom     // of givesSync
+	wordLoads    uint8                           // of loadsWords: 0 is not known, 1 yes, 2 no
+	zeroVars     map[types.Object]bool           // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool           // those with u += n
+	textWrites   map[ast.Expr]bool               // of findTextBytes
 	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld

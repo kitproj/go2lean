@@ -1420,7 +1420,7 @@ func Collatz(n int) int {
 - **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true.
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
-  It does not see each one ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  It does not see a wait in the library or in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2299,6 +2299,11 @@ The translator knows:
   So such a call is an error in a function with a parameter that can reach shared memory.
   This is so for a `Lock` or a `Load` of what the body does not make itself, a use of a channel that comes from another place (also `ctx.Done()`), and a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, in the body or in a function of the program that it calls.
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
+  In the functions that a trusted function calls, also in another package, go2lean does not ask which form the wait has: each use of a package-level variable that can hold a mutex, a channel, a context, a function or an interface with one of them counts, and so does a mutex or the like that the trusted function gives to one that acquires it.
+  A comparison with `nil`, `len`, an assignment of `nil` to the variable, and an unexported `var now = time.Now` that nothing changes do not count.
+  An interface counts, since another package can put a type of its own in it, unless the variable is unexported and gets only values whose type go2lean sees, or the interface has only unexported methods.
+  A pointer to an integer counts as a mutex does if a function of the program uses a function such as `atomic.LoadInt32`.
+  Something that the body makes and gives to other code through such a variable (`cur.Store(&c)`) counts too.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
   A mutex that is a field of the writer counts as one that guards only the writer.
@@ -2316,7 +2321,8 @@ The translator knows:
   For another module go2lean knows only the types: the function can keep the argument in another argument that has a place for it;
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
-- a lock or a wait in one of these forms (issue #1183), where the caller keeps its shared memory in the model: a channel that the body takes out of a slice, a map or an interface; a function value from a package-level variable or a field; a method of an interface that a type of `sync` has; the lock of a struct that the body finds in a package-level variable; `sync.OnceFunc`, `sync.Pool`, and a loop on `ctx.Err()`; and a function of the library or of another module that waits for a goroutine of the program (an HTTP request to a server in the same program);
+- a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
   A comparison of two addresses is an input too (#1381), since two pointers to equal values are equal in the model:

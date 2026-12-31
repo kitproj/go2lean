@@ -263,7 +263,7 @@ Still to do:
 
   - two loops over one map have the same order in the model, so `First(m) == First(m)` has a proof, and is false in Go ([#953](https://github.com/kitproj/go2lean/issues/953))
 
-  - a `//lean:trusted` function that waits, in a form that go2lean does not see, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
 ### Errors
 
