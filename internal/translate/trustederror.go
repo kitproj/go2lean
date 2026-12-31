@@ -315,3 +315,124 @@ func (t *translator) embeddedTypes() map[types.Object]bool {
 	}
 	return t.embedFields
 }
+
+// The methods of the program that the library calls, and that keep the memory of an argument, or
+// give it back in an error (issues #911 and #978). The documentation of io.Writer and of
+// io.Reader says that a method must not keep it, so a program has almost none.
+
+// libraryHooks are the names of the methods with an argument that can hold memory that the library
+// calls on a value with an interface, or on one that it finds with a type assertion. The ones of
+// the interfaces that the program uses are in programGets.
+var libraryHooks = []string{"Write", "WriteAt", "WriteTo", "Read", "ReadAt", "ReadFrom",
+	"UnmarshalJSON", "UnmarshalJSONFrom", "UnmarshalText", "UnmarshalBinary", "UnmarshalXML", "UnmarshalXMLAttr", "GobDecode", "Scan", "Set",
+	"AppendText", "AppendBinary", "AppendFormat", "XORKeyStream", "CryptBlocks", "Encrypt", "Decrypt", "Seal", "Open", "Sum", "Sign",
+	"Handle", "WithAttrs", "Push", "RoundTrip", "ServeHTTP", "Exec", "ExecContext", "Query", "QueryContext", "Next", "ConvertValue", "CheckNamedValue"}
+
+// hookMethod is a method that the library can call, with what it can do with its first argument.
+type hookMethod struct {
+	name  string
+	param types.Type // or nil if it is not known
+	use   func() memUse
+}
+
+// hookMethods gives the methods of the program with a name of libraryHooks or of an interface that
+// a function of the library gets.
+func (t *translator) hookMethods() []hookMethod {
+	if t.hooks != nil {
+		return *t.hooks
+	}
+	out := []hookMethod{}
+	names := t.programGets().methods
+	hook := func(name string) bool { return names[name] || slices.Contains(libraryHooks, name) }
+	for _, m := range t.allMethods() {
+		if ps := m.Signature().Params(); ps.Len() > 0 && hook(m.Name()) {
+			out = append(out, hookMethod{funcKey(m), ps.At(0).Type(), func() memUse { return t.paramUse(m, 1) }})
+		}
+	}
+	for _, p := range t.programImports() {
+		uses := t.depModelOfPkg(p).stateUses
+		for _, key := range slices.Sorted(maps.Keys(uses)) {
+			recv, name, ok := strings.Cut(key, ".")
+			if !ok || !hook(name) || uses[key].arg == 0 {
+				continue
+			}
+			h := hookMethod{name: p.Name() + "." + key, use: func() memUse { return uses[key].arg }}
+			if tn, ok := p.Scope().Lookup(recv).(*types.TypeName); ok {
+				if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, p, name); m != nil {
+					h.param = m.Type().(*types.Signature).Params().At(0).Type()
+				}
+			}
+			out = append(out, h)
+		}
+	}
+	t.hooks = &out
+	return out
+}
+
+// hookFor gives the hookMethods that can get memory of a value of type ty and for which bad gives
+// true: the first name, and what they do.
+func (t *translator) hookFor(ty types.Type, bad func(m hookMethod, use memUse) bool) (name string, use memUse) {
+	for _, m := range t.hookMethods() {
+		if u := m.use(); bad(m, u) && (m.param == nil || t.canStore(types.NewPointer(m.param), ty, true)) {
+			if use |= u; name == "" {
+				name = m.name
+			}
+		}
+	}
+	return name, use
+}
+
+// hookUse gives the use of memory of a value of type ty that the library, or a function of another
+// package, gives to a method of the program that go2lean does not know: only what the documentation
+// of the library forbids. A Read must write its argument, and a Write must not.
+func (t *translator) hookUse(ty types.Type) memUse {
+	_, use := t.hookFor(ty, func(m hookMethod, use memUse) bool {
+		return use&(usedKeep|usedLater|usedHidden) != 0 || strings.HasSuffix(m.name, ".Write") && use&(usedWrite|usedAppend) != 0
+	})
+	return offsetUse(inError(use)) & methodUse
+}
+
+// takesHook tells if the function fn of the library gets, in the call c, a value next to the
+// argument e that can have a method of the program: an interface parameter, or a value with an
+// interface in it.
+func (t *translator) takesHook(c *ast.CallExpr, fn *types.Func, e ast.Expr) bool {
+	for j, a := range recvArgs(t, c) {
+		if a != e && (types.IsInterface(paramType(fn, c, j)) || t.interfaceIn(t.typeOf(a))) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkHooks rejects a call in translated code that gives memory to a method of the library's
+// interfaces, or to a function of the library with a value that has one, if a method of the program
+// can give the memory back in an error: the model of the error has no memory (issue #978).
+func (f *funcCtx) checkHooks() {
+	t := f.t
+	if t.paramUses == nil {
+		t.findParamUses()
+	}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn := t.callee(c)
+		if fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) || !hiding(t.typeOf(c), func() bool { return true }) {
+			return true
+		}
+		for _, e := range recvArgs(t, c) {
+			if !holdsVisible(t.typeOf(e)) || !t.takesHook(c, fn, e) {
+				continue
+			}
+			if name, _ := t.hookFor(t.typeOf(e), func(_ hookMethod, use memUse) bool { return use&usedHidden != 0 }); name != "" {
+				what := "a call of " + fn.Name() + " in a program with the method " + name + ", which can give the memory of its argument back in an error, a function or an interface"
+				t.unsupportedFix(c, what,
+					what+": the model does not see that the error and "+types.ExprString(e)+" share memory (issue #978)",
+					"Give a copy of the argument back.")
+				return true
+			}
+		}
+		return true
+	})
+}

@@ -15,3 +15,10 @@ func KeepRead(q *box, b []byte) {
 	depwrite.Fill(s, b)
 	q.b = s.b
 }
+
+//lean:trusted
+func KeepFull(q *box, b []byte) {
+	s := &source{}
+	depwrite.Full(s, b)
+	q.b = s.b
+}

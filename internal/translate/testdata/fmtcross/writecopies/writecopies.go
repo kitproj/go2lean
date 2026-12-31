@@ -4,7 +4,10 @@ package writecopies
 
 import "example.com/fmtcross/depwrite"
 
-type sink struct{ b []byte }
+type sink struct {
+	b  []byte
+	xs []int
+}
 
 func (s *sink) Write(b []byte) (int, error) { s.b = append(s.b, b...); return len(b), nil }
 
@@ -29,3 +32,6 @@ func Fill(b []byte) { depwrite.Fill(zeros{}, b) }
 
 // hold keeps its argument, and the library does not call it.
 func (s *sink) hold(b []byte) { s.b = b }
+
+// Push keeps memory of another type.
+func (s *sink) Push(xs []int) { s.xs = xs }

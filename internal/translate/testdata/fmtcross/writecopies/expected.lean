@@ -10,13 +10,14 @@ namespace writecopies
 /-- `type sink struct` -/
 structure sink where
   b : (Slice UInt8) := default
+  xs : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
 /-- `type zeros struct` -/
 structure zeros where
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func (s *sink) Write(b []byte) (int, error)` (writecopies.go:9) -/
+/-- `func (s *sink) Write(b []byte) (int, error)` (writecopies.go:12) -/
 def sink.Write (s : (Option sink)) (b : (Slice UInt8)) : GoM (Int64 × (Option Go2Lean.Err) × (Option sink)) := do
   let mut s_1 := s
   let v := b
@@ -29,7 +30,7 @@ abbrev sink.Write.spec : Prop :=
   ∀ (s : (Option sink)) (b : (Slice UInt8)),
     ⦃ True ⦄ sink.Write s b ⦃ fun _ => True ⦄
 
-/-- `func ( zeros) Read(b []byte) (int, error)` (writecopies.go:13) -/
+/-- `func ( zeros) Read(b []byte) (int, error)` (writecopies.go:16) -/
 def zeros.Read (arg0 : zeros) (b : (Slice UInt8)) : GoM (Int64 × (Option Go2Lean.Err) × (Slice UInt8)) := do
   let mut b_1 := b
   let n := b_1.len
@@ -51,7 +52,7 @@ abbrev zeros.Read.spec : Prop :=
   ∀ (arg0 : zeros) (b : (Slice UInt8)),
     ⦃ True ⦄ zeros.Read arg0 b ⦃ fun _ => True ⦄
 
-/-- `func Size(b []byte) int` (writecopies.go:21), trusted: go2lean did not translate its body. -/
+/-- `func Size(b []byte) int` (writecopies.go:24), trusted: go2lean did not translate its body. -/
 opaque Size (b : (Slice UInt8)) : GoIO Int64 :=
   placeholder "Size" fun _ => default
 
@@ -64,7 +65,7 @@ abbrev Size.spec : Prop :=
 axiom Size.trusted : Size.spec
 go_spec Size.trusted
 
-/-- `func Fill(b []byte)` (writecopies.go:28), trusted: go2lean did not translate its body. -/
+/-- `func Fill(b []byte)` (writecopies.go:31), trusted: go2lean did not translate its body. -/
 opaque Fill (b : (Slice UInt8)) : GoIO (Slice UInt8) :=
   placeholder "Fill" fun _ => default
 
@@ -77,7 +78,7 @@ abbrev Fill.spec : Prop :=
 axiom Fill.trusted : Fill.spec
 go_spec Fill.trusted
 
-/-- `func (s *sink) hold(b []byte)` (writecopies.go:31) -/
+/-- `func (s *sink) hold(b []byte)` (writecopies.go:34) -/
 def sink.hold (s : (Option sink)) (b : (Slice UInt8)) : GoM (Option sink) := do
   let mut s_1 := s
   s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with b := b })
@@ -87,5 +88,16 @@ def sink.hold (s : (Option sink)) (b : (Slice UInt8)) : GoM (Option sink) := do
 abbrev sink.hold.spec : Prop :=
   ∀ (s : (Option sink)) (b : (Slice UInt8)),
     ⦃ True ⦄ sink.hold s b ⦃ fun _ => True ⦄
+
+/-- `func (s *sink) Push(xs []int)` (writecopies.go:37) -/
+def sink.Push (s : (Option sink)) (xs : (Slice Int64)) : GoM (Option sink) := do
+  let mut s_1 := s
+  s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with xs := xs })
+  return s_1
+
+/-- The contract of `Push`. -/
+abbrev sink.Push.spec : Prop :=
+  ∀ (s : (Option sink)) (xs : (Slice Int64)),
+    ⦃ True ⦄ sink.Push s xs ⦃ fun _ => True ⦄
 
 end writecopies

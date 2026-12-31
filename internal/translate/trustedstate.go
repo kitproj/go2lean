@@ -328,7 +328,10 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 	early, any := b.endsEarly()
 	u.early, u.recovers = early, u.recovers || any
 	if fd.Recv != nil {
-		u.recv, u.arg = t.paramUse(t.funcObj(fd), 0), t.paramUse(t.funcObj(fd), 1)
+		u.recv = t.paramUse(t.funcObj(fd), 0)
+		if t.funcObj(fd).Signature().Params().Len() > 0 {
+			u.arg = t.paramUse(t.funcObj(fd), 1)
+		}
 	}
 	skip := map[ast.Expr]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {

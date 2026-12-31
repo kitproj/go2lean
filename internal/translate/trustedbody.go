@@ -75,6 +75,9 @@ const (
 	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
 	// usedCap in a body that calls the function, as nothing proves the condition there.
 	usedCapIf
+	// usedHook: the library can give it to a method of the program with a name of libraryHooks.
+	// A package that calls the function can have such methods that this one does not see.
+	usedHook
 )
 
 // usedLost is a use that go2lean does not follow.
@@ -1595,9 +1598,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		if use&usedCalls != 0 {
 			use |= t.methodUses(t.typeOf(e), true)
-			if fn.Pkg() != t.pkg {
-				use |= t.libraryArgUses()
-			}
+		}
+		if use&usedHook != 0 && fn.Pkg() != t.pkg {
+			use |= t.hookUse(t.typeOf(e))
 		}
 		if use&usedGiven != 0 {
 			use &^= usedGiven
@@ -1647,8 +1650,14 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use | usedWrite, result
 	}
-	if (len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type())) && t.takesCode(t.funcObj(b.fd).Type().(*types.Signature)) {
-		use |= usedCalls // a method that only the caller sees can get the memory
+	if !ok && t.takesHook(c, fn, e) {
+		use |= t.hookUse(t.typeOf(e)) | usedHook // io.ReadFull(r, s) gives s to r.Read
+	}
+	if len(r.calls) > 0 || recv != nil && types.IsInterface(recv.Type()) {
+		use |= usedHook
+		if t.takesCode(t.funcObj(b.fd).Type().(*types.Signature)) {
+			use |= usedCalls // a method that only the caller sees can get the memory
+		}
 	}
 	for _, m := range r.calls {
 		use |= inError(t.namedUse(m, 1)) & methodUse // a method of the program gets the memory
@@ -2090,23 +2099,6 @@ func (t *translator) methodUses(ty types.Type, known bool) (use memUse) {
 		asked[nil] = true
 	}
 	return own | use
-}
-
-// libraryArgUses gives what the methods of libraryCalls that this package sees can do with an
-// argument, other than what they must do: a Write that keeps its argument, or writes it. A
-// function of another package that gives memory to such a method does not see these (issue #911).
-func (t *translator) libraryArgUses() (use memUse) {
-	for _, m := range t.allMethods() {
-		if !libraryCalls[m.Name()] {
-			continue
-		}
-		for i := range m.Signature().Params().Len() {
-			if u := offsetUse(t.paramUse(m, i+1)); u&usedKeep != 0 || m.Name() == "Write" {
-				use |= u & methodUse
-			}
-		}
-	}
-	return use
 }
 
 // libraryCalls are the methods of a value of the program that the functions
