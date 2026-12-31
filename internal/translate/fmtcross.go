@@ -151,7 +151,7 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 						t.crossReject(sel.X, s.Recv(), what, "the receiver", pkg, called)
 					} else {
 						// d.G[Bad] of d.Mk(Bad{}): the code need not write the type.
-						t.crossMethodReject(sel.X, s.Recv(), what, "the receiver", pkg, called)
+						t.crossClosed(sel.X, s.Recv(), what, pkg, called)
 					}
 				}
 			}
@@ -294,7 +294,7 @@ func (t *translator) crossReject(at ast.Node, ty types.Type, callee, what string
 			}
 		}
 	}
-	if h.name == "" {
+	if h.name == "" || t.neverPrints(fn) {
 		return t.crossMethodReject(at, ty, callee, what, pkg, fn)
 	}
 	inside := ""

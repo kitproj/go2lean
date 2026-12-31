@@ -177,3 +177,39 @@ func (t *translator) givesMethods() bool {
 	})
 	return found
 }
+
+// neverPrints tells if fn, a function of another package, cannot print a value whose type
+// its package does not see, and cannot keep it for a later call: it calls no method of an
+// interface and gives no interface to the library, calls no function value, uses no state of
+// its package, writes no memory of a package-level variable, and runs no code after it
+// returns. A value that it gives back, puts in memory of the caller, or panics with is
+// checked where other code gets it: a print of this package, a call of another package, or
+// the state of a function with //lean:trusted (findStateUses).
+func (t *translator) neverPrints(fn *types.Func) bool {
+	if fn == nil {
+		return false
+	}
+	u := t.depModelOf(fn).stateUses[funcKey(fn.Origin())]
+	return u != nil && !u.uses && !u.held && !u.late && !u.funcs && len(u.dynamic) == 0
+}
+
+// crossClosed is crossReject for the receiver at, of a type that holds no interface: each
+// type in it, or in its type arguments, that pkg does not see counts. The code need not
+// write such a type: d.G[Bad] of d.Mk(Bad{}).
+func (t *translator) crossClosed(at ast.Node, ty types.Type, callee string, pkg *types.Package, fn *types.Func) {
+	holds := map[*types.TypeName]bool{}
+	namedIn(ty, map[types.Type]bool{}, holds)
+	var tns []*types.TypeName
+	for tn := range holds {
+		if tn.Pkg() != nil && !isStdPath(tn.Pkg().Path()) && !t.seesPackage(pkg, tn.Pkg()) {
+			tns = append(tns, tn)
+		}
+	}
+	slices.SortFunc(tns, func(a, b *types.TypeName) int { return strings.Compare(a.Id(), b.Id()) })
+	for _, tn := range tns {
+		if t.crossReject(at, tn.Type(), callee, "a type in the receiver", pkg, fn) ||
+			t.crossReject(at, types.NewPointer(tn.Type()), callee, "a pointer to a type in the receiver", pkg, fn) {
+			return
+		}
+	}
+}
