@@ -138,6 +138,32 @@ func canCall(dynamic map[string]bool, name string) bool {
 	return dynamic[anyMethod] || dynamic[name] || dynamic[libraryMethod] && libraryCalls[name]
 }
 
+// addDep adds what a function of the package p of the program does, with the use o, to the
+// use u of a function that can run it. It tells if the flags of u changed.
+func (t *translator) addDep(u *stateUse, p *types.Package, o *stateUse) bool {
+	maps.Copy(u.dynamic, o.dynamic)
+	if callsUnseen(o.dynamic) {
+		u.dynamic[anyMethod] = true
+	}
+	maps.Copy(u.hidden, o.hidden)
+	t.usesDep(u, p, o)
+	return u.addFlags(o)
+}
+
+// callsUnseen tells if a function of another package with these names in stateUse.dynamic can
+// run any method. It calls a method of an interface, and does not see each value that is in
+// it: this package can give it a value of the library, such as an *exec.Cmd, whose Run
+// calls the Write of its Stdout. The Error of an error, and what the library calls when
+// it only reads a value (libraryMethod), call only methods with such names.
+func callsUnseen(dynamic map[string]bool) bool {
+	for name := range dynamic {
+		if name != "Error" && name != libraryMethod {
+			return true
+		}
+	}
+	return false
+}
+
 // onlyNumbers tells if fn has no body and gets no value with a method, or a
 // function, that it can call: numbers, memory with only numbers, and what the
 // //lean:same_pointers line of caller permits, if caller is not nil.
@@ -230,13 +256,10 @@ func (t *translator) findStateUses() {
 					u.input = true
 					continue
 				}
-				changed = u.addFlags(o) || changed
-				maps.Copy(u.dynamic, o.dynamic)
-				maps.Copy(u.hidden, o.hidden)
-				t.usesDep(u, f.Pkg(), o)
+				changed = t.addDep(u, f.Pkg(), o) || changed
 				for _, tn := range u.given[f] {
 					u.uses = u.uses || len(o.dynamic) > 0
-					if o.dynamic[anyMethod] {
+					if callsUnseen(o.dynamic) {
 						changed = u.eff.write(tn, "*") || changed
 						u.eff.allocs[tn] = true
 					}
@@ -250,10 +273,7 @@ func (t *translator) findStateUses() {
 					continue
 				}
 				for _, o := range t.depModelOfPkg(p).stateUses {
-					changed = u.addFlags(o) || changed
-					maps.Copy(u.dynamic, o.dynamic)
-					maps.Copy(u.hidden, o.hidden)
-					t.usesDep(u, p, o)
+					changed = t.addDep(u, p, o) || changed
 				}
 			}
 			for name, ms := range methods {
@@ -271,11 +291,8 @@ func (t *translator) findStateUses() {
 				for _, p := range imports {
 					for key, o := range t.depModelOfPkg(p).stateUses {
 						if _, name, ok := strings.Cut(key, "."); ok && canCall(u.dynamic, name) {
-							changed = u.addFlags(o) || changed
 							// What the method calls can be a method of this package (issue #1713).
-							maps.Copy(u.dynamic, o.dynamic)
-							maps.Copy(u.hidden, o.hidden)
-							t.usesDep(u, p, o)
+							changed = t.addDep(u, p, o) || changed
 						}
 					}
 				}

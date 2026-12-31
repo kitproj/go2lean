@@ -2259,6 +2259,7 @@ The translator knows:
 - **A method of an interface of another package** (issues #1713 and #1718).
   The interface can hold a value of any type, also one of the standard library that the other package gives.
   So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
+  A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
   The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.

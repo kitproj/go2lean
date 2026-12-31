@@ -10,10 +10,12 @@ import (
 // A method of an interface of another package can be any code: the state can change in a
 // trusted function that calls one (issues #1713 and #1718).
 func TestDepIface(t *testing.T) {
-	dir := filepath.Join("testdata", "depiface", "use")
-	res, err := Dir(dir, Options{})
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"use", "give", "later"} {
+		dir := filepath.Join("testdata", "depiface", name)
+		res, err := Dir(dir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		golden.Check(t, dir, res.Gen, nil)
 	}
-	golden.Check(t, dir, res.Gen, nil)
 }
