@@ -970,7 +970,7 @@ func leanType(t types.Type) string {
 		return leanStateType(k)
 	}
 	if n := translate.HeapPtrElem(t); n != nil {
-		return "(Option (Ref " + typeName(n) + "))" // the element of a slice of pointers (heapinputs.go)
+		return "(Option (Ref " + typeName(n) + translate.HeapTag(n.Obj()) + "))" // the element of a slice of pointers (heapinputs.go)
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:

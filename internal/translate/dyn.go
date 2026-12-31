@@ -424,13 +424,7 @@ func (t *translator) errImplements(iface *types.Interface) (verdict, no string, 
 	// The error types of the package and of the other packages of the
 	// program.
 	errI := errorIface()
-	seen := map[*types.Package]bool{}
-	var walk func(p *types.Package) bool
-	walk = func(p *types.Package) bool {
-		if seen[p] {
-			return false
-		}
-		seen[p] = true
+	for _, p := range append([]*types.Package{t.pkg}, t.programImports()...) {
 		scope := p.Scope()
 		for _, n := range scope.Names() {
 			tn, ok := scope.Lookup(n).(*types.TypeName)
@@ -442,22 +436,13 @@ func (t *translator) errImplements(iface *types.Interface) (verdict, no string, 
 					continue
 				}
 				if types.Implements(ty, iface) {
-					return true
+					return "", "", false
 				}
 				if t.errTypeOf(ty) == tn {
 					known = append(known, fmt.Sprintf("(%q, %t)", t.sentinelID(tn), ptr == 1))
 				}
 			}
 		}
-		for _, q := range p.Imports() {
-			if t.isDep(q) && walk(q) {
-				return true
-			}
-		}
-		return false
-	}
-	if walk(t.pkg) {
-		return "", "", false
 	}
 	exit = exitErrorImplements(iface)
 	if !exit {

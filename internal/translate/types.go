@@ -20,7 +20,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	switch ty.(type) {
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		if t.containsItself(ty) {
-			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (use a field *T, as first child and next sibling, or keep the nodes in a slice or a map outside the node, with //lean:heap on T)")
+			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling)")
 		}
 	}
 	switch ty := ty.(type) {
@@ -176,7 +176,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			if n.Obj().Pkg() != t.pkg {
 				return t.heapNeeds(at, "a pointer to the //lean:heap type "+n.Obj().Name()+" of another package")
 			}
-			return "(Option (Ref " + t.typeRef(n.Obj().Name()) + "))"
+			return "(Option (" + t.heapRef(n.Obj()) + "))"
 		}
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		t.noFuncIn(ty.Elem(), at, "a pointer")

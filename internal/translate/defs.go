@@ -159,7 +159,7 @@ func (t *translator) defType(ty types.Type) (string, specKind) {
 func (t *translator) defList(ty types.Type) string {
 	if s, ok := types.Unalias(ty).(*types.Slice); ok {
 		if tn := heapPtrElem(s.Elem()); tn != nil {
-			return "_root_.List (Ref " + t.typeRef(tn.Obj().Name()) + ")"
+			return "_root_.List (" + t.heapRef(tn.Obj()) + ")"
 		}
 	}
 	return ""

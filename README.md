@@ -345,6 +345,8 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
+- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
+
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
 
 - direct sequential calls that carry state across packages of the same module and pass only values
@@ -549,7 +551,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that is imported indirectly ([#1422](https://github.com/kitproj/go2lean/issues/1422)) or that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
 
 ### Multi-package programs
 
@@ -637,7 +639,7 @@ Still to do:
 
   - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
 
-  - a write after it returns ([#906](https://github.com/kitproj/go2lean/issues/906)), also by `net/http`, which can still read a request body then ([#1544](https://github.com/kitproj/go2lean/issues/1544))
+  - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
 
   - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
 
