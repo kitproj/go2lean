@@ -222,3 +222,15 @@ func RangeValueOnly(m map[S]int) int {
 	}
 	return n
 }
+
+func lockOf(s *S) { s.mu.Lock() }
+
+// UnlockRanged is right in Go: lockOf locks the mutex, and go2lean does not see
+// a lock in another function.
+func UnlockRanged() int {
+	for _, t := range []*S{&S{n: 1}} {
+		lockOf(t)
+		t.mu.Unlock()
+	}
+	return 1
+}

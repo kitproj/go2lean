@@ -102,6 +102,15 @@ func (b *bodyFlow) textUse(e ast.Expr, flow func(*types.Var)) memUse {
 			if !b.textArg(p, e) {
 				return 0
 			}
+			if b.followText {
+				if use, ok := b.textParam(p, e); ok {
+					if use == usedText {
+						e = p
+						continue
+					}
+					return use
+				}
+			}
 			if t.info.Types[p.Fun].IsType() && !isUnsafePointer(t.typeOf(p)) || b.givesText(p, e) {
 				e = p
 				continue

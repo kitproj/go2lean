@@ -1330,7 +1330,15 @@ func (sf *sysFunc) selectStmt(s *ast.SelectStmt, index map[*ast.FuncDecl]int) {
 				}
 			}
 			before := len(sf.code)
-			dst, f := sf.dst(comm.Lhs[0], comm)
+			var dst int
+			var f func()
+			if u, isRecv := ast.Unparen(comm.Rhs[0]).(*ast.UnaryExpr); isRecv && u.Op == token.ARROW && sf.ptrTarget(u.X, comm.Lhs[0]) != nil {
+				obj := sf.ptrTarget(u.X, comm.Lhs[0])
+				dst = sf.tmp()
+				f = func() { sf.recvPtr(obj, dst, comm) }
+			} else {
+				dst, f = sf.dst(comm.Lhs[0], comm)
+			}
 			if len(sf.code) != before {
 				// The model would read it before the select.
 				sf.errorf(comm, "a case of a select with a target whose index or pointer is in shared memory (give the value to a variable first)")
@@ -1455,7 +1463,11 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	case *types.Chan:
 		// for v := range ch: receive until the channel is closed and empty.
 		dst := sf.tmp()
-		if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+		var ptr types.Object
+		if s.Key != nil {
+			ptr = sf.ptrTarget(s.X, s.Key)
+		}
+		if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" && ptr == nil {
 			dst = sf.plain(sf.obj(id), s, "a loop variable")
 		}
 		v := dst
@@ -1475,7 +1487,9 @@ func (sf *sysFunc) rangeStmt(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		sf.setLabel(top)
 		sf.emit(s, fmt.Sprintf(".recv %s %d %d", ch, dst, ok))
 		sf.jz(s, fmt.Sprintf("(.var %d)", ok), end)
-		if v != dst {
+		if ptr != nil {
+			sf.recvPtr(ptr, dst, s)
+		} else if v != dst {
 			sf.emit(s, fmt.Sprintf(".assign %d (.var %d)", v, dst))
 		}
 	case *types.Basic:
@@ -1652,6 +1666,14 @@ func (sf *sysFunc) assignStmt(s *ast.AssignStmt) {
 	// v, ok := <-ch
 	if len(s.Lhs) == 2 && len(s.Rhs) == 1 {
 		if u, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && u.Op == token.ARROW {
+			if obj := sf.ptrTarget(u.X, s.Lhs[0]); obj != nil {
+				d, flush := sf.dsts(s.Lhs[1:], s)
+				v := sf.tmp()
+				sf.emit(s, fmt.Sprintf(".recv %s %d %d", sf.expr(u.X), v, d[0]))
+				sf.recvPtr(obj, v, s)
+				flush()
+				return
+			}
 			d, flush := sf.dsts(s.Lhs, s)
 			sf.emit(s, fmt.Sprintf(".recv %s %d %d", sf.expr(u.X), d[0], d[1]))
 			sf.recvZero(u.X, d[0], d[1], s)
@@ -1840,9 +1862,9 @@ func (sf *sysFunc) assignTo(dst int, e ast.Expr, at ast.Node) {
 					sf.emit(at, fmt.Sprintf(".assign %d %s", dst, sf.expr(e)))
 					return
 				}
-				if ch, ok := t.info.Types[c].Type.Underlying().(*types.Chan); ok && flatType(ch.Elem()) {
-					// A pointer to a struct is more than one value.
-					sf.errorf(c, "a channel of pointers to structs, or of structs with a lock in them")
+				if ch, ok := t.info.Types[c].Type.Underlying().(*types.Chan); ok && flatType(ch.Elem()) && !sysPtr(ch.Elem()) {
+					// A struct with a lock is more than one value, and has no copy.
+					sf.errorf(c, "a channel of structs with a lock in them, or of pointers to structs with no field that is a number, a boolean, a string, a channel or an atomic value")
 					return
 				}
 				if ch, ok := t.info.Types[c].Type.Underlying().(*types.Chan); ok && sf.kind(ch.Elem()) != "" {

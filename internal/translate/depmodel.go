@@ -295,6 +295,10 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// givesText has each function that gives a string with shared memory (translator.givesShared),
+	// or is nil if this is not known.
+	givesText map[string]bool
+	losesText bool // sharedTexts lost a string
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// givesReader has each function (translator.givesReader).
@@ -355,6 +359,11 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
 	d.heapAny, d.guardsAny = t.ownHeapAny(), t.heapAny() != ""
+	d.givesText = map[string]bool{}
+	d.losesText = t.sharedTexts().lost != nil
+	for fn := range t.sharedTexts().gives {
+		d.givesText[funcKey(fn)] = true
+	}
 	d.jsonPure = t.jsonPurities()
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
