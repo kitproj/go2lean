@@ -486,8 +486,8 @@ func TestSharedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 4 {
-		t.Fatalf("got %d systems, want 4", len(rep.Systems))
+	if len(rep.Systems) != 8 {
+		t.Fatalf("got %d systems, want 8", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

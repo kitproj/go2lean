@@ -32,3 +32,23 @@ func Rebind() {
 		_ = v
 	}
 }
+
+type node struct{ Name string }
+
+//lean:system
+func FieldReplacement() {
+	d := &graph{Parents: map[string][]string{"t": {"a", "b"}}}
+	n := &node{Name: "t"}
+	alias := d
+	for range d.Parents[n.Name] {
+		replace(alias)
+	}
+}
+
+//lean:system
+func IndirectKey() {
+	d := &graph{Parents: map[string][]string{}}
+	nodes := map[string]*node{}
+	for range d.Parents[nodes["x"].Name] {
+	}
+}
