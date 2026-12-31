@@ -31,7 +31,9 @@ A sort that is not stable (`sort.Slice`, `slices.SortFunc`) can put equal
 elements in any order. Its result is opaque, with a proved permutation
 and ordering guarantee. The compiled witness agrees with Go's insertion
 sort on at most 12 elements under a strict weak order. Larger inputs and
-invalid orders are marked as unknown when executing the witness.
+invalid orders are marked as unknown when executing the witness. The result
+of a stable sort is the merge sort under a strict weak order, and an opaque
+permutation for any other comparator (#1743).
 For either kind of sort, a failed all-pairs check leaves it unknown whether
 Go encounters the failing comparison at all (#668).
 -/
@@ -265,15 +267,6 @@ private def partialSortResult (stable : Bool) (a : Slice α) (lt : α → α →
   let r ← partialSort stable a lt
   pure r.val
 
-/-- Model for stable sorts with a total comparator on the two elements. -/
-def sortBy (a : Slice α) (lt : α → α → GoM Bool) : GoM (Slice α) :=
-  match checkPairs lt a.data.toList with
-  | .error _ => partialSortResult true a lt
-  | .ok () =>
-    pure ⟨(a.data.toList.mergeSort (leOf lt)).toArray, by
-      simp only [List.size_toArray, List.length_mergeSort, Array.length_toList]
-      exact a.size_lt⟩
-
 theorem leOf_trans (lt : α → α → GoM Bool) (h : IsSWO (fun x y => ltb lt x y = true)) :
     ∀ x y z, leOf lt x y = true → leOf lt y z = true → leOf lt x z = true := by
   intro x y z h1 h2
@@ -297,6 +290,46 @@ theorem sortBy_pairwise (lt : α → α → GoM Bool) (h : IsSWO (fun x y => ltb
     (l : List α) : (l.mergeSort (leOf lt)).Pairwise (fun x y => leOf lt x y = true) :=
   List.pairwise_mergeSort (leOf_trans lt h) (leOf_total lt h) l
 
+/-- The elements of `xs`, which a merge sort made, each with the number of
+its class: an element that is not more than the one before it is in the same
+class. -/
+private def ranked (lt : α → α → GoM Bool) (n : Nat) : List α → List (α × Nat)
+  | [] => []
+  | [x] => [(x, n)]
+  | x :: y :: xs => (x, n) :: ranked lt (if ltb lt x y then n + 1 else n) (y :: xs)
+
+/-- `lt` is a strict weak order on the elements of `xs`: it compares the
+classes of `ranked`. Only the compiled witnesses of `stableResult` and
+`unstableResult` use it, so that a result counts as exact only if the callback
+keeps the order contract. -/
+private def isOrderOn (xs : List α) (lt : α → α → GoM Bool) : Bool :=
+  let r := ranked lt 0 (xs.mergeSort (leOf lt))
+  r.all fun p => r.all fun q => ltb lt p.1 q.1 == decide (p.2 < q.2)
+
+/-- The result of Go's stable sorts for a `less` that returns on each pair. If
+`less` is a strict weak order, there is one stable sorted permutation, and the
+merge sort gives it. If not, the result depends on the pairs that Go compares
+(insertion sort of blocks of 20, then `symMerge`), and a proof knows only that
+it is a permutation (#1743). The witness is for execution only.
+[Go 1.24.11, sort/zsortfunc.go:335–357](https://github.com/golang/go/blob/go1.24.11/src/sort/zsortfunc.go#L335-L357) -/
+opaque stableResult (a : Slice α) (lt : α → α → GoM Bool) :
+    { l : List α // l.Perm a.data.toList ∧
+        (IsSWO (fun x y => ltb lt x y = true) → l = a.data.toList.mergeSort (leOf lt)) } :=
+  let result : { l : List α // l.Perm a.data.toList ∧
+        (IsSWO (fun x y => ltb lt x y = true) → l = a.data.toList.mergeSort (leOf lt)) } :=
+    ⟨a.data.toList.mergeSort (leOf lt), List.mergeSort_perm _ _, fun _ => rfl⟩
+  if isOrderOn a.data.toList lt then result else placeholder "stableOrder" (fun _ => result)
+
+/-- Model for stable sorts with a total comparator on the two elements. -/
+def sortBy (a : Slice α) (lt : α → α → GoM Bool) : GoM (Slice α) :=
+  match checkPairs lt a.data.toList with
+  | .error _ => partialSortResult true a lt
+  | .ok () =>
+    let result := stableResult a lt
+    pure ⟨result.val.toArray, by
+      rw [List.size_toArray, result.property.1.length_eq, Array.length_toList]
+      exact a.size_lt⟩
+
 /-- The spec of `sortBy`: the result is a permutation, and if `lt` is a strict
 weak order, it is sorted; if also the sort is stable, equal elements keep their
 order (`stable`). -/
@@ -310,9 +343,13 @@ theorem sortBy_spec [Inhabited α] (a : Slice α) (lt : α → α → GoM Bool) 
   apply triple_of
   intro h
   refine ⟨_, by simp only [sortBy, checkPairs_ok lt _ h]; rfl, ?_⟩
-  refine ⟨by simp [Slice.size_eq], by simpa using List.mergeSort_perm _ _, fun hswo p q hpq => ?_, fun hswo x y hxy hlt => ?_⟩
+  have len := (stableResult a lt).property.1.length_eq
+  rw [Array.length_toList] at len
+  refine ⟨by simp [Slice.size_eq, len], by simpa using (stableResult a lt).property.1, fun hswo p q hpq => ?_, fun hswo x y hxy hlt => ?_⟩
   · have hs := sortBy_pairwise lt hswo a.data.toList
     have hlen : (a.data.toList.mergeSort (leOf lt)).length = a.data.size := by simp
+    have hres := (stableResult a lt).property.2 hswo
+    simp only [hres] at hpq ⊢
     simp only [Slice.size_eq, List.size_toArray, hlen] at hpq
     have hp : p.toNat < (a.data.toList.mergeSort (leOf lt)).length := by rw [hlen]; omega
     have hq : q.toNat < (a.data.toList.mergeSort (leOf lt)).length := by rw [hlen]; omega
@@ -324,7 +361,7 @@ theorem sortBy_spec [Inhabited α] (a : Slice α) (lt : α → α → GoM Bool) 
       simpa using this
     · have h := (List.pairwise_iff_getElem.mp hs) p.toNat q.toNat hp hq (by omega)
       simpa [leOf] using h
-  · skip
+  · simp only [(stableResult a lt).property.2 hswo]
     exact List.pair_sublist_mergeSort (leOf_trans lt hswo) (leOf_total lt hswo)
       (by simpa [leOf] using hlt) hxy
 
@@ -377,14 +414,6 @@ quantifier gives such an index (`Int64.ofInt k`). -/
 @[simp, go_simp] theorem compare_nonneg_iff [GoOrdered β] (x y : β) : 0 ≤ (compare x y).toInt ↔ ¬ x < y := by
   rw [← Int.not_lt, compare_lt_iff]
 
-/-- Check the strict weak order on the actual elements for the small
-insertion-sort case. The compiled witness must not count as exact when
-the callback breaks the order contract. -/
-private def smallSortKnown (xs : List α) (lt : α → α → GoM Bool) : Bool :=
-  xs.length ≤ 12 && xs.all fun x => xs.all fun y =>
-    !(ltb lt x y && ltb lt y x) &&
-      (ltb lt y x || xs.all fun z => ltb lt z y || !ltb lt z x)
-
 /-- Go's unstable sorts do not promise a tie order. Even unfolding
 `sortSlice` must only expose a permutation, sorted under a strict weak
 order. The witness is for execution only. Above the insertion-sort cutoff,
@@ -399,7 +428,7 @@ opaque unstableResult (a : Slice α) (lt : α → α → GoM Bool) :
           l.Pairwise (fun x y => leOf lt x y = true)) } :=
     ⟨a.data.toList.mergeSort (leOf lt), List.mergeSort_perm _ _,
       fun hs => sortBy_pairwise lt hs _⟩
-  if smallSortKnown a.data.toList lt then result else placeholder "unstableOrder" (fun _ => result)
+  if a.data.toList.length ≤ 12 && isOrderOn a.data.toList lt then result else placeholder "unstableOrder" (fun _ => result)
 
 private def unstableSort (a : Slice α) (lt : α → α → GoM Bool) : GoM (Slice α) :=
   match checkPairs lt a.data.toList with
@@ -444,7 +473,7 @@ theorem sortSliceStable_perm_of_return {a r : Slice α} {lt : α → α → GoM 
   split at h
   · exact partialSortResult_perm h
   · cases h
-    simpa using List.mergeSort_perm a.data.toList (leOf lt)
+    simpa using (stableResult a lt).property.1
 
 /-- `sort.Slice`: the result is a permutation of `a`, and if `less` is a strict
 weak order, it is sorted: no element is less than an element before it. The
@@ -573,9 +602,9 @@ theorem sortSliceStable_result (a : Slice α) (lt : α → α → GoM Bool)
   apply triple_of
   intro hp
   refine ⟨_, by simp only [sortSliceStable, sortBy, checkPairs_ok lt _ hp]; rfl,
-    by simp, ?_⟩
+    by simp [(stableResult a lt).property.2 hswo], ?_⟩
   intro keep hk
-  simp only
+  simp only [(stableResult a lt).property.2 hswo]
   have hs : (a.data.toList.filter keep).Pairwise (fun x y => leOf lt x y = true) := by
     apply List.pairwise_of_forall_mem_list
     intro x hx y hy
