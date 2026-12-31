@@ -53,11 +53,15 @@ func (t *translator) sysTextFunc(c *ast.CallExpr) string {
 }
 
 // sysBuildsText says that a function of the program builds a text, or asks for
-// a boolean about one.
-func (t *translator) sysBuildsText(order []*ast.FuncDecl) bool {
+// a boolean about one. The calls and
+// the sums of skip do not count, but those inside them do.
+func (t *translator) sysBuildsText(order []*ast.FuncDecl, skip map[ast.Expr]bool) bool {
 	found := false
 	for _, fd := range order {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if e, ok := n.(ast.Expr); ok && skip[e] {
+				return true
+			}
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {

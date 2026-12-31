@@ -97,13 +97,100 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 			if fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 				return false // stateUses follows it
 			}
+			if name := fn.FullName(); name == "maps.DeleteFunc" || name == "maps.EqualFunc" {
+				return !b.eachEntry(n) // the order of the calls
+			}
 			if c := b.callOf(n); c != nil && !t.otherModule(fn.Pkg()) && t.modelsCall(c) {
 				return false // inputCall has the inputs of the models
+			}
+			if fn.Pkg().Path() == "fmt" && b.callOf(n) == nil {
+				return true // f := fmt.Sprint: go2lean does not see what a call of f prints
 			}
 			return !t.isSameStd(fn) && !b.sortedKeys(n)
 		}
 	}
 	return false
+}
+
+// eachEntry tells if id names a function of package maps in a call with a function literal that
+// does the same for each entry, in each order. It assigns only variables of its own, uses no
+// memory from outside (the map changes while maps.DeleteFunc runs), cannot panic (the order says
+// what is done before the panic), has no loop, and calls nothing but conversions, len and
+// functions of the library that only read.
+func (b *bodyFlow) eachEntry(id *ast.Ident) bool {
+	t := b.t
+	c := b.callOf(id)
+	if c == nil {
+		return false
+	}
+	lit, ok := ast.Unparen(c.Args[len(c.Args)-1]).(*ast.FuncLit)
+	if !ok {
+		return false
+	}
+	own := func(o types.Object) bool { return lit.Pos() <= o.Pos() && o.Pos() < lit.End() }
+	assigns := func(e ast.Expr) bool {
+		x, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && (x.Name == "_" || own(t.info.ObjectOf(x)))
+	}
+	calls := func(c *ast.CallExpr) bool {
+		if tv := t.info.Types[c.Fun]; tv.IsType() {
+			_, array := tv.Type.Underlying().(*types.Array) // it panics for a short slice
+			_, ptr := tv.Type.Underlying().(*types.Pointer)
+			return !array && !ptr
+		}
+		fn := t.callee(c)
+		if fn == nil || fn.Pkg() == nil {
+			return isBuiltinCall(t.info, c, "len")
+		}
+		return slices.Contains([]string{"strings", "strconv", "unicode", "unicode/utf8", "cmp"}, fn.Pkg().Path()) && fn.Signature().Recv() == nil &&
+			pureStdFuncs[fn.Pkg().Path()+"."+fn.Name()] && !panicStd[fn.Pkg().Path()+"."+fn.Name()] || fn.Pkg().Path() == "cmp"
+	}
+	same := true
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case nil, *ast.BlockStmt, *ast.IfStmt, *ast.ReturnStmt, *ast.CaseClause, *ast.ExprStmt, *ast.DeclStmt, *ast.GenDecl, *ast.ValueSpec,
+			*ast.BasicLit, *ast.ParenExpr, *ast.ArrayType, *ast.MapType, *ast.StructType, *ast.FieldList, *ast.Field, *ast.InterfaceType:
+		case *ast.Ident:
+			if v, ok := t.info.Uses[n].(*types.Var); ok && !v.IsField() {
+				same = same && (own(v) || !holdsVisible(v.Type()))
+			}
+		case *ast.SelectorExpr:
+			s := t.info.Selections[n]
+			same = same && (s == nil || !s.Indirect())
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				same = same && assigns(l)
+			}
+			same = same && n.Tok != token.QUO_ASSIGN && n.Tok != token.REM_ASSIGN && n.Tok != token.SHL_ASSIGN && n.Tok != token.SHR_ASSIGN
+		case *ast.IncDecStmt:
+			same = same && assigns(n.X)
+		case *ast.SwitchStmt:
+			same = same && (n.Tag == nil || !holdsIface(t.typeOf(n.Tag)))
+		case *ast.BinaryExpr:
+			switch n.Op {
+			case token.QUO, token.REM, token.SHL, token.SHR:
+				v := t.info.Types[n.Y].Value // a zero or a negative one does not compile
+				same = same && (v != nil || t.info.Types[n].Value != nil || isFloat(t.typeOf(n)) && n.Op == token.QUO)
+			case token.EQL, token.NEQ:
+				same = same && (isNil(t.info, n.X) || isNil(t.info, n.Y) || !holdsIface(t.typeOf(n.X)) && !holdsIface(t.typeOf(n.Y)))
+			}
+		case *ast.UnaryExpr:
+			same = same && n.Op != token.AND && n.Op != token.ARROW
+		case *ast.CallExpr:
+			same = same && calls(n)
+		default: // a loop, an index, a slice expression, a type assertion, a literal, ...
+			same = false
+		}
+		return same
+	})
+	return same
+}
+
+// holdsIface tells if == of two values of type ty can panic: an interface can have a value that
+// cannot be compared.
+func holdsIface(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isTypeParam(ty) || types.IsInterface(ty) })
+	return found
 }
 
 // showsEmpty are the functions of the standard library, except reflect and fmt,
@@ -413,6 +500,8 @@ func (b *bodyFlow) comparesAddress(n ast.Node) bool {
 			switch {
 			case fn.FullName() == "errors.Is" && len(n.Args) == 2 && t.addressesIn(n.Args[0], n.Args[1]):
 				return true
+			case fn.FullName() == "reflect.DeepEqual" && slices.ContainsFunc(n.Args, func(e ast.Expr) bool { return holdsNaN(t.typeOf(e)) }):
+				return true // equal addresses are equal, also with a NaN behind them
 			case strings.HasPrefix(fn.FullName(), "(*sync.Map).") && holdsAddress(t.typeOf(n.Args[0])):
 				return true // a key
 			}
@@ -431,6 +520,22 @@ func (b *bodyFlow) comparesAddress(n ast.Node) bool {
 		return t.addressKeys(t.info.TypeOf(n.(ast.Expr)))
 	}
 	return false
+}
+
+// holdsNaN tells if a value of type ty can have a NaN, or a function, behind an address.
+func holdsNaN(ty types.Type) bool {
+	memory, nan := false, false
+	typesIn(ty, func(ty types.Type) {
+		switch u := ty.Underlying().(type) {
+		case *types.Pointer, *types.Slice, *types.Map:
+			memory = true
+		case *types.Interface, *types.Signature:
+			memory, nan = true, true
+		case *types.Basic:
+			nan = nan || u.Info()&(types.IsFloat|types.IsComplex) != 0
+		}
+	})
+	return memory && nan
 }
 
 // addressesIn tells if x == y can compare two addresses that the model does not have.
@@ -773,6 +878,11 @@ func (b *bodyFlow) anyOrder(n *ast.RangeStmt) bool {
 	t := b.t
 	key, _ := n.Key.(*ast.Ident)
 	fine, memory := true, false
+	if n.Tok == token.ASSIGN {
+		for _, l := range []ast.Expr{n.Key, n.Value} {
+			fine = fine && (l == nil || isIdent(l) && ast.Unparen(l).(*ast.Ident).Name == "_") // else the last entry
+		}
+	}
 	ops := map[types.Object]token.Token{}
 	// adds records x op= …: with two operators the order can change x.
 	adds := func(x ast.Expr, op token.Token) {

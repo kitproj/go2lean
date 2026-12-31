@@ -46,6 +46,7 @@ type httpRun struct {
 	values []types.Object                     // the new variables with a string, a number or a boolean
 	finds  map[*ast.AssignStmt]*ast.IndexExpr // the lookups of a node
 	uses   []types.Object                     // the nodes that it reads
+	path   ast.Expr                           // e of f, err := os.Open(e), or nil
 }
 
 // httpHandlerReads finds the reads of a handler.
@@ -110,7 +111,33 @@ func (h *httpHandlerReads) read(list []ast.Stmt) *httpRun {
 		r.list = list[:1]
 		return r
 	}
+	if e := h.path(list[0]); e != nil {
+		r.list, r.path = list[:1], e
+		if root := h.root(e); h.isNode(root) {
+			r.uses = append(r.uses, root)
+		}
+		return r
+	}
 	return h.section(r, list)
+}
+
+// path gives e of f, err := os.Open(e), for a string e of captured memory or of
+// a node. The open is not a part of a section: it can wait.
+func (h *httpHandlerReads) path(st ast.Stmt) ast.Expr {
+	a, ok := st.(*ast.AssignStmt)
+	if !ok || len(a.Rhs) != 1 {
+		return nil
+	}
+	c, ok := ast.Unparen(a.Rhs[0]).(*ast.CallExpr)
+	if !ok || len(c.Args) != 1 || !isPkgFunc(h.t.info, c, "os", "Open") || h.root(c.Args[0]) == nil {
+		return nil
+	}
+	return c.Args[0]
+}
+
+func (h *httpHandlerReads) isNode(obj types.Object) bool {
+	_, node := h.nodes[obj]
+	return node
 }
 
 // one adds x := e or n, ok := m[k] to the read r.
@@ -316,6 +343,8 @@ func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int
 			for _, st := range r.list {
 				if a, ok := st.(*ast.AssignStmt); ok && r.finds[a] != nil {
 					sf.anyNode(a, r.finds[a])
+				} else if r.path != nil {
+					sf.emit(st, fmt.Sprintf(".assign %d %s", sf.tmp(), sf.expr(r.path)))
 				} else {
 					sf.stmt(st, index)
 				}
