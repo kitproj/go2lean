@@ -693,26 +693,13 @@ func (t *translator) interfaceMethod(name string) bool {
 				add(tv.Type)
 			}
 		}
-		seen := map[*types.Package]bool{}
-		var scan func(p *types.Package)
-		scan = func(p *types.Package) {
-			if seen[p] {
-				return
-			}
-			seen[p] = true
-			if p != t.pkg && !t.isDep(p) {
-				return
-			}
+		for _, p := range append([]*types.Package{t.pkg}, t.programImports()...) {
 			for _, n := range p.Scope().Names() {
 				if tn, ok := p.Scope().Lookup(n).(*types.TypeName); ok {
 					add(tn.Type())
 				}
 			}
-			for _, q := range p.Imports() {
-				scan(q)
-			}
 		}
-		scan(t.pkg)
 	}
 	return t.ifaceNames[name]
 }

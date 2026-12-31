@@ -222,7 +222,7 @@ func (t *translator) findStateUses() {
 			if len(u.dynamic) > 0 {
 				imports := imports
 				if b.r != nil {
-					imports = t.allDeps()
+					imports = t.programImports()
 				}
 				for _, p := range imports {
 					for key, o := range t.depModelOfPkg(p).stateUses {
@@ -849,26 +849,12 @@ func (t *translator) takesInterface(c *ast.CallExpr) bool {
 }
 
 // programImports gives the packages of the program that the package imports,
-// also through another one.
+// also through another one, and also one that only a body names (importsOf, issue #1422).
 func (t *translator) programImports() []*types.Package {
 	if t.progImports != nil {
 		return *t.progImports
 	}
-	out := []*types.Package{}
-	seen := map[*types.Package]bool{}
-	var walk func(p *types.Package)
-	walk = func(p *types.Package) {
-		for _, q := range p.Imports() {
-			if !seen[q] {
-				seen[q] = true
-				if t.isDep(q) {
-					out = append(out, q)
-					walk(q)
-				}
-			}
-		}
-	}
-	walk(t.pkg)
+	out := slices.DeleteFunc(slices.Clone(t.importsOf(t.pkg)), func(p *types.Package) bool { return !t.isDep(p) })
 	out = slices.Clip(out)
 	t.progImports = &out
 	return out

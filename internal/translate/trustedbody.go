@@ -583,7 +583,7 @@ func (t *translator) errorHolds(param types.Type) bool {
 func (t *translator) stdErrorHolds(param types.Type) bool {
 	src := t.memPlaces(param)
 	for _, p := range append(t.programImports(), t.pkg) {
-		for _, q := range p.Imports() {
+		for _, q := range t.directImports(p) {
 			if !isStdPath(q.Path()) {
 				continue
 			}

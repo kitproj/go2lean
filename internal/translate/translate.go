@@ -569,6 +569,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
 	t := &translator{
+		imp:     conf.Importer,
 		csv:     newCsvInfo(),
 		json:    newJsonInfo(),
 		flagMut: newFlagMutInfo(),
@@ -628,6 +629,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	imp        types.Importer         // reads the packages that the package imports, directly or not
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
