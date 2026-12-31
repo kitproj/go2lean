@@ -242,6 +242,20 @@ The caller then has two names for the memory, `p` and `v.f`, and go2lean knows i
 The three statements must follow each other, `v` must be the new struct, `f` a field of it, and `p` and `x` variables.
 In other forms a write through one of the two names after the store is an error.
 
+**The address of a variable that nothing uses again (#1566).** `o.level = &l`, `v, err := parse(s); p := &v; return p, err`, `&Stamp{at: &at}` and `append(ps, &n)` give the memory of a variable to a pointer.
+If nothing else uses the variable after that, go2lean reads `o.level = &l` as `lNew := new(Level); *lNew = l; o.level = lNew`: only the pointer names the memory, so nobody can see that it is new.
+The model then has the name `lNew`, or the name of the pointer in `p := &v`.
+What the variable holds follows the other rules: with `v := V{items: items}; h.v = &v` the caller still has a second name for the items.
+The address must be a value that a statement in a block assigns or returns, a value of a literal there, or an argument that an `append` there adds. The variable is a local or a parameter.
+It is an error, as before, if:
+
+- the variable has another use in the statement, or below it in the function;
+- a function literal inside the function that declares the variable uses it;
+- something else can have its address: `&v`, `&v.f`, `v[:]` of an array, or a call of a method with a pointer receiver (`v.Init()`);
+- a loop has the statement in it and not the variable, or the variable is one of the `for` or `range` itself;
+- the variable is a named result, or the function has a `goto`;
+- the value holds a lock, an atomic or a `strings.Builder`, which Go does not permit to copy.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
@@ -2138,7 +2152,7 @@ The translator rejects the code where two pointers to the same value can both be
 - in a `//lean:trusted` function, in a function literal, and in a package with a `//lean:system` function: each copy of a pointer in a function that writes through a pointer, other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`,
 - a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
 - two arguments of a call that can be the same memory, where the call writes one of them,
-- the address of a variable (`&x`), other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
+- the address of a variable (`&x`) that the function uses again, other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
 
 A cycle cannot be built.
 
