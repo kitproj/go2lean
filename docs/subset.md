@@ -1054,8 +1054,11 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
   - it is an unexported struct, and no variable, no other type and no exported function has it in its type;
   - code that go2lean does not prove (a function that is left out, a `//lean:trusted` function, a function literal, a `go` or a `defer` statement) only reads its fields and calls its methods;
+  - a function that can make such an `error` and has a `//lean:requires` is only called directly, by code that go2lean proves. Other code could break the line. So it is also not a function value, and not an exported method;
+  - the condition uses only the fields of the value, constants and builtins, and not a variable or a function;
   - no package-level variable gets a value from code that can make such an `error`, and no `init` function runs such code;
   - a value of it does not go to a function of another package (such as `fmt.Sprint(w)`; its text `w.Error()` can), to another interface than `error`, or to a type parameter.
+  - another package that calls a function that can make such an `error` does not translate yet.
   A value of the type can be an `error` (a return, an assignment, an argument), and `fmt` prints the text of its `Error` method.
 - **Error types of other packages.** A named string type of another package of the program, such as `lz4errors.Error`, is an error type here if the model of that package has it as one.
   Its values can be an `error`, a target of `errors.Is`, an operand of `==`, and the type can be the target of `errors.As`.

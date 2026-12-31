@@ -30,6 +30,10 @@ import (
 // check. So the type must be unexported, no declaration that another package
 // can use may give a value of it away, and code of the package that go2lean
 // does not prove may only read the fields of a value and call its methods.
+//
+// A proof that a function makes only good values holds under its
+// //lean:requires. Code that go2lean does not prove can break them, so it must
+// not name such a function (errCondUnproved).
 
 // errCondLines gives the //lean:requires lines of the Error and Unwrap methods
 // of tn that say more than that the receiver is not nil.
@@ -179,7 +183,148 @@ func (t *translator) findErrCondProblem(tn *types.TypeName) string {
 			}
 		}
 	}
+	if why := t.errCondReads(tn); why != "" {
+		return why
+	}
+	if why := t.errCondUnproved(tn); why != "" {
+		return why
+	}
 	return t.errCondStart()
+}
+
+// errCondReads tells which name in the condition of tn is not of the value, or
+// "". The condition is checked where the value becomes an error, and it must be
+// true when the method runs. So it must not read a variable of the package.
+func (t *translator) errCondReads(tn *types.TypeName) string {
+	for _, m := range []string{"Error", "Unwrap"} {
+		fd := t.methodDecl(tn, m)
+		if fd == nil {
+			continue
+		}
+		recv := ""
+		if len(fd.Recv.List[0].Names) == 1 {
+			recv = fd.Recv.List[0].Names[0].Name
+		}
+		file := t.pkg.Scope().Innermost(fd.Pos())
+		for _, d := range t.directives(fd.Doc) {
+			if d.kind != "requires" {
+				continue
+			}
+			for _, at := range identRE.FindAllStringIndex(d.text, -1) {
+				name := d.text[at[0]:at[1]]
+				if name == recv || strings.HasSuffix(strings.TrimSpace(d.text[:at[0]]), ".") {
+					continue
+				}
+				o := t.pkg.Scope().Lookup(name)
+				if o == nil && file != nil {
+					_, o = file.LookupParent(name, token.NoPos)
+				}
+				switch o.(type) {
+				case *types.Var, *types.Func, *types.PkgName:
+					return "the condition of " + m + " uses " + name + ", and it can say only what the fields of the value are"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// errCondUnproved tells where code that go2lean does not prove can call a
+// function that makes an error of the type tn, or of another with a condition,
+// and that has a //lean:requires, or "". The proof of the function covers only the
+// calls that keep to the lines, and the proof of each caller shows that it does.
+// A function value can be called by any code.
+func (t *translator) errCondUnproved(tn *types.TypeName) string {
+	makes := t.taintFrom(t.convertsErrCond, func(types.Object) bool { return false })
+	needs := map[types.Object]bool{}
+	why := ""
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		if !makes[fn] || !docHas(fd.Doc, "//lean:requires") {
+			return
+		}
+		needs[fn] = true
+		if fd.Recv != nil && fd.Name.IsExported() && why == "" {
+			why = fmt.Sprintf("the method %s can make one and has a //lean:requires, and code with no proof can call it through an interface (%s)", fd.Name.Name, t.shortPos(fd.Pos()))
+		}
+	})
+	if why != "" || len(needs) == 0 {
+		return why
+	}
+	for _, file := range t.files {
+		for _, d := range file.Decls {
+			fd, _ := d.(*ast.FuncDecl)
+			var stack []ast.Node
+			hidden := 0
+			called := map[ast.Node]bool{} // the names of the functions that a checked call calls
+			ast.Inspect(d, func(n ast.Node) bool {
+				if n == nil {
+					if hides(stack[len(stack)-1]) {
+						hidden--
+					}
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				stack = append(stack, n)
+				if hides(n) {
+					hidden++
+				}
+				if c, ok := n.(*ast.CallExpr); ok && fd != nil && t.provedFunc(fd) && hidden == 0 {
+					fun := ast.Unparen(c.Fun)
+					switch x := fun.(type) {
+					case *ast.IndexExpr:
+						fun = x.X
+					case *ast.IndexListExpr:
+						fun = x.X
+					}
+					if id := identOf(fun); id != nil {
+						fn, ok := t.info.Uses[id].(*types.Func)
+						called[id] = ok && (fn.Signature().Recv() == nil || !types.IsInterface(fn.Signature().Recv().Type()))
+					}
+				}
+				if why != "" || called[n] {
+					return true
+				}
+				for _, u := range t.capUsesIn(n) {
+					if needs[u] {
+						why = fmt.Sprintf("%s can make one and has a //lean:requires, and code with no proof, or a function value, can call it (%s)", u.Name(), t.shortPos(n.Pos()))
+					}
+				}
+				return true
+			})
+		}
+	}
+	return why
+}
+
+// provedFunc tells if go2lean proves the body of fd.
+func (t *translator) provedFunc(fd *ast.FuncDecl) bool {
+	return !docHas(fd.Doc, "//lean:trusted") && (t.scope.strict || t.scope.reach[t.funcObj(fd)])
+}
+
+// convertsErrCond tells if the code n uses a value of a type with a condition
+// other than to read a field, to call a method or to compare it with nil: only
+// such a use can turn the value into an error.
+func (t *translator) convertsErrCond(n ast.Node) (found bool) {
+	if len(t.errCondTypes()) == 0 {
+		return false
+	}
+	plain := map[ast.Expr]bool{}
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			plain[n.X] = true
+		case *ast.BinaryExpr:
+			if t.info.Types[n.X].IsNil() || t.info.Types[n.Y].IsNil() {
+				plain[n.X], plain[n.Y] = true, true
+			}
+		}
+		if e, ok := n.(ast.Expr); ok && !found && !plain[e] {
+			tv, ok := t.info.Types[e]
+			found = ok && tv.IsValue() && t.errCondIn(tv.Type) != nil
+		}
+		return !found
+	})
+	return found
 }
 
 // errCondStart tells which code that runs when the package starts can make an
@@ -252,11 +397,7 @@ func (t *translator) errCondGiven(tn *types.TypeName) string {
 // cannot check, or "".
 func (t *translator) errCondUse(tn *types.TypeName, d ast.Decl) string {
 	fd, isFunc := d.(*ast.FuncDecl)
-	proved := false
-	if isFunc && fd.Body != nil {
-		fn := t.funcObj(fd)
-		proved = !docHas(fd.Doc, "//lean:trusted") && (t.scope.strict || t.scope.reach[fn])
-	}
+	proved := isFunc && fd.Body != nil && t.provedFunc(fd)
 	at := func(n ast.Node, what string) string {
 		p := t.fset.Position(n.Pos())
 		return fmt.Sprintf("%s (%s:%d)", what, filepath.Base(p.Filename), p.Line)
