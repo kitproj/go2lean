@@ -35,7 +35,7 @@ instance : ErrType w where
   unwrap x := none
 
 /-- The values of `w` for which `Error` and `Unwrap` do not panic (their `//lean:requires`). The model checks it where a value becomes an `error`. -/
-abbrev w.errOk (x : w) : Prop :=
+abbrev w.errType_ok (x : w) : Prop :=
   (fun w_1 : Option w => (w_1 ≠ none) ∧ (((w_1.getD default).cause) ≠ none)) (some x)
 
 @[simp, go_simp] theorem w.errType_name : ErrType.name w = "local:errcond.w" := rfl

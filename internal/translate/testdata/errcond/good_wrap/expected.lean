@@ -44,7 +44,7 @@ instance : ErrType w where
   unwrap x := (w.Unwrap (some x)).valueD none
 
 /-- The values of `w` for which `Error` and `Unwrap` do not panic (their `//lean:requires`). The model checks it where a value becomes an `error`. -/
-abbrev w.errOk (x : w) : Prop :=
+abbrev w.errType_ok (x : w) : Prop :=
   (fun w_1 : Option w => (w_1 ≠ none) ∧ (((w_1.getD default).cause) ≠ none)) (some x) ∧ (fun w_1 : Option w => (w_1 ≠ none) ∧ (((w_1.getD default).msg) ≠ (default : GoString))) (some x)
 
 @[simp, go_simp] theorem w.errType_name : ErrType.name w = "local:errcond.w" := rfl
@@ -57,7 +57,7 @@ abbrev w.errOk (x : w) : Prop :=
 
 /-- `func Wrap(e error) error` (input.go:16) -/
 def Wrap (e : (Option Go2Lean.Err)) : GoM (Option Go2Lean.Err) := do
-  return (← toErrIf w.errOk toErrPtr ({ cause := e, msg := (GoString.ofList [120]) } : w))
+  return (← toErrIf w.errType_ok toErrPtr ({ cause := e, msg := (GoString.ofList [120]) } : w))
 
 /-- The contract of `Wrap`. -/
 abbrev Wrap.spec : Prop :=

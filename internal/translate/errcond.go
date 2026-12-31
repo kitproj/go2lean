@@ -417,7 +417,7 @@ func isErrorsAsTarget(info *types.Info, u *ast.UnaryExpr, parent ast.Node) bool 
 	return ok && fn.FullName() == "errors.As"
 }
 
-// errPre is the precondition of a method, for errOk: its Lean text, and the
+// errPre is the precondition of a method, for errType_ok: its Lean text, and the
 // names of the parameters in it.
 type errPre struct {
 	Params []string

@@ -897,7 +897,7 @@ func (t *translator) errTypeInstance(tn *types.TypeName) string {
 			}
 			conds = append(conds, "(fun "+t.errPre[fn].Params[0]+" : "+recvLean(name, t.recvArg(tn, m))+" => "+t.errPre[fn].Pre+") "+t.recvArg(tn, m))
 		}
-		fmt.Fprintf(&b, "\n/-- The values of `%s` for which `Error` and `Unwrap` do not panic (their `//lean:requires`). The model checks it where a value becomes an `error`. -/\nabbrev %s.errOk (x : %s) : Prop :=\n  %s\n", tn.Name(), name, name, strings.Join(conds, " ∧ "))
+		fmt.Fprintf(&b, "\n/-- The values of `%s` for which `Error` and `Unwrap` do not panic (their `//lean:requires`). The model checks it where a value becomes an `error`. -/\nabbrev %s.errType_ok (x : %s) : Prop :=\n  %s\n", tn.Name(), name, name, strings.Join(conds, " ∧ "))
 	}
 	// The proofs read the name, the text and the wrapped error.
 	ref := errRef{tn: tn, lean: name}
@@ -962,7 +962,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 		if isU && u.Op == token.AND {
 			if lit, isLit := ast.Unparen(u.X).(*ast.CompositeLit); isLit {
 				if t.errCond(ref.tn) {
-					return "(← toErrIf " + ref.lean + ".errOk " + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
+					return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
 				}
 				return "(" + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
 			}
@@ -971,7 +971,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 			"a nil pointer in an error is not a nil error)", issueErrors)
 	}
 	if t.errCond(ref.tn) {
-		return "(← toErrIf " + ref.lean + ".errOk " + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
+		return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 	}
 	return "(" + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 }

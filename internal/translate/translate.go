@@ -1855,7 +1855,7 @@ var leanMadeNames = map[string]bool{
 //     (interfaceDecl);
 //   - for a struct with one field that points to itself, chainLength,
 //     chainLength_none and chainLength_some (structDecl);
-//   - for a struct that is an error, errType_name, errType_error and
+//   - for a struct that is an error, errType_ok, errType_name, errType_error and
 //     errType_unwrap (errTypeInstance).
 //
 // It does not depend on the package that translates the type, so a call
@@ -1879,7 +1879,7 @@ func madeName(named *types.Named, name string) bool {
 				}
 			}
 			return self == 1
-		case "errType_name", "errType_error", "errType_unwrap":
+		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
 		}
