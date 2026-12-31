@@ -83,7 +83,7 @@ Lake is Lean's build tool. Put the `Abs` above in `mathx/mathx.go`, with `packag
 go tool go2lean check ./...
 ```
 
-The first run downloads Lean and builds the go2lean library. The whole example took a little over 2 minutes on a machine with 4 CPUs and a fast network, and can take much longer on yours. Today that first run also prints hundreds of lines of warnings from our own library ([#1593](https://github.com/kitproj/go2lean/issues/1593)). Your result is at the end.
+The first run downloads Lean and builds the go2lean library. The whole example took a little over 2 minutes on a machine with 4 CPUs and a fast network, and can take much longer on yours. With v0.38.0, that first run also prints hundreds of lines of warnings from our own library. They are gone in the next release. Your result is at the end.
 
 The [tutorial](docs/tutorial.md) goes on from here, to loops and concurrent programs. `go tool go2lean needs ./...` lists what your own code uses that go2lean can't translate yet.
 
@@ -159,6 +159,13 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
 For the Standard library bar: in 25 popular modules, 3,921 of 6,133 calls to the standard library (63.93%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 30 December 2026, at commit 617ea94b), and we show the count here and not in the bar:
+
+- **Pointers and shared state:** 70.3%. Of the 1,974 functions that only this area can stop, 1,389 translate. Of all 4,578 functions with a pointer, a slice or a map, 30.3% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them, and 42 others are new.
+- **Multi-package programs:** 33.6%. Of the 3,057 uses of a declaration from another package of the same module, 1,030 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+
+A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
 ## Commands
 
