@@ -471,6 +471,36 @@ change. -/
   intro ⟨a, w⟩ hq
   exact WPMonad.pure_le_wp_pure (m := GoM) _ _ _ hq
 
+/-! ## Code of a caller that go2lean does not translate (#1161)
+
+A caller can give an `error` or an `io.Reader` whose method writes the heap or a
+package-level variable. Nothing in the program says what it writes, so after a call that can
+run such a method the state is an unknown one: `unknown` is an `opaque` function of the package
+(`Mem.unknown`), with no axiom, on the tick of the call. Two calls have two ticks, so a proof
+cannot show that they change the state in the same way. A panic has no final state in `GoM`. -/
+
+/-- The state after the code of the caller ran: `unknown` gives it, but for the world, which
+goes on. -/
+def Heap.havoc {σ : Type} [HasWorld σ] (unknown : Nat → σ → σ) : HeapM σ Unit := fun h =>
+  let w := HasWorld.world h
+  pure ((), HasWorld.setWorld (unknown w.tick h) { w with tick := w.tick + 1 })
+
+/-- A contract holds after `Heap.havoc` only if it holds for each state. -/
+@[spec] theorem Heap.havoc_spec {σ : Type} [HasWorld σ] (unknown : Nat → σ → σ)
+    (post : Unit → σ → Prop) (eposts : GoError → Prop) :
+    Triple (Heap.havoc unknown) (fun _ => ∀ h', post () h') post eposts := by
+  constructor
+  intro h hp
+  simp only [StateT.wp_apply_eq] at *
+  exact WPMonad.pure_le_wp_pure (m := GoM) _ _ _ (hp _)
+
+/-- The call `x`, which can run code of the caller. -/
+@[spec] def Heap.outside {σ α : Type} [HasWorld σ] (unknown : Nat → σ → σ) (x : HeapM σ α) :
+    HeapM σ α := do
+  let r ← x
+  Heap.havoc unknown
+  return r
+
 /-! ## Calls between packages with separate Mem types (#90, #134)
 
 The caller owns one store for each reachable marked type, one copy of each

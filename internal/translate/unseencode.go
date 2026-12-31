@@ -870,7 +870,7 @@ func (t *translator) checkUnseenCode(fd *ast.FuncDecl) {
 // noFrame tells if fn is a trusted function of the package whose axiom lets it write all
 // of the state (openState). A caller of it writes all of the state too.
 func (t *translator) noFrame(fn *types.Func) bool {
-	if fn == nil || !t.heapFuncs[fn.Origin()] || t.codeRuns[fn.Origin()].runs.known() {
+	if fn == nil || !t.heapFuncs[fn.Origin()] || t.codeRuns[fn.Origin()].runs.known() && !t.outsideUses[fn.Origin()].runsArg {
 		return false
 	}
 	fd := t.declOf(fn.Origin())
@@ -880,7 +880,7 @@ func (t *translator) noFrame(fn *types.Func) bool {
 // openState adds to u, the use of the state by the trusted function fn, that it can write
 // all of it, if it can run code that go2lean does not see.
 func (t *translator) openState(fn *types.Func, u *stateUse) {
-	if r := t.codeRuns[fn]; r == nil || r.runs.known() {
+	if r, o := t.codeRuns[fn], t.outsideUses[fn]; (r == nil || r.runs.known()) && (o == nil || !o.runsArg) {
 		return
 	}
 	for _, tn := range t.markedTypes() {

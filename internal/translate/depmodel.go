@@ -84,6 +84,8 @@ type depModel struct {
 	readKeeps map[string]bool
 	// codeRuns gives translator.codeRuns, by funcKey.
 	codeRuns map[string]*codeRun
+	// outsideUses gives translator.outsideUses, by funcKey.
+	outsideUses map[string]*outsideUse
 	// consts are the package-level variables that the model has as
 	// constants (no package of the module changes them, issue #721), and
 	// sentinels gives, for the ones of them that are sentinel errors, their
@@ -306,6 +308,8 @@ type depFacts struct {
 	waits map[bool]map[string]string
 	// acquiresGiven has each function (translator.acquiresGiven).
 	acquiresGiven map[string]acquireFrom
+	// jsonPure has each MarshalJSON (translator.jsonPure).
+	jsonPure map[string]string
 	// givesSync has each function (translator.givesSync).
 	givesSync   map[string]acquireFrom
 	anyAcquires bool // translator.anyAcquires
@@ -354,6 +358,7 @@ func (t *translator) findFacts() (d *depFacts) {
 	for fn := range t.sharedTexts().gives {
 		d.givesText[funcKey(fn)] = true
 	}
+	d.jsonPure = t.jsonPurities()
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
 	d.forgeSigs = t.forgingSigs
@@ -511,6 +516,10 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	m.codeRuns = map[string]*codeRun{}
 	for fn, r := range dt.codeRuns {
 		m.codeRuns[funcKey(fn)] = r
+	}
+	m.outsideUses = map[string]*outsideUse{}
+	for fn, u := range dt.outsideUses {
+		m.outsideUses[funcKey(fn)] = u
 	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {

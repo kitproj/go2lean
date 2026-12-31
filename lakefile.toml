@@ -86,6 +86,8 @@ roots = [
   "examples.numbers.numbers_proofs",
   "examples.osfiles.osfiles_gen",
   "examples.osfiles.osfiles_proofs",
+  "examples.outside.outside_gen",
+  "examples.outside.outside_proofs",
   "examples.parse.parse_gen",
   "examples.parse.parse_proofs",
   "examples.pipeline.pipeline_gen",

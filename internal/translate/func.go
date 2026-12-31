@@ -17,6 +17,8 @@ type funcCtx struct {
 	t   *translator
 	fd  *ast.FuncDecl
 	sig *types.Signature
+	// outsideDone has the calls of outsideCalls whose model has the unknown state (callTerm).
+	outsideDone map[*ast.CallExpr]bool
 
 	// binderText and resultTypeText are the Lean binders of the parameters
 	// and the type of the result (funcOut).
