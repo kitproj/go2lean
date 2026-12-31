@@ -315,4 +315,76 @@ abbrev OkAdd.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
+/-- `func (b *box) set(e error)` (input.go:71) -/
+def box.set' (b : (Option box)) (e : (Option Go2Lean.Err)) : GoM (Option box) := do
+  let mut b_1 := b
+  b_1 ← Ptr.modify b_1 (fun s0 => pure { s0 with e := e })
+  return b_1
+
+/-- The contract of `set`. -/
+abbrev box.set'.spec : Prop :=
+  ∀ (b : (Option box)) (e : (Option Go2Lean.Err)),
+    ⦃ True ⦄ box.set' b e ⦃ fun _ => True ⦄
+
+/-- `func fill(p *error, e error)` (input.go:73) -/
+def fill (p : (Option (Option Go2Lean.Err))) (e : (Option Go2Lean.Err)) : GoM (Option (Option Go2Lean.Err)) := do
+  let mut p_1 := p
+  p_1 ← Ptr.modify p_1 (fun s0 => pure e)
+  return p_1
+
+/-- The contract of `fill`. -/
+abbrev fill.spec : Prop :=
+  ∀ (p : (Option (Option Go2Lean.Err))) (e : (Option Go2Lean.Err)),
+    ⦃ True ⦄ fill p e ⦃ fun _ => True ⦄
+
+/-- `func mk(e error) func() string` (input.go:75) -/
+def mk (e : (Option Go2Lean.Err)) : GoM (Option (Unit → GoM GoString)) := do
+  return some (fun (_ : Unit) => do
+      return (← Err.error e))
+
+/-- The contract of `mk`. -/
+abbrev mk.spec : Prop :=
+  ∀ (e : (Option Go2Lean.Err)),
+    ⦃ True ⦄ mk e ⦃ fun _ => True ⦄
+
+/-- `func Stored(e error) string` (input.go:78) -/
+def Stored (e : (Option Go2Lean.Err)) : (HeapM Mem) GoString := do
+  modify fun mem => { mem with count := 1 }
+  let mut b : box := {}
+  let r ← box.set' (some b) e
+  b := r.getD default
+  return (← Heap.outside Mem.unknown (do return (← Err.error b.e)))
+
+/-- The contract of `Stored`. -/
+abbrev Stored.spec : Prop :=
+  ∀ (e : (Option Go2Lean.Err)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Stored e
+    ⦃ fun _ h => True ∧ True ⦄
+
+/-- `func Filled(e error) string` (input.go:81) -/
+def Filled (e : (Option Go2Lean.Err)) : (HeapM Mem) GoString := do
+  modify fun mem => { mem with count := 1 }
+  let mut x : (Option Go2Lean.Err) := none
+  let r ← fill (some x) e
+  x := r.getD default
+  return (← Heap.outside Mem.unknown (do return (← Err.error x)))
+
+/-- The contract of `Filled`. -/
+abbrev Filled.spec : Prop :=
+  ∀ (e : (Option Go2Lean.Err)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Filled e
+    ⦃ fun _ h => True ∧ True ⦄
+
+/-- `func Made(e error) string` (input.go:84) -/
+def Made (e : (Option Go2Lean.Err)) : (HeapM Mem) GoString := do
+  let f : (Option (Unit → GoM GoString)) := (← Heap.outside Mem.unknown (do return (← mk e)))
+  modify fun mem => { mem with count := 1 }
+  return (← Heap.outside Mem.unknown (do return (← GoFunc.call0 f)))
+
+/-- The contract of `Made`. -/
+abbrev Made.spec : Prop :=
+  ∀ (e : (Option Go2Lean.Err)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Made e
+    ⦃ fun _ h => True ∧ True ⦄
+
 end outsidevalue

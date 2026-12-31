@@ -67,3 +67,18 @@ func OkNamer(n namer) string { count = 1; return n.Name() }
 func OkNamed() string { count = 1; f := text; return f(errors.New("a")) }
 
 func OkAdd(n int) int { count = 1; return add(func(x int) int { return x + 1 }, n) }
+
+func (b *box) set(e error) { b.e = e }
+
+func fill(p *error, e error) { *p = e }
+
+func mk(e error) func() string { return func() string { return e.Error() } }
+
+// Stored gives the error to a method that keeps it.
+func Stored(e error) string { count = 1; var b box; b.set(e); return b.e.Error() }
+
+// Filled gives the address of a variable to a function that puts the error there.
+func Filled(e error) string { count = 1; var x error; fill(&x, e); return x.Error() }
+
+// Made calls a function literal that another function gives.
+func Made(e error) string { f := mk(e); count = 1; return f() }
