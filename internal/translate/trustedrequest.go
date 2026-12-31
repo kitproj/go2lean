@@ -21,7 +21,10 @@ func (b *bodyFlow) runsLate(fn *types.Func) bool {
 	if b.t.runsLater(fn) {
 		return true
 	}
-	return fn != nil && isSender(fn) && b.reachesReader()
+	if fn == nil || !isSender(fn) && !(b.t.ofProgram(fn.Pkg()) && slices.ContainsFunc(allParams(fn.Type().(*types.Signature)), func(p *types.Var) bool { return isRequest(p.Type()) })) {
+		return false // a function of the program that gets a request can send it
+	}
+	return b.reachesReader()
 }
 
 // isSender tells if fn is in sendsBody.
@@ -32,8 +35,13 @@ func isSender(fn *types.Func) bool {
 // hidesReader tells if ty is an interface of the library or a request: the use of a parameter of such
 // a type does not say what the function does with the value in it.
 func hidesReader(ty types.Type) bool {
+	path, _, _ := sysNamed(ty)
+	return types.IsInterface(ty) && isStdPath(path) && path != "" && path != "context" || isRequest(ty)
+}
+
+func isRequest(ty types.Type) bool {
 	path, name, _ := sysNamed(ty)
-	return types.IsInterface(ty) && isStdPath(path) && path != "" && path != "context" || path == "net/http" && name == "Request"
+	return path == "net/http" && name == "Request"
 }
 
 // reachesReader tells if a value in the body can have a reader of the caller, of a package-level
@@ -82,10 +90,10 @@ func (t *translator) holdsReader(ty types.Type, outside bool) bool {
 			return false
 		}
 		seen[ty] = true
-		if path, name, ptr := sysNamed(ty); !ptr && path == "context" {
+		if path, _, ptr := sysNamed(ty); !ptr && path == "context" {
 			return false
 		} else if !ptr && path == "net/http" {
-			return outside && name == "Request" // &http.Request{Body: r}
+			return false // what the body of a request is made of counts, where the program makes it
 		}
 		if n, ok := ty.(*types.Named); ok && !types.IsInterface(ty) {
 			o, _, _ := types.LookupFieldOrMethod(types.NewPointer(ty), true, t.pkg, "Read")
