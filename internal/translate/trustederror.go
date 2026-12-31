@@ -182,10 +182,16 @@ func (f *funcCtx) logWriterError(c *ast.CallExpr) string {
 // an input, or is a Write that writes its argument, with the reason. With onlyArg
 // it looks only for the last one. It is "" if there is none.
 func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bool) string {
-	why := func(name string, u *stateUse, use, arg memUse) string {
+	why := func(name string, u *stateUse, use memUse, args []memUse) string {
+		var arg memUse
+		for _, a := range args {
+			arg |= a
+		}
 		switch {
 		case name == "Write" && arg&(usedWrite|usedAppend) != 0:
 			return "can write its argument"
+		case arg&usedHidden != 0:
+			return "can give the memory of its argument back in an error, a function or an interface"
 		case onlyArg:
 			return ""
 		case u == nil:
@@ -223,7 +229,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 		if n == nil || !slices.Contains(calls, m.Name()) || !t.embeds(n) && !has(own[n.Obj()]) {
 			continue
 		}
-		if w := why(m.Name(), t.stateUses[m], t.paramUse(m, 0), t.paramUse(m, 1)); w != "" {
+		if w := why(m.Name(), t.stateUses[m], t.paramUse(m, 0), t.argUses(m)); w != "" {
 			return funcKey(m) + " " + w
 		}
 	}
@@ -252,7 +258,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 			if !ok || !slices.Contains(calls, name) || !embeds[p.Path()+"."+recv] && !has(methods[recv]) {
 				continue
 			}
-			if w := why(name, u, u.recv, u.arg); w != "" {
+			if w := why(name, u, u.recv, u.args); w != "" {
 				return p.Name() + "." + key + " " + w
 			}
 		}
@@ -312,4 +318,159 @@ func (t *translator) embeddedTypes() map[types.Object]bool {
 		}
 	}
 	return t.embedFields
+}
+
+// The methods of the program that the library calls, and that keep the memory of an argument, or
+// give it back in an error (issues #911 and #978). The documentation of io.Writer and of
+// io.Reader says that a method must not keep it, so a program has almost none.
+
+// libraryHooks are the names of the methods with an argument that can hold memory that the library
+// calls on a value with an interface, or on one that it finds with a type assertion. The ones of
+// the interfaces that the program uses, or calls itself, are in programGets.
+var libraryHooks = []string{"Write", "WriteAt", "WriteTo", "Read", "ReadAt", "ReadFrom",
+	"UnmarshalJSON", "UnmarshalJSONFrom", "UnmarshalText", "UnmarshalBinary", "UnmarshalXML", "UnmarshalXMLAttr", "GobDecode", "Scan", "Set",
+	"AppendText", "AppendBinary", "AppendFormat", "XORKeyStream", "CryptBlocks", "Encrypt", "Decrypt", "Seal", "Open", "Sum", "Sign", "SignMessage",
+	"Handle", "WithAttrs", "Push", "RoundTrip", "ServeHTTP", "ScanColumn", "Exec", "ExecContext", "Query", "QueryContext", "Next", "ConvertValue", "CheckNamedValue"}
+
+// hookParam gives for a name of libraryHooks that programs use for methods of their own what the
+// first parameter must be, so that the library can call the method: Push of container/heap and
+// Set of flag.Value.
+var hookParam = map[string]func(types.Type) bool{
+	"Push": types.IsInterface,
+	"Set":  func(ty types.Type) bool { return isTypeParam(ty) || isString(ty) },
+}
+
+// argUses gives what the method m can do with each argument.
+func (t *translator) argUses(m *types.Func) (out []memUse) {
+	for i := range m.Signature().Params().Len() {
+		out = append(out, t.paramUse(m, i+1))
+	}
+	return out
+}
+
+// hookMethod is a method that the library can call, with what it can do with one argument.
+type hookMethod struct {
+	name  string
+	param types.Type // or nil if it is not known
+	use   func() memUse
+}
+
+// hookMethods gives the methods of the program with a name of libraryHooks or of an interface that
+// a function of the library gets.
+func (t *translator) hookMethods() []hookMethod {
+	if t.hooks != nil {
+		return *t.hooks
+	}
+	out := []hookMethod{}
+	gets := t.programGets()
+	hook := func(name string, ps *types.Tuple) bool {
+		if used := gets.methods[name] || gets.called[name] || gets.called[anyMethod]; used || !slices.Contains(libraryHooks, name) {
+			return used
+		}
+		ok := hookParam[name]
+		return ok == nil || ps == nil || ps.Len() > 0 && ok(ps.At(0).Type())
+	}
+	for _, m := range t.allMethods() {
+		ps := m.Signature().Params()
+		for i := range ps.Len() {
+			if hook(m.Name(), ps) {
+				out = append(out, hookMethod{funcKey(m), ps.At(i).Type(), func() memUse { return t.paramUse(m, i+1) }})
+			}
+		}
+	}
+	for _, p := range t.programImports() {
+		uses := t.depModelOfPkg(p).stateUses
+		for _, key := range slices.Sorted(maps.Keys(uses)) {
+			recv, name, ok := strings.Cut(key, ".")
+			if !ok {
+				continue
+			}
+			var ps *types.Tuple // nil if it is not known
+			if tn, ok := p.Scope().Lookup(recv).(*types.TypeName); ok {
+				if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, p, name); m != nil {
+					ps = m.Type().(*types.Signature).Params()
+				}
+			}
+			if !hook(name, ps) {
+				continue
+			}
+			for i, use := range uses[key].args {
+				h := hookMethod{name: p.Name() + "." + key, use: func() memUse { return use }}
+				if ps != nil {
+					h.param = ps.At(i).Type()
+				}
+				out = append(out, h)
+			}
+		}
+	}
+	t.hooks = &out
+	return out
+}
+
+// hookFor gives the hookMethods that can get memory of a value of type ty and for which bad gives
+// true: the first name, and what they do.
+func (t *translator) hookFor(ty types.Type, bad func(m hookMethod, use memUse) bool) (name string, use memUse) {
+	for _, m := range t.hookMethods() {
+		if u := m.use(); bad(m, u) && (m.param == nil || t.canStore(types.NewPointer(m.param), ty, true)) {
+			if use |= u; name == "" {
+				name = m.name
+			}
+		}
+	}
+	return name, use
+}
+
+// hookUse gives the use of memory of a value of type ty that the library, or a function of another
+// package, gives to a method of the program that go2lean does not know: only what the documentation
+// of the library forbids. A Read must write its argument, and a Write must not.
+func (t *translator) hookUse(ty types.Type) memUse {
+	_, use := t.hookFor(ty, func(m hookMethod, use memUse) bool {
+		return use&(usedKeep|usedLater|usedHidden) != 0 || strings.HasSuffix(m.name, ".Write") && use&(usedWrite|usedAppend) != 0
+	})
+	return offsetUse(inError(use)) & methodUse
+}
+
+// takesHook tells if the function fn of the library gets, in the call c, a value next to the
+// argument e that can have a method of the program: an interface parameter, or a value with an
+// interface in it.
+func (t *translator) takesHook(c *ast.CallExpr, fn *types.Func, e ast.Expr) bool {
+	for j, a := range recvArgs(t, c) {
+		if a != e && (types.IsInterface(paramType(fn, c, j)) || t.interfaceIn(t.typeOf(a))) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkHooks rejects a call in translated code that gives memory to a method of the library's
+// interfaces, or to a function of the library with a value that has one, if a method of the program
+// can give the memory back in an error: the model of the error has no memory (issue #978).
+func (f *funcCtx) checkHooks() {
+	t := f.t
+	if t.paramUses == nil {
+		t.findParamUses()
+	}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn := t.callee(c)
+		if fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) || !hiding(t.typeOf(c), func() bool { return true }) {
+			return true
+		}
+		for _, e := range recvArgs(t, c) {
+			if !holdsVisible(t.typeOf(e)) || !t.takesHook(c, fn, e) {
+				continue
+			}
+			if name, _ := t.hookFor(t.typeOf(e), func(_ hookMethod, use memUse) bool { return use&usedHidden != 0 }); name != "" {
+				what := "a call of " + fn.Name() + " in a program with the method " + name + ", which can give the memory of its argument back in an error, a function or an interface"
+				t.unsupportedFix(c, what,
+					what+": the model does not see that the error and "+types.ExprString(e)+" share memory (issue #978)",
+					"Give a copy of the argument back.")
+				return true
+			}
+		}
+		return true
+	})
 }

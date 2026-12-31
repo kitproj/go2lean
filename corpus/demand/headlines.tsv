@@ -1,5 +1,5 @@
 module	version	bar	package	function	tags	status
-github.com/iancoleman/strcase	v0.3.0	MVP	.	ToSnake	-	guess
+github.com/iancoleman/strcase	v0.3.0	MVP	.	ToSnake	-	proved
 github.com/cespare/xxhash/v2	v2.3.0	MVP	.	Sum64	purego	proved
 github.com/joho/godotenv	v1.5.1	MVP	.	UnmarshalBytes	-	proved
 github.com/hashicorp/go-version	v1.9.0	MVP	.	Version.Compare	-	proved
