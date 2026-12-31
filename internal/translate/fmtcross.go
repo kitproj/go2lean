@@ -149,6 +149,9 @@ func (t *translator) checkCrossCall(c *ast.CallExpr) {
 				if fn, ok := s.Obj().(*types.Func); ok && fn.Pkg() != nil && fn.Pkg() != t.pkg && !isStdPath(fn.Pkg().Path()) {
 					if opensType(s.Recv(), map[types.Type]bool{}) {
 						t.crossReject(sel.X, s.Recv(), what, "the receiver", pkg, called)
+					} else {
+						// d.G[Bad] of d.Mk(Bad{}): the code need not write the type.
+						t.crossMethodReject(sel.X, s.Recv(), what, "the receiver", pkg, called)
 					}
 				}
 			}

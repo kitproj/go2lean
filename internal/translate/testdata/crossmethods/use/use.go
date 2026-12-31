@@ -71,3 +71,8 @@ var Value = enc.Value(Bad{})
 func Sig(b enc.Box[Bad]) { b.Enc() }
 
 func Interface() int { N = 0; enc.Each(Bad{}); return N }
+
+// The type enc.Box[Bad] is written nowhere.
+func Made() int { N = 0; enc.Mk(Bad{}).Out(); return N }
+
+func Kept() int { N = 0; b := enc.Mk(Bad{}); b.Out(); return N }

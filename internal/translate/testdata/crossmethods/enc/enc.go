@@ -63,3 +63,8 @@ func (Sz) Size() int { return 1 }
 
 // Big is not trusted: its model shows each Size that it calls.
 func Big[T any](x T) int { var s Sizer = Sz{}; return s.Size() }
+
+// Mk calls no method, and Out calls one through Do.
+func Mk[T any](x T) Box[T] { return Box[T]{x} }
+
+func (b Box[T]) Out() { Do(b.V) }
