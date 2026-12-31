@@ -19,7 +19,7 @@ inductive Graph.Tag' where
 structure Edge where
   Label : UInt8 := 0
   To : (Option (Ref Node.Tag')) := none
-  deriving Repr, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `type Node struct` (`//lean:heap`: its values are in the heap) -/
 structure Node where

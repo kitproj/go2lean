@@ -359,7 +359,9 @@ Still to do:
 
 - maps of pointers, a map of slices or maps in a package variable that a function changes, and a write through the pointer that a `range` gives ([#357](https://github.com/kitproj/go2lean/issues/357))
 
-- pointer keys outside the heap, heap in closures and goroutines, heap types from other packages, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
+- heap in closures (other than a read in the literal of `sort.Search`)
+
+- pointer keys outside the heap, heap in goroutines, heap types from other packages, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
 
 - direct access to another package’s variables, reference-bearing arguments or results in cross-package heap calls, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
 
@@ -395,7 +397,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and isolated response handlers](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond and only read shared memory](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 

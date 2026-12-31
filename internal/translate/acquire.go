@@ -24,6 +24,10 @@ import (
 // too, and in a function that it calls if they come from outside of that function. What the
 // body makes itself does not: then the other goroutine is its own.
 //
+// The library can call such a function too, if the program registered it: log.Print calls the
+// Write that log.SetOutput got (issue #1640). checkAcquires rejects a function that can run
+// such code, as checkRegistered does.
+//
 // go2lean does not see each form in a trusted function (issue #1183): docs/subset.md has the
 // list. The translated code has none of them.
 
@@ -42,6 +46,17 @@ func (f *funcCtx) checkAcquires() {
 		return
 	}
 	self := t.funcObj(f.fd)
+	if u := t.stateUses[self]; u != nil {
+		for _, r := range t.registered {
+			if r.lib&u.runs != 0 && r.acquires {
+				what := "the function " + f.fd.Name.Name + " can run code that the program registers in the standard library, and this code can acquire a mutex or an atomic, or wait for another goroutine"
+				t.unsupportedFix(f.fd, what,
+					"the function "+f.fd.Name.Name+" has the parameter "+param.Name()+", which can reach shared memory, and it can run code that the program registers in the standard library ("+r.at+"), which can acquire a mutex or an atomic, or wait for another goroutine: another goroutine can change that memory during the call, with no data race, and the model of the call keeps it (issue #1640)",
+					"Register code that acquires nothing that the program has, or read the shared memory in a function that does not call the library.")
+				return
+			}
+		}
+	}
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
 		for _, fn := range t.calledBy(n) {
 			if fn != self && t.acquires(fn) {
@@ -99,7 +114,7 @@ func (t *translator) libraryCallees(c *ast.CallExpr) (out []*types.Func) {
 			for m := range i.Methods() {
 				names[m.Name()] = true
 			}
-			for name := range names {
+			for _, name := range slices.Sorted(maps.Keys(names)) { // the error names the first one
 				out = append(out, t.namedMethods(name)...)
 			}
 		}
@@ -145,6 +160,19 @@ func (t *translator) acquires(fn *types.Func) bool {
 		}
 	}
 	return t.acquiring[fn]
+}
+
+// litAcquires is acquiresHere for a function literal.
+func (t *translator) litAcquires(lit *ast.FuncLit) bool {
+	return t.acquiresHere(t.litCode([]*ast.FuncLit{lit}))
+}
+
+// anyAcquires tells if some function or function literal of the package acquires something,
+// itself or in a function of the package that it calls.
+func (t *translator) anyAcquires() (found bool) {
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { found = found || t.acquires(fn) })
+	t.eachLit(func(lit *ast.FuncLit) { found = found || t.litAcquires(lit) })
+	return found
 }
 
 // acquiresHere is acquires for the body of fd itself.
