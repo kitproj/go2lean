@@ -75,7 +75,7 @@ const (
 	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
 	// usedCap in a body that calls the function, as nothing proves the condition there.
 	usedCapIf
-	// usedPast: the parameter is a pointer, and it can read with unsafe at an offset past the
+	// usedPast: the parameter has a pointer in it, and it can read with unsafe outside of the
 	// value that the pointer points to (pastValue). For the address of a field, that can be the
 	// header of a slice or an address in the same struct (issue #1674).
 	usedPast
@@ -192,6 +192,7 @@ type bodyFlow struct {
 	asked     map[*types.Func]bool
 	givesLate uint8                       // of canRunLate: 1 if not, 2 if it can
 	sources   map[types.Object][]ast.Expr // valueSources, for readsHeader
+	past      *pastReads                  // of findPast, or nil before it ran
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
 	recovered bool

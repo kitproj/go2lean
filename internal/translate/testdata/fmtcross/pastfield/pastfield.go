@@ -59,3 +59,60 @@ func OkLow(p *R) byte { return deppast.Low(&p.n) }
 
 //lean:trusted
 func OkOther(p *R) int { x := make([]int, 4); return deppast.Other(&p.n, &x[0]) }
+
+//lean:trusted
+func TT(p *R) int { return deppast.RdT(&p.n) }
+
+//lean:trusted
+func TX(p *R) int { return deppast.RdX(deppast.X{P: &p.n}) }
+
+//lean:trusted
+func TPX(p *R) int { return deppast.RdPX(&deppast.X{P: &p.n}) }
+
+//lean:trusted
+func TVar(p *R) int { return deppast.RdVar(&p.n) }
+
+//lean:trusted
+func TRange(p *R) int { return deppast.RdRange([]*int{&p.n}) }
+
+//lean:trusted
+func TAny(p *R) int { return deppast.RdAny(&p.n) }
+
+//lean:trusted
+func TH(p *R) int { return deppast.RdH(&p.n) }
+
+//lean:trusted
+func TSet(p *R) int { return deppast.RdSet(&p.n) }
+
+//lean:trusted
+func TArray(p *R) int { return deppast.RdArr([1]*int{&p.n}) }
+
+//lean:trusted
+func TPP(p *R) int { return func() int { q := &p.n; return deppast.RdPP(&q) }() }
+
+//lean:trusted
+func TLit(p *R) int { return deppast.RdLit(&p.n) }
+
+//lean:trusted
+func OkSame(p *R) int { return deppast.SameT(&p.n) }
+
+//lean:trusted
+func OkText(p *R) int { return int(deppast.Text("ab", &p.n)) }
+
+//lean:trusted
+func OkSum(b []byte) byte { return deppast.Sum(b, 2) }
+
+//lean:trusted
+func OkPut(p *R) { deppast.Put(&p.n) }
+
+//lean:trusted
+func TAdd(p *R) { deppast.Add(&p.n) }
+
+//lean:trusted
+func TCore(p *R) int { return deppast.RdCore(&p.n) }
+
+//lean:trusted
+func OkNth(p *R) int { return deppast.Nth([]*int{&p.n}, 0) }
+
+//lean:trusted
+func OkHead(p *R) byte { return deppast.Head(deppast.Label{P: &p.n, S: "ab"}) }

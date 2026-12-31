@@ -68,7 +68,7 @@ abbrev poke.spec : Prop :=
 axiom poke.trusted : poke.spec
 go_spec poke.trusted
 
-/-- `func Poke(w *words, i int) (bad bool)` (input.go:33) -/
+/-- `func Poke(w *words, i int) (bad bool)` (input.go:31) -/
 def Poke (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -91,7 +91,7 @@ abbrev Poke.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ Poke w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func pokeAt(w *words)` (input.go:45), trusted: go2lean did not translate its body. -/
+/-- `func pokeAt(w *words)` (input.go:43), trusted: go2lean did not translate its body. -/
 opaque pokeAt (w : (Option words)) : GoM (Option words) :=
   placeholder "pokeAt" fun _ => default
 
@@ -104,7 +104,7 @@ abbrev pokeAt.spec : Prop :=
 axiom pokeAt.trusted : pokeAt.spec
 go_spec pokeAt.trusted
 
-/-- `func PokeAt(w *words, i int) (bad bool)` (input.go:51) -/
+/-- `func PokeAt(w *words, i int) (bad bool)` (input.go:49) -/
 def PokeAt (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -127,7 +127,7 @@ abbrev PokeAt.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ PokeAt w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func setAt(w *words)` (input.go:61), trusted: go2lean did not translate its body. -/
+/-- `func setAt(w *words)` (input.go:59), trusted: go2lean did not translate its body. -/
 opaque setAt (w : (Option words)) : GoM (Option words) :=
   placeholder "setAt" fun _ => default
 
@@ -140,7 +140,7 @@ abbrev setAt.spec : Prop :=
 axiom setAt.trusted : setAt.spec
 go_spec setAt.trusted
 
-/-- `func SetAt(w *words, i int) (bad bool)` (input.go:67) -/
+/-- `func SetAt(w *words, i int) (bad bool)` (input.go:65) -/
 def SetAt (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -163,7 +163,7 @@ abbrev SetAt.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ SetAt w i ⦃ fun (bad, w') => (w' ≠ none) ∧ (((w'.getD default).b.toInt) = ((w.getD default).b.toInt)) ⦄
 
-/-- `func pokeParen(w *words)` (input.go:77), trusted: go2lean did not translate its body. -/
+/-- `func pokeParen(w *words)` (input.go:75), trusted: go2lean did not translate its body. -/
 opaque pokeParen (w : (Option words)) : GoM (Option words) :=
   placeholder "pokeParen" fun _ => default
 
@@ -176,7 +176,7 @@ abbrev pokeParen.spec : Prop :=
 axiom pokeParen.trusted : pokeParen.spec
 go_spec pokeParen.trusted
 
-/-- `func PokeParen(w *words, i int) (bad bool)` (input.go:85) -/
+/-- `func PokeParen(w *words, i int) (bad bool)` (input.go:81) -/
 def PokeParen (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -199,7 +199,7 @@ abbrev PokeParen.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ PokeParen w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func addr(w *words) *int` (input.go:95) -/
+/-- `func addr(w *words) *int` (input.go:91) -/
 def addr (w : (Option words)) : GoM (Option Int64) := do
   return some ((← Ptr.get w).a)
 
@@ -208,7 +208,7 @@ abbrev addr.spec : Prop :=
   ∀ (w : (Option words)),
     ⦃ w ≠ none ⦄ addr w ⦃ fun _ => True ⦄
 
-/-- `func pokeHelper(w *words)` (input.go:100), trusted: go2lean did not translate its body. -/
+/-- `func pokeHelper(w *words)` (input.go:96), trusted: go2lean did not translate its body. -/
 opaque pokeHelper (w : (Option words)) : GoM (Option words) :=
   placeholder "pokeHelper" fun _ => default
 
@@ -221,7 +221,7 @@ abbrev pokeHelper.spec : Prop :=
 axiom pokeHelper.trusted : pokeHelper.spec
 go_spec pokeHelper.trusted
 
-/-- `func PokeHelper(w *words, i int) (bad bool)` (input.go:108) -/
+/-- `func PokeHelper(w *words, i int) (bad bool)` (input.go:104) -/
 def PokeHelper (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -245,7 +245,7 @@ abbrev PokeHelper.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ PokeHelper w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func clearAt(w *words)` (input.go:119), trusted: go2lean did not translate its body. -/
+/-- `func clearAt(w *words)` (input.go:115), trusted: go2lean did not translate its body. -/
 opaque clearAt (w : (Option words)) : GoM (Option words) :=
   placeholder "clearAt" fun _ => default
 
@@ -258,7 +258,7 @@ abbrev clearAt.spec : Prop :=
 axiom clearAt.trusted : clearAt.spec
 go_spec clearAt.trusted
 
-/-- `func ClearAt(w *words, i int) (bad bool)` (input.go:125) -/
+/-- `func ClearAt(w *words, i int) (bad bool)` (input.go:121) -/
 def ClearAt (w : (Option words)) (i : Int64) : GoM (Bool × (Option words)) := do
   match (← GoM.recovering (α := (Bool × (Option words))) (do
         let mut w_1 := w
@@ -281,7 +281,7 @@ abbrev ClearAt.spec : Prop :=
   ∀ (w : (Option words)) (i : Int64),
     ⦃ w ≠ none ⦄ ClearAt w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func (c *cell) set()` (input.go:135) -/
+/-- `func (c *cell) set()` (input.go:131) -/
 def cell.set' (c : (Option cell)) : GoM (Option cell) := do
   let mut c_1 := c
   c_1 ← Ptr.modify c_1 (fun s0 => pure { s0 with n := 5 })
@@ -292,7 +292,7 @@ abbrev cell.set'.spec : Prop :=
   ∀ (c : (Option cell)),
     ⦃ c ≠ none ⦄ cell.set' c ⦃ fun _ => True ⦄
 
-/-- `func setCell(w *cells)` (input.go:147), trusted: go2lean did not translate its body. -/
+/-- `func setCell(w *cells)` (input.go:143), trusted: go2lean did not translate its body. -/
 opaque setCell (w : (Option cells)) : GoM (Option cells) :=
   placeholder "setCell" fun _ => default
 
@@ -305,7 +305,7 @@ abbrev setCell.spec : Prop :=
 axiom setCell.trusted : setCell.spec
 go_spec setCell.trusted
 
-/-- `func SetCell(w *cells, i int) (bad bool)` (input.go:153) -/
+/-- `func SetCell(w *cells, i int) (bad bool)` (input.go:149) -/
 def SetCell (w : (Option cells)) (i : Int64) : GoM (Bool × (Option cells)) := do
   match (← GoM.recovering (α := (Bool × (Option cells))) (do
         let mut w_1 := w
@@ -328,7 +328,7 @@ abbrev SetCell.spec : Prop :=
   ∀ (w : (Option cells)) (i : Int64),
     ⦃ w ≠ none ⦄ SetCell w i ⦃ fun (bad, w') => w' ≠ none ⦄
 
-/-- `func setElem(w *cells)` (input.go:163), trusted: go2lean did not translate its body. -/
+/-- `func setElem(w *cells)` (input.go:159), trusted: go2lean did not translate its body. -/
 opaque setElem (w : (Option cells)) : GoM (Option cells) :=
   placeholder "setElem" fun _ => default
 
@@ -341,7 +341,7 @@ abbrev setElem.spec : Prop :=
 axiom setElem.trusted : setElem.spec
 go_spec setElem.trusted
 
-/-- `func SetElem(w *cells, i int) (bad bool)` (input.go:173) -/
+/-- `func SetElem(w *cells, i int) (bad bool)` (input.go:169) -/
 def SetElem (w : (Option cells)) (i : Int64) : GoM (Bool × (Option cells)) := do
   match (← GoM.recovering (α := (Bool × (Option cells))) (do
         let mut w_1 := w
@@ -364,7 +364,7 @@ abbrev SetElem.spec : Prop :=
   ∀ (w : (Option cells)) (i : Int64),
     ⦃ w ≠ none ⦄ SetElem w i ⦃ fun (bad, w') => (w' ≠ none) ∧ (((w'.getD default).b.toInt) = ((w.getD default).b.toInt)) ⦄
 
-/-- `func pokeNested(w *nested)` (input.go:189), trusted: go2lean did not translate its body. -/
+/-- `func pokeNested(w *nested)` (input.go:185), trusted: go2lean did not translate its body. -/
 opaque pokeNested (w : (Option nested)) : GoM (Option nested) :=
   placeholder "pokeNested" fun _ => default
 
@@ -377,7 +377,7 @@ abbrev pokeNested.spec : Prop :=
 axiom pokeNested.trusted : pokeNested.spec
 go_spec pokeNested.trusted
 
-/-- `func PokeNested(w *nested, i int) (bad bool)` (input.go:195) -/
+/-- `func PokeNested(w *nested, i int) (bad bool)` (input.go:191) -/
 def PokeNested (w : (Option nested)) (i : Int64) : GoM (Bool × (Option nested)) := do
   match (← GoM.recovering (α := (Bool × (Option nested))) (do
         let mut w_1 := w

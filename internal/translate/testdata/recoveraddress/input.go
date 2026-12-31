@@ -22,9 +22,7 @@ type words struct {
 //lean:trusted
 //lean:requires w != nil
 //lean:ensures w != nil
-func poke(w *words) {
-	*(*int)(unsafe.Add(unsafe.Pointer(&w.a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5
-}
+func poke(w *words) { *(*int)(unsafe.Add(unsafe.Pointer(&w.a), unsafe.Offsetof(w.b))) = 5 }
 
 // Poke keeps no field after a panic: poke has the address of one.
 //
@@ -74,9 +72,7 @@ func SetAt(w *words, i int) (bad bool) {
 //lean:trusted
 //lean:requires w != nil
 //lean:ensures w != nil
-func pokeParen(w *words) {
-	*(*int)(unsafe.Add(unsafe.Pointer(&(w).a), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5
-}
+func pokeParen(w *words) { *(*int)(unsafe.Add(unsafe.Pointer(&(w).a), unsafe.Offsetof(w.b))) = 5 }
 
 // PokeParen is the same with parentheses around the parameter.
 //
@@ -98,7 +94,7 @@ func addr(w *words) *int { return &w.a }
 //lean:requires w != nil
 //lean:ensures w != nil
 func pokeHelper(w *words) {
-	*(*int)(unsafe.Add(unsafe.Pointer(addr(w)), unsafe.Offsetof(w.b)-unsafe.Offsetof(w.a))) = 5
+	*(*int)(unsafe.Add(unsafe.Pointer(addr(w)), unsafe.Offsetof(w.b))) = 5
 }
 
 // PokeHelper is the same with an address from another function, which it calls too.

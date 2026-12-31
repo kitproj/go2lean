@@ -214,4 +214,251 @@ abbrev OkOther.spec : Prop :=
 axiom OkOther.trusted : OkOther.spec
 go_spec OkOther.trusted
 
+/-- `func TT(p *R) int` (pastfield.go:64), trusted: go2lean did not translate its body. -/
+opaque TT (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TT" fun _ => default
+
+/-- The contract of `TT`. -/
+abbrev TT.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TT p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TT` is trusted (//lean:trusted). -/
+axiom TT.trusted : TT.spec
+go_spec TT.trusted
+
+/-- `func TX(p *R) int` (pastfield.go:67), trusted: go2lean did not translate its body. -/
+opaque TX (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TX" fun _ => default
+
+/-- The contract of `TX`. -/
+abbrev TX.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TX p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TX` is trusted (//lean:trusted). -/
+axiom TX.trusted : TX.spec
+go_spec TX.trusted
+
+/-- `func TPX(p *R) int` (pastfield.go:70), trusted: go2lean did not translate its body. -/
+opaque TPX (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TPX" fun _ => default
+
+/-- The contract of `TPX`. -/
+abbrev TPX.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TPX p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TPX` is trusted (//lean:trusted). -/
+axiom TPX.trusted : TPX.spec
+go_spec TPX.trusted
+
+/-- `func TVar(p *R) int` (pastfield.go:73), trusted: go2lean did not translate its body. -/
+opaque TVar (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TVar" fun _ => default
+
+/-- The contract of `TVar`. -/
+abbrev TVar.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TVar p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TVar` is trusted (//lean:trusted). -/
+axiom TVar.trusted : TVar.spec
+go_spec TVar.trusted
+
+/-- `func TRange(p *R) int` (pastfield.go:76), trusted: go2lean did not translate its body. -/
+opaque TRange (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TRange" fun _ => default
+
+/-- The contract of `TRange`. -/
+abbrev TRange.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TRange p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TRange` is trusted (//lean:trusted). -/
+axiom TRange.trusted : TRange.spec
+go_spec TRange.trusted
+
+/-- `func TAny(p *R) int` (pastfield.go:79), trusted: go2lean did not translate its body. -/
+opaque TAny (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TAny" fun _ => default
+
+/-- The contract of `TAny`. -/
+abbrev TAny.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TAny p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TAny` is trusted (//lean:trusted). -/
+axiom TAny.trusted : TAny.spec
+go_spec TAny.trusted
+
+/-- `func TH(p *R) int` (pastfield.go:82), trusted: go2lean did not translate its body. -/
+opaque TH (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TH" fun _ => default
+
+/-- The contract of `TH`. -/
+abbrev TH.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TH p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TH` is trusted (//lean:trusted). -/
+axiom TH.trusted : TH.spec
+go_spec TH.trusted
+
+/-- `func TSet(p *R) int` (pastfield.go:85), trusted: go2lean did not translate its body. -/
+opaque TSet (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TSet" fun _ => default
+
+/-- The contract of `TSet`. -/
+abbrev TSet.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TSet p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TSet` is trusted (//lean:trusted). -/
+axiom TSet.trusted : TSet.spec
+go_spec TSet.trusted
+
+/-- `func TArray(p *R) int` (pastfield.go:88), trusted: go2lean did not translate its body. -/
+opaque TArray (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TArray" fun _ => default
+
+/-- The contract of `TArray`. -/
+abbrev TArray.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TArray p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TArray` is trusted (//lean:trusted). -/
+axiom TArray.trusted : TArray.spec
+go_spec TArray.trusted
+
+/-- `func TPP(p *R) int` (pastfield.go:91), trusted: go2lean did not translate its body. -/
+opaque TPP (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TPP" fun _ => default
+
+/-- The contract of `TPP`. -/
+abbrev TPP.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TPP p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TPP` is trusted (//lean:trusted). -/
+axiom TPP.trusted : TPP.spec
+go_spec TPP.trusted
+
+/-- `func TLit(p *R) int` (pastfield.go:94), trusted: go2lean did not translate its body. -/
+opaque TLit (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TLit" fun _ => default
+
+/-- The contract of `TLit`. -/
+abbrev TLit.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TLit p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TLit` is trusted (//lean:trusted). -/
+axiom TLit.trusted : TLit.spec
+go_spec TLit.trusted
+
+/-- `func OkSame(p *R) int` (pastfield.go:97), trusted: go2lean did not translate its body. -/
+opaque OkSame (p : (Option R)) : GoM Int64 :=
+  placeholder "OkSame" fun _ => default
+
+/-- The contract of `OkSame`. -/
+abbrev OkSame.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ True ⦄ OkSame p ⦃ fun _ => True ⦄
+
+/-- The contract of `OkSame` is trusted (//lean:trusted). -/
+axiom OkSame.trusted : OkSame.spec
+go_spec OkSame.trusted
+
+/-- `func OkText(p *R) int` (pastfield.go:100), trusted: go2lean did not translate its body. -/
+opaque OkText (p : (Option R)) : GoM Int64 :=
+  placeholder "OkText" fun _ => default
+
+/-- The contract of `OkText`. -/
+abbrev OkText.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ True ⦄ OkText p ⦃ fun _ => True ⦄
+
+/-- The contract of `OkText` is trusted (//lean:trusted). -/
+axiom OkText.trusted : OkText.spec
+go_spec OkText.trusted
+
+/-- `func OkSum(b []byte) byte` (pastfield.go:103), trusted: go2lean did not translate its body. -/
+opaque OkSum (b : (Slice UInt8)) : GoM UInt8 :=
+  placeholder "OkSum" fun _ => default
+
+/-- The contract of `OkSum`. -/
+abbrev OkSum.spec : Prop :=
+  ∀ (b : (Slice UInt8)),
+    ⦃ True ⦄ OkSum b ⦃ fun _ => True ⦄
+
+/-- The contract of `OkSum` is trusted (//lean:trusted). -/
+axiom OkSum.trusted : OkSum.spec
+go_spec OkSum.trusted
+
+/-- `func OkPut(p *R)` (pastfield.go:106), trusted: go2lean did not translate its body. -/
+opaque OkPut (p : (Option R)) : GoM (Option R) :=
+  placeholder "OkPut" fun _ => default
+
+/-- The contract of `OkPut`. -/
+abbrev OkPut.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ True ⦄ OkPut p ⦃ fun _ => True ⦄
+
+/-- The contract of `OkPut` is trusted (//lean:trusted). -/
+axiom OkPut.trusted : OkPut.spec
+go_spec OkPut.trusted
+
+/-- `func TAdd(p *R)` (pastfield.go:109), trusted: go2lean did not translate its body. -/
+opaque TAdd (p : (Option R)) : GoIO (Option R) :=
+  placeholder "TAdd" fun _ => default
+
+/-- The contract of `TAdd`. -/
+abbrev TAdd.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TAdd p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TAdd` is trusted (//lean:trusted). -/
+axiom TAdd.trusted : TAdd.spec
+go_spec TAdd.trusted
+
+/-- `func TCore(p *R) int` (pastfield.go:112), trusted: go2lean did not translate its body. -/
+opaque TCore (p : (Option R)) : GoIO (Int64 × (Option R)) :=
+  placeholder "TCore" fun _ => default
+
+/-- The contract of `TCore`. -/
+abbrev TCore.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ fun _ => True ⦄ TCore p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `TCore` is trusted (//lean:trusted). -/
+axiom TCore.trusted : TCore.spec
+go_spec TCore.trusted
+
+/-- `func OkNth(p *R) int` (pastfield.go:115), trusted: go2lean did not translate its body. -/
+opaque OkNth (p : (Option R)) : GoM (Int64 × (Option R)) :=
+  placeholder "OkNth" fun _ => default
+
+/-- The contract of `OkNth`. -/
+abbrev OkNth.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ True ⦄ OkNth p ⦃ fun _ => True ⦄
+
+/-- The contract of `OkNth` is trusted (//lean:trusted). -/
+axiom OkNth.trusted : OkNth.spec
+go_spec OkNth.trusted
+
+/-- `func OkHead(p *R) byte` (pastfield.go:118), trusted: go2lean did not translate its body. -/
+opaque OkHead (p : (Option R)) : GoM UInt8 :=
+  placeholder "OkHead" fun _ => default
+
+/-- The contract of `OkHead`. -/
+abbrev OkHead.spec : Prop :=
+  ∀ (p : (Option R)),
+    ⦃ True ⦄ OkHead p ⦃ fun _ => True ⦄
+
+/-- The contract of `OkHead` is trusted (//lean:trusted). -/
+axiom OkHead.trusted : OkHead.spec
+go_spec OkHead.trusted
+
 end pastfield
