@@ -1138,6 +1138,10 @@ A method is pure (`internal/translate/fmtpure.go`) if it reads its receiver, its
     This rejects two programs in which Go has no effect: a pointer there counts too (a type of your package with a field `*dep.A`, though fmt prints only its address), and so does a method that is pure, if the type of the other package holds it from a third one (your type has a field `dep3.S`, and `S` has a field `dep.Q` with a pure `String`: package `dep3` does not know the body of that `String`; a field `dep.Q` in your type is accepted).
     Any other interface method is not pure (issue #787): a value of the standard library can implement it (a `*sync.Mutex` for `Lock()`, an `http.HandlerFunc` for `ServeHTTP`, an `*exec.Cmd` for `Run()`), and the rule cannot see its body.
 
+A `//lean:trusted` function of another package can call other methods of the value through the library, such as `MarshalJSON` through `json.Marshal`, or through an interface (issue #1667).
+A call that gives it a value that can hold a type of the program with such a method is an error if the method uses a variable that changes or the heap, reads an input, or can write its receiver.
+A `//lean:trusted` function of this package can make the call: go2lean sees there that the state can change.
+
 A pure method may not make a value of a type of the standard library that has methods, nor of an array, slice, map, pointer, channel or struct type that holds one (a composite literal, `new`, a conversion such as `http.HandlerFunc(f)` or `time.Duration(n)`, or `var x T`); the one exception is a `strings.Builder` variable, which must be declared as `var sb strings.Builder` (`sb := strings.Builder{}` is a literal, and is rejected).
 The check is of those four forms: `make([]time.Time, 1)` and a literal of a struct type of the program with a `time.Duration` field are accepted.
 Such a value is a zero value or a copy, and a pure method still cannot call its methods (a method of the standard library other than those of a local `strings.Builder` is not pure, an interface method other than `Error` is not pure, and `&` is not pure except as the writer of `fmt.Fprint*`).
@@ -1575,6 +1579,15 @@ These models are in `lean/Go2Lean/Sys.lean`.
   - *Flags.* `flag.Args()` is an `opaque` slice and `flag.NArg()` is its length, `flag.Arg(i)` is its element `i` or the empty string.
     `flag.Duration` is like `flag.Int`. `flag.StringVar(&x, name, value, usage)`, `IntVar`, `BoolVar` and `DurationVar` set `x` to the value of the flag `name`, as `flag.String` gives a pointer to it.
     The first argument must be `&x` where `x` is a local variable of the function: a pointer variable, a parameter or a field is an error (see the next item).
+  - *Printing flag defaults.*
+    A direct call of `flag.PrintDefaults()` assumes the original command line, built-in values and the default writer.
+    It discards the text and ordinary write errors and takes a fresh input for possible failure on each call in `GoIO` (`//lean:may_panic`).
+    A call in a function literal is rejected (#138).
+    The check looks for uses of `flag.CommandLine`, `Var`, `TextVar`, `Func`, `BoolFunc`, `Lookup`, `Visit` and `VisitAll` in packages that can run together, including importers and their dependencies.
+    These can expose mutable flags or install callbacks or writers.
+    Even harmless references and shadowed names can cause a refusal.
+    Replacing `flag.Usage` alone does not affect this call.
+    The method on a local `FlagSet` remains unsupported.
   - *Registering flags and `flag.Parse`* (issue #527).
     Go panics when a flag name is registered twice, `flag.Parse` can end the program (status 2 for a bad argument, 0 for `-h`) and it changes the registered variables.
     So: the name of `flag.String`, `Int`, `Bool`, `Duration` and the `Var` forms must be a constant that no other registration of the package has, and the function that registers must run at most once as far as the package shows (`main`, `init`, a function with no call, or one call that is outside a loop and a function literal, in a function with the same property); the contract of a function that registers assumes a fresh set of flags.
@@ -2238,6 +2251,7 @@ The translator knows:
   So is a parameter that a method of the standard library can keep in its receiver, if the receiver has a place for it:
   `r.Reset(b)` of a `*bytes.Reader` parameter (issue #1350).
   A method whose name says that it copies (`Write`, `Read`, `Load`, `Append`, `Encode` and the like) keeps nothing.
+  The library, or a function of another package of the program, can give the parameter to a method of the program: `io.ReadFull(r, b)` calls `r.Read(b)`, and `json.Unmarshal(b, v)` calls an `UnmarshalJSON`. go2lean does not follow which one. It counts what each method with such a name does with each argument, of each type of the package and of the packages that it imports: the names in `libraryHooks` (`internal/translate/trustederror.go`), those of the interfaces of the library that the program uses, and those that it calls itself. A `Push` counts only if its first parameter is an interface, as in `container/heap`, and a `Set` only if it is a string, as in `flag`, unless the program uses such an interface. The documentation of the library says that a method must not keep the argument, so most programs have none.
 - **A package-level variable that assembly writes** is an error if the model uses it: an instruction in an assembly file of the package that has `·name(SB)` as the operand that it writes, a use in a macro that go2lean does not know, and a `DATA` line, which gives the variable its first value.
   An instruction that reads it, or takes its address, as for a table, is accepted.
   You trust that the assembly writes nothing through that address.
@@ -2303,7 +2317,10 @@ The translator knows:
   So a program that declares an error type with such a place (`type E struct{ Path []string }`) cannot have a trusted function that writes a parameter and returns an `error` (`json.Unmarshal(b, p)`, `rand.Read(b)`), also if no code makes an `E` (issue #912): go2lean does not see each way to put memory in it (`reflect`, `encoding/json/v2`, code that the library calls).
   A type with only numbers, strings and other errors in it (`type E struct{ Line int; Err error }`) has no such place.
   In a program that declares no such type, the function is accepted if it only writes the parameter and no code of the program makes or fills such an error of the standard library (`&exec.ExitError{Stderr: b}`).
-  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), you must check that the code it gets does not put another parameter in an error (issue #978); you must also check that no package fills an error of the library through `reflect`.
+  If the function of the other package calls a method of an interface of its own, go2lean counts what the methods of this package do, and those of the types in the arguments of the call.
+  If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), go2lean looks for the methods of the program that give the memory of their argument back in an error, a function or an interface (`return 0, my(b)` in a `Read`, issue #978), in the types that the package sees.
+  If there is one, it is an error to give its value to an interface of the library in a trusted function, and to call a method or a function of the library with that memory next to an interface (`r.Read(b)`, `io.ReadFull(r, b)`) in a function that go2lean translates.
+  A package that imports the function can still give it such a value: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
   If the program declares such a type, return a `bool`, a number or a string from the trusted function, and make the error in code that go2lean translates.
   A function literal that reads a parameter is such a result too: the caller can write the parameter before it calls the function.
 - **A function that the body gives to the translated code** (issue #1393) must not write its arguments, or keep them for a later write: a function value of the model never does.
@@ -2330,9 +2347,8 @@ The translator knows:
 
 **What go2lean does not see, and you must check:**
 
-- a value or a function that the body registers in the library in another way than the ones above:
-  `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
-  A function that can run the code of the forms of `log` and `flag` (issue #1399), or of a table that go2lean knows (issue #1438), is an error if it does;
+- a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
+  For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
 - a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);

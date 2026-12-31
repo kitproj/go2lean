@@ -163,13 +163,14 @@ func (t *translator) usesFuncs(u *stateUse, e ast.Expr, skip map[ast.Expr]bool) 
 type libraryGets struct {
 	methods map[string]bool // the names of the methods of an interface that such code gets
 	given   map[string]bool // those of an interface that such a method gives: the net.Addr of a net.Conn
+	called  map[string]bool // those of an interface of such code that the program calls itself
 	funcs   bool            // it can set a field that has a function, such as slog.HandlerOptions.ReplaceAttr
 }
 
 // findLibraryGets finds the libraryGets of the package. A value with the type io.Writer
 // does not show it: the Write of a cipher.StreamWriter runs the Encrypt of a cipher.Block.
 func (t *translator) findLibraryGets() *libraryGets {
-	g := &libraryGets{methods: map[string]bool{}, given: map[string]bool{}}
+	g := &libraryGets{methods: map[string]bool{}, given: map[string]bool{}, called: map[string]bool{}}
 	outside := func(o types.Object) bool { return o.Pkg() != nil && o.Pkg() != t.pkg && !t.isDep(o.Pkg()) }
 	seen := map[types.Type]bool{}
 	depth := 0
@@ -220,6 +221,9 @@ func (t *translator) findLibraryGets() *libraryGets {
 		case *types.Func: // an interface of the program can have a method of the library
 			if recv := o.Signature().Recv(); outside(o) || recv != nil && types.IsInterface(recv.Type()) {
 				gets(o.Signature().Params())
+				if outside(o) && recv != nil && types.IsInterface(recv.Type()) {
+					g.called[o.Name()] = true
+				}
 			}
 		case *types.Var:
 			setsVar(o, outside(o))
@@ -272,6 +276,7 @@ func (t *translator) programGets() *libraryGets {
 			g := t.depFactsOf(p).gets
 			maps.Copy(t.gets.methods, g.methods)
 			maps.Copy(t.gets.given, g.given)
+			maps.Copy(t.gets.called, g.called)
 			t.gets.funcs = t.gets.funcs || g.funcs
 		}
 	}
