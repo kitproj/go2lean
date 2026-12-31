@@ -15,40 +15,13 @@ structure box where
   e : (Option Go2Lean.Err) := none
   deriving Repr, Inhabited
 
-/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
-the named types of the package, and an error. -/
-inductive GoAny where
-  | nil
-  | bool (v : Bool)
-  | int (v : Int64)
-  | int8 (v : Int8)
-  | int16 (v : Int16)
-  | int32 (v : Int32)
-  | int64 (v : Int64)
-  | uint (v : UInt64)
-  | uint8 (v : UInt8)
-  | uint16 (v : UInt16)
-  | uint32 (v : UInt32)
-  | uint64 (v : UInt64)
-  | uintptr (v : UInt64)
-  | string (v : GoString)
-  | box (v : box)
-  | err (v : Go2Lean.Err)
-  deriving Inhabited
-
-@[simp, go_simp] def GoAny.isNil : GoAny → Bool
-  | .nil => true
-  | _ => false
-
-/-- An `error` as an `any`: a nil error is a nil `any`. -/
-@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
-  | none => .nil
-  | some e => .err e
-
-/-- The error that an `any` holds, if its dynamic type implements `error`. -/
-@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
-  | .err e => some e
-  | _ => none
+/-- The form of `box` in an `any`. -/
+@[simp, go_simp] def box.anyForm : AnyForm box where
+  to x := .named "local:trustedmem.box" [AnyForm.error.to x.e]
+  of
+    | .named n [f0] => if n = "local:trustedmem.box" then do return { e := ← AnyForm.error.of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
 /-- `func (m my) Error() string` (input.go:29) -/
 def my.Error (m : my) : GoM GoString := do

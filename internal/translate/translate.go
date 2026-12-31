@@ -279,11 +279,18 @@ type Dep struct {
 	Names
 }
 
-// An AnyCase is a case of GoAny: its Lean name and its Go type.
+// An AnyCase is a dynamic type of an any: the case of GoAny of a basic type, or the
+// Lean name of the form (AnyForm) of a named type, and the Go type.
 type AnyCase struct {
 	Ctor string
 	Type types.Type
 }
+
+// To gives the Lean function that puts a value of the type in an any, and Of the Lean
+// term of the Option of the value of the type that the any x holds.
+func (c AnyCase) To() string { return anyTo(c.Ctor) }
+
+func (c AnyCase) Of(x string) string { return anyAssert(c.Ctor, x) }
 
 // Error is a translation error at a source position.
 type Error struct {
@@ -843,6 +850,10 @@ type translator struct {
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
 	usesAny, noAny bool
+	// anyForms are the forms of the named types in an any, and anyFormText their
+	// definitions, each after those that it uses (anyNamedForm).
+	anyForms    map[*types.TypeName]anyFormDef
+	anyFormText string
 	// anyStructs and anyNamed are the struct types and the named types of the package that
 	// translated, in this order: GoAny has a case for each (see anyCases).
 	anyStructs, anyNamed []*types.TypeName
@@ -1823,6 +1834,8 @@ func madeName(named *types.Named, name string) bool {
 			return true
 		}
 		switch name {
+		case "anyForm":
+			return true
 		case "chainLength", "chainLength_none", "chainLength_some":
 			self := 0
 			for i := 0; i < u.NumFields(); i++ {
