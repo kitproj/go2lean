@@ -11,10 +11,10 @@ type T struct {
 
 //lean:heap
 type M struct {
-	n int
-	m map[string]*M
-	a [2]*M
-	p pair
+	n    int
+	m    map[string]*M
+	a    [2]*M
+	p    pair
 	next *M
 }
 

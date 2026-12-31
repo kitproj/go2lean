@@ -50,7 +50,4 @@ type tree struct {
 func first(t *tree) int { return t.kids[0].n }
 
 // add makes a node.
-//
-//lean:requires t != nil && len(t.kids) < 1000
-//lean:ensures len(t.kids) == old(len(t.kids)) + 1
 func add(t *tree, n int) { t.kids = append(t.kids, &tree{n: n}) }

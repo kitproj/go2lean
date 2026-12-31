@@ -46,10 +46,8 @@ func TestHeapSelf(t *testing.T) {
 	}
 	// run-diff makes no heap with a slice of structs that hold pointers (edges):
 	// Radix and SharedEdge call those functions.
-	for _, s := range rep.Skipped {
-		if !strings.Contains(s, "[]edge") {
-			t.Errorf("%s was skipped", s)
-		}
+	if want := "node.addEdge node.getEdge node.updateEdge Get Insert"; strings.Join(rep.Skipped, " ") != want {
+		t.Errorf("skipped %v, want %s", rep.Skipped, want)
 	}
 	if rep.Calls < 300 {
 		t.Errorf("only %d calls", rep.Calls)

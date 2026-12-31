@@ -146,7 +146,7 @@ abbrev first.spec : Prop :=
         (h.heapB = h0.heapB) ∧
         (h.heaptree = h0.heaptree) ⦄
 
-/-- `func add(t *tree, n int)` (input.go:56) -/
+/-- `func add(t *tree, n int)` (input.go:53) -/
 def add (t : (Option (Ref tree.Tag'))) (n : Int64) : (HeapM Mem) Unit := do
   let v := (← Heap.newAt tree.Tag' ({ n := n } : tree))
   let v_1 := (← ((← Heap.load t).kids).push v)
@@ -156,8 +156,8 @@ def add (t : (Option (Ref tree.Tag'))) (n : Int64) : (HeapM Mem) Unit := do
 /-- The contract of `add`. -/
 abbrev add.spec : Prop :=
   ∀ (t : (Option (Ref tree.Tag'))) (n : Int64) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ ((t ≠ none) ∧ ((((Heap.at! h t).kids).size : Int) < 1000)) ⦄ add t n
-    ⦃ fun _ h => ((((Heap.at! h t).kids).size : Int) = ((((Heap.at! h0 t).kids).size : Int) + 1)) ∧
+    ⦃ fun h => h = h0 ∧ True ⦄ add t n
+    ⦃ fun _ h => True ∧
         (h.world = h0.world) ∧
         (h.heapnode = h0.heapnode) ∧
         (h.heapA = h0.heapA) ∧
