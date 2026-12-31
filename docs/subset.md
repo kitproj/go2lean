@@ -963,11 +963,20 @@ These are errors:
 
 ```go
 //lean:requires known(m, k)
+//lean:ensures result == value(m, k)
 func Get(m map[any]int, k any) int { return m[k] }
 
-//lean:def (∃ g, m = .known g) ∧ k.plain = true
+//lean:def m ≠ .other ∧ k.plain = true
 func known(m map[any]int, k any) bool { return false }
+
+//lean:def ((m.look k).getD default).toInt
+func value(m map[any]int, k any) int { return 0 }
 ```
+
+If `m ≠ .other`, `m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+For `.other` no proof knows them.
+See `examples/anykeys`: `go_verify` proves these contracts.
+`run-diff` and `refute` cannot make a `map[any]V` as an argument, so they skip a function with one.
 
 A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
