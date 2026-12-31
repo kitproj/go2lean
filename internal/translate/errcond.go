@@ -33,7 +33,10 @@ import (
 //
 // A proof that a function makes only good values holds under its
 // //lean:requires. Code that go2lean does not prove can break them, so it must
-// not name such a function (errCondUnproved).
+// not name such a function (errCondUnproved). A proof also takes for true what no
+// line says: a parameter that the function writes shares no memory with another
+// one, and a function value gives the same result each time. So such code may
+// name a function only if each parameter is a plain value (callerNeeds).
 
 // errCondLines gives the //lean:requires lines of the Error and Unwrap methods
 // of tn that say more than that the receiver is not nil.
@@ -231,20 +234,24 @@ func (t *translator) errCondReads(tn *types.TypeName) string {
 
 // errCondUnproved tells where code that go2lean does not prove can call a
 // function that makes an error of the type tn, or of another with a condition,
-// and that has a //lean:requires, or "". The proof of the function covers only the
-// calls that keep to the lines, and the proof of each caller shows that it does.
+// and that needs something from its caller (callerNeeds), or "". The proof of the
+// function covers only the calls that give it, and the proof of each caller
+// shows that it does.
 // A function value can be called by any code.
 func (t *translator) errCondUnproved(tn *types.TypeName) string {
 	makes := t.taintFrom(t.convertsErrCond, func(types.Object) bool { return false })
-	needs := map[types.Object]bool{}
+	needs := map[types.Object]string{}
 	why := ""
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
-		if !makes[fn] || !docHas(fd.Doc, "//lean:requires") {
+		if !makes[fn] {
 			return
 		}
-		needs[fn] = true
-		if fd.Recv != nil && fd.Name.IsExported() && why == "" {
-			why = fmt.Sprintf("the method %s can make one and has a //lean:requires, and code with no proof can call it through an interface (%s)", fd.Name.Name, t.shortPos(fd.Pos()))
+		// A receiver alone shares its memory with no other parameter.
+		if n := callerNeeds(fd, fn, false); n != "" && fd.Recv != nil && fd.Name.IsExported() && why == "" {
+			why = fmt.Sprintf("the method %s can make one and %s, and code with no proof can call it through an interface (%s)", fd.Name.Name, n, t.shortPos(fd.Pos()))
+		}
+		if n := callerNeeds(fd, fn, true); n != "" {
+			needs[fn] = n
 		}
 	})
 	if why != "" || len(needs) == 0 {
@@ -285,8 +292,8 @@ func (t *translator) errCondUnproved(tn *types.TypeName) string {
 					return true
 				}
 				for _, u := range t.capUsesIn(n) {
-					if needs[u] {
-						why = fmt.Sprintf("%s can make one and has a //lean:requires, and code with no proof, or a function value, can call it (%s)", u.Name(), t.shortPos(n.Pos()))
+					if needs[u] != "" {
+						why = fmt.Sprintf("%s can make one and %s, and code with no proof, or a function value, can call it (%s)", u.Name(), needs[u], t.shortPos(n.Pos()))
 					}
 				}
 				return true
@@ -294,6 +301,50 @@ func (t *translator) errCondUnproved(tn *types.TypeName) string {
 		}
 	}
 	return why
+}
+
+// callerNeeds tells what the proof of fn needs from a caller, or "": a
+// //lean:requires, or a parameter that is not a plain value. With recv the
+// receiver counts too.
+func callerNeeds(fd *ast.FuncDecl, fn *types.Func, recv bool) string {
+	if docHas(fd.Doc, "//lean:requires") {
+		return "has a //lean:requires"
+	}
+	params := allParams(fn.Signature())
+	if fn.Signature().Recv() != nil && !recv {
+		params = params[1:]
+	}
+	for _, p := range params {
+		if !plainValue(p.Type()) {
+			return "has the parameter " + p.Name() + ", which can hold memory or a function of the caller"
+		}
+	}
+	return ""
+}
+
+// plainValue tells if a value of the type ty holds no memory that other code can
+// write, and no code of the caller but the methods of an error.
+func plainValue(ty types.Type) bool {
+	if isError(ty) {
+		return true
+	}
+	if _, ok := types.Unalias(ty).(*types.TypeParam); ok {
+		return false
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer
+	case *types.Array:
+		return plainValue(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if !plainValue(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // provedFunc tells if go2lean proves the body of fd.
