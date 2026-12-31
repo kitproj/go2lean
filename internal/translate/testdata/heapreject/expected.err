@@ -4,8 +4,6 @@ input.go:23:6: unsupported: the field Cfg of the //lean:heap type Bad: a pointer
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:23:6: unsupported: the field F of the //lean:heap type Bad: a function value
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
-input.go:23:6: unsupported: the field Any of the //lean:heap type Bad: an interface
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:29:12: unsupported: a new //lean:heap node in the value of a package-level variable (the heap is a state of the functions, as the variables that change will be: issue #134)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:32:1: unsupported: a value of the //lean:heap type Node (use a pointer *Node)

@@ -259,6 +259,9 @@ func heapFieldWhy(ty types.Type, top bool) string {
 		if !top {
 			return "a map in a slice, a map or a struct (shared memory)"
 		}
+		if holdsAny(u.Key()) {
+			return "a map with an any in its key"
+		}
 		if why := heapFieldWhy(u.Key(), false); why != "" {
 			return why
 		}
@@ -275,6 +278,9 @@ func heapFieldWhy(ty types.Type, top bool) string {
 	case *types.Signature:
 		return "a function value"
 	case *types.Interface:
+		if isAny(ty) {
+			return "" // heapany.go has the rules for what it holds
+		}
 		return "an interface"
 	case *types.Chan:
 		return "a channel"

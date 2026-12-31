@@ -2256,6 +2256,11 @@ The translator knows:
   If the body does not write it, say so: `//lean:ensures len(xs) == old(len(xs))` and `//lean:ensures forall i :: 0 <= i && i < len(xs) ==> xs[i] == old(xs[i])`.
 - **A result with the memory of a parameter** counts as a second name for it, so a later write of one name is an error if the other is read after it.
   Where the body, or a function of the package that it calls, has `unsafe.Pointer`, a channel, a function value (a literal, `m.Store` without a call, an iterator), `defer`, `go`, or a call of the library or through an interface that can put one argument in another (`m.Store(k, v)`), go2lean does not see which part of the parameter the result has: it takes any part of each parameter that can reach a result, and takes two results, or two parts of one, to share memory if their types can.
+- **A method of an interface of another package** (issues #1713 and #1718).
+  The interface can hold a value of any type, also one of the standard library that the other package gives.
+  So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
+  A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
+  The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
@@ -2293,6 +2298,9 @@ The translator knows:
   `net/http` can read the body of a request after the call that sent it returned (issue #1544).
   So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
   A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
+  It can also call code of the program then (issues #1681 and #1686): a function in a field of an `http.Server`, an `http.Transport`, an `httptrace.ClientTrace`, a `net.Dialer`, a `net.Resolver`, a `net.ListenConfig` or a `tls.Config` counts as code that runs later.
+  The library calls a value in a field of another struct before the call returns, such as the `Transport` of an `http.Client` or an `httputil.ReverseProxy`, so it counts only if it starts code that runs later itself.
+  It counts where the body, or a function that it calls, puts it in the field, also if nothing uses the client then.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2378,7 +2386,6 @@ The translator knows:
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
-- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
@@ -2456,7 +2463,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or a marked type of another package (for a generic type see "A generic node" below),
-- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+- a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
@@ -2515,6 +2522,25 @@ The rules:
 
 A package can use its own generic nodes only.
 A call from another package is an error (#598).
+
+### An any in a node
+
+A field of a marked type can be an `any`, or have one in it (`value any`, `[]any`, `map[string]any`), as in the lists and trees of `emirpasic/gods` (#1566).
+Not the key of a map.
+The heap has the value that the `any` holds, so that value must not change when other code writes memory: after `n.value = S{xs: xs}`, Go sees `xs[0] = 1` through the node, and the model would not.
+So in a program with such a node, which is the package and the packages that it imports, these are errors, also where no node is near:
+
+- a type that can hold memory put in an `any`, or taken out of one (`any(s)`, `v.(S)`, `case S:`): a struct or an array with a slice, a map, a pointer, a function, a channel, an `error` or another interface in it, and each of these itself.
+  An `any` in the struct is fine, since the rule holds for what that one has.
+  An `error` in an `any` is an error too, also `case error:`, but not a value of an error type that holds no memory (`type E struct{ code int }`);
+- a function or a variable of another package that can give an `any` to its caller (a result, a `*T` or a `[]any` parameter, a function parameter), if that package and its imports have no such node: then it has none of these errors, and can put memory in an `any`.
+  A function that only gets an `any` is fine (`utils.IntComparator(a, b)`);
+- a `//lean:trusted` function with an `any` in its signature, also in a node;
+- a package-level variable that a function changes and that can reach such a node (`var head *node`): code that is left out of the model could put memory in the node and keep it.
+
+A caller that go2lean does not translate can give any value (`l.Add([]int{1})`).
+The code that go2lean translates cannot write the memory in it through the `any`.
+It can write it through another argument, so a caller must not give a function a node and a slice that share memory (`l.Add(S{xs: b}); F(l, b)`), as for any two arguments.
 
 ## Lean modules for contracts (`//lean:import`)
 
@@ -2706,7 +2732,12 @@ It does not look at the `init` functions of the standard library.
     The model reads each field that JSON can have, and the nodes in the maps of `x`.
     `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
     The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
-    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
+    A field of a node can also be another pointer: it is always nil, as each statement that gives it a value is an error.
+    The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
+    Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
+    It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
+    Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

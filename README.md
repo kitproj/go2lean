@@ -357,6 +357,8 @@ Supported:
 
 - generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory
 
+- an `any` in a `//lean:heap` node (`value any`), if the program puts no memory in an `any` ([the rules](docs/subset.md#an-any-in-a-node))
+
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
 
 - direct sequential calls that carry state across packages of the same module and pass only values

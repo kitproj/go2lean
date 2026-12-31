@@ -47,6 +47,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 					vars[o] = vs
 					if t.isStateObj(o) && t.reachesNode(o.Type()) {
 						nodeVars = append(nodeVars, id)
+						t.checkNodeAnyVar(id, vs)
 					}
 				}
 			}
