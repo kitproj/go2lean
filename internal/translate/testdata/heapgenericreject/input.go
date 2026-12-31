@@ -17,7 +17,7 @@ func (l List[T]) Top() T { return l.head.value }
 type xOther[T comparable] struct{ n *xOther[T] }
 
 //lean:heap
-type xUnion[T ~int | ~int64] struct{ n *xUnion[T] }
+type xUnion[T int | int8] struct{ n *xUnion[T] }
 
 // The type argument can be struct{}, which has no size.
 //
@@ -41,6 +41,13 @@ func Slice(xs []int) {
 func Struct(xs []int) {
 	l := &List[S]{}
 	l.Push(S{xs})
+}
+
+type A struct{ ps [2]*int }
+
+func Array(p *int) {
+	l := &List[A]{}
+	l.Push(A{ps: [2]*int{p, p}})
 }
 
 func Pointer(p *int) {
@@ -100,6 +107,13 @@ func Constraint[T comparable](l *List[T], x T) { l.Push(x) }
 func State[T any](l *List[T], x T) {
 	l.Push(x)
 	total++
+}
+
+func reset() { total = 0 }
+
+func Reset[T any](l *List[T], x T) {
+	l.Push(x)
+	reset()
 }
 
 func Plain[T any](l *List[T], x T, p *plain) {
