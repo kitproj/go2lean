@@ -238,10 +238,94 @@ func (b *bodyFlow) detached(e ast.Expr) bool {
 			return false
 		}
 		return !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
-			return id != x && b.memory(id, flowState{})&^(usedWrite|usedAppend) != 0
+			return id != x && (b.memory(id, flowState{})&^(usedWrite|usedAppend) != 0 || b.givenLater(id, x))
 		})
 	}
 	return false
+}
+
+// givenLater tells if a function of the program can get the memory of the use id of a local
+// variable while a package-level variable has it, since the use x of the same variable (issue
+// #1702). A verified function would see one memory in two places. The code here can write it.
+func (b *bodyFlow) givenLater(id, x *ast.Ident) (later bool) {
+	v := b.t.info.Uses[id]
+	b.onCall = func(c *ast.CallExpr, e ast.Expr) {
+		later = later || b.t.runsProgram(c) && !(baseIdent(e) == id && b.overBefore(c, x, v))
+	}
+	b.memory(id, flowState{})
+	b.onCall = nil
+	return later
+}
+
+// overBefore tells if the call c is over each time that the code comes to x with the value
+// that the variable v has in c.
+func (b *bodyFlow) overBefore(c *ast.CallExpr, x *ast.Ident, v types.Object) bool {
+	in := func(n ast.Node, pos token.Pos) bool { return n.Pos() <= pos && pos < n.End() }
+	if c.End() > x.Pos() {
+		return false
+	}
+	for n := b.parent[c]; n != nil; n = b.parent[n] {
+		switch n := n.(type) {
+		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
+			if !in(n, v.Pos()) {
+				return false
+			}
+		case *ast.ForStmt:
+			if in(n, x.Pos()) && !in(n.Body, v.Pos()) {
+				return false
+			}
+		case *ast.RangeStmt:
+			if in(n, x.Pos()) && !in(n.Body, v.Pos()) {
+				return false
+			}
+		}
+	}
+	jumps := false
+	ast.Inspect(b.fd, func(n ast.Node) bool {
+		br, ok := n.(*ast.BranchStmt)
+		jumps = jumps || ok && br.Tok == token.GOTO
+		return !jumps
+	})
+	return !jumps
+}
+
+// runsProgram tells if the call can run code of the program: each one can but a call of a
+// function of the standard library that gets no function, no interface and no method.
+func (t *translator) runsProgram(c *ast.CallExpr) bool {
+	fn := t.callee(c)
+	if fn == nil || !t.isStd(fn) {
+		return true
+	}
+	return slices.ContainsFunc(recvArgs(t, c), func(a ast.Expr) (runs bool) {
+		typesIn(t.typeOf(a), func(ty types.Type) {
+			_, isFunc := ty.Underlying().(*types.Signature)
+			n, _ := ty.(*types.Named)
+			runs = runs || isFunc || isTypeParam(ty) || types.IsInterface(ty) || n != nil && n.NumMethods() > 0 && n.Obj().Pkg() != nil && t.ofProgram(n.Obj().Pkg())
+		})
+		return runs
+	})
+}
+
+// baseIdent gives the variable of the place or the part e, or nil: b for &b.f[1:].
+func baseIdent(e ast.Expr) *ast.Ident {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			return x
+		case *ast.SelectorExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.UnaryExpr:
+			e = x.X
+		default:
+			return nil
+		}
+	}
 }
 
 // newCall tells if e is a call that gives new memory each time.
