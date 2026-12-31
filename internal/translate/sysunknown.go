@@ -53,11 +53,15 @@ func (t *translator) sysTextFunc(c *ast.CallExpr) string {
 }
 
 // sysBuildsText says that a function of the program builds a text, or asks for
-// a boolean about one.
-func (t *translator) sysBuildsText(order []*ast.FuncDecl) bool {
+// a boolean about one. The calls and
+// the sums of skip do not count, but those inside them do.
+func (t *translator) sysBuildsText(order []*ast.FuncDecl, skip map[ast.Expr]bool) bool {
 	found := false
 	for _, fd := range order {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if e, ok := n.(ast.Expr); ok && skip[e] {
+				return true
+			}
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
@@ -119,6 +123,8 @@ func sysHasTextSeen(ty types.Type, seen map[types.Type]bool) bool {
 
 // textCheck rejects the maps with text in their keys, in a program that builds
 // text: the model would compare the unknown text with each key, with one answer.
+// An HTTP server only makes unknown errors. A program that builds no text has
+// no unknown string, as the texts of a handler stay in it.
 func (sf *sysFunc) textCheck() {
 	seen := map[types.Type]bool{}
 	ast.Inspect(sf.fd.Body, func(n ast.Node) bool {
@@ -134,7 +140,7 @@ func (sf *sysFunc) textCheck() {
 			return true
 		}
 		seen[ty] = true
-		if m, ok := ty.Underlying().(*types.Map); ok && sysHasText(m.Key()) {
+		if m, ok := ty.Underlying().(*types.Map); ok && sysHasText(m.Key()) && (sf.t.sysBuilt || !sysIsString(m.Key())) {
 			sf.errorf(e, "a map with strings as keys, in a program that builds a string or an error (fmt.Sprintf, s + t): the model does not know the text")
 		}
 		return true

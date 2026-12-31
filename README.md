@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The seven below are in the 19, so we have 7 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The eight below are in the 19, so we have 8 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -139,6 +139,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`cespare/xxhash`](corpus/cespare-xxhash/README.md) v2.3.0 | Only the Go code of the `purego` build, and not the assembly that amd64 and arm64 use by default: `Sum64` never panics, and is the XXH64 hash with seed 0 |
 | [`joho/godotenv`](corpus/joho-godotenv/README.md) v1.5.1 | On an input of at most 2^60 bytes, `UnmarshalBytes` always ends, and panics only for a value of 2^63 bytes or more, which needs a `$` or a `\` in the input (the proof does not cover memory). A simple line `K=V` gives the map with only that key and value; nothing about the error |
 | [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
+| [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2` (the parts after the first dot are numbers, with no leading zero, below 2^63). **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -262,7 +263,7 @@ Still to do:
 
   - two loops over one map have the same order in the model, so `First(m) == First(m)` has a proof, and is false in Go ([#953](https://github.com/kitproj/go2lean/issues/953))
 
-  - a `//lean:trusted` function that waits, in a form that go2lean does not see, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
 ### Errors
 
@@ -287,10 +288,6 @@ Still to do:
 - `fmt` of an error, and `err.Error()`, if go2lean cannot tell that the `Error` methods that can run are pure and do not panic ([the rules](docs/subset.md#errors))
 
 - known cases where a proof can be false:
-
-  - a library value that prints a value of yours ([#826](https://github.com/kitproj/go2lean/issues/826))
-
-  - perhaps a generic error type with a `reflect.Value` field that its `Error` prints ([#961](https://github.com/kitproj/go2lean/issues/961))
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
@@ -331,6 +328,8 @@ Supported:
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
+
+- an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
@@ -385,6 +384,8 @@ Supported:
 - values: strings, structs, arrays, slices and maps, with one owner each
 
 - maps of pointers to structs, with the identity and the nil of each pointer
+
+- `range` over a slice in a shared map field (`d.Parents[k]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
 
@@ -558,7 +559,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432))
 
 ### Multi-package programs
 
@@ -642,14 +643,6 @@ Still to do:
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
 
-  - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
-
-  - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
-
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
-
-  - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
-
-  - a write of a `*time.Location` ([#1313](https://github.com/kitproj/go2lean/issues/1313))
 
   - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))

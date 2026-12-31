@@ -2,7 +2,6 @@ package translate
 
 import (
 	"go/ast"
-	"go/token"
 	"go/types"
 	"maps"
 	"slices"
@@ -104,22 +103,15 @@ func (f *funcCtx) checkTrustedErrorWrites() {
 
 // writesRecovered tells if the call c is a recover(), and the body can write the memory of its
 // value, keep it, or give it back as memory. The body can still read the value, panic with it
-// again, and give it back as an error.
+// again, also with a part of it or in another error, and give it back as an error.
 func (b *bodyFlow) writesRecovered(c *ast.CallExpr) bool {
 	const bad = usedWrite | usedAppend | opaqueWrite | usedKeep | usedResult | usedLater | usedGiven
 	if !isBuiltinCall(b.t.info, c, "recover") {
 		return false
 	}
-	writes := func(e ast.Expr) bool { return b.memory(e, flowState{shared: true})&bad != 0 }
-	if as, ok := b.parent[c].(*ast.AssignStmt); ok && as.Tok == token.DEFINE && len(as.Lhs) == 1 {
-		if v, ok := b.t.info.ObjectOf(as.Lhs[0].(*ast.Ident)).(*types.Var); ok {
-			return slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
-				again, ok := b.parent[id].(*ast.CallExpr)
-				return !(ok && isBuiltinCall(b.t.info, again, "panic")) && writes(id)
-			})
-		}
-	}
-	return writes(c)
+	b.recovered = true
+	defer func() { b.recovered = false }()
+	return b.memory(c, flowState{shared: true})&bad != 0
 }
 
 // checkTrustedRecover rejects a trusted function that can write the memory of a value that it
@@ -202,7 +194,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 			return "uses the state"
 		case use&(usedWrite|opaqueWrite) != 0:
 			return "can write its receiver"
-		case u.input:
+		case u.input || use&usedCap != 0:
 			return "reads an input"
 		}
 		return ""
