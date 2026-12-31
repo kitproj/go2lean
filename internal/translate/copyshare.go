@@ -379,6 +379,9 @@ func (sc *sharedCopies) checkStores(writes []writeAt, seen map[token.Position]bo
 		if ty == nil || types.IsInterface(ty) || !shareType(ty) && !isRefType(ty) {
 			return
 		}
+		if !always && f.fd != nil && sc.lc.body == f.fd.Body && f.pairsFollowCopy(at) && f.storesParam(e) {
+			return // the pairs follow it (checkLeave)
+		}
 		rule := sc.storeRule(e, res, at, dst, outer)
 		pos := t.fset.Position(e.Pos())
 		if rule == "" || seen[pos] {

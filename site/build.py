@@ -339,7 +339,9 @@ for item, today, goal, met in items:
         today, met, source = f"{n} open", "No" if n else "Yes", "Counted"
     elif name in areas:
         v, g = areas[name], targets[name]
-        met, goal, today = "Yes" if v >= g else "No", f"{g}%", f"{v:g}%"
+        # The comment can have a count next to the estimate.
+        note = re.sub(r"^[\d.]+%", "", today)
+        met, goal, today = "Yes" if v >= g else "No", f"{g}%", f"{v:g}%" + note
         source = "Estimate"
         if name == "Standard library":
             now = calls(NOW)
