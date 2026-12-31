@@ -852,6 +852,9 @@ const deepLevels = 1 << 20
 // callee, all of them if the callee writes deep, and one less for &x or for a
 // pointer method on a value.
 func (t *translator) argLevel(call *ast.CallExpr, a ast.Expr) int {
+	if isBuiltinCall(t.info, call, "copy") || isBuiltinCall(t.info, call, "clear") {
+		return t.levels(a) + 1 // the elements, and nothing that they point to
+	}
 	callee := t.calledFunc(call)
 	var all []ast.Expr
 	if callee != nil {
