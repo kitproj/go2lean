@@ -297,6 +297,16 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**A delete and an insert in a slice whose elements hold memory (#1566).** `copy(s[i:], s[i+1:])` leaves the last element in the slice two times, and `copy(s[i+1:], s[i:])` the element `s[i]`.
+If the elements hold a pointer, a slice, a map or a value of a type parameter, these are two names for one memory, so such a copy is an error, but not if the next statement writes over one of the two:
+
+- `copy(s[i:], s[i+1:]); s[len(s)-1] = x`, a delete;
+- `copy(s[i+1:], s[i:]); s[i] = x`, an insert. The copy can be in an `if` with nothing else in it and no `else`: `if i < len(s) { copy(s[i+1:], s[i:]) }; s[i] = x`.
+
+Then the elements only moved. go2lean no longer knows the index of an element that has another name (`y := s[1]` before the delete), so a write to any element is an error if `y` is read later.
+`s` is a local, a parameter or a field of one (`n.edges`, `*s`), and `i` a constant, an `int` variable, or one with a constant added or taken.
+`x` is a constant, a variable or a literal of these: it cannot read `s`, call a function or panic, so nobody can see the slice between the two statements. Only `var` declarations with no value can be there (`var zero T`).
+
 **An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
 The result is new memory, so it is also the way to copy a slice.
 It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
