@@ -236,6 +236,12 @@ The caller then has two names for one memory, `c.in` and `in`, and go2lean knows
 In the function it is an error if it writes the parameter that it stores, or puts it in two places.
 So it is in a function literal, in a method that an interface can call, in a `//lean:trusted` function and in a package with a `//lean:system` function: there the caller does not know the function, or another goroutine can write the memory.
 
+**A parameter that the function writes, in a new struct (#1566).** A function can write a pointer parameter, store it in a field of a struct that it makes, and give the struct back: `*p = x; v := new(T); v.f = p; return v`.
+The caller then has two names for the memory, `p` and `v.f`, and go2lean knows it at each call: a write through one name is an error there if the other is read later.
+`v := new(T); v.f = p; *v.f = x` is the same program, and go2lean reads it as `v := new(T); *p = x; v.f = p`: nothing else has the new struct, so nobody can see the order.
+The three statements must follow each other, `v` must be the new struct, `f` a field of it, and `p` and `x` variables.
+In other forms a write through one of the two names after the store is an error.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
