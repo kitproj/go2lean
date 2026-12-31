@@ -2441,7 +2441,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
-- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+- a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
@@ -2459,6 +2459,23 @@ The model takes the heap before the statement, and the literal reads it (`Heap.l
 The statement must be an assignment of this call alone to a variable.
 The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
 A call other than `len` or a conversion, a new node and an address are errors there.
+
+### An any in a node
+
+A field of a marked type can be an `any`, or have one in it (`value any`, `[]any`, `map[string]any`), as in the lists and trees of `emirpasic/gods` (#1566).
+Not the key of a map.
+The heap has the value that the `any` holds, so that value must not change when other code writes memory: after `n.value = S{xs: xs}`, Go sees `xs[0] = 1` through the node, and the model would not.
+So in a program with such a node, which is the package and the packages that it imports, these are errors, also where no node is near:
+
+- a type that can hold memory put in an `any`, or taken out of one (`any(s)`, `v.(S)`, `case S:`): a struct or an array with a slice, a map, a pointer, a function, a channel, an `error` or another interface in it, and each of these itself.
+  An `any` in the struct is fine, since the rule holds for what that one has.
+  An `error` in an `any` is an error too, also `case error:`, but not a value of an error type that holds no memory (`type E struct{ code int }`);
+- a function or a variable of another package that can give an `any` to its caller (a result, a `*T` or a `[]any` parameter, a function parameter), if that package and its imports have no such node: then it has none of these errors, and can put memory in an `any`.
+  A function that only gets an `any` is fine (`utils.IntComparator(a, b)`);
+- a `//lean:trusted` function with an `any` in its signature, also in a node.
+
+A caller that go2lean does not translate can give any value (`l.Add([]int{1})`).
+The code that go2lean translates cannot write the memory in it, so it does not change during a call.
 
 ## Lean modules for contracts (`//lean:import`)
 

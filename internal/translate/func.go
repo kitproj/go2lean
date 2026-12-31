@@ -365,6 +365,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkAcquires()
 		f.checkHooks()
 	}
+	f.checkHeapAny()
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
 	f.t.stateCopies(f.fd.Body)

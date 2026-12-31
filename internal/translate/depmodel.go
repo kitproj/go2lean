@@ -316,6 +316,10 @@ type depFacts struct {
 	registers      bool              // translator.registers
 	gets           *libraryGets      // translator.findLibraryGets
 	captures       bool              // translator.captures
+	// heapAny is translator.ownHeapAny. guardsAny: the package or one that it imports has
+	// such a node, so it has the errors of anyKeepsNoMemory.
+	heapAny   string
+	guardsAny bool
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -345,6 +349,7 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
+	d.heapAny, d.guardsAny = t.ownHeapAny(), t.heapAny() != ""
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
 	d.forgeSigs = t.forgingSigs
