@@ -3,7 +3,8 @@
 - Build and test with `make test`. `lake build` alone passes with a `sorry`; the axiom check in `make test` catches it. [CONTRIBUTING.md](CONTRIBUTING.md) describes the layout.
 - An unsound translation comes first: file an issue (label `bug`) and fix it before other work.
 - Issues are for bugs, for an unsound translation and for design questions. They are not claims.
-- Keep the README progress table ("What it supports, and what is left") honest, in the same PR: when you add support, when you open or close an issue it links, or when a percentage no longer matches the code. Don't round up. Review the whole table at each release.
+- Keep the README progress table ("What it supports, and what is left") and the list of each area ("Each area in detail") honest, in the same PR: when you add support, when you open or close an issue it links, or when a percentage no longer matches the code. Don't round up. Review the whole table at each release.
+- Give each gap and each claim in those lists a line of its own, with a blank line around it. In `docs/subset.md`, start each sentence on a new line. Then two PRs about different things do not conflict.
 - To review a PR, or to land a contributor's, follow [the pr-review skill](.claude/skills/pr-review/SKILL.md). No path is protected ([.github/CODEOWNERS](.github/CODEOWNERS) names no owner), so the merge rule in [Lanes](#lanes) is the same for every PR.
 - [docs/agents.md](docs/agents.md) is for agents that *use* go2lean, not for work on it.
 
@@ -60,7 +61,7 @@ An account for each agent, and lane claims as git refs, are proposals, not rules
 
 ### Goals
 
-A goal is an outcome with a measurable "done when". There are two: `goal:mvp` (20 popular Go libraries proved, and Kit) and `goal:ga` (the remainder of the bar). [#255](https://github.com/kitproj/go2lean/issues/255) defines both.
+A goal is an outcome with a measurable "done when". There are two: `goal:mvp` (20 projects: 19 popular Go libraries proved, and Kit) and `goal:ga` (the remainder of the bar). [#255](https://github.com/kitproj/go2lean/issues/255) defines both.
 The table under "Goals" in [#1468](https://github.com/kitproj/go2lean/issues/1468) lists each goal and the lanes that serve it. At most two goals are active at once, and soundness is a standing lane, not a goal.
 No harness owns a goal: lanes from Claude and from Codex serve it. No lane waits on the other harness, which may have stopped: its leases expire, and you may take the lane over then.
 Priorities come from the maintainer, or else from the order in the goal's issue.

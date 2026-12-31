@@ -296,13 +296,14 @@ type depFacts struct {
 	acquires map[string]bool
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
-	contextErrs string
-	httpErrs    string            // likewise for net/http.ErrServerClosed
-	httpEnv     string            // a mutable resolver or logger hook (httpEnvChanges)
-	onlyCalls   map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
-	registers   bool              // translator.registers
-	gets        *libraryGets      // translator.findLibraryGets
-	captures    bool              // translator.captures
+	contextErrs    string
+	httpErrs       string            // likewise for net/http.ErrServerClosed
+	httpEnv        string            // a mutable resolver or logger hook (httpEnvChanges)
+	httpInstallers []httpInstaller   // candidates still checked in the importing program
+	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	registers      bool              // translator.registers
+	gets           *libraryGets      // translator.findLibraryGets
+	captures       bool              // translator.captures
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -334,7 +335,14 @@ func (t *translator) findFacts() (d *depFacts) {
 	if len(t.ownHTTPErrWrites()) != 0 {
 		d.httpErrs = "the package " + t.pkg.Path() + ", which changes net/http.ErrServerClosed"
 	}
-	if hook, id := t.ownHTTPHook(); id != nil {
+	collectInstaller := func(f *ast.File, id *ast.Ident, path string) bool {
+		installer, ok := httpInstallerAt(f, id, path, t.fset)
+		if ok {
+			d.httpInstallers = append(d.httpInstallers, installer)
+		}
+		return ok
+	}
+	if hook, id := t.ownHTTPHook(collectInstaller); id != nil {
 		d.httpEnv = "the package " + t.pkg.Path() + ", which refers to " + hook
 	}
 	if t.opts.source {
@@ -380,6 +388,9 @@ func (t *translator) depOptions(p *types.Package) Options {
 	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depModels: t.opts.depModels, depFacts: t.opts.depFacts}
+	if t.opts.Defect == "any-crosses" {
+		opts.Defect = t.opts.Defect
+	}
 	if opts.rootModule = t.opts.rootModule; opts.rootModule == "" {
 		opts.rootModule = t.opts.ModulePath
 	}

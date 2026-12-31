@@ -41,7 +41,9 @@ type Options struct {
 
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤, and
-	// "heap-drop-write" drops each write of the heap. Only for tests.
+	// "heap-drop-write" drops each write of the heap. "any-crosses" accepts an
+	// any that crosses packages (anyCrosses), for the tests of the checks that
+	// see its dynamic type. Only for tests.
 	Defect string
 
 	// Dir is the directory of the package, used to find its dependencies.
@@ -847,6 +849,7 @@ type translator struct {
 	// parameters (trustedbody.go), if the package has a trusted function.
 	paramUses map[*types.Func][]memUse
 	writers   map[*types.Func]bool             // findWriters (trustedgive.go)
+	stateful  map[*types.Func]bool             // findStateful (trustedstateful.go)
 	typeArgs  bool                             // there, a type parameter can be a function type
 	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
 	// openMethods is of opensMethod.
@@ -1474,8 +1477,9 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findSummaries()
 				dt.findParamUses()
 				dt.findWriters()
+				dt.findStateful()
 				for fn, sum := range dt.sums {
-					sum.uses, sum.writer = dt.paramUses[fn], dt.writers[fn]
+					sum.uses, sum.writer, sum.stateful = dt.paramUses[fn], dt.writers[fn], dt.stateful[fn]
 					sums[funcKey(fn)] = sum
 				}
 				dt.findInputs(dt.funcDecls(), nil)
@@ -2265,6 +2269,12 @@ func (t *translator) run() (*Result, error) {
 
 	res := &Result{Names: names, Package: t.pkg}
 	var namedOK []*types.TypeName
+	for _, s := range structs {
+		if obj := t.info.Defs[s.Name].(*types.TypeName); heapTagged(obj) && !t.scope.dropped[obj] {
+			n := s.Name.Name
+			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj))
+		}
+	}
 	for _, s := range t.orderStructs(structs) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
 		var text string
@@ -2571,6 +2581,12 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 		}
 		seen[s] = true
 		ast.Inspect(s.Type, func(n ast.Node) bool {
+			if p, ok := n.(*ast.StarExpr); ok {
+				// Ref T.Tag' does not name the structure T.
+				if tn := heapPtrElem(t.info.TypeOf(p)); tn != nil && heapTagged(tn.Obj()) {
+					return false
+				}
+			}
 			if id, ok := n.(*ast.Ident); ok {
 				if dep, ok := byObj[t.info.Uses[id]]; ok {
 					visit(dep)
