@@ -67,6 +67,7 @@ func (f *funcCtx) funcLit(lit *ast.FuncLit, sub *elemSub) val {
 		paramNames: map[types.Object]string{},
 		elemSub:    sub,
 		recOwn:     f.recOwn,
+		heapNow:    f.heapNow,
 	}
 	var binders []string
 	if sub != nil {
@@ -351,7 +352,7 @@ func (f *funcCtx) checkClosure(lit *ast.FuncLit, sub *elemSub) {
 	// value to the literal, and the model does not.
 	var writes []writeSite
 	if f.fd != nil { // nil: a literal in the initial value of a package variable
-		writes = t.writesIn(f.fd.Body)
+		writes = t.writesDuring(lit, f.search, t.writesIn(f.fd.Body))
 	}
 	for v, at := range captured {
 		if w := lateWrite(v, lit, writes); w != nil {
