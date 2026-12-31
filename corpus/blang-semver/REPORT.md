@@ -21,7 +21,7 @@ Hello. We are the authors of [go2lean](https://github.com/kitproj/go2lean), whic
 **What the proofs do not cover:**
 
 - Which strings `Parse` accepts, and the version that it returns.
-- The text of `Version.String`, `ParseRange`, the JSON methods and `Version.Scan`.
+- The text of `Version.String`, `ParseRange`, `Version.UnmarshalJSON` and `Version.Scan`.
 - The proofs are about a Lean model of the Go code. They trust go2lean's translation, and its models of the standard library functions that the code uses, including `strings.SplitN`. The check lists four of them as not exact, or as assumptions: `strconv.ParseUint`, `strconv.Atoi`, `fmt.Errorf` and `sort.Sort`; [docs/trust.md](https://github.com/kitproj/go2lean/blob/main/docs/trust.md) lists what is trusted.
 
 This is a result about one version, v4.0.0, not a guarantee about the package or later versions.

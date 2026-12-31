@@ -100,6 +100,10 @@ func anyBasicForm(b *types.Basic) string {
 // definitions that the term needs (anyForms).
 func (t *translator) anyForm(ty types.Type) (term, why string) {
 	switch ty := types.Unalias(ty).(type) {
+	case *types.Interface:
+		if isAny(ty) {
+			return "AnyForm.any", ""
+		}
 	case *types.Basic:
 		if f := anyBasicForm(ty); f != "" {
 			return f, ""
@@ -119,6 +123,9 @@ func (t *translator) anyForm(ty types.Type) (term, why string) {
 	case *types.Named:
 		if isError(ty) {
 			return "AnyForm.error", ""
+		}
+		if isAny(ty) {
+			return "AnyForm.any", ""
 		}
 		return t.anyNamedForm(ty)
 	}

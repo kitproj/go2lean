@@ -322,13 +322,13 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		// definition can be an any in this call, and one of the trusted function in the
 		// axiom, which is for each type.
 		what := ""
-		if holdsAny(sig.Params()) {
+		if t.givesAny(sig.Params()) {
 			what = "takes an any"
 		}
 		for _, a := range args {
 			switch ty := c.info.Types[a].Type; {
 			case what != "" || ty == nil:
-			case holdsAny(ty):
+			case t.givesAny(ty):
 				what = "takes an any in this call"
 			case hasTypeParam(ty, map[types.Type]bool{}):
 				what = "takes a value of a type parameter (it can be an any)"
@@ -470,4 +470,12 @@ func (c *specCtx) defFunc(e *ast.CallExpr) *leanDef {
 		return nil
 	}
 	return c.f.t.leanDefs[fn.Origin()]
+}
+
+// givesAny is holdsAny, also for an interface of the package: its sum type has a case
+// for a struct with an any in it.
+func (t *translator) givesAny(ty types.Type) bool {
+	return holdsAnyIn(ty, func() bool {
+		return slices.ContainsFunc(t.methodTypes(), func(m methodType) bool { return holdsAny(m.ty) })
+	}, map[types.Type]bool{})
 }
