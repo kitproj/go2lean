@@ -1,7 +1,5 @@
 input.go:24:6: unsupported: the field m of the //lean:heap type keyed: a map with an any in its key
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
-input.go:24:6: unsupported: a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:27:12: unsupported: the type S in an any: it can hold memory, and the //lean:heap node heapanyreject.keyed of the program has an any in it. In Go a write to that memory is seen through the node, and the model of the heap does not have it
     Put a basic type in the any, or a struct with no slice, map, pointer, interface or function in it.
 input.go:27:14: unsupported: a slice in a struct or a slice shares its memory

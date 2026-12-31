@@ -909,6 +909,7 @@ An assertion to a type parameter, or to an interface with a type parameter in a 
 An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
 A field of type `any` has the form of the value that it holds, so a struct with one can be in an `any` too.
 `==` between two `any` values is an error, and so is `==`, a `switch` or a map key with a type that has an `any` in it.
+An `any` itself can be a map key: see "Maps".
 An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
@@ -946,7 +947,35 @@ A contract can use `x == nil` and `x != nil` on an `any`.
 
 ## Maps
 
-A map with an interface key (`map[any]V`, `map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds one, is an error (issue #340): Go compares the dynamic types and the values and panics for a key that cannot be hashed, and the model of a map needs a decidable equality of the keys, which the sum types of `any` and of the interfaces do not have.
+**A map with an `any` key** (`map[any]V`, issue #340) is an `AnyMap V` (`lean/Go2Lean/AnyMap.lean`).
+Go compares the dynamic types and the values of two keys, and panics for a key that cannot be hashed.
+The model knows the equality only of a *plain* key: nil, a bool, an integer, a string, or a value of a named type with only plain fields.
+So `1`, `int64(1)` and `Kind(1)` are three keys.
+
+An operation with another key (an error, a pointer, an array, a slice, a float) stops with `GoError.otherKey`.
+So does each operation on a map that has such a key already, for example one that a caller gives: that map is `AnyMap.other`.
+No contract permits this stop, also not one with `//lean:may_panic`, so a proof must show that each key is plain and that the map is not `other`.
+`run-diff` says that the model does not know the result of such a call.
+
+The model has a literal, `make`, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil` and `range`.
+These are errors:
+
+- `clear`, the functions of `maps`, `fmt` and `encoding/json` with such a map;
+- a write in an entry (`m[k][i] = v`), a `delete` from such a map in an entry of another map, and a read with a value type whose zero value is not the Lean default, such as an array;
+- an operation in an `init` function or in the first value of a package-level variable, itself or in a function that it calls: no proof covers it, and Go goes on where the model stops;
+- an operation in a function literal or a goroutine of a function with `//lean:may_panic`, `//lean:on_panic` or a deferred `recover`, and such a function as a value there: the model could lose the stop;
+- `any` as the type argument of a `comparable` type parameter;
+- `len(m)`, `m[k]`, `has(m, k)` and `m == nil` in a contract. A function with `//lean:def` can say it in Lean:
+
+```go
+//lean:requires known(m, k)
+func Get(m map[any]int, k any) int { return m[k] }
+
+//lean:def (∃ g, m = .known g) ∧ k.plain = true
+func known(m map[any]int, k any) bool { return false }
+```
+
+A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
 Map keys need Go equality. A pointer in the value model loses its address, so go2lean rejects keys that use such a pointer directly or inside a struct or array (#336). An address of a `//lean:heap` node keeps its identity. An unresolved `comparable` key may be a pointer and is rejected too.
 
@@ -2485,7 +2514,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 
 The translator rejects (issue #90):
 
-- `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
+- `//lean:heap` on a type that is not a struct, or a marked type of another package (for a generic type see "A generic node" below),
 - a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
@@ -2504,6 +2533,47 @@ The model takes the heap before the statement, and the literal reads it (`Heap.l
 The statement must be an assignment of this call alone to a variable.
 The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
 A call other than `len` or a conversion, a new node and an address are errors there.
+
+### A generic node
+
+A generic struct can be marked `//lean:heap` (#1566):
+
+```go
+//lean:heap
+type node[T any] struct {
+	value T
+	next  *node[T]
+}
+
+func (l *List[T]) Push(v T) { l.head = &node[T]{value: v, next: l.head} }
+
+func Two(a, b int) int {
+	l := &List[int]{}
+	l.Push(a)
+	l.Push(b)
+	return l.Top()
+}
+```
+
+A function that uses a generic node runs in a heap of its own, `MemOf T`, which has the nodes for its `T`.
+Its contract holds for each `T`, and can read the nodes.
+A function with no type parameters runs in `Mem`, which has a store for each instance that it and the others use (`node[int]`, `node[string]`).
+It calls the generic functions through a view of that store.
+
+The rules:
+
+- The generic marked types of a package have the same type parameters, with the constraints `any`, `comparable` or `cmp.Ordered`.
+- A function that reads, writes or makes a generic node has exactly these type parameters, in the same order (`func swap[A, B any]` does not fit a `node[T any]`).
+  It uses the nodes and the functions of the heap at its own type parameters only: not a `node[int]`, a node of a type that is not generic, or a package-level variable that a function changes.
+- Another function gets to the nodes only by a call.
+  It cannot read `l.head.value` of a `List[int]`, also not in its contract, and it cannot make a `node[int]`: `node[int]` and `node[int64]` are one type in Lean, so the type of an address does not say which store it is in.
+- The type argument of such a call has no memory in it: not a slice, a map, a pointer (also to a node), a function, an interface, or a struct or an array with one of these.
+  The node would share that memory with the caller.
+- The struct has a field with a size for each `T`: `type box[T any] struct{ v T }` is an error, because `box[struct{}]` has size zero.
+- A `//lean:trusted` function cannot use a generic node, or call a function that does.
+
+A package can use its own generic nodes only.
+A call from another package is an error (#598).
 
 ### An any in a node
 
@@ -2785,7 +2855,12 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     A missing entry is a nil pointer. A use of it panics where Go panics, also at a `defer p.mu.Unlock()`.
     `T` must have a field that is an integer, a boolean, a string, a channel or an atomic value, also in a struct in it.
     The slices and the maps in the fields of a node are shared memory, so a `range` over `m[k].xs` needs `slices.Clone`.
-    Errors: a pointer that can be nil in a statement with a receive or a call, where Go does not say which is first (`m[k].n.Add(<-ch)`); `*p` and a field through a pointer in `//lean:always`, in a program that reads such a map; and a pointer to a struct in a slice, a channel, a field or a result.
+    Errors: a pointer that can be nil in a statement with a receive or a call, where Go does not say which is first (`m[k].n.Add(<-ch)`); `*p` and a field through a pointer in `//lean:always`, in a program that reads such a map; and a pointer to a struct in a slice, a field or a result.
+  - **A channel of pointers to structs** (`chan *node`, issue #928), for the same `T` as in a map.
+    The pointer keeps its identity on the way: a write by the sender after the send, and a use by the receiver with no lock, are a data race.
+    The forms are `ch <- p`, `ch <- &T{…}`, `ch <- nil`, `ch <- m[k]`, `p := <-ch`, `p, ok := <-ch`, `for p := range ch`, and the cases of a `select`.
+    A receive from a closed channel gives a nil pointer, and a use of it panics where Go panics.
+    A receive in another expression (`f(<-ch)`, `(<-ch).n`, `other <- <-ch`) is an error: give the pointer to a variable first.
   - A struct with no lock in it is a value:
     `q := p` copies it, `p == q` compares it (an error if it has a blank field), and it can be a parameter, a result and an element of a channel.
     A struct that has a `sync.Mutex`, a `sync.WaitGroup` or an atomic value, or whose address the program takes (`&c`, a method call, a function literal that uses it), has one cell for each field, as before; a field of it can be a string, an array, a slice or a map.
@@ -2808,13 +2883,16 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `s[n.Add(1)] = s[n.Add(1)][:1]`, with an `atomic.Int64` `n`, is an error (issue #1123).
     A new value has no other name: a literal, `make`, `nil`, a `Clone`, a receive and the result of a call.
   - A parameter that is a slice or a map is for reading only: a change of it is an error, and so is its return.
+    A function literal can use a parameter that is a slice, a map, or a struct with one in it, if the program starts the function only with `go`, and never with a plain call: a caller of a plain call can still change the elements.
+    A function literal can use a struct parameter with no slice and no map in it in each function, if nothing changes the parameter.
     A function returns a variable of its own, or a new value.
     A return of one variable in two results (`return xs, xs`, `return m, m[1]`), or of a variable that a goroutine got (`go f(xs)`, or a function literal that uses it), is an error (issues #1081 and #1082).
     The argument is a variable of the caller that is not shared, or a new value.
   - A slice or a map that two goroutines use is one cell: a variable that a function literal uses and the program changes (also `s[i] = v`), or a field of a shared struct.
     Each use of it is a read or a write of the whole cell, so a write of `s[0]` and a read of `s[1]` with no lock are a data race in the model, and not in Go.
     The proof is for less than Go permits here, and never for more.
-    In `for i, v := range d.Parents[k]`, a shared map field can hold the slice if `d` is a variable and `k` is a variable or constant.
+    In `for i, v := range d.Parents[k]`, a shared map field can hold the slice if `d` is a variable and `k` is a variable, a constant or a direct field of a variable.
+    In `range d.Children[node.Name]`, the loop reads `node.Name` once, even if the body writes to it.
     The loop keeps the original field address, key and length, and reads each element when its iteration starts.
     An index alone needs no element read.
     A write to `d.Parents[k][i]` keeps the slice in place.
@@ -2877,7 +2955,7 @@ The Lean kernel then checks the certificate (`Conc.checkCert`): the first state 
 `Conc.cert_safe` and `Conc.cert_terminates` prove that this check is sufficient.
 The code that computes the certificate is not trusted: if it is wrong, the kernel check fails.
 
-Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels, of structs or of pointers to structs, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
+Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels or of structs with a lock in them, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
 For shared memory: a struct is not copied (`d := c`, a struct parameter, a value receiver) and is not a result of a function; a field is not a string, a slice, a map or a pointer to a struct; a loop variable is not shared (no `&i`, and no function literal that uses it if the body assigns it: copy it first); a channel, a pointer or a struct pointer that a function literal uses is not assigned after its declaration; a memory cell is never freed, so a loop that declares a shared variable in each pass must end; no variables of the package (issue #134); no `sync.Map`.
 Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
 

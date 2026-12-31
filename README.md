@@ -169,7 +169,7 @@ For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
 - **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 43.4% (counted later, with [#1712](https://github.com/kitproj/go2lean/pull/1712)). Of the 2,960 uses of a declaration from another package of the same module, 1,285 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Multi-package programs:** 45.2% (counted later, with [#1733](https://github.com/kitproj/go2lean/pull/1733)). Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -253,7 +253,7 @@ Still to do:
 
 - a `//lean:trusted` function that gives an interface of the package or an `any` is an error ([why](docs/subset.md))
 
-- a map with an interface key (`map[any]V`) is an error ([#340](https://github.com/kitproj/go2lean/issues/340))
+- a map with an interface key other than `any` (`map[error]V`) is an error, and the model of [`map[any]V`](docs/subset.md#maps) knows only plain keys, such as numbers and strings ([#340](https://github.com/kitproj/go2lean/issues/340))
 
 - a struct with a blank field (`_ int`) is an error ([#341](https://github.com/kitproj/go2lean/issues/341))
 
@@ -355,6 +355,8 @@ Supported:
 
 - trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
 
+- generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory
+
 - an `any` in a `//lean:heap` node (`value any`), if the program puts no memory in an `any` ([the rules](docs/subset.md#an-any-in-a-node))
 
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
@@ -389,7 +391,7 @@ Supported:
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
-- `range` over a slice in a shared map field (`d.Parents[k]`) when the map and its entries stay in place, with an element read on each value iteration
+- `range` over a slice in a shared map field (`d.Parents[k]` or `d.Children[node.Name]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
 
@@ -409,7 +411,7 @@ Still to do:
 
 - in a concurrent program:
 
-  - pointers to structs in a slice, a channel, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
+  - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
   - timers such as `time.After` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
