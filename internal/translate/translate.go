@@ -917,6 +917,8 @@ type translator struct {
 	steppedVars  map[types.Object]bool           // those with u += n
 	textWrites   map[ast.Expr]bool               // of findTextBytes
 	textBytes    map[*types.Func]bool
+	texts        *textMakers           // of sharedTexts, or nil before it ran
+	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
