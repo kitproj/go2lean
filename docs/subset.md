@@ -2668,7 +2668,12 @@ It does not look at the `init` functions of the standard library.
     The model reads each field that JSON can have, and the nodes in the maps of `x`.
     `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
     The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
-    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
+    A field of a node can also be another pointer: it is always nil, as each statement that gives it a value is an error.
+    The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
+    Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
+    It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
+    Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
