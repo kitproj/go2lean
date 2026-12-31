@@ -294,6 +294,8 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// argUses has each method with a body (translator.argUses). It is nil if this is not known.
+	argUses map[string][]memUse
 	// givesText has each function that gives a string with shared memory (translator.givesShared),
 	// or is nil if this is not known.
 	givesText map[string]bool
@@ -338,7 +340,7 @@ type factsKey struct {
 }
 
 // findFacts gives the depFacts of the package. Of a package of another module
-// (Options.source) it does not give leaky and onlyCalls.
+// (Options.source) it does not give leaky, argUses and onlyCalls.
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -396,6 +398,12 @@ func (t *translator) findFacts() (d *depFacts) {
 	}
 	d.captures = t.captures()
 	d.leaky = slices.ContainsFunc(t.allMethods(), t.leaky)
+	d.argUses = map[string][]memUse{}
+	for _, m := range t.allMethods() {
+		if t.declOf(m).Body != nil {
+			d.argUses[funcKey(m)] = t.argUses(m)
+		}
+	}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		t.onlyCalls(fn, 0)
 		d.onlyCalls[funcKey(fn)] = t.callsOnly[fn]
