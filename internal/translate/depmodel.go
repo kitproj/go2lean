@@ -295,8 +295,15 @@ type depFacts struct {
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// acquires has each function (translator.acquires).
-	acquires    map[string]bool
+	acquires map[string]bool
+	// waits says for each function why it can wait, or "" (translator.canWaitIf).
+	waits map[bool]map[string]string
+	// acquiresGiven has each function (translator.acquiresGiven).
+	acquiresGiven map[string]acquireFrom
+	// givesSync has each function (translator.givesSync).
+	givesSync   map[string]acquireFrom
 	anyAcquires bool // translator.anyAcquires
+	loadsWords  bool // translator.loadsWords
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
 	contextErrs    string
@@ -321,17 +328,23 @@ type factsKey struct {
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
 		d.textBytes[funcKey(fn)] = t.textBytes[fn]
 		d.acquires[funcKey(fn)] = t.acquires(fn)
+		for _, words := range []bool{false, true} {
+			d.waits[words][funcKey(fn)] = t.canWaitIf(fn, words)
+		}
+		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
+		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
 	d.anyAcquires = t.anyAcquires()
+	d.loadsWords = t.loadsWords()
 	d.forgeSigs = t.forgingSigs
 	t.findLateFuncs()
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.lateFuncs[funcKey(fn)] = t.lateFuncs[fn] })
