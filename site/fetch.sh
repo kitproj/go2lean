@@ -39,7 +39,8 @@ job=$(jq -r '.[]|select(.name=="google-uuid")|.html_url|split("/")|last' "$out/j
 if [ "$(jq -r '.[]|select(.name=="google-uuid")|.conclusion' "$out/jobs")" != cancelled ]; then
   # A newer gh does not print a text with colours without this flag, and an older one does not know it.
   colours=()
-  if gh api --help | grep -q -e --allow-escape-sequences; then colours=(--allow-escape-sequences); fi
+  help=$(gh api --help)
+  if [[ $help == *--allow-escape-sequences* ]]; then colours=(--allow-escape-sequences); fi
   gh api ${colours[@]+"${colours[@]}"} "$R/actions/jobs/$job/logs" > "$out/log"
   sed -n '/== corpus summary/,$p' "$out/log" | sed 's/^[^ ]* //' > "$out/nightly.txt"
   rm "$out/log"
