@@ -41,6 +41,9 @@ type stateUse struct {
 	// type it does not know: a package that imports this one can give it a
 	// value. See anyMethod and libraryMethod.
 	dynamic map[string]bool
+	// hidden is the part of dynamic that is of //lean:trusted functions: the model does not
+	// show these calls (crossmethods.go).
+	hidden map[string]bool
 	// deps are the packages of the program whose state it can use.
 	deps map[string]*types.Package
 	// vars are the packages of the program of which it names a variable that
@@ -71,7 +74,7 @@ type stateUse struct {
 }
 
 func newStateUse() *stateUse {
-	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{},
+	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{}, hidden: map[string]bool{},
 		deps: map[string]*types.Package{}, vars: map[*types.Package]bool{}, given: map[*types.Func][]*types.TypeName{}}
 }
 
@@ -83,6 +86,7 @@ func (u *stateUse) addBody(o *stateUse) {
 	u.early = append(u.early, o.early...)
 	maps.Copy(u.calls, o.calls)
 	maps.Copy(u.dynamic, o.dynamic)
+	maps.Copy(u.hidden, o.hidden)
 	maps.Copy(u.deps, o.deps)
 	maps.Copy(u.vars, o.vars)
 	for fn, tns := range o.given {
@@ -165,7 +169,7 @@ func (t *translator) findStateUses() {
 		changed = false
 		for _, b := range bodies {
 			u := b.u
-			n := len(u.dynamic) + len(u.deps)
+			n := len(u.dynamic) + len(u.hidden) + len(u.deps)
 			uses := u.uses
 			from := func(f *types.Func, caller *ast.FuncDecl) {
 				o := t.stateUses[f]
@@ -179,6 +183,7 @@ func (t *translator) findStateUses() {
 					u.uses = u.uses || o.uses
 					changed = u.eff.add(o.eff) || changed
 					maps.Copy(u.dynamic, o.dynamic)
+					maps.Copy(u.hidden, o.hidden)
 					maps.Copy(u.deps, o.deps)
 				}
 			}
@@ -207,6 +212,7 @@ func (t *translator) findStateUses() {
 				}
 				changed = u.addFlags(o) || changed
 				maps.Copy(u.dynamic, o.dynamic)
+				maps.Copy(u.hidden, o.hidden)
 				t.usesDep(u, f.Pkg(), o)
 				for _, tn := range u.given[f] {
 					u.uses = u.uses || len(o.dynamic) > 0
@@ -226,6 +232,7 @@ func (t *translator) findStateUses() {
 				for _, o := range t.depModelOfPkg(p).stateUses {
 					changed = u.addFlags(o) || changed
 					maps.Copy(u.dynamic, o.dynamic)
+					maps.Copy(u.hidden, o.hidden)
 					t.usesDep(u, p, o)
 				}
 			}
@@ -245,17 +252,21 @@ func (t *translator) findStateUses() {
 					for key, o := range t.depModelOfPkg(p).stateUses {
 						if _, name, ok := strings.Cut(key, "."); ok && canCall(u.dynamic, name) {
 							changed = u.addFlags(o) || changed
+							maps.Copy(u.hidden, o.hidden)
 							t.usesDep(u, p, o)
 						}
 					}
 				}
 			}
 			u.uses = u.uses || len(u.deps) > 0
+			if b.fd != nil && docHas(b.fd.Doc, "//lean:trusted") {
+				maps.Copy(u.hidden, u.dynamic)
+			}
 			if r := b.r; r != nil && u.funcs && !r.funcs {
 				t.addFuncs(r)
 				changed = true
 			}
-			changed = changed || u.uses != uses || len(u.dynamic)+len(u.deps) != n
+			changed = changed || u.uses != uses || len(u.dynamic)+len(u.hidden)+len(u.deps) != n
 		}
 	}
 	t.findRegisteredWhy()

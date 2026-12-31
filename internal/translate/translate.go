@@ -2181,15 +2181,6 @@ func (t *translator) run() (*Result, error) {
 	t.findSortTypes()
 	t.scope = t.newScope()
 	t.checkImportedFlagInits()
-	for _, file := range t.files {
-		for _, d := range file.Decls {
-			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
-				t.checkFmtHooks(g)
-			} else {
-				t.checkDeclTypeArgs(d)
-			}
-		}
-	}
 	t.checkNetValues()
 	t.checkNetip()
 	t.checkCsv()
@@ -2293,6 +2284,16 @@ func (t *translator) run() (*Result, error) {
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.findHeap(funcs)
+	// After findHeap: crossMethod needs what each method does to the state.
+	for _, file := range t.files {
+		for _, d := range file.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
+				t.checkFmtHooks(g)
+			} else {
+				t.checkDeclTypeArgs(d)
+			}
+		}
+	}
 	t.findHeapEffects(funcs)
 	t.checkHeapSystem(allFuncs, sysMembers)
 	t.checkSysOverlap(allFuncs, sysOnly)
