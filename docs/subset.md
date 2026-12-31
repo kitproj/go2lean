@@ -446,6 +446,8 @@ An assertion to an interface tests the case `err` too. An interface with only `E
 
 An assertion to a type that `GoAny` has no case for (a pointer to a struct that is not an error, a slice, a map, a function, a float) is an error, and so is a value of such a type in an `any`. An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument. `==` between two `any` values is an error, and so is `any` or an interface of the package in a struct field or a named type: the sum type has a case for each struct, so it cannot be a part of a struct. The panic message of a failed assertion is "interface conversion", not the text of Go.
 
+**Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)). Each package has its own `GoAny`, so a call of a function of another package that takes an `any`, or that gives one that has a name in the caller or is in an expression, is an error (also `dep.Give(n) != nil` and `switch dep.Give(n).(type)`). A type parameter of the other package can be an `any` of the caller (`gens.Id(x)`).
+
 A contract can use `x == nil` and `x != nil` on an `any`.
 
 ## Maps
