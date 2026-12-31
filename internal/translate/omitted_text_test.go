@@ -184,6 +184,7 @@ func Size(b []byte) int { return len(b) }
 		{lost, "last = mid.Text(b)", true},
 		{lost, "x := &dep.B{}; x.Set(b); var g getter = x; last = g.Get()", true},
 		{lost, "x := mid.M{&dep.B{}}; x.Set(b); last = x.Get()", true},
+		{lost, "} // a function literal of a variable\n\nvar Lit = func(b []byte) { dep.Put(b); last = dep.Cur", true},
 		{lost, "println(dep.Size(b)); last = string(b)", false},
 		{lost, "last = string(b)", false},
 	} {
