@@ -19,9 +19,12 @@ import (
 //
 // A value is one of the caller if it comes from a parameter, from a node or a package-level
 // variable that changes, or from a place that go2lean does not follow. An interface of the
-// program is a sum of the types that go2lean knows, so its methods are not such code. An any is
-// one too, but it can hold an error of the caller.
-// Function values have a rule of their own (unseencode.go).
+// program is a sum of the types that go2lean knows, so it has a value of the caller only if one of
+// these types can. An any is such a sum too, and it can hold an error of the caller.
+//
+// A function value that the caller gives has a rule of its own (unseencode.go). A function value of
+// the program counts here if its code can run a method of the caller: a function literal or a
+// method value that has one of its values, or a function that gets one as an argument.
 
 // outsideUse says for a function if it can run a method of the caller, and if a result can have
 // such a value: always, or only if an argument has one.
@@ -29,7 +32,10 @@ type outsideUse struct{ runs, runsArg, gives, givesArg bool }
 
 // callerValue tells if a value of type ty can have in it a value of the caller whose methods the
 // library or the model of a call can run.
-func callerValue(ty types.Type) bool {
+func (t *translator) callerValue(ty types.Type) bool {
+	if v, ok := t.callerValues[ty]; ok {
+		return v
+	}
 	seen := map[types.Type]bool{}
 	var walk func(ty types.Type, std bool) bool
 	walk = func(ty types.Type, std bool) bool {
@@ -38,9 +44,8 @@ func callerValue(ty types.Type) bool {
 		}
 		seen[ty] = true
 		ty = types.Unalias(ty)
-		if tp, ok := ty.(*types.TypeParam); ok {
-			i, ok := tp.Constraint().Underlying().(*types.Interface)
-			return ok && i.NumMethods() > 0
+		if isTypeParam(ty) {
+			return true // the type argument can be error
 		}
 		named, _ := ty.(*types.Named)
 		if named != nil && named.Obj().Pkg() != nil {
@@ -55,7 +60,12 @@ func callerValue(ty types.Type) bool {
 		case *types.Interface:
 			// An any can hold an error. Only the library puts a value in an interface of its own
 			// with no exported name.
-			return isError(ty) || u.NumMethods() == 0 || std && (named == nil || named.Obj().Exported())
+			if isError(ty) || u.NumMethods() == 0 || std && (named == nil || named.Obj().Exported()) {
+				return true
+			}
+			return !std && slices.ContainsFunc(t.sumTypes(u), func(ty types.Type) bool { return walk(ty, false) })
+		case *types.Signature:
+			return true
 		case *types.Pointer:
 			return walk(u.Elem(), std)
 		case *types.Slice:
@@ -81,7 +91,31 @@ func callerValue(ty types.Type) bool {
 		}
 		return false
 	}
-	return walk(ty, false)
+	out := walk(ty, false)
+	if t.callerValues == nil {
+		t.callerValues = map[types.Type]bool{}
+	}
+	t.callerValues[ty] = out
+	return out
+}
+
+// sumTypes gives the types of the program that have the methods of i. The names decide. If
+// go2lean does not know the types of a package, it gives any, which can hold each value.
+func (t *translator) sumTypes(i *types.Interface) (out []types.Type) {
+	for _, m := range t.methodTypes() {
+		if !types.IsInterface(m.ty) && m.implements(i) {
+			out = append(out, m.ty)
+		}
+	}
+	for _, l := range t.depLocalTypes() {
+		if l.unknown {
+			return []types.Type{types.NewInterfaceType(nil, nil)}
+		}
+		if !types.IsInterface(l.ty) && l.implements(i) {
+			out = append(out, l.ty)
+		}
+	}
+	return out
 }
 
 // keepsQuiet tells if the function fn of the library only makes a value with its arguments and
@@ -168,8 +202,12 @@ func (t *translator) newOutsideBody(fd *ast.FuncDecl) *outsideBody {
 				}
 			}
 		case *ast.RangeStmt:
-			set(n.Key, n.X)
-			set(n.Value, n.X)
+			x := n.X
+			if _, ok := t.typeOf(x).Underlying().(*types.Signature); ok {
+				x = nil // the values that the function gives
+			}
+			set(n.Key, x)
+			set(n.Value, x)
 		case *ast.TypeSwitchStmt:
 			var x ast.Expr
 			switch s := n.Assign.(type) {
@@ -202,7 +240,7 @@ func (t *translator) newOutsideBody(fd *ast.FuncDecl) *outsideBody {
 			// A function can put one argument in the memory of another.
 			args := recvArgs(t, n)
 			for i, a := range args {
-				if o := root(a); o != nil && callerValue(t.typeOf(a)) && !types.IsInterface(t.typeOf(a)) {
+				if o := root(a); o != nil && t.callerValue(t.typeOf(a)) && !types.IsInterface(t.typeOf(a)) {
 					for j, v := range args {
 						if i != j {
 							b.vals[o] = append(b.vals[o], v)
@@ -223,14 +261,14 @@ func (b *outsideBody) outside(e ast.Expr) bool {
 		return true
 	}
 	e = ast.Unparen(e)
-	if tv := t.info.Types[e]; tv.Value != nil || tv.IsNil() || !callerValue(t.typeOf(e)) {
+	if tv := t.info.Types[e]; tv.Value != nil || tv.IsNil() || !t.callerValue(t.typeOf(e)) {
 		return false
 	}
 	switch x := e.(type) {
 	case *ast.Ident:
 		o, ok := t.info.ObjectOf(x).(*types.Var)
 		if !ok {
-			return true
+			return false // a function: it gets the values as arguments
 		}
 		if isGlobalVar(o) {
 			return b.globalOutside(o)
@@ -244,8 +282,12 @@ func (b *outsideBody) outside(e ast.Expr) bool {
 	case *ast.SelectorExpr:
 		if s := t.info.Selections[x]; s == nil {
 			o, ok := t.info.Uses[x.Sel].(*types.Var)
-			return !ok || b.globalOutside(o)
-		} else if s.Kind() != types.FieldVal || t.isHeapPtrExpr(x.X) {
+			return ok && b.globalOutside(o)
+		} else if s.Kind() == types.MethodVal {
+			return b.outside(x.X)
+		} else if s.Kind() == types.MethodExpr {
+			return false
+		} else if t.isHeapPtrExpr(x.X) {
 			return true
 		}
 		return b.outsidePart(x.X)
@@ -271,13 +313,25 @@ func (b *outsideBody) outside(e ast.Expr) bool {
 		})
 	case *ast.CallExpr:
 		return b.callGives(x)
+	case *ast.FuncLit:
+		found := false
+		ast.Inspect(x.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				found = found || b.callRuns(n)
+			case *ast.ReturnStmt:
+				found = found || slices.ContainsFunc(n.Results, b.outside)
+			}
+			return !found
+		})
+		return found
 	}
 	return true
 }
 
 // outsidePart is outside for a value that another one is a part of, or that has the type any.
 func (b *outsideBody) outsidePart(e ast.Expr) bool {
-	return !callerValue(b.t.typeOf(e)) || b.outside(e)
+	return !b.t.callerValue(b.t.typeOf(e)) || b.outside(e)
 }
 
 // globalOutside tells if the package-level variable o can have a value of the caller: if it
@@ -357,7 +411,7 @@ func (b *outsideBody) callRuns(c *ast.CallExpr) bool {
 	}
 	fn := t.callee(c)
 	if fn == nil {
-		return false // a function value: unseencode.go
+		return b.outside(c.Fun) || b.anyArg(c) // a function value
 	}
 	us := b.uses(c)
 	if us == nil {
@@ -517,6 +571,9 @@ func (t *translator) calledName(c *ast.CallExpr) string {
 	}
 	if fn := t.callee(c); fn != nil && fn.Pkg() == nil {
 		return fn.Name() // the Error of an error
+	}
+	if t.callee(c) == nil {
+		return types.ExprString(c.Fun) // a function value
 	}
 	return t.callName(c)
 }

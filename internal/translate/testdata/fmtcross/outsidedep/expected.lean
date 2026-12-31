@@ -91,4 +91,15 @@ abbrev OkText.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
+/-- `func Make(e error) string` (outsidedep.go:23) -/
+def Make (e : (Option Go2Lean.Err)) : (HeapM Mem) GoString := do
+  modify fun mem => { mem with count := 1 }
+  return (← Heap.outside Mem.unknown (do return (← _root_.depoutside.Texter.Text (← _root_.depoutside.Make e))))
+
+/-- The contract of `Make`. -/
+abbrev Make.spec : Prop :=
+  ∀ (e : (Option Go2Lean.Err)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Make e
+    ⦃ fun _ h => True ∧ True ⦄
+
 end outsidedep
