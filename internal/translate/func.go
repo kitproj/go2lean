@@ -28,6 +28,11 @@ type funcCtx struct {
 	lit *ast.FuncLit
 	// elemSub is the substitution of sort.Slice in its less function.
 	elemSub *elemSub
+	// heapNow is the Lean variable with the heap that a function literal reads
+	// (searchlit.go), or "".
+	heapNow string
+	// search is the statement x := sort.Search(…) that is translated now, or nil.
+	search *ast.AssignStmt
 	// curInd is the indent of the statement that is translated now: a
 	// function literal in it has its body deeper.
 	curInd int
@@ -1235,7 +1240,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		lhs, direct := s.Lhs, onlyCall(s.Rhs)
 		var reads []ast.Expr
 		if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
-			lhs, direct, reads = nil, nil, s.Lhs // x op= e reads x
+			if direct != nil && !(isBuiltinCall(t.info, direct, "copy") && isIdent(s.Lhs[0])) {
+				direct = nil // assignStmt has a rule for n += copy(dst, src)
+			}
+			lhs, reads = nil, s.Lhs // x op= e reads x
 		}
 		f.hoistAcquire(ind, lhs, append(reads, s.Rhs...)...)
 		f.hoistInout(ind, direct, lhs, append(reads, s.Rhs...)...)
@@ -1837,6 +1845,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 
 	if len(s.Lhs) == 1 {
+		if t.searchLit(s) != nil {
+			f.search = s
+			defer func() { f.search = nil }()
+		}
+		if t.heapSearchLit(s) != nil && f.lit == nil {
+			f.heapNow = f.tmp("h")
+			f.line(ind, fmt.Sprintf("let %s ← get", f.heapNow))
+			defer func() { f.heapNow = "" }()
+		}
 		l := s.Lhs[0]
 		switch {
 		case isBlank(l):
@@ -2731,7 +2748,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {

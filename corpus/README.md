@@ -46,6 +46,6 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | [`cespare/xxhash`](cespare-xxhash/README.md) | v2.3.0, **only with `-tags=purego`** | `Sum64` never panics: **proved**. `Sum64(b)` is the XXH64 hash of `b` with seed 0: **proved**. Nothing about the assembly, which amd64 and arm64 use without the tag | both proved, for the `purego` build |
 | [`joho/godotenv`](joho-godotenv/README.md) | v1.5.1 | `UnmarshalBytes` never panics and always ends: **proved** up to 2^60 bytes, **with one exception**: a value of 2^63 bytes or more, which only an input with a `$` or a `\` can ask for (memory is not modelled). A simple line `K=V` gives the map `{K: V}`: **proved** (no claim about the error) | both proved, the first with an exception |
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
-| `tidwall/gjson` | | `Valid` never panics; `Get` on valid JSON stays in bounds | not started |
+| [`tidwall/gjson`](tidwall-gjson/README.md) | v1.21.3 | `ValidBytes` never panics and always ends, up to 1 MB (2^20 bytes): **proved**. It is true exactly for the JSON texts of RFC 8259: **proved** for the same inputs (it does not check UTF-8). Nothing about `Valid` or `Get` | both proved, for up to 1 MB |
 
 Limits of the script: one package at the root of the module; the comment check reads the lines of the patch, so a `//` line inside a raw string literal would pass it (none of the patches has one). The nightly corpus workflow runs this check.

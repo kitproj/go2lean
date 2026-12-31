@@ -24,7 +24,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Constants, `min`, `max`, `panic` | |
 | Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). So is `regexp.MustCompile("…")` with a constant pattern, for a variable that is not exported and that nothing changes (see "Net/url and regexp" below). A variable that only `init` functions write is a table too: its value is the result of the `init` functions (see "Init functions" below). A variable with a `//go:embed` line is an error (issue #858). |
 | Package-level variables that a function changes (counters, caches in package maps, tables that `init` fills and a function changes, the top of a list of `//lean:heap` nodes) | A field of the state `Mem` of the package, and the functions that use them run in `HeapM Mem`. See "Package-level variables that change" below. |
-| `copy(dst, src)` of a slice, from a slice or a string (issue #449) | `Slice.copyInto` gives the count, `min(len(dst), len(src))`, and the new `dst`; the caller takes it back, as for a call that writes a slice (`copy(a[:], src)` of a local array, `copy(a[2:], src)`, a slice parameter, a field behind a pointer parameter). An array behind an owned pointer supports `copy(p[i:j], src)` and `copy(p.Array[i:j], src)`, with or without the bounds (issue #700). The bounds have no call. The source expression may use reads and conversions. It can be a part of a slice, `copy(dst[i:], src[j:])`, if the elements hold no memory. `n += copy(dst, src)` adds the count to a variable. The pointer must be a parameter or a local that owns fresh storage. The checks reject package storage and array views that could observe a write through the pointer. The source is a value, so an overlap (`copy(xs[1:], xs)`) gives what `memmove` gives. `copy` follows the rules of a call that writes a slice: the same slice twice (`copy(x, x)`), a destination with a second name, a source that is a slice expression in a function that writes a slice, a destination in a package variable, in a struct value or in a map, are errors. The count is the only result. See `examples/copies`. |
+| `copy(dst, src)` of a slice, from a slice or a string (issue #449) | `Slice.copyInto` gives the count, `min(len(dst), len(src))`, and the new `dst`; the caller takes it back, as for a call that writes a slice (`copy(a[:], src)` of a local array, `copy(a[2:], src)`, a slice parameter, a field behind a pointer parameter). An array behind an owned pointer supports `copy(p[i:j], src)` and `copy(p.Array[i:j], src)`, with or without the bounds (issue #700). The bounds have no call. The source expression may use reads and conversions. It can be a part of a slice, `copy(dst[i:], src[j:])`, if the elements hold no memory. `n += copy(dst, src)` adds the count to a variable, and the count can be in a larger expression, as `n += uint(copy(dst, src))`: see "In-out calls in an expression". The pointer must be a parameter or a local that owns fresh storage. The checks reject package storage and array views that could observe a write through the pointer. The source is a value, so an overlap (`copy(xs[1:], xs)`) gives what `memmove` gives. `copy` follows the rules of a call that writes a slice: the same slice twice (`copy(x, x)`), a destination with a second name, a source that is a slice expression in a function that writes a slice, a destination in a package variable, in a struct value or in a map, are errors. The count is the only result. See `examples/copies`. |
 | `p[i]` for a pointer to an array | The same as `(*p)[i]`, as in Go: a read, an assignment and `p[i]++`, also in a contract. A nil pointer panics (issue #959). In a contract, the size of the array is `len(*p)`; `len(p)` is a constant in Go, so it is an error there (issue #1213). Go makes `len(*p)` a constant too, also for a nil `p`, so the contract has both: the size of the array in the model and Go's constant (issue #1262). The model has size 0 for a nil `p`, so `//lean:requires len(*p) == 4` also requires that `p` is not nil. In the `ensures` of a `//lean:trusted` function, `len(*p)` is the constant if `p` is nil. If `p` is not nil, the contract also requires that `*p` has its size (issue #1263). |
 | `len(p[:])` for a pointer to an array | The model dereferences `p` once. A nil pointer panics. The other views of an array behind a pointer are in the rows for `copy` and for `f(x, p[:])`. |
 | `f(x, p[:])` for a pointer to an array | All of the array is an argument of a function of the program, which writes it or only reads it, and the caller takes the new elements back. The pointer owns the array: it is a parameter, or a local from `new(T)` or `&T{}`. The elements hold no memory. The function does not keep the slice or give it back, no other argument has the array, and the call is not in a `defer`, a `go` statement or a function literal. |
@@ -350,7 +350,7 @@ These are errors, and the alias is then the error of the rules above:
 - a new value of the alias itself (`p = &y`), and a use other than a read, a write or a call through it: a return of it, a store of it, a copy of it, a range over it, an `append` to it, and a use in a function literal, a `defer` or a `go`;
 - an alias whose name is also the name of another variable of the function, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
 
-The check is Go code on the text, in `internal/translate/alias.go`, before the other checks. It writes each use of an alias as its place, and the other checks then see the place, as if the program named it. A part of a slice in the argument of `copy` is still an error, because `copy` is not supported.
+The check is Go code on the text, in `internal/translate/alias.go`, before the other checks. It writes each use of an alias as its place, and the other checks then see the place, as if the program named it. `copy` takes an alias `b := a[i:j]` or a part of it (`copy(b[n:], b[:n])`) as its arguments if the elements hold no memory (issue #1452). The model puts the final value of the part of the part back in the part, and then in the slice. For another function, and for a part with three bounds, a part of `b` is an error.
 
 **Summaries of functions (issue #88).** The translator computes a summary of each function of the program (step 5 of `docs/design/shared-memory.md`, section 3.5).
 It says which pointer parameters the function keeps, and which results are a place of a parameter.
@@ -523,7 +523,9 @@ It cannot be an element of a slice, a map, an array or a pointer.
 **Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. In these cases it is not the same, or the copy would lose a write:
 
 - the literal changes a variable of the code around it (`n++` of a counter, or `a[i] = v`): Go shares the variable, and the model does not;
-- the code changes a variable that the literal uses, after the literal is made: later in the text, or in the same loop. This includes a recursive function literal (`var f func(int) int; f = func … f(…)`), because `f` is assigned after the literal that uses it;
+- the code changes a variable that the literal uses, after the literal is made: later in the text, or in the same loop. This includes a recursive function literal (`var f func(int) int; f = func … f(…)`), because `f` is assigned after the literal that uses it.
+  The literal of `x := sort.Search(n, func(i int) bool { … })` is not one: it runs only during the call.
+  So only a write in the same statement is an error (`k = sort.Search(n, …)` with a literal that reads `k`);
 - the literal writes one of its own parameters that is a slice, a map or a pointer, or returns a slice, a map or a pointer that it did not make: the memory would be shared with the code around it, as in "Shared memory" above;
 - the literal uses a loop variable in a module with Go before 1.22 (in Go 1.22 and later, each iteration has its own variable, so the literal can use it).
 
@@ -1686,7 +1688,7 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
   Put the mutex in the struct that it guards.
 - **Local mutexes.** A mutex in a local variable, or in a field of one or of a value parameter, is not shared: no other goroutine can reach it, so the lock does nothing and the function stays in `GoM`.
 - **Errors.** A deferred `Lock` of a shared mutex (`defer s.mu.Lock()`), and a lock of a shared mutex in a function literal (a function literal does not run in `GoIO`). A call of a method that locks is an in-out call: see "In-out calls in an expression" below for `if s.Get() > 0`.
-- **In-out calls in an expression.** A call of a function of the program that writes an argument, or locks a mutex of it, and has one result can be a part of a condition of an `if`, the tag of a `switch`, a `return`, the right side of an assignment, a `var` or an argument of a call (`if s.Pop() > 1`, `switch n.getPhase()`, `f(n.getPhase(), n.Kind)`).
+- **In-out calls in an expression.** A call of `copy`, or of a function of the program that writes an argument, or locks a mutex of it, and has one result can be a part of a condition of an `if`, the tag of a `switch`, a `return`, the right side of an assignment, a `var` or an argument of a call (`if s.Pop() > 1`, `switch n.getPhase()`, `f(n.getPhase(), n.Kind)`).
   The model makes the call before the statement, so it is an error if Go does not always make it (the right side of `&&` or `||`), if another call is before it in the statement (also in a target: `a[f(k)] = 1 + s.Pop()`), or if the statement also uses a variable that can have the memory that the call writes (`x + bump(&x)`: Go does not say which is first).
   The last rule does not count for a function that only locks a mutex: with no data race, a read of the statement gives the same value before the lock and after it.
   The condition of a `for`, a `case`, a function literal, a recursive function, and a function that uses the heap or a variable of the package that changes are errors too.
@@ -2220,6 +2222,8 @@ The translator knows:
   This is so for a `Lock` or a `Load` of what the body does not make itself, a use of a channel that comes from another place (also `ctx.Done()`), and a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, in the body or in a function of the program that it calls.
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
+  The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
+  A mutex that is a field of the writer counts as one that guards only the writer.
 
 **What go2lean does not see, and you must check:**
 
@@ -2289,7 +2293,7 @@ The translator rejects (issue #90):
 - a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
-- a use of the heap in a function literal, and a function that uses the heap as a function value,
+- a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
 - a call that can run a function value that go2lean does not see (a parameter, a field, an element), in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, also if the call gives it no node (issue #1151).
   This includes a call of a function that runs its parameter or a field (`each(xs, f)`, `d.Do()`), `slices.IndexFunc(xs, f)`, and a function value that comes back from a generic function (`id(f)()`).
   A literal, a named function, and a local variable or a result that only holds these are fine (`each(xs, func(x int) int { … })`).
@@ -2298,6 +2302,12 @@ The translator rejects (issue #90):
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
 - in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
+
+**A read of the heap in the literal of `sort.Search`.** `i := sort.Search(len(p.edges), func(i int) bool { return p.edges[i].label >= c })` is accepted: the literal runs only during the call, and nothing writes the heap then.
+The model takes the heap before the statement, and the literal reads it (`Heap.loadAt`).
+The statement must be an assignment of this call alone to a variable.
+The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
+A call other than `len` or a conversion, a new node and an address are errors there.
 
 ## Lean modules for contracts (`//lean:import`)
 
@@ -2466,7 +2476,11 @@ It does not look at the `init` functions of the standard library.
     Its message can be passed to `http.Error` under a non-nil guard, until the variable is assigned again.
     The model runs the handler's branches and returns, with zero or more requests.
     A proof cannot inspect the wire response, request fields or route selection.
-    Captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
+    A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
+    It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
+    A string is then a text as above, and a number or a boolean can only be an argument of `fmt.Fprintf`. The values are unknown.
+    A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
+    Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
     Programs that can install callbacks through `net.DefaultResolver`, `log.Default`, `log.SetOutput`, `slog.SetDefault`, or replacements for the supported response error variables, `io.Discard` and `crypto/rand.Reader` (which `http.ServeFile` reads) are rejected. go2lean looks for them in the files of the module, and in the packages of other modules that a package of the module imports together with this one, directly or not (issue #1477).
     **What you must trust:** that no other package of the program uses them, for example one that only a `main` in another module imports.
@@ -2629,7 +2643,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), the rest of `flag.FlagSet` (only a local `ContinueOnError` set can register flags and `Parse`), `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue` | #139 |
 | `os/exec` | #712 |
 | `sort.Sort` of a `sort.Interface` that is not `T(x)` (an interface of another package), `sort.Float64Slice`, and a function value behind a pointer (`*func(int) int`) | #45 |
-| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages | #90, #134 |
+| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal (other than a read in the literal of `sort.Search`) or a goroutine, marked types of other packages | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
 | Embedded pointers and embedded types with methods | #357 |
 | Interfaces of other packages, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |

@@ -20,6 +20,11 @@ type sysHTTPProgram struct {
 	calls     map[*ast.CallExpr]*sysHTTPServer
 	servers   map[types.Object]bool
 	addresses map[*ast.SelectorExpr]types.Object
+	all       []*sysHTTPServer
+	// The goroutine of the reads of a handler, and the set of these
+	// (syshttpreads.go).
+	requests map[*ast.FuncLit]*ast.FuncLit
+	reads    map[*ast.FuncLit]bool
 }
 
 type sysHTTPServer struct {
@@ -41,6 +46,7 @@ func (t *translator) httpServers(order []*ast.FuncDecl) sysHTTPProgram {
 	p := sysHTTPProgram{
 		setup: map[ast.Stmt]*sysHTTPServer{}, calls: map[*ast.CallExpr]*sysHTTPServer{},
 		servers: map[types.Object]bool{}, addresses: map[*ast.SelectorExpr]types.Object{},
+		requests: map[*ast.FuncLit]*ast.FuncLit{}, reads: map[*ast.FuncLit]bool{},
 	}
 	for _, fd := range order {
 		if fd.Body == nil {
@@ -74,6 +80,7 @@ func (t *translator) httpDecl(st ast.Stmt) (types.Object, ast.Expr) {
 func (p *sysHTTPProgram) checkServer(t *translator, body *ast.BlockStmt, start int, mux types.Object) {
 	s := &sysHTTPServer{}
 	p.setup[body.List[start]] = s
+	p.all = append(p.all, s)
 	allowed := map[*ast.Ident]bool{}
 	paths := map[string]bool{}
 	for _, st := range body.List[start+1:] {
@@ -292,7 +299,9 @@ func (sf *sysFunc) httpListen(c *ast.CallExpr, s *sysHTTPServer, phase, stop, do
 	if s.base != nil {
 		sf.check(s.base, sf.expr(s.base)) // nil from BaseContext panics
 	}
-	// The checked handlers have only response-local effects. Execute
+	sf.startRequests(s, c)
+	// The checked handlers have only response-local effects, and
+	// startRequests has their reads of shared memory. Execute
 	// zero or more requests, in any order, without allocating an
 	// unbounded number of goroutines. Shutdown may see a busy server
 	// even after an accept failure.
