@@ -68,7 +68,8 @@ func (t *translator) sharedTexts() *textMakers {
 
 // namesLost gives a place in the code of the package, other than in what is translated, that can
 // get a string from another package of the program that lost one: x.Get() after x.Set(b), or
-// dep.Cur. It is nil if there is none.
+// dep.Cur. It is nil if there is none. A recover can get one from each package below this one, as
+// a panic goes through the functions of the packages between.
 func (t *translator) namesLost() (at ast.Node) {
 	loses := map[*types.Package]bool{}
 	from := func(p *types.Package) bool {
@@ -91,6 +92,10 @@ func (t *translator) namesLost() (at ast.Node) {
 				return at == nil
 			}
 			switch o := t.info.Uses[id].(type) {
+			case *types.Builtin:
+				if o.Name() == "recover" && slices.ContainsFunc(t.programImports(), from) {
+					at = id
+				}
 			case *types.Var, *types.TypeName: // an interface of this package can hide a value of the type
 				if holdsText(o.Type()) && from(o.Pkg()) {
 					at = id

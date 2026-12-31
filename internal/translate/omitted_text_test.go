@@ -165,8 +165,11 @@ func With(b []byte, f func(string)) { f(unsafe.String(&b[0], len(b))) }
 var F = func(b []byte) string { return unsafe.String(&b[0], len(b)) }
 
 func Size(b []byte) int { return len(b) }
+
+func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 `
 	const mid = "package mid\n\nimport \"m/dep\"\n\ntype M struct{ *dep.B }\n\nvar keep string\n\nfunc Text(b []byte) string { x := &dep.B{}; x.Set(b); return x.Get() }\n"
+	const far = "package far\n\nimport \"m/dep\"\n\nfunc Pan(b []byte) { dep.Pan(b) }\n"
 	for _, tc := range []struct {
 		dep, set string
 		bad      bool
@@ -184,12 +187,16 @@ func Size(b []byte) int { return len(b) }
 		{lost, "last = mid.Text(b)", true},
 		{lost, "x := &dep.B{}; x.Set(b); var g getter = x; last = g.Get()", true},
 		{lost, "x := mid.M{&dep.B{}}; x.Set(b); last = x.Get()", true},
+		{lost, "defer func() { last = recover().(string) }(); dep.Pan(b)", true},
+		{lost, "defer func() { last = recover().(string) }(); far.Pan(b)", true},
+		{lost, "defer get(); dep.Pan(b) }\n\nfunc get() { last, _ = recover().(string)", true},
+		{dep, "defer func() { recover() }(); last = dep.Text(b)", false},
 		{lost, "} // a function literal of a variable\n\nvar Lit = func(b []byte) { dep.Put(b); last = dep.Cur", true},
 		{lost, "println(dep.Size(b)); last = string(b)", false},
 		{lost, "last = string(b)", false},
 	} {
 		src := "package p\n\n"
-		for _, path := range []string{"dep", "mid"} {
+		for _, path := range []string{"dep", "mid", "far"} {
 			if strings.Contains(tc.set, path+".") {
 				src += "import \"m/" + path + "\"\n\n"
 			}
@@ -197,7 +204,7 @@ func Size(b []byte) int { return len(b) }
 		src += "type getter interface{ Get() string }\n\nvar last string\n\nfunc Set(b []byte) { println(); " + tc.set + " }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n"
 		files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": tc.dep, "p/p.go": src}
 		if tc.dep == lost {
-			files["mid/m.go"] = mid
+			files["mid/m.go"], files["far/f.go"] = mid, far
 		}
 		_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
 		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !tc.bad && err != nil {
