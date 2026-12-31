@@ -551,7 +551,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that is imported indirectly ([#1422](https://github.com/kitproj/go2lean/issues/1422)) or that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
 
 ### Multi-package programs
 
