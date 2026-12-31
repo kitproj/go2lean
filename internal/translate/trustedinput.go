@@ -95,13 +95,61 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 			if fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 				return false // stateUses follows it
 			}
+			if name := fn.FullName(); name == "maps.DeleteFunc" || name == "maps.EqualFunc" {
+				return !b.eachEntry(n) // the order of the calls
+			}
 			if c := b.callOf(n); c != nil && !t.otherModule(fn.Pkg()) && t.modelsCall(c) {
 				return false // inputCall has the inputs of the models
+			}
+			if fn.Pkg().Path() == "fmt" && b.callOf(n) == nil {
+				return true // f := fmt.Sprint: go2lean does not see what a call of f prints
 			}
 			return !t.isSameStd(fn) && !b.sortedKeys(n)
 		}
 	}
 	return false
+}
+
+// eachEntry tells if id names a function of package maps in a call with a function
+// literal that does the same for each entry, in each order: it assigns only variables of its
+// own, and calls nothing but conversions, len and functions of the library that only read.
+func (b *bodyFlow) eachEntry(id *ast.Ident) bool {
+	t := b.t
+	c := b.callOf(id)
+	if c == nil {
+		return false
+	}
+	lit, ok := ast.Unparen(c.Args[len(c.Args)-1]).(*ast.FuncLit)
+	if !ok {
+		return false
+	}
+	same := true
+	own := func(e ast.Expr) bool {
+		x, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			return false
+		}
+		o := t.info.ObjectOf(x)
+		return x.Name == "_" || o != nil && lit.Pos() <= o.Pos() && o.Pos() < lit.End()
+	}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				same = same && own(l)
+			}
+		case *ast.IncDecStmt:
+			same = same && own(n.X)
+		case *ast.CallExpr:
+			fn := t.callee(n)
+			same = same && (t.info.Types[n.Fun].IsType() || isBuiltinCall(t.info, n, "len") || fn != nil && fn.Pkg() != nil && slices.Contains([]string{"strings", "strconv", "unicode", "unicode/utf8", "cmp"}, fn.Pkg().Path()) && fn.Signature().Recv() == nil && !holdsFunc(fn.Signature().Params()))
+		case *ast.FuncLit, *ast.UnaryExpr, *ast.SendStmt, *ast.GoStmt, *ast.DeferStmt, *ast.SelectStmt, *ast.RangeStmt:
+			u, ok := n.(*ast.UnaryExpr)
+			same = same && ok && u.Op != token.AND && u.Op != token.ARROW
+		}
+		return same
+	})
+	return same
 }
 
 // showsEmpty are the functions of the standard library, except reflect and fmt,
@@ -191,6 +239,8 @@ func (b *bodyFlow) comparesAddress(n ast.Node) bool {
 			switch {
 			case fn.FullName() == "errors.Is" && len(n.Args) == 2 && t.addressesIn(n.Args[0], n.Args[1]):
 				return true
+			case fn.FullName() == "reflect.DeepEqual" && slices.ContainsFunc(n.Args, func(e ast.Expr) bool { return holdsNaN(t.typeOf(e)) }):
+				return true // equal addresses are equal, also with a NaN behind them
 			case strings.HasPrefix(fn.FullName(), "(*sync.Map).") && holdsAddress(t.typeOf(n.Args[0])):
 				return true // a key
 			}
@@ -209,6 +259,22 @@ func (b *bodyFlow) comparesAddress(n ast.Node) bool {
 		return t.addressKeys(t.info.TypeOf(n.(ast.Expr)))
 	}
 	return false
+}
+
+// holdsNaN tells if a value of type ty can have a NaN, or a function, behind an address.
+func holdsNaN(ty types.Type) bool {
+	memory, nan := false, false
+	typesIn(ty, func(ty types.Type) {
+		switch u := ty.Underlying().(type) {
+		case *types.Pointer, *types.Slice, *types.Map:
+			memory = true
+		case *types.Interface, *types.Signature:
+			memory, nan = true, true
+		case *types.Basic:
+			nan = nan || u.Info()&(types.IsFloat|types.IsComplex) != 0
+		}
+	})
+	return memory && nan
 }
 
 // addressesIn tells if x == y can compare two addresses that the model does not have.
@@ -551,6 +617,11 @@ func (b *bodyFlow) anyOrder(n *ast.RangeStmt) bool {
 	t := b.t
 	key, _ := n.Key.(*ast.Ident)
 	fine, memory := true, false
+	if n.Tok == token.ASSIGN {
+		for _, l := range []ast.Expr{n.Key, n.Value} {
+			fine = fine && (l == nil || isIdent(l) && ast.Unparen(l).(*ast.Ident).Name == "_") // else the last entry
+		}
+	}
 	ops := map[types.Object]token.Token{}
 	// adds records x op= …: with two operators the order can change x.
 	adds := func(x ast.Expr, op token.Token) {
