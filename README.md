@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The nine below are in the 19, so we have 9 of 20.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -141,6 +141,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`tidwall/gjson`](corpus/tidwall-gjson/README.md) v1.21.3 | On an input of at most 1 MB (2^20 bytes), `ValidBytes` never panics and always ends, and it is true exactly for the JSON texts of RFC 8259 (it does not check UTF-8, and the proof does not cover memory). Nothing about `Valid` or `Get` |
 | [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2` (the parts after the first dot are numbers, with no leading zero, below 2^63). **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
 | [`iancoleman/strcase`](corpus/iancoleman-strcase/README.md) v0.3.0 | On a string of at most 2^39 bytes, `ToSnake` never panics and always ends. It changes only the case of ASCII letters, the separators (space, `_`, `-`, `.`) and the white space at the two ends. Nothing about where the `_` go, or about `ToCamel` |
+| [`oklog/ulid`](corpus/oklog-ulid/README.md) v2.1.2 | `UnmarshalText` never panics and always ends, for an `id` that is not nil, and gives back each ULID that `String` writes. **Nothing about `Parse`**: it depends on an order of evaluation that the Go spec doesn't give. Nothing about the functions that make a ULID |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -165,10 +166,10 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 30 December 2026, at commit 617ea94b), and we show the count here and not in the bar:
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 70.3%. Of the 1,974 functions that only this area can stop, 1,389 translate. Of all 4,578 functions with a pointer, a slice or a map, 30.3% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them, and 42 others are new.
-- **Multi-package programs:** 33.6%. Of the 3,057 uses of a declaration from another package of the same module, 1,030 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
+- **Multi-package programs:** 33.8%. Of the 3,057 uses of a declaration from another package of the same module, 1,035 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -402,7 +403,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and handlers that respond and only read shared memory](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond, only read shared memory and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 
@@ -561,10 +562,6 @@ Still to do:
 - `io.Reader`/`io.Writer`
 
 - the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, and a `Type` or `Value` supplied by a caller
-
-- known cases where a proof can be false:
-
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432))
 
 ### Multi-package programs
 

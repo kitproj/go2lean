@@ -94,6 +94,9 @@ type registered struct {
 	// *bytes.Buffer), and other code can have it too.
 	std bool
 	why string // what the code changes, or ""
+	// importer: a package that imports this one registers it, and why has all that it changes
+	// (registeredby.go).
+	importer bool
 	// acquires: it can acquire a mutex or an atomic, or wait for another goroutine
 	// (translator.acquires).
 	acquires bool
@@ -454,11 +457,15 @@ func (t *translator) findRegistered() {
 	for _, p := range t.registeringDeps() {
 		for _, o := range t.depModelOfPkg(p).registered {
 			r := &registered{lib: o.lib, at: o.at, use: newStateUse(), funcs: o.funcs, open: o.open, std: o.std, why: o.why, acquires: o.acquires}
-			r.use.runs = o.use.runs
+			// The code there can call a method of a value that this package gives it (h.Out = w{}),
+			// and write memory that it gives it.
+			r.use.addFlags(o.use)
+			maps.Copy(r.use.dynamic, o.use.dynamic)
+			r.shared = len(o.use.dynamic) > 0
 			for _, ty := range o.mem {
 				r.mem = append(r.mem, t.here(ty))
 			}
-			if o.open && o.why == "" {
+			if o.open {
 				r.shared = true
 				(&regWalk{t: t, r: r}).hidden()
 			}
@@ -830,6 +837,12 @@ func (t *translator) visible(ty types.Type, lib library) (found bool) {
 // eachVisible calls visit for each variable whose memory the translated code can have next
 // to a call of lib: see visible.
 func (t *translator) eachVisible(lib library, visit func(v *types.Var)) {
+	if t.seenBelow != nil {
+		for _, v := range *t.seenBelow {
+			visit(v)
+		}
+		return
+	}
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 		if u := t.stateUses[fn]; !t.scope.skippable(fn) || u != nil && u.runs&lib != 0 {
 			for _, p := range allParams(fn.Type().(*types.Signature)) {
@@ -877,6 +890,7 @@ func (t *translator) stdVisible(lib library) (found bool) {
 // findRegisteredWhy completes the places that register code, after the fixed point of
 // findStateUses.
 func (t *translator) findRegisteredWhy() {
+	t.findImporterRegistered()
 	// The registered code can run a library too: a writer of a log that calls flag.Parse.
 	for range t.registered {
 		for _, u := range t.stateUses {
@@ -888,6 +902,9 @@ func (t *translator) findRegisteredWhy() {
 		}
 	}
 	for _, r := range t.registered {
+		if r.importer {
+			continue
+		}
 		r.acquires = r.acquires || slices.ContainsFunc(t.methodsOf(r.use), t.acquires)
 		if r.shared {
 			r.mem = append(r.mem, t.writtenReceivers(r.use)...)
