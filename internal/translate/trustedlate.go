@@ -308,6 +308,8 @@ func (t *translator) sharesFunc(ty types.Type) (shares bool) {
 func (t *translator) libraryLate(c *ast.CallExpr) []*types.Func {
 	if fn := t.callee(c); fn == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 		return nil
+	} else if isSender(fn) {
+		return t.senderMethods()
 	}
 	return t.argMethods(c)
 }

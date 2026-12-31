@@ -1573,7 +1573,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 				use = use&^usedCapIf | usedCap
 			}
 			ps := allParams(fn.Type().(*types.Signature))
-			if len(ps) > 0 && hidesReader(ps[min(j, len(ps)-1)].Type()) && (t.isLate(fn) || b.runsLate(fn)) {
+			if len(ps) > 0 && t.hidesReader(fn, ps[min(j, len(ps)-1)].Type()) && b.runsHidden(fn) {
 				use |= usedWrite | usedLater
 			}
 			if t.samePointers(b.fd, fn, ps[min(j, len(ps)-1)]) {

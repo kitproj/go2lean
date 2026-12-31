@@ -13,7 +13,7 @@ import (
 
 // sendsBody has the functions of the library that take the body of a request, or a request.
 var sendsBody = []string{"net/http.NewRequest", "net/http.NewRequestWithContext", "net/http.Post", "net/http.Client.Post", "net/http.Client.Do",
-	"net/http.Transport.RoundTrip", "net/http.RoundTripper.RoundTrip"}
+	"net/http.Transport.RoundTrip", "net/http.RoundTripper.RoundTrip", "net/http/httputil.ReverseProxy.ServeHTTP"}
 
 // runsLate is runsLater for a call in the body: a function that sends a request counts if the body can
 // reach a reader that it did not make itself.
@@ -32,11 +32,47 @@ func isSender(fn *types.Func) bool {
 	return fn.Pkg() != nil && slices.Contains(sendsBody, fn.Pkg().Path()+"."+funcKey(fn))
 }
 
-// hidesReader tells if ty is an interface of the library or a request: the use of a parameter of such
-// a type does not say what the function does with the value in it.
-func hidesReader(ty types.Type) bool {
-	path, _, _ := sysNamed(ty)
-	return types.IsInterface(ty) && isStdPath(path) && path != "" && path != "context" || isRequest(ty)
+// senderMethods gives the methods of the program that a function of sendsBody can call: those of a body,
+// a transport, a cookie jar and a context.
+func (t *translator) senderMethods() (out []*types.Func) {
+	for _, name := range []string{"Read", "Close", "WriteTo", "RoundTrip", "Cookies", "SetCookies", "Done", "Err", "Value", "Deadline"} {
+		out = append(out, t.namedMethods(name)...)
+	}
+	return out
+}
+
+// hidesReader tells if a parameter p of the function fn of the program can have a value in an interface
+// whose use the summary of fn does not show: an interface of the library, or, in another package or in
+// a slice, a struct and the like, each interface. A request is such a value too.
+func (t *translator) hidesReader(fn *types.Func, p types.Type) (hides bool) {
+	if isRequest(p) {
+		return true
+	}
+	typesIn(p, func(ty types.Type) {
+		path, _, _ := sysNamed(ty)
+		if types.IsInterface(ty) && !isError(ty) && path != "context" {
+			hides = hides || ty != types.Unalias(p) || fn.Pkg() != t.pkg || path != "" && isStdPath(path)
+		}
+	})
+	return hides
+}
+
+// runsHidden tells if the function fn of the program can use a value after it returns that hidesReader
+// does not show: it has late code, or it can put the value where later code of the body b finds it
+// (dep.New(r).Start()).
+func (b *bodyFlow) runsHidden(fn *types.Func) bool {
+	t := b.t
+	if t.isLate(fn) || b.runsLate(fn) || len(b.late) > 0 {
+		return true
+	}
+	found := false
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			found = found || slices.ContainsFunc(t.funcsOf(id), t.isLate)
+		}
+		return !found
+	})
+	return found
 }
 
 func isRequest(ty types.Type) bool {
@@ -50,29 +86,70 @@ func (b *bodyFlow) reachesReader() bool {
 	const yes, no = 1, 2
 	if b.readers == 0 {
 		b.readers = no
-		t := b.t
-		params := allParams(t.funcObj(b.fd).Type().(*types.Signature))
-		ast.Inspect(b.fd.Body, func(n ast.Node) bool {
-			e, ok := n.(ast.Expr)
-			if !ok || b.readers == yes || t.info.Types[e].IsType() {
-				return b.readers != yes
-			}
-			outside := false
-			switch x := e.(type) {
-			case *ast.Ident:
-				v, ok := t.info.Uses[x].(*types.Var)
-				outside = ok && (isGlobalVar(v) && t.ofProgram(v.Pkg()) || slices.Contains(params, v))
-			case *ast.CallExpr:
-				fn := t.callee(x)
-				outside = fn == nil && !t.info.Types[x.Fun].IsBuiltin() && !t.info.Types[x.Fun].IsType() || fn != nil && t.ofProgram(fn.Pkg())
-			}
-			if t.holdsReader(t.typeOf(e), outside) {
-				b.readers = yes
-			}
-			return true
-		})
+		if b.t.hasReader(b.fd, allParams(b.t.funcObj(b.fd).Type().(*types.Signature)), b.t.givesReader) {
+			b.readers = yes
+		}
 	}
 	return b.readers == yes
+}
+
+// givesReader is reachesReader for a call of the function fn of the program: its result can have such
+// a reader, other than one that the call gives to fn.
+func (t *translator) givesReader(fn *types.Func) bool {
+	fn = fn.Origin()
+	if fn.Pkg() != t.pkg {
+		gives, known := t.depFactsOf(fn.Pkg()).givesReader[funcKey(fn)]
+		return gives || !known
+	}
+	if t.readerGivers == nil {
+		t.readerGivers = map[*types.Func]bool{}
+		for changed := true; changed; {
+			changed = false
+			t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+				if !t.readerGivers[fn] && (fd.Body == nil || t.hasReader(fd, nil, t.givesReader)) {
+					t.readerGivers[fn], changed = true, true
+				}
+			})
+		}
+	}
+	return t.readerGivers[fn]
+}
+
+// hasReader tells if a value in the body of fd can have a reader of a type of the program, of one of
+// the parameters params, of a package-level variable, or of a call of a function that gives one.
+func (t *translator) hasReader(fd *ast.FuncDecl, params []*types.Var, gives func(*types.Func) bool) (found bool) {
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		if !ok || found || t.info.Types[e].IsType() {
+			return !found
+		}
+		outside := false
+		switch x := e.(type) {
+		case *ast.Ident:
+			v, ok := t.info.Uses[x].(*types.Var)
+			outside = ok && (isGlobalVar(v) && t.ofProgram(v.Pkg()) || slices.Contains(params, v))
+		case *ast.CallExpr:
+			tv, fn := t.info.Types[x.Fun], t.callee(x)
+			switch {
+			case tv.IsBuiltin() || tv.IsType() || fn != nil && !t.ofProgram(fn.Pkg()):
+			case fn == nil || types.IsInterface(typeOfRecv(fn)):
+				outside = true
+			default:
+				outside = gives(fn)
+			}
+			if outside && t.holdsRequest(t.typeOf(e)) {
+				found = true
+			}
+		}
+		found = found || t.holdsReader(t.typeOf(e), outside)
+		return true
+	})
+	return found
+}
+
+func (t *translator) holdsRequest(ty types.Type) (holds bool) {
+	typesIn(ty, func(ty types.Type) { holds = holds || isRequest(ty) })
+	return holds
 }
 
 // holdsReader tells if a value of the type can have a reader with a Read method of the program in it.
@@ -98,7 +175,8 @@ func (t *translator) holdsReader(ty types.Type, outside bool) bool {
 		if n, ok := ty.(*types.Named); ok && !types.IsInterface(ty) {
 			o, _, _ := types.LookupFieldOrMethod(types.NewPointer(ty), true, t.pkg, "Read")
 			m, ok := o.(*types.Func)
-			if ok && t.ofProgram(m.Pkg()) || ok && outside {
+			// A type of the program with the Read of a field can have a Close of its own.
+			if ok && (outside || t.ofProgram(m.Pkg()) || t.ofProgram(n.Obj().Pkg())) {
 				return true
 			}
 			if !t.ofProgram(n.Obj().Pkg()) {
