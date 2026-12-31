@@ -823,6 +823,11 @@ func (sf *sysFunc) args(c *ast.CallExpr, fd *ast.FuncDecl) []string {
 	return out
 }
 
+// spawn starts a goroutine with a function literal that has no parameters.
+func (sf *sysFunc) spawn(lit *ast.FuncLit, at ast.Node) {
+	sf.emit(at, fmt.Sprintf(".spawn %d [%s]", sf.index[sf.t.sysLit(lit)], strings.Join(sf.captureArgs(lit, at), ", ")))
+}
+
 // captureArgs gives the arguments of a go of a function literal for the
 // variables that the literal uses. A variable that is a cell gives its
 // address. Each other variable gives its value: so it must not change after
