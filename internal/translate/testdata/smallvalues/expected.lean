@@ -121,4 +121,13 @@ abbrev Sprint.spec : Prop :=
   ∀ (b : (Slice UInt8)) (n : Int64),
     ⦃ True ⦄ Sprint b n ⦃ fun _ => True ⦄
 
+/-- `func Width(b []byte) string` (input.go:50) -/
+def Width (b : (Slice UInt8)) : GoM GoString := do
+  return (← Std.fmtSprintf (GoString.ofList [37, 53, 115]) [fmtArg "string" (GoString.ofSlice b)])
+
+/-- The contract of `Width`. -/
+abbrev Width.spec : Prop :=
+  ∀ (b : (Slice UInt8)),
+    ⦃ True ⦄ Width b ⦃ fun _ => True ⦄
+
 end smallvalues
