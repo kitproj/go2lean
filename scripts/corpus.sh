@@ -18,6 +18,8 @@
 # all modules (make corpus-gen). It fails if gen fails, if gen adds a proof to
 # proofs.lean, or if a function with a proof there no longer translates. It
 # proves nothing: a change of a model can break a proof with no change here.
+# With --gen --update, it writes the proofs that gen adds into proofs.lean. They
+# are a guess until Lean checks them, so run the entry without --gen after it.
 #
 # Build the library first (cd lean && lake build); make corpus does. The exit
 # status is 1 if a module fails. Set CORPUS_WORK to keep the scratch modules
@@ -25,6 +27,11 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+
+# One version of Go, so that an entry gives the same result everywhere: what
+# translates can depend on it (the model of json.Marshal is only for some
+# builds). The other scripts that run go2lean on modules have the same one.
+export GOTOOLCHAIN=go1.24.11
 
 # comment_only fails if a line that the patch adds or removes is not a Go
 # comment, or if the patch changes a file that is not a .go file.
@@ -81,8 +88,15 @@ if [ "${1:-}" = "--one" ]; then
 		"$go2lean" gen . > gen.log 2>&1 || { tail -40 gen.log; false; }
 		if ! cmp -s "$dir/proofs.lean" "${pkg}_proofs.lean"; then
 			echo "   gen added proofs, so these functions translate now and $dir/proofs.lean has no proof of them:"
-			diff "$dir/proofs.lean" "${pkg}_proofs.lean" | sed -n 's/^> theorem \([^ ]*\)\.correct .*/     \1/p'
-			false
+			{ diff "$dir/proofs.lean" "${pkg}_proofs.lean" || true; } | sed -n 's/^> theorem \([^ ]*\)\.correct .*/     \1/p'
+			if [ -n "${CORPUS_GEN_UPDATE:-}" ]; then
+				cp "${pkg}_proofs.lean" "$dir/proofs.lean"
+				echo "   added the proofs that gen wrote. Lean has not checked them: run ./scripts/corpus.sh corpus/$name"
+			else
+				echo "   to add the proofs that gen wrote: ./scripts/corpus.sh --gen --update corpus/$name"
+				echo "   then check them with Lean:        ./scripts/corpus.sh corpus/$name"
+				false
+			fi
 		fi
 		# gen leaves out a function with no contract that it cannot translate,
 		# with status 0, and the old proof of it stays in proofs.lean.
@@ -166,6 +180,10 @@ fi
 if [ "${1:-}" = "--gen" ]; then
 	shift
 	export CORPUS_GEN_ONLY=1
+	if [ "${1:-}" = "--update" ]; then
+		shift
+		export CORPUS_GEN_UPDATE=1
+	fi
 fi
 
 work=${CORPUS_WORK:-}

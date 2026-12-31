@@ -21,7 +21,7 @@ With a contract that says more than "no panic": `compareSegment`, `comparePrePar
 ## What the proofs do not cover
 
 - **A program that changes `CoerceNewVersion` or `DetailedNewVersionErrors`.** They are exported variables, and the model takes them as constants with the values that the package gives them (`true`). With `CoerceNewVersion = false`, `NewVersion` uses other code, and the theorem says nothing about it.
-- **`StrictNewVersion` has no proof that it does not panic.** Its contract is `//lean:may_panic`, which promises nothing here. So have `validateVersion`, `MustParse` (it panics by design), `IncPatch`, `IncMinor`, `IncMajor`, `SetPrerelease`, `SetMetadata`, and the text methods of constraints.
+- **`StrictNewVersion` has no proof that it does not panic.** Its contract is `//lean:may_panic`, which promises nothing here. So have `validateVersion`, `MustParse` (it panics by design), `IncPatch`, `IncMinor`, `IncMajor`, `SetPrerelease`, `SetMetadata`, `Version.MarshalJSON`, and the text methods of constraints.
 - Which strings `NewVersion` accepts, and the numbers that it returns.
 - That `Compare` agrees with the SemVer specification. **It does not** for a numeric identifier of 2^64 or more, which it compares as text: see `REPORT.md`. The order laws hold for these too.
 - Constraints, `Equal`, and the JSON and SQL methods.
