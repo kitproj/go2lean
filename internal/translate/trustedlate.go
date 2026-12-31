@@ -21,6 +21,9 @@ func (b *bodyFlow) findLate() {
 	if b.fd.Body == nil {
 		return
 	}
+	if b.namesLate() {
+		b.late = append(b.late, lateCode{from: b.fd.Body.Pos(), to: b.fd.Body.End()})
+	}
 	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.GoStmt:
@@ -35,7 +38,7 @@ func (b *bodyFlow) findLate() {
 				b.late = append(b.late, lateCode{from: n.Pos(), to: n.End(), store: true, own: own}) // http.DefaultTransport = x
 			}
 		case *ast.CallExpr:
-			if fn := b.t.callee(n); b.t.runsLater(fn) {
+			if fn := b.t.callee(n); b.runsLate(fn) {
 				if b.joined(n, n) {
 					b.waited = append(b.waited, n)
 				} else {
