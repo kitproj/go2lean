@@ -45,7 +45,7 @@ var tableCalls = map[library][]string{
 	hashTable:   {"Write", "Sum", "Reset", "Size", "BlockSize"},
 	sqlTable:    {anyMethod},
 	zipTable:    {"Read", "Write", "Close"},
-	httpClient:  {"RoundTrip", "CloseIdleConnections", "Read", "Close", "Cookies", "SetCookies"},
+	httpClient:  {anyMethod}, // such as a net.Conn of DialContext
 	rpcTable:    {anyMethod},
 }
 
@@ -56,6 +56,9 @@ func tableRuns(fn *types.Func) library {
 	}
 	recv := ""
 	if r := fn.Signature().Recv(); r != nil {
+		if types.IsInterface(r.Type()) {
+			return tableRunsMethod(fn)
+		}
 		recv = types.TypeString(r.Type(), func(*types.Package) string { return "" })
 	}
 	switch path := fn.Pkg().Path(); {
@@ -73,10 +76,37 @@ func tableRuns(fn *types.Func) library {
 		return zipTable
 	case path == "net/http" && (recv == "*Client" || recv == "*Transport" || recv == "" && slices.Contains([]string{"Get", "Head", "Post", "PostForm"}, fn.Name())), path == "net/http/httputil":
 		return httpClient
-	case path == "net/http" && recv == "*ServeMux" && fn.Name() == "ServeHTTP":
+	case path == "net/http" && fn.Name() == "ServeHTTP": // also of a type that has a ServeMux, such as a http.HandlerFunc
 		return httpMux
 	}
 	return 0
+}
+
+// tableRunsMethod is tableRuns for a method of an interface, of any package: the value can be
+// one of the library, such as a *http.ServeMux in a http.Handler or a *sql.DB in an interface
+// of the program.
+func tableRunsMethod(fn *types.Func) (lib library) {
+	tys := sigKey(fn.Signature())
+	if strings.Contains(tys, "database/sql.") {
+		lib |= sqlTable
+	}
+	switch fn.Name() {
+	case "ServeHTTP":
+		lib |= httpMux
+	case "RoundTrip", "Do", "Get", "Head", "Post", "PostForm":
+		if strings.Contains(tys, "net/http.") {
+			lib |= httpClient
+		}
+	case "String":
+		lib |= expvarTable
+	case "Sign":
+		lib |= hashTable
+	case "Open", "Create", "CreateHeader", "CreateRaw":
+		lib |= zipTable
+	case "Call", "Go":
+		lib |= rpcTable
+	}
+	return lib
 }
 
 // tableOf gives the table that the variable or the type o of net/http is. A ServeMux is no

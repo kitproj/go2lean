@@ -53,6 +53,19 @@ func TestLibraryTable(t *testing.T) {
 		{"transport of a proxy", trip + "func init() { http.DefaultTransport = rt{} }", `new(httputil.ReverseProxy).ServeHTTP(nil, nil)`, false},
 		{"mux", hand + `func init() { http.HandleFunc("/", hand) }`, mux, false},
 		{"default mux", hand + `func setup() { m := http.DefaultServeMux; m.HandleFunc("/", hand) }`, mux, false},
+		{"connection of the transport", "type cn struct{ net.Conn }\nfunc (cn) SetDeadline(time.Time) error { N++; return nil }\nfunc dial(context.Context, string, string) (net.Conn, error) { return cn{}, nil }\nfunc init() { http.DefaultTransport.(*http.Transport).DialContext = dial }", `http.Get("http://a")`, false},
+		{"mux as a handler", hand + `func init() { http.HandleFunc("/", hand) }`, "var h http.Handler = http.DefaultServeMux; h.ServeHTTP(nil, nil)", false},
+		{"mux as a handler of the program", "type handler interface{ ServeHTTP(http.ResponseWriter, *http.Request) }\n" + hand + `func init() { http.HandleFunc("/", hand) }`, "var h handler = http.DefaultServeMux; h.ServeHTTP(nil, nil)", false},
+		{"handler of a mux", hand + `func init() { http.HandleFunc("/", hand) }`, "h, _ := http.DefaultServeMux.Handler(nil); h.ServeHTTP(nil, nil)", false},
+		{"mux in a handler", hand + `func init() { http.HandleFunc("/", hand) }`, `http.StripPrefix("", http.DefaultServeMux).ServeHTTP(nil, nil)`, false},
+		{"mux in a function", hand + `func init() { http.HandleFunc("/", hand) }`, `f := http.DefaultServeMux.ServeHTTP; f(nil, nil)`, false},
+		{"client in an interface", "type doer interface{ Do(*http.Request) (*http.Response, error) }\nvar d doer = http.DefaultClient\n" + trip + "func init() { http.DefaultTransport = rt{} }", "d.Do(nil)", false},
+		{"transport in an interface", trip + "func setup(t *http.Transport) { t.Proxy = nil; http.DefaultTransport = rt{} }", "http.DefaultTransport.RoundTrip(nil)", false},
+		{"database in an interface", "type querier interface{ Query(string, ...any) (*sql.Rows, error) }\nvar q querier\n" + drv + `func init() { sql.Register("d", drv{}); d, _ := sql.Open("d", ""); q = d }`, `q.Query("a")`, false},
+		{"signer", "func sum() hash.Hash { N++; return nil }\nfunc init() { crypto.RegisterHash(crypto.MD4, sum) }\nvar s crypto.Signer", "s.Sign(nil, nil, crypto.MD4)", false},
+		{"file system", "func zd(io.Reader) io.ReadCloser { N++; return nil }\nfunc init() { zip.RegisterDecompressor(9, zd) }\nvar f fs.FS", `f.Open("a")`, false},
+		{"rpc in an interface", "type Sv struct{}\nfunc (Sv) Hit(a int, r *int) error { N++; return nil }\nfunc init() { rpc.Register(Sv{}) }\nvar c interface{ Call(string, any, any) error }", `c.Call("Sv.Hit", 1, nil)`, false},
+		{"expvar in an interface", value + `func init() { expvar.Publish("x", expvar.Func(inc)) }` + "\nvar s fmt.Stringer", "_ = s.String()", false},
 		{"in the writer of the log", value + sink + `_ = expvar.Get("x").String()` + wrote + `func init() { expvar.Publish("x", expvar.Func(inc)); log.SetOutput(sink{}) }`, "", false},
 
 		{"expvar that reads", read + `func init() { expvar.Publish("x", expvar.Func(get)) }`, `_ = expvar.Get("x").String()`, true},
@@ -83,7 +96,7 @@ func TestLibraryTable(t *testing.T) {
 			}
 			src := "var N byte\n" + c.code + "\n//lean:may_panic\n//lean:ensures r == 0\nfunc F() (r byte) { N = 0; " + call + "; return N }\n"
 			imports := "package p\n"
-			for _, p := range []string{"archive/zip", "crypto", "crypto/rsa", "database/sql", "database/sql/driver", "encoding/csv", "expvar", "hash", "image", "io", "log", "log/slog", "net/http", "net/http/httptest", "net/http/httputil", "net/rpc", "net/url", "strings"} {
+			for _, p := range []string{"archive/zip", "context", "crypto", "crypto/rsa", "database/sql", "database/sql/driver", "encoding/csv", "expvar", "fmt", "hash", "image", "io", "io/fs", "log", "log/slog", "net", "net/http", "net/http/httptest", "net/http/httputil", "net/rpc", "net/url", "strings", "time"} {
 				if regexp.MustCompile(`\b` + p[strings.LastIndex(p, "/")+1:] + `\.[A-Z]`).MatchString(src) {
 					imports += "import \"" + p + "\"\n"
 				}

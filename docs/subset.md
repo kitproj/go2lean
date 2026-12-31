@@ -1555,10 +1555,11 @@ These models are in `lean/Go2Lean/Sys.lean`.
     | `RegisterCompressor`, `RegisterDecompressor` | `archive/zip` |
     | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
     | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
-    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | `(*http.ServeMux).ServeHTTP` |
+    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface |
 
+    A call of a method of an interface counts too, if a type in the table can have it: `d.Do(r)` for a `d` of the type `interface{ Do(*http.Request) (*http.Response, error) }`.
     go2lean does not see which entry the function uses.
-    It does not count `http.ListenAndServe`, which runs the handlers in other goroutines: a trusted function that starts a server must not have a handler that changes the state.
+    It does not count `http.ListenAndServe`, `http.Serve` and `httptest.NewServer`, which run the handlers in other goroutines: a trusted function that starts a server must not have a handler that changes the state.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
