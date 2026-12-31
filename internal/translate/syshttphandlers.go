@@ -24,6 +24,7 @@ import (
 // methods can run code of the program, change shared memory or panic.
 type sysHTTPHandler struct {
 	*sysFunc
+	lit    *ast.FuncLit
 	writer *types.Var
 	req    *types.Var
 	done   int
@@ -35,6 +36,8 @@ type sysHTTPHandler struct {
 	// The strings of the request, in variables of the handler that nothing
 	// assigns again. The model does not know the text.
 	texts map[types.Object]bool
+	// The numbers and booleans that it read from shared memory.
+	values map[types.Object]bool
 	// The files that the handler opened and the scanners on them, in
 	// variables that nothing assigns again. No other code has them.
 	files, scanners map[types.Object]bool
@@ -47,11 +50,13 @@ func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
 	sig := sf.t.info.Types[lit].Type.(*types.Signature)
 	h := sysHTTPHandler{
 		sysFunc: sf,
+		lit:     lit,
 		writer:  sig.Params().At(0),
 		req:     sig.Params().At(1),
 		done:    sf.newLabel(),
 		errs:    map[types.Object]int{},
 		texts:   map[types.Object]bool{},
+		values:  map[types.Object]bool{},
 		files:   map[types.Object]bool{}, scanners: map[types.Object]bool{},
 	}
 	first := sf.tmp()
@@ -70,7 +75,7 @@ func (h *sysHTTPHandler) clear(at ast.Node, first int) {
 }
 
 // either goes on here or at the label other. It is choice with no variable.
-func (h *sysHTTPHandler) either(at ast.Node, other int) {
+func (h *sysFunc) either(at ast.Node, other int) {
 	v, ok, here := h.tmp(), h.tmp(), h.newLabel()
 	h.fixups = append(h.fixups, fixup{at: h.emit(at, ""), render: func(target func(int) int) string {
 		recv := fmt.Sprintf(".recv (.lit 0) %d %d", v, ok)
@@ -118,7 +123,7 @@ func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 		return false
 	}
 	for _, a := range c.Args[1:] {
-		if !h.text(a) {
+		if !h.text(a) && !h.values[h.variable(a)] {
 			return false
 		}
 	}
@@ -445,9 +450,25 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 // body translates the statements of a block. nonnil is an error variable that a
 // test around the block showed not to be nil, until a statement assigns it again.
 func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
+	read := 0
 	for i, st := range list {
+		if read--; read >= 0 {
+			continue // a part of the read before
+		}
 		if i > 0 && nonnil != nil && h.assigns(list[i-1], nonnil) {
 			nonnil = nil
+		}
+		if n, vars := h.t.httpRead(h.lit, list[i:]); n > 0 {
+			// The goroutine of the reads does it (syshttpreads.go).
+			for _, v := range vars {
+				if v.Type().Underlying().(*types.Basic).Info()&types.IsString != 0 {
+					h.texts[v] = true
+				} else {
+					h.values[v] = true
+				}
+			}
+			read = n - 1
+			continue
 		}
 		switch s := st.(type) {
 		case *ast.EmptyStmt:
@@ -484,6 +505,6 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 				continue
 			}
 		}
-		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue and return)")
+		h.errorf(st, "this HTTP handler statement (only the server's writer, constant Header().Set, Write, fmt.Fprintf, http.Error, http.ServeFile or w.(http.Flusher).Flush(), os.Stat, r.PathValue, a constant os.Open with Close, Seek and a bufio.Scanner on it, a local error of one of these tested against nil, for with no condition or with Scan, a wait for r.Context().Done() or time.After, break, continue, return, and x := e for captured memory e, alone or between Lock and Unlock)")
 	}
 }

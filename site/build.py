@@ -437,7 +437,9 @@ page("progress.html", f"{NAME}: progress", f"""
 
 nightly = load("nightly.json")
 job = next((j["conclusion"] for j in nightly["jobs"] if j["name"] == "google-uuid"), None)
-result = {"success": "passed", None: "is missing"}.get(job, "did not pass")
+run = f'<a href="{URL}/actions/runs/{nightly["id"]}">nightly run of {date(when(nightly["at"]))}</a>'
+# One job checks all the libraries, so a failure does not say which one failed.
+result = f"The {run} checked it, and passed." if job == "success" else f"The {run} checks all the libraries together, and it did not pass."
 
 
 def in_nightly(name):
@@ -450,7 +452,7 @@ sections = []
 for name in sorted(proved_at, key=lambda n: proved_at[n]):
     version, theorems, _ = corpus[name]
     link = re.search(r"\]\(([\w./-]+)\)", next(r[0] for r in rows((ROOT / "corpus/README.md").read_text()) if f"`{name}`" in r[0]))
-    checked = f"The nightly run of {date(when(nightly['at']))} checked it, and {result}." if in_nightly(name) else "The nightly run has not checked it yet."
+    checked = result if in_nightly(name) else "The nightly run has not checked it yet."
     sections.append(f"""<section><h2><code>{esc(name)}</code> {inline(version)}</h2><p>{inline(plain_links(theorems))}.</p>
 <p class="small">Proved on {date(proved_at[name])}. {checked} <a href="{URL}/blob/main/corpus/{esc(link[1])}">What the proofs do not cover</a></p></section>""")
 page("libraries.html", f"{NAME}: libraries with proofs", f"""
