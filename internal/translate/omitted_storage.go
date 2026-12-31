@@ -91,7 +91,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 			if len(nodeVars) == 0 {
 				continue
 			}
-			if at := t.sharedNode(d.node); at != nil {
+			if at := t.sharedNode(d.node, ""); at != nil {
 				for _, id := range nodeVars {
 					vs := vars[t.info.Defs[id]]
 					if t.stateRejected[vs] {
@@ -105,6 +105,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 			}
 		}
 	}
+	t.checkImporterNodes(nodeVars, vars)
 }
 
 // Follow a place through projections before deciding whether a copy

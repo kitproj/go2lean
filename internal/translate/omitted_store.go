@@ -47,8 +47,9 @@ func (t *translator) storedStorage(n ast.Node, visit func(id *ast.Ident)) {
 
 // sharedNode gives a place in the function or the declaration n, which nothing verified
 // uses, that gives a slice, a map or the address of a place of a //lean:heap node a second
-// name, or nil (issue #1434). The code of the functions that it calls has its own check.
-func (t *translator) sharedNode(n ast.Node) ast.Node {
+// name, or nil (issue #1434). The code of the functions that it calls has its own check. home is
+// nodeUses.home.
+func (t *translator) sharedNode(n ast.Node, home string) ast.Node {
 	if t.paramUses == nil {
 		t.findParamUses()
 	}
@@ -66,7 +67,7 @@ func (t *translator) sharedNode(n ast.Node) ast.Node {
 	if at != nil {
 		return at
 	}
-	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}}
+	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}, home: home}
 	u.lookAt(b, n, func(*types.Func) {})
 	// (*node)(u) and reflect.ValueOf(p) give the node another name too.
 	if u.shares || u.copied || u.converted || u.unseen != "" || len(u.exposed) > 0 {
