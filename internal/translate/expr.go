@@ -1505,10 +1505,10 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, unused fu
 }
 
 // anyCrosses refuses a call of fn, a function of another package of the program,
-// that gives it an any or takes one from it. Each package has its own GoAny, with
-// the cases of its own types, so the model of the call would not build (issue
-// #1618). A type parameter is not an any here, also if its type argument is one:
-// its values have the GoAny of the caller. unused tells that nothing uses
+// that gives it an any or takes one from it. GoAny is one type for all packages,
+// but the checks of the String and Error methods and of shared memory do not follow
+// a value in an any into another package yet (issue #1618). A type parameter is not an any here, also if its type argument is one:
+// the other package cannot look into it. unused tells that nothing uses
 // the result with an index: its name is _, or the call is a statement.
 func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
 	if !t.isDep(fn.Pkg()) || t.opts.Defect == "any-crosses" {
@@ -1528,7 +1528,7 @@ func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int
 		return false
 	}
 	t.unsupportedFix(c, "a call of a function of another package that takes or gives an any",
-		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: the model has a type for any in each package, and they are not the same (issue #1618)",
+		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: go2lean does not follow the type of the value into another package yet (issue #1618)",
 		"Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.")
 	return true
 }
