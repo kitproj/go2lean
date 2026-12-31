@@ -1,0 +1,19 @@
+// Package anydefreject has a //lean:trusted function whose contract gives an any to a
+// Lean definition. OneField is true for each value of Go, and false for a GoAny.named with
+// no fields, so the contract would be a false axiom (issue #1618).
+package anydefreject
+
+type Box struct{ N int }
+
+//lean:def (∀ fs, x = GoAny.named "local:anydefreject.Box" fs → fs.length = 1)
+func OneField(x any) bool { return true }
+
+//lean:trusted
+//lean:ensures OneField(x)
+func Check(x any) {}
+
+// A proved contract can use the definition: its proof is for each GoAny.
+//
+//lean:requires OneField(x)
+//lean:ensures true
+func Proved(x any) {}

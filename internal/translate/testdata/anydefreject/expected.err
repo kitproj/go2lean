@@ -1,0 +1,2 @@
+input.go:12:16: //lean:ensures: OneField takes an any, and the contract of a //lean:trusted function cannot call such a definition: it is assumed for each value of the Lean type of any, also for those that no Go value has (issue #1618). Give the function a parameter of the type itself
+input.go:12:16: //lean:ensures needs a condition

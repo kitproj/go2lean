@@ -315,6 +315,12 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		}
 		args = append([]ast.Expr{sel.X}, args...)
 	}
+	if holdsAny(sig.Params()) && c.f.fd != nil && docHas(c.f.fd.Doc, "//lean:trusted") {
+		// The contract is an axiom for each GoAny, and some of them are the form of no Go
+		// value (GoAny.named with too few fields): a definition can see that, so a
+		// contract that is true in Go could be a false axiom.
+		return c.errorf("%s takes an any, and the contract of a //lean:trusted function cannot call such a definition: it is assumed for each value of the Lean type of any, also for those that no Go value has (issue #1618). Give the function a parameter of the type itself", d.obj.Name())
+	}
 	call := t.funcLeanName(d.obj)
 	if !slices.Contains(c.f.defs, call) {
 		c.f.defs = append(c.f.defs, call)

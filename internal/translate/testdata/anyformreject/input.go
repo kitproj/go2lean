@@ -11,6 +11,13 @@ type MyErr struct{ N int }
 
 func (e MyErr) Error() string { return "my" }
 
+type PtrErr struct{ N int }
+
+func (e *PtrErr) Error() string { return "ptr" }
+
+// *PtrErr is an error type, and PtrErr is not.
+type WithPtrErr struct{ E *PtrErr }
+
 type WithErrType struct{ E MyErr }
 
 type Deep struct{ W []WithMap }
@@ -30,6 +37,8 @@ func Map() any { return WithMap{} }
 func Self() any { return Kids{} }
 
 func ErrType() any { return WithErrType{} }
+
+func PtrErrType() any { return WithPtrErr{} }
 
 func Nested() any { return Deep{} }
 
