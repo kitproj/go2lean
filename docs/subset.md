@@ -636,6 +636,14 @@ The model of an error is a value. So code that is left out of the model must not
 A new error is accepted: `errors.New(s)`, `&E{n}`, `E{slices.Clone(b)}`.
 An error that go2lean does not know (`last = err`) is accepted only if the program has no error type with a slice, a map or a pointer in it, and none that is a pointer to a struct with a field.
 
+**A string of a slice in code that is left out (issue #1535).**
+A string of the model has no memory.
+So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
+This holds also if a helper gives the string back, or if a function with a contract sets the variable.
+If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
+Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
+Else make a new string: `string(b)`, `strings.Clone(s)`.
+
 **The memory of a node in code that is left out (issue #1434).**
 The model has no function that nothing with a contract uses and that go2lean cannot translate or need not.
 If a package-level variable that changes can reach a `//lean:heap` node, such a function must not give a slice, a map or a place of a node a second name:

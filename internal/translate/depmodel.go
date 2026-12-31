@@ -292,6 +292,9 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// givesText has each function that gives a string with shared memory (translator.givesShared),
+	// or is nil if this is not known.
+	givesText map[string]bool
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// givesReader has each function (translator.givesReader).
@@ -345,6 +348,10 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
+	d.givesText = map[string]bool{}
+	for fn := range t.sharedTexts().gives {
+		d.givesText[funcKey(fn)] = true
+	}
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
 	d.forgeSigs = t.forgingSigs
