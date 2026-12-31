@@ -88,25 +88,41 @@ func (t *translator) importersInModule() []string {
 	return out
 }
 
-// importerShares says where the package in dir gives a node of this package memory that is not
-// new, or gives "".
-func (t *translator) importerShares(dir string) string {
-	name := dir
+// lookAtImporter gives the package in dir and its name for a message, or why go2lean cannot read
+// it. Both are nil and "" if it is not in this build.
+func (t *translator) lookAtImporter(dir string) (it *translator, name, why string) {
+	name = dir
 	if rel, err := filepath.Rel(realPath(moduleRoot(t.opts.Dir)), dir); err == nil {
 		name = "./" + filepath.ToSlash(rel)
 	}
+	if im := t.importerLooks[dir]; im != nil {
+		return im, name, ""
+	}
 	// With no session, the package has types of its own, so the marks are only for this look.
 	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Imported: true})
-	var it *translator
 	if err == nil {
 		it, err = check(srcs, opts)
 	}
 	switch {
 	case errors.Is(err, ErrNoGoFiles):
-		return "" // not in this build
+		return nil, name, ""
 	case err != nil:
-		why, _, _ := strings.Cut(err.Error(), "\n")
-		return "go2lean cannot read the package in " + name + ", which imports this one (" + why + ")"
+		why, _, _ = strings.Cut(err.Error(), "\n")
+		return nil, name, "go2lean cannot read the package in " + name + ", which imports this one (" + why + ")"
+	}
+	if t.importerLooks == nil {
+		t.importerLooks = map[string]*translator{}
+	}
+	t.importerLooks[dir] = it
+	return it, name, ""
+}
+
+// importerShares says where the package in dir gives a node of this package memory that is not
+// new, or gives "".
+func (t *translator) importerShares(dir string) string {
+	it, name, why := t.lookAtImporter(dir)
+	if it == nil {
+		return why
 	}
 	path := t.opts.sourcePkgPath
 	it.markNodesOf(t.pkg, path)
@@ -156,4 +172,51 @@ func (t *translator) namesNodeOf(body ast.Node, path string) (found bool) {
 		return !found
 	})
 	return found
+}
+
+// importerTexts says where a package of the module that imports this one makes a string of shared
+// memory with unsafe that this package can get, or gives "" (see omitted_text.go).
+func (t *translator) importerTexts() string {
+	for _, dir := range t.importersInModule() {
+		it, name, why := t.lookAtImporter(dir)
+		if it == nil {
+			if why != "" {
+				return why
+			}
+			continue
+		}
+		if at := it.sharedTexts().lost; at != nil && it.givesTextTo(t.opts.sourcePkgPath) {
+			return "the package in " + name + ", which imports this one, makes such a string at " + it.filePos(at.Pos())
+		}
+	}
+	return ""
+}
+
+// givesTextTo tells if the code of the package names something that can take a string to the
+// package path: a function with a string in a parameter, a variable or a field, of that package
+// or of one that imports it.
+func (t *translator) givesTextTo(path string) bool {
+	to := map[*types.Package]bool{}
+	takes := func(p *types.Package) bool {
+		if p == nil || p == t.pkg {
+			return false
+		}
+		if _, ok := to[p]; !ok {
+			to[p] = p.Path() == path || slices.ContainsFunc(t.importsOf(p), func(q *types.Package) bool { return q.Path() == path })
+		}
+		return to[p]
+	}
+	for _, o := range t.info.Uses {
+		switch o := o.(type) {
+		case *types.Var:
+			if takes(o.Pkg()) && holdsText(o.Type()) {
+				return true
+			}
+		case *types.Func:
+			if takes(o.Pkg()) && holdsText(o.Signature().Params()) {
+				return true
+			}
+		}
+	}
+	return false
 }

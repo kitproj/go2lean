@@ -114,3 +114,41 @@ func TestImporterNodesBelow(t *testing.T) {
 		t.Log(err)
 	}
 }
+
+// TestImporterTexts has a package with a string in a variable that changes, and another package of
+// the module that gives it a string. It tells if unsafe can have made that string of a slice.
+func TestImporterTexts(t *testing.T) {
+	const k = "package k\n\nvar last string\n\n//lean:ensures true\nfunc Set(s string) { last = s }\n\n//lean:ensures true\nfunc Len() int { return len(last) }\n\n//lean:ensures true\nfunc Num(n int) int { return n }\n"
+	const mid = "package mid\n\nimport \"m/k\"\n\nfunc Put(s string) { k.Set(s) }\n"
+	const conv = "package conv\n\nimport \"unsafe\"\n\nfunc B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n"
+	for _, tc := range []struct {
+		app string
+		bad bool
+	}{
+		{"func H(b []byte) { k.Set(unsafe.String(&b[0], len(b))) }", true},
+		{"func H(b []byte) { k.Set(*(*string)(unsafe.Pointer(&b))) }", true},
+		{"func H(b []byte) { k.Set(b2s(b)) }\n\nfunc b2s(b []byte) string { return unsafe.String(&b[0], len(b)) }", true},
+		{"func H(b []byte) { put(unsafe.String(&b[0], len(b))) }\n\nfunc put(s string) { k.Set(s) }", true},
+		{"func H(b []byte) { mid.Put(unsafe.String(&b[0], len(b))) }", true},
+		{"func H(b []byte) { k.Set(conv.B2s(b)) }", true},
+		{"func H(b []byte) { f := k.Set; f(unsafe.String(&b[0], len(b))) }", true},
+
+		{"func H(b []byte) { k.Set(string(b)) }", false},
+		{"func H(b []byte) { println(unsafe.String(&b[0], len(b))); k.Set(string(b)) }", false},
+		{"func H(b []byte) { println(conv.B2s(b)); k.Set(string(b)) }", false},
+		{"func H(b []byte) string { println(k.Num(1)); return unsafe.String(&b[0], len(b)) }", false},
+		{"type T struct{ s string }\n\nfunc (t *T) Put(b []byte) { println(k.Num(1)); t.s = unsafe.String(&b[0], len(b)) }", false},
+	} {
+		src := "package app\n\n"
+		for _, imp := range []string{"unsafe", "m/k", "m/mid", "m/conv"} {
+			if strings.Contains(tc.app, imp[strings.LastIndex(imp, "/")+1:]+".") {
+				src += "import \"" + imp + "\"\n\n"
+			}
+		}
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": k, "mid/m.go": mid, "conv/c.go": conv, "app/a.go": src + tc.app + "\n"})
+		_, err := Dir(filepath.Join(dir, "k"), Options{})
+		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1532")) || !tc.bad && err != nil {
+			t.Errorf("%s\n\terror = %v, want an error: %v", tc.app, err, tc.bad)
+		}
+	}
+}
