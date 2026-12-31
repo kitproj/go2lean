@@ -124,7 +124,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 - **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The six below are in the 19, so we have 6 of 20.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
-Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress site](https://kitproj.github.io/go2lean/) has an estimate for each night.
+Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
 
 ## Libraries with proofs
 
@@ -155,6 +155,8 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Standard library](#standard-library) | `██████░░░░` [63.93%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
+
+Concurrent logging and local HTTP servers accept an unused logger installer in a dependency when the checker can rule out references to it. See the [scope of the installer check](docs/trust.md#known-limits-of-the-model).
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
@@ -343,6 +345,8 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
+- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
+
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
 
 - direct sequential calls that carry state across packages of the same module and pass only values
@@ -483,9 +487,11 @@ Supported:
 
 - `flag` (including read-only `FlagSet` methods and `Lookup` metadata, and registration and `Parse` of a local `ContinueOnError` set, including `Var` with an owned named string and identity callbacks)
 
-- `log`, `regexp`, `net/url` functions
+- `log`, `regexp`
 
-- `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`) (a proof does not know the result for the few URLs on which Go 1.24 to 1.28 differ, and `Parse` and `ParseQuery` are errors in a module that can change `GODEBUG`: [the rules](docs/subset.md#neturl-and-regexp))
+- `net/url` functions (a proof does not know the result for the few URLs on which Go 1.24 to 1.28 differ, and `Parse` and `ParseQuery` are errors in a module that can change `GODEBUG`: [the rules](docs/subset.md#neturl-and-regexp))
+
+- `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`)
 
 - `html.EscapeString`, `http.CanonicalHeaderKey`
 
@@ -545,7 +551,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that is imported indirectly ([#1422](https://github.com/kitproj/go2lean/issues/1422)) or that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value ([#1437](https://github.com/kitproj/go2lean/issues/1437)) or a global table ([#1438](https://github.com/kitproj/go2lean/issues/1438)) of the library
 
 ### Multi-package programs
 
@@ -633,7 +639,7 @@ Still to do:
 
   - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
 
-  - a write after it returns ([#906](https://github.com/kitproj/go2lean/issues/906)), also by `net/http`, which can still read a request body then ([#1544](https://github.com/kitproj/go2lean/issues/1544))
+  - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
 
   - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
 

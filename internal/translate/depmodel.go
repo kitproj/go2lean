@@ -292,18 +292,21 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
+	lateFuncs map[string]bool
 	// acquires has each function (translator.acquires).
 	acquires    map[string]bool
 	anyAcquires bool // translator.anyAcquires
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
-	contextErrs string
-	httpErrs    string            // likewise for net/http.ErrServerClosed
-	httpEnv     string            // a mutable resolver or logger hook (httpEnvChanges)
-	onlyCalls   map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
-	registers   bool              // translator.registers
-	gets        *libraryGets      // translator.findLibraryGets
-	captures    bool              // translator.captures
+	contextErrs    string
+	httpErrs       string            // likewise for net/http.ErrServerClosed
+	httpEnv        string            // a mutable resolver or logger hook (httpEnvChanges)
+	httpInstallers []httpInstaller   // candidates still checked in the importing program
+	onlyCalls      map[string][]bool // the function parameters that a function only calls (translator.onlyCalls)
+	registers      bool              // translator.registers
+	gets           *libraryGets      // translator.findLibraryGets
+	captures       bool              // translator.captures
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -321,7 +324,7 @@ func (t *translator) findFacts() (d *depFacts) {
 			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, acquires: map[string]bool{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, acquires: map[string]bool{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
@@ -330,13 +333,23 @@ func (t *translator) findFacts() (d *depFacts) {
 	})
 	d.anyAcquires = t.anyAcquires()
 	d.forgeSigs = t.forgingSigs
+	t.findLateFuncs()
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { d.lateFuncs[funcKey(fn)] = t.lateFuncs[fn] })
+	d.lateFuncs[""] = t.anyLate()
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name
 	}
 	if len(t.ownHTTPErrWrites()) != 0 {
 		d.httpErrs = "the package " + t.pkg.Path() + ", which changes net/http.ErrServerClosed"
 	}
-	if hook, id := t.ownHTTPHook(); id != nil {
+	collectInstaller := func(f *ast.File, id *ast.Ident, path string) bool {
+		installer, ok := httpInstallerAt(f, id, path, t.fset)
+		if ok {
+			d.httpInstallers = append(d.httpInstallers, installer)
+		}
+		return ok
+	}
+	if hook, id := t.ownHTTPHook(collectInstaller); id != nil {
 		d.httpEnv = "the package " + t.pkg.Path() + ", which refers to " + hook
 	}
 	if t.opts.source {

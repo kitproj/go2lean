@@ -451,8 +451,12 @@ A map of slices or maps in a variable of the package that a function changes is 
 
 **Types that contain themselves.** A slice, an array, a map or a function type that can hold a value of its own type is an error, because Lean cannot define it:
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
-A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does not, also with `//lean:heap`.
-For a tree with any number of children, mark the type with `//lean:heap` and give a node its first child and its next sibling (`child, next *T`), or keep the nodes in a slice or a map outside the node (`nodes map[string]*T`, `children map[string][]string`).
+A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
+So for a tree with any number of children, mark the type.
+Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
+In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
+A proof uses it as any other address.
+Or keep the nodes in a slice or a map outside the node (`nodes map[string]*T`, `children map[string][]string`).
 
 **A place that calls a function.** Go makes the calls in a target once, before the calls in the value:
 `s[next()]++`, `m[key()][0] += 4`, `n.next().v++`, `delete(m[key()], j)` and `s[next()] = next()` call the function as often as Go does, and in the same order, also when a call only prints, reads an input, panics or exits (issue #1029).
@@ -2153,7 +2157,8 @@ The translator knows:
   `*(*uint32)(unsafe.Pointer(&b[0])) = v` needs `4 <= len(b)`. go2lean does not check it, so say it in a `//lean:requires` line.
   A write past the length changes a longer slice of the caller, and the model does not have that write.
 - **A write after the return** (issue #906) is an error: a `go` statement, or a function that go2lean knows the library calls later (`time.AfterFunc`, `context.AfterFunc`, `http.HandleFunc`, `runtime.SetFinalizer`, a flag variable), that writes a parameter, the state or the memory of a result. go2lean accepts a goroutine that writes only if it sees that the body waits for it, in one of these forms: a local `var w sync.WaitGroup` with `w.Add(1)` just before `go func() { defer w.Done(); … }()` (or `w.Add(len(xs))` just before `for … := range xs`, for a slice `xs`, with one such `go` statement in each pass), and `w.Wait()` as a statement of the function body with no `return` before it; `w.Go(func() { … })`; or `defer close(c)` first in the goroutine and `<-c`.
-  After a panic the body does not wait, so it is also an error if the body calls `recover`, or if the function has `//lean:may_panic`.
+  A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
+  After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
 - **A value registered in the library** (issue #908): an assignment to a variable of the standard library or of another module, or to a part of it (`http.DefaultTransport = t`, `http.DefaultClient.Transport = t`), and a call of `slog.SetDefault`, `log.SetOutput`, `flag.Var`, `http.Handle`, `sql.Register` or `expvar.Publish`, gives the library code of the program that it can run later.
   It is an error if this code uses the state or writes a parameter.
@@ -2216,13 +2221,14 @@ The translator knows:
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
+  A mutex that is a field of the writer counts as one that guards only the writer.
 
 **What go2lean does not see, and you must check:**
 
 - a value or a function that the body registers in the library in another way than the ones above:
   `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
   A function that can run the code of the forms of `log` and `flag` is an error if it does (issue #1399);
-- a write after the return in one of these forms, which go2lean accepts (issue #906): a method value (`f := q.Do; go f()`, `time.AfterFunc(1, f)`), a deferred `w.Go(…)`, a goroutine that recovers from a panic or calls `runtime.Goexit` before it waits for its own goroutine, and a function of the library that runs code later and is not in the list `runsLater` (`http.Server.RegisterOnShutdown`, `exec.Cmd.Start` with `c.Stdout` over a parameter);
+- a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
@@ -2282,7 +2288,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
-- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, a library type with a state (such as `sync.Mutex`), or a slice, a map or a struct that holds a pointer to the type itself (Lean cannot nest the structure in itself), and two marked types that point to each other,
+- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal, and a function that uses the heap as a function value,
@@ -2625,7 +2631,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), the rest of `flag.FlagSet` (only a local `ContinueOnError` set can register flags and `Parse`), `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue` | #139 |
 | `os/exec` | #712 |
 | `sort.Sort` of a `sort.Interface` that is not `T(x)` (an interface of another package), `sort.Float64Slice`, and a function value behind a pointer (`*func(int) int`) | #45 |
-| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
+| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
 | Embedded pointers and embedded types with methods | #357 |
 | Interfaces of other packages, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |

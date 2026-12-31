@@ -217,7 +217,8 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 				methods[recv][name] = true
 			}
 		}
-		for key, u := range m.stateUses {
+		for _, key := range slices.Sorted(maps.Keys(m.stateUses)) { // the error names the first one
+			u := m.stateUses[key]
 			recv, name, ok := strings.Cut(key, ".")
 			if !ok || !slices.Contains(calls, name) || !embeds[p.Path()+"."+recv] && !has(methods[recv]) {
 				continue
