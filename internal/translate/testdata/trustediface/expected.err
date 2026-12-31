@@ -14,7 +14,7 @@ input.go:62:1: unsupported: the //lean:trusted function Slice can give a value o
     Give the struct itself, and convert it to the interface in code that go2lean translates.
 input.go:65:1: unsupported: the //lean:trusted function Map can give a value of the interface I to the translated code, and the model of the interface has no case for a value such as a pointer, a generic struct or a type of another package, which the body can put in it (issue #867)
     Give the struct itself, and convert it to the interface in code that go2lean translates.
-input.go:68:1: unsupported: a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
+input.go:68:1: unsupported: a map with an interface key (error, or another interface with methods), or a key that holds an interface (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:68:1: unsupported: the //lean:trusted function Key can give a value of the interface I to the translated code, and the model of the interface has no case for a value such as a pointer, a generic struct or a type of another package, which the body can put in it (issue #867)
     Give the struct itself, and convert it to the interface in code that go2lean translates.
