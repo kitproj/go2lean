@@ -401,15 +401,15 @@ func (t *translator) acquiresGiven(fn *types.Func) bool {
 		does, known := t.depFactsOf(fn.Pkg()).acquiresGiven[funcKey(fn)]
 		return does || !known
 	}
-	if t.acquiringGiven == nil {
-		t.acquiringGiven = map[*types.Func]bool{}
+	if t.acquireGiven == nil {
+		t.acquireGiven = map[*types.Func]bool{}
 		// The functions that get something that the body did not make.
 		calls := map[*types.Func][]*types.Func{}
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 			if fd.Body == nil {
 				return
 			}
-			t.acquiringGiven[fn] = t.acquiresHere(fd, true)
+			t.acquireGiven[fn] = t.acquiresHere(fd, true)
 			b := t.newBodyFlow(fd)
 			b.fresh = map[*types.Var]uint8{}
 			own := map[ast.Node]bool{} // the names of the functions of calls with only own memory
@@ -430,7 +430,7 @@ func (t *translator) acquiresGiven(fn *types.Func) bool {
 					if g.Pkg() == t.pkg {
 						calls[fn] = append(calls[fn], g)
 					} else if t.acquiresGiven(g) {
-						t.acquiringGiven[fn] = true
+						t.acquireGiven[fn] = true
 					}
 				}
 				return true
@@ -439,13 +439,13 @@ func (t *translator) acquiresGiven(fn *types.Func) bool {
 		for changed := true; changed; {
 			changed = false
 			for fn, gs := range calls {
-				if !t.acquiringGiven[fn] && slices.ContainsFunc(gs, func(g *types.Func) bool { return t.acquiringGiven[g] }) {
-					t.acquiringGiven[fn], changed = true, true
+				if !t.acquireGiven[fn] && slices.ContainsFunc(gs, func(g *types.Func) bool { return t.acquireGiven[g] }) {
+					t.acquireGiven[fn], changed = true, true
 				}
 			}
 		}
 	}
-	return t.acquiringGiven[fn]
+	return t.acquireGiven[fn]
 }
 
 // ownSync tells if the value of e has nothing to acquire, or only what the body made.

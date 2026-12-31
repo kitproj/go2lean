@@ -451,8 +451,12 @@ A map of slices or maps in a variable of the package that a function changes is 
 
 **Types that contain themselves.** A slice, an array, a map or a function type that can hold a value of its own type is an error, because Lean cannot define it:
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
-A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does not, also with `//lean:heap`.
-For a tree with any number of children, mark the type with `//lean:heap` and give a node its first child and its next sibling (`child, next *T`), or keep the nodes in a slice or a map outside the node (`nodes map[string]*T`, `children map[string][]string`).
+A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
+So for a tree with any number of children, mark the type.
+Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
+In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
+A proof uses it as any other address.
+Or keep the nodes in a slice or a map outside the node (`nodes map[string]*T`, `children map[string][]string`).
 
 **A place that calls a function.** Go makes the calls in a target once, before the calls in the value:
 `s[next()]++`, `m[key()][0] += 4`, `n.next().v++`, `delete(m[key()], j)` and `s[next()] = next()` call the function as often as Go does, and in the same order, also when a call only prints, reads an input, panics or exits (issue #1029).
@@ -2284,7 +2288,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
-- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, a library type with a state (such as `sync.Mutex`), or a slice, a map or a struct that holds a pointer to the type itself (Lean cannot nest the structure in itself), and two marked types that point to each other,
+- a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal, and a function that uses the heap as a function value,
@@ -2627,7 +2631,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The other tests of an error of `os` (`os.IsExist`, `os.IsPermission`, `os.IsTimeout`; `os.IsNotExist` of the error of a file), `os.Rename`, `os.Executable`, `os.ReadDir`, `os.Getpid`, `f.Seek`, `f.Stat`, `f.Name`, the rest of `bufio` (`Scanner.Buffer`, `Scanner.Split`, a Scanner of a file or of a named reader), the rest of `flag.FlagSet` (only a local `ContinueOnError` set can register flags and `Parse`), `flag.Var`, `flag.Usage`, `sync.OnceFunc`, `sync.OnceValue` | #139 |
 | `os/exec` | #712 |
 | `sort.Sort` of a `sort.Interface` that is not `T(x)` (an interface of another package), `sort.Float64Slice`, and a function value behind a pointer (`*func(int) int`) | #45 |
-| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages, a field that nests the type in itself | #90, #134 |
+| For `//lean:heap` types (see "The heap"): a new node in the declared value of a package-level variable, a use of the heap in a function literal or a goroutine, marked types of other packages | #90, #134 |
 | The uses of `recover` that "Recover" rejects | not in an issue yet |
 | Embedded pointers and embedded types with methods | #357 |
 | Interfaces of other packages, constraints other than `any`, `comparable` and `cmp.Ordered`, the other packages of the standard library | not in an issue yet |

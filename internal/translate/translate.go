@@ -857,20 +857,20 @@ type translator struct {
 	// marked are the types of markedTypes, progImports the packages of
 	// programImports, and methodsNamed the methods of namedMethods, once
 	// computed.
-	marked         *[]*types.TypeName
-	progImports    *[]*types.Package
-	methodsNamed   map[string][]*types.Func
-	retyping       map[*types.Func]bool   // of retypes
-	forging        map[*types.Func]forged // forges
-	forgingSigs    map[string]forged      // the types of the functions of forging that have a place
-	lateFuncs      map[*types.Func]bool   // of findLateFuncs
-	acquiring      map[*types.Func]bool   // of acquires
-	waiting        map[*types.Func]string // of canWait
-	acquiringGiven map[*types.Func]bool   // of acquiresGiven
-	zeroVars       map[types.Object]bool  // the variables of valueSources that start with their zero value
-	steppedVars    map[types.Object]bool  // those with u += n
-	textWrites     map[ast.Expr]bool      // of findTextBytes
-	textBytes      map[*types.Func]bool
+	marked       *[]*types.TypeName
+	progImports  *[]*types.Package
+	methodsNamed map[string][]*types.Func
+	retyping     map[*types.Func]bool   // of retypes
+	forging      map[*types.Func]forged // forges
+	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool   // of findLateFuncs
+	acquiring    map[*types.Func]bool   // of acquires
+	waiting      map[*types.Func]string // of canWait
+	acquireGiven map[*types.Func]bool   // of acquiresGiven
+	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool  // those with u += n
+	textWrites   map[ast.Expr]bool      // of findTextBytes
+	textBytes    map[*types.Func]bool
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
@@ -2272,6 +2272,12 @@ func (t *translator) run() (*Result, error) {
 
 	res := &Result{Names: names, Package: t.pkg}
 	var namedOK []*types.TypeName
+	for _, s := range structs {
+		if obj := t.info.Defs[s.Name].(*types.TypeName); heapTagged(obj) && !t.scope.dropped[obj] {
+			n := s.Name.Name
+			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj))
+		}
+	}
 	for _, s := range t.orderStructs(structs) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
 		var text string
@@ -2578,6 +2584,12 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 		}
 		seen[s] = true
 		ast.Inspect(s.Type, func(n ast.Node) bool {
+			if p, ok := n.(*ast.StarExpr); ok {
+				// Ref T.Tag' does not name the structure T.
+				if tn := heapPtrElem(t.info.TypeOf(p)); tn != nil && heapTagged(tn.Obj()) {
+					return false
+				}
+			}
 			if id, ok := n.(*ast.Ident); ok {
 				if dep, ok := byObj[t.info.Uses[id]]; ok {
 					visit(dep)
