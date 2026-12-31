@@ -58,10 +58,11 @@ type stateUse struct {
 	waited, recovers bool
 	// thrown: it can write the memory of a value that it recovers, or keep the memory
 	// (writesRecovered).
-	thrown    bool
-	early     []*types.Func // the functions of endsEarly
-	recv, arg memUse        // what a method can do with its receiver and its first argument (paramUses)
-	reads     bool          // it can run assembly with a //lean:reads line (checkReads)
+	thrown bool
+	early  []*types.Func // the functions of endsEarly
+	recv   memUse        // what a method can do with its receiver (paramUses)
+	args   []memUse      // the same for each argument
+	reads  bool          // it can run assembly with a //lean:reads line (checkReads)
 	// runs are the libraries whose registered code it can run (registered.go).
 	runs library
 	// held: it writes memory that a package-level variable of the program points to, or that
@@ -329,9 +330,7 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 	u.early, u.recovers = early, u.recovers || any
 	if fd.Recv != nil {
 		u.recv = t.paramUse(t.funcObj(fd), 0)
-		if t.funcObj(fd).Signature().Params().Len() > 0 {
-			u.arg = t.paramUse(t.funcObj(fd), 1)
-		}
+		u.args = t.argUses(t.funcObj(fd))
 	}
 	skip := map[ast.Expr]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {

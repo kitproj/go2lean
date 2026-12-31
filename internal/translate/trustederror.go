@@ -182,7 +182,11 @@ func (f *funcCtx) logWriterError(c *ast.CallExpr) string {
 // an input, or is a Write that writes its argument, with the reason. With onlyArg
 // it looks only for the last one. It is "" if there is none.
 func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bool) string {
-	why := func(name string, u *stateUse, use, arg memUse) string {
+	why := func(name string, u *stateUse, use memUse, args []memUse) string {
+		var arg memUse
+		for _, a := range args {
+			arg |= a
+		}
 		switch {
 		case name == "Write" && arg&(usedWrite|usedAppend) != 0:
 			return "can write its argument"
@@ -225,7 +229,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 		if n == nil || !slices.Contains(calls, m.Name()) || !t.embeds(n) && !has(own[n.Obj()]) {
 			continue
 		}
-		if w := why(m.Name(), t.stateUses[m], t.paramUse(m, 0), t.paramUse(m, 1)); w != "" {
+		if w := why(m.Name(), t.stateUses[m], t.paramUse(m, 0), t.argUses(m)); w != "" {
 			return funcKey(m) + " " + w
 		}
 	}
@@ -254,7 +258,7 @@ func (t *translator) unsafeMethod(i *types.Interface, calls []string, onlyArg bo
 			if !ok || !slices.Contains(calls, name) || !embeds[p.Path()+"."+recv] && !has(methods[recv]) {
 				continue
 			}
-			if w := why(name, u, u.recv, u.arg); w != "" {
+			if w := why(name, u, u.recv, u.args); w != "" {
 				return p.Name() + "." + key + " " + w
 			}
 		}
@@ -322,13 +326,29 @@ func (t *translator) embeddedTypes() map[types.Object]bool {
 
 // libraryHooks are the names of the methods with an argument that can hold memory that the library
 // calls on a value with an interface, or on one that it finds with a type assertion. The ones of
-// the interfaces that the program uses are in programGets.
+// the interfaces that the program uses, or calls itself, are in programGets.
 var libraryHooks = []string{"Write", "WriteAt", "WriteTo", "Read", "ReadAt", "ReadFrom",
 	"UnmarshalJSON", "UnmarshalJSONFrom", "UnmarshalText", "UnmarshalBinary", "UnmarshalXML", "UnmarshalXMLAttr", "GobDecode", "Scan", "Set",
-	"AppendText", "AppendBinary", "AppendFormat", "XORKeyStream", "CryptBlocks", "Encrypt", "Decrypt", "Seal", "Open", "Sum", "Sign",
-	"Handle", "WithAttrs", "Push", "RoundTrip", "ServeHTTP", "Exec", "ExecContext", "Query", "QueryContext", "Next", "ConvertValue", "CheckNamedValue"}
+	"AppendText", "AppendBinary", "AppendFormat", "XORKeyStream", "CryptBlocks", "Encrypt", "Decrypt", "Seal", "Open", "Sum", "Sign", "SignMessage",
+	"Handle", "WithAttrs", "Push", "RoundTrip", "ServeHTTP", "ScanColumn", "Exec", "ExecContext", "Query", "QueryContext", "Next", "ConvertValue", "CheckNamedValue"}
 
-// hookMethod is a method that the library can call, with what it can do with its first argument.
+// hookParam gives for a name of libraryHooks that programs use for methods of their own what the
+// first parameter must be, so that the library can call the method: Push of container/heap and
+// Set of flag.Value.
+var hookParam = map[string]func(types.Type) bool{
+	"Push": types.IsInterface,
+	"Set":  func(ty types.Type) bool { return isTypeParam(ty) || isString(ty) },
+}
+
+// argUses gives what the method m can do with each argument.
+func (t *translator) argUses(m *types.Func) (out []memUse) {
+	for i := range m.Signature().Params().Len() {
+		out = append(out, t.paramUse(m, i+1))
+	}
+	return out
+}
+
+// hookMethod is a method that the library can call, with what it can do with one argument.
 type hookMethod struct {
 	name  string
 	param types.Type // or nil if it is not known
@@ -342,27 +362,45 @@ func (t *translator) hookMethods() []hookMethod {
 		return *t.hooks
 	}
 	out := []hookMethod{}
-	names := t.programGets().methods
-	hook := func(name string) bool { return names[name] || slices.Contains(libraryHooks, name) }
+	gets := t.programGets()
+	hook := func(name string, ps *types.Tuple) bool {
+		if used := gets.methods[name] || gets.called[name] || gets.called[anyMethod]; used || !slices.Contains(libraryHooks, name) {
+			return used
+		}
+		ok := hookParam[name]
+		return ok == nil || ps == nil || ps.Len() > 0 && ok(ps.At(0).Type())
+	}
 	for _, m := range t.allMethods() {
-		if ps := m.Signature().Params(); ps.Len() > 0 && hook(m.Name()) {
-			out = append(out, hookMethod{funcKey(m), ps.At(0).Type(), func() memUse { return t.paramUse(m, 1) }})
+		ps := m.Signature().Params()
+		for i := range ps.Len() {
+			if hook(m.Name(), ps) {
+				out = append(out, hookMethod{funcKey(m), ps.At(i).Type(), func() memUse { return t.paramUse(m, i+1) }})
+			}
 		}
 	}
 	for _, p := range t.programImports() {
 		uses := t.depModelOfPkg(p).stateUses
 		for _, key := range slices.Sorted(maps.Keys(uses)) {
 			recv, name, ok := strings.Cut(key, ".")
-			if !ok || !hook(name) || uses[key].arg == 0 {
+			if !ok {
 				continue
 			}
-			h := hookMethod{name: p.Name() + "." + key, use: func() memUse { return uses[key].arg }}
+			var ps *types.Tuple // nil if it is not known
 			if tn, ok := p.Scope().Lookup(recv).(*types.TypeName); ok {
 				if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, p, name); m != nil {
-					h.param = m.Type().(*types.Signature).Params().At(0).Type()
+					ps = m.Type().(*types.Signature).Params()
 				}
 			}
-			out = append(out, h)
+			if !hook(name, ps) {
+				continue
+			}
+			for i, use := range uses[key].args {
+				h := hookMethod{name: p.Name() + "." + key, use: func() memUse { return use }}
+				if ps != nil {
+					h.param = ps.At(i).Type()
+				}
+				out = append(out, h)
+			}
 		}
 	}
 	t.hooks = &out

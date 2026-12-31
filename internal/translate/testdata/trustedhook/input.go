@@ -5,6 +5,7 @@ package trustedhook
 
 import (
 	"bytes"
+	"crypto/cipher"
 	"encoding/json"
 	"io"
 )
@@ -46,3 +47,18 @@ func (t *text) keep(b []byte, s *sink) { s.b = b }
 //
 //lean:trusted
 func Decode(b []byte) string { t := &text{}; json.Unmarshal(b, t); return t.s }
+
+func (s *sink) BlockSize() int { return 1 }
+
+func (s *sink) Encrypt(_, b []byte) { s.b = b }
+
+func (s *sink) Decrypt(_, b []byte) { s.b = b }
+
+// Crypt has the memory in the second argument of the method.
+//
+//lean:trusted
+func Crypt(q *box, b []byte) {
+	s := &sink{}
+	cipher.NewCBCDecrypter(s, []byte{1}).CryptBlocks(make([]byte, 1), b)
+	q.b = s.b
+}

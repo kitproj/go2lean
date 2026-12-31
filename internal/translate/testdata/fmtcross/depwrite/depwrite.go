@@ -2,6 +2,7 @@
 package depwrite
 
 import (
+	"compress/flate"
 	"encoding/json"
 	"io"
 )
@@ -31,3 +32,6 @@ func Decode(b []byte, v any) { json.Unmarshal(b, v) }
 
 // Full reads from r into b.
 func Full(r io.Reader, b []byte) { io.ReadFull(r, b) }
+
+// Dict calls a method of an interface that no function of the library gets here.
+func Dict(r flate.Resetter, b []byte) { r.Reset(nil, b) }
