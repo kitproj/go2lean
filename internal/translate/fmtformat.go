@@ -420,19 +420,24 @@ func methodNames(u *types.Interface, name func(*types.Func) string) string {
 //     (methodTypes, depLocalTypes). The package of a type of depLocalTypes
 //     does not see each type that an interface inside the type can hold, so
 //     the interfaces inside it are followed here too (issue #853);
-//   - each result of a tuple, f(g()).
+//   - each result of a tuple, f(g());
+//   - the values that the String or the Error of a type of the standard library
+//     prints (stdHeld, stdInside).
 //
-// It does not follow a channel or a function: fmt prints an address. Nor does
-// it know what the String of a type of the standard library prints (issue
-// #826).
+// It does not follow a channel or a function: fmt prints an address.
 func (t *translator) fmtReach(ty types.Type, w *fmtWalk) bool {
 	ty = types.Unalias(ty)
 	if w.seen[ty] {
 		return false
 	}
 	w.seen[ty] = true
-	if t.canHaveMethods(ty) && w.visit(ty) {
+	if (t.canHaveMethods(ty) || t.stdRuns(ty)) && w.visit(ty) {
 		return true
+	}
+	for _, u := range t.stdHeld(ty) {
+		if t.fmtReachInterface(u, false, w) {
+			return true
+		}
 	}
 	switch u := ty.Underlying().(type) {
 	case *types.Tuple:
@@ -615,6 +620,11 @@ func (t *translator) fmtReachInterface(u *types.Interface, byName bool, w *fmtWa
 			}
 		}
 		w.depsDone[key] = true
+	}
+	for _, v := range t.stdInside(u) {
+		if t.fmtReachInterface(v, byName, w) {
+			return true
+		}
 	}
 	return false
 }
