@@ -17,7 +17,9 @@ There is no limit on the size of `v`. A ULID is a `[16]byte`; the model has it a
 return id, parse([]byte(ulid), false, &id)
 ```
 
-It reads `id` in the statement in which the call writes it, and the Go spec doesn't say which comes first. The `gc` compiler reads `id` last (we ran Go 1.24.11 and 1.27.5), so `Parse` works. That is what one compiler does, and not what the language promises. go2lean refuses such code ([docs/subset.md](../../docs/subset.md), "Order of evaluation"), so **nothing is proved about `Parse`, `ParseStrict`, `MustParse` or `MarshalText`**, which has the same form.
+It reads `id` in the statement in which the call writes it, and the Go spec doesn't say which comes first. The `gc` compiler reads `id` last (we ran Go 1.24.11 and 1.27.5), so `Parse` works. That is what one compiler does, and not what the language promises. go2lean refuses such code ([docs/subset.md](../../docs/subset.md), "Order of evaluation"), so **nothing is proved about `Parse`, `ParseStrict` or `MustParse`**.
+
+go2lean refuses `MarshalText` too, for the same construct. There the order makes no difference, because the call writes the bytes of a slice and not the variable. So this is a limit of go2lean.
 
 ## What the proofs do not cover
 
