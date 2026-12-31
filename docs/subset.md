@@ -2455,7 +2455,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 
 The translator rejects (issue #90):
 
-- `//lean:heap` on a type that is not a struct, or on a generic type, or a marked type of another package,
+- `//lean:heap` on a type that is not a struct, or a marked type of another package (for a generic type see "A generic node" below),
 - a field of a marked type that is a value of a marked type, an `error`, an interface, a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
@@ -2474,6 +2474,47 @@ The model takes the heap before the statement, and the literal reads it (`Heap.l
 The statement must be an assignment of this call alone to a variable.
 The body of the literal must be one `return` of an expression that only reads variables, fields and elements and computes with them, and the same goes for the first argument.
 A call other than `len` or a conversion, a new node and an address are errors there.
+
+### A generic node
+
+A generic struct can be marked `//lean:heap` (#1566):
+
+```go
+//lean:heap
+type node[T any] struct {
+	value T
+	next  *node[T]
+}
+
+func (l *List[T]) Push(v T) { l.head = &node[T]{value: v, next: l.head} }
+
+func Two(a, b int) int {
+	l := &List[int]{}
+	l.Push(a)
+	l.Push(b)
+	return l.Top()
+}
+```
+
+A function that uses a generic node runs in a heap of its own, `MemOf T`, which has the nodes for its `T`.
+Its contract holds for each `T`, and can read the nodes.
+A function with no type parameters runs in `Mem`, which has a store for each instance that it and the others use (`node[int]`, `node[string]`).
+It calls the generic functions through a view of that store.
+
+The rules:
+
+- The generic marked types of a package have the same type parameters, with the constraints `any`, `comparable` or `cmp.Ordered`.
+- A function that reads, writes or makes a generic node has exactly these type parameters, in the same order (`func swap[A, B any]` does not fit a `node[T any]`).
+  It uses the nodes and the functions of the heap at its own type parameters only: not a `node[int]`, a node of a type that is not generic, or a package-level variable that a function changes.
+- Another function gets to the nodes only by a call.
+  It cannot read `l.head.value` of a `List[int]`, also not in its contract, and it cannot make a `node[int]`: `node[int]` and `node[int64]` are one type in Lean, so the type of an address does not say which store it is in.
+- The type argument of such a call has no memory in it: not a slice, a map, a pointer (also to a node), a function, an interface, or a struct or an array with one of these.
+  The node would share that memory with the caller.
+- The struct has a field with a size for each `T`: `type box[T any] struct{ v T }` is an error, because `box[struct{}]` has size zero.
+- A `//lean:trusted` function cannot use a generic node, or call a function that does.
+
+A package can use its own generic nodes only.
+A call from another package is an error (#598).
 
 ## Lean modules for contracts (`//lean:import`)
 

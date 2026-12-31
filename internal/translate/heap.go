@@ -365,7 +365,7 @@ func (t *translator) memDecl(heaps []*types.TypeName, vars []types.Object) strin
 		own[packageSlot{path, fld}] = fld
 		fmt.Fprintf(&b, "  %s : Store %s := default\n", fld, HeapStoreArgs(t.typeRef(tn.Name()), tn))
 	}
-	b.WriteString(t.instFields())
+	b.WriteString(t.instFields(own))
 	for _, o := range vars {
 		// stateInit has the type and the initial value: "T := v".
 		fld := t.stateVars[o]

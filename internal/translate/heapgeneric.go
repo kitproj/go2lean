@@ -354,12 +354,14 @@ func (t *translator) instArgs(i int) string {
 	return b.String()
 }
 
-// instFields gives the fields of Mem for the stores of the instances.
-func (t *translator) instFields() string {
+// instFields gives the fields of Mem for the stores of the instances, and adds them to own, the
+// slots that the view of another package has (packageFields).
+func (t *translator) instFields(own map[packageSlot]string) string {
 	var b strings.Builder
 	for i := range t.heapInsts {
 		args := t.instArgs(i)
 		for _, tn := range t.genericStores {
+			own[packageSlot{t.opts.PkgPath, instField(tn, i)}] = instField(tn, i)
 			fmt.Fprintf(&b, "  %s : Store %s := default\n", instField(tn, i), heapStoreArgs(t.typeRef(tn.Name()), tn, func(n string) string { return "(" + n + args + ")" }))
 		}
 	}
