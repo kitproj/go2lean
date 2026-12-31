@@ -386,6 +386,8 @@ Supported:
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
+- `range` over a slice in a shared map field (`d.Parents[k]`) when the map and its entries stay in place, with an element read on each value iteration
+
 - `range` over a map, in each order
 
 - strings and errors that the program builds (`fmt.Sprintf`, `fmt.Errorf`, `s + t`), as unknown ones
