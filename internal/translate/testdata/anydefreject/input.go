@@ -17,3 +17,37 @@ func Check(x any) {}
 //lean:requires OneField(x)
 //lean:ensures true
 func Proved(x any) {}
+
+type G[T any] struct{ V T }
+
+// The parameter of the definition is a type parameter, and the call has an any.
+//
+//lean:def (∀ h : T = GoAny, OneField (h ▸ x))
+func Same[T any](x T) bool { return true }
+
+//lean:def (∀ h : T = GoAny, OneField (h ▸ g.V))
+func (g G[T]) OK() bool { return true }
+
+//lean:trusted
+//lean:ensures Same(x)
+func CheckSame(x any) {}
+
+//lean:trusted
+//lean:ensures g.OK()
+func CheckG(g G[any]) {}
+
+// The axiom of a generic function is for each type, also for GoAny.
+//
+//lean:trusted
+//lean:ensures Same(x)
+func CheckT[T any](x T) {}
+
+//lean:trusted
+//lean:ensures g.OK()
+func CheckGT[T any](g G[T]) {}
+
+// No any can be in this call.
+//
+//lean:trusted
+//lean:ensures Same(n)
+func CheckInt(n int) {}

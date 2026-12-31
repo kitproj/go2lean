@@ -186,7 +186,8 @@ func (t *translator) makeAnyForm(ty *types.Named) (name, text, why string) {
 	}
 	name = leanName(tn.Name()) + ".anyForm"
 	if tn.Pkg() != t.pkg {
-		name = "anyForm_" + strings.NewReplacer("_root_.", "", ".", "_", "«", "", "»", "").Replace(t.depModule(tn.Pkg())) + "_" + tn.Name() + "'"
+		// The path of the module stays in the name: x_y.T and x/y.T are two types.
+		name = "anyForm'." + strings.TrimPrefix(t.depModule(tn.Pkg()), "_root_.") + "." + leanName(tn.Name())
 	}
 	lt := t.leanType(ty, nil)
 	id := t.anyID(tn)

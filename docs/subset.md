@@ -848,6 +848,7 @@ A type parameter of the other package can be an `any` of the caller (`gens.Id(x)
 A `GoAny` can be a value that no Go value has, such as a `named` with too few fields.
 A proof is for those too.
 The contract of a `//lean:trusted` function is an axiom, so it cannot call a `//lean:def` that takes an `any`: it could be true for each value of Go, and false for such a one.
+The same holds for a call whose argument or receiver has a type parameter, because it can be an `any`.
 
 **Proofs written for the `GoAny` of a package** (v0.38 and earlier).
 `GoAny` had a case for each struct and named type of the package.

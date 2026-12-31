@@ -315,11 +315,28 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		}
 		args = append([]ast.Expr{sel.X}, args...)
 	}
-	if holdsAny(sig.Params()) && c.f.fd != nil && docHas(c.f.fd.Doc, "//lean:trusted") {
+	if c.f.fd != nil && docHas(c.f.fd.Doc, "//lean:trusted") {
 		// The contract is an axiom for each GoAny, and some of them are the form of no Go
 		// value (GoAny.named with too few fields): a definition can see that, so a
-		// contract that is true in Go could be a false axiom.
-		return c.errorf("%s takes an any, and the contract of a //lean:trusted function cannot call such a definition: it is assumed for each value of the Lean type of any, also for those that no Go value has (issue #1618). Give the function a parameter of the type itself", d.obj.Name())
+		// contract that is true in Go could be a false axiom. A type parameter of the
+		// definition can be an any in this call, and one of the trusted function in the
+		// axiom, which is for each type.
+		what := ""
+		if holdsAny(sig.Params()) {
+			what = "takes an any"
+		}
+		for _, a := range args {
+			switch ty := c.info.Types[a].Type; {
+			case what != "" || ty == nil:
+			case holdsAny(ty):
+				what = "takes an any in this call"
+			case hasTypeParam(ty, map[types.Type]bool{}):
+				what = "takes a value of a type parameter (it can be an any)"
+			}
+		}
+		if what != "" {
+			return c.errorf("%s %s, and the contract of a //lean:trusted function cannot call such a definition: it is assumed for each value of the Lean type of any, also for those that no Go value has (issue #1618). Give the function a parameter of the type itself", d.obj.Name(), what)
+		}
 	}
 	call := t.funcLeanName(d.obj)
 	if !slices.Contains(c.f.defs, call) {
