@@ -294,8 +294,6 @@ Still to do:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
-  - a `//lean:trusted` function that writes through a function in an error that it recovers ([#1419](https://github.com/kitproj/go2lean/issues/1419))
-
 ### Functions as values
 
 Supported:

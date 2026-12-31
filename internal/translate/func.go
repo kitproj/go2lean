@@ -358,6 +358,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedErrorWrites()
+		f.checkTrustedRecover()
 		f.checkTrustedMethods()
 		f.checkTrustedForge()
 	} else {
