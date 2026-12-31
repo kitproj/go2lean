@@ -2848,6 +2848,8 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `s[n.Add(1)] = s[n.Add(1)][:1]`, with an `atomic.Int64` `n`, is an error (issue #1123).
     A new value has no other name: a literal, `make`, `nil`, a `Clone`, a receive and the result of a call.
   - A parameter that is a slice or a map is for reading only: a change of it is an error, and so is its return.
+    A function literal can use a parameter that is a slice, a map, or a struct with one in it, if the program starts the function only with `go`, and never with a plain call: a caller of a plain call can still change the elements.
+    A function literal can use a struct parameter with no slice and no map in it in each function, if nothing changes the parameter.
     A function returns a variable of its own, or a new value.
     A return of one variable in two results (`return xs, xs`, `return m, m[1]`), or of a variable that a goroutine got (`go f(xs)`, or a function literal that uses it), is an error (issues #1081 and #1082).
     The argument is a variable of the caller that is not shared, or a new value.
