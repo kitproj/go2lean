@@ -7,6 +7,45 @@ set_option linter.unusedVariables false
 
 namespace trustedinputmore
 
+/-- `type holder struct` -/
+structure holder where
+  m : (GoMap Int64 Int64) := default
+  deriving Repr, Inhabited
+
+/-- `type failure struct` -/
+structure failure where
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `func ( failure) Error() string` (input.go:143) -/
+def failure.Error (arg0 : failure) : GoM GoString := do
+  return (default : GoString)
+
+/-- The contract of `Error`. -/
+abbrev failure.Error.spec : Prop :=
+  ∀ (arg0 : failure),
+    ⦃ True ⦄ failure.Error arg0 ⦃ fun _ => True ⦄
+
+/-- `failure` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
+instance : ErrType failure where
+  name := "local:trustedinputmore.failure"
+  fields x := [.int64 x.n]
+  errs x := []
+  ofFields fs es := match fs, es with
+    | [.int64 f0], [] => some { n := f0 }
+    | _, _ => none
+  ofFields_fields _ := rfl
+  error x := (failure.Error x).valueD default
+  unwrap x := none
+
+@[simp, go_simp] theorem failure.errType_name : ErrType.name failure = "local:trustedinputmore.failure" := rfl
+
+@[simp, go_simp] theorem failure.errType_error (x : failure) :
+    ErrType.error x = (failure.Error x).valueD default := rfl
+
+@[simp, go_simp] theorem failure.errType_unwrap (x : failure) :
+    ErrType.unwrap x = none := rfl
+
 /-- `func drop(k string, v int) bool` (input.go:13) -/
 def drop (k : GoString) (v : Int64) : GoM Bool := do
   return decide (v = 0)
@@ -120,7 +159,202 @@ abbrev denans.spec : Prop :=
 axiom denans.trusted : denans.spec
 go_spec denans.trusted
 
-/-- `func okblank(m map[string]int) (n int)` (input.go:55), trusted: go2lean did not translate its body. -/
+/-- `func dellen(m map[int]int) int` (input.go:55), trusted: go2lean did not translate its body. -/
+opaque dellen (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "dellen" fun _ => default
+
+/-- The contract of `dellen`. -/
+abbrev dellen.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ dellen m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `dellen` is trusted (//lean:trusted). -/
+axiom dellen.trusted : dellen.spec
+go_spec dellen.trusted
+
+/-- `func delother(m map[int]int) int` (input.go:62), trusted: go2lean did not translate its body. -/
+opaque delother (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delother" fun _ => default
+
+/-- The contract of `delother`. -/
+abbrev delother.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delother m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delother` is trusted (//lean:trusted). -/
+axiom delother.trusted : delother.spec
+go_spec delother.trusted
+
+/-- `func delcount(m map[int]int) int` (input.go:69), trusted: go2lean did not translate its body. -/
+opaque delcount (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delcount" fun _ => default
+
+/-- The contract of `delcount`. -/
+abbrev delcount.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delcount m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delcount` is trusted (//lean:trusted). -/
+axiom delcount.trusted : delcount.spec
+go_spec delcount.trusted
+
+/-- `func delfirst(m map[int]int) int` (input.go:76), trusted: go2lean did not translate its body. -/
+opaque delfirst (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delfirst" fun _ => default
+
+/-- The contract of `delfirst`. -/
+abbrev delfirst.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delfirst m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delfirst` is trusted (//lean:trusted). -/
+axiom delfirst.trusted : delfirst.spec
+go_spec delfirst.trusted
+
+/-- `func delfield(p *holder)` (input.go:85), trusted: go2lean did not translate its body. -/
+opaque delfield (p : (Option holder)) : GoIO (Option holder) :=
+  placeholder "delfield" fun _ => default
+
+/-- The contract of `delfield`. -/
+abbrev delfield.spec : Prop :=
+  ∀ (p : (Option holder)),
+    ⦃ fun _ => True ⦄ delfield p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delfield` is trusted (//lean:trusted). -/
+axiom delfield.trusted : delfield.spec
+go_spec delfield.trusted
+
+/-- `func deldiv(m map[int]int) int` (input.go:90), trusted: go2lean did not translate its body. -/
+opaque deldiv (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "deldiv" fun _ => default
+
+/-- The contract of `deldiv`. -/
+abbrev deldiv.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ deldiv m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `deldiv` is trusted (//lean:trusted). -/
+axiom deldiv.trusted : deldiv.spec
+go_spec deldiv.trusted
+
+/-- `func delrem(m map[int]int) int` (input.go:97), trusted: go2lean did not translate its body. -/
+opaque delrem (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delrem" fun _ => default
+
+/-- The contract of `delrem`. -/
+abbrev delrem.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delrem m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delrem` is trusted (//lean:trusted). -/
+axiom delrem.trusted : delrem.spec
+go_spec delrem.trusted
+
+/-- `func delshift(m map[int]int) int` (input.go:104), trusted: go2lean did not translate its body. -/
+opaque delshift (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delshift" fun _ => default
+
+/-- The contract of `delshift`. -/
+abbrev delshift.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delshift m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delshift` is trusted (//lean:trusted). -/
+axiom delshift.trusted : delshift.spec
+go_spec delshift.trusted
+
+/-- `func delindex(m map[int]int, xs [4]int) int` (input.go:111), trusted: go2lean did not translate its body. -/
+opaque delindex (m : (GoMap Int64 Int64)) (xs : (Slice Int64)) : GoIO Int64 :=
+  placeholder "delindex" fun _ => default
+
+/-- The contract of `delindex`. -/
+abbrev delindex.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)) (xs : (Slice Int64)),
+    ⦃ fun _ => True ⦄ delindex m xs ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delindex` is trusted (//lean:trusted). -/
+axiom delindex.trusted : delindex.spec
+go_spec delindex.trusted
+
+/-- `func delfor(m map[int]int) int` (input.go:118), trusted: go2lean did not translate its body. -/
+opaque delfor (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delfor" fun _ => default
+
+/-- The contract of `delfor`. -/
+abbrev delfor.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delfor m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delfor` is trusted (//lean:trusted). -/
+axiom delfor.trusted : delfor.spec
+go_spec delfor.trusted
+
+/-- `func delrepeat(m map[int]int) int` (input.go:130), trusted: go2lean did not translate its body. -/
+opaque delrepeat (m : (GoMap Int64 Int64)) : GoIO Int64 :=
+  placeholder "delrepeat" fun _ => default
+
+/-- The contract of `delrepeat`. -/
+abbrev delrepeat.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ delrepeat m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delrepeat` is trusted (//lean:trusted). -/
+axiom delrepeat.trusted : delrepeat.spec
+go_spec delrepeat.trusted
+
+/-- `func eqdiv(m map[int]int, n map[int]int) bool` (input.go:137), trusted: go2lean did not translate its body. -/
+opaque eqdiv (m : (GoMap Int64 Int64)) (n : (GoMap Int64 Int64)) : GoIO Bool :=
+  placeholder "eqdiv" fun _ => default
+
+/-- The contract of `eqdiv`. -/
+abbrev eqdiv.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)) (n : (GoMap Int64 Int64)),
+    ⦃ fun _ => True ⦄ eqdiv m n ⦃ fun _ _ => True ⦄
+
+/-- The contract of `eqdiv` is trusted (//lean:trusted). -/
+axiom eqdiv.trusted : eqdiv.spec
+go_spec eqdiv.trusted
+
+/-- `func delassert(m map[string]error) int` (input.go:146), trusted: go2lean did not translate its body. -/
+opaque delassert (m : (GoMap GoString (Option Go2Lean.Err))) : GoIO (Int64 × (GoMap GoString (Option Go2Lean.Err))) :=
+  placeholder "delassert" fun _ => default
+
+/-- The contract of `delassert`. -/
+abbrev delassert.spec : Prop :=
+  ∀ (m : (GoMap GoString (Option Go2Lean.Err))),
+    ⦃ fun _ => True ⦄ delassert m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `delassert` is trusted (//lean:trusted). -/
+axiom delassert.trusted : delassert.spec
+go_spec delassert.trusted
+
+/-- `func deliface(m map[string]error) int` (input.go:153), trusted: go2lean did not translate its body. -/
+opaque deliface (m : (GoMap GoString (Option Go2Lean.Err))) : GoIO (Int64 × (GoMap GoString (Option Go2Lean.Err))) :=
+  placeholder "deliface" fun _ => default
+
+/-- The contract of `deliface`. -/
+abbrev deliface.spec : Prop :=
+  ∀ (m : (GoMap GoString (Option Go2Lean.Err))),
+    ⦃ fun _ => True ⦄ deliface m ⦃ fun _ _ => True ⦄
+
+/-- The contract of `deliface` is trusted (//lean:trusted). -/
+axiom deliface.trusted : deliface.spec
+go_spec deliface.trusted
+
+/-- `func okswitch(m map[int]int, lim int) int` (input.go:160), trusted: go2lean did not translate its body. -/
+opaque okswitch (m : (GoMap Int64 Int64)) (lim : Int64) : GoM Int64 :=
+  placeholder "okswitch" fun _ => default
+
+/-- The contract of `okswitch`. -/
+abbrev okswitch.spec : Prop :=
+  ∀ (m : (GoMap Int64 Int64)) (lim : Int64),
+    ⦃ True ⦄ okswitch m lim ⦃ fun _ => True ⦄
+
+/-- The contract of `okswitch` is trusted (//lean:trusted). -/
+axiom okswitch.trusted : okswitch.spec
+go_spec okswitch.trusted
+
+/-- `func okblank(m map[string]int) (n int)` (input.go:173), trusted: go2lean did not translate its body. -/
 opaque okblank (m : (GoMap GoString Int64)) : GoM Int64 :=
   placeholder "okblank" fun _ => default
 
@@ -133,7 +367,7 @@ abbrev okblank.spec : Prop :=
 axiom okblank.trusted : okblank.spec
 go_spec okblank.trusted
 
-/-- `func okdel(m map[string]int) int` (input.go:63), trusted: go2lean did not translate its body. -/
+/-- `func okdel(m map[string]int) int` (input.go:181), trusted: go2lean did not translate its body. -/
 opaque okdel (m : (GoMap GoString Int64)) : GoM Int64 :=
   placeholder "okdel" fun _ => default
 
@@ -146,7 +380,7 @@ abbrev okdel.spec : Prop :=
 axiom okdel.trusted : okdel.spec
 go_spec okdel.trusted
 
-/-- `func okeq(m map[string]int, n map[string]int) bool` (input.go:70), trusted: go2lean did not translate its body. -/
+/-- `func okeq(m map[string]int, n map[string]int) bool` (input.go:188), trusted: go2lean did not translate its body. -/
 opaque okeq (m : (GoMap GoString Int64)) (n : (GoMap GoString Int64)) : GoM Bool :=
   placeholder "okeq" fun _ => default
 
@@ -159,7 +393,7 @@ abbrev okeq.spec : Prop :=
 axiom okeq.trusted : okeq.spec
 go_spec okeq.trusted
 
-/-- `func okde(p *int, q *int) bool` (input.go:75), trusted: go2lean did not translate its body. -/
+/-- `func okde(p *int, q *int) bool` (input.go:193), trusted: go2lean did not translate its body. -/
 opaque okde (p : (Option Int64)) (q : (Option Int64)) : GoM Bool :=
   placeholder "okde" fun _ => default
 
@@ -172,7 +406,7 @@ abbrev okde.spec : Prop :=
 axiom okde.trusted : okde.spec
 go_spec okde.trusted
 
-/-- `func okdef(p float64, q float64) bool` (input.go:78), trusted: go2lean did not translate its body. -/
+/-- `func okdef(p float64, q float64) bool` (input.go:196), trusted: go2lean did not translate its body. -/
 opaque okdef (p : Float) (q : Float) : GoM Bool :=
   placeholder "okdef" fun _ => default
 

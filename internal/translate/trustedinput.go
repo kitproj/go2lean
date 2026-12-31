@@ -112,9 +112,11 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 	return false
 }
 
-// eachEntry tells if id names a function of package maps in a call with a function
-// literal that does the same for each entry, in each order: it assigns only variables of its
-// own, and calls nothing but conversions, len and functions of the library that only read.
+// eachEntry tells if id names a function of package maps in a call with a function literal that
+// does the same for each entry, in each order. It assigns only variables of its own, uses no
+// memory from outside (the map changes while maps.DeleteFunc runs), cannot panic (the order says
+// what is done before the panic), has no loop, and calls nothing but conversions, len and
+// functions of the library that only read.
 func (b *bodyFlow) eachEntry(id *ast.Ident) bool {
 	t := b.t
 	c := b.callOf(id)
@@ -125,33 +127,70 @@ func (b *bodyFlow) eachEntry(id *ast.Ident) bool {
 	if !ok {
 		return false
 	}
-	same := true
-	own := func(e ast.Expr) bool {
+	own := func(o types.Object) bool { return lit.Pos() <= o.Pos() && o.Pos() < lit.End() }
+	assigns := func(e ast.Expr) bool {
 		x, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok {
-			return false
-		}
-		o := t.info.ObjectOf(x)
-		return x.Name == "_" || o != nil && lit.Pos() <= o.Pos() && o.Pos() < lit.End()
+		return ok && (x.Name == "_" || own(t.info.ObjectOf(x)))
 	}
+	calls := func(c *ast.CallExpr) bool {
+		if tv := t.info.Types[c.Fun]; tv.IsType() {
+			_, array := tv.Type.Underlying().(*types.Array) // it panics for a short slice
+			_, ptr := tv.Type.Underlying().(*types.Pointer)
+			return !array && !ptr
+		}
+		fn := t.callee(c)
+		if fn == nil || fn.Pkg() == nil {
+			return isBuiltinCall(t.info, c, "len")
+		}
+		return slices.Contains([]string{"strings", "strconv", "unicode", "unicode/utf8", "cmp"}, fn.Pkg().Path()) && fn.Signature().Recv() == nil &&
+			pureStdFuncs[fn.Pkg().Path()+"."+fn.Name()] && !panicStd[fn.Pkg().Path()+"."+fn.Name()] || fn.Pkg().Path() == "cmp"
+	}
+	same := true
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case nil, *ast.BlockStmt, *ast.IfStmt, *ast.ReturnStmt, *ast.CaseClause, *ast.ExprStmt, *ast.DeclStmt, *ast.GenDecl, *ast.ValueSpec,
+			*ast.BasicLit, *ast.ParenExpr, *ast.ArrayType, *ast.MapType, *ast.StructType, *ast.FieldList, *ast.Field, *ast.InterfaceType:
+		case *ast.Ident:
+			if v, ok := t.info.Uses[n].(*types.Var); ok && !v.IsField() {
+				same = same && (own(v) || !holdsVisible(v.Type()))
+			}
+		case *ast.SelectorExpr:
+			s := t.info.Selections[n]
+			same = same && (s == nil || !s.Indirect())
 		case *ast.AssignStmt:
 			for _, l := range n.Lhs {
-				same = same && own(l)
+				same = same && assigns(l)
 			}
+			same = same && n.Tok != token.QUO_ASSIGN && n.Tok != token.REM_ASSIGN && n.Tok != token.SHL_ASSIGN && n.Tok != token.SHR_ASSIGN
 		case *ast.IncDecStmt:
-			same = same && own(n.X)
+			same = same && assigns(n.X)
+		case *ast.SwitchStmt:
+			same = same && (n.Tag == nil || !holdsIface(t.typeOf(n.Tag)))
+		case *ast.BinaryExpr:
+			switch n.Op {
+			case token.QUO, token.REM, token.SHL, token.SHR:
+				v := t.info.Types[n.Y].Value // a zero or a negative one does not compile
+				same = same && (v != nil || t.info.Types[n].Value != nil || isFloat(t.typeOf(n)) && n.Op == token.QUO)
+			case token.EQL, token.NEQ:
+				same = same && (isNil(t.info, n.X) || isNil(t.info, n.Y) || !holdsIface(t.typeOf(n.X)) && !holdsIface(t.typeOf(n.Y)))
+			}
+		case *ast.UnaryExpr:
+			same = same && n.Op != token.AND && n.Op != token.ARROW
 		case *ast.CallExpr:
-			fn := t.callee(n)
-			same = same && (t.info.Types[n.Fun].IsType() || isBuiltinCall(t.info, n, "len") || fn != nil && fn.Pkg() != nil && slices.Contains([]string{"strings", "strconv", "unicode", "unicode/utf8", "cmp"}, fn.Pkg().Path()) && fn.Signature().Recv() == nil && !holdsFunc(fn.Signature().Params()))
-		case *ast.FuncLit, *ast.UnaryExpr, *ast.SendStmt, *ast.GoStmt, *ast.DeferStmt, *ast.SelectStmt, *ast.RangeStmt:
-			u, ok := n.(*ast.UnaryExpr)
-			same = same && ok && u.Op != token.AND && u.Op != token.ARROW
+			same = same && calls(n)
+		default: // a loop, an index, a slice expression, a type assertion, a literal, ...
+			same = false
 		}
 		return same
 	})
 	return same
+}
+
+// holdsIface tells if == of two values of type ty can panic: an interface can have a value that
+// cannot be compared.
+func holdsIface(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) { found = found || isTypeParam(ty) || types.IsInterface(ty) })
+	return found
 }
 
 // showsEmpty are the functions of the standard library, except reflect and fmt,
