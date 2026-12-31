@@ -35,7 +35,7 @@ where
     | v :: vs => v.plain && plains vs
 
 /-- If two plain values are equal. It is false for each other value. -/
-def GoAny.same : GoAny → GoAny → Bool
+@[simp, go_simp] def GoAny.same : GoAny → GoAny → Bool
   | .nil, .nil => true
   | .bool a, .bool b => a == b
   | .int a, .int b => a == b
@@ -54,7 +54,7 @@ def GoAny.same : GoAny → GoAny → Bool
   | _, _ => false
 where
   /-- Two lists are equal, value by value. -/
-  sames : List GoAny → List GoAny → Bool
+  @[simp, go_simp] sames : List GoAny → List GoAny → Bool
     | [], [] => true
     | a :: as, b :: bs => a.same b && sames as bs
     | _, _ => false
@@ -168,6 +168,10 @@ def get (m : AnyMap V) : GoM (GoMap AnyKey V) :=
 /-- Go `make(map[any]V)`. -/
 def make : AnyMap V := .known GoMap.make
 
+@[simp, go_simp] theorem make_eq : (make : AnyMap V) = .known GoMap.make := rfl
+
+@[simp, go_simp] theorem default_eq : (default : AnyMap V) = .known default := rfl
+
 /-- Go `m == nil`. -/
 def isNil (m : AnyMap V) : GoM Bool := return !(← m.get).live
 
@@ -204,50 +208,119 @@ def rangeSlice (m : AnyMap V) : GoIO (Slice (GoAny × V)) := do
   let s ← m.rangeSlice
   return ⟨s.data.map fun (k, v) => (k.val, v), by simpa using s.size_lt⟩
 
+/-! What a contract and a proof say of a map. They are total functions, so they say nothing
+of `other`: the specifications ask for `m ≠ .other`. -/
+
+/-- The value of the key `k`, or `none`. -/
+def look (m : AnyMap V) (k : GoAny) : Option V :=
+  match m with
+  | .known g => if h : k.plain = true then g.get? ⟨k, h⟩ else none
+  | .other => none
+
+/-- The number of entries, as a `Nat`. -/
+def size : AnyMap V → Nat
+  | .known g => g.size
+  | .other => 0
+
+/-- `false` for a nil map. -/
+def live : AnyMap V → Bool
+  | .known g => g.live
+  | .other => false
+
+theorem look_known (g : GoMap AnyKey V) (k : GoAny) (h : k.plain = true) :
+    (AnyMap.known g).look k = g.get? ⟨k, h⟩ := by simp [look, h]
+
+theorem look_not_plain (m : AnyMap V) (k : GoAny) (h : ¬ k.plain = true) : m.look k = none := by
+  cases m <;> simp [look, h]
+
+@[simp, go_simp] theorem look_make (k : GoAny) : (AnyMap.known (GoMap.make : GoMap AnyKey V)).look k = none := by
+  by_cases h : k.plain = true
+  · rw [look_known _ k h]; rfl
+  · exact look_not_plain _ k h
+@[simp, go_simp] theorem look_nil (k : GoAny) : (AnyMap.known (default : GoMap AnyKey V)).look k = none := by
+  by_cases h : k.plain = true
+  · rw [look_known _ k h]; rfl
+  · exact look_not_plain _ k h
+@[simp, go_simp] theorem size_make : (AnyMap.known (GoMap.make : GoMap AnyKey V)).size = 0 := rfl
+@[simp, go_simp] theorem size_nil : (AnyMap.known (default : GoMap AnyKey V)).size = 0 := rfl
+@[simp, go_simp] theorem live_make : (AnyMap.known (GoMap.make : GoMap AnyKey V)).live = true := rfl
+@[simp, go_simp] theorem live_nil : (AnyMap.known (default : GoMap AnyKey V)).live = false := rfl
+
 /-! The specifications: each needs a map that is not `other`, and a plain key. -/
 
 @[spec] theorem isNil_spec (m : AnyMap V) :
-    ⦃ m ≠ .other ⦄ m.isNil ⦃ fun r => ∃ g, m = .known g ∧ r = !g.live ⦄ := by
-  vcgen [isNil]
-  all_goals first | assumption | exact ⟨_, rfl, rfl⟩
+    ⦃ m ≠ .other ⦄ m.isNil ⦃ fun r => r = !m.live ⦄ := by
+  apply Std.triple_of
+  intro h
+  cases m with
+  | known g => exact ⟨_, rfl, rfl⟩
+  | other => exact absurd rfl h
 
 @[spec] theorem len_spec (m : AnyMap V) :
-    ⦃ m ≠ .other ⦄ m.len ⦃ fun r => ∃ g, m = .known g ∧ r = g.len ⦄ := by
-  vcgen [len]
-  all_goals first | assumption | exact ⟨_, rfl, rfl⟩
+    ⦃ m ≠ .other ⦄ m.len ⦃ fun r => r.toInt = (m.size : Int) ⦄ := by
+  apply Std.triple_of
+  intro h
+  cases m with
+  | known g => exact ⟨_, rfl, GoMap.toInt_len g⟩
+  | other => exact absurd rfl h
 
 @[spec] theorem find_spec [Inhabited V] (m : AnyMap V) (k : GoAny) :
-    ⦃ m ≠ .other ∧ k.plain = true ⦄ m.find k
-    ⦃ fun r => ∃ g j, m = .known g ∧ j.val = k ∧ r = g.find j ⦄ := by
-  vcgen [find]
-  all_goals first | exact ‹_ ∧ _›.1 | exact ‹_ ∧ _›.2 | exact ⟨_, _, rfl, ‹_›, rfl⟩
+    ⦃ m ≠ .other ∧ k.plain = true ⦄ m.find k ⦃ fun r => r = (m.look k).getD default ⦄ := by
+  apply Std.triple_of
+  rintro ⟨h, hk⟩
+  cases m with
+  | known g => exact ⟨g.find ⟨k, hk⟩, by simp [find, GoAny.key, hk, get], by rw [look_known g k hk]; rfl⟩
+  | other => exact absurd rfl h
 
 @[spec] theorem find?_spec [Inhabited V] (m : AnyMap V) (k : GoAny) :
     ⦃ m ≠ .other ∧ k.plain = true ⦄ m.find? k
-    ⦃ fun r => ∃ g j, m = .known g ∧ j.val = k ∧ r = (g.find j, g.has j) ⦄ := by
-  vcgen [find?]
-  all_goals first | exact ‹_ ∧ _›.1 | exact ‹_ ∧ _›.2 | exact ⟨_, _, rfl, ‹_›, rfl⟩
+    ⦃ fun r => r = ((m.look k).getD default, (m.look k).isSome) ⦄ := by
+  apply Std.triple_of
+  rintro ⟨h, hk⟩
+  cases m with
+  | known g =>
+    exact ⟨(g.find ⟨k, hk⟩, g.has ⟨k, hk⟩), by simp [find?, GoAny.key, hk, get], by rw [look_known g k hk]; rfl⟩
+  | other => exact absurd rfl h
 
 /-- `m[k] = v` needs a map that is not nil too. -/
 @[spec] theorem insert_spec (m : AnyMap V) (k : GoAny) (v : V) :
-    ⦃ k.plain = true ∧ ∃ g, m = .known g ∧ g.live = true ∧ g.size + 1 < 2 ^ 63 ⦄ m.insert k v
-    ⦃ fun r => ∃ g j g', m = .known g ∧ j.val = k ∧ r = .known g' ∧ g'.live = true ∧
-        (∀ i, g'.get? i = if i = j then some v else g.get? i) ∧
-        g'.size = if g.has j = true then g.size else g.size + 1 ⦄ := by
-  apply Triple.intro
-  rintro ⟨hk, g, rfl, hl, hs⟩
-  have hr : (AnyMap.known g).insert k v = pure (.known (g.put ⟨k, hk⟩ v)) := by
-    simp [insert, GoAny.key, hk, get, GoMap.insert, hl, hs]
-  have hc : g.canPut ⟨k, hk⟩ := ⟨hl, .inr hs⟩
-  rw [hr]
-  exact (Std.triple_pure ⟨g, ⟨k, hk⟩, _, rfl, rfl, rfl, GoMap.live_put _ _ _ hc,
-    fun i => GoMap.get?_put _ _ _ _ hc, GoMap.size_put _ _ _ hc⟩).le_wp trivial
+    ⦃ m ≠ .other ∧ k.plain = true ∧ m.live = true ∧ m.size + 1 < 2 ^ 63 ⦄ m.insert k v
+    ⦃ fun r => r ≠ .other ∧ r.live = true ∧ r.look k = some v ∧
+        (∀ j, j ≠ k → r.look j = m.look j) ∧
+        r.size = if (m.look k).isSome = true then m.size else m.size + 1 ⦄ := by
+  apply Std.triple_of
+  rintro ⟨h, hk, hl, hs⟩
+  cases m with
+  | other => exact absurd rfl h
+  | known g =>
+    simp only [live, size] at hl hs
+    have hc : g.canPut ⟨k, hk⟩ := ⟨hl, .inr hs⟩
+    refine ⟨.known (g.put ⟨k, hk⟩ v), by simp [insert, GoAny.key, hk, get, GoMap.insert, hl, hs],
+      nofun, GoMap.live_put _ _ _ hc, ?_, ?_, ?_⟩
+    · rw [look_known _ k hk, GoMap.get?_put _ _ _ _ hc]; simp
+    · intro j hj
+      by_cases h : j.plain = true
+      · rw [look_known _ j h, look_known _ j h, GoMap.get?_put _ _ _ _ hc, ite_eq_right (by simpa using hj)]
+      · rw [look_not_plain _ j h, look_not_plain _ j h]
+    · rw [look_known _ k hk]; exact GoMap.size_put _ _ _ hc
 
 @[spec] theorem erase_spec (m : AnyMap V) (k : GoAny) :
     ⦃ m ≠ .other ∧ k.plain = true ⦄ m.erase k
-    ⦃ fun r => ∃ g j, m = .known g ∧ j.val = k ∧ r = .known (g.erase j) ⦄ := by
-  vcgen [erase]
-  all_goals first | exact ‹_ ∧ _›.1 | exact ‹_ ∧ _›.2 | exact ⟨_, _, rfl, ‹_›, rfl⟩
+    ⦃ fun r => r ≠ .other ∧ r.live = m.live ∧ r.look k = none ∧
+        (∀ j, j ≠ k → r.look j = m.look j) ∧
+        r.size = if (m.look k).isSome = true then m.size - 1 else m.size ⦄ := by
+  apply Std.triple_of
+  rintro ⟨h, hk⟩
+  cases m with
+  | other => exact absurd rfl h
+  | known g =>
+    refine ⟨.known (g.erase ⟨k, hk⟩), by simp [erase, GoAny.key, hk, get], nofun, rfl, ?_, ?_, ?_⟩
+    · rw [look_known _ k hk, GoMap.get?_erase]; simp
+    · intro j hj
+      by_cases h : j.plain = true
+      · rw [look_known _ j h, look_known _ j h, GoMap.get?_erase, ite_eq_right (by simpa using hj)]
+      · rw [look_not_plain _ j h, look_not_plain _ j h]
+    · rw [look_known _ k hk]; exact GoMap.size_erase _ _
 
 /-- The entries of a `range` loop: each entry of the map once, in an order that is not known. -/
 @[spec] theorem rangeSlice_spec (m : AnyMap V) :
@@ -259,23 +332,30 @@ def rangeSlice (m : AnyMap V) : GoIO (Slice (GoAny × V)) := do
     refine ⟨_, rfl, by simpa using h.1, ?_⟩
     simpa using h.2.map fun x => (x.1.val, x.2)
 
-/-- The map of a literal, if each key is plain: `known` of the same literal with `AnyKey`. -/
+/-- The value of the key `j` in a literal with the entries `l`: the last one, as Go sets them in
+order. -/
+@[simp, go_simp] def last (l : List (GoAny × V)) (j : GoAny) (none? : Option V) : Option V :=
+  match l with
+  | [] => none?
+  | (k, v) :: l => last l j (if k.same j = true then some v else none?)
+
+/-- The map of a literal, if each key is plain. -/
 @[spec] theorem ofList_spec (l : List (GoAny × V)) :
     ⦃ (l.all fun e => e.1.plain) = true ∧ l.length < 2 ^ 63 ⦄ ofList l
-    ⦃ fun r => ∃ l', l'.map (fun (k, v) => (k.val, v)) = l ∧ r = .known (GoMap.ofList l') ⦄ := by
+    ⦃ fun r => r ≠ .other ∧ r.live = true ∧ (∀ j, r.look j = last l j none) ∧ r.size ≤ l.length ⦄ := by
   apply Std.triple_of
   rintro ⟨hp, hs⟩
-  replace hp : ∀ e ∈ l, e.1.plain = true := List.all_eq_true.mp hp
   suffices h : ∀ (l : List (GoAny × V)) (g : GoMap AnyKey V), g.live = true →
       g.size + l.length < 2 ^ 63 → (∀ e ∈ l, e.1.plain = true) →
-      ∃ l' : List (AnyKey × V), l'.map (fun (k, v) => (k.val, v)) = l ∧
-        l.foldlM (fun m (k, v) => m.insert k v) (.known g) =
-          (pure (.known (l'.foldl (fun m (k, v) => m.put k v) g)) : GoM (AnyMap V)) by
-    obtain ⟨l', h1, h2⟩ := h l GoMap.make rfl (by simpa using hs) hp
-    exact ⟨_, h2, l', h1, rfl⟩
+      ∃ g' : GoMap AnyKey V, l.foldlM (fun m (k, v) => m.insert k v) (.known g) =
+          (pure (.known g') : GoM (AnyMap V)) ∧ g'.live = true ∧
+        (∀ j, (AnyMap.known g').look j = last l j ((AnyMap.known g).look j)) ∧
+        g'.size ≤ g.size + l.length by
+    obtain ⟨g', h1, h2, h3, h4⟩ := h l GoMap.make rfl (by simpa using hs) (List.all_eq_true.mp hp)
+    exact ⟨_, h1, nofun, h2, fun j => by rw [h3, look_make], by simpa [size] using h4⟩
   intro l
   induction l with
-  | nil => intro g _ _ _; exact ⟨[], rfl, rfl⟩
+  | nil => intro g hl _ _; exact ⟨g, rfl, hl, fun _ => rfl, Nat.le_refl _⟩
   | cons e l ih =>
     intro g hl hs hp
     obtain ⟨k, v⟩ := e
@@ -285,9 +365,24 @@ def rangeSlice (m : AnyMap V) : GoIO (Slice (GoAny × V)) := do
     have hi : (AnyMap.known g).insert k v = pure (.known (g.put ⟨k, hk⟩ v)) := by
       have : g.size + 1 < 2 ^ 63 := by omega
       simp [insert, GoAny.key, hk, get, GoMap.insert, hl, this]
-    obtain ⟨l', h1, h2⟩ := ih (g.put ⟨k, hk⟩ v) (GoMap.live_put _ _ _ hc)
-      (by rw [GoMap.size_put _ _ _ hc]; split <;> omega) (fun e he => hp e (by simp [he]))
-    exact ⟨(⟨k, hk⟩, v) :: l', by simp [h1], by simp only [List.foldlM_cons, hi, pure_bind, h2, List.foldl_cons]⟩
+    have hz : (g.put ⟨k, hk⟩ v).size ≤ g.size + 1 := by
+      rw [GoMap.size_put _ _ _ hc]; split <;> omega
+    obtain ⟨g', h1, h2, h3, h4⟩ := ih (g.put ⟨k, hk⟩ v) (GoMap.live_put _ _ _ hc) (by omega)
+      (fun e he => hp e (by simp [he]))
+    refine ⟨g', by simp only [List.foldlM_cons, hi, pure_bind, h1], h2, fun j => ?_, by
+      simp only [List.length_cons]; omega⟩
+    rw [h3, last]
+    congr 1
+    by_cases h : j.plain = true
+    · rw [look_known _ j h, look_known _ j h, GoMap.get?_put _ _ _ _ hc]
+      by_cases e : j = k
+      · subst e; simp [GoAny.same_self _ h]
+      · have : k.same j = false := by
+          rw [Bool.eq_false_iff]; exact fun h' => e (GoAny.eq_of_same _ _ h').symm
+        simp [e, this]
+    · have : k.same j = false := by
+        rw [Bool.eq_false_iff]; exact fun h' => h (GoAny.eq_of_same _ _ h' ▸ hk)
+      rw [look_not_plain _ j h, look_not_plain _ j h, this]; simp
 
 end AnyMap
 
