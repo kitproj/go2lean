@@ -280,6 +280,10 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
+The result is new memory, so it is also the way to copy a slice.
+It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
+
 Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append.
 If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above).
 These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), unless the function is an append function for it (see below), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
