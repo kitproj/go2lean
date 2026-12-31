@@ -14,6 +14,9 @@ import (
 func TestHTTPHandlerReads(t *testing.T) {
 	const find = `k := r.PathValue("k"); e, ok := table[k]; if !ok { http.Error(w, "no", 404); return }; `
 	const nested = `e := table["a"]; e.mu.RLock(); f := table["b"]; e.mu.RUnlock(); `
+	open := func(path string) string {
+		return `f, err := os.Open(` + path + `); if err != nil { return }; f.Close(); fmt.Fprintf(w, "x")`
+	}
 	const locked = `mu.Lock(); n := c.n; mu.Unlock(); fmt.Fprintf(w, "%d", n)`
 	for _, tc := range []struct {
 		name, handler, before, after string
@@ -46,6 +49,12 @@ func TestHTTPHandlerReads(t *testing.T) {
 		{name: "map read in the section of a node", handler: nested + `x := f.n; fmt.Fprintf(w, "%d", x)`, after: `table["c"] = loose`, raced: true},
 		{name: "read in the section of a node", handler: `e := table["a"]; e.mu.RLock(); y := e.n; f := table["b"]; e.mu.RUnlock(); x := f.ok; fmt.Fprintf(w, "%d %t", y, x)`, after: `c.n = 7`, raced: true},
 		{name: "third node", handler: nested + `f.mu.RLock(); g := table["a"]; f.mu.RUnlock(); x := g.n; fmt.Fprintf(w, "%d", x)`, after: `c.n = 7`, raced: true},
+		{name: "path of a node", handler: find + open("e.s"), after: `c.s = "x"`, raced: true},
+		{name: "path of a node and another field", handler: find + open("e.s"), after: `c.n = 1`},
+		{name: "path of a node that the map lost", handler: `mu.Lock(); e := table["a"]; mu.Unlock(); ` + open("e.s"), after: `mu.Lock(); old := table["a"]; table["a"] = loose; mu.Unlock(); if old != nil { old.s = "x" }`, raced: true},
+		{name: "path of a struct", handler: open("c.s"), after: `c.s = "x"`, raced: true},
+		{name: "path of a variable", handler: open("fixed"), after: `fixed = "y"`, raced: true},
+		{name: "path after another read", handler: `x := c.n; fmt.Fprintf(w, "%d", x); ` + open("c.s"), after: `c.n = 1`, raced: true},
 		{name: "second handler", handler: `s := c.s; fmt.Fprintf(w, "%s", s) }); m.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) { n := c.n; fmt.Fprintf(w, "%d", n)`, after: `c.n = 1`, raced: true},
 		{name: "locked", handler: locked, before: `go func() { mu.Lock(); c.n = 1; mu.Unlock() }()`, after: `mu.Lock(); c.n++; mu.Unlock()`},
 		{name: "read lock", handler: `c.mu.RLock(); n := c.n; s := c.s; c.mu.RUnlock(); fmt.Fprintf(w, "%d %s", n, s)`, after: `c.mu.Lock(); c.n = 1; c.s = "x"; c.mu.Unlock()`},
@@ -59,7 +68,10 @@ func TestHTTPHandlerReads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			table := ""
+			table, osImport := "", ""
+			if strings.Contains(tc.handler, "os.") {
+				osImport = "\"os\"\n"
+			}
 			if strings.Contains(tc.handler, "table[") {
 				table = `table := map[string]*state{"a": c, "b": other}`
 			}
@@ -69,7 +81,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
-)
+` + osImport + `)
 type state struct {
 	mu sync.RWMutex
 	n  int
@@ -177,24 +189,44 @@ func Run() {
 // The errors of a server are unknown, and its strings are not. So a program with
 // a server can have a map with strings as keys if it builds no text itself.
 func TestHTTPSystemStringKeys(t *testing.T) {
-	for name, want := range map[string]string{`"b"`: "", `fmt.Sprintf("%d", 1)`: "a map with strings as keys"} {
+	const refused = "a map with strings as keys"
+	for _, tc := range []struct{ name, addr, rest, want string }{
+		{`"b"`, `":80"`, "", ""},
+		{`fmt.Sprintf("%d", 1)`, `":80"`, "", refused},
+		{`"b"`, `fmt.Sprintf("localhost:%d", port)`, "", ""},
+		{`"b"`, `fmt.Sprintf("localhost:%d", port)`, `log.Printf("on http://%s", s.Addr); fmt.Println(s.Addr)`, ""},
+		{`"b"`, `(host + ":" + "80")`, "", ""},
+		{`s.Addr`, `fmt.Sprintf("localhost:%d", port)`, "", refused},
+		{`"b"`, `fmt.Sprintf("localhost:%d", port)`, `if s.Addr == "x" { panic("x") }`, refused},
+		{`"b"`, `fmt.Sprintf("localhost:%d", port)`, `a := s.Addr; fmt.Println(a)`, refused},
+		{`"b"`, `fmt.Sprintf("localhost:%d", port)`, `fmt.Println(s.Addr == "x")`, refused},
+		{`"b"`, `pick(fmt.Sprintf("localhost:%d", port))`, "", refused},
+		{`"b"`, `fmt.Sprintf("localhost:%d", counts[fmt.Sprint(port)])`, "", refused},
+		{`"b"`, `host + fmt.Sprint(port)`, "", refused},
+	} {
 		src := `package handlers
 import (
 	"fmt"
+	"log"
 	"net/http"
 )
+var _ = log.Lshortfile
+func pick(s string) string { return s }
 //lean:system
 func Run() {
-	m := http.NewServeMux()
-	s := &http.Server{Handler: m}
+	port, host := 80, "h"
+	fmt.Println(port, host)
 	counts := map[string]int{"a": 1}
-	counts[` + name + `] = 2
+	m := http.NewServeMux()
+	s := &http.Server{Handler: m, Addr: ` + tc.addr + `}
+	counts[` + tc.name + `] = 2
 	fmt.Println(counts["a"])
+	` + tc.rest + `
 	_ = s.ListenAndServe()
 }`
 		_, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("key %s: %v, want %q", name, err, want)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("key %s, address %s, then %q: %v, want %q", tc.name, tc.addr, tc.rest, err, tc.want)
 		}
 	}
 }
@@ -257,4 +289,108 @@ open Go2Lean.Conc
 		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, want, name)
 	}
 	checkHTTPSystemLean(t, lean.String())
+}
+
+// The handler of /logs/{task} in Kit at 97fa6a4 (internal/server.go), word for
+// word, with the address and the log of its server. The program can write the
+// path of a node before the server, and not after it.
+func TestHTTPKitLogs(t *testing.T) {
+	const handler = `
+	mux.HandleFunc("/logs/{task}", func(w http.ResponseWriter, r *http.Request) {
+		task := r.PathValue("task")
+		node, ok := dag.Nodes[task]
+		if !ok {
+			http.Error(w, "task not found", http.StatusNotFound)
+			return
+		}
+		file, err := os.Open(node.logFile)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer file.Close()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+
+		for {
+			scanner := bufio.NewScanner(file)
+			for scanner.Scan() {
+				line := scanner.Text()
+				_, err := fmt.Fprintf(w, "data: %s\n\n", line)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.(http.Flusher).Flush()
+			}
+
+			if err := scanner.Err(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+
+			// stop tailing when the client disconnects
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
+
+			// Reset the scanner to continue reading new lines
+			_, err := file.Seek(0, io.SeekCurrent)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+	})
+`
+	for _, raced := range []bool{false, true} {
+		late := ""
+		if raced {
+			late = `other.logFile = "z"`
+		}
+		src := `package handlers
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"time"
+)
+type TaskNode struct {
+	logFile string
+	gen     int
+}
+type DAG struct{ Nodes map[string]*TaskNode }
+//lean:system
+func Run() {
+	port := 8080
+	node := &TaskNode{logFile: "a"}
+	other := &TaskNode{logFile: "b"}
+	other.logFile = "c"
+	dag := DAG{Nodes: map[string]*TaskNode{"a": node, "b": other}}
+	mux := http.NewServeMux()
+` + handler + `
+	server := &http.Server{Addr: fmt.Sprintf("localhost:%d", port), Handler: mux}
+	log.Printf("UI available on http://%s", server.Addr)
+	_ = server.ListenAndServe()
+	` + late + `
+}`
+		res, err := translate.Sources(map[string][]byte{"server.go": []byte(src)}, translate.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkHTTPSystemLean(t, res.Gen+fmt.Sprintf(`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.Run.system
+  let (states, edges) := graph sys 4000
+  unless edges.isSome do throw (IO.userError "too many states")
+  if states.any (fun st => st.panicked) then throw (IO.userError "a panic")
+  unless states.any (fun st => cellRaced sys st) == %t do throw (IO.userError "wrong race result")
+`, raced))
+	}
 }

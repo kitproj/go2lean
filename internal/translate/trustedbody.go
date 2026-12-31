@@ -166,10 +166,12 @@ type flowTo func(v *types.Var, st flowState)
 
 // bodyFlow follows the values in the body of a function.
 type bodyFlow struct {
-	t      *translator
-	fd     *ast.FuncDecl
-	parent map[ast.Node]ast.Node
-	uses   map[*types.Var][]*ast.Ident
+	t          *translator
+	fd         *ast.FuncDecl
+	parent     map[ast.Node]ast.Node
+	uses       map[*types.Var][]*ast.Ident
+	syncCopies uint8               // of copiesSync: 0 is not known, 1 no, 2 yes
+	ownCalls   map[*types.Var]bool // see fromOwnCalls
 	// results are the named results, which a return with no value gives.
 	results map[*types.Var]bool
 	// litResults are those of the function literals.

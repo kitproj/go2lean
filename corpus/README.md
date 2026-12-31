@@ -48,4 +48,6 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
 | [`tidwall/gjson`](tidwall-gjson/README.md) | v1.21.3 | `ValidBytes` never panics and always ends, up to 1 MB (2^20 bytes): **proved**. It is true exactly for the JSON texts of RFC 8259: **proved** for the same inputs (it does not check UTF-8). Nothing about `Valid` or `Get` | both proved, for up to 1 MB |
 
+[demand/ranking.md](demand/ranking.md) lists what the headline functions of these libraries, and of the ones to come, still need from the standard library.
+
 Limits of the script: one package at the root of the module; the comment check reads the lines of the patch, so a `//` line inside a raw string literal would pass it (none of the patches has one). The nightly corpus workflow runs this check.
