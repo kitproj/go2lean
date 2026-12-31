@@ -56,8 +56,9 @@ type stateUse struct {
 	// waited: it has a goroutine that writes, and waits for it unless it
 	// panics. recovers: it can go on after a panic of the code that it calls.
 	waited, recovers bool
-	recv, arg        memUse // what a method can do with its receiver and its first argument (paramUses)
-	reads            bool   // it can run assembly with a //lean:reads line (checkReads)
+	early            []*types.Func // the functions of endsEarly
+	recv, arg        memUse        // what a method can do with its receiver and its first argument (paramUses)
+	reads            bool          // it can run assembly with a //lean:reads line (checkReads)
 	// runs are the libraries whose registered code it can run (registered.go).
 	runs library
 	// held: it writes memory that a package-level variable of the program points to, or that
@@ -76,6 +77,7 @@ func (u *stateUse) addBody(o *stateUse) {
 	u.addFlags(o)
 	u.uses = u.uses || o.uses
 	u.eff.add(o.eff)
+	u.early = append(u.early, o.early...)
 	maps.Copy(u.calls, o.calls)
 	maps.Copy(u.dynamic, o.dynamic)
 	maps.Copy(u.deps, o.deps)
@@ -176,6 +178,17 @@ func (t *translator) findStateUses() {
 					maps.Copy(u.deps, o.deps)
 				}
 			}
+			for _, f := range u.early {
+				var o *stateUse
+				if f.Pkg() == t.pkg {
+					o = t.stateUses[f]
+				} else {
+					o = t.depModelOf(f).stateUses[funcKey(f)]
+				}
+				if (o == nil || o.waited) && !u.recovers {
+					u.recovers, changed = true, true
+				}
+			}
 			for f := range u.calls {
 				if f.Pkg() == t.pkg {
 					from(f, b.fd)
@@ -222,7 +235,7 @@ func (t *translator) findStateUses() {
 			if len(u.dynamic) > 0 {
 				imports := imports
 				if b.r != nil {
-					imports = t.allDeps()
+					imports = t.programImports()
 				}
 				for _, p := range imports {
 					for key, o := range t.depModelOfPkg(p).stateUses {
@@ -308,6 +321,8 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 	b := t.newBodyFlow(fd)
 	u.late, u.lateResult = len(b.late) > 0, b.lateLocals()
 	u.waited, u.recovers, u.reads = b.waitedWrites(), b.recovers(), len(namesIn(fd, "reads")) > 0
+	early, any := b.endsEarly()
+	u.early, u.recovers = early, u.recovers || any
 	if fd.Recv != nil {
 		u.recv, u.arg = t.paramUse(t.funcObj(fd), 0), t.paramUse(t.funcObj(fd), 1)
 	}
@@ -849,26 +864,12 @@ func (t *translator) takesInterface(c *ast.CallExpr) bool {
 }
 
 // programImports gives the packages of the program that the package imports,
-// also through another one.
+// also through another one, and also one that only a body names (importsOf, issue #1422).
 func (t *translator) programImports() []*types.Package {
 	if t.progImports != nil {
 		return *t.progImports
 	}
-	out := []*types.Package{}
-	seen := map[*types.Package]bool{}
-	var walk func(p *types.Package)
-	walk = func(p *types.Package) {
-		for _, q := range p.Imports() {
-			if !seen[q] {
-				seen[q] = true
-				if t.isDep(q) {
-					out = append(out, q)
-					walk(q)
-				}
-			}
-		}
-	}
-	walk(t.pkg)
+	out := slices.DeleteFunc(slices.Clone(t.importsOf(t.pkg)), func(p *types.Package) bool { return !t.isDep(p) })
 	out = slices.Clip(out)
 	t.progImports = &out
 	return out
