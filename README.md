@@ -560,10 +560,6 @@ Still to do:
 
 - the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, and a `Type` or `Value` supplied by a caller
 
-- known cases where a proof can be false:
-
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432))
-
 ### Multi-package programs
 
 Supported:

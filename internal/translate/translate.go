@@ -931,7 +931,11 @@ type translator struct {
 	registered []*registered
 	regDeps    *[]*types.Package
 	gets       *libraryGets // programGets
-	litsWrite  *bool        // the result of captures, or nil before it ran
+	// regImporters is the result of registeringImporters, or nil before it ran. seenBelow, if it
+	// is not nil, is what eachVisible gives (registeredFor).
+	regImporters *[]string
+	seenBelow    *[]*types.Var
+	litsWrite    *bool // the result of captures, or nil before it ran
 	// embedFields are the types of the embedded fields of the package (embeds).
 	embedFields map[types.Object]bool
 	// hooks is the result of hookMethods, or nil before it ran.
