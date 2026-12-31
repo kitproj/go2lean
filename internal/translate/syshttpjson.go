@@ -46,33 +46,26 @@ func (t *translator) httpJSONCalls() *httpJSON {
 		return t.httpJSON
 	}
 	t.httpJSON = &httpJSON{calls: map[*ast.CallExpr]bool{}, methods: map[*ast.CallExpr][]*ast.FuncDecl{}}
-	for _, f := range t.files {
-		ast.Inspect(f, func(n ast.Node) bool {
+	for _, lit := range t.httpHandlerLits() {
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
-			if !ok || len(c.Args) != 2 {
+			if !ok || !t.jsonMarshal(c) {
 				return true
 			}
-			lit, ok := ast.Unparen(c.Args[1]).(*ast.FuncLit)
-			if fn := t.callee(c); !ok || fn == nil || fn.FullName() != "(*net/http.ServeMux).HandleFunc" {
+			ms, why := t.jsonReads(t.info.TypeOf(c.Args[0]))
+			if why != "" {
 				return true
 			}
-			ast.Inspect(lit.Body, func(n ast.Node) bool {
-				if c, ok := n.(*ast.CallExpr); ok && t.jsonMarshal(c) {
-					if ms, why := t.jsonReads(t.info.TypeOf(c.Args[0])); why == "" {
+			t.httpJSON.calls[c] = true
+			t.httpJSON.methods[c] = ms
+			for _, m := range ms {
+				ast.Inspect(m.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok && t.jsonMarshal(c) {
 						t.httpJSON.calls[c] = true
-						t.httpJSON.methods[c] = ms
-						for _, m := range ms {
-							ast.Inspect(m.Body, func(n ast.Node) bool {
-								if c, ok := n.(*ast.CallExpr); ok && t.jsonMarshal(c) {
-									t.httpJSON.calls[c] = true
-								}
-								return true
-							})
-						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 			return true
 		})
 	}

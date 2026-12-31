@@ -363,7 +363,7 @@ If they are not, we change the encoding before we write the translator.
 
 - The exit test passes. `examples/wordcount` counts words in a `map[string]int`: each word is a key, with a count from 1 to `len(words)`, and the map has no more keys than words. `examples/parse` has functions that return an `error` (`Digit`, `DigitSum`), `err.Error()`, a `//lean:may_panic` function, and `range` over the runes of a string.
 - Decided: a map is a value with one owner, as a slice is, because then the ownership rules and the in-out parameters of slices apply with no new model of memory. A map of pointers is rejected. A map of slices or of maps translates since #987, with `m[k]` as a place.
-- Decided: `range` over a map uses `GoMap.order`, a permutation that the proofs do not know (`Classical.choose`, with `implemented_by` for the compiled model), because then a proof holds for each order with no change to the loop rules.
+- Decided: `range` over a map uses `GoMap.order`, a permutation that the proofs do not know (`Classical.choose`, with `implemented_by` for the compiled model), because then a proof holds for each order with no change to the loop rules. Changed by #1578: the order is an input, `GoMap.orderAt` at a new tick for each run of a loop, because as a function of the map it gave two loops one order (#953).
 - Decided: an `error` is `Option Err`, and only a comparison with `nil` is permitted, because each `errors.New` makes a new pointer in Go.
 - Added for contracts: `has(m, k)`, `m != nil`, and `iterations()` in the invariant of a `range` loop.
 - The proofs found a real overflow: `DigitSum` overflows on a string of about 2^60 digits, so its contract has a limit on `len(s)`.

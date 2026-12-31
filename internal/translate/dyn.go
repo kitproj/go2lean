@@ -274,6 +274,8 @@ func (f *funcCtx) toAny(e ast.Expr) string {
 		return t.unsupported(e, "this value as an any")
 	case isAny(from):
 		return f.value(e)
+	case !f.anyKeepsNoMemory(e, from):
+		return "sorry"
 	case isError(from):
 		return "(GoAny.ofError " + f.value(e) + ")"
 	}
@@ -329,6 +331,8 @@ func (f *funcCtx) probeOf(at ast.Node, x string, subject, target types.Type, noE
 	t := f.t
 	target = types.Unalias(target)
 	switch {
+	case isAny(subject) && !isAny(target) && !f.anyKeepsNoMemory(at, target), isAny(target) && !f.anyKeepsNoMemory(at, subject):
+		return probe{}
 	case isAny(subject):
 		if isAny(target) {
 			return probe{s: fmt.Sprintf("(match %s with | .nil => none | v => some v)", x), ok: true}

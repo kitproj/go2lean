@@ -127,7 +127,7 @@ func (h *sysHTTPHandler) write(c *ast.CallExpr) bool {
 		}
 		arg, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
 		return ok && len(arg.Args) == 1 && h.t.info.Types[arg.Fun].IsType() &&
-			byteSlice(h.t.info.TypeOf(arg)) && h.text(arg.Args[0])
+			byteSlice(h.t.info.TypeOf(arg)) && (h.text(arg.Args[0]) || h.t.httpPages()[h.variable(arg.Args[0])])
 	}
 	if len(c.Args) < 2 || !isPkgFunc(h.t.info, c, "fmt", "Fprintf") || h.variable(c.Args[0]) != h.writer {
 		return false

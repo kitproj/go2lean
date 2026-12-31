@@ -670,6 +670,7 @@ type translator struct {
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed
+	pages      map[types.Object]bool  // the embedded files that HTTP handlers write (syshttppage.go)
 	httpJSON   *httpJSON              // the calls of json.Marshal in HTTP handlers (syshttpjson.go)
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
@@ -861,6 +862,9 @@ type translator struct {
 	// usesAny is set when the translation needs the type GoAny (see dyn.go);
 	// noAny makes `any` an error: in a struct or a named type, where GoAny
 	// (which has a case for each struct) cannot be used.
+	// heapAnyType is the result of heapAny, once heapAnyKnown.
+	heapAnyType    string
+	heapAnyKnown   bool
 	usesAny, noAny bool
 	// anyForms are the forms of the named types in an any, and anyFormText their
 	// definitions, each after those that it uses (anyNamedForm).
@@ -901,6 +905,7 @@ type translator struct {
 	forging      map[*types.Func]forged          // forges
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
 	lateFuncs    map[*types.Func]bool            // of findLateFuncs
+	findingLate  bool                            // findLateFuncs runs
 	readerGivers map[*types.Func]bool            // of givesReader
 	readerErrors uint8                           // see errorHasReader
 	acquiring    map[*types.Func]bool            // of acquires
@@ -1036,6 +1041,7 @@ func lean_entry[T any](x T) T { return x }
 func lean_decimal(s string) int { return 0 }
 func lean_returns(call any) bool { return true }
 func lean_panicking() bool { return false }
+func lean_ended() bool { return false }
 `
 
 // stdModel is the Lean model of a Go standard library function (see

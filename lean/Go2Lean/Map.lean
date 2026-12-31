@@ -10,12 +10,11 @@ The model is a list of the entries, with no key two times. `get?` is what
 specifications use. A nil map (`var m map[K]V`) is a map with `live = false`:
 it has no entries, and a write to it panics, as in Go.
 
-`range` over a map uses `order`, which is a permutation of the entries that
-the proofs do not know: its only property is `order_perm`. So a proof of a
-function with one `range` over a map is a proof for each order of the entries,
-as Go requires. But `order` is a function of the map: two loops over one map
-have one order here, and Go can give them two (a known gap, issue #953). The
-compiled code (for the differential test) uses the order of the entries.
+`range` over a map uses `orderAt k`, which is a permutation of the entries
+that the proofs do not know. `k` is the tick of the run of the loop, so each run
+has an order of its own, as in Go, also two runs over one map (issue #1578): the
+order is an input, and the loop runs in `GoIO` (`rangeSlice`). The compiled code
+(for the differential test) uses the order of the entries.
 -/
 import Go2Lean.Monad
 import Go2Lean.Int
@@ -265,28 +264,41 @@ theorem size_erase (m : GoMap K V) (k : K) :
   rw [length_filter_ne _ m.nodup]
   simp only [mem_keys_iff]
 
-/-- The entries in the order of a `range` loop: a permutation of the entries
-that the proofs do not know. The compiled code uses `entries` (see
-`orderImpl`), so the differential test can run it; it is a `placeholder`, so
-`go2lean refute` does not decide with it. -/
-def orderImpl (m : GoMap K V) : List (K × V) := placeholder "GoMap.order" fun _ => m.entries
+/-- The entries in the order of one run of a `range` loop, the one at the tick
+`k` of the world: a permutation of the entries that the proofs do not know.
+Each run has a tick of its own (`GoMap.rangeSlice`), so a proof cannot equate the
+orders of two runs, also not over one map: Go gives them two orders (issue
+#1578). The compiled code uses `entries`, so the differential test can run it;
+it is a `placeholder`, so `go2lean refute` does not decide with it. -/
+opaque orderAt (k : Nat) (m : GoMap K V) : { l : List (K × V) // l.Perm m.entries } :=
+  ⟨placeholderAt "GoMap.order" k fun _ => m.entries, List.Perm.refl _⟩
 
-@[implemented_by orderImpl]
-noncomputable def order (m : GoMap K V) : List (K × V) :=
-  Classical.choose (⟨m.entries, List.Perm.refl _⟩ : ∃ l : List (K × V), l.Perm m.entries)
-
-theorem order_perm (m : GoMap K V) : m.order.Perm m.entries :=
-  Classical.choose_spec (⟨m.entries, List.Perm.refl _⟩ : ∃ l : List (K × V), l.Perm m.entries)
-
-/-- The entries of a `range` loop, as a slice: in the order `order`. -/
-def orderSlice (m : GoMap K V) : Slice (K × V) :=
-  ⟨m.order.toArray, by
-    have := (order_perm m).length_eq
+/-- The entries of one run of a `range` loop, as a slice: in the order
+`orderAt k`. -/
+def orderSlice (k : Nat) (m : GoMap K V) : Slice (K × V) :=
+  ⟨(m.orderAt k).1.toArray, by
+    have := (m.orderAt k).2.length_eq
     have := m.size_lt
     simp only [List.size_toArray]; omega⟩
 
-@[simp, go_simp] theorem size_orderSlice (m : GoMap K V) : m.orderSlice.size = m.size := by
-  simp [orderSlice, Slice.size, size, (order_perm m).length_eq]
+theorem orderSlice_perm (k : Nat) (m : GoMap K V) :
+    (m.orderSlice k).data.toList.Perm m.entries := (m.orderAt k).2
+
+@[simp, go_simp] theorem size_orderSlice (k : Nat) (m : GoMap K V) :
+    (m.orderSlice k).size = m.size := by
+  simp [orderSlice, Slice.size, size, (m.orderAt k).2.length_eq]
+
+/-- The start of a `range` loop over a map: the entries, in an order that is
+new for each run, so it is an input (issue #1578). -/
+def rangeSlice (m : GoMap K V) : GoIO (Slice (K × V)) := do
+  return m.orderSlice (← World.fresh)
+
+/-- The entries of a `range` loop: each entry of the map once. The order is not
+known. -/
+@[spec] theorem rangeSlice_spec (m : GoMap K V) :
+    ⦃ fun _ => True ⦄ m.rangeSlice ⦃ fun r _ => r.size = m.size ∧ r.data.toList.Perm m.entries ⦄ := by
+  vcgen [rangeSlice, World.fresh]
+  all_goals first | exact size_orderSlice _ m | exact orderSlice_perm _ m
 
 /-- A map literal `map[K]V{k1: v1, …}`. -/
 def ofList (l : List (K × V)) : GoMap K V := l.foldl (fun m (k, v) => m.put k v) make

@@ -32,6 +32,13 @@ import (
 // The comparison of a slice with nil is an input where an empty slice can be
 // nil or not (issue #948, slicenil.go): the model does not have the difference.
 //
+// The order of a loop over a map is an input too (issue #1578): Go gives each run
+// of the loop an order of its own, so the model reads it one time for each run
+// (GoMap.rangeSlice), and a proof cannot equate the orders of two runs. So are the
+// calls that go over a map in its order (mapOrderCall). slices.Sorted of the keys
+// or the values of a map gives the same for each order, with a proof in
+// lean/Go2Lean/MapsSeq.lean, so it is not an input.
+//
 // The environment, the flags, os.Args, runtime.NumCPU and runtime.Version are
 // not inputs: they have one value for the run (docs/trust.md).
 
@@ -76,6 +83,8 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 			// opaque and depend on the tick, so two observations of a NaN
 			// are not equal (issue #337).
 			return true
+		case "maps.EqualFunc", "maps.DeleteFunc", "slices.Collect", "slices.SortedFunc", "slices.SortedStableFunc":
+			return t.mapOrderCall(c)
 		case "io.ReadAll":
 			// A new buffer or reader (io.ReadAll(strings.NewReader(s))) is a value.
 			if len(c.Args) == 1 && t.freshReader(c.Args[0]) {
@@ -99,6 +108,36 @@ func (t *translator) inputCall(c *ast.CallExpr) bool {
 	return false
 }
 
+// mapOrderCall tells if the call c of the standard library goes over a map in an
+// order that its result, or the function that it calls, can show.
+func (t *translator) mapOrderCall(c *ast.CallExpr) bool {
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil {
+		return false
+	}
+	switch fn.Pkg().Path() + "." + fn.Name() {
+	case "maps.EqualFunc", "maps.DeleteFunc":
+		return true
+	case "slices.Collect", "slices.SortedFunc", "slices.SortedStableFunc":
+		if len(c.Args) == 0 {
+			return false
+		}
+		in, ok := ast.Unparen(c.Args[0]).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		from := t.callee(in)
+		return from != nil && from.Pkg() != nil && from.Pkg().Path() == "maps"
+	}
+	return false
+}
+
+// rangesMap tells if n is a loop over a map.
+func (t *translator) rangesMap(n *ast.RangeStmt) bool {
+	_, ok := t.typeOf(n.X).Underlying().(*types.Map)
+	return ok
+}
+
 // findInputs finds the functions of the package that read an input, directly
 // or through a call of a function of the program: they run in GoIO. A call
 // in a function literal does not count (needIO rejects it).
@@ -115,7 +154,7 @@ func (t *translator) findInputs(funcs []*ast.FuncDecl, seen map[*types.Func]bool
 			if t.inputs[fn] || fd.Body == nil {
 				continue
 			}
-			found := false
+			found, trusted := false, docHas(fd.Doc, "//lean:trusted")
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				if found {
 					return false
@@ -125,8 +164,11 @@ func (t *translator) findInputs(funcs []*ast.FuncDecl, seen map[*types.Func]bool
 					return false
 				case *ast.BinaryExpr:
 					found = t.inputCompare(n)
+				case *ast.RangeStmt:
+					// The order of a map in a trusted body: unseenInputs.
+					found = !trusted && t.rangesMap(n)
 				case *ast.CallExpr:
-					if t.inputCall(n) {
+					if t.inputCall(n) && !(trusted && t.mapOrderCall(n)) {
 						found = true
 					} else if callee := t.calledFunc(n); callee != nil && t.isInputFunc(callee) {
 						found = true
@@ -161,7 +203,7 @@ func (t *translator) isInputFunc(fn *types.Func) bool {
 // noIO tells where the code is if it cannot read an input, or gives "".
 func (f *funcCtx) noIO() string {
 	switch {
-	case f.io:
+	case f.io && !f.orderOnly:
 		return ""
 	case f.lit != nil:
 		return "in a function literal"
@@ -173,9 +215,48 @@ func (f *funcCtx) noIO() string {
 	return "here"
 }
 
+// noOrder tells where the code is if it cannot read the order of a map, or gives
+// "". An init function can read it, and no other input (initReadsOrder).
+func (f *funcCtx) noOrder() string {
+	if f.io {
+		return ""
+	}
+	return f.noIO()
+}
+
+// initReadsOrder tells if the init function fd reads the order of a map. It runs
+// in GoIO then, and GoIO.runInit gives the init functions of the package their
+// world. They can call no function of the package (initUses).
+func (t *translator) initReadsOrder(fd *ast.FuncDecl) (reads bool) {
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.RangeStmt:
+			reads = reads || t.rangesMap(n)
+		case *ast.CallExpr:
+			reads = reads || t.mapOrderCall(n)
+		}
+		return true
+	})
+	return reads
+}
+
+// mapOrderReason ends the error of a use of the order of a map where the model
+// cannot read an input.
+const mapOrderReason = "Go gives each run an order of its own, which is an input of the model, and the model reads an input only in a function or a method that it calls directly (issue #1578). Go over the sorted keys (slices.Sorted(maps.Keys(m))), or move the loop to a function"
+
 // needIO checks that the call c of an input, or of a function that reads
 // one, is in the body of a function that runs in GoIO.
 func (f *funcCtx) needIO(c *ast.CallExpr) {
+	if f.t.mapOrderCall(c) {
+		where := f.noOrder()
+		if where == "" {
+			return
+		}
+		f.t.unsupported(c, "a call of "+f.t.callName(c)+" over a map "+where+": "+mapOrderReason)
+		return
+	}
 	where := f.noIO()
 	if where == "" {
 		return

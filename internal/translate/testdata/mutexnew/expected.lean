@@ -429,13 +429,13 @@ abbrev RangeBlank.spec : Prop :=
     ⦃ True ⦄ RangeBlank xs ⦃ fun _ => True ⦄
 
 /-- `func RangeValueOnly(m map[S]int) int` (input.go:218) -/
-def RangeValueOnly (m : (GoMap S Int64)) : GoM Int64 := do
+def RangeValueOnly (m : (GoMap S Int64)) : GoIO Int64 := do
   let mut n : Int64 := 0
-  let xs := m.orderSlice
+  let xs ← m.rangeSlice
   let n_1 := xs.len
   let mut i : Int64 := 0
   while i < n_1
-    invariant done =>
+    invariant done _w =>
       (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
         ((xs.size : Int) = n_1.toInt) ∧
         (done → ¬ i < n_1)
@@ -450,7 +450,7 @@ def RangeValueOnly (m : (GoMap S Int64)) : GoM Int64 := do
 /-- The contract of `RangeValueOnly`. -/
 abbrev RangeValueOnly.spec : Prop :=
   ∀ (m : (GoMap S Int64)),
-    ⦃ True ⦄ RangeValueOnly m ⦃ fun _ => True ⦄
+    ⦃ fun _ => True ⦄ RangeValueOnly m ⦃ fun _ _ => True ⦄
 
 /-- `func lockOf(s *S)` (input.go:226) -/
 def lockOf (s : (Option S)) : GoIO (Option S) := do
