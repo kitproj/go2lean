@@ -770,7 +770,7 @@ func (t *translator) findPools() {
 		// All of a table is numbers, so a number at an offset in it is never an address.
 		use := before.paramUse(c.fn, c.arg)
 		if use&usedHook != 0 && c.fn.Pkg() != t.pkg {
-			use |= before.hookUse(allParams(c.fn.Signature())[c.arg].Type())
+			use |= before.hookUse(nil, allParams(c.fn.Signature())[c.arg].Type())
 		}
 		switch use := use &^ (usedWrite | usedOffset | usedHook); {
 		case use == usedHeld:
