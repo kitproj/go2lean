@@ -293,7 +293,8 @@ type depFacts struct {
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
 	// acquires has each function (translator.acquires).
-	acquires map[string]bool
+	acquires    map[string]bool
+	anyAcquires bool // translator.anyAcquires
 	// contextErrs says why the package can change context.Canceled or
 	// context.DeadlineExceeded, or is "" (contextErrChanges).
 	contextErrs string
@@ -317,7 +318,7 @@ type factsKey struct {
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true} // not known
 		}
 	}()
 	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, acquires: map[string]bool{}}
@@ -327,6 +328,7 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.textBytes[funcKey(fn)] = t.textBytes[fn]
 		d.acquires[funcKey(fn)] = t.acquires(fn)
 	})
+	d.anyAcquires = t.anyAcquires()
 	d.forgeSigs = t.forgingSigs
 	if ws := t.ownContextErrWrites(); len(ws) > 0 {
 		d.contextErrs = "the package " + t.pkg.Path() + ", which changes context." + ws[0].name

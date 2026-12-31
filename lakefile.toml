@@ -90,6 +90,8 @@ roots = [
   "examples.pipeline.pipeline_proofs",
   "examples.pool.pool_gen",
   "examples.pool.pool_proofs",
+  "examples.pooldeadlock.pooldeadlock_gen",
+  "examples.pooldeadlock.pooldeadlock_proofs",
   "examples.port.port_gen",
   "examples.port.port_proofs",
   "examples.probe.probe_gen",
