@@ -18,7 +18,8 @@
 // The script marks all of them in a copy of the module, and runs go2lean needs. A type
 // passes if go2lean refuses neither its declaration nor a use of it as a value: a mark
 // that go2lean refuses on the real code does not count. "passes" says nothing about the
-// functions that use the type.
+// functions that use the type. go2lean looks at nothing else of a generic type, so more
+// can stop it than the file says.
 //
 // It needs go and the network the first time, as needs-survey.sh does.
 package main
@@ -47,7 +48,8 @@ const listFile = "scripts/heap-types.tsv"
 
 const head = `# The struct types of the pinned survey modules that a pointer in a cycle of their own
 # fields points to, and what stops //lean:heap on each: module, file, type, and "passes"
-# or the reasons. scripts/heap-types.go makes this file. Do not edit it by hand.
+# or the reasons. A generic type can have more reasons: go2lean stops at that one.
+# scripts/heap-types.go makes this file. Do not edit it by hand.
 `
 
 type heapType struct{ module, file, name, why string }
@@ -60,9 +62,8 @@ func main() {
 	log.SetFlags(0)
 	update := flag.Bool("update", false, "write "+listFile)
 	flag.Parse()
-	for k, v := range map[string]string{"GOTOOLCHAIN": "go1.24.11", "GOWORK": "off"} {
-		os.Setenv(k, v)
-	}
+	os.Setenv("GOTOOLCHAIN", "go1.24.11")
+	os.Setenv("GOWORK", "off")
 	work, err := os.MkdirTemp("", "heap-types")
 	check(err)
 	defer os.RemoveAll(work)
@@ -178,17 +179,22 @@ func module(bin, dir, mod string) []heapType {
 			Name      string
 			Positions []string
 		}
+		Other    []struct{ Message, Position string }
+		Packages []struct{ Dir, Error string }
 	}
 	check(json.Unmarshal(run(dir, bin, "needs", "-json", "-all", "./..."), &rep))
+	// go2lean finds nothing in a package that it cannot load, so its types would pass.
+	for _, p := range rep.Packages {
+		if p.Error != "" {
+			log.Fatalf("%s: go2lean cannot load %s: %s", name, p.Dir, p.Error)
+		}
+	}
 	var out []heapType
 	for _, p := range places {
 		why := map[string]int{}
 		decl := fmt.Sprintf("%s:%d:", p.file, p.line)
 		use := regexp.MustCompile(`(a value|\*p) of the //lean:heap type ` + regexp.QuoteMeta(p.name) + `\b`)
 		for _, u := range rep.Unsupported {
-			if !strings.Contains(u.Name, "//lean:heap") {
-				continue
-			}
 			for _, pos := range u.Positions {
 				switch {
 				case use.MatchString(u.Name) && filepath.Dir(pos) == filepath.Dir(p.file):
@@ -196,6 +202,11 @@ func module(bin, dir, mod string) []heapType {
 				case strings.HasPrefix(pos, decl):
 					why[reason(u.Name)]++
 				}
+			}
+		}
+		for _, o := range rep.Other {
+			if strings.HasPrefix(o.Position, decl) {
+				why[reason(o.Message)]++
 			}
 		}
 		text := "passes"
