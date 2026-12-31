@@ -3,11 +3,11 @@
 # or the reasons. A generic type can have more reasons: go2lean stops at that one.
 # scripts/heap-types.go makes this file. Do not edit it by hand.
 github.com/armon/go-radix	radix.go	node	a pointer to a type that is not //lean:heap (1)
-github.com/emirpasic/gods	lists/doublylinkedlist/doublylinkedlist.go	element	an interface (1); the type any in a struct or in a named type (1)
-github.com/emirpasic/gods	lists/singlylinkedlist/singlylinkedlist.go	element	an interface (1); the type any in a struct or in a named type (1)
-github.com/emirpasic/gods	trees/avltree/avltree.go	Node	an interface (2); the type any in a struct or in a named type (1)
+github.com/emirpasic/gods	lists/doublylinkedlist/doublylinkedlist.go	element	passes
+github.com/emirpasic/gods	lists/singlylinkedlist/singlylinkedlist.go	element	passes
+github.com/emirpasic/gods	trees/avltree/avltree.go	Node	passes
 github.com/emirpasic/gods	trees/btree/btree.go	Node	a pointer to a type that is not //lean:heap (1)
-github.com/emirpasic/gods	trees/redblacktree/redblacktree.go	Node	an interface (2); the type any in a struct or in a named type (1)
+github.com/emirpasic/gods	trees/redblacktree/redblacktree.go	Node	passes
 github.com/go-chi/chi/v5	mux.go	Mux	a function value (3); a pointer to a type that is not //lean:heap (1); an interface (1); net/http.Handler (1); net/http.HandlerFunc (1); sync.Pool (1); zero value of http.Handler (1)
 github.com/go-chi/chi/v5	tree.go	node	a pointer to a type that is not //lean:heap (2); a slice in a slice, a map or a struct (1); an interface (1); the interface Routes in a struct or in a named type (1)
 github.com/google/btree	btree_generic.go	FreeListG	a generic type (1)
