@@ -68,13 +68,25 @@ order = []  # the table of #1468
 for r in rows(load("order.json")["body"]):
     if len(r) == 7 and r[0].isdigit():
         gap = re.search(r"\d+", r[3])
-        order.append(dict(name=r[1].split(" ")[0], label=re.sub(r"\s*\(#\d+\)", "", r[1]), bar=r[2], gap=int(gap[0]), used=r[4], proved=r[5].startswith("proved")))
+        order.append(dict(name=r[1].split(" ")[0], label=re.sub(r"\s*\(#\d+\)", "", r[1]), bar=r[2], gap=int(gap[0]), used=r[4], status=r[5], proved=r[5].startswith("proved")))
 kit = [c for c in order if c["name"] == "Kit"]
 libraries = [c for c in order if c["name"] != "Kit"]
 mvp, rest = ([c for c in libraries if c["bar"] == b] for b in ("MVP", "GA"))
 if len(kit) != 1 or kit[0]["bar"] != "MVP" or len(mvp) + 1 != MVP_SIZE or len(mvp) + len(rest) != len(libraries):
     die(f"#1468 has {len(mvp)} libraries for the MVP, {len(rest)} for GA and {len(kit)} rows for Kit")
 kit = kit[0]
+# A complete search counts for Kit when the theorem does not fit (#1603). The claim says what was searched.
+if kit["status"].startswith("complete search") or (kit["proved"] and "search" in kit["status"]):
+    lacks = [what for what, pattern in {
+        "'complete search, not a Lean theorem' at its start": r"^complete search, not a Lean theorem\b",
+        "the driver": r"\bdriver `\w+`",
+        "the number of nodes": r"\b[\d,]+ nodes?\b",
+        "the number of events": r"\b[\d,]+ events?\b",
+        "the number of states": r"\b[\d,]+ states?\b",
+    }.items() if not re.search(pattern, kit["status"])]
+    if lacks:
+        die(f"the status of Kit in #1468 is a search and does not say {', '.join(lacks)}")
+    kit["proved"] = True
 KIT_LEFT, KIT_GAP = (0, 0) if kit["proved"] else (1, kit["gap"])
 
 
@@ -305,7 +317,7 @@ def page(name, title, body):
 
 done = proved(mvp, NOW)
 left = [c for c in mvp if c not in done]
-kit_state = "proved" if kit["proved"] else "not done"
+kit_state = esc(kit["status"].replace("`", "")) if kit["proved"] else "not done"
 cells = "".join(f'<li class="{"on" if c in done else ""}" title="{esc(c["label"])}: {"proved" if c in done else "not yet"}"></li>' for c in mvp)
 cells += f'<li class="kit {"on" if kit["proved"] else ""}" title="Kit: {kit_state}"></li>'
 

@@ -133,9 +133,11 @@ const (
 	libraryMethod = "library"
 )
 
-// canCall tells if the names of stateUse.dynamic have the method name.
+// canCall tells if the names of stateUse.dynamic have the method name. The Error of an error
+// of the library can print a value in it: that of a *net.OpError calls the String of its
+// Addr. So a call of Error can be one of each method of fmtCalls (issue #1721).
 func canCall(dynamic map[string]bool, name string) bool {
-	return dynamic[anyMethod] || dynamic[name] || dynamic[libraryMethod] && libraryCalls[name]
+	return dynamic[anyMethod] || dynamic[name] || dynamic["Error"] && slices.Contains(fmtCalls, name) || dynamic[libraryMethod] && libraryCalls[name]
 }
 
 // addDep adds what a function of the package p of the program does, with the use o, to the
@@ -153,8 +155,9 @@ func (t *translator) addDep(u *stateUse, p *types.Package, o *stateUse) bool {
 // callsUnseen tells if a function of another package with these names in stateUse.dynamic can
 // run any method. It calls a method of an interface, and does not see each value that is in
 // it: this package can give it a value of the library, such as an *exec.Cmd, whose Run
-// calls the Write of its Stdout. The Error of an error, and what the library calls when
-// it only reads a value (libraryMethod), call only methods with such names.
+// calls the Write of its Stdout. The Error of an error calls only the methods of fmtCalls
+// (canCall), and what the library calls when it only reads a value (libraryMethod) calls
+// only methods with such names.
 func callsUnseen(dynamic map[string]bool) bool {
 	for name := range dynamic {
 		if name != "Error" && name != libraryMethod {

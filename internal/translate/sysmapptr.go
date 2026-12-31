@@ -116,17 +116,24 @@ func (sf *sysFunc) nilSlot(st *types.Struct) (int, bool) {
 	return 0, false
 }
 
-// mapPointers says that a function of the program reads a map of pointers, so
-// that each pointer to a struct can be nil.
+// mapPointers says that a function of the program reads a map of pointers, or
+// receives from a channel of pointers, so that each pointer to a struct can be
+// nil.
 func (t *translator) mapPointers(order []*ast.FuncDecl) bool {
 	found := false
+	chanPtr := func(ch ast.Expr) bool {
+		c, ok := t.info.TypeOf(ch).Underlying().(*types.Chan)
+		return ok && sysPtr(c.Elem())
+	}
 	for _, fd := range order {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.IndexExpr:
 				found = found || sysMapPtr(t.info.TypeOf(n.X))
 			case *ast.RangeStmt:
-				found = found || sysMapPtr(t.info.TypeOf(n.X))
+				found = found || sysMapPtr(t.info.TypeOf(n.X)) || chanPtr(n.X)
+			case *ast.UnaryExpr:
+				found = found || n.Op == token.ARROW && chanPtr(n.X)
 			}
 			return !found
 		})
@@ -238,6 +245,28 @@ func (sf *sysFunc) pack(e ast.Expr, ty types.Type) string {
 		out = fmt.Sprintf("(.snoc %s (.var %d))", out, base+k)
 	}
 	return out
+}
+
+// ptrTarget gives the variable l that gets a pointer to a struct from the channel
+// ch, or nil: for _, and for a place of one value, as an entry of a map.
+func (sf *sysFunc) ptrTarget(ch, l ast.Expr) types.Object {
+	id, ok := ast.Unparen(l).(*ast.Ident)
+	c, isChan := sf.t.info.TypeOf(ch).Underlying().(*types.Chan)
+	if !ok || id.Name == "_" || !isChan || !sysPtr(c.Elem()) {
+		return nil
+	}
+	return sf.obj(id)
+}
+
+// recvPtr gives the variable obj the pointer that a receive put in the local v:
+// the value of pack, and 0 from a closed channel, which is nil.
+func (sf *sysFunc) recvPtr(obj types.Object, v int, at ast.Node) {
+	if !sf.flat(obj) {
+		sf.errorf(at, "this value of a pointer to a struct in a variable of another type")
+		return
+	}
+	sf.unpack(sf.local(obj), sf.width(obj.Type()), fmt.Sprintf("(.var %d)", v), at)
+	sf.emit(at, fmt.Sprintf(".assign %d (.lit 0)", v)) // fewer states
 }
 
 // throughPointer gives the pointer that x.f and &x.f go through, or nil: p for

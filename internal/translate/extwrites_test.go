@@ -14,10 +14,10 @@ import (
 // hold only if a.Limit were 10, is rejected, and package ok, which uses
 // only the variables that no other package writes, translates. The writer of line
 // has a //line directive, and that of same is in the directory of the package
-// (issue #1366). Run with
+// (issue #1366). The writer of samename has the name of the package. Run with
 // -update to write the expected files.
 func TestExtWrites(t *testing.T) {
-	for _, pkg := range []string{"a", "b", "ok", "line", "same", "sameok"} {
+	for _, pkg := range []string{"a", "b", "ok", "line", "same", "sameok", "samename"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "extwrites", pkg)
 			var gen string

@@ -168,6 +168,16 @@ abbrev GoIO := StateT World GoM
 /-- The tick of a new call of an input. -/
 def World.fresh : GoIO Nat := modifyGet fun w => (w.tick, { w with tick := w.tick + 1 })
 
+/-- The world at the start of the init functions of the package `pkg`. It is not
+known, so a proof cannot equate an input that they read with one of another
+package, or with one that a function reads later. -/
+opaque World.init (pkg : String) : World := {}
+
+/-- The init functions of the package `pkg`, which run one time, one after the
+other, from an unknown world (issue #1578). -/
+def GoIO.runInit {α : Type} (pkg : String) (x : GoIO α) : GoM α := do
+  return (← x.run (World.init pkg)).1
+
 /-- The compiled code of a model whose Lean value is not Go's (issue #144): the
 witness of an `opaque` value that a proof does not know (`parseDurationValue`,
 `nowTime`, a trusted function), or a stand-in that the compiled model uses in

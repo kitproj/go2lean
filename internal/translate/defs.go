@@ -159,7 +159,7 @@ func (t *translator) defType(ty types.Type) (string, specKind) {
 func (t *translator) defList(ty types.Type) string {
 	if s, ok := types.Unalias(ty).(*types.Slice); ok {
 		if tn := heapPtrElem(s.Elem()); tn != nil {
-			return "_root_.List (" + t.heapRef(tn.Obj()) + ")"
+			return "_root_.List (" + t.heapRef(tn, nil) + ")"
 		}
 	}
 	return ""
@@ -244,9 +244,9 @@ func (t *translator) leanDefSig(d *leanDef) (head, result string) {
 		b.WriteString(" " + tb)
 	}
 	if t.hasState() && d.usesHeap() {
-		fmt.Fprintf(&b, " (h : %s)", t.memName())
+		fmt.Fprintf(&b, " (h : %s)", t.memIn(d.obj))
 		if d.usesOld() {
-			fmt.Fprintf(&b, " (h0 : %s)", t.memName())
+			fmt.Fprintf(&b, " (h0 : %s)", t.memIn(d.obj))
 		}
 	}
 	for i, p := range allParams(sig) {
@@ -343,6 +343,9 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		c.f.defs = append(c.f.defs, call)
 	}
 	if t.hasState() && d.usesHeap() {
+		if fn := t.funcObj(c.f.fd); t.inMemOf(fn) != t.inMemOf(d.obj) {
+			return c.errorf("%s and %s have different heaps: the nodes of a generic //lean:heap type are in the heap of the functions with its type parameters", d.obj.Name(), fn.Name())
+		}
 		h, ok := c.heap()
 		if !ok {
 			return specVal{kind: kOther}
