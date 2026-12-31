@@ -340,6 +340,35 @@ var hookParam = map[string]func(types.Type) bool{
 	"Set":  func(ty types.Type) bool { return isTypeParam(ty) || isString(ty) },
 }
 
+// hookCallers has the packages of the standard library, by the start of the path, that call a
+// method with the name on a value that they get (issue #1692). io.ReadFull does not run the Scan
+// of a type, which is for a database. A name that is not here counts for each package.
+var hookCallers = map[string][]string{
+	"Scan": {"database/sql", "fmt"}, "ScanColumn": {"database/sql"}, "Next": {"database/sql"},
+	"Exec": {"database/sql"}, "ExecContext": {"database/sql"}, "Query": {"database/sql"}, "QueryContext": {"database/sql"},
+	"ConvertValue": {"database/sql"}, "CheckNamedValue": {"database/sql"},
+	"UnmarshalJSON": {"encoding"}, "UnmarshalJSONFrom": {"encoding"}, "UnmarshalXML": {"encoding"}, "UnmarshalXMLAttr": {"encoding"}, "GobDecode": {"encoding"},
+	"UnmarshalText": {"encoding", "flag"}, "UnmarshalBinary": {"encoding", "crypto"},
+}
+
+// callsHook tells if a call of fn can run a method of the program with this name. fn is nil for a
+// function that is not known. A package that calls a method by a name that it gets, such as
+// text/template, can run each one, and so can code of another module.
+func callsHook(fn *types.Func, name string) bool {
+	callers := hookCallers[name]
+	if fn == nil || callers == nil || fn.Name() == name {
+		return true
+	}
+	path := fn.Pkg().Path()
+	if !isStdPath(path) || slices.Contains([]string{"reflect", "text/template", "html/template", "net/rpc", "net/rpc/jsonrpc"}, path) {
+		return true
+	}
+	if path == "fmt" && !strings.Contains(fn.Name(), "can") {
+		return false // Scan, Fscan, Sscanf, but not Fprintf
+	}
+	return slices.ContainsFunc(callers, func(p string) bool { return path == p || strings.HasPrefix(path, p+"/") })
+}
+
 // argUses gives what the method m can do with each argument.
 func (t *translator) argUses(m *types.Func) (out []memUse) {
 	for i := range m.Signature().Params().Len() {
@@ -407,11 +436,11 @@ func (t *translator) hookMethods() []hookMethod {
 	return out
 }
 
-// hookFor gives the hookMethods that can get memory of a value of type ty and for which bad gives
-// true: the first name, and what they do.
-func (t *translator) hookFor(ty types.Type, bad func(m hookMethod, use memUse) bool) (name string, use memUse) {
+// hookFor gives the hookMethods that a call of fn (see callsHook) can run, that can get memory of a
+// value of type ty, and for which bad gives true: the first name, and what they do.
+func (t *translator) hookFor(fn *types.Func, ty types.Type, bad func(m hookMethod, use memUse) bool) (name string, use memUse) {
 	for _, m := range t.hookMethods() {
-		if u := m.use(); bad(m, u) && (m.param == nil || t.canStore(types.NewPointer(m.param), ty, true)) {
+		if u := m.use(); bad(m, u) && callsHook(fn, m.name[strings.LastIndex(m.name, ".")+1:]) && (m.param == nil || t.canStore(types.NewPointer(m.param), ty, true)) {
 			if use |= u; name == "" {
 				name = m.name
 			}
@@ -420,11 +449,11 @@ func (t *translator) hookFor(ty types.Type, bad func(m hookMethod, use memUse) b
 	return name, use
 }
 
-// hookUse gives the use of memory of a value of type ty that the library, or a function of another
-// package, gives to a method of the program that go2lean does not know: only what the documentation
+// hookUse gives the use of memory of a value of type ty that the function fn of the library, or a
+// function of another package if fn is nil, gives to a method of the program that go2lean does not know: only what the documentation
 // of the library forbids. A Read must write its argument, and a Write must not.
-func (t *translator) hookUse(ty types.Type) memUse {
-	_, use := t.hookFor(ty, func(m hookMethod, use memUse) bool {
+func (t *translator) hookUse(fn *types.Func, ty types.Type) memUse {
+	_, use := t.hookFor(fn, ty, func(m hookMethod, use memUse) bool {
 		return use&(usedKeep|usedLater|usedHidden) != 0 || strings.HasSuffix(m.name, ".Write") && use&(usedWrite|usedAppend) != 0
 	})
 	return offsetUse(inError(use)) & methodUse
@@ -463,7 +492,7 @@ func (f *funcCtx) checkHooks() {
 			if !holdsVisible(t.typeOf(e)) || !t.takesHook(c, fn, e) {
 				continue
 			}
-			if name, _ := t.hookFor(t.typeOf(e), func(_ hookMethod, use memUse) bool { return use&usedHidden != 0 }); name != "" {
+			if name, _ := t.hookFor(fn, t.typeOf(e), func(_ hookMethod, use memUse) bool { return use&usedHidden != 0 }); name != "" {
 				what := "a call of " + fn.Name() + " in a program with the method " + name + ", which can give the memory of its argument back in an error, a function or an interface"
 				t.unsupportedFix(c, what,
 					what+": the model does not see that the error and "+types.ExprString(e)+" share memory (issue #978)",
