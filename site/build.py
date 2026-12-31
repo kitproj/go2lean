@@ -485,11 +485,13 @@ results = {}  # the directory in corpus/ -> the number of theorems, or None for 
 for line in (DATA / "nightly.txt").read_text().splitlines():
     if m := re.match(r"([\w.-]+)(?: \([^)]*\))?: (?:(FAIL)|ok\b.*?checked (\d+) theorems)", line):
         results[m[1]] = None if m[2] else int(m[3])
-if not results:
+if not results and job["conclusion"] == "success":
     die("the log of the nightly run has no corpus summary")
 
 
 def nightly_result(entry):
+    if not results:  # the summary is at the end, and a run can be cancelled before
+        return f"The {run} did not finish, so it gives no result."
     if entry not in results:
         return "The nightly run has not checked it yet."
     if results[entry] is None:
@@ -497,6 +499,7 @@ def nightly_result(entry):
     return f"The {run} checked it on main at {commit(nightly['sha'])}: {results[entry]} theorems, with no <code>sorry</code> and no axiom other than the three of Lean."
 
 
+passed = f"The {run} passed for {sum(v is not None for v in results.values())} of {len(results)} libraries. The numbers count every theorem that it checked for a library, and not only the headline theorems." if results else f"The {run} did not finish."
 sections = []
 for name in sorted(proved_at, key=lambda n: proved_at[n]):
     version, theorems, _ = corpus[name]
@@ -509,7 +512,7 @@ page("libraries.html", f"{NAME}: libraries with proofs", f"""
 <p class="lead">Each one is at a pinned version, with its code unchanged. We write the headline theorems down before the work on the proofs, and the page of a library says where that was not so.</p>
 <p class="note"><strong>Only the theorems below are proved, and not the whole library.</strong> They are about the translation of the Go code to Lean. <a href="{URL}/blob/main/docs/trust.md">What you must trust</a> says what that means.</p>
 {''.join(sections)}
-<p class="small">The {run} passed for {sum(v is not None for v in results.values())} of {len(results)} libraries. The numbers count every theorem that it checked for a library, and not only the headline theorems.</p>
+<p class="small">{passed}</p>
 <h2>Not done yet</h2><p>The gap is the number of places in the whole library that {NAME} can't translate. “Used by” is the number of public modules that import this major version, from pkg.go.dev on 31 December 2026. It is not a number of users.</p>
 {table(['Library', 'Gap', 'Used by', 'Bar'], [[f"<code>{esc(c['label'])}</code>", f"{c['gap']:,}", c['used'], bar_] for group, bar_ in ((mvp, 'MVP'), (rest, 'GA')) for c in group if c['name'] not in proved_at] + ([] if kit['proved'] else [['Kit', f"{kit['gap']:,}", kit['used'], 'MVP']]), (1, 2))}
 <p>To check the proofs yourself, run <code>make corpus</code> in a clone of the repository.</p>
