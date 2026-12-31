@@ -184,7 +184,8 @@ type bodyFlow struct {
 	// the functions whose uses it asked for.
 	pass      int
 	asked     map[*types.Func]bool
-	givesLate uint8 // of canRunLate: 1 if not, 2 if it can
+	givesLate uint8                       // of canRunLate: 1 if not, 2 if it can
+	sources   map[types.Object][]ast.Expr // valueSources, for readsHeader
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
 	recovered bool

@@ -103,6 +103,58 @@ func Other(b box, k int) int { return len(b.s[:k]) }
 //lean:trusted
 func Call(b *box) int { return Bound(b, 1, 2) }
 
+// Negated has a condition that says the opposite.
+//
+//lean:trusted
+//lean:requires false == (k >= 0 && k <= len(b.s) && k >= 0)
+func Negated(b box, k int) int { return len(b.s[:k]) }
+
+//lean:trusted
+func Expression(b *bytes.Buffer) int { return (*bytes.Buffer).Cap(b) }
+
+//lean:trusted
+func Value(b *bytes.Buffer) int { f := b.Cap; return f() }
+
+//lean:trusted
+func Interface(b *bytes.Buffer) int { var i interface{ Cap() int } = b; return i.Cap() }
+
+//lean:trusted
+func Add(b *late) int { return *(*int)(unsafe.Add(unsafe.Pointer(&b.n), 24)) }
+
+//lean:trusted
+func Again(b *late) int {
+	p := (*int)(unsafe.Pointer(b))
+	return *(*int)(unsafe.Add(unsafe.Pointer(p), 24))
+}
+
+//lean:trusted
+func Address(p *int) bool { return *(*uintptr)(unsafe.Pointer(&p)) == 0 }
+
+//lean:trusted
+func Byte(p *int) byte { return (*[8]byte)(unsafe.Pointer(&p))[0] }
+
+//lean:trusted
+func Other64(s string) bool { return (*[2]uint64)(unsafe.Pointer(&s))[0] == 0 }
+
+type pair struct {
+	n int
+	p *int
+	m int
+}
+
+type numbers struct{ a, b, c int }
+
+//lean:trusted
+func Middle(b pair) bool { return (*numbers)(unsafe.Pointer(&b)).b == 0 }
+
+//lean:trusted
+func Loop(b *late) (n int) {
+	for i := 0; i < 32; i += 8 {
+		n += *(*int)(unsafe.Add(unsafe.Pointer(b), i))
+	}
+	return n
+}
+
 //lean:trusted
 func Buffer(b *bytes.Buffer) int { return b.Cap() }
 
@@ -171,3 +223,28 @@ func Bound(b *box, j, k int) (n int) {
 //lean:trusted
 //lean:requires 0 <= k && k <= len(s)
 func BoundSlice(s []int, k int) int { return len(s[:k]) }
+
+//lean:trusted
+//lean:requires len(s) >= k && (0 <= k)
+func BoundTurned(s []int, k int) int { return len(s[:k]) }
+
+//lean:trusted
+func Last(b pair) bool { return (*numbers)(unsafe.Pointer(&b)).c == 0 }
+
+//lean:trusted
+func First(b *late) int { p := (*int)(unsafe.Pointer(b)); return *p }
+
+//lean:trusted
+func Length(b *late) int { return *(*int)(unsafe.Add(unsafe.Pointer(&b.n), 16)) }
+
+//lean:trusted
+func Float(f float64) uint64 { return *(*uint64)(unsafe.Pointer(&f)) }
+
+//lean:trusted
+func Element(b []byte) uint32 { return *(*uint32)(unsafe.Pointer(&b[0])) }
+
+//lean:trusted
+func Retyped(p *int) int { return **(**int)(unsafe.Pointer(&p)) }
+
+//lean:trusted
+func Low(b *late) byte { return unsafe.Slice((*byte)(unsafe.Pointer(&b.n)), 8)[0] }

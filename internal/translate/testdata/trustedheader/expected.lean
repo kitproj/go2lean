@@ -12,6 +12,20 @@ structure box where
   s : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type pair struct` -/
+structure pair where
+  n : Int64 := 0
+  p : (Option Int64) := none
+  m : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type numbers struct` -/
+structure numbers where
+  a : Int64 := 0
+  b : Int64 := 0
+  c : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `type part struct` -/
 structure part where
   s : (Slice UInt8) := default
@@ -268,7 +282,7 @@ abbrev Other.spec : Prop :=
 axiom Other.trusted : Other.spec
 go_spec Other.trusted
 
-/-- `func Bound(b *box, j int, k int) (n int)` (input.go:164), trusted: go2lean did not translate its body. -/
+/-- `func Bound(b *box, j int, k int) (n int)` (input.go:216), trusted: go2lean did not translate its body. -/
 opaque Bound (b : (Option box)) (j : Int64) (k : Int64) : GoM (Int64 × (Option box)) :=
   placeholder "Bound" fun _ => default
 
@@ -294,7 +308,150 @@ abbrev Call.spec : Prop :=
 axiom Call.trusted : Call.spec
 go_spec Call.trusted
 
-/-- `func Buffer(b *bytes.Buffer) int` (input.go:107), trusted: go2lean did not translate its body. -/
+/-- `func Negated(b box, k int) int` (input.go:110), trusted: go2lean did not translate its body. -/
+opaque Negated (b : box) (k : Int64) : GoIO Int64 :=
+  placeholder "Negated" fun _ => default
+
+/-- The contract of `Negated`. -/
+abbrev Negated.spec : Prop :=
+  ∀ (b : box) (k : Int64),
+    ⦃ fun _ => False ↔ (((k.toInt ≥ 0) ∧ (k.toInt ≤ (b.s.size : Int))) ∧ (k.toInt ≥ 0)) ⦄ Negated b k ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Negated` is trusted (//lean:trusted). -/
+axiom Negated.trusted : Negated.spec
+go_spec Negated.trusted
+
+/-- `func Expression(b *bytes.Buffer) int` (input.go:113), trusted: go2lean did not translate its body. -/
+opaque Expression (b : (Option Go2Lean.Buffer)) : GoIO (Int64 × (Option Go2Lean.Buffer)) :=
+  placeholder "Expression" fun _ => default
+
+/-- The contract of `Expression`. -/
+abbrev Expression.spec : Prop :=
+  ∀ (b : (Option Go2Lean.Buffer)),
+    ⦃ fun _ => True ⦄ Expression b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Expression` is trusted (//lean:trusted). -/
+axiom Expression.trusted : Expression.spec
+go_spec Expression.trusted
+
+/-- `func Value(b *bytes.Buffer) int` (input.go:116), trusted: go2lean did not translate its body. -/
+opaque Value (b : (Option Go2Lean.Buffer)) : GoIO (Int64 × (Option Go2Lean.Buffer)) :=
+  placeholder "Value" fun _ => default
+
+/-- The contract of `Value`. -/
+abbrev Value.spec : Prop :=
+  ∀ (b : (Option Go2Lean.Buffer)),
+    ⦃ fun _ => True ⦄ Value b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Value` is trusted (//lean:trusted). -/
+axiom Value.trusted : Value.spec
+go_spec Value.trusted
+
+/-- `func Interface(b *bytes.Buffer) int` (input.go:119), trusted: go2lean did not translate its body. -/
+opaque Interface (b : (Option Go2Lean.Buffer)) : GoIO (Int64 × (Option Go2Lean.Buffer)) :=
+  placeholder "Interface" fun _ => default
+
+/-- The contract of `Interface`. -/
+abbrev Interface.spec : Prop :=
+  ∀ (b : (Option Go2Lean.Buffer)),
+    ⦃ fun _ => True ⦄ Interface b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Interface` is trusted (//lean:trusted). -/
+axiom Interface.trusted : Interface.spec
+go_spec Interface.trusted
+
+/-- `func Add(b *late) int` (input.go:122), trusted: go2lean did not translate its body. -/
+opaque Add (b : (Option late)) : GoIO (Int64 × (Option late)) :=
+  placeholder "Add" fun _ => default
+
+/-- The contract of `Add`. -/
+abbrev Add.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ fun _ => True ⦄ Add b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Add` is trusted (//lean:trusted). -/
+axiom Add.trusted : Add.spec
+go_spec Add.trusted
+
+/-- `func Again(b *late) int` (input.go:125), trusted: go2lean did not translate its body. -/
+opaque Again (b : (Option late)) : GoIO (Int64 × (Option late)) :=
+  placeholder "Again" fun _ => default
+
+/-- The contract of `Again`. -/
+abbrev Again.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ fun _ => True ⦄ Again b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Again` is trusted (//lean:trusted). -/
+axiom Again.trusted : Again.spec
+go_spec Again.trusted
+
+/-- `func Address(p *int) bool` (input.go:131), trusted: go2lean did not translate its body. -/
+opaque Address (p : (Option Int64)) : GoIO Bool :=
+  placeholder "Address" fun _ => default
+
+/-- The contract of `Address`. -/
+abbrev Address.spec : Prop :=
+  ∀ (p : (Option Int64)),
+    ⦃ fun _ => True ⦄ Address p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Address` is trusted (//lean:trusted). -/
+axiom Address.trusted : Address.spec
+go_spec Address.trusted
+
+/-- `func Byte(p *int) byte` (input.go:134), trusted: go2lean did not translate its body. -/
+opaque Byte (p : (Option Int64)) : GoIO UInt8 :=
+  placeholder "Byte" fun _ => default
+
+/-- The contract of `Byte`. -/
+abbrev Byte.spec : Prop :=
+  ∀ (p : (Option Int64)),
+    ⦃ fun _ => True ⦄ Byte p ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Byte` is trusted (//lean:trusted). -/
+axiom Byte.trusted : Byte.spec
+go_spec Byte.trusted
+
+/-- `func Other64(s string) bool` (input.go:137), trusted: go2lean did not translate its body. -/
+opaque Other64 (s : GoString) : GoIO Bool :=
+  placeholder "Other64" fun _ => default
+
+/-- The contract of `Other64`. -/
+abbrev Other64.spec : Prop :=
+  ∀ (s : GoString),
+    ⦃ fun _ => True ⦄ Other64 s ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Other64` is trusted (//lean:trusted). -/
+axiom Other64.trusted : Other64.spec
+go_spec Other64.trusted
+
+/-- `func Middle(b pair) bool` (input.go:148), trusted: go2lean did not translate its body. -/
+opaque Middle (b : pair) : GoIO Bool :=
+  placeholder "Middle" fun _ => default
+
+/-- The contract of `Middle`. -/
+abbrev Middle.spec : Prop :=
+  ∀ (b : pair),
+    ⦃ fun _ => True ⦄ Middle b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Middle` is trusted (//lean:trusted). -/
+axiom Middle.trusted : Middle.spec
+go_spec Middle.trusted
+
+/-- `func Loop(b *late) (n int)` (input.go:151), trusted: go2lean did not translate its body. -/
+opaque Loop (b : (Option late)) : GoIO (Int64 × (Option late)) :=
+  placeholder "Loop" fun _ => default
+
+/-- The contract of `Loop`. -/
+abbrev Loop.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ fun _ => True ⦄ Loop b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Loop` is trusted (//lean:trusted). -/
+axiom Loop.trusted : Loop.spec
+go_spec Loop.trusted
+
+/-- `func Buffer(b *bytes.Buffer) int` (input.go:159), trusted: go2lean did not translate its body. -/
 opaque Buffer (b : (Option Go2Lean.Buffer)) : GoIO (Int64 × (Option Go2Lean.Buffer)) :=
   placeholder "Buffer" fun _ => default
 
@@ -307,7 +464,7 @@ abbrev Buffer.spec : Prop :=
 axiom Buffer.trusted : Buffer.spec
 go_spec Buffer.trusted
 
-/-- `func After(b late) bool` (input.go:110), trusted: go2lean did not translate its body. -/
+/-- `func After(b late) bool` (input.go:162), trusted: go2lean did not translate its body. -/
 opaque After (b : late) : GoIO Bool :=
   placeholder "After" fun _ => default
 
@@ -320,7 +477,7 @@ abbrev After.spec : Prop :=
 axiom After.trusted : After.spec
 go_spec After.trusted
 
-/-- `func size() int` (input.go:124), trusted: go2lean did not translate its body. -/
+/-- `func size() int` (input.go:176), trusted: go2lean did not translate its body. -/
 opaque part.size (p : part) : GoIO Int64 :=
   placeholder "part.size" fun _ => default
 
@@ -333,7 +490,7 @@ abbrev part.size.spec : Prop :=
 axiom part.size.trusted : part.size.spec
 go_spec part.size.trusted
 
-/-- `func Size(r resizer) int` (input.go:127) -/
+/-- `func Size(r resizer) int` (input.go:179) -/
 def Size (r : resizer) : GoM Int64 := do
   return 0
 
@@ -342,7 +499,7 @@ abbrev Size.spec : Prop :=
   ∀ (r : resizer),
     ⦃ True ⦄ Size r ⦃ fun _ => True ⦄
 
-/-- `func Own(n int) int` (input.go:130), trusted: go2lean did not translate its body. -/
+/-- `func Own(n int) int` (input.go:182), trusted: go2lean did not translate its body. -/
 opaque Own (n : Int64) : GoM Int64 :=
   placeholder "Own" fun _ => default
 
@@ -355,7 +512,7 @@ abbrev Own.spec : Prop :=
 axiom Own.trusted : Own.spec
 go_spec Own.trusted
 
-/-- `func Len(s []int) int` (input.go:136), trusted: go2lean did not translate its body. -/
+/-- `func Len(s []int) int` (input.go:188), trusted: go2lean did not translate its body. -/
 opaque Len (s : (Slice Int64)) : GoM Int64 :=
   placeholder "Len" fun _ => default
 
@@ -368,7 +525,7 @@ abbrev Len.spec : Prop :=
 axiom Len.trusted : Len.spec
 go_spec Len.trusted
 
-/-- `func Convert(s []byte) int` (input.go:139), trusted: go2lean did not translate its body. -/
+/-- `func Convert(s []byte) int` (input.go:191), trusted: go2lean did not translate its body. -/
 opaque Convert (s : (Slice UInt8)) : GoM Int64 :=
   placeholder "Convert" fun _ => default
 
@@ -381,7 +538,7 @@ abbrev Convert.spec : Prop :=
 axiom Convert.trusted : Convert.spec
 go_spec Convert.trusted
 
-/-- `func Same(b box) int` (input.go:144), trusted: go2lean did not translate its body. -/
+/-- `func Same(b box) int` (input.go:196), trusted: go2lean did not translate its body. -/
 opaque Same (b : box) : GoM Int64 :=
   placeholder "Same" fun _ => default
 
@@ -394,7 +551,7 @@ abbrev Same.spec : Prop :=
 axiom Same.trusted : Same.spec
 go_spec Same.trusted
 
-/-- `func Before(b late) int` (input.go:152), trusted: go2lean did not translate its body. -/
+/-- `func Before(b late) int` (input.go:204), trusted: go2lean did not translate its body. -/
 opaque Before (b : late) : GoM Int64 :=
   placeholder "Before" fun _ => default
 
@@ -407,7 +564,7 @@ abbrev Before.spec : Prop :=
 axiom Before.trusted : Before.spec
 go_spec Before.trusted
 
-/-- `func Full(b *box, k int) (n int)` (input.go:155), trusted: go2lean did not translate its body. -/
+/-- `func Full(b *box, k int) (n int)` (input.go:207), trusted: go2lean did not translate its body. -/
 opaque Full (b : (Option box)) (k : Int64) : GoM Int64 :=
   placeholder "Full" fun _ => default
 
@@ -420,7 +577,7 @@ abbrev Full.spec : Prop :=
 axiom Full.trusted : Full.spec
 go_spec Full.trusted
 
-/-- `func BoundSlice(s []int, k int) int` (input.go:173), trusted: go2lean did not translate its body. -/
+/-- `func BoundSlice(s []int, k int) int` (input.go:225), trusted: go2lean did not translate its body. -/
 opaque BoundSlice (s : (Slice Int64)) (k : Int64) : GoM Int64 :=
   placeholder "BoundSlice" fun _ => default
 
@@ -432,5 +589,109 @@ abbrev BoundSlice.spec : Prop :=
 /-- The contract of `BoundSlice` is trusted (//lean:trusted). -/
 axiom BoundSlice.trusted : BoundSlice.spec
 go_spec BoundSlice.trusted
+
+/-- `func BoundTurned(s []int, k int) int` (input.go:229), trusted: go2lean did not translate its body. -/
+opaque BoundTurned (s : (Slice Int64)) (k : Int64) : GoM Int64 :=
+  placeholder "BoundTurned" fun _ => default
+
+/-- The contract of `BoundTurned`. -/
+abbrev BoundTurned.spec : Prop :=
+  ∀ (s : (Slice Int64)) (k : Int64),
+    ⦃ ((s.size : Int) ≥ k.toInt) ∧ (0 ≤ k.toInt) ⦄ BoundTurned s k ⦃ fun _ => True ⦄
+
+/-- The contract of `BoundTurned` is trusted (//lean:trusted). -/
+axiom BoundTurned.trusted : BoundTurned.spec
+go_spec BoundTurned.trusted
+
+/-- `func Last(b pair) bool` (input.go:232), trusted: go2lean did not translate its body. -/
+opaque Last (b : pair) : GoM Bool :=
+  placeholder "Last" fun _ => default
+
+/-- The contract of `Last`. -/
+abbrev Last.spec : Prop :=
+  ∀ (b : pair),
+    ⦃ True ⦄ Last b ⦃ fun _ => True ⦄
+
+/-- The contract of `Last` is trusted (//lean:trusted). -/
+axiom Last.trusted : Last.spec
+go_spec Last.trusted
+
+/-- `func First(b *late) int` (input.go:235), trusted: go2lean did not translate its body. -/
+opaque First (b : (Option late)) : GoM Int64 :=
+  placeholder "First" fun _ => default
+
+/-- The contract of `First`. -/
+abbrev First.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ True ⦄ First b ⦃ fun _ => True ⦄
+
+/-- The contract of `First` is trusted (//lean:trusted). -/
+axiom First.trusted : First.spec
+go_spec First.trusted
+
+/-- `func Length(b *late) int` (input.go:238), trusted: go2lean did not translate its body. -/
+opaque Length (b : (Option late)) : GoM (Int64 × (Option late)) :=
+  placeholder "Length" fun _ => default
+
+/-- The contract of `Length`. -/
+abbrev Length.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ True ⦄ Length b ⦃ fun _ => True ⦄
+
+/-- The contract of `Length` is trusted (//lean:trusted). -/
+axiom Length.trusted : Length.spec
+go_spec Length.trusted
+
+/-- `func Float(f float64) uint64` (input.go:241), trusted: go2lean did not translate its body. -/
+opaque Float' (f : Float) : GoM UInt64 :=
+  placeholder "Float'" fun _ => default
+
+/-- The contract of `Float`. -/
+abbrev Float'.spec : Prop :=
+  ∀ (f : Float),
+    ⦃ True ⦄ Float' f ⦃ fun _ => True ⦄
+
+/-- The contract of `Float` is trusted (//lean:trusted). -/
+axiom Float'.trusted : Float'.spec
+go_spec Float'.trusted
+
+/-- `func Element(b []byte) uint32` (input.go:244), trusted: go2lean did not translate its body. -/
+opaque Element (b : (Slice UInt8)) : GoM UInt32 :=
+  placeholder "Element" fun _ => default
+
+/-- The contract of `Element`. -/
+abbrev Element.spec : Prop :=
+  ∀ (b : (Slice UInt8)),
+    ⦃ True ⦄ Element b ⦃ fun _ => True ⦄
+
+/-- The contract of `Element` is trusted (//lean:trusted). -/
+axiom Element.trusted : Element.spec
+go_spec Element.trusted
+
+/-- `func Retyped(p *int) int` (input.go:247), trusted: go2lean did not translate its body. -/
+opaque Retyped (p : (Option Int64)) : GoM Int64 :=
+  placeholder "Retyped" fun _ => default
+
+/-- The contract of `Retyped`. -/
+abbrev Retyped.spec : Prop :=
+  ∀ (p : (Option Int64)),
+    ⦃ True ⦄ Retyped p ⦃ fun _ => True ⦄
+
+/-- The contract of `Retyped` is trusted (//lean:trusted). -/
+axiom Retyped.trusted : Retyped.spec
+go_spec Retyped.trusted
+
+/-- `func Low(b *late) byte` (input.go:250), trusted: go2lean did not translate its body. -/
+opaque Low (b : (Option late)) : GoM (UInt8 × (Option late)) :=
+  placeholder "Low" fun _ => default
+
+/-- The contract of `Low`. -/
+abbrev Low.spec : Prop :=
+  ∀ (b : (Option late)),
+    ⦃ True ⦄ Low b ⦃ fun _ => True ⦄
+
+/-- The contract of `Low` is trusted (//lean:trusted). -/
+axiom Low.trusted : Low.spec
+go_spec Low.trusted
 
 end trustedheader
