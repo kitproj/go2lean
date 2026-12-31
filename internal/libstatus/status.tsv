@@ -99,6 +99,10 @@ context.Canceled	modelled	exact	Errors.lean:contextCanceled	Sentinel identity an
 context.DeadlineExceeded	modelled	exact	Errors.lean:contextDeadlineExceeded	Sentinel identity and message: the only value of an unexported type
 crypto/md5.New	not yet	unreviewed	HashState.lean:md5New	Owned standard hashes only, dispatch pending (#449)
 crypto/sha1.New	not yet	unreviewed	HashState.lean:sha1New	Owned standard hashes only, dispatch pending (#449)
+encoding/base64.Encoding.DecodeString	modelled	exact	Base64.lean:base64DecodeString	Direct unmodified StdEncoding only. Padded standard alphabet, decoded prefix and CorruptInputError offset
+encoding/base64.Encoding.Encode	modelled	exact	Base64.lean:base64Encode	Direct unmodified StdEncoding only. Fresh source converted from string, short destination panics
+encoding/base64.Encoding.EncodeToString	modelled	exact	Base64.lean:base64EncodeToString	Direct unmodified StdEncoding only. Padded output shorter than 2^63 bytes
+encoding/base64.Encoding.EncodedLen	modelled	exact	Base64.lean:base64EncodedLen	Direct unmodified StdEncoding only. Signed int64 length including overflow
 encoding/binary.bigEndian.AppendUint16	modelled	exact	Binary.lean:binaryBigAppendUint16	Big-endian 16-bit append in slice value model
 encoding/binary.bigEndian.AppendUint32	modelled	exact	Binary.lean:binaryBigAppendUint32	Big-endian 32-bit append in slice value model
 encoding/binary.bigEndian.AppendUint64	modelled	exact	Binary.lean:binaryBigAppendUint64	Big-endian 64-bit append in slice value model

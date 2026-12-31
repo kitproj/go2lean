@@ -1193,8 +1193,26 @@ func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 // panicValue gives the GoError of a call of panic. Its message is the text of
 // a constant string, except one that starts as StopPrefix, which run-diff
 // reads as a recursion that the model does not know.
+//
+// The model does not have the value, so nothing translates the argument. An error with a
+// function in it is an error here as it is elsewhere (errTypeProblem): a //lean:trusted
+// function can recover it, and write the memory that the function gives (issue #1419).
 func (f *funcCtx) panicValue(c *ast.CallExpr) string {
 	msg := "panic"
+	ast.Inspect(c, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		if !ok || !f.t.info.Types[e].IsValue() {
+			return true
+		}
+		if ty := f.t.typeOf(e); !types.IsInterface(ty) && f.t.isErrorType(ty) && holdsFuncOnly(ty) {
+			const what = "a panic with an error that has a function in it"
+			f.t.unsupportedFix(e, what,
+				what+": a //lean:trusted function can recover it and write the memory that the function gives, and the model does not see the write (issue #1419)",
+				"Give the error what the function gives, or a string.")
+			return false
+		}
+		return true
+	})
 	if len(c.Args) == 1 {
 		if v := f.t.info.Types[c.Args[0]].Value; v != nil && v.Kind() == constant.String {
 			if s := constant.StringVal(v); !strings.HasPrefix(s, StopPrefix) {
@@ -1508,10 +1526,10 @@ func (t *translator) checkGenericCall(c *ast.CallExpr, fn *types.Func, unused fu
 }
 
 // anyCrosses refuses a call of fn, a function of another package of the program,
-// that gives it an any or takes one from it. Each package has its own GoAny, with
-// the cases of its own types, so the model of the call would not build (issue
-// #1618). A type parameter is not an any here, also if its type argument is one:
-// its values have the GoAny of the caller. unused tells that nothing uses
+// that gives it an any or takes one from it. GoAny is one type for all packages,
+// but the checks of the String and Error methods and of shared memory do not follow
+// a value in an any into another package yet (issue #1618). A type parameter is not an any here, also if its type argument is one:
+// the other package cannot look into it. unused tells that nothing uses
 // the result with an index: its name is _, or the call is a statement.
 func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int) bool) bool {
 	if !t.isDep(fn.Pkg()) || t.opts.Defect == "any-crosses" {
@@ -1531,7 +1549,7 @@ func (t *translator) anyCrosses(c *ast.CallExpr, fn *types.Func, unused func(int
 		return false
 	}
 	t.unsupportedFix(c, "a call of a function of another package that takes or gives an any",
-		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: the model has a type for any in each package, and they are not the same (issue #1618)",
+		"a call of "+fn.Pkg().Name()+"."+funcKey(fn)+", a function of another package that "+what+" an any: go2lean does not follow the type of the value into another package yet (issue #1618)",
 		"Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.")
 	return true
 }

@@ -1,6 +1,6 @@
 // Package anyq has an any that holds a struct with a field of a package that
-// this one does not import. The model side cannot print it, and Go prints "?":
-// run-diff reports a difference, not an agreement.
+// this one does not import. The model side prints its fields, and Go prints "?", the
+// text of its trusted String: run-diff reports a difference, not an agreement.
 package anyq
 
 import "example.com/multipkg/inner"

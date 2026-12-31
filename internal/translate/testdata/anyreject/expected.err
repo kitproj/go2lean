@@ -43,5 +43,5 @@ input.go:75:11: unsupported: an assertion or a case of type interface{Timeout() 
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:76:9: unsupported: the name ok
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:85:35: unsupported: a value of type Code as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:85:35: unsupported: a value of type Code as an any: the type is or has in it Code, an error type, which has no form in an any
+    Give the any a type without it, or a basic type.
