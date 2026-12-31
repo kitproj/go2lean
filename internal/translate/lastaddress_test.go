@@ -44,6 +44,8 @@ type S struct {
 	s  *S
 	ps []*int
 	m  map[string]*int
+	l  *Lock
+	b  *strings.Builder
 }
 type Lock struct{ mu sync.Mutex }
 type G[A any] struct{ a A }
@@ -112,11 +114,11 @@ func fn(s *S, x T, n int, w time.Time) (r *T, i int) {
 		{"a method of a field", "q := x.in.Ptr(); s.p = &x; q.m = 2", ""},
 		{"a method value", "f := x.Ptr; s.p = &x; f().n = 2", ""},
 		{"a slice of a slice of an array", "q := x.arr[:][1:]; s.p = &x; q[0] = 2", ""},
-		{"the address of an element of an array of arrays", "var v [2][2]int; q := &v[1][0]; p := &v; *q = p[0][0]", ""},
+		{"the address of an element of an array of arrays", "var v [2][2]int; q := &v[1][0]; p := []*[2][2]int{&v}; *q = len(p)", ""},
 		// Go does not permit a copy of the value.
-		{"a lock", "var v Lock; v.mu.Lock(); p := &v; p.mu.Unlock()", ""},
-		{"an unused lock", "var v Lock; p := &v; p.mu.Lock()", ""},
-		{"a builder", "var v strings.Builder; p := &v; i = p.Len()", ""},
+		{"a lock", "var v Lock; v.mu.Lock(); s.l = &v; s.l.mu.Unlock()", ""},
+		{"an unused lock", "var v Lock; s.l = &v; s.l.mu.Lock()", ""},
+		{"a builder", "var v strings.Builder; s.b = &v; i = s.b.Len()", ""},
 		// Other places.
 		{"an argument", "i = arg(&n)", ""},
 		{"a field", "s.q = &x.n", ""},
