@@ -93,7 +93,8 @@ func parseModuleFiles(root string, fset *token.FileSet) []*ast.File {
 
 // walkModule calls visit for each file of the module at root (see above), with
 // its path and its name.
-func walkModule(root string, visit func(path, name string)) {
+func walkModule(root string, visit func(path, name string)) bool {
+	complete := true
 	seen := map[string]bool{}
 	var walk func(dir string)
 	walk = func(dir string) {
@@ -101,11 +102,13 @@ func walkModule(root string, visit func(path, name string)) {
 		// #740): a package in it can be imported by its path.
 		real, err := filepath.EvalSymlinks(dir)
 		if err != nil || seen[real] {
+			complete = complete && err == nil
 			return
 		}
 		seen[real] = true
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			complete = false
 			return
 		}
 		for _, e := range entries {
@@ -114,6 +117,7 @@ func walkModule(root string, visit func(path, name string)) {
 			if e.Type()&os.ModeSymlink != 0 {
 				st, err := os.Stat(path)
 				if err != nil {
+					complete = false
 					continue
 				}
 				isDir = st.IsDir()
@@ -136,6 +140,7 @@ func walkModule(root string, visit func(path, name string)) {
 		}
 	}
 	walk(root)
+	return complete
 }
 
 // isProgramFile tells if go build reads a file with this name: not a test, and

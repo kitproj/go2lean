@@ -271,7 +271,7 @@ def chart(points, label, unit, floor=0):
 
 
 def page(name, title, body):
-    nav = [("index.html", "Progress"), ("libraries.html", "Libraries with proofs"), (f"{URL}#readme", "README"),
+    nav = [("index.html", "What it is"), ("progress.html", "Progress"), ("libraries.html", "Libraries with proofs"), ("findings.html", "What we found"), (f"{URL}#readme", "README"),
            (f"{URL}/blob/main/docs/running-agents.md", "Run agents on it"), (f"{URL}/issues", "Issues")]
     links = "".join(f'<a href="{h}"{" aria-current=page" if h == name else ""}>{t}</a>' for h, t in nav)
     foot = f"Data from {date(NOW)}, {NOW:%H:%M} UTC, on main at {commit(HEAD)}. A script builds this page every night. If the date is old, the build has failed."
@@ -320,9 +320,12 @@ for r in rows(bar):
         targets[r[0]] = int(r[2][:-1])
 areas = {}
 for r in rows((ROOT / "README.md").read_text()):
-    if r[0] in targets and len(r) == 4:
+    name = re.sub(r"\[(.+?)\]\(.*?\)", r"\1", r[0])
+    if name in targets and len(r) == 3:
         share = re.search(r"([\d.]+)%", r[1])
-        areas[r[0]] = float(share[1]) if share else die(f"the README has no percentage for {r[0]}")
+        areas[name] = float(share[1]) if share else die(f"the README has no percentage for {name}")
+        if r[2] != f"{targets[name]}%":
+            die(f"#255 and the README have another target for {name}")
 if len(targets) != 8 or set(targets) != set(areas):
     die("the areas of #255 and of the README table differ")
 
@@ -390,7 +393,7 @@ if late or unknown:
     names = ", ".join(sorted(late + unknown))
     warn = f'<p class="note">The table in {issue(1468)} and <code>corpus/README.md</code> do not agree on: {esc(names)}. This page uses <code>corpus/README.md</code>.</p>'
 
-page("index.html", f"{NAME}: progress", f"""
+page("progress.html", f"{NAME}: progress", f"""
 <h1>MVP: {total} of {MVP_SIZE} proved</h1>
 <p class="lead">{len(done)} of {len(mvp)} popular Go libraries have proved headline theorems. The other project of the {MVP_SIZE} is <a href="https://github.com/kitproj/kit">Kit</a>: {kit_state}. The MVP is “useful on popular Go libraries”, and it has no promised date.</p>
 <ol class="cells" aria-hidden="true">{cells}</ol>
@@ -412,6 +415,7 @@ page("index.html", f"{NAME}: progress", f"""
 <h2>How the list changed</h2>
 <p>A harder library can leave the MVP for an easier one, with a reason. It then moves to GA.</p>
 {table(['Date', 'Change', 'Reason'], swaps)}
+<p class="small">A function that translates is not proved, and can be hard to prove.</p>
 <h2>The numbers that we count</h2>
 <h3>Open wrong translations</h3>
 <p>These are the issues with a title that starts with “Unsound”: Lean can prove something about the translation that is false in Go. The target is 0.</p>
@@ -458,4 +462,45 @@ page("libraries.html", f"{NAME}: libraries with proofs", f"""
 {table(['Library', 'Gap', 'Used by', 'Bar'], [[f"<code>{esc(c['label'])}</code>", f"{c['gap']:,}", c['used'], bar_] for group, bar_ in ((mvp, 'MVP'), (rest, 'GA')) for c in group if c['name'] not in proved_at] + ([] if kit['proved'] else [['Kit', f"{kit['gap']:,}", kit['used'], 'MVP']]), (1, 2))}
 <p>To check the proofs yourself, run <code>make corpus</code> in a clone of the repository.</p>
 """)
+# ------------------------------------------------------------ page: the findings
+
+# Only what is public: each one is an issue here with the label upstream-report.
+# A person writes the text, and the build adds the state of the issue. Do not
+# add a vulnerability (SECURITY.md).
+UP = "https://github.com/"
+FINDINGS = [  # issue, project, what happens, links to the project
+    (1590, "joho/godotenv v1.5.1", "Variable expansion has no size limit, so a short <code>.env</code> text can ask for a lot of memory. Our proof has a condition for it.", [("issue 310", "joho/godotenv/issues/310"), ("fix 311", "joho/godotenv/pull/311")]),
+    (1591, "Masterminds/semver v3.5.0", "<code>New</code> does not check the prerelease, and can make two versions that are each less than the other: <code>1.0.0-1</code> and <code>1.0.0-01</code>. The versions that <code>NewVersion</code> returns are not affected.", [("issue 338", "Masterminds/semver/issues/338"), ("fix 331", "Masterminds/semver/pull/331"), ("fix 339", "Masterminds/semver/pull/339")]),
+    (1611, "Masterminds/semver v3.5.0", "The constraints <code>&lt;=*</code>, <code>^*</code> and <code>!=*</code> compare with 0.0.0. So <code>&lt;=*</code> refuses 1.2.3. The project had fixes for all three open before our report.", [("issue 317", "Masterminds/semver/issues/317"), ("fix 316", "Masterminds/semver/pull/316"), ("fix 334", "Masterminds/semver/pull/334"), ("fix 335", "Masterminds/semver/pull/335")]),
+    (1612, "dustin/go-humanize v1.1.0", "<code>ParseBytes</code> refuses what <code>IBytes</code> writes for the largest <code>uint64</code>, <code>16 EiB</code>, because the text is rounded up. The package does not promise that this works, so the fix is a line in its documentation.", [("issue 210", "dustin/go-humanize/issues/210"), ("fix 211", "dustin/go-humanize/pull/211")]),
+    (759, "joho/godotenv v1.5.1", "<code>Unmarshal</code> does not give back each value that <code>Marshal</code> writes. A value that ends in a backslash gives an error, and <code>007</code> comes back as <code>7</code>.", []),
+    (749, "emirpasic/gods v1.18.1", "In <code>circularbuffer</code>, the value after a dequeued <code>nil</code> is lost.", []),
+    (752, "emirpasic/gods v1.18.1", "<code>IndexOf</code> of an <code>arraylist</code> can return an index past the end of the list: <code>IndexOf(nil)</code> of a list with one element gives 1.", []),
+    (755, "emirpasic/gods v1.18.1", "<code>Insert</code> of two or more values near the end of a <code>doublylinkedlist</code> with five or more values puts them in the wrong place.", []),
+    (756, "emirpasic/gods v1.18.1", "<code>Insert</code> with no values panics, for both kinds of linked list.", []),
+]
+state_of = {i["n"]: i["s"] for i in load("issues.json")}
+found = []
+for number, project, text, links in FINDINGS:
+    up = ", ".join(f'<a href="{UP}{path}">{label}</a>' for label, path in links)
+    if number not in state_of:
+        die(f"no issue #{number} for a finding")
+    where = f"With the project: {up}." if links else "Not reported to the project yet." if state_of[number] == "open" else "Our issue is closed, and says why."
+    found.append(f'<section><h3><code>{esc(project)}</code></h3><p>{text}</p><p class="small">{where} Our record: {issue(number)}.</p></section>')
+page("findings.html", f"{NAME}: what we found", f"""
+<h1>What we found on the way</h1>
+<p class="lead">To prove a theorem, you must say exactly what is true. That is how these came up: ordinary bugs in other projects, and wrong claims of our own.</p>
+<p class="note">Each one is about the version that it names, and most are small. These are good libraries, and we chose them because many people use them. A security problem goes to the project in private, and is not on this page.</p>
+<h2>In other projects</h2>{''.join(found)}
+<h2>In our own claims</h2>
+<section><h3>A theorem that was false</h3><p>We had planned to prove that <code>Compare</code> of Masterminds/semver is a total order, with no condition. The proof showed that this is false for some versions that <code>New</code> makes. We corrected the theorem. We also added the limit of 2<sup>60</sup> bytes that our theorem for go-humanize had left out.</p><p class="small">Our record: {issue(1564)}.</p></section>
+<section><h3>Wrong translations</h3><p>Sometimes the translation does not do what Go does, and Lean can prove something false. We look for these cases, and fix them before other work. {len(unsound)} were found so far, and {open_unsound(NOW)} are open. <a href="progress.html">The numbers for each day.</a></p></section>
+""")
+
+# ----------------------------------------------------------- page: the explainer
+
+text = (SITE / "explainer.html").read_text()
+for key, value in dict(NAME=NAME, REPO=REPO, URL=URL, UNSOUND=str(open_unsound(NOW)), PROVED=str(len(proved_at))).items():
+    text = text.replace("{" + key + "}", value)
+page("index.html", f"{NAME}: prove that your Go code does what you say", text)
 print(f"MVP {total}/{MVP_SIZE}, Kit {kit_state}: {span(E['mvp'])}; GA {count}: {date(E['ga'][0])} to {date(E['ga'][1])}")
