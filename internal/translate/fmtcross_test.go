@@ -46,7 +46,9 @@ func TestFmtCross(t *testing.T) {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
-			res, err := Dir(dir, Options{})
+			// Many of these packages give an any to another one, which is an error of
+			// its own (anyCrosses): the test is of the checks of its dynamic type.
+			res, err := Dir(dir, Options{Defect: "any-crosses"})
 			if err == nil {
 				gen = res.Gen
 			}
@@ -60,7 +62,7 @@ func TestFmtCross(t *testing.T) {
 // with values that go2lean does not know (issue #1048).
 func TestFmtNoModel(t *testing.T) {
 	dir := filepath.Join("testdata", "fmtcross", "origin")
-	res, err := Dir(dir, Options{})
+	res, err := Dir(dir, Options{Defect: "any-crosses"})
 	var gen string
 	if err == nil {
 		gen = res.Gen

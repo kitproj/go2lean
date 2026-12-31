@@ -54,6 +54,11 @@ type pairFlow struct {
 	sumIDs  *shareIDs
 	pass    map[*types.Var]int // the index of the running loop that each loop variable gives
 	addr    map[*types.Var]bool
+	// kept has a variable for each parameter that the caller gets back and that the
+	// body sets to nil: the value from before that, which the model keeps for the
+	// caller (keepParam). It is a name for the memory of the parameter that lives to
+	// the end of the body (issue #1624). keptOf gives the parameter of each.
+	kept, keptOf map[*types.Var]*types.Var
 	// check is nil when the body only gives its summary. quiet: the loop
 	// around has not reached its last pass.
 	check *pairCheck
@@ -87,7 +92,7 @@ func isMove(r sharePair) bool {
 
 func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *ast.FuncType, inout []int) *pairFlow {
 	fl := &pairFlow{t: t, ids: newShareIDs(), sumIDs: newShareIDs(), overs: map[ast.Stmt]*types.Var{}, noName: map[*types.Var]int{}, body: body, ghostOf: map[*types.Var]int{}, inout: map[*types.Var]bool{},
-		labels: map[string]shareState{}, nloop: map[ast.Stmt]int{}, pass: map[*types.Var]int{}, addr: map[*types.Var]bool{},
+		labels: map[string]shareState{}, nloop: map[ast.Stmt]int{}, pass: map[*types.Var]int{}, addr: map[*types.Var]bool{}, kept: map[*types.Var]*types.Var{}, keptOf: map[*types.Var]*types.Var{},
 		sum: newShareState(), used: map[*types.Func]bool{}}
 	fl.params = allParams(sig)
 	for i, p := range fl.params {
@@ -113,6 +118,16 @@ func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for _, l := range as.Lhs {
+				p := fl.setParam(l)
+				if p == nil || fl.kept[p] != nil {
+					continue
+				}
+				k := types.NewVar(p.Pos(), p.Pkg(), p.Name(), p.Type())
+				fl.kept[p], fl.keptOf[k], fl.inout[k] = k, p, true
+			}
+		}
 		if u, ok := n.(*ast.UnaryExpr); ok && u.Op == token.AND {
 			if id, _ := t.placeRoot(u.X); id != nil {
 				if v := fl.obj(id); v != nil {
@@ -123,6 +138,29 @@ func (t *translator) newPairFlow(body *ast.BlockStmt, sig *types.Signature, ft *
 		return true
 	})
 	return fl
+}
+
+// setParam gives the pointer parameter that the caller gets back and that an
+// assignment to l sets, or nil. The value is nil, or else the assignment is an error
+// of its own (checkParamWrites).
+func (fl *pairFlow) setParam(l ast.Expr) *types.Var {
+	id, ok := ast.Unparen(l).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	v, _ := fl.t.info.Uses[id].(*types.Var)
+	if v == nil || !fl.inout[v] || !slices.Contains(fl.params, v) || !isPointerType(v.Type()) {
+		return nil
+	}
+	return v
+}
+
+// paramOf gives the parameter v, or the one whose kept value v is.
+func (fl *pairFlow) paramOf(v *types.Var) *types.Var {
+	if p := fl.keptOf[v]; p != nil {
+		return p
+	}
+	return v
 }
 
 func (fl *pairFlow) obj(id *ast.Ident) *types.Var {
@@ -1274,6 +1312,12 @@ func (fl *pairFlow) set(s shareState, lhs, rhs []ast.Expr, at ast.Node) shareSta
 	}
 	dests := map[int]pairDest{}
 	for i, l := range lhs {
+		if p := fl.setParam(l); p != nil && fl.kept[p] != nil {
+			// The model keeps the first value (keepParam), so the pairs of an
+			// earlier one stay.
+			val := shareVal{leaves: []shareLeaf{{src: sharePlace{v: p}, exact: true}}}
+			s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: fl.kept[p]}}}, val.under(sumRes+"0"))
+		}
 		if d, ok := fl.dest(l); ok {
 			dests[i] = d
 		}
@@ -2088,6 +2132,9 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 	for i, p := range fl.params {
 		if fl.inout[p] {
 			param[p] = i
+			if k := fl.kept[p]; k != nil {
+				param[k] = i
+			}
 		}
 	}
 	name := func(v *types.Var) (string, bool) {
@@ -2112,7 +2159,7 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 		b, _ := name(r.b.v)
 		own := func(x, y *types.Var) bool { // a parameter, and its old value
 			g, ok := fl.ghostOf[x]
-			return ok && fl.params[g] == y
+			return ok && fl.params[g] == fl.paramOf(y)
 		}
 		r.param = fl.onlyParam(r)
 		if a[0] == '#' || b[0] == '#' || (a[0] == 'n' || b[0] == 'n') && !own(r.a.v, r.b.v) && !own(r.b.v, r.a.v) {

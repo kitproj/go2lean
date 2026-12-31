@@ -1,0 +1,28 @@
+reject.go:6:31: unsupported: a call of dep.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:8:34: unsupported: a call of dep.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:10:26: unsupported: a call of dep.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:13:7: unsupported: a call of dep.Give, a function of another package that gives an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:17:35: unsupported: a call of dep.Count, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:19:28: unsupported: a call of dep.Count, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:21:41: unsupported: a call of dep.Size, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:23:26: unsupported: a call of dep.Call, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:25:36: unsupported: a call of dep.S.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:27:30: unsupported: a call of dep.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:30:10: unsupported: a call of dep.Two, a function of another package that gives an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:34:36: unsupported: a call of dep.Give, a function of another package that gives an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:38:6: unsupported: a call of dep.Is, a function of another package that takes an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
+reject.go:39:6: unsupported: a call of dep.Give, a function of another package that gives an any: the model has a type for any in each package, and they are not the same (issue #1618)
+    Use a type parameter or a type with a name in place of any, or call it only in the bodies of functions with //lean:trusted.
