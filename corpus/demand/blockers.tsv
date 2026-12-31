@@ -65,7 +65,6 @@ github.com/spf13/cobra	Command.Execute	MVP	fmt.Sprintln	2
 github.com/spf13/cobra	Command.Execute	MVP	io.StringWriter	5
 github.com/spf13/pflag	FlagSet.Parse	GA	encoding.TextUnmarshaler	1
 github.com/spf13/pflag	FlagSet.Parse	GA	encoding.TextUnmarshaler.UnmarshalText	1
-github.com/spf13/pflag	FlagSet.Parse	GA	encoding/base64.Encoding.DecodeString	1
 github.com/spf13/pflag	FlagSet.Parse	GA	encoding/csv.NewReader	2
 github.com/spf13/pflag	FlagSet.Parse	GA	encoding/csv.Reader.Read	3
 github.com/spf13/pflag	FlagSet.Parse	GA	flag.FlagSet.Parse	1
@@ -114,5 +113,4 @@ github.com/urfave/cli/v2	App.Run	GA	text/template.Template.Parse	1
 github.com/urfave/cli/v2	App.Run	GA	time.Location	1
 github.com/urfave/cli/v2	App.Run	GA	time.ParseInLocation	1
 gopkg.in/yaml.v3	Unmarshal	MVP	encoding.TextUnmarshaler.UnmarshalText	1
-gopkg.in/yaml.v3	Unmarshal	MVP	encoding/base64.Encoding.DecodeString	1
 gopkg.in/yaml.v3	Unmarshal	MVP	reflect.StructField	1
