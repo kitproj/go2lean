@@ -280,6 +280,10 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
 
+**An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
+The result is new memory, so it is also the way to copy a slice.
+It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
+
 Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append.
 If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above).
 These are still errors: `c = append(a, b...)` where `c` is not `a` (the two slices can share memory), `a = append(a, b...)` on a slice parameter (the result can share memory with the caller's slice), unless the function is an append function for it (see below), and a name for a part of `a` that is used after the append (an append to it in Go writes the memory of `a`).
@@ -1583,6 +1587,7 @@ These models are in `lean/Go2Lean/Sys.lean`.
     So go2lean can refuse a function that is correct.
     The writer can also be a library value that calls other methods of the program than `Write`:
     `io.NewOffsetWriter(w, 0)` calls `w.WriteAt`, and a `slog` handler calls the `Level` of its options. go2lean counts each method of the program with a name that an interface in the parameters or the fields of the library has, if the program uses that function or that field.
+    If the library value has a value of the program in it, the methods of an interface that such a method gives count too, such as the `String` of the `net.Addr` that a `net.Conn` gives. A struct with no name counts as one of the library, and a field of type `any` (`tls.Certificate.PrivateKey`) counts as each method (issue #1437).
     A variable or an argument counts also if only functions with no contract use it: they have a model too.
     A program that sets `rand.Reader` cannot read it: the model of a read never panics.
   - *Code in another table of the library* (issue #1438).
@@ -1597,11 +1602,11 @@ These models are in `lean/Go2Lean/Sys.lean`.
     | `RegisterCompressor`, `RegisterDecompressor` | `archive/zip` |
     | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
     | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
-    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface |
+    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface, `http.Serve`, `http.ListenAndServe`, the methods of a `http.Server` with these names, `httptest.NewServer` |
+    | `net.DefaultResolver`, a field of a `net.Resolver` | the functions of `net` that dial, listen, look up or resolve, `net/smtp`, `net/textproto`, `net/rpc`, `log/syslog`, `crypto/tls`, `database/sql`, `http.ListenAndServe`, and what uses `http.DefaultClient` |
 
     A call of a method of an interface counts too, if a type in the table can have it: `d.Do(r)` for a `d` of the type `interface{ Do(*http.Request) (*http.Response, error) }`.
     go2lean does not see which entry the function uses.
-    It does not count `http.ListenAndServe`, `http.Serve` and `httptest.NewServer`, which run the handlers in other goroutines: a trusted function that starts a server must not have a handler that changes the state.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
@@ -1961,7 +1966,10 @@ The calendar is the proleptic Gregorian calendar, in UTC:
 `Format(layout)` is Go's scan of the layout (`nextStdChunk` and `appendFormat`) for a time in UTC, with all the elements of a layout (`2006`, `Jan`, `Monday`, `15`, `PM`, `.000`, `.999`, `Z07:00`, `-0700`, `MST` and the others), so the common layouts (`time.RFC3339`, `time.DateTime` and so on) give the text that Go gives.
 `m.String()` and `wd.String()` of a `time.Month` and a `time.Weekday` give the names.
 - **Debug text.** Use `t.UTC().String()`. The call to `UTC` sets the zone and clears the monotonic clock reading before Go formats the text.
-- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, and `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
+- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`, and `time.Date(…, loc)` does not use `loc`.
+  You must check that each `time.Time` and each `*time.Location` that a function gets is in UTC, also a parameter, a field and the result of a `//lean:trusted` function: go2lean assumes it and does not check it (issue #1313).
+  With another zone, a contract about the fields or the text of a time can be proved and be false in Go: `result == true` for `return t.In(loc).Hour() == t.UTC().Hour()` with a `loc` of Europe/Paris, or for `return t.Hour() == t.UTC().Hour()` with a `t` in that zone.
+  Call `.UTC()` before you read a field of a time that can have another zone, and give `time.Date` only `time.UTC`: with another `loc` its instant is another one too. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
 - **Parse.** `time.Parse(layout, value)` and `time.ParseDuration(s)` give `opaque` values and errors of their arguments (`parseTimeValue`, `parseTimeError`, `parseDurationValue`, `parseDurationError`). A proof knows that the same text gives the same result, and nothing else, so `run-diff` cannot compare them.
 
 - **Unix units.** `time.UnixMilli` and `time.UnixMicro` accept all `int64` counts. The methods `t.UnixMilli()` and `t.UnixMicro()` round down, also for times before the epoch. The model wraps results that exceed the `int64` range, for which Go leaves the result undefined.
@@ -2319,8 +2327,14 @@ The translator knows:
   A method `Encode`, `EncodeElement`, `Execute`, `ExecuteTemplate` or `MarshalJSON` of an interface is one too if an argument (for `MarshalJSON`, the receiver) can hold a slice, also of an interface of the program such as `interface{ Execute(args []string) error }`: a value of the library can be behind it.
   It is no input if the results of the `Marshal` are dropped, or if the body only calls methods such as `Len`, `Index` or `SetInt` on `reflect.ValueOf(s)`, in one expression.
   A trusted function that reads an input cannot give a function value: a function value of the model gives the same result for the same arguments.
-  **A proof can be false** where go2lean does not see that the body reads something of the slice that the model does not have (issue #1076):
-  `s[:n]` with `n` above `len(s)`, `bytes.Buffer.Cap`, `bytes.Buffer.Available`, and a read of the header through `unsafe.Pointer(&s)`, of a slice or of a string that the body makes from a slice (`x := unsafe.String(unsafe.SliceData(s), len(s))` and then `*(*unsafe.Pointer)(unsafe.Pointer(&x))`).
+  The same holds for the capacity and the header of a slice that the function gets (issue #1076):
+  `s[:n]` with an `n` that is not visibly at most `len(s)`, also of an element (`s[0][:2]`), of a field (`p.s[:2]`, issue #1530) and in a helper;
+  `Cap` and `Available` of a `bytes.Buffer`, `Cap` of a `strings.Builder`, and a method `Cap() int` or `Available() int` of an interface;
+  and a read through `unsafe` of the pointer or the capacity in a slice or a string, or of any pointer as a number (`*(*uintptr)(unsafe.Pointer(&p))`).
+  go2lean compares the words of the two types at the place where the pointer goes, so the length of a slice, a field next to one, and a slice that the code sees as a string are no input.
+  If it does not see what the code does with the address of a slice, that is an input too.
+  `p.s[:n:len(p.s)]` is no input: Go panics if `n` is more than the length.
+  A bound is visible too if a `//lean:requires` of the function says `n <= len(s)` or `len(p.s) >= n`, alone or with `&&`, for a parameter `n` and a slice that the body does not change.
   A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.
   Such a function is a literal that writes a variable or the memory of a variable outside it, or gives that memory away, or that uses a channel; a method value of a receiver that the method writes; a function from an interface, an error or another module; or the body of a `range` over a function that can stop the loop.
   You must check that a function of the list is used so: the environment does not change, and a method of the library does not depend on something else than its receiver and arguments.

@@ -329,6 +329,8 @@ Supported:
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
+- an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
+
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
@@ -553,7 +555,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432)), or because it reaches the program through a value of the library ([#1437](https://github.com/kitproj/go2lean/issues/1437))
+  - a call that logs, if go2lean does not see that the writer of `log` changes the state or the bytes that it gets, because the writer is of a package that imports the checked one ([#1432](https://github.com/kitproj/go2lean/issues/1432))
 
 ### Multi-package programs
 
@@ -639,12 +641,6 @@ Still to do:
 
   - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
 
-  - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
-
   - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
-
-  - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
-
-  - a write of a `*time.Location` ([#1313](https://github.com/kitproj/go2lean/issues/1313))
 
   - memory or a value that it keeps, shares, gives back or changes ([#908](https://github.com/kitproj/go2lean/issues/908), [#909](https://github.com/kitproj/go2lean/issues/909), [#911](https://github.com/kitproj/go2lean/issues/911), [#978](https://github.com/kitproj/go2lean/issues/978), [#984](https://github.com/kitproj/go2lean/issues/984), [#1534](https://github.com/kitproj/go2lean/issues/1534))
