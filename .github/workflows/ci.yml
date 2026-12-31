@@ -268,8 +268,8 @@ jobs:
           echo "lean-build: $BUILD, lean-test: $TEST"
           test "$BUILD" = success && test "$TEST" = success
 
-  # Does each module of corpus/ still translate, and does each function that
-  # translates have a proof there (issue #1651)? About half a minute, with no
+  # Does each module of corpus/ still translate, with the same functions as the
+  # proofs there (issue #1651)? About half a minute, with no
   # Lean, so it checks no proof: the nightly run does. It runs only in the
   # merge queue. It is NOT a required check: it reports, and does not stop a
   # merge.
