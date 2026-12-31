@@ -128,9 +128,8 @@ func TestLiteralFiles(t *testing.T) {
 }
 
 // TestLeanNames checks which types the Lean side can print: not a struct of a
-// package of the program that the package under test does not import, nor an
-// instance of a generic struct of another package. A struct of the standard
-// library is one that the Lean library prints.
+// package that is not one of the program (testDeps), also as a type argument. A
+// struct of the standard library is one that the Lean library prints.
 func TestLeanNames(t *testing.T) {
 	m := importMap{}
 	check := func(path, src string) *types.Package {
@@ -176,8 +175,10 @@ var (
 	No3   [2]dep.Far
 	No4   map[string]dep.Far
 	No5   struct{ F []dep.Far }
-	No6   dep.G[int]
-	No7   []dep.G[int]
+	No6   dep.G[dep.Far]
+	No7   []dep.G[[]dep.Far]
+	Yes8  dep.G[int]
+	Yes9  []dep.G[dep.S]
 )
 `)
 	lockTestPkg(t, pkg, map[string]string{"example.com/dep": "dep"})
@@ -192,8 +193,8 @@ var (
 			t.Errorf("leanNames(%s %s) = %v, want %v", name, v.Type(), got, want)
 		}
 	}
-	if n != 14 {
-		t.Errorf("%d variables, want 14", n)
+	if n != 16 {
+		t.Errorf("%d variables, want 16", n)
 	}
 }
 
