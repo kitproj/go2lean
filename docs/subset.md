@@ -959,6 +959,11 @@ Go admits each of three results, so the corpus runner classifies it `nondetermin
 The range expression can be a variable, a call, or another expression, such as a field (`range e.Data`), an element (`range ms[i]`) or, for a string, a part (`range s[1:]`):
 Go evaluates it one time, before the loop, and so does the model (issue #238).
 
+A part of a slice (`for _, x := range s[1:]`) can be the range expression also in a function that writes a slice (#1566): `for _, x := range s[1:] { out = append(out, x) }`.
+Go reads the elements from the memory of `s` at each pass, so a write of the elements of `s` in the body is an error (`s[i] = x`, `copy(s[2:], …)`, `set(s)`, or a write through another name of `s`).
+`for i := range s[1:]` reads only the length, so its body can write them.
+A part of an array (`range a[1:]`) and a part with a third bound (`range s[1:2:3]`) are errors in such a function.
+
 ## Strings
 
 A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`).

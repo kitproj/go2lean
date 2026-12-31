@@ -337,6 +337,8 @@ Supported:
 
 - a delete or an insert in a slice whose elements hold memory (`copy(s[i:], s[i+1:]); s[len(s)-1] = nil`, `copy(s[i+1:], s[i:]); s[i] = x`)
 
+- a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
+
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
