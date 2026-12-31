@@ -478,7 +478,7 @@ input.go:609:2: sync.Pool.Put has no model in go2lean dev
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=sync.Pool.Put, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+sync.Pool.Put
 input.go:624:1: unsupported: the function GetReaderNew can run code that the program registers in the standard library (log.New at input.go:671:47), and this code writes memory that other code can have: the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)
     Register code that changes only memory of its own, or do not call the library in this function.
-input.go:625:11: unsupported: a table from the pool poolReaderNew: go2lean must see that nothing else uses its memory, and line 619 has a call that gives a table to keepNew, where a function literal, a go statement or the library can still have it later
+input.go:625:11: unsupported: a table from the pool poolReaderNew: go2lean must see that nothing else uses its memory, and line 619 has a call that gives a table to keepNew, which can keep it
     See "Tables from a sync.Pool" in docs/subset.md for the uses that it knows, or put the Get in a //lean:trusted function.
 input.go:625:11: sync.Pool.Get has no model in go2lean dev
     Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.

@@ -176,6 +176,7 @@ type bodyFlow struct {
 	waited     []ast.Node           // the start of each goroutine that the body waits for
 	fresh      map[*types.Var]uint8 // see isFresh
 	escapes    map[*ast.FuncLit]int // see litRuns
+	readers    bool                 // a bytes.Reader has the memory of its slice (readerUse)
 	// given are the parameters with a function of the translated code, which writes nothing
 	// (bodyWrites), and follows the variables that gives looks at.
 	given   []*types.Var
@@ -270,7 +271,7 @@ func (t *translator) findParamUses() {
 			for i, p := range allParams(fn.Type().(*types.Signature)) {
 				// param can give less for more uses of the calls (a value that is
 				// lost is in no result), so a use stays: else this may not end.
-				if use := t.paramUses[fn][i] | b.param(p); use != t.paramUses[fn][i] {
+				if use := t.paramUses[fn][i] | b.param(p) | b.readerUse(p); use != t.paramUses[fn][i] {
 					t.paramUses[fn][i] = use
 					// nil is each method (methodUses).
 					changed[fn], changed[nil], last = pass, pass, pass
@@ -1673,7 +1674,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		return use, 0
 	case ok && r.elems && st.direct && b.elemsOpaque(e):
 		return use, result | opaqueResult
-	case ok && (r.alias || r.elems && b.keepsIn(paramType(fn, c, j), e)):
+	case ok && (r.alias || b.readers && fn.FullName() == "bytes.NewReader" || r.elems && b.keepsIn(paramType(fn, c, j), e)):
 		return use, result
 	case ok:
 		return use, 0

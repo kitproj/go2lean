@@ -2276,7 +2276,8 @@ The translator knows:
   A parameter that is an `error`, an interface of the standard library or a function can change: the model has no memory for it.
 - **A result that hides a parameter** is an error (issue #909): an `error`, a function or an interface of the standard library has no memory in the model, so go2lean would not see that another trusted function writes the parameter through it.
   This is so for each function with a parameter that it can write or share, and a result with a function or with an interface of the standard library other than `error` in it (`func F(b []byte) io.Writer { return bytes.NewBuffer(b) }`).
-  `func F(b []byte) io.Reader { return bytes.NewReader(b) }` is accepted: the list of functions that only read says that a `bytes.Reader` does not give `b` back.
+  The same holds for `func F(b []byte) io.Reader { return bytes.NewReader(b) }`: another trusted function can take the `*bytes.Reader` out again, and it reads what the caller writes in `b` later (issue #1534).
+  A `*bytes.Reader` that the function gives back is a second name for `b`. One that stays in the function is no problem, also if it gives back an error of a call that got the reader (`http.Post(url, "", bytes.NewReader(b))`).
   For an `error` it is so if the body puts the parameter in the error; and, if an error can hold the parameter, for each parameter that the body writes, gives back, or gives to a function that go2lean does not follow.
   An error can hold it if the program has an error type with a slice, a map, a pointer, a function or an interface in it, or imports a package of the standard library with an error type that has a place for the memory (`exec.ExitError` for a `[]byte`), or if the parameter has an interface, a type parameter or an error type in it.
   The same holds for another parameter that is a slice, a map or a pointer with such a value in it.
