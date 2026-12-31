@@ -27,7 +27,7 @@ inductive tree.Tag' where
 structure edge where
   label : UInt8 := 0
   node : (Option (Ref _root_.heapself.node.Tag')) := none
-  deriving Repr, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `type node struct` (`//lean:heap`: its values are in the heap) -/
 structure node where
