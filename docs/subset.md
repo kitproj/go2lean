@@ -2256,6 +2256,10 @@ The translator knows:
   If the body does not write it, say so: `//lean:ensures len(xs) == old(len(xs))` and `//lean:ensures forall i :: 0 <= i && i < len(xs) ==> xs[i] == old(xs[i])`.
 - **A result with the memory of a parameter** counts as a second name for it, so a later write of one name is an error if the other is read after it.
   Where the body, or a function of the package that it calls, has `unsafe.Pointer`, a channel, a function value (a literal, `m.Store` without a call, an iterator), `defer`, `go`, or a call of the library or through an interface that can put one argument in another (`m.Store(k, v)`), go2lean does not see which part of the parameter the result has: it takes any part of each parameter that can reach a result, and takes two results, or two parts of one, to share memory if their types can.
+- **A method of an interface of another package** (issues #1713 and #1718).
+  The interface can hold a value of any type, also one of the standard library that the other package gives.
+  So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
+  The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:

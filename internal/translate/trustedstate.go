@@ -272,6 +272,8 @@ func (t *translator) findStateUses() {
 					for key, o := range t.depModelOfPkg(p).stateUses {
 						if _, name, ok := strings.Cut(key, "."); ok && canCall(u.dynamic, name) {
 							changed = u.addFlags(o) || changed
+							// What the method calls can be a method of this package (issue #1713).
+							maps.Copy(u.dynamic, o.dynamic)
 							maps.Copy(u.hidden, o.hidden)
 							t.usesDep(u, p, o)
 						}
@@ -363,7 +365,7 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 		u.recv = t.paramUse(t.funcObj(fd), 0)
 		u.args = t.argUses(t.funcObj(fd))
 	}
-	skip := map[ast.Expr]bool{}
+	skip, called := map[ast.Expr]bool{}, map[ast.Expr]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if n == nil {
 			return true
@@ -402,8 +404,14 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 				u.calls[f] = true
 			}
 		case *ast.CallExpr:
+			called[ast.Unparen(n.Fun)] = true
 			t.argsState(u, n)
 			u.thrown = u.thrown || b.writesRecovered(n)
+		case *ast.SelectorExpr:
+			if s := t.info.Selections[n]; s != nil && s.Kind() == types.MethodVal && !called[n] {
+				// f := x.M: the call f() does not show x, so it counts here.
+				t.argsState(u, &ast.CallExpr{Fun: n})
+			}
 		case *ast.AssignStmt:
 			if slices.ContainsFunc(n.Lhs, b.outsidePlace) {
 				for _, r := range n.Rhs {
@@ -448,8 +456,8 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 	if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok && t.info.Selections[sel] != nil {
 		args = append([]ast.Expr{sel.X}, args...)
 	}
-	if fn != nil && fn.Pkg() == t.pkg {
-		fn = nil // any function of the library
+	if fn != nil && t.opaqueMethod(fn) {
+		fn = nil // any function of the library, or of a package that this one does not see
 	}
 	open := fn == nil || t.takesInterface(c)
 	for _, a := range args {
@@ -487,6 +495,14 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 			})
 		}
 	}
+}
+
+// opaqueMethod tells if fn is a method of an interface of the program that a value of the
+// standard library, or of any package of the program, can be in. For an interface of another
+// package it is always true: that package can give a *json.Decoder as a dep.Decoder.
+func (t *translator) opaqueMethod(fn *types.Func) bool {
+	recv := fn.Type().(*types.Signature).Recv()
+	return recv != nil && types.IsInterface(recv.Type()) && (t.isDep(fn.Pkg()) || t.libraryBehind(fn))
 }
 
 // canBeLibrary tells if the function value fun can be a function or a method of the
