@@ -75,6 +75,10 @@ const (
 	// usedCapIf: the same, for a bound that a //lean:requires of the function gives. It is
 	// usedCap in a body that calls the function, as nothing proves the condition there.
 	usedCapIf
+	// usedPast: the parameter has a pointer in it, and it can read with unsafe outside of the
+	// value that the pointer points to (pastValue). For the address of a field, that can be the
+	// header of a slice or an address in the same struct (issue #1674).
+	usedPast
 	// usedHook: the library can give it to a method of the program with a name of libraryHooks.
 	// A package that calls the function can have such methods that this one does not see.
 	usedHook
@@ -193,6 +197,7 @@ type bodyFlow struct {
 	asked     map[*types.Func]bool
 	givesLate uint8                       // of canRunLate: 1 if not, 2 if it can
 	sources   map[types.Object][]ast.Expr // valueSources, for readsHeader
+	past      *pastReads                  // of findPast, or nil before it ran
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
 	recovered bool
@@ -687,6 +692,9 @@ func (b *bodyFlow) param(p *types.Var) (use memUse) {
 	}
 	if !holdsVisible(p.Type()) {
 		return use
+	}
+	if b.pastValue(p) {
+		use |= usedPast
 	}
 	b.followed = p
 	for _, id := range b.uses[p] {
@@ -1574,6 +1582,9 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 			use = t.paramUse(fn, j)
 			if use&usedCapIf != 0 {
 				use = use&^usedCapIf | usedCap
+			}
+			if st.elem {
+				use &^= usedPast // the elements after it, of a slice that the caller has
 			}
 			ps := allParams(fn.Type().(*types.Signature))
 			if len(ps) > 0 && t.hidesReader(fn, ps[min(j, len(ps)-1)].Type()) && b.runsHidden(fn) {

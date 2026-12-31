@@ -2376,6 +2376,8 @@ The translator knows:
   and a read through `unsafe` of the pointer or the capacity in a slice or a string, or of any pointer as a number (`*(*uintptr)(unsafe.Pointer(&p))`).
   go2lean compares the words of the two types at the place where the pointer goes, so the length of a slice, a field next to one, and a slice that the code sees as a string are no input.
   If it does not see what the code does with the address of a slice, that is an input too.
+  A helper that gets the address of a value, also in a struct, a slice or an interface, and reads outside of that value with `unsafe` (`unsafe.Add(unsafe.Pointer(p), 16)` for a `p *int`) is an input as well, because the capacity of a slice or an address can be there (issue #1674).
+  An offset or a size that go2lean does not know counts as outside, also for a type parameter. A read of the elements of a slice or the bytes of a string does not count, and neither does a plain assignment there, which is a write.
   `p.s[:n:len(p.s)]` is no input: Go panics if `n` is more than the length.
   A bound is visible too if a `//lean:requires` of the function says `n <= len(s)` or `len(p.s) >= n`, alone or with `&&`, for a parameter `n` and a slice that the body does not change.
   A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.

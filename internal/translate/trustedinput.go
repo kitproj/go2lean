@@ -1205,11 +1205,189 @@ func (b *bodyFlow) requiresLen(s, n ast.Expr) bool {
 	return false
 }
 
+// pastValue tells if the body can read with unsafe outside of a value whose address the parameter
+// p has in it: at an offset that is not in the type of the pointer that the code starts from, or
+// that go2lean does not know. The elements of a slice and the bytes of a string are one value.
+func (b *bodyFlow) pastValue(p *types.Var) bool {
+	if !holdsPointer(p.Type()) || b.fd.Body == nil {
+		return false
+	}
+	if b.past == nil {
+		b.past = &pastReads{params: map[types.Object]bool{}}
+		b.findPast()
+	}
+	return b.past.any || b.past.params[p]
+}
+
+// pastReads has the parameters of which pastValue is true. With any it is each one that can have
+// a pointer in it: go2lean does not know where the pointer of the read comes from.
+type pastReads struct {
+	params map[types.Object]bool
+	any    bool
+}
+
+func (b *bodyFlow) findPast() {
+	t := b.t
+	reads := func(e ast.Expr, to types.Type, n int64) { // n values of type to, or -1 if n is not known
+		if b.sources == nil {
+			b.sources = t.valueSources(b.fd)
+		}
+		if b.intoElems(e, map[types.Object]bool{}) {
+			return
+		}
+		inside := func(m memPlace) bool {
+			switch {
+			case m.ty == nil || m.mod != 0 || m.off < 0 || n < 0:
+				return false
+			case sizeUnknown(m.ty) || sizeUnknown(to):
+				return m.off == 0 && n <= 1 && types.Identical(m.ty, to)
+			}
+			return m.off+n*layoutSizes.Sizeof(to) <= layoutSizes.Sizeof(m.ty)
+		}
+		if slices.ContainsFunc(t.placesOf(e, b.sources), func(m memPlace) bool { return !inside(m) }) {
+			b.pastFrom(e, map[types.Object]bool{})
+		}
+	}
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case t.info.Types[c.Fun].IsType() && isUnsafePointer(t.typeOf(c.Args[0])):
+			if b.onlySets(c) {
+				return true // *(*int)(p) = 5
+			}
+			if to, ok := t.typeOf(c).Underlying().(*types.Pointer); ok {
+				reads(c.Args[0], to.Elem(), 1)
+			} else if isTypeParam(t.typeOf(c)) {
+				reads(c.Args[0], t.typeOf(c), -1)
+			}
+		case t.isUnsafeCall(c, "Slice"), t.isUnsafeCall(c, "String"):
+			n := int64(-1)
+			if v := t.info.Types[c.Args[1]].Value; v != nil {
+				if k, ok := constant.Int64Val(constant.ToInt(v)); ok {
+					n = k
+				}
+			}
+			if el, ok := t.typeOf(c.Args[0]).Underlying().(*types.Pointer); ok {
+				reads(c.Args[0], el.Elem(), n)
+			} else {
+				reads(c.Args[0], t.typeOf(c.Args[0]), -1)
+			}
+		}
+		return true
+	})
+}
+
+// onlySets tells if the code only writes a value through the pointer e. The write counts as one
+// (usedWrite).
+func (b *bodyFlow) onlySets(e ast.Expr) bool {
+	star, ok := b.outer(e).(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	as, ok := b.outer(star).(*ast.AssignStmt)
+	return ok && as.Tok == token.ASSIGN && slices.ContainsFunc(as.Lhs, func(l ast.Expr) bool { return ast.Unparen(l) == ast.Expr(star) })
+}
+
+// intoElems tells if the pointer e, or the number e of one, points into the elements of a slice
+// or the bytes of a string.
+func (b *bodyFlow) intoElems(e ast.Expr, seen map[types.Object]bool) bool {
+	t := b.t
+	switch x := ast.Unparen(e).(type) {
+	case *ast.UnaryExpr:
+		if x.Op != token.AND {
+			return false
+		}
+		for at := ast.Unparen(x.X); ; {
+			switch y := at.(type) {
+			case *ast.IndexExpr:
+				switch t.typeOf(y.X).Underlying().(type) {
+				case *types.Slice:
+					return true
+				case *types.Array:
+					at = ast.Unparen(y.X)
+					continue
+				}
+			case *ast.SelectorExpr:
+				if s := t.info.Selections[y]; s != nil && !s.Indirect() {
+					at = ast.Unparen(y.X)
+					continue
+				}
+			}
+			return false
+		}
+	case *ast.CallExpr:
+		if t.isUnsafeCall(x, "SliceData") || t.isUnsafeCall(x, "StringData") {
+			return true
+		}
+		return (t.isUnsafeCall(x, "Add") || t.info.Types[x.Fun].IsType()) && b.intoElems(x.Args[0], seen)
+	case *ast.BinaryExpr:
+		return b.intoElems(x.X, seen) || b.intoElems(x.Y, seen)
+	case *ast.Ident:
+		o := t.info.Uses[x]
+		if seen[o] {
+			return true // the other values answer for it
+		}
+		seen[o] = true
+		vs := b.sources[o]
+		return len(vs) > 0 && !slices.ContainsFunc(vs, func(v ast.Expr) bool { return v == nil || !b.intoElems(v, seen) })
+	}
+	return false
+}
+
+// pastFrom adds the parameters that the value e can come from to b.past.
+func (b *bodyFlow) pastFrom(e ast.Expr, seen map[types.Object]bool) {
+	t := b.t
+	ast.Inspect(e, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		v, ok := t.info.Uses[id].(*types.Var)
+		if !ok || v.IsField() || seen[v] || !holdsPointer(v.Type()) && !isUintptr(v.Type()) {
+			return true
+		}
+		seen[v] = true
+		param := slices.Contains(allParams(t.funcObj(b.fd).Signature()), v)
+		if param {
+			b.past.params[v] = true
+		}
+		vs := b.sources[v]
+		b.past.any = b.past.any || !param && len(vs) == 0 // var h struct{ p *int }; h.p = q
+		for _, x := range vs {
+			if x != nil {
+				b.pastFrom(x, seen)
+			} else if !param {
+				b.past.any = true
+			}
+		}
+		return true
+	})
+}
+
+// holdsPointer tells if a value of type ty can have in it the address of a variable or a field
+// that other code has. The underlying type of a type parameter is an interface.
+func holdsPointer(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) {
+		if isHeapPtr(ty) {
+			return
+		}
+		switch ty.Underlying().(type) {
+		case *types.Pointer, *types.Interface, *types.Signature:
+			found = true
+		}
+		found = found || isUnsafePointer(ty)
+	})
+	return found
+}
+
 // showsCap tells if the trusted function fn can show the capacity of a slice that it gets
-// (usedCap).
+// (usedCap), or what is next to a value whose address it gets (usedPast).
 func (t *translator) showsCap(fn *types.Func) (shows bool) {
 	for i := range allParams(fn.Signature()) {
-		shows = shows || t.paramUse(fn, i)&usedCap != 0
+		shows = shows || t.paramUse(fn, i)&(usedCap|usedPast) != 0
 	}
 	return shows
 }
