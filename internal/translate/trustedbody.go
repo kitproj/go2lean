@@ -181,6 +181,9 @@ type bodyFlow struct {
 	pass      int
 	asked     map[*types.Func]bool
 	givesLate uint8 // of canRunLate: 1 if not, 2 if it can
+	// recovered: the body recovered the memory, so a panic gives it only to code that
+	// recovers it as the body did (writesRecovered).
+	recovered bool
 }
 
 func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
@@ -1306,6 +1309,10 @@ func (b *bodyFlow) arg(c *ast.CallExpr, e ast.Expr, st flowState, flow flowTo) (
 			case "delete", "clear", "close":
 				if i == 0 {
 					return usedWrite, 0
+				}
+			case "panic":
+				if b.recovered {
+					return 0, 0
 				}
 			}
 			return b.lost(), 0 // also panic: recover gives the value back
