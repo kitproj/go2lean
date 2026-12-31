@@ -176,6 +176,15 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"found into memory", "_, ok := nodes[\"a\"]; flag = ok"},
 		{"package map", "e := table[\"a\"]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
 		{"length of the map", "x := len(nodes); fmt.Fprintf(w, \"%d\", x)"},
+		{"path of a sum", "f, _ := os.Open(shared.key + \"x\"); f.Close()"},
+		{"path of a call", "f, _ := os.Open(clean(shared.key)); f.Close()"},
+		{"path in a section", "mu.Lock(); f, _ := os.Open(shared.key); mu.Unlock(); f.Close()"},
+		{"unused file in a section", "mu.Lock(); _, _ = os.Open(shared.key); mu.Unlock()"},
+		{"path of a copied text", "x := shared.key; f, _ := os.Open(x); f.Close()"},
+		{"path of an element", "f, _ := os.Open(names[0]); f.Close()"},
+		{"path of a package variable", "f, _ := os.Open(root); f.Close()"},
+		{"create the file of a node", "f, _ := os.Create(shared.key); f.Close()"},
+		{"stat of captured memory", "_, _ = os.Stat(shared.key)"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -191,6 +200,8 @@ import "sync"
 type sharedState struct { rw sync.RWMutex; n int; name text; p *int; xs []int; key string }
 var table map[string]*sharedState
 func use(*sharedState) { status++ }
+var root string
+func clean(s string) string { status++; return s }
 var file *os.File
 var scan *bufio.Scanner
 func split(d []byte, end bool) (int, []byte, error) { status++; return 0, nil, nil }
@@ -222,6 +233,8 @@ func Run() {
 	all := make(chan *sharedState)
 	flag := false
 	_, _, _ = nodes, all, flag
+	names := []string{"x"}
+	_ = names
 	var mu sync.Mutex
 	mu.Lock()
 	mu.Unlock()

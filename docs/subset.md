@@ -2555,7 +2555,7 @@ It does not look at the `init` functions of the standard library.
     It can set constant headers, write constant text with `w.Write` or `fmt.Fprintf`, call `http.Error` with a constant error status, flush with `w.(http.Flusher).Flush()`, in this form only (a flusher in a variable is an error), and serve a regular file with `http.ServeFile(w, r, "path")`.
     It can test a file with `os.Stat("path")`, whose error can be nil or not each time.
     It can read a file: `f, err := os.Open("path")` for a regular file, `f.Close()`, also with `defer`, `_, err := f.Seek(…)` with constants, `s := bufio.NewScanner(f)`, `for s.Scan() { … }`, `x := s.Text()` and `err := s.Err()`.
-    Each path is a constant, and the lines and the errors are unknown.
+    A path is a constant. The path of `os.Open` can also be memory that the handler captures, or a field of a node (see below), and must then name a regular file too. The lines and the errors are unknown.
     It can loop with `for { … }` (no condition), and use `break` and `continue` with no label.
     It can wait with `<-r.Context().Done()` and `<-time.After(d)` for a constant `d`, as a statement or as the cases of a `select`, also with a `default`; any case can run each time.
     `x := r.PathValue("name")` gives a text, as `s.Text()` does, that the handler can write, and that it cannot assign, test or use as a path.

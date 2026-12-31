@@ -218,7 +218,7 @@ func (h *sysHTTPHandler) fresh(s *ast.AssignStmt) bool {
 }
 
 // open matches f, err := os.Open("path") with a new f, and rejects a path that
-// is not a constant. The
+// is not a constant or captured memory (httpHandlerReads.path). The
 // file is only read. Its methods give an error if f is nil, and do not panic.
 func (h *sysHTTPHandler) open(s *ast.AssignStmt) bool {
 	if s.Tok != token.DEFINE || len(s.Lhs) != 2 || len(s.Rhs) != 1 {
@@ -233,9 +233,9 @@ func (h *sysHTTPHandler) open(s *ast.AssignStmt) bool {
 	if f == nil || !h.setErr(s, s.Lhs[1], c) {
 		return false
 	}
-	if !h.constText(c.Args[0]) {
+	if !h.constText(c.Args[0]) && h.reads.path(s) == nil {
 		// Go on with f, so that its uses are no errors of their own.
-		h.errorf(c.Args[0], "this HTTP handler statement (os.Open of a path that is not a constant)")
+		h.errorf(c.Args[0], "this HTTP handler statement (os.Open of a path that is not a constant or captured memory)")
 	}
 	h.files[f] = true
 	return true
@@ -501,7 +501,7 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 		if i > 0 && nonnil != nil && h.assigns(list[i-1], nonnil) {
 			nonnil = nil
 		}
-		if r := h.reads.read(list[i:]); r != nil && h.keys(r) {
+		if r := h.reads.read(list[i:]); r != nil && r.path == nil && h.keys(r) {
 			// The goroutine of the reads does it (syshttpreads.go).
 			for _, v := range r.values {
 				if v.Type().Underlying().(*types.Basic).Info()&types.IsString != 0 {
