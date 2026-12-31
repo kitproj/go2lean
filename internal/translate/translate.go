@@ -670,6 +670,7 @@ type translator struct {
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed
+	pages      map[types.Object]bool  // the embedded files that HTTP handlers write (syshttppage.go)
 	httpJSON   *httpJSON              // the calls of json.Marshal in HTTP handlers (syshttpjson.go)
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)

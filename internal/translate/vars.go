@@ -64,6 +64,9 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			if t.stateRejected[vs] {
 				continue // findStateVars gave the error
 			}
+			if embedded[vs] && t.httpPages()[t.info.Defs[vs.Names[0]]] {
+				continue // only an HTTP handler writes it (syshttppage.go)
+			}
 			if embedded[vs] {
 				t.unsupported(vs, "a package-level variable with a //go:embed line (its value is a file)")
 				continue
