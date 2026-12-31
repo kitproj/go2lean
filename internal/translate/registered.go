@@ -18,7 +18,7 @@ import (
 
 // library is a set of the parts of the standard library that keep code of the
 // program and run it in a call that has a model.
-type library uint8
+type library uint16
 
 const (
 	logOutput  library = 1 << iota // log.Print and log.Writer: the writer, or the handler of slog.SetDefault
@@ -57,7 +57,7 @@ func registrarOf(fn *types.Func) library {
 	if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
 		return registrarMethods[fn.Name()+" "+sigKey(sig)]
 	}
-	return registrars[fn.FullName()]
+	return registrars[fn.FullName()] | tableRegistrars[fn.FullName()]
 }
 
 // libraryOf gives the library of a package with one of the registrars, or with a
@@ -103,6 +103,9 @@ type registered struct {
 func (t *translator) runsLibrary(id *ast.Ident) library {
 	switch o := t.info.Uses[id].(type) {
 	case *types.Func:
+		if lib := tableRuns(o); lib != 0 {
+			return lib
+		}
 		lib, starts := libraryOf(o.Pkg()), []string{"Print", "Fatal", "Panic", "Output", "Writer", "Debug", "Info", "Warn", "Error", "Log"}
 		if lib&flagValues != 0 {
 			starts = []string{"Parse", "Set", "PrintDefaults", "Output"}
@@ -159,17 +162,24 @@ func (t *translator) usesFuncs(u *stateUse, e ast.Expr, skip map[ast.Expr]bool) 
 // types of the names that the package uses.
 type libraryGets struct {
 	methods map[string]bool // the names of the methods of an interface that such code gets
+	given   map[string]bool // those of an interface that such a method gives: the net.Addr of a net.Conn
 	funcs   bool            // it can set a field that has a function, such as slog.HandlerOptions.ReplaceAttr
 }
 
 // findLibraryGets finds the libraryGets of the package. A value with the type io.Writer
 // does not show it: the Write of a cipher.StreamWriter runs the Encrypt of a cipher.Block.
 func (t *translator) findLibraryGets() *libraryGets {
-	g := &libraryGets{methods: map[string]bool{}}
+	g := &libraryGets{methods: map[string]bool{}, given: map[string]bool{}}
 	outside := func(o types.Object) bool { return o.Pkg() != nil && o.Pkg() != t.pkg && !t.isDep(o.Pkg()) }
 	seen := map[types.Type]bool{}
+	depth := 0
 	var gets func(ty types.Type)
 	gets = func(ty types.Type) {
+		if u, ok := ty.Underlying().(*types.Interface); ok && depth > 0 {
+			for m := range u.Methods() {
+				g.given[m.Name()] = true
+			}
+		}
 		if seen[ty] {
 			return
 		}
@@ -178,6 +188,9 @@ func (t *translator) findLibraryGets() *libraryGets {
 		case *types.Interface:
 			for m := range u.Methods() {
 				g.methods[m.Name()] = true
+				depth++
+				gets(m.Type())
+				depth--
 			}
 		case *types.Signature:
 			gets(u.Results())
@@ -192,9 +205,12 @@ func (t *translator) findLibraryGets() *libraryGets {
 			gets(u.Elem())
 		}
 	}
-	setsVar := func(v *types.Var) {
-		if outside(v) && (v.IsField() || types.IsInterface(v.Type())) {
+	setsVar := func(v *types.Var, in bool) {
+		if in && (v.IsField() || types.IsInterface(v.Type())) {
 			gets(v.Type())
+			if u, ok := v.Type().Underlying().(*types.Interface); ok && v.IsField() && u.NumMethods() == 0 {
+				g.methods[anyMethod] = true // tls.Certificate.PrivateKey: the library asserts its type
+			}
 			// No value of flag or sync is a writer or a handler.
 			g.funcs = g.funcs || holdsFuncValue(v.Type()) && v.Pkg().Path() != "flag" && v.Pkg().Path() != "sync"
 		}
@@ -206,25 +222,39 @@ func (t *translator) findLibraryGets() *libraryGets {
 				gets(o.Signature().Params())
 			}
 		case *types.Var:
-			setsVar(o)
+			setsVar(o, outside(o))
 		}
 	}
+	named := map[ast.Expr]bool{} // the types of the type declarations
 	for _, f := range t.files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			unnamed := false // it sets fields and does not name them
+			var ty types.Type
 			switch n := n.(type) {
 			case *ast.CompositeLit:
+				ty = t.typeOf(n)
 				if len(n.Elts) > 0 {
 					_, keyed := n.Elts[0].(*ast.KeyValueExpr)
 					unnamed = !keyed
 				}
 			case *ast.CallExpr:
-				unnamed = t.info.Types[n.Fun].IsType()
+				if unnamed = t.info.Types[n.Fun].IsType(); unnamed {
+					ty = t.typeOf(n)
+					if p, ok := ty.Underlying().(*types.Pointer); ok {
+						ty = p.Elem() // (*slog.HandlerOptions)(&cfg{…})
+					}
+				}
+			case *ast.TypeSpec:
+				named[ast.Unparen(n.Type)] = true
+			case *ast.StructType:
+				// A value of a struct with no name can become one of the library with no conversion.
+				ty, unnamed = t.typeOf(n), !named[n]
 			}
 			if unnamed {
-				if st, ok := t.typeOf(n.(ast.Expr)).Underlying().(*types.Struct); ok {
+				if st, ok := ty.Underlying().(*types.Struct); ok {
+					_, noName := types.Unalias(ty).(*types.Struct)
 					for v := range st.Fields() {
-						setsVar(v)
+						setsVar(v, noName || outside(v))
 					}
 				}
 			}
@@ -241,6 +271,7 @@ func (t *translator) programGets() *libraryGets {
 		for _, p := range t.programImports() {
 			g := t.depFactsOf(p).gets
 			maps.Copy(t.gets.methods, g.methods)
+			maps.Copy(t.gets.given, g.given)
 			t.gets.funcs = t.gets.funcs || g.funcs
 		}
 	}
@@ -302,7 +333,7 @@ func (t *translator) registers() bool {
 			}
 		case *types.Var:
 			// flag.Usage = f, rand.Reader = r, *log.Default() = *l
-			if o.Pkg() != t.pkg && isGlobalVar(o) && libraryOf(o.Pkg()) != 0 {
+			if o.Pkg() != t.pkg && (isGlobalVar(o) && libraryOf(o.Pkg()) != 0 || tableOf(o) != 0) {
 				return true
 			}
 		}
@@ -336,6 +367,13 @@ func (t *translator) findRegistered() {
 	add := func(b *bodyFlow, lib library, name string, at ast.Node, values []ast.Expr) {
 		r := &registered{lib: lib, at: name + " at " + t.filePos(at.Pos()), use: newStateUse()}
 		w := &regWalk{t: t, b: b, r: r}
+		for table, names := range tableCalls {
+			if lib&table != 0 {
+				for _, n := range names {
+					r.use.dynamic[n] = true
+				}
+			}
+		}
 		for _, v := range values {
 			w.value(v)
 		}
@@ -483,7 +521,7 @@ func (t *translator) registrar(id *ast.Ident, stack []ast.Node, add func(lib lib
 		}
 		add(lib, o.FullName(), nil)
 	case *types.Var:
-		lib := libraryOf(o.Pkg())
+		lib := libraryOf(o.Pkg()) | tableOf(o)
 		if lib == 0 || o.Pkg() == t.pkg || !isGlobalVar(o) && !(o.IsField() && holdsCode(o.Type())) {
 			return
 		}
@@ -498,7 +536,7 @@ func (t *translator) placeLibrary(e ast.Expr) (lib library) {
 	ast.Inspect(e, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
 			if v, ok := t.info.Uses[id].(*types.Var); ok && v.Pkg() != t.pkg {
-				lib |= libraryOf(v.Pkg())
+				lib |= libraryOf(v.Pkg()) | tableOf(v)
 			}
 		}
 		if x, ok := n.(ast.Expr); ok && t.typeOf(x) != nil {
@@ -507,7 +545,7 @@ func (t *translator) placeLibrary(e ast.Expr) (lib library) {
 				ty = types.Unalias(p.Elem())
 			}
 			if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != t.pkg {
-				lib |= libraryOf(n.Obj().Pkg())
+				lib |= libraryOf(n.Obj().Pkg()) | tableOf(n.Obj())
 			}
 		}
 		return true
@@ -644,6 +682,9 @@ func (w *regWalk) value(e ast.Expr) {
 				if _, ok := t.typeOf(a).Underlying().(*types.Slice); ok {
 					w.r.mem = append(w.r.mem, t.typeOf(a)) // bytes.NewBuffer(b)
 				}
+			}
+			if len(w.r.use.calls) > 0 {
+				maps.Copy(w.r.use.dynamic, t.programGets().given)
 			}
 			return
 		} else if fn != nil && t.otherModule(fn.Pkg()) {
@@ -903,8 +944,12 @@ func (f *funcCtx) checkRegistered() {
 			continue
 		}
 		what := "the function " + f.fd.Name.Name + " can run code that the program registers in the standard library, and this code " + r.why
+		why := "the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)"
+		if r.lib&u.runs&allTables != 0 {
+			why = "no contract shows this change (issue #1438)"
+		}
 		t.unsupportedFix(f.fd, what,
-			"the function "+f.fd.Name.Name+" can run code that the program registers in the standard library ("+r.at+"), and this code "+r.why+": the model of log.Print, flag.Parse and crypto/rand.Reader runs no code of the program (issue #1399)",
+			"the function "+f.fd.Name.Name+" can run code that the program registers in the standard library ("+r.at+"), and this code "+r.why+": "+why,
 			"Register code that changes only memory of its own, or do not call the library in this function.")
 		return
 	}

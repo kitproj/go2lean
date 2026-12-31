@@ -24,7 +24,7 @@ type sysHTTPProgram struct {
 	// The goroutine of the reads of a handler, and the set of these
 	// (syshttpreads.go).
 	requests map[*ast.FuncLit]*ast.FuncLit
-	reads    map[*ast.FuncLit]bool
+	reads    map[*ast.FuncLit][][]*httpRun
 }
 
 type sysHTTPServer struct {
@@ -46,7 +46,7 @@ func (t *translator) httpServers(order []*ast.FuncDecl) sysHTTPProgram {
 	p := sysHTTPProgram{
 		setup: map[ast.Stmt]*sysHTTPServer{}, calls: map[*ast.CallExpr]*sysHTTPServer{},
 		servers: map[types.Object]bool{}, addresses: map[*ast.SelectorExpr]types.Object{},
-		requests: map[*ast.FuncLit]*ast.FuncLit{}, reads: map[*ast.FuncLit]bool{},
+		requests: map[*ast.FuncLit]*ast.FuncLit{}, reads: map[*ast.FuncLit][][]*httpRun{},
 	}
 	for _, fd := range order {
 		if fd.Body == nil {
