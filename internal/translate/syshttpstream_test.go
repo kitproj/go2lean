@@ -48,6 +48,7 @@ func Run() {
 	}
 	for _, tc := range []struct{ name, send, program, store string }{
 		{"no default", strings.Replace(send, "default: ", "", 1), "", store},
+		{"receive for the default", strings.Replace(send, "default: ", "case <-ints: ", 1), "", store},
 		{"send with no select", `streams.Range(func(key, value any) bool { value.(chan *node) <- e; return true })`, "", store},
 		{"code in the default", strings.Replace(send, "default: ", "default: f++ ", 1), "", store},
 		{"code after a send", strings.Replace(send, "- e: ", "- e: f++; ", 1), "", store},
@@ -75,7 +76,7 @@ func Run() {
 		{"range in a handler", send, "", `streams.Store(id, stream); ` + strings.Replace(send, "- e", "- &node{}", 1)},
 		{"store of another value", send, "", `streams.Store(id, 1)`},
 		{"store of another type", send, "", `streams.Store(id, make(chan int))`},
-		{"stream of another type", send, "", `streams.Store(id, stream); other := make(chan int, 1); streams.Store(2, other)`},
+		{"stream of another type", send, "", `other := make(chan int, 1); streams.Store(2, other); streams.Store(id, stream)`},
 		{"store of a named type", send, "", `streams.Store(id, named(stream))`},
 		{"store of a new channel", send, "", `streams.Store(id, make(chan *node))`},
 		{"store with a key that can panic", send, "", `streams.Store([]int{1}, stream)`},
