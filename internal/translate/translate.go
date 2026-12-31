@@ -870,6 +870,7 @@ type translator struct {
 	waiting      map[*types.Func]string      // of canWait
 	acquireGiven map[*types.Func]acquireFrom // of acquiresGiven
 	syncGiven    map[*types.Func]acquireFrom // of givesSync
+	wordLoads    uint8                       // of loadsWords: 0 is not known, 1 yes, 2 no
 	zeroVars     map[types.Object]bool       // the variables of valueSources that start with their zero value
 	steppedVars  map[types.Object]bool       // those with u += n
 	textWrites   map[ast.Expr]bool           // of findTextBytes

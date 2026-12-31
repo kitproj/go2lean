@@ -2222,8 +2222,9 @@ The translator knows:
   This is so for a `Lock` or a `Load` of what the body does not make itself, a use of a channel that comes from another place (also `ctx.Done()`), and a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, in the body or in a function of the program that it calls.
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
   In the functions that a trusted function calls, also in another package, go2lean does not ask which form the wait has: each use of a package-level variable that can hold a mutex, a channel, a context, a function or an interface with one of them counts, and so does a mutex or the like that the trusted function gives to one that acquires it.
-  A comparison with `nil`, `len`, an assignment to the variable, and an unexported `var now = time.Now` that nothing changes do not count.
-  An interface counts, since another package can put a type of its own in it, unless the variable is unexported and gets only values whose type go2lean sees, or the interface has an unexported method.
+  A comparison with `nil`, `len`, an assignment of `nil` to the variable, and an unexported `var now = time.Now` that nothing changes do not count.
+  An interface counts, since another package can put a type of its own in it, unless the variable is unexported and gets only values whose type go2lean sees, or the interface has only unexported methods.
+  A pointer to an integer counts as a mutex does if a function of the program uses a function such as `atomic.LoadInt32`.
   Something that the body makes and gives to other code through such a variable (`cur.Store(&c)`) counts too.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).

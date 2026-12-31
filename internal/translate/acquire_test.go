@@ -174,7 +174,19 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var cur atomic.Pointer[context.CancelFunc]\n\n" + tr + "func h() { c, cancel := context.WithCancel(context.Background()); cur.Store(&cancel); for c.Err() == nil { } }", true},
 		{"var f = (*atomic.Pointer[chan int]).Store\n\nvar cur atomic.Pointer[chan int]\n\n" + tr + "func h() { c := make(chan int); f(&cur, &c); <-c }", true},
 		{"var cur atomic.Pointer[chan int]\n\n" + tr + "func h() { c := make(chan int); f := cur.Store; f(&c); <-c }", true},
+		{"var cur atomic.Pointer[int32]\n\n" + tr + "func h() { p := new(int32); cur.Store(p); for atomic.LoadInt32(p) == 0 { } }", true},
+		{"type W struct{ n int32 }\n\nvar cur sync.Map\n\nfunc pub(w *W) { cur.Store(1, w) }\n\n" + tr + "func h() { w := &W{}; pub(w); for atomic.LoadInt32(&w.n) == 0 { } }", true},
+		{"var r struct{ p *int32; f int32 }\n\n" + tr + "func h() { p := new(int32); r.p = p; atomic.StoreInt32(&r.f, 1); for atomic.LoadInt32(p) == 0 { } }", true},
+		{"var r struct{ p unsafe.Pointer }\n\n" + tr + "func h() { p := new(int32); atomic.StorePointer(&r.p, unsafe.Pointer(p)); for atomic.LoadInt32(p) == 0 { } }", true},
+		{"var r struct{ p unsafe.Pointer }\n\n" + tr + "func h() { w := &sync.WaitGroup{}; w.Add(1); atomic.StorePointer(&r.p, unsafe.Pointer(w)); w.Wait() }", true},
+		{"type S struct{ ready *int32 }\n\ntype T struct{ s *S }\n\nvar s = &S{new(int32)}\n\n" + tr + "func h() { t := &T{}; t.s = s; for atomic.LoadInt32(t.s.ready) == 0 { } }", true},
+		{"type S struct{ ready *int32 }\n\ntype T struct{ s *S }\n\nvar s = &S{new(int32)}\n\nfunc New() *T { t := &T{}; t.s = s; return t }\n\n" + tr + "func h() { t := New(); for atomic.LoadInt32(t.s.ready) == 0 { } }", true},
+		{"type T struct{ p *int32 }\n\nvar n struct{ x int32 }\n\n" + tr + "func h() { t := &T{}; t.p = &n.x; for atomic.LoadInt32(t.p) == 0 { } }", true},
+		{"var ws []*int32\n\n" + tr + "func h() { c := append([]*int32(nil), ws...); for atomic.LoadInt32(c[0]) == 0 { } }", true},
+		{"var ws []*int32\n\n" + tr + "func h() { c := make([]*int32, 1); copy(c, ws); for atomic.LoadInt32(c[0]) == 0 { } }", true},
+		{"var a [2]int32\n\ntype T struct{ s []int32 }\n\n" + tr + "func h() { t := &T{}; t.s = a[:]; for atomic.LoadInt32(&t.s[0]) == 0 { } }", true},
 		// An interface with a type of another package.
+		{"type B interface{ block(); Wait2() }\n\ntype X struct{}\n\nfunc (X) block() {}\n\nfunc (X) Wait2() {}\n\nvar b B\n\nfunc Set(x B) { b = x }\n\n" + tr + "func h() { b.Wait2() }", true},
 		{"type B interface{ Block() }\n\nvar b B\n\nfunc Set(x B) { b = x }\n\n" + tr + "func h() { b.Block() }", true},
 		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\nvar X B = E{}\n\n" + tr + "func h() { X.Block() }", true},
 		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\nfunc mk() B { return E{} }\n\nvar b = mk()\n\n" + tr + "func h() { b.Block() }", true},
@@ -184,6 +196,9 @@ func TestAcquiresPackage(t *testing.T) {
 		{"var out io.Writer = os.Stdout\n\nfunc Set(w io.Writer) { out = w }\n\n" + tr + "func h() { out.Write(nil) }", true},
 		{"var l = list.New()\n\n" + tr + "func h() { l.Front().Value.(func())() }", true},
 		// accepted
+		{"var s = struct{ n *int }{new(int)}\n\n" + tr + "func h() { t := s; println(*t.n) }", false},
+		{"var f func()\n\nvar n int\n\n" + tr + "func h() { f = nil; n = 2 }", false},
+		{"var typ = reflect.TypeOf(1)\n\n" + tr + "func h() { println(typ.String()) }", false},
 		{"type S struct{ m map[int]int; mu sync.Mutex }\n\nfunc New() (*S, error) { return &S{m: map[int]int{}}, nil }\n\nfunc (s *S) Set(k int) { s.mu.Lock(); s.m[k] = k; s.mu.Unlock() }\n\n" + tr + "func h() { s, err := New(); if err != nil { return }; s.Set(1) }", false},
 		{"var out io.Writer = os.Stdout\n\n" + tr + "func h() { out.Write(nil) }", false},
 		{"type B interface{ Block() }\n\ntype E struct{}\n\nfunc (E) Block() {}\n\ntype D struct{}\n\nfunc (D) Block() {}\n\nvar b B = E{}\n\nfunc Use() { b = D{} }\n\n" + tr + "func h() { b.Block() }", false},
@@ -218,7 +233,7 @@ func TestAcquiresPackage(t *testing.T) {
 	} {
 		code := strings.ReplaceAll(strings.ReplaceAll(c.code, tr, ""), "func h()", "func H()")
 		src := "package sig\n\n"
-		for _, path := range []string{"container/list", "context", "errors", "fmt", "io", "log", "net/http", "os", "regexp", "sort", "sync", "sync/atomic", "time", "weak"} {
+		for _, path := range []string{"container/list", "context", "errors", "fmt", "io", "log", "net/http", "os", "reflect", "regexp", "sort", "sync", "sync/atomic", "time", "unsafe", "weak"} {
 			if strings.Contains(c.code, path[strings.LastIndex(path, "/")+1:]+".") {
 				src += "import \"" + path + "\"\n\n"
 			}

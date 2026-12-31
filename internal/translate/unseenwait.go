@@ -111,12 +111,12 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 			// cur.Store(&c) is one that it can use, and mu.RLocker() is the mutex.
 			c, ok := call.(*ast.CallExpr)
 			return !ok || c.Fun != ast.Expr(p) || p.Sel.Name == "RLocker" || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
-				return t.typeOf(a) != nil && t.holdsSync(t.typeOf(a))
+				return t.typeOf(a) != nil && t.holdsShared(t.typeOf(a))
 			})
 		}
 	case *ast.AssignStmt:
-		if p.Tok == token.ASSIGN && slices.Contains(p.Lhs, place) {
-			return false
+		if i := slices.Index(p.Lhs, place); p.Tok == token.ASSIGN && i >= 0 && len(p.Lhs) == len(p.Rhs) && isNil(t.info, p.Rhs[i]) {
+			return false // another value is one that other code can then use too
 		}
 	case *ast.BinaryExpr:
 		if isNil(t.info, p.X) || isNil(t.info, p.Y) {
@@ -132,10 +132,55 @@ func (t *translator) takesSync(v *types.Var, stack []ast.Node) bool {
 			return false
 		}
 		if tys, ok := t.valueTypes(v); ok && types.IsInterface(ty) {
-			return slices.ContainsFunc(tys, t.holdsSync)
+			return slices.ContainsFunc(tys, t.holdsShared)
 		}
 	}
-	return t.holdsSync(ty)
+	if t.holdsShared(ty) {
+		return true
+	}
+	// The address of a word (p := &s.ready), other than for atomic.StoreInt32(&s.ready, 1).
+	// acquiresHere looks at atomic.LoadInt32(&s.ready).
+	switch p := parent.(type) {
+	case *ast.UnaryExpr:
+		if c, ok := call.(*ast.CallExpr); ok && p.Op == token.AND {
+			if fn := t.callee(c); fn != nil && pathOf(fn) == "sync/atomic" {
+				return false
+			}
+		}
+		return p.Op == token.AND && t.holdsShared(types.NewPointer(ty))
+	case *ast.SliceExpr:
+		return t.holdsShared(types.NewPointer(ty))
+	case *ast.SelectorExpr: // a method with a pointer receiver
+		return t.holdsShared(types.NewPointer(ty))
+	}
+	return false
+}
+
+// holdsShared is holdsSync, also for a pointer to a word if a function of the program uses it with a
+// function of sync/atomic that acquires.
+func (t *translator) holdsShared(ty types.Type) bool {
+	return t.holdsSync(ty) || holdsWord(ty) && t.programLoadsWords()
+}
+
+func (t *translator) programLoadsWords() bool {
+	return t.loadsWords() || slices.ContainsFunc(t.programImports(), func(p *types.Package) bool { return t.isDep(p) && t.depFactsOf(p).loadsWords })
+}
+
+// loadsWords tells if the package uses a function of sync/atomic that acquires, such as
+// atomic.LoadInt32.
+func (t *translator) loadsWords() bool {
+	const yes, no = 1, 2
+	if t.wordLoads == 0 {
+		t.wordLoads = no
+		for _, o := range t.info.Uses {
+			if fn, ok := o.(*types.Func); ok && pathOf(fn) == "sync/atomic" && fn.Type().(*types.Signature).Recv() == nil {
+				if does, _ := acquireFunc(fn); does {
+					t.wordLoads = yes
+				}
+			}
+		}
+	}
+	return t.wordLoads == yes
 }
 
 // isKnownFunc tells if v is a variable like var now = time.Now, which always holds this function
@@ -186,14 +231,15 @@ func (t *translator) isChanged(v *types.Var) (changed bool) {
 	return changed
 }
 
-// hasOwnMethods tells if the interface has a method that no other package can declare.
+// hasOwnMethods tells if the interface has only methods that no other package can declare. With one
+// that is exported, another package can embed a type of this one, and declare that method itself.
 func hasOwnMethods(i *types.Interface) bool {
 	for m := range i.Methods() {
-		if !m.Exported() {
-			return true
+		if m.Exported() {
+			return false
 		}
 	}
-	return false
+	return i.NumMethods() > 0
 }
 
 // valueTypes gives the types of the values that the statements of the package give to its variable v,
@@ -298,6 +344,8 @@ func (t *translator) holdsSync(ty types.Type) bool {
 			return holds(u.Key()) || holds(u.Elem())
 		case *types.Chan, *types.Signature, *types.TypeParam:
 			return true
+		case *types.Basic:
+			return u.Kind() == types.UnsafePointer // atomic.StorePointer(&r.p, unsafe.Pointer(w))
 		case *types.Struct:
 			for f := range u.Fields() {
 				if holds(f.Type()) {
@@ -313,6 +361,9 @@ func (t *translator) holdsSync(ty types.Type) bool {
 		case *types.Interface:
 			// Another package can put a type of its own in it, except in an error, where go2lean
 			// looks at the types that it knows.
+			if path, name, _ := sysNamed(ty); path == "reflect" && name == "Type" {
+				return false
+			}
 			if !isError(ty) && !hasOwnMethods(u) {
 				return true
 			}
