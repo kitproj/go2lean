@@ -55,8 +55,10 @@ type depModel struct {
 	// marked are the names of the types of the package with //lean:heap. The
 	// importer has other objects for them, so heapNamed does not know them.
 	marked map[string]bool
-	slots  map[packageSlot]string
-	sync   map[string]bool
+	// nodeConversions are translator.nodeConversions, by typeKey.
+	nodeConversions map[string]bool
+	slots           map[packageSlot]string
+	sync            map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -532,6 +534,10 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	m.marked = map[string]bool{}
 	for _, tn := range dt.markedTypes() {
 		m.marked[tn.Name()] = true
+	}
+	m.nodeConversions = map[string]bool{}
+	for tn := range dt.nodeConversions {
+		m.nodeConversions[typeKey(tn)] = true
 	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {

@@ -27,6 +27,9 @@ import (
 // But the pointer can also be one to a part of a node, or of a package-level variable:
 // (*b)(&p.in), where p.in has the fields of b.
 //
+// The place can be in a package that imports the one with the conversion, so each package asks
+// again for the conversions of the packages that it imports.
+//
 // If b is a type of another package, the error is at the package clause of the file: an error
 // in F would go with F.
 //
@@ -48,6 +51,10 @@ func (t *translator) checkNodeConversions() {
 			}
 		}
 	}
+	const (
+		detail = " (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)"
+		fix    = "Use one type for the node, or copy it."
+	)
 	found := map[*types.TypeName]bool{}
 	for _, file := range t.files {
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -66,10 +73,19 @@ func (t *translator) checkNodeConversions() {
 			}
 			what := "a conversion of a pointer to a pointer to the //lean:heap type " + tn.Name()
 			t.unsupportedFix(at, what,
-				what+", at "+t.filePos(c.Pos())+" (also in code that is left out of the model): the pointer has another type with the same fields, so the node has two names, and the model has two values (issue #1730)",
-				"Use one type for the node, or copy it.")
+				what+", at "+t.filePos(c.Pos())+detail, fix)
 			return true
 		})
+	}
+	marked := t.allMarkedTypes()
+	for _, pkg := range t.programImports() {
+		for _, tn := range marked {
+			if !found[tn] && t.depModelOfPkg(pkg).nodeConversions[typeKey(tn)] && t.otherStore(tn.Type().(*types.Named)) {
+				found[tn] = true
+				what := "a conversion of a pointer to a pointer to the //lean:heap type " + tn.Name()
+				t.unsupportedFix(t.files[0].Name, what, what+", in the package "+pkg.Path()+detail, fix)
+			}
+		}
 	}
 }
 
@@ -83,7 +99,14 @@ func (t *translator) madeNode(from, to types.Type) *types.TypeName {
 			continue
 		}
 		for _, a := range pointedTo(from) {
-			if !types.Identical(a, b) && t.otherStore(n) {
+			if types.Identical(a, b) {
+				continue
+			}
+			if t.nodeConversions == nil {
+				t.nodeConversions = map[*types.TypeName]bool{}
+			}
+			t.nodeConversions[n.Origin().Obj()] = true
+			if t.otherStore(n) {
 				return n.Origin().Obj()
 			}
 		}

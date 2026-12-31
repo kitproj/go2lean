@@ -10,7 +10,7 @@ import (
 // TestHeapConvertDep checks conversions to a pointer to a //lean:heap type of another package
 // (issue #1730). Run with -update to write the expected files.
 func TestHeapConvertDep(t *testing.T) {
-	for _, pkg := range []string{"use", "ok"} {
+	for _, pkg := range []string{"use", "ok", "mid", "far", "farpart", "farok"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "heapconvertdep", pkg)
 			var gen string
