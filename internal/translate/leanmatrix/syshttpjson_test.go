@@ -9,9 +9,12 @@ const jsonSource = `package handlers
 import ("encoding/json"; "fmt"; "net/http"; "sync")
 type task struct { Sh string; Args []string; Ports []port }
 type port struct { Host uint16 }
+type mark struct { N int; secret int }
+func (m mark) MarshalJSON() ([]byte, error) { return json.Marshal(m.N + m.secret) }
 type node struct {
 	Name  string ` + "`json:\"name\"`" + `
 	Task  task   ` + "`json:\"task\"`" + `
+	Mark  mark
 	hidden string
 	Phase string ` + "`json:\"phase,omitempty\"`" + `
 	Skip  string ` + "`json:\"-\"`" + `
@@ -59,6 +62,8 @@ func TestHTTPHandlerMarshal(t *testing.T) {
 		{name: "slice of structs", handler: node, after: `a.Task.Ports = []port{{1}}`, raced: true},
 		{name: "field with the name -", handler: node, after: `a.Dash = "x"`, raced: true},
 		{name: "field that JSON does not have", handler: node, after: `a.Skip = "x"; a.gen = 1; a.hidden = "x"`},
+		{name: "hidden field that a method of a field gets", handler: node, after: `a.Mark.secret = 1`, raced: true},
+		{name: "hidden field that a method of a field gets, with the lock", method: locked, handler: node, after: `a.mu.Lock(); a.Mark.secret = 1; a.mu.Unlock()`},
 		{name: "another node of the map", handler: node, after: `b.Name = "x"`, raced: true},
 		{name: "node that is not in the map", handler: node, after: `loose.Name = "x"`},
 		{name: "no lock of the writer", method: locked, handler: node, after: `a.Phase = "x"`, raced: true},
@@ -107,7 +112,30 @@ func TestHTTPHandlerMarshal(t *testing.T) {
 func TestHTTPKitMarshal(t *testing.T) {
 	const src = `package handlers
 import ("encoding/json"; "fmt"; "math/rand"; "net/http"; "sync")
-type Task struct { Sh string ` + "`json:\"sh,omitempty\"`" + `; Args []string }
+type Strings []string
+type Port struct { ContainerPort, HostPort uint16 }
+func (p Port) GetHostPort() uint16 { if p.HostPort == 0 { return p.ContainerPort }; return p.HostPort }
+func (p Port) String() string {
+	if p.GetHostPort() == p.ContainerPort {
+		return fmt.Sprint(p.ContainerPort)
+	}
+	return fmt.Sprintf("%d:%d", p.ContainerPort, p.GetHostPort())
+}
+type Ports []Port
+func (p Ports) MarshalJSON() ([]byte, error) {
+	var x Strings
+	for _, port := range p {
+		x = append(x, port.String())
+	}
+	return json.Marshal(x)
+}
+type Probe struct { Path string }
+type Task struct {
+	Sh string ` + "`json:\"sh,omitempty\"`" + `
+	LivenessProbe *Probe ` + "`json:\"livenessProbe,omitempty\"`" + `
+	Args Strings
+	Ports Ports ` + "`json:\"ports,omitempty\"`" + `
+}
 type TaskNode struct {
 	Name string ` + "`json:\"name\"`" + `
 	Task Task ` + "`json:\"task\"`" + `
@@ -202,6 +230,8 @@ func Run() {
 	}{
 		{name: "with the lock", write: `node.status.Lock(); node.Phase = "running"; node.status.Unlock()`},
 		{name: "with no lock", write: `node.Phase = "running"`, raced: true},
+		{name: "ports with the lock", write: `node.status.Lock(); node.Task.Ports = Ports{{80, 0}}; node.status.Unlock()`},
+		{name: "ports with no lock", write: `node.Task.Ports = Ports{{80, 0}}`, raced: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
