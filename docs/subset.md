@@ -2298,6 +2298,9 @@ The translator knows:
   `net/http` can read the body of a request after the call that sent it returned (issue #1544).
   So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
   A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
+  It can also call code of the program then (issues #1681 and #1686): a function in a field of an `http.Server`, an `http.Transport`, an `httptrace.ClientTrace`, a `net.Dialer`, a `net.Resolver`, a `net.ListenConfig` or a `tls.Config` counts as code that runs later.
+  The library calls a value in a field of another struct before the call returns, such as the `Transport` of an `http.Client` or an `httputil.ReverseProxy`, so it counts only if it starts code that runs later itself.
+  It counts where the body, or a function that it calls, puts it in the field, also if nothing uses the client then.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
@@ -2383,7 +2386,6 @@ The translator knows:
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
   For the registrations that go2lean knows, in each form (`log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, `httptest.NewServer`), a function that can run the code is an error if the code changes the state or memory that other code can have (issue #908);
 - a write after the return by a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or by a function of another module;
-- a write after the return by a method that `net/http` calls for a request with no body, such as the `RoundTrip` of a type of another package in `http.Client.Transport`, which can start a goroutine or give the request a body (issue #1686);
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
   The list is not complete: the `Reset` methods of `bufio`, `bytes` and `compress/gzip`, `log.Logger.SetOutput` and `expvar.Map.Set` are not in it.
