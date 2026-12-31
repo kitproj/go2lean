@@ -2664,7 +2664,12 @@ It does not look at the `init` functions of the standard library.
   - A slice or a map that two goroutines use is one cell: a variable that a function literal uses and the program changes (also `s[i] = v`), or a field of a shared struct.
     Each use of it is a read or a write of the whole cell, so a write of `s[0]` and a read of `s[1]` with no lock are a data race in the model, and not in Go.
     The proof is for less than Go permits here, and never for more.
-    `range` over a shared slice and a shared slice as an argument are errors: copy it with `slices.Clone` under the lock first.
+    In `for i, v := range d.Parents[k]`, a shared map field can hold the slice if `d` is a variable and `k` is a variable or constant.
+    The loop keeps the original field address, key and length, and reads each element when its iteration starts.
+    An index alone needs no element read.
+    A write to `d.Parents[k][i]` keeps the slice in place.
+    The translator rejects a possible replacement, even a write to another entry, a deletion or an assignment to a field of the same map type elsewhere in the system.
+    For other shared slices in a range, or a shared slice as an argument, copy it with `slices.Clone` under the lock first.
   - A variable that no code changes after its declaration is given to a function literal, and to `go f(xs)`, as a value: the goroutines only read it.
 - A data race is a bad state, as a deadlock is: two goroutines are each at a read or a write of the same cell, at least one of the two is a write, and they are not both operations of `sync/atomic`.
   Each of the two can run next, so no lock and no channel puts one before the other.
