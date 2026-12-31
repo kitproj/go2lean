@@ -46,11 +46,15 @@ func F(b []byte) (r byte) {
 `
 	const plain = "package k\n\n//lean:heap\ntype Node struct {\n\tN int\n\tS string\n}\n\nvar top *Node\n\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Has() bool { return top != nil }\n\n//lean:ensures true\nfunc Top() *Node { return top }\n\n//lean:requires q != nil\n//lean:may_panic\n//lean:ensures r\nfunc G(q *int) (r bool) { x := top.N; *q++; return x == top.N }\n"
 	const nostate = "package k\n\n//lean:heap\ntype Node struct {\n\tB []byte\n\tN int\n}\n\n//lean:requires p != nil\n//lean:ensures true\nfunc Num(p *Node) int { return p.N }\n"
+	const generic = "package k\n\n//lean:heap\ntype Node[T any] struct {\n\tB []byte\n\tV T\n}\n\nvar top *Node[int]\n\n//lean:ensures true\nfunc Set(p *Node[int]) { top = p }\n\n//lean:ensures true\nfunc Has() bool { return top != nil }\n"
 	for _, tc := range []struct {
 		k, app string
 		bad    bool
 	}{
 		{k, "func H(b []byte) { k.Set(&k.Node{B: b}) }", true},
+		{generic, "func H(b []byte) { k.Set(&k.Node[int]{B: b}) }", true},
+		{generic, "func H(b []byte) { k.Set(mk[int](b)) }\n\nfunc mk[T any](b []byte) *k.Node[T] { return &k.Node[T]{B: b} }", true},
+		{generic, "func H(b []byte) { k.Set(&k.Node[int]{B: slices.Clone(b)}) }", false},
 		{k, "func H(b []byte) { p := &k.Node{}; p.B = b; k.Set(p) }", true},
 		{k, "func H(b []byte) { k.Top().B = b }", true},
 		{k, "func H(b []byte) { *k.Top() = k.Node{B: b} }", true},
