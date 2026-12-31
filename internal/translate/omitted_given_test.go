@@ -33,7 +33,8 @@ func TestOmittedGiven(t *testing.T) {
 		{set + "for range 2 { G(b); cur = b } }", true},
 		{"func H() { for b := make([]byte, 1); len(b) < 9; println() { G(b); cur = b } }", true},
 		{set + "again: G(b); cur = b; if len(b) > 1 { goto again } }", true},
-		{"func H(n int) { b := make([]byte, 1); again: G(b); cur = b; if n > 1 { n--; goto again } }", true},
+		{"func H(n int) { b := make([]byte, 1); one: G(b); two: cur = b; n--; if n > 5 { goto one }; if n > 1 { goto two } }", true},
+		{"func H(n int) { b := make([]byte, 1); one: n--; if n > 7 { goto two }; G(b); two: cur = b; if n > 5 { goto one } }", true},
 		{set + "f := func() { G(b); cur = b }; f(); f() }", true},
 		{set + "c := b; cur = b; G(c) }", true},
 		{set + "c := b; G(c); cur = b }", true}, // only the variable itself is followed in order
@@ -46,6 +47,8 @@ func TestOmittedGiven(t *testing.T) {
 		{set + "st.b = b; G(b) }", true},
 		{set + "cur = b; each(func() { G(b) }) }\n\nfunc each(f func()) { f() }", true},
 		{set + "cur = b; slices.SortFunc(b, func(x, y byte) int { return int(x) - int(y) }) }", true},
+		{"type S []byte\n\nfunc (s S) String() string { cur[0]++; return string(s) }\n\n" + set + "s := S(b); cur = s; println(fmt.Sprint(s)) }", true},
+		{"type S []byte\n\nfunc (s S) String() string { cur[0]++; return string(s) }\n\n" + set + "s := S(b); cur = s; println(fmt.Sprint(any(s))) }", true},
 		{byX + set + "cur = b; sort.Sort(byX(b)) }", true},
 		{wr + set + "cur = b; wr{}.Write(b) }", true},
 		{wr + set + "var w io.Writer = wr{}; cur = b; w.Write(b) }", true},
@@ -76,6 +79,7 @@ func TestOmittedGiven(t *testing.T) {
 import (
 	"bufio"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"slices"
 	"sort"
@@ -83,6 +87,7 @@ import (
 
 var (
 	_ = bufio.NewReader
+	_ = fmt.Sprint
 	_ = hex.Encode
 	_ = io.ReadFull
 	_ = slices.Clone[[]byte]
