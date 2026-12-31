@@ -1145,6 +1145,9 @@ For a call with several results as the arguments (`fmt.Println(f())`), each resu
 A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 A value given to code of another package of the program (an argument for an interface, a type parameter or a function, a receiver) is checked at the call, and a type argument, and a pointer to it, where the code writes it, also in a signature or a type declaration (issue #876; so `dep.Box[A]` in the signature of a `//lean:trusted` function is rejected if fmt can reach such a method from `A`, also if `dep` never prints it), because that code does not see each type of its callers: it is rejected if fmt can reach such a method from a type that the other package does not see, also through a field of it (issues #667, #822).
+A call is accepted if the function can neither print the value nor keep it.
+It, and each function that it calls, must not call a method of an interface, give an interface to the library (so it uses no `fmt`), call a function value, use a package-level variable, or start a goroutine.
+Such a function only moves the value (`dep.Mk(x)`, `l.Add(x)`), so the check is at the call that gets it next: a print, or a call such as `dep.Mk(x).Show()`.
 A `String` or `Error` of such a type counts with any type of the program inside the values that its receiver holds (issue #882).
 That is what the receiver holds, not what the body prints: if the package that is called, or another one that yours imports, has a type with a `String` or `Error` that is not pure, an error that wraps an error, or that has an `any` field, can hold it, so the argument is rejected also if the error never holds such a value, or never prints it.
 A generic function can make a `*T` with `new(T)` or `&x`, so a type argument `A` with such a method on `*A` only is rejected too, also if the function prints only the value (issue #869).
@@ -2261,6 +2264,7 @@ The translator knows:
   The interface can hold a value of any type, also one of the standard library that the other package gives.
   So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
   A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
+  A call of `Error()` of an `error` can run each `Error`, `String`, `GoString` and `Format` of the program, as the error of the library can print a value in it (the `Addr` of a `*net.OpError`, issue #1721).
   The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
