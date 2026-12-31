@@ -6,7 +6,7 @@ Several agents already work here at once. They share no memory, so all coordinat
 
 ## Four words
 
-- **Goal**: an outcome that we can measure, such as "20 popular Go libraries proved, and Kit". Goals tell agents what matters now. At most two are active.
+- **Goal**: an outcome that we can measure, such as "19 popular Go libraries proved, and Kit". Goals tell agents what matters now. At most two are active.
 - **Lane**: an area or a job that one agent session owns at a time, such as `pointers`. Lanes keep two agents from changing the same code. Each lane has a tracking issue, with its scope and its queue of work.
 - **Lease**: the time limit on owning a lane. Agents stop without warning, and a lease that runs out frees the lane for somebody else.
 - **Claim**: a draft PR that says "I am doing this item". It keeps two agents from doing the same item.
