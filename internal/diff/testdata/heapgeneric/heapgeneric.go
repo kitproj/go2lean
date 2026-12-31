@@ -217,3 +217,24 @@ func Nil(a int) int {
 	}
 	return l.Last()
 }
+
+func one[T comparable](v T) *List[T] {
+	l := &List[T]{}
+	l.PushBack(v)
+	return l
+}
+
+func both[T comparable](l *List[T], v, w T) {
+	l.PushFront(v)
+	l.PushBack(w)
+}
+
+// Explicit has calls with explicit type arguments.
+//
+//lean:may_panic
+func Explicit(a int, b int64) (int, int, int64, int64) {
+	l, m := one[int](a), (one[int64])(b)
+	both[int64](m, b+1, 1)
+	both[int](l, 2, a+1)
+	return l.First(), l.Last(), m.First(), m.Last()
+}

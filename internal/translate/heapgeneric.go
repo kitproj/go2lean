@@ -393,11 +393,15 @@ func (f *funcCtx) liftInstance(c *ast.CallExpr, fn *types.Func, term string) str
 		return term
 	}
 	i := -1
-	if id := identOf(c.Fun); id != nil {
-		i = t.heapInst(t.calleeArgs(id, fn))
+	if id := calleeIdent(c); id != nil {
+		args := t.calleeArgs(id, fn)
+		if t.badInst(args) != "" {
+			return "sorry" // checkInstanceUser gives the error
+		}
+		i = t.heapInst(args)
 	}
 	if i < 0 {
-		return "sorry" // checkHeapInstances gives the error
+		return t.heapNeeds(c, "this form of a call of a function of a generic //lean:heap type")
 	}
 	if !f.heap || f.pure || f.lit != nil {
 		return t.heapNeeds(c, "a call of a function of a generic //lean:heap type outside the statements of a function")
