@@ -1,7 +1,10 @@
 package translate
 
 import (
+	"go/ast"
 	"go/build/constraint"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,6 +29,9 @@ var contextErrPkgs = []string{
 // build tag, go2lean cannot read it, or it is right (syscontextmainok).
 var outsideErrPkgs = []string{
 	"syscontextmaindeep/app", "syscontextmaintag/app", "syscontextmaingone/app", "syscontextmainok/app",
+	// The other module has a path with no dot, or it has no such package, so that
+	// no build has main (issue #1512).
+	"syscontextmainevil/app", "syscontextmainmissing/app",
 	// The import is in a file that a build constraint leaves out (issue #1477).
 	"syscontexttagged/app", "syscontextplatform/app", "syscontexttool/app", "syscontextnottag/app",
 }
@@ -113,6 +119,39 @@ func TestOutsideModMod(t *testing.T) {
 				t.Errorf("go.mod is now %q (%v)", got, err)
 			}
 		})
+	}
+}
+
+// TestOutsideBadMod gives findOutside a go.mod that the go command cannot use:
+// nothing is known of the packages of other modules then, so they count as
+// unread.
+func TestOutsideBadMod(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/m\n\ngo 1.24\n\nrequire (\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", "package main\n\nimport _ \"example.com/other\"\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := findOutside(root, []*ast.File{f}, "")
+	if out.unread == "" || out.failed != out.unread {
+		t.Errorf("unread = %q, failed = %q, want one reason in both", out.unread, out.failed)
+	}
+}
+
+// TestOutsideSession translates two packages of one module, and one of another
+// module, in one session: each gets the files of its own module.
+func TestOutsideSession(t *testing.T) {
+	s := NewSession()
+	for _, c := range []struct {
+		dir  string
+		want bool
+	}{{"syscontextmaintwo/app", true}, {"syscontextmainok/app", false}, {"syscontextmaintwo/second", true}} {
+		_, err := Dir(filepath.Join("testdata", filepath.FromSlash(c.dir)), Options{Session: s})
+		if got := err != nil && strings.Contains(err.Error(), "example.com/other, which a file of the module imports, directly or not, and which changes context.Canceled"); got != c.want {
+			t.Errorf("%s: the write in the other module is found: %t, want %t (%v)", c.dir, got, c.want, err)
+		}
 	}
 }
 

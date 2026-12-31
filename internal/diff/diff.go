@@ -239,6 +239,9 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 			}
 		}
 		sig := fn.Obj.Type().(*types.Signature)
+		if sig.TypeParams().Len() > 0 {
+			ok = false // func F[T any](n int): Go cannot infer T in F(1) (issue #1714)
+		}
 		for i := 0; i < sig.Results().Len(); i++ {
 			// A float result is printed by its bits: only as a result of its
 			// own, not inside a slice or a struct, which fmt prints in decimal.
@@ -1325,6 +1328,7 @@ def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
   match x with
   | .error (.panic m) => if m.startsWith ` + strconv.Quote(translate.StopPrefix) + ` then "panic " ++ m else "panic"
   | .error .pastLen => "panic " ++ ` + strconv.Quote(translate.StopPrefix+sliceCapacity) + `
+  | .error .otherKey => "panic " ++ ` + strconv.Quote(translate.StopPrefix+otherKey) + `
   | x => showResult fmt x
 `
 

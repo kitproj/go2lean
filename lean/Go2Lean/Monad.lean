@@ -46,12 +46,19 @@ inductive GoError where
   `loopBound` turns. Only a contract with `//lean:may_block` permits it. It is
   not an event of the Go program, which can go on, return, or never end. -/
   | blocked
+  /-- An operation on a `map[any]V` with a key whose equality the model does not
+  know, or on a map that has one (issue #340): an error, a float, a pointer, an array or
+  a slice. Go panics, or it goes on with a key that the model cannot compare. No contract
+  permits it and nothing recovers it: a proof shows that each key is plain
+  (`lean/Go2Lean/AnyMap.lean`). -/
+  | otherKey
   deriving Repr, DecidableEq, Inhabited
 
 /-- The error postcondition of `//lean:may_panic` for a function that reaches
-a slice expression with an upper bound that can be more than the length. -/
+a slice expression with an upper bound that can be more than the length, or an
+operation on a `map[any]V`. -/
 @[reducible] def GoError.mayPanic : GoError → Prop
-  | .pastLen => False
+  | .pastLen | .otherKey => False
   | _ => True
 
 /-- The monad of a translated Go function. -/

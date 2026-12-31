@@ -667,7 +667,26 @@ func (c *specCtx) readsArrayLen(e ast.Expr, is func(a ast.Expr) bool) bool {
 	return found
 }
 
+// anyMapRead tells if e reads a map[any]V in the contract: len(m), m[k], has(m, k) or
+// m == nil. The model of the map has no value for these if a key is not plain (anymap.go).
+func (c *specCtx) anyMapRead(e ast.Expr) bool {
+	is := func(e ast.Expr) bool { return c.f.t.isAnyMap(c.info.Types[e].Type) }
+	switch e := e.(type) {
+	case *ast.IndexExpr:
+		return is(e.X)
+	case *ast.BinaryExpr:
+		return (e.Op == token.EQL || e.Op == token.NEQ) && (is(e.X) || is(e.Y))
+	case *ast.CallExpr:
+		fun := identOf(ast.Unparen(e.Fun))
+		return fun != nil && len(e.Args) > 0 && is(e.Args[0]) && (fun.Name == "len" || fun.Name == "lean_has")
+	}
+	return false
+}
+
 func (c *specCtx) expr(e ast.Expr) specVal {
+	if c.anyMapRead(e) {
+		return c.errorf("a contract cannot read a map with an any key (issue #340): write a function with //lean:def, whose Lean text can say m = .known g and k.plain = true (lean/Go2Lean/AnyMap.lean)")
+	}
 	tv := c.info.Types[e]
 	if tv.Value != nil && (c.constLen || !c.readsArrayLen(e, nil)) {
 		switch tv.Value.Kind() {
@@ -790,6 +809,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if isHeapPtr(c.info.Types[e.X].Type) {
 			// A read of a node: the value at the address in the heap of
 			// the contract, or the zero value if it is nil (Heap.at!).
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {
@@ -806,6 +828,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.typed(base+"."+modelField(sel.Recv(), e.Sel.Name), sel.Type())
 	case *ast.StarExpr:
 		if isHeapPtr(c.info.Types[e.X].Type) {
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {

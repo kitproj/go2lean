@@ -149,8 +149,8 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 		if isFloat(ty.Key()) {
 			return t.unsupported(at, "a map with float keys (NaN is not equal to itself, so the model of a map cannot look a key up)")
 		}
-		if keyHasInterface(ty.Key(), map[types.Type]bool{}) {
-			return t.unsupported(at, "a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have")
+		if !isAny(ty.Key()) && keyHasInterface(ty.Key(), map[types.Type]bool{}) {
+			return t.unsupported(at, "a map with an interface key (error, or another interface with methods), or a key that holds an interface (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have")
 		}
 		switch ty.Elem().Underlying().(type) {
 		case *types.Pointer:
@@ -159,6 +159,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			}
 			// m[k] would be a second name for the same memory.
 			return t.unsupportedShared(at, "a map of pointers (shared memory)", RuleUnclassified)
+		}
+		if isAny(ty.Key()) {
+			return "(AnyMap " + atom(t.leanType(ty.Elem(), at)) + ")"
 		}
 		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
 	case *types.Pointer:
@@ -173,7 +176,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			if n.Obj().Pkg() != t.pkg {
 				return t.heapNeeds(at, "a pointer to the //lean:heap type "+n.Obj().Name()+" of another package")
 			}
-			return "(Option (" + t.heapRef(n.Obj()) + "))"
+			return "(Option (" + t.heapRef(n, at) + "))"
 		}
 		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
 		t.noFuncIn(ty.Elem(), at, "a pointer")

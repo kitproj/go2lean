@@ -252,12 +252,18 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 		r.Go = goOut[0]
 	}
 
-	if has(lines, "PASTLEN") && (!r.GoPanic || fn.MayPanic || fn.OnPanic != "") {
+	stop := ""
+	if has(lines, "PASTLEN") {
+		stop = sliceCapacity
+	} else if has(lines, "OTHERKEY") {
+		stop = otherKey
+	}
+	if stop != "" && (!r.GoPanic || fn.MayPanic || fn.OnPanic != "") {
 		// No contract permits the stop of the model, so its theorem would say
 		// nothing about Go: Go returns, or it panics and the contract can
 		// permit that.
 		r.Holds, r.Undecided = false, true
-		r.Placeholders = append(r.Placeholders, sliceCapacity)
+		r.Placeholders = append(r.Placeholders, stop)
 		return r, nil
 	}
 
@@ -393,6 +399,9 @@ func leanHeader(res *translate.Result) string {
 // does not have.
 const leanPastLen = "  | .error .pastLen => do\n    IO.println \"PASTLEN true\"\n    IO.println \"PANIC slice bounds out of range\"\n"
 
+// leanOtherKey is the case of a key of a map[any]V that is not plain (otherKey).
+const leanOtherKey = "  | .error .otherKey => do\n    IO.println \"OTHERKEY true\"\n    IO.println \"PANIC a key of a map[any]V that is not plain\"\n"
+
 // printable tells if the Lean side can print the results of fn.
 func printable(fn translate.Func) bool {
 	sig := fn.Obj.Type().(*types.Signature)
@@ -450,6 +459,7 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	}
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
 	b.WriteString(leanPastLen)
+	b.WriteString(leanOtherKey)
 	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()
@@ -553,6 +563,7 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	b.WriteString("  | .error (.panic go2leanM) => IO.println (\"PANIC \" ++ go2leanM)\n")
 	b.WriteString("  | .error (.exit go2leanC) => IO.println (\"EXIT \" ++ toString go2leanC)\n")
 	b.WriteString(leanPastLen)
+	b.WriteString(leanOtherKey)
 	b.WriteString("  | .error .blocked => IO.println \"BLOCKED \"\n")
 	fmt.Fprintf(&b, "\nend %s\n\ndef main : IO Unit := %s.go2leanRefute\n", res.Namespace, res.Namespace)
 	return b.String()

@@ -448,6 +448,23 @@ func TestMapPointers(t *testing.T) {
 	}
 }
 
+// TestChannelPointers: a channel of pointers to structs (#928).
+func TestChannelPointers(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "chanptr"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 24 {
+		t.Fatalf("got %d systems, want 24", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})
@@ -486,8 +503,8 @@ func TestSharedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 4 {
-		t.Fatalf("got %d systems, want 4", len(rep.Systems))
+	if len(rep.Systems) != 8 {
+		t.Fatalf("got %d systems, want 8", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)
