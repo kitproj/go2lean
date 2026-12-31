@@ -128,3 +128,71 @@ func Compare(x int) (bool, bool, bool) {
 	a.next = b
 	return P{1, a} == P{1, a}, P{1, a} == P{1, b}, P{x, a.next} != P{x, b}
 }
+
+type edge struct {
+	label byte
+	node  *node
+}
+
+//lean:heap
+type node struct {
+	val   int
+	edges []edge
+}
+
+func (n *node) addEdge(e edge) { n.edges = append(n.edges, e) }
+
+func (n *node) getEdge(label byte) *node {
+	num := len(n.edges)
+	idx := sort.Search(num, func(i int) bool {
+		return n.edges[i].label >= label
+	})
+	if idx < num && n.edges[idx].label == label {
+		return n.edges[idx].node
+	}
+	return nil
+}
+
+func (n *node) updateEdge(label byte, node *node) {
+	num := len(n.edges)
+	idx := sort.Search(num, func(i int) bool {
+		return n.edges[i].label >= label
+	})
+	if idx < num && n.edges[idx].label == label {
+		n.edges[idx].node = node
+		return
+	}
+	panic("replacing missing edge")
+}
+
+func Get(root *node, s []byte) int {
+	n := root
+	for _, b := range s {
+		n = n.getEdge(b)
+		if n == nil {
+			return -1
+		}
+	}
+	return n.val
+}
+
+func Insert(root *node, s []byte, v int) {
+	n := root
+	for _, b := range s {
+		c := n.getEdge(b)
+		if c == nil {
+			c = &node{}
+			n.addEdge(edge{b, c})
+		}
+		n = c
+	}
+	n.val = v
+}
+
+// Radix looks edges up as go-radix does: node, the literal and the search are its code.
+func Radix() (int, int, int) {
+	r := &node{}
+	Insert(r, []byte("ab"), 3)
+	Insert(r, []byte("ac"), 4)
+	return Get(r, []byte("ab")), Get(r, []byte("ac")), Get(r, []byte("ad"))
+}

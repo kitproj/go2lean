@@ -18,9 +18,9 @@ func TestHeapSearch(t *testing.T) {
 	for _, m := range rep.Mismatches {
 		t.Errorf("%s: Go %s, Lean %s", m.Call, m.Go, m.Lean)
 	}
-	// Two calls find and update, whose nodes run-diff does not make. Lifted_f is the
+	// Two and Radix call the others, whose nodes run-diff does not make. Lifted_f is the
 	// function that Lifted calls.
-	if want := "find update Lifted_f"; strings.Join(rep.Skipped, " ") != want {
+	if want := "find update Lifted_f node.addEdge node.getEdge node.updateEdge Get Insert"; strings.Join(rep.Skipped, " ") != want {
 		t.Errorf("skipped %v, want %s", rep.Skipped, want)
 	}
 	if rep.Calls < 300 {

@@ -354,6 +354,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
 		f.checkTrustedGives()
+		f.checkTrustedStateful()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedErrorWrites()
@@ -3063,6 +3064,8 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// The invariants of a loop from labels (jumps.go) hold only until it is done.
 	if f.t.jumps.regions[s] == nil || len(f.inout) != 0 {
 		invs = f.untilReturn(invs, s.Body)
+	} else if f.retVar != "" && hasReturn(s.Body) {
+		invs = append(invs, fmt.Sprintf("(¬ done → %s = none)", f.retVar))
 	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)
