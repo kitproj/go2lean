@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -302,11 +303,11 @@ func (t *translator) errCondUnproved(tn *types.TypeName) string {
 		if !makes[fn] {
 			return
 		}
-		// A receiver alone shares its memory with no other parameter.
-		if n := callerNeeds(fd, fn, false); n != "" && fd.Recv != nil && fd.Name.IsExported() && why == "" {
+		// The library can call it too, such as json.Marshal.
+		if n := t.callerNeeds(fd, fn); n != "" && fd.Recv != nil && fd.Name.IsExported() && why == "" {
 			why = fmt.Sprintf("the method %s can make one and %s, and code with no proof can call it through an interface (%s)", fd.Name.Name, n, t.shortPos(fd.Pos()))
 		}
-		if n := callerNeeds(fd, fn, true); n != "" {
+		if n := t.callerNeeds(fd, fn); n != "" {
 			needs[fn] = n
 		}
 	})
@@ -360,19 +361,30 @@ func (t *translator) errCondUnproved(tn *types.TypeName) string {
 }
 
 // callerNeeds tells what the proof of fn needs from a caller, or "": a
-// //lean:requires, or a parameter that is not a plain value. With recv the
-// receiver counts too.
-func callerNeeds(fd *ast.FuncDecl, fn *types.Func, recv bool) string {
+// //lean:requires, or a parameter that is not a plain value. The receiver can
+// also be a pointer to a plain value that fn does not write. A write needs more:
+// another parameter, or a field of the receiver, can be an error that holds the
+// same pointer.
+func (t *translator) callerNeeds(fd *ast.FuncDecl, fn *types.Func) string {
 	if docHas(fd.Doc, "//lean:requires") {
 		return "has a //lean:requires"
 	}
-	params := allParams(fn.Signature())
-	if fn.Signature().Recv() != nil && !recv {
-		params = params[1:]
-	}
-	for _, p := range params {
-		if !plainValue(p.Type()) {
-			return "has the parameter " + p.Name() + ", which can hold memory or a function of the caller"
+	for i, p := range allParams(fn.Signature()) {
+		ty := p.Type()
+		if p != fn.Signature().Recv() {
+			if !plainValue(ty) {
+				return "has the parameter " + p.Name() + ", which can hold memory or a function of the caller"
+			}
+			continue
+		}
+		if ptr, ok := types.Unalias(ty).(*types.Pointer); ok {
+			if t.inout == nil || slices.Contains(t.inout[fn], i) {
+				return "writes its receiver, which another error can hold"
+			}
+			ty = ptr.Elem()
+		}
+		if !plainValue(ty) {
+			return "has a receiver that can hold memory or a function of the caller"
 		}
 	}
 	return ""
