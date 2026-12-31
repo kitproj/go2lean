@@ -33,43 +33,13 @@ structure byF where
   f : (Option (Int64 → Int64 → GoM Bool)) := none
   deriving Inhabited
 
-/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
-the named types of the package, and an error. -/
-inductive GoAny where
-  | nil
-  | bool (v : Bool)
-  | int (v : Int64)
-  | int8 (v : Int8)
-  | int16 (v : Int16)
-  | int32 (v : Int32)
-  | int64 (v : Int64)
-  | uint (v : UInt64)
-  | uint8 (v : UInt8)
-  | uint16 (v : UInt16)
-  | uint32 (v : UInt32)
-  | uint64 (v : UInt64)
-  | uintptr (v : UInt64)
-  | string (v : GoString)
-  | P (v : sorry)
-  | S (v : S)
-  | D (v : D)
-  | byF (v : byF)
-  | err (v : Go2Lean.Err)
-  deriving Inhabited
-
-@[simp, go_simp] def GoAny.isNil : GoAny → Bool
-  | .nil => true
-  | _ => false
-
-/-- An `error` as an `any`: a nil error is a nil `any`. -/
-@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
-  | none => .nil
-  | some e => .err e
-
-/-- The error that an `any` holds, if its dynamic type implements `error`. -/
-@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
-  | .err e => some e
-  | _ => none
+/-- The form of `D` in an `any`. -/
+@[simp, go_simp] def D.anyForm : AnyForm D where
+  to x := .named "local:unseencode.D" [AnyForm.int.to x.k]
+  of
+    | .named n [f0] => if n = "local:unseencode.D" then do return { k := ← AnyForm.int.of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
 
 /-- `type I interface`: the struct types of the package that implement it, or nil. -/
 inductive I where

@@ -41,6 +41,9 @@ inductive GoAny where
   | uint64 (v : UInt64)
   | uintptr (v : UInt64)
   | string (v : GoString)
+  /-- A float, as a field or an element: the translator has no `any(x)` for one yet. -/
+  | float64 (v : Float)
+  | float32 (v : Float32)
   | err (v : Err)
   /-- A named type that is not an error type: its import path and name, and its fields. -/
   | named (type : String) (fields : List GoAny)
@@ -92,6 +95,9 @@ attribute [simp, go_simp] of_to
 @[simp, go_simp] def uintptr : AnyForm UInt64 := ⟨.uintptr, fun | .uintptr v => some v | _ => none, fun _ => rfl⟩
 @[simp, go_simp] def string : AnyForm GoString := ⟨.string, fun | .string v => some v | _ => none, fun _ => rfl⟩
 
+@[simp, go_simp] def float64 : AnyForm Float := ⟨.float64, fun | .float64 v => some v | _ => none, fun _ => rfl⟩
+@[simp, go_simp] def float32 : AnyForm Float32 := ⟨.float32, fun | .float32 v => some v | _ => none, fun _ => rfl⟩
+
 /-- A field of type `error`. -/
 @[simp, go_simp] def error : AnyForm (Option Err) :=
   ⟨GoAny.ofError, fun | .nil => some none | .err e => some (some e) | _ => none, fun x => by cases x <;> rfl⟩
@@ -124,7 +130,7 @@ def ptr {α : Type} (f : AnyForm α) : AnyForm (Option α) where
   of_to x := by cases x <;> simp
 
 /-- A named type that is not a struct: `type Kind int`. -/
-def named {α : Type} (type : String) (f : AnyForm α) : AnyForm α where
+@[simp, go_simp] def named {α : Type} (type : String) (f : AnyForm α) : AnyForm α where
   to x := .named type [f.to x]
   of
     | .named n [v] => if n = type then f.of v else none
@@ -132,7 +138,7 @@ def named {α : Type} (type : String) (f : AnyForm α) : AnyForm α where
   of_to x := by simp
 
 /-- A value of another named type is not a value of this one. -/
-@[simp, go_simp] theorem named_of_ne {α : Type} {type n : String} (f : AnyForm α) (fs : List GoAny) (h : n ≠ type) :
+theorem named_of_ne {α : Type} {type n : String} (f : AnyForm α) (fs : List GoAny) (h : n ≠ type) :
     (named type f).of (.named n fs) = none := by
   match fs with
   | [] => rfl
@@ -144,7 +150,12 @@ end AnyForm
 /-- `x.(I)` for a value of a named type that the package does not know: another
 package can give one. The model does not know if the type implements `I`, whose methods
 are the text `iface`. The compiled stand-in says that it does not. -/
-opaque GoAny.dynImplements : String → GoAny → Bool :=
-  fun iface _ => placeholderOn "dynImplements" iface fun _ => false
+opaque GoAny.dynImplements : String → String → Bool :=
+  fun iface type => placeholderOn "dynImplements" (iface, type) fun _ => false
+
+/-- If a named type implements an interface: `yes` and `no` are the types that the
+package knows, by name. -/
+@[simp, go_simp] def GoAny.implements (yes no : List String) (iface type : String) : Bool :=
+  if yes.contains type then true else if no.contains type then false else GoAny.dynImplements iface type
 
 end Go2Lean

@@ -508,12 +508,13 @@ func leanName(s string) string {
 }
 
 // structDeclNames are the names that Lean declares in the namespace of every
-// structure (T.rec, T.recOn, T.casesOn, T.noConfusion, ...): a field of one of
+// structure (T.rec, T.recOn, T.casesOn, T.noConfusion, ...), and anyForm, which
+// go2lean makes for an any (dyn.go): a field of one of
 // them is a clash, so leanField writes it with a prime.
 var structDeclNames = map[string]bool{
 	"rec": true, "recOn": true, "casesOn": true, "noConfusion": true,
 	"noConfusionType": true, "below": true, "brecOn": true, "ibelow": true,
-	"binductionOn": true,
+	"binductionOn": true, "anyForm": true,
 }
 
 // leanField is the Lean name of a field of a struct. It is leanName, with the

@@ -22,43 +22,27 @@ abbrev level := Int64
 /-- `type word string` -/
 abbrev word := GoString
 
-/-- `any`: the dynamic types that go2lean knows: the basic types, the struct types and
-the named types of the package, and an error. -/
-inductive GoAny where
-  | nil
-  | bool (v : Bool)
-  | int (v : Int64)
-  | int8 (v : Int8)
-  | int16 (v : Int16)
-  | int32 (v : Int32)
-  | int64 (v : Int64)
-  | uint (v : UInt64)
-  | uint8 (v : UInt8)
-  | uint16 (v : UInt16)
-  | uint32 (v : UInt32)
-  | uint64 (v : UInt64)
-  | uintptr (v : UInt64)
-  | string (v : GoString)
-  | level (v : level)
-  | word (v : word)
-  | calls (v : calls)
-  | tail (v : tail)
-  | err (v : Go2Lean.Err)
-  deriving Inhabited
+/-- The form of `level` in an `any`. -/
+@[simp, go_simp] def level.anyForm : AnyForm level := .named "local:register.level" AnyForm.int
 
-@[simp, go_simp] def GoAny.isNil : GoAny → Bool
-  | .nil => true
-  | _ => false
+/-- The form of `word` in an `any`. -/
+@[simp, go_simp] def word.anyForm : AnyForm word := .named "local:register.word" AnyForm.string
 
-/-- An `error` as an `any`: a nil error is a nil `any`. -/
-@[simp, go_simp] def GoAny.ofError : Option Go2Lean.Err → GoAny
-  | none => .nil
-  | some e => .err e
+/-- The form of `calls` in an `any`. -/
+@[simp, go_simp] def calls.anyForm : AnyForm calls where
+  to x := .named "local:register.calls" []
+  of
+    | .named n [] => if n = "local:register.calls" then do return {  } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
 
-/-- The error that an `any` holds, if its dynamic type implements `error`. -/
-@[simp, go_simp] def GoAny.toError : GoAny → Option Go2Lean.Err
-  | .err e => some e
-  | _ => none
+/-- The form of `tail` in an `any`. -/
+@[simp, go_simp] def tail.anyForm : AnyForm tail where
+  to x := .named "local:register.tail" [AnyForm.int.to x.n]
+  of
+    | .named n [f0] => if n = "local:register.tail" then do return { n := ← AnyForm.int.of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, ite_true]; rfl
 
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of

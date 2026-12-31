@@ -855,7 +855,7 @@ func (g *gen) anyValue() value {
 	}
 	c := g.anyCases[n]
 	v := g.value(c.Type)
-	return value{goLit: "interface{}(" + v.goLit + ")", leanLit: "(GoAny." + c.Ctor + " " + v.leanLit + ")", show: v.show}
+	return value{goLit: "interface{}(" + v.goLit + ")", leanLit: "(" + c.To() + " " + v.leanLit + ")", show: v.show}
 }
 
 // str makes a string input: often digits and letters, sometimes a rune of
@@ -1580,15 +1580,15 @@ const noInstance = "«no instance»"
 // leanShowAny prints an any as Go's fmt.Sprint does: the value, and <nil>.
 func leanShowAny(cases []translate.AnyCase) string {
 	var b strings.Builder
-	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n")
+	b.WriteString("\ninstance : GoShow GoAny := ⟨fun x => match x with\n  | .nil => \"<nil>\"\n  | .err e => goShow (some e)\n  | x =>\n")
 	for _, c := range cases {
-		if leanPrints(c.Type) {
-			fmt.Fprintf(&b, "  | .%s v => goShow v\n", c.Ctor)
-		} else {
-			fmt.Fprintf(&b, "  | .%s _ => %q\n", c.Ctor, noInstance)
+		show := "goShow v"
+		if !leanPrints(c.Type) {
+			show = strconv.Quote(noInstance)
 		}
+		fmt.Fprintf(&b, "    if let some v := %s then (fun _ => %s) v else\n", c.Of("x"), show)
 	}
-	b.WriteString("⟩\n")
+	fmt.Fprintf(&b, "    %q⟩\n", noInstance)
 	return b.String()
 }
 
