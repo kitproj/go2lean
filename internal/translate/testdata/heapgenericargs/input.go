@@ -28,3 +28,16 @@ func All(a int, b int64) int {
 func First(a int, s string) int { return size[int](one[int](a, s)) }
 
 func Paren(a int) int { return size((one[int, bool])(a, true)) }
+
+func set[K comparable, V any](e *entry[K, V], v V) {
+	if e != nil {
+		e.val = v
+	}
+}
+
+// A deferred call uses the store of its instance.
+func Defer(e *entry[int, int], f *entry[int, int64]) int {
+	defer set(e, 1)
+	defer set[int, int64](f, 2)
+	return size(e)
+}

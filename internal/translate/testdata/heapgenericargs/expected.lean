@@ -41,6 +41,7 @@ structure Mem where
   heapentry_2' : Store (entry Int64 Int64) := default
   heapentry_3' : Store (entry Int64 GoString) := default
   heapentry_4' : Store (entry Int64 Bool) := default
+  heapentry_5' : Store (entry Int64 Int64) := default
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -75,6 +76,14 @@ instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _
 @[go_simp, heap_simp] def Mem.instance4' : Heap.Package Mem (MemOf Int64 Bool) where
   get h := { world := h.world, heapentry := h.heapentry_4' }
   put h s := { h with world := s.world, heapentry_4' := s.heapentry }
+  get_put _ _ := rfl
+  put_get _ := rfl
+  put_put _ _ _ := rfl
+  world_get _ := rfl
+
+@[go_simp, heap_simp] def Mem.instance5' : Heap.Package Mem (MemOf Int64 Int64) where
+  get h := { world := h.world, heapentry := h.heapentry_5' }
+  put h s := { h with world := s.world, heapentry_5' := s.heapentry }
   get_put _ _ := rfl
   put_get _ := rfl
   put_put _ _ _ := rfl
@@ -146,5 +155,48 @@ abbrev Paren.spec : Prop :=
     ⦃ fun h => h = h0 ∧ True ⦄ Paren a
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
+
+/-- `func set[K comparable, V any](e *entry[K, V], v V)` (input.go:32) -/
+def set' {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (e : (Option (Ref (entry K V)))) (v : V) : (HeapM (MemOf K V)) Unit := do
+  if e.isSome then
+    Heap.modify e (fun s0 => pure { s0 with val := v })
+  pure ()
+
+/-- The contract of `set`. -/
+abbrev set'.spec : Prop :=
+  ∀ {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (e : (Option (Ref (entry K V)))) (v : V) (h0 : (MemOf K V)),
+    ⦃ fun h => h = h0 ∧ True ⦄ set' (K := K) (V := V) e v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapentry.next = h0.heapentry.next) ∧
+        (∀ r, (h.heapentry.read r).key = (h0.heapentry.read r).key ∧ (h.heapentry.read r).next = (h0.heapentry.read r).next) ⦄
+
+/-- `func Defer(e *entry[int, int], f *entry[int, int64]) int` (input.go:39) -/
+def Defer (e : (Option (Ref (entry Int64 Int64)))) (f : (Option (Ref (entry Int64 Int64)))) : (HeapM Mem) Int64 := do
+  let d := e
+  let d_1 := (1 : Int64)
+  let d_2 := f
+  let d_3 := (2 : Int64)
+  let rv : Int64 := (← Heap.liftPackage _root_.heapgenericargs.Mem.instance5' (size e))
+  let _ ← Heap.liftPackage _root_.heapgenericargs.Mem.instance1' (set' d_2 d_3)
+  let _ ← Heap.liftPackage _root_.heapgenericargs.Mem.instance5' (set' d d_1)
+  return rv
+
+/-- The contract of `Defer`. -/
+abbrev Defer.spec : Prop :=
+  ∀ (e : (Option (Ref (entry Int64 Int64)))) (f : (Option (Ref (entry Int64 Int64)))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Defer e f
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapentry_1'.next = h0.heapentry_1'.next) ∧
+        (∀ r, (h.heapentry_1'.read r).key = (h0.heapentry_1'.read r).key ∧ (h.heapentry_1'.read r).next = (h0.heapentry_1'.read r).next) ∧
+        (h.heapentry_2'.next = h0.heapentry_2'.next) ∧
+        (∀ r, (h.heapentry_2'.read r).key = (h0.heapentry_2'.read r).key ∧ (h.heapentry_2'.read r).next = (h0.heapentry_2'.read r).next) ∧
+        (h.heapentry_3'.next = h0.heapentry_3'.next) ∧
+        (∀ r, (h.heapentry_3'.read r).key = (h0.heapentry_3'.read r).key ∧ (h.heapentry_3'.read r).next = (h0.heapentry_3'.read r).next) ∧
+        (h.heapentry_4'.next = h0.heapentry_4'.next) ∧
+        (∀ r, (h.heapentry_4'.read r).key = (h0.heapentry_4'.read r).key ∧ (h.heapentry_4'.read r).next = (h0.heapentry_4'.read r).next) ∧
+        (h.heapentry_5'.next = h0.heapentry_5'.next) ∧
+        (∀ r, (h.heapentry_5'.read r).key = (h0.heapentry_5'.read r).key ∧ (h.heapentry_5'.read r).next = (h0.heapentry_5'.read r).next) ⦄
 
 end heapgenericargs

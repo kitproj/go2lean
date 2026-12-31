@@ -833,7 +833,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
 		term += " " + tn
 	}
-	f.deferred = append(f.deferred, "let _ ← "+term)
+	f.deferred = append(f.deferred, "let _ ← "+f.liftInstance(call, fn, term))
 }
 
 // deferArgs gives the Lean values of the receiver and the arguments of a

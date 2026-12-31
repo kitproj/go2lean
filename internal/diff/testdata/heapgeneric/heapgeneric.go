@@ -238,3 +238,25 @@ func Explicit(a int, b int64) (int, int, int64, int64) {
 	both[int](l, 2, a+1)
 	return l.First(), l.Last(), m.First(), m.Last()
 }
+
+func setTop[T comparable](n *node[T], v T) {
+	if n != nil {
+		n.value = v
+	}
+}
+
+//lean:may_panic
+func later(a int, l *List[int], k *List[int64]) int {
+	defer setTop(l.head, a)
+	defer setTop[int64](k.head, 7)
+	return l.First()
+}
+
+// Defer has deferred calls at two instances. They run after the result is read.
+//
+//lean:may_panic
+func Defer(a int, b int64) (int, int, int64) {
+	l, k := one[int](a+1), one[int64](b)
+	r := later(a, l, k)
+	return r, l.First(), k.First()
+}
