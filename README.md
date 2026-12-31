@@ -373,12 +373,6 @@ Still to do:
 
 - direct access to another package’s variables, reference-bearing arguments or results in cross-package heap calls, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
 
-- two names for one memory that go2lean still accepts, where a proof can be false:
-
-  - a function that the model leaves out and that keeps its argument in a node of another package ([#1532](https://github.com/kitproj/go2lean/issues/1532))
-
-  - a string with the memory of its argument in a variable of the package ([#1535](https://github.com/kitproj/go2lean/issues/1535))
-
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency
