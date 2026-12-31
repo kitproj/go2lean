@@ -48,27 +48,39 @@ func Write(dst []byte, s string) { b.StdEncoding.Encode(dst, []byte(s)) }
 }
 
 func TestBase64ImporterWrite(t *testing.T) {
-	root := t.TempDir()
-	for path, src := range map[string]string{
-		"go.mod": "module example.org/m\n\ngo 1.24\n",
-		"lib/lib.go": `package lib
-import . "encoding/base64"
-func F(s string) ([]byte,error) {return StdEncoding.DecodeString(s)}`,
-		"main.go": `package main
+	for _, external := range []bool{false, true} {
+		root := t.TempDir()
+		main := `package main
 import (_ "example.org/m/lib"; enc "encoding/base64")
 func init(){*enc.StdEncoding=*enc.URLEncoding}
-func main(){}`,
-	} {
-		file := filepath.Join(root, path)
-		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
-			t.Fatal(err)
+func main(){}`
+		if external {
+			main = `package main
+import (_ "example.org/m/lib"; _ "example.org/other")
+func main(){}`
 		}
-		if err := os.WriteFile(file, []byte(src), 0600); err != nil {
-			t.Fatal(err)
+		for path, src := range map[string]string{
+			"go.mod": "module example.org/m\n\ngo 1.24\nrequire example.org/other v0.0.0\nreplace example.org/other => ./other\n",
+			"lib/lib.go": `package lib
+import . "encoding/base64"
+func F(s string) ([]byte,error) {return StdEncoding.DecodeString(s)}`,
+			"main.go":      main,
+			"other/go.mod": "module example.org/other\n\ngo 1.24\n",
+			"other/other.go": `package other
+import b "encoding/base64"
+func init(){b.StdEncoding=b.RawStdEncoding}`,
+		} {
+			file := filepath.Join(root, path)
+			if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	_, err := Dir(filepath.Join(root, "lib"), Options{})
-	if err == nil || !strings.Contains(err.Error(), "StdEncoding may be changed") {
-		t.Fatalf("want importer rejection, got %v", err)
+		_, err := Dir(filepath.Join(root, "lib"), Options{})
+		if err == nil || !strings.Contains(err.Error(), "StdEncoding may be changed") {
+			t.Fatalf("external=%v: want importer rejection, got %v", external, err)
+		}
 	}
 }
