@@ -59,7 +59,7 @@ func Variadic(s ...int) { cut(&s) }
 func Result(s []int) []int { cut(&s); return s }
 
 //lean:ensures true
-func Alias(s []int) int { p := &s; cut(p); return len(s) }
+func Alias(s []int) { p := &s; cut(p) }
 
 //lean:ensures true
 func Deferred(s []int) { defer cut(&s) }

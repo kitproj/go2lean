@@ -94,9 +94,9 @@ func (l *lastAddress) list(list *[]ast.Stmt) {
 	changed := false
 	for _, s := range *list {
 		// v := &x has a name for the pointer already.
-		if p, addr := oneAssign(s, token.DEFINE); p != nil {
+		if p, addr := oneAssign(s, token.DEFINE); p != nil && !l.aliases(s)[addr] {
 			if id, ok := p.(*ast.Ident); ok && l.info.Defs[id] != nil {
-				if v, ty := l.last(addr, s); v != nil {
+				if v, ty := l.last(addr, s); v != nil && v.Name != id.Name {
 					as := s.(*ast.AssignStmt)
 					and := addr.Pos()
 					r := as.Rhs[0]
@@ -108,7 +108,11 @@ func (l *lastAddress) list(list *[]ast.Stmt) {
 				}
 			}
 		}
+		alias := l.aliases(s)
 		for _, e := range l.placesOfValues(s) {
+			if alias[*e] {
+				continue
+			}
 			v, ty := l.last(*e, s)
 			if v == nil {
 				continue
@@ -133,6 +137,112 @@ func (l *lastAddress) list(list *[]ast.Stmt) {
 		l.undo = append(l.undo, func() { *list = was })
 		*list = out
 	}
+}
+
+// aliases gives the values of s that go to a variable of the function which only gives
+// the memory: p := &v; p.n++; return p.n. There p is a name of the place v (alias.go),
+// and that needs no new memory, so it also works if v holds memory with another name.
+func (l *lastAddress) aliases(s ast.Stmt) map[ast.Expr]bool {
+	out := map[ast.Expr]bool{}
+	add := func(e, value ast.Expr) {
+		id, ok := e.(*ast.Ident)
+		if !ok {
+			return
+		}
+		o := l.info.Defs[id]
+		if o == nil {
+			o = l.info.Uses[id]
+		}
+		v, ok := o.(*types.Var)
+		if ok && v.Pos() >= l.fd.Pos() && v.Pos() < l.fd.End() && !l.given(v, map[*types.Var]bool{}) {
+			out[value] = true
+		}
+	}
+	switch s := s.(type) {
+	case *ast.AssignStmt:
+		if len(s.Lhs) == len(s.Rhs) {
+			for i, e := range s.Lhs {
+				add(e, s.Rhs[i])
+			}
+		}
+	case *ast.DeclStmt:
+		if d, ok := s.Decl.(*ast.GenDecl); ok && d.Tok == token.VAR {
+			for _, sp := range d.Specs {
+				if sp := sp.(*ast.ValueSpec); len(sp.Names) == len(sp.Values) {
+					for i, id := range sp.Names {
+						add(id, sp.Values[i])
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// given tells if the function gives the pointer in v to another place: a result, an
+// assignment, a literal or an append. A copy to a variable that is not given is none,
+// if the pointer is to memory that can have another name: new memory would be one more.
+func (l *lastAddress) given(v *types.Var, seen map[*types.Var]bool) bool {
+	if seen[v] {
+		return false
+	}
+	seen[v] = true
+	l.find()
+	if l.isResult(v) {
+		return true
+	}
+	ptr, _ := v.Type().Underlying().(*types.Pointer)
+	holds := ptr != nil && mayShare(ptr.Elem())
+	for _, u := range l.uses[v] {
+		var e ast.Expr = u.id
+		i := len(u.path) - 1
+		for ; i > 0; i-- {
+			p, ok := u.path[i].(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p
+		}
+		switch n := u.path[i].(type) {
+		case *ast.ReturnStmt, *ast.CompositeLit, *ast.ValueSpec:
+			return true
+		case *ast.KeyValueExpr:
+			if n.Value == e {
+				return true
+			}
+		case *ast.AssignStmt:
+			i := slices.Index(n.Rhs, e)
+			if i < 0 {
+				continue
+			}
+			if id, ok := n.Lhs[i].(*ast.Ident); ok && holds {
+				o := l.info.Defs[id]
+				if o == nil {
+					o = l.info.Uses[id]
+				}
+				if q, ok := o.(*types.Var); ok && !isGlobalVar(q) && !l.given(q, seen) {
+					continue
+				}
+			}
+			return true
+		case *ast.CallExpr:
+			if isBuiltinCall(l.info, n, "append") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isResult tells if v is a named result of the function or of a literal in it.
+func (l *lastAddress) isResult(v *types.Var) (is bool) {
+	ast.Inspect(l.fd, func(n ast.Node) bool {
+		if ft, ok := n.(*ast.FuncType); ok && ft.Results != nil && ft.Results.Pos() <= v.Pos() && v.Pos() < ft.Results.End() {
+			is = true
+		}
+		return !is
+	})
+	return is
 }
 
 // newCall gives new(ty) at pos.
@@ -221,7 +331,7 @@ func (l *lastAddress) last(e ast.Expr, s ast.Stmt) (*ast.Ident, ast.Expr) {
 		return nil, nil
 	}
 	l.find()
-	if l.jumps || holdsNoCopy(v.Type(), 8) {
+	if l.jumps || holdsNoCopy(v.Type(), 8) || l.isResult(v) { // a return reads a named result
 		return nil, nil
 	}
 	var owner, path []ast.Node // the functions around the declaration, and the nodes around e
@@ -235,13 +345,6 @@ func (l *lastAddress) last(e ast.Expr, s ast.Stmt) (*ast.Ident, ast.Expr) {
 		case *ast.FuncDecl, *ast.FuncLit:
 			if n.Pos() <= v.Pos() && v.Pos() < n.End() {
 				owner = append(owner, n)
-			}
-			ft := l.fd.Type
-			if lit, ok := n.(*ast.FuncLit); ok {
-				ft = lit.Type
-			}
-			if r := ft.Results; r != nil && r.Pos() <= v.Pos() && v.Pos() < r.End() {
-				return nil, nil // a named result: the return reads it
 			}
 		case *ast.ForStmt:
 			// Another pass runs the uses above s again, if v is not new in each.

@@ -27,6 +27,12 @@ structure Stamp where
   «at» : (Option Int64) := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Row struct` -/
+structure Row where
+  n : Int64 := 0
+  s : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func (o *Opts) SetLevel(l Level)` (input.go:12) -/
 def Opts.SetLevel (o : (Option Opts)) (l : Level) : GoM (Option Opts) := do
   let mut o_1 := o
@@ -104,17 +110,71 @@ def Each (xs : (Slice Int64)) : GoM Int64 := do
   do
     let x : Int64 := (← xs.get i)
     i := i + 1
-    let y : Int64 := x + (1 : Int64)
-    let mut p : (Option Int64) := some (0 : Int64)
-    p ← Ptr.modify p (fun s0 => pure y)
-    let v := (← Ptr.get p) + (2 : Int64)
-    p ← Ptr.modify p (fun s0 => pure v)
-    n := n + (← Ptr.get p)
+    let mut y : Int64 := x + (1 : Int64)
+    y := y + (2 : Int64)
+    n := n + y
   return n
 
 /-- The contract of `Each`. -/
 abbrev Each.spec : Prop :=
   ∀ (xs : (Slice Int64)),
     ⦃ True ⦄ Each xs ⦃ fun _ => True ⦄
+
+/-- `func Name(rs []Row) int` (input.go:61) -/
+def Name (rs : (Slice Row)) : GoM Int64 := do
+  if rs.len = 0 then
+    return 0
+  let mut r : Row := (← rs.get 0)
+  r := { r with n := r.n + 1 }
+  return r.n + r.s.len
+
+/-- The contract of `Name`. -/
+abbrev Name.spec : Prop :=
+  ∀ (rs : (Slice Row)),
+    ⦃ True ⦄ Name rs ⦃ fun _ => True ⦄
+
+/-- `func Elems(s []int) []int` (input.go:71) -/
+def Elems (s : (Slice Int64)) : GoM (Slice Int64) := do
+  return s
+
+/-- The contract of `Elems`. -/
+abbrev Elems.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Elems s ⦃ fun _ => True ⦄
+
+/-- `func Size(m map[string]int) int` (input.go:73) -/
+def Size (m : (GoMap GoString Int64)) : GoM Int64 := do
+  return m.len
+
+/-- The contract of `Size`. -/
+abbrev Size.spec : Prop :=
+  ∀ (m : (GoMap GoString Int64)),
+    ⦃ True ⦄ Size m ⦃ fun _ => True ⦄
+
+/-- `func Two(q *int, x int)` (input.go:75) -/
+def Two (q : (Option Int64)) (x : Int64) : GoM (Option Int64) := do
+  let mut q_1 := q
+  if q_1.isSome then
+    q_1 ← Ptr.modify q_1 (fun s0 => pure x)
+  return q_1
+
+/-- The contract of `Two`. -/
+abbrev Two.spec : Prop :=
+  ∀ (q : (Option Int64)) (x : Int64),
+    ⦃ True ⦄ Two q x ⦃ fun _ => True ⦄
+
+/-- `func Same(x int) *int` (input.go:83) -/
+def Same (x : Int64) : GoM (Option Int64) := do
+  if x > 0 then
+    let mut xNew : (Option Int64) := some (0 : Int64)
+    xNew ← Ptr.modify xNew (fun s0 => pure x)
+    let x_1 : (Option Int64) := xNew
+    return x_1
+  return (none : (Option Int64))
+
+/-- The contract of `Same`. -/
+abbrev Same.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Same x ⦃ fun _ => True ⦄
 
 end lastaddress

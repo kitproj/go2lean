@@ -49,3 +49,41 @@ func Each(xs []int) int {
 	}
 	return n
 }
+
+type Row struct {
+	n int
+	s []int
+}
+
+// The names below only read and write the place, and need no new memory: what the
+// variable holds has another name.
+
+func Name(rs []Row) int {
+	if len(rs) == 0 {
+		return 0
+	}
+	r := rs[0]
+	p := &r
+	p.n++
+	return p.n + len(p.s)
+}
+
+func Elems(s []int) []int { p := &s; return *p }
+
+func Size(m map[string]int) int { p := &m; return len(*p) }
+
+func Two(q *int, x int) {
+	if q != nil {
+		p := &q
+		**p = x
+	}
+}
+
+// Same gives the pointer the name of the variable.
+func Same(x int) *int {
+	if x > 0 {
+		x := &x
+		return x
+	}
+	return nil
+}

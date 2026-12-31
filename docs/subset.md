@@ -245,6 +245,7 @@ In other forms a write through one of the two names after the store is an error.
 **The address of a variable that nothing uses again (#1566).** `o.level = &l`, `v, err := parse(s); p := &v; return p, err`, `&Stamp{at: &at}` and `append(ps, &n)` give the memory of a variable to a pointer.
 If nothing else uses the variable after that, go2lean reads `o.level = &l` as `lNew := new(Level); *lNew = l; o.level = lNew`: only the pointer names the memory, so nobody can see that it is new.
 The model then has the name `lNew`, or the name of the pointer in `p := &v`.
+In `p := &v` it does so only if the function gives `p` to another place (`return p`, `h.v = p`). If not, `p` is an alias of the place `v` (issue #86), with no new memory.
 What the variable holds follows the other rules: with `v := V{items: items}; h.v = &v` the caller still has a second name for the items.
 The address must be a value that a statement in a block assigns or returns, a value of a literal there, or an argument that an `append` there adds. The variable is a local or a parameter.
 It is an error, as before, if:
