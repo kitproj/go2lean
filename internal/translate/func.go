@@ -28,6 +28,11 @@ type funcCtx struct {
 	lit *ast.FuncLit
 	// elemSub is the substitution of sort.Slice in its less function.
 	elemSub *elemSub
+	// heapNow is the Lean variable with the heap that a function literal reads
+	// (searchlit.go), or "".
+	heapNow string
+	// search is the statement x := sort.Search(…) that is translated now, or nil.
+	search *ast.AssignStmt
 	// curInd is the indent of the statement that is translated now: a
 	// function literal in it has its body deeper.
 	curInd int
@@ -1840,6 +1845,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 
 	if len(s.Lhs) == 1 {
+		if t.searchLit(s) != nil {
+			f.search = s
+			defer func() { f.search = nil }()
+		}
+		if t.heapSearchLit(s) != nil && f.lit == nil {
+			f.heapNow = f.tmp("h")
+			f.line(ind, fmt.Sprintf("let %s ← get", f.heapNow))
+			defer func() { f.heapNow = "" }()
+		}
 		l := s.Lhs[0]
 		switch {
 		case isBlank(l):
