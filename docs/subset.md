@@ -373,6 +373,7 @@ The function must not panic where Go does not, so the place is read where the al
 These are errors, and the alias is then the error of the rules above:
 
 - a new value of the root or of a step of the path while the alias is live (`a = b`, `l.head = m`, `s.items = nil` for `e := &s.items[0]`), also through a call that writes it, `&a`, or another alias of it. For a path through a `//lean:heap` node (`q := &p.next.n`), a write of the same field of any node of the type is an error, also in a called function (issue #1096);
+- a new element of the slice while a name of it is live (`n := ps[1]` or `e := &ps[1].k`), also through a part of the slice: `copy(ps[1:], x)`, `clear(ps[1:])`, `set(ps[1:])`, `slices.Reverse(ps[1:])` and `ps[1:][0] = x` can each write `ps[1]` (issue #1687);
 - `append` to the root while the alias is live, because `append` can move the elements;
 - a new value of the alias itself (`p = &y`), and a use other than a read, a write or a call through it: a return of it, a store of it, a copy of it, a range over it, an `append` to it, and a use in a function literal, a `defer` or a `go`;
 - an alias whose name is also the name of another variable of the function, and an alias in a contract: a contract names the place itself (`a[i]`, not `e`).
