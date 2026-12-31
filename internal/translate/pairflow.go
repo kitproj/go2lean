@@ -996,6 +996,10 @@ func (fl *pairFlow) library(c *ast.CallExpr, fn *types.Func, args []shareVal, he
 	switch fn.Pkg().Path() + "." + funcKey(fn) {
 	case "encoding/csv.NewReader", "encoding/csv.NewWriter":
 		return shareVal{} // csv.go accepts only the uses that the model has
+	case "bytes.NewReader":
+		return all(true) // stdReads does not say so: see readerUse
+	case "io.ReadAll":
+		return shareVal{} // new memory, also of a bytes.Reader
 	case "cmp.Or", "slices.MaxFunc", "slices.MinFunc":
 		return all(false) // one of the arguments, or an element of one
 	case "fmt.Errorf", "errors.Join", "errors.Unwrap":
@@ -1742,7 +1746,9 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		over = types.NewVar(token.NoPos, nil, "the range value", ty)
 		fl.overs[st] = over
 	}
-	s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: over}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
+	if !lenOnly(st, ty) {
+		s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: over}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
+	}
 	if _, ok := fl.nloop[st]; !ok {
 		fl.nloop[st] = len(fl.nloop) + 1
 	}
@@ -1796,6 +1802,16 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		return fl.block(st.Body.List, s)
 	}, func(s shareState) shareState { return s }, true)
 	return fl.forget(out, append(fl.declared(st), over))
+}
+
+// lenOnly tells if the range st over a value of type ty reads only its length, one time:
+// for i := range s[1:] over a slice or an array. The body can then write the elements.
+func lenOnly(st *ast.RangeStmt, ty types.Type) bool {
+	switch ty.Underlying().(type) {
+	case *types.Slice, *types.Array, *types.Pointer:
+		return st.Value == nil || isBlank(st.Value)
+	}
+	return false
 }
 
 // clauses runs the clauses of a switch or a select. x is the value of a type
@@ -2194,13 +2210,18 @@ func (fl *pairFlow) leave(s shareState, at ast.Node, results []ast.Expr) {
 // way that the flow does not follow: each result can have the memory of each
 // parameter that bodyFlow does not keep out of the results.
 func (fl *pairFlow) addHidden(fd *ast.FuncDecl, fn *types.Func) {
-	if !docHas(fd.Doc, "//lean:trusted") || fl.t.pairsFollow(fd.Body, map[*ast.BlockStmt]bool{}) {
+	if !docHas(fd.Doc, "//lean:trusted") {
 		return
 	}
 	t := fl.t
+	// The flow does not follow a bytes.Reader through a pointer to a result (p := &r; *p = x).
+	follow := t.pairsFollow(fd.Body, map[*ast.BlockStmt]bool{})
+	if follow && !t.usesReader(fd.Body) {
+		return
+	}
 	res := func(i int) sharePlace { return sharePlace{path: []string{sumRes + strconv.Itoa(i)}} }
 	for i, r := range fl.results {
-		if !fl.holds(r.Type()) || isError(r.Type()) {
+		if !fl.holds(r.Type()) || isError(r.Type()) || follow && !t.holdsBytesReader(r.Type()) {
 			continue
 		}
 		for k, p := range fl.params {

@@ -64,3 +64,36 @@ func CheckNoArgT[T any](x T) {}
 //lean:trusted
 //lean:ensures Same(n)
 func CheckInt(n int) {}
+
+type H struct{ X any }
+
+//lean:def OneField h.X
+func Inside(h H) bool { return true }
+
+// The any is in a field of the parameter.
+//
+//lean:trusted
+//lean:ensures Inside(h)
+func CheckField(h H) {}
+
+type Vals []any
+
+//lean:def ∀ x ∈ vs.data, OneField x
+func All(vs Vals) bool { return true }
+
+//lean:trusted
+//lean:ensures All(vs)
+func CheckNamed(vs Vals) {}
+
+type Shape interface{ Area() int }
+
+func (h H) Area() int { return 1 }
+
+//lean:def (match s with | .H h => OneField h.X | _ => True)
+func OfShape(s Shape) bool { return true }
+
+// The any is in a field of a case of the interface.
+//
+//lean:trusted
+//lean:ensures OfShape(s)
+func CheckShape(s Shape) {}

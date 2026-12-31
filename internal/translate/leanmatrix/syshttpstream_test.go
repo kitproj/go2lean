@@ -84,6 +84,8 @@ func TestHTTPHandlerStream(t *testing.T) {
 		{name: "map of the start", program: `go func() { e := &node{}; ` + send + ` }()`, seed: seed, read: `x := event.n`, after: `nodes["b"] = second`, raced: true},
 		{name: "event of a loop", program: `go func() { for i := 0; i < 2; i++ { e := &node{}; ` + send + `; e.n = i } }()`, read: plain, raced: true},
 		{name: "node of the start with no event", program: ``, seed: seed, read: plain, after: `first.n = 1`, raced: true},
+		{name: "event after the nodes of the start", program: `go func() { e := &node{}; ` + send + `; e.n = 1 }()`, seed: seed, read: plain, raced: true},
+		{name: "stream in two maps", program: `other := &sync.Map{}; go func() { e := first; ` + strings.Replace(send, "streams", "other", 1) + ` }()`, seed: `other.Store(2, stream)`, read: plain, after: `first.n = 1`, raced: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -156,6 +158,11 @@ func Run() {
 
 func checkStream(t *testing.T, src string, raced bool) {
 	t.Helper()
+	checkStates(t, src, raced, 6000)
+}
+
+func checkStates(t *testing.T, src string, raced bool, limit int) {
+	t.Helper()
 	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -164,10 +171,10 @@ func checkStream(t *testing.T, src string, raced bool) {
 open Go2Lean.Conc
 #eval show IO Unit from do
   let sys := handlers.Run.system
-  let (states, edges) := graph sys 6000
+  let (states, edges) := graph sys %d
   unless edges.isSome do throw (IO.userError "too many states")
   if states.any (fun st => st.panicked) then throw (IO.userError "a panic")
   unless states.any (mainDone sys) do throw (IO.userError "the program cannot end")
   unless states.any (fun st => cellRaced sys st) == %t do throw (IO.userError "wrong race result")
-`, raced))
+`, limit, raced))
 }

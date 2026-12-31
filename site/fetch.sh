@@ -32,4 +32,16 @@ gh api "$R/actions/workflows/nightly-corpus.yml/runs?branch=main&status=complete
   '.workflow_runs[0]|{id,at:.created_at,sha:.head_sha}' > "$out/run"
 gh api "$R/actions/runs/$(jq .id "$out/run")/jobs" --jq '[.jobs[]|{name,conclusion,html_url}]' > "$out/jobs"
 jq -s '.[0]+{jobs:.[1]}' "$out/run" "$out/jobs" > "$out/nightly.json"
+# The log of that job ends with one line for each library: "<name> (<module>): ok — checked 220 theorems, …" or "<name>: FAIL".
+# A job that was cancelled can have no log. In all other cases, no log is an error.
+job=$(jq -r '.[]|select(.name=="google-uuid")|.html_url|split("/")|last' "$out/jobs")
+: > "$out/nightly.txt"
+if [ "$(jq -r '.[]|select(.name=="google-uuid")|.conclusion' "$out/jobs")" != cancelled ]; then
+  # A newer gh does not print a text with colours without this flag, and an older one does not know it.
+  colours=()
+  if gh api --help | grep -q -e --allow-escape-sequences; then colours=(--allow-escape-sequences); fi
+  gh api ${colours[@]+"${colours[@]}"} "$R/actions/jobs/$job/logs" > "$out/log"
+  sed -n '/== corpus summary/,$p' "$out/log" | sed 's/^[^ ]* //' > "$out/nightly.txt"
+  rm "$out/log"
+fi
 rm "$out/run" "$out/jobs"

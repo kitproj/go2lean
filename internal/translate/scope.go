@@ -187,6 +187,11 @@ func (t *translator) newScope() *scope {
 			}
 			for _, w := range walk {
 				t.inspectSortCallbacks(w, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						for _, m := range t.httpJSONCalls().methods[call] {
+							mark(t.info.Defs[m.Name])
+						}
+					}
 					if call, ok := n.(*ast.CallExpr); ok && jsonTextCalls {
 						// The encoding/json MarshalText edge has no identifier in Go.
 						if method, _ := t.jsonMarshalTextMethod(call); method != nil {

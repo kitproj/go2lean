@@ -670,6 +670,7 @@ type translator struct {
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
 	setGODEBUG *string                // the result of changesGODEBUG, once computed
+	httpJSON   *httpJSON              // the calls of json.Marshal in HTTP handlers (syshttpjson.go)
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
 	csv        *csvInfo               // the idioms of encoding/csv (csv.go)
@@ -901,6 +902,7 @@ type translator struct {
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
 	lateFuncs    map[*types.Func]bool            // of findLateFuncs
 	readerGivers map[*types.Func]bool            // of givesReader
+	readerErrors uint8                           // see errorHasReader
 	acquiring    map[*types.Func]bool            // of acquires
 	waiting      map[bool]map[*types.Func]string // of canWaitIf
 	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven
@@ -2182,6 +2184,7 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
+	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
 	t.findSortTypes()
@@ -2755,11 +2758,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// A generic structure derives neither (above), so a structure that
 		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
-		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
+		containsError(obj.Type(), map[types.Type]bool{}) || holdsAny(obj.Type()) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
-		// are not equal in Go. BigInt has none: the pointers of two big.Int
+		// are not equal in Go. GoAny has none for the same reason. BigInt has none: the pointers of two big.Int
 		// with the same value are not equal in Go.
 		derives = append(derives, "Repr")
 	} else {

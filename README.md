@@ -169,7 +169,7 @@ For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
 
 - **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 33.8%. Of the 3,057 uses of a declaration from another package of the same module, 1,035 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Multi-package programs:** 37.9% (counted later, with [#1705](https://github.com/kitproj/go2lean/pull/1705)). Of the 2,960 uses of a declaration from another package of the same module, 1,124 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -337,6 +337,8 @@ Supported:
 
 - a delete or an insert in a slice whose elements hold memory (`copy(s[i:], s[i+1:]); s[len(s)-1] = nil`, `copy(s[i+1:], s[i:]); s[i] = x`)
 
+- a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
+
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
@@ -403,7 +405,7 @@ Supported:
 
 - integers that wrap as in Go
 
-- a [local HTTP server with a read-only address and handlers that respond, only read shared memory and take a stream of events](docs/subset.md#concurrency)
+- a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
 
@@ -581,7 +583,7 @@ Supported:
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
-- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it
+- an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
 
@@ -591,7 +593,7 @@ Still to do:
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
-- an `any` in a field of a struct or in a named type ([#1618](https://github.com/kitproj/go2lean/issues/1618))
+- an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
 
 - printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146))
 
@@ -645,6 +647,4 @@ Still to do:
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
-- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
-
-  - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))
+- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false: rarer forms, listed under "The body of a trusted function" in [docs/subset.md](docs/subset.md)
