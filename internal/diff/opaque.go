@@ -368,8 +368,9 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 
 // sliceCapacity is what the model does not know at a slice expression with an
 // end over the length (GoError.pastLen): Go returns if the end is not over the
-// capacity, and panics if it is.
-const sliceCapacity = "the capacity of a slice"
+// capacity, and panics if it is. The model also stops there where a value becomes
+// an error whose Error method can panic, and Go goes on (toErrIf).
+const sliceCapacity = "the capacity of a slice, or an error whose Error method can panic"
 
 // cutStop splits the result of the model that diffResult' printed: a panic
 // of a recursive call whose measure does not get smaller has the name of its

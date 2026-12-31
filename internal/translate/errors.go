@@ -673,7 +673,7 @@ func (t *translator) errTypeProblem(tn *types.TypeName) string {
 		if fd := t.methodDecl(tn, m); fd != nil {
 			if req := errMethodRequires(t, fd); req != "" {
 				if why := t.errCondProblem(tn); why != "" {
-					return "an error type with a " + m + " method with //lean:requires " + req + ": the model reads the method for every value that the program can have as an error, and its proof shows that it does not panic only under the precondition (issues #657 and #1630). That needs a check of each value where it becomes an error, and go2lean cannot check them all: " + why
+					return "an error type with a " + m + " method with //lean:requires " + req + ": the model reads the method for every value that the program can have as an error, and its proof shows that it does not panic only under the precondition (issue #657, issue #1630). That needs a check of each value where it becomes an error, and go2lean cannot check them all: " + why
 				}
 			}
 		}

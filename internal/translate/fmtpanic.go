@@ -90,6 +90,13 @@ func (t *translator) methodPanic(fn *types.Func) string {
 	if t.panicFree(fn) {
 		return ""
 	}
+	if r := fn.Signature().Recv(); r != nil && (fn.Name() == "Error" || fn.Name() == "Unwrap") && t.scope != nil {
+		if tn := t.errCondIn(r.Type()); tn != nil {
+			if why := t.errCondProblem(tn); why != "" {
+				return "it has a //lean:requires, and go2lean cannot check each value of the type where it becomes an error: " + why
+			}
+		}
+	}
 	return t.canPanic(fn)
 }
 
