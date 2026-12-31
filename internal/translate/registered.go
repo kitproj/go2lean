@@ -94,6 +94,9 @@ type registered struct {
 	// *bytes.Buffer), and other code can have it too.
 	std bool
 	why string // what the code changes, or ""
+	// acquires: it can acquire a mutex or an atomic, or wait for another goroutine
+	// (translator.acquires).
+	acquires bool
 }
 
 // runsLibrary gives the libraries whose registered code a use of id can run.
@@ -235,7 +238,7 @@ func (t *translator) findLibraryGets() *libraryGets {
 func (t *translator) programGets() *libraryGets {
 	if t.gets == nil {
 		t.gets = t.findLibraryGets()
-		for _, p := range t.allDeps() {
+		for _, p := range t.programImports() {
 			g := t.depFactsOf(p).gets
 			maps.Copy(t.gets.methods, g.methods)
 			t.gets.funcs = t.gets.funcs || g.funcs
@@ -316,7 +319,7 @@ func (t *translator) registeringDeps() []*types.Package {
 	if t.regDeps == nil {
 		can := func(p *types.Package) bool { return t.isDep(p) && t.depFactsOf(p).registers }
 		out := []*types.Package{}
-		for _, p := range t.allDeps() {
+		for _, p := range t.programImports() {
 			if can(p) || slices.ContainsFunc(t.importsOf(p), can) {
 				out = append(out, p)
 			}
@@ -324,13 +327,6 @@ func (t *translator) registeringDeps() []*types.Package {
 		t.regDeps = &out
 	}
 	return *t.regDeps
-}
-
-// allDeps gives each package of the program that this one imports, directly or not.
-// programImports does not have one that no declaration of the package between them names
-// (issue #1422).
-func (t *translator) allDeps() []*types.Package {
-	return slices.DeleteFunc(slices.Clone(t.importsOf(t.pkg)), func(p *types.Package) bool { return !t.isDep(p) })
 }
 
 // findRegistered finds the places of the package that register code, before the
@@ -414,7 +410,7 @@ func (t *translator) findRegistered() {
 	// A function of another package can register a value of this one.
 	for _, p := range t.registeringDeps() {
 		for _, o := range t.depModelOfPkg(p).registered {
-			r := &registered{lib: o.lib, at: o.at, use: newStateUse(), funcs: o.funcs, open: o.open, std: o.std, why: o.why}
+			r := &registered{lib: o.lib, at: o.at, use: newStateUse(), funcs: o.funcs, open: o.open, std: o.std, why: o.why, acquires: o.acquires}
 			r.use.runs = o.use.runs
 			for _, ty := range o.mem {
 				r.mem = append(r.mem, t.here(ty))
@@ -440,7 +436,7 @@ func (t *translator) here(ty types.Type) types.Type {
 		ty = types.Unalias(p.Elem())
 	}
 	if n, ok := ty.(*types.Named); ok && n.Obj().Pkg() != nil {
-		for _, p := range t.allDeps() {
+		for _, p := range t.programImports() {
 			if p.Path() == n.Obj().Pkg().Path() {
 				if tn, ok := p.Scope().Lookup(n.Obj().Name()).(*types.TypeName); ok {
 					return types.NewPointer(tn.Type())
@@ -594,6 +590,7 @@ func (w *regWalk) value(e ast.Expr) {
 	case *ast.FuncLit:
 		w.r.use.addBody(t.bodyState(t.litCode([]*ast.FuncLit{x})))
 		w.r.mem = append(w.r.mem, w.b.captured(x)...)
+		w.r.acquires = w.r.acquires || t.litAcquires(x)
 		ast.Inspect(x.Body, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
 				if v, ok := t.info.Uses[id].(*types.Var); ok && !v.IsField() && !isGlobalVar(v) && !(x.Pos() <= v.Pos() && v.Pos() < x.End()) && holdsCode(v.Type()) {
@@ -755,10 +752,12 @@ func (t *translator) addFuncs(r *registered) {
 	t.eachLit(func(lit *ast.FuncLit) {
 		r.use.addBody(t.bodyState(t.litCode([]*ast.FuncLit{lit})))
 		r.mem = append(r.mem, t.newBodyFlow(t.litDecl(lit)).captured(lit)...)
+		r.acquires = r.acquires || t.litAcquires(lit)
 	})
-	for _, p := range t.allDeps() {
+	for _, p := range t.programImports() {
 		r.use.vars[p] = true
 		r.use.held = r.use.held || t.depFactsOf(p).captures
+		r.acquires = r.acquires || t.depFactsOf(p).anyAcquires
 	}
 }
 
@@ -792,7 +791,7 @@ func (t *translator) eachVisible(lib library, visit func(v *types.Var)) {
 			}
 		}
 	})
-	for _, p := range append(t.allDeps(), t.pkg) {
+	for _, p := range append(t.programImports(), t.pkg) {
 		for _, n := range p.Scope().Names() {
 			if v, ok := p.Scope().Lookup(n).(*types.Var); ok {
 				visit(v)
@@ -843,6 +842,7 @@ func (t *translator) findRegisteredWhy() {
 		}
 	}
 	for _, r := range t.registered {
+		r.acquires = r.acquires || slices.ContainsFunc(t.methodsOf(r.use), t.acquires)
 		if r.shared {
 			r.mem = append(r.mem, t.writtenReceivers(r.use)...)
 		}
@@ -874,7 +874,7 @@ func (t *translator) writtenReceivers(u *stateUse) (out []types.Type) {
 			add(m)
 		}
 	}
-	for _, p := range t.allDeps() {
+	for _, p := range t.programImports() {
 		for key, o := range t.depModelOfPkg(p).stateUses {
 			recv, name, ok := strings.Cut(key, ".")
 			if !ok || !canCall(u.dynamic, name) || o.recv&(usedWrite|opaqueWrite) == 0 {

@@ -151,4 +151,21 @@ abbrev Loop.spec : Prop :=
   ∀ (p : (Option T)) (n : Int64),
     ⦃ True ⦄ Loop p n ⦃ fun _ => True ⦄
 
+/-- `func Define(p *T) int` (input.go:106) -/
+def Define (p : (Option T)) : GoM (Int64 × (Option T)) := do
+  let mut p_1 := p
+  let mut p_kept : Option (Option T) := none
+  p_1 ← Ptr.modify p_1 (fun s0 => pure { s0 with n := 5 })
+  let t := (none : (Option T))
+  let t_1 : Int64 := 1
+  p_kept := some (p_kept.getD p_1)
+  p_1 := t
+  let k : Int64 := t_1
+  return (k, (p_kept.getD p_1))
+
+/-- The contract of `Define`. -/
+abbrev Define.spec : Prop :=
+  ∀ (p : (Option T)),
+    ⦃ p ≠ none ⦄ Define p ⦃ fun (result, p') => ((p' ≠ none) ∧ (((p'.getD default).n.toInt) = 5)) ∧ (result.toInt = 1) ⦄
+
 end nilparam

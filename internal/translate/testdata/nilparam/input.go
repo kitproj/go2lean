@@ -97,3 +97,14 @@ func Loop(p *T, n int) int {
 	}
 	return k
 }
+
+// Define sets p to nil with :=, where only k is new: p on the right is the old
+// pointer.
+//
+//lean:requires p != nil
+//lean:ensures p != nil && p.n == 5 && result == 1
+func Define(p *T) int {
+	p.n = 5
+	p, k := nil, 1
+	return k
+}

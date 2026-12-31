@@ -38,7 +38,7 @@ func TestFmtCross(t *testing.T) {
 		"held", "signature", "signatureok", "errhook", "errwrapok", "crossinside", "crossinsideok",
 		"crossinsideptr", "crossinsidetwo", "crossinsidego", "errstatic", "errstaticelem", "errstaticptr", "errstaticdeep", "errstaticok",
 		"handout", "handoutok", "trustwrite", "truststate", "trustonly", "trustdeep", "trustdefer", "trustdyn", "trustcarry",
-		"trustkeep", "trustkeepok", "trustinput", "trusterr", "trusterrembed", "trustleak", "trustgive", "trustunmade", "trustmade", "trustassert", "trustfill", "trustfillnew", "trustexit", "trustreflval", "trustfillimp", "trustmadetwo", "trustwriter",
+		"trustkeep", "trustkeepok", "trustinput", "trusterr", "trusterrembed", "trustleak", "trustgive", "trustunmade", "trustmade", "trustassert", "trustfill", "trustfillnew", "trustexit", "trustreflval", "trustfillimp", "trustmadetwo", "trustwriter", "truststateful", "logindirect", "logtwice", "locklog", "pauselog", "pauseget", "pausegetnamed", "pauseindirect",
 		"srcvalue", "srcfunc", "srcgen", "srcgenok", "srcvar", "srcvarerr", "srcvarext", "srcmutas", "srcmutstar", "srcmutaddr", "srcmutgeneric", "srcmutconv", "srcmutrange", "srcmutdep", "srcmutdepres", "srcpanic", "srcbroken", "srcunexp", "srcany", "lastok", "lastbad", "lastvar", "lastvardep", "lastset", "lastalias", "chanok", "chanbad", "chanloop",
 		"recvrange", "embval", "embrecv", "embok", "embcross", "crosswrap", "stdvarinit", "stdvarlit", "stdvarrange", "stdvaraddr", "stdvaratoi", "stdvartrust", "stdvardep", "stdfieldwrite", "stdhides", "unchecked", "panicassert", "paniccmp", "panicswitch", "panicbase", "varshared", "varexttab", "register", "registerown",
 		"joincall", "joinprint", "joinmk", "joincopy", "joinhelper", "joindep", "joinwrapf", "joinok", "reflectset", "reflectaddr", "unsafeadd", "unsafewords", "stdvarindex", "stdvarstar",
@@ -46,7 +46,9 @@ func TestFmtCross(t *testing.T) {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "fmtcross", pkg)
 			var gen string
-			res, err := Dir(dir, Options{})
+			// Many of these packages give an any to another one, which is an error of
+			// its own (anyCrosses): the test is of the checks of its dynamic type.
+			res, err := Dir(dir, Options{Defect: "any-crosses"})
 			if err == nil {
 				gen = res.Gen
 			}
@@ -60,7 +62,7 @@ func TestFmtCross(t *testing.T) {
 // with values that go2lean does not know (issue #1048).
 func TestFmtNoModel(t *testing.T) {
 	dir := filepath.Join("testdata", "fmtcross", "origin")
-	res, err := Dir(dir, Options{})
+	res, err := Dir(dir, Options{Defect: "any-crosses"})
 	var gen string
 	if err == nil {
 		gen = res.Gen

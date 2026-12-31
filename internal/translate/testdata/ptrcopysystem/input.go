@@ -25,6 +25,18 @@ func Last(l *List) int {
 	return p.v
 }
 
+// Set is accepted there too (issue #1620).
+//
+//lean:ensures true
+func Set(l *List, n *Node) { l.head = n }
+
+type Holder struct{ v any }
+
+// Hold stores an interface value.
+//
+//lean:ensures true
+func Hold(h *Holder, v any) { h.v = v }
+
 //lean:system
 func Main() {
 	c := make(chan int)

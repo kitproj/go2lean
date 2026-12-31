@@ -41,7 +41,9 @@ type Options struct {
 
 	// Defect puts a known defect into the translation, to test that the
 	// differential test finds it. "lt-as-le" translates < as ≤, and
-	// "heap-drop-write" drops each write of the heap. Only for tests.
+	// "heap-drop-write" drops each write of the heap. "any-crosses" accepts an
+	// any that crosses packages (anyCrosses), for the tests of the checks that
+	// see its dynamic type. Only for tests.
 	Defect string
 
 	// Dir is the directory of the package, used to find its dependencies.
@@ -567,6 +569,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
 	t := &translator{
+		imp:     conf.Importer,
 		csv:     newCsvInfo(),
 		json:    newJsonInfo(),
 		flagMut: newFlagMutInfo(),
@@ -626,6 +629,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	imp        types.Importer         // reads the packages that the package imports, directly or not
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
@@ -847,6 +851,7 @@ type translator struct {
 	// parameters (trustedbody.go), if the package has a trusted function.
 	paramUses map[*types.Func][]memUse
 	writers   map[*types.Func]bool             // findWriters (trustedgive.go)
+	stateful  map[*types.Func]bool             // findStateful (trustedstateful.go)
 	typeArgs  bool                             // there, a type parameter can be a function type
 	otherPtrs map[types.Type][]*types.TypeName // otherPointers (trustedstate.go)
 	// openMethods is of opensMethod.
@@ -860,6 +865,7 @@ type translator struct {
 	retyping     map[*types.Func]bool   // of retypes
 	forging      map[*types.Func]forged // forges
 	forgingSigs  map[string]forged      // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool   // of findLateFuncs
 	acquiring    map[*types.Func]bool   // of acquires
 	zeroVars     map[types.Object]bool  // the variables of valueSources that start with their zero value
 	steppedVars  map[types.Object]bool  // those with u += n
@@ -1479,8 +1485,9 @@ func (t *translator) depInOut(fn *types.Func) []int {
 				dt.findSummaries()
 				dt.findParamUses()
 				dt.findWriters()
+				dt.findStateful()
 				for fn, sum := range dt.sums {
-					sum.uses, sum.writer = dt.paramUses[fn], dt.writers[fn]
+					sum.uses, sum.writer, sum.stateful = dt.paramUses[fn], dt.writers[fn], dt.stateful[fn]
 					sums[funcKey(fn)] = sum
 				}
 				dt.findInputs(dt.funcDecls(), nil)
@@ -2271,6 +2278,12 @@ func (t *translator) run() (*Result, error) {
 
 	res := &Result{Names: names, Package: t.pkg}
 	var namedOK []*types.TypeName
+	for _, s := range structs {
+		if obj := t.info.Defs[s.Name].(*types.TypeName); heapTagged(obj) && !t.scope.dropped[obj] {
+			n := s.Name.Name
+			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj))
+		}
+	}
 	for _, s := range t.orderStructs(structs) {
 		obj := t.info.Defs[s.Name].(*types.TypeName)
 		var text string
@@ -2577,6 +2590,12 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 		}
 		seen[s] = true
 		ast.Inspect(s.Type, func(n ast.Node) bool {
+			if p, ok := n.(*ast.StarExpr); ok {
+				// Ref T.Tag' does not name the structure T.
+				if tn := heapPtrElem(t.info.TypeOf(p)); tn != nil && heapTagged(tn.Obj()) {
+					return false
+				}
+			}
 			if id, ok := n.(*ast.Ident); ok {
 				if dep, ok := byObj[t.info.Uses[id]]; ok {
 					visit(dep)
@@ -2685,7 +2704,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	} else if containsGeneric(obj.Type(), map[types.Type]bool{}) {
 		// A generic structure derives neither (above), so a structure that
 		// holds one cannot. A comparison of two is an error (expr.go).
-	} else if len(selfPtr) > 0 || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
+	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
@@ -2911,6 +2930,9 @@ func containsFloat(ty types.Type, seen map[types.Type]bool) bool {
 func containsRecursive(ty types.Type, seen map[types.Type]bool) bool {
 	switch u := ty.(type) {
 	case *types.Pointer:
+		if isHeapPtr(u) {
+			return false // an address: the value holds no other node
+		}
 		return containsRecursive(u.Elem(), seen)
 	case *types.Slice:
 		return containsRecursive(u.Elem(), seen)

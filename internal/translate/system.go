@@ -389,6 +389,10 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 	t.ctxTypes(order)
 	t.checkStartup(entry)
 	t.sysHTTP = t.httpServers(order)
+	for _, fd := range t.httpReads(t.sysHTTP.all) {
+		index[fd] = len(order)
+		order = append(order, fd)
+	}
 	if len(t.sysHTTP.servers) != 0 && docHas(entry.Doc, "//lean:terminates") {
 		t.unsupported(entry, "//lean:terminates on a system with an HTTP server (Go may still have active connections after Shutdown returns)")
 	}
@@ -848,7 +852,11 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 		}
 	}
 	sf.index = index
-	sf.block(sf.fd.Body.List, index)
+	if sf.t.sysHTTP.reads[sf.lit] {
+		sf.httpRequests(index)
+	} else {
+		sf.block(sf.fd.Body.List, index)
+	}
 	if sig.Results().Len() == 0 {
 		sf.ret(sf.fd.Body.Rbrace, nil)
 	} else {

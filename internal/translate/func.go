@@ -28,6 +28,11 @@ type funcCtx struct {
 	lit *ast.FuncLit
 	// elemSub is the substitution of sort.Slice in its less function.
 	elemSub *elemSub
+	// heapNow is the Lean variable with the heap that a function literal reads
+	// (searchlit.go), or "".
+	heapNow string
+	// search is the statement x := sort.Search(…) that is translated now, or nil.
+	search *ast.AssignStmt
 	// curInd is the indent of the statement that is translated now: a
 	// function literal in it has its body deeper.
 	curInd int
@@ -86,6 +91,10 @@ type funcCtx struct {
 	// stmtCall is the call of an expression statement: a model that gives no
 	// result (see sys.go) is permitted only there.
 	stmtCall *ast.CallExpr
+	// unusedCall is the call of an assignment such as _, x = f(), and
+	// unusedResults tells which of its results nothing uses.
+	unusedCall    *ast.CallExpr
+	unusedResults []bool
 	// envSet tells that the function has called os.Setenv or os.Unsetenv.
 	envSet bool
 	// mayPanic: //lean:may_panic, the contract permits a panic.
@@ -345,6 +354,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkTrustedResult()
 		f.checkTrustedWrites()
 		f.checkTrustedGives()
+		f.checkTrustedStateful()
 		f.checkTrustedAddr()
 		f.checkTrustedLate()
 		f.checkTrustedErrorWrites()
@@ -792,7 +802,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
-	if !t.checkGenericCall(call, fn) {
+	if !t.checkGenericCall(call, fn, func(int) bool { return true }) {
 		return
 	}
 	term := t.funcLeanName(fn)
@@ -1230,7 +1240,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		lhs, direct := s.Lhs, onlyCall(s.Rhs)
 		var reads []ast.Expr
 		if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
-			lhs, direct, reads = nil, nil, s.Lhs // x op= e reads x
+			if direct != nil && !(isBuiltinCall(t.info, direct, "copy") && isIdent(s.Lhs[0])) {
+				direct = nil // assignStmt has a rule for n += copy(dst, src)
+			}
+			lhs, reads = nil, s.Lhs // x op= e reads x
 		}
 		f.hoistAcquire(ind, lhs, append(reads, s.Rhs...)...)
 		f.hoistInout(ind, direct, lhs, append(reads, s.Rhs...)...)
@@ -1675,6 +1688,14 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	if f.swapIdiom(s, ind) || f.appendStmt(s, ind) {
 		return
 	}
+	if len(s.Rhs) == 1 {
+		f.unusedCall, _ = ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+		f.unusedResults = nil
+		for _, l := range s.Lhs {
+			id, ok := l.(*ast.Ident)
+			f.unusedResults = append(f.unusedResults, ok && id.Name == "_")
+		}
+	}
 	if call, ok := f.blankCall(s); ok {
 		// _, _ = fmt.Fprintf(w, …): the results are dropped.
 		f.stmtCall = call
@@ -1824,6 +1845,15 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 	}
 
 	if len(s.Lhs) == 1 {
+		if t.searchLit(s) != nil {
+			f.search = s
+			defer func() { f.search = nil }()
+		}
+		if t.heapSearchLit(s) != nil && f.lit == nil {
+			f.heapNow = f.tmp("h")
+			f.line(ind, fmt.Sprintf("let %s ← get", f.heapNow))
+			defer func() { f.heapNow = "" }()
+		}
 		l := s.Lhs[0]
 		switch {
 		case isBlank(l):
@@ -2595,7 +2625,7 @@ func (f *funcCtx) checkAliasing() {
 			checkLit(e, nil)
 			// A move or a copy that is not written (issue #87):
 			// localCopies, sharedCopies and checkStores follow the copy.
-			if isSliceVar(e) {
+			if isSliceVar(e) && !(f.storesParam(e) && f.inParam(moved) && f.pairsFollowCopy(at)) {
 				if rule := f.ruleOfSliceCopy(e, nil, at); !copyOK(rule) {
 					t.unsupportedShared(e, "a slice in a struct or a slice shares its memory", rule)
 				}
@@ -2627,7 +2657,7 @@ func (f *funcCtx) checkAliasing() {
 				if t.readStore(lhs, r) && f.litOf(n) == nil {
 					continue // the pairs follow it (readfield.go)
 				}
-				if isSliceVar(r) {
+				if isSliceVar(r) && !(f.storesParam(r) && f.inParam(lhs) && f.pairsFollowCopy(n)) {
 					if rule := f.ruleOfSliceCopy(r, lhs, n); !copyOK(rule) {
 						t.unsupportedShared(r, "a copy of a slice or map shares its memory", rule)
 					}
@@ -2718,7 +2748,7 @@ func (f *funcCtx) checkAliasing() {
 				base = ptr.Elem().Underlying()
 			}
 			_, array := base.(*types.Array)
-			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
+			if !isString(base) && (writesSlice || writesArray && array) && !f.isInoutArg(n) && !f.consumedView(n) && !f.copiedPart(n) && !f.returnedPart(n) && !f.paramView(n) && !f.ownedArrayMove(n) && !f.trustedRange(n) && !f.advancedParam(n) && !f.inReadStore(n) {
 				// A move such as a = a[1:] (issue #87): sharedCopies
 				// and checkStores follow it.
 				if rule := f.ruleOfView(n, n.X); rule != RuleMove || !f.localView(n) {
@@ -2782,6 +2812,24 @@ func (f *funcCtx) checkAliasing() {
 // goroutine can write the memory, and sysshared.go counts on the errors here.
 func (f *funcCtx) pairsFollowCopy(at ast.Node) bool {
 	return !f.t.hasSystem && !docHas(f.fd.Doc, "//lean:trusted") && f.litOf(at) == nil
+}
+
+// storesParam tells whether e is a parameter that the function only reads, or a
+// place in one. If it goes into another parameter, the callers know that the two
+// share memory: the summary of the pairs has it (stores, in pairflow.go).
+func (f *funcCtx) storesParam(e ast.Expr) bool {
+	v := f.rootVar(e)
+	return v != nil && f.isParamVar(v) && !slices.Contains(f.inout, types.Object(v))
+}
+
+// inParam tells whether l is a place behind a parameter that the caller gets
+// back.
+func (f *funcCtx) inParam(l ast.Expr) bool {
+	if l == nil || isIdent(l) {
+		return false
+	}
+	v := f.rootVar(l)
+	return v != nil && slices.Contains(f.inout, types.Object(v))
 }
 
 func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
@@ -3019,6 +3067,8 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 	// The invariants of a loop from labels (jumps.go) hold only until it is done.
 	if f.t.jumps.regions[s] == nil || len(f.inout) != 0 {
 		invs = f.untilReturn(invs, s.Body)
+	} else if f.retVar != "" && hasReturn(s.Body) {
+		invs = append(invs, fmt.Sprintf("(¬ done → %s = none)", f.retVar))
 	}
 	invs = append(invs, f.retInvariants(s, s.Body, exitCond)...)
 	invs = append(f.heapLoopFrame(ind, s.Cond, s.Post, s.Body), invs...)

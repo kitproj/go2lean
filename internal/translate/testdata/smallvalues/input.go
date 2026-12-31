@@ -45,3 +45,6 @@ func Error(b []byte) string {
 }
 
 func Sprint(b []byte, n int) string { return fmt.Sprintf("%s=%d", b, n) }
+
+// Width has a text that the model does not know.
+func Width(b []byte) string { return fmt.Sprintf("%5s", b) }

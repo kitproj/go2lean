@@ -28,7 +28,9 @@ var sysHTTPVars = map[string]map[string]int{
 	"net/http":    {"ErrBodyNotAllowed": 1, "ErrContentLength": 1, "ErrHijacked": 1},
 }
 
-func (t *translator) ownHTTPHook() (string, ast.Node) {
+type skipHTTPHook func(*ast.File, *ast.Ident, string) bool
+
+func (t *translator) ownHTTPHook(skip skipHTTPHook) (string, ast.Node) {
 	for _, f := range t.files {
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
@@ -55,7 +57,7 @@ func (t *translator) ownHTTPHook() (string, ast.Node) {
 				}
 			}
 			if names := sysHTTPHooks[path]; len(names) != 0 {
-				if id := httpHookIn(f, imp, path, names, t.info, true); id != nil {
+				if id := httpHookIn(f, imp, path, names, t.info, true, skip); id != nil {
 					return path + "." + id.Name, id
 				}
 			}
@@ -65,7 +67,7 @@ func (t *translator) ownHTTPHook() (string, ast.Node) {
 }
 
 // The syntax fallback checks module importers that we do not type-check.
-func httpHookIn(f *ast.File, imp *ast.ImportSpec, path string, names map[string]bool, info *types.Info, resolveLog bool) *ast.Ident {
+func httpHookIn(f *ast.File, imp *ast.ImportSpec, path string, names map[string]bool, info *types.Info, resolveLog bool, skip skipHTTPHook) *ast.Ident {
 	as := filepath.Base(path)
 	if imp.Name != nil {
 		as = imp.Name.Name
@@ -100,6 +102,9 @@ func httpHookIn(f *ast.File, imp *ast.ImportSpec, path string, names map[string]
 			if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != path || obj.Parent() != obj.Pkg().Scope() {
 				found = nil
 			}
+		}
+		if found != nil && skip != nil && skip(f, found, path) {
+			found = nil
 		}
 		return found == nil
 	})
@@ -153,14 +158,22 @@ func (t *translator) httpEnvChanges(at ast.Node, use string) {
 		return
 	}
 	t.httpEnvChecked = true
-	if hook, node := t.ownHTTPHook(); node != nil {
+	if hook, node := t.ownHTTPHook(nil); node != nil {
 		t.unsupported(node, "a use of "+hook+" that can install a callback in "+use)
 		return
 	}
+	unused := t.unusedHTTPInstallers()
 	for _, p := range t.importsOf(t.pkg) {
-		if why := t.depFactsOf(p).httpEnv; why != "" {
+		facts := t.depFactsOf(p)
+		if why := facts.httpEnv; why != "" {
 			t.unsupported(at, use+" and "+why)
 			return
+		}
+		for _, installer := range facts.httpInstallers {
+			if !unused(installer) {
+				t.unsupported(at, use+" and the package "+p.Path()+", which refers to log.SetOutput")
+				return
+			}
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(sysHTTPVars)) {
@@ -169,7 +182,7 @@ func (t *translator) httpEnvChanges(at ast.Node, use string) {
 			return
 		}
 	}
-	if why := t.httpModuleHook(); why != "" {
+	if why := t.httpModuleHook(unused); why != "" {
 		t.unsupported(at, use+" and "+why)
 	}
 }
@@ -178,7 +191,7 @@ func (t *translator) httpEnvChanges(at ast.Node, use string) {
 // file of the module, or in a package of another module that can be in one program
 // with this one (sharedNodes, issue #1477). Many packages use log.Default, so one
 // that no program has together with this one does not count.
-func (t *translator) httpModuleHook() string {
+func (t *translator) httpModuleHook(unused func(httpInstaller) bool) string {
 	if t.opts.Dir == "" {
 		return ""
 	}
@@ -188,7 +201,7 @@ func (t *translator) httpModuleHook() string {
 	}
 	files, fset := t.moduleFiles(root)
 	for _, f := range files {
-		if hook, id := httpFileHook(f, fset); id != nil {
+		if hook, id := httpFileHook(f, fset, unused); id != nil {
 			pos := fset.Position(id.Pos())
 			if rel, err := filepath.Rel(root, pos.Filename); err == nil {
 				pos.Filename = rel
@@ -199,7 +212,7 @@ func (t *translator) httpModuleHook() string {
 	outside := t.outsideFiles(root)
 	var shared map[string]bool
 	for i, f := range outside.files {
-		hook, id := httpFileHook(f, outside.fset)
+		hook, id := httpFileHook(f, outside.fset, unused)
 		if id == nil {
 			continue
 		}
@@ -214,7 +227,11 @@ func (t *translator) httpModuleHook() string {
 }
 
 // httpFileHook gives the hook that a file with no types uses, and its place, or nil.
-func httpFileHook(f *ast.File, fset *token.FileSet) (string, *ast.Ident) {
+func httpFileHook(f *ast.File, fset *token.FileSet, unused func(httpInstaller) bool) (string, *ast.Ident) {
+	skip := func(f *ast.File, id *ast.Ident, path string) bool {
+		installer, ok := httpInstallerAt(f, id, path, fset)
+		return ok && unused(installer)
+	}
 	resolved := false
 	if slices.ContainsFunc(f.Imports, func(imp *ast.ImportSpec) bool {
 		path, _ := strconv.Unquote(imp.Path.Value)
@@ -230,7 +247,7 @@ func httpFileHook(f *ast.File, fset *token.FileSet) (string, *ast.Ident) {
 	for _, imp := range f.Imports {
 		path, _ := strconv.Unquote(imp.Path.Value)
 		if names := sysHTTPHooks[path]; len(names) != 0 {
-			if id := httpHookIn(f, imp, path, names, nil, resolved); id != nil {
+			if id := httpHookIn(f, imp, path, names, nil, resolved, skip); id != nil {
 				return path + "." + id.Name, id
 			}
 		}
