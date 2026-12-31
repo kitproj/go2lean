@@ -645,6 +645,4 @@ Still to do:
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
-- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
-
-  - memory or a value that it keeps, shares, gives back or changes ([#1534](https://github.com/kitproj/go2lean/issues/1534))
+- what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false: rarer forms, listed under "The body of a trusted function" in [docs/subset.md](docs/subset.md)

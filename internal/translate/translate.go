@@ -901,6 +901,7 @@ type translator struct {
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
 	lateFuncs    map[*types.Func]bool            // of findLateFuncs
 	readerGivers map[*types.Func]bool            // of givesReader
+	readerErrors uint8                           // see errorHasReader
 	acquiring    map[*types.Func]bool            // of acquires
 	waiting      map[bool]map[*types.Func]string // of canWaitIf
 	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven

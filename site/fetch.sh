@@ -32,4 +32,7 @@ gh api "$R/actions/workflows/nightly-corpus.yml/runs?branch=main&status=complete
   '.workflow_runs[0]|{id,at:.created_at,sha:.head_sha}' > "$out/run"
 gh api "$R/actions/runs/$(jq .id "$out/run")/jobs" --jq '[.jobs[]|{name,conclusion,html_url}]' > "$out/jobs"
 jq -s '.[0]+{jobs:.[1]}' "$out/run" "$out/jobs" > "$out/nightly.json"
+# The log of that job ends with one line for each library: "<name> (<module>): ok — checked 220 theorems, …" or "<name>: FAIL".
+job=$(jq -r '.[]|select(.name=="google-uuid")|.html_url|split("/")|last' "$out/jobs")
+gh api "$R/actions/jobs/$job/logs" | sed -n '/== corpus summary/,$p' | sed 's/^[^ ]* //' > "$out/nightly.txt"
 rm "$out/run" "$out/jobs"
