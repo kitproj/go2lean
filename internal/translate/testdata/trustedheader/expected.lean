@@ -262,7 +262,7 @@ opaque Other (b : box) (k : Int64) : GoIO Int64 :=
 /-- The contract of `Other`. -/
 abbrev Other.spec : Prop :=
   ∀ (b : box) (k : Int64),
-    ⦃ fun _ => (k.toInt ≤ (b.s.size : Int)) ∨ (k.toInt < 5) ⦄ Other b k ⦃ fun _ _ => True ⦄
+    ⦃ fun _ => (k.toInt < 5) ∨ ((0 ≤ k.toInt) ∧ (k.toInt ≤ (b.s.size : Int))) ⦄ Other b k ⦃ fun _ _ => True ⦄
 
 /-- The contract of `Other` is trusted (//lean:trusted). -/
 axiom Other.trusted : Other.spec

@@ -95,7 +95,7 @@ func SetAll(b *box, k int) int { *b = box{}; return len(b.s[:k]) }
 // Other has a condition that says something else.
 //
 //lean:trusted
-//lean:requires k <= len(b.s) || k < 5
+//lean:requires k < 5 || 0 <= k && k <= len(b.s)
 func Other(b box, k int) int { return len(b.s[:k]) }
 
 // Call calls Bound, and nothing proves the condition there.
