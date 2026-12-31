@@ -1354,6 +1354,7 @@ In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterati
 An invariant must hold before the loop, after each pass, and at a plain `break`.
 At a `break` it speaks of the values that the variables have there, without the post statement.
 If a fact does not hold at a `break`, give the invariant the condition under which it holds (`!found ==> i <= n`), or make it a fact that is true at both ends.
+If it holds only when the loop has ended, use `ended() ==> …` (see [contracts.md](contracts.md)).
 An invariant need not hold at a `return` in the loop, if the function has no `defer` or if a deferred function recovers (see below).
 At a jump to an outer loop or out of it (`continue outer`, `break outer`, a `goto`), the invariants of the loops inside the target that the jump leaves need not hold: the invariant of `outer` itself must hold at `break outer`, and at `continue outer` after the post statement (see "Labels and goto").
 
