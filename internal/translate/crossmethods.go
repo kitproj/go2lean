@@ -110,7 +110,8 @@ func (t *translator) crossMethod(ty types.Type, pkg *types.Package, calls map[st
 	return method, why
 }
 
-// namedIn adds to out the named types that a value of type ty has in it.
+// namedIn adds to out the named types that a value of type ty has in it, or that code
+// with a value of the type can make.
 func namedIn(ty types.Type, seen map[types.Type]bool, out map[*types.TypeName]bool) {
 	ty = types.Unalias(ty)
 	if seen[ty] {
@@ -120,6 +121,9 @@ func namedIn(ty types.Type, seen map[types.Type]bool, out map[*types.TypeName]bo
 	switch u := ty.(type) {
 	case *types.Named:
 		out[u.Origin().Obj()] = true
+		for a := range u.TypeArgs().Types() {
+			namedIn(a, seen, out) // the code can make one: var x T
+		}
 		namedIn(u.Underlying(), seen, out)
 	case *types.Pointer:
 		namedIn(u.Elem(), seen, out)

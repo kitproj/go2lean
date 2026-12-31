@@ -76,3 +76,7 @@ func Interface() int { N = 0; enc.Each(Bad{}); return N }
 func Made() int { N = 0; enc.Mk(Bad{}).Out(); return N }
 
 func Kept() int { N = 0; b := enc.Mk(Bad{}); b.Out(); return N }
+
+func Tagged() int { N = 0; enc.MkTag(Bad{}).Out(); return N }
+
+func Nested() int { N = 0; enc.MkHas(Bad{}).H.Out(); return N }

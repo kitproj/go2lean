@@ -68,3 +68,16 @@ func Big[T any](x T) int { var s Sizer = Sz{}; return s.Size() }
 func Mk[T any](x T) Box[T] { return Box[T]{x} }
 
 func (b Box[T]) Out() { Do(b.V) }
+
+// Tag has no value of its type argument, and its method makes one.
+type Tag[T any] struct{ n int }
+
+func MkTag[T any](x T) Tag[T] { return Tag[T]{1} }
+
+//lean:trusted
+//lean:ensures true
+func (g Tag[T]) Out() { var x T; json.Marshal(x) }
+
+type HasTag[T any] struct{ H Tag[T] }
+
+func MkHas[T any](x T) HasTag[T] { return HasTag[T]{MkTag(x)} }
