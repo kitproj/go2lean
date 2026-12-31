@@ -639,7 +639,7 @@ Still to do:
 
   - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
 
-  - a write after it returns ([#906](https://github.com/kitproj/go2lean/issues/906)), also by `net/http`, which can still read a request body then ([#1544](https://github.com/kitproj/go2lean/issues/1544))
+  - a read of a request body by `net/http` after it returns ([#1544](https://github.com/kitproj/go2lean/issues/1544))
 
   - a read past the length of a slice in a field ([#1530](https://github.com/kitproj/go2lean/issues/1530))
 
