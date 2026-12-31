@@ -229,6 +229,13 @@ A function can take a slice or a map out of its parameter and write it through a
 The same is so for a literal of slices, a conversion (`Ints(l.items)`) and `copy` into a new slice.
 The function is accepted. The write changes memory that the caller gave, so a call is an error if the caller has another name for that memory and reads it after the call (`old := l.items; f(l); return old[0]`).
 
+**A parameter in another parameter (issue #1620).**
+A function can put a parameter that it only reads into another one:
+`func (c *Command) SetIn(in *Input) { c.in = in }`, `n.edges = append(n.edges, e)`.
+The caller then has two names for one memory, `c.in` and `in`, and go2lean knows it at each call: a write through one name is an error there if the other is read later.
+In the function it is an error if it writes the parameter that it stores, or puts it in two places.
+So it is in a function literal, in a method that an interface can call, in a `//lean:trusted` function and in a package with a `//lean:system` function: there the caller does not know the function, or another goroutine can write the memory.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
@@ -2235,7 +2242,8 @@ The translator knows:
   A trusted function that reads an input cannot give a function value: a function value of the model gives the same result for the same arguments.
   **A proof can be false** where go2lean does not see that the body reads something of the slice that the model does not have (issue #1076):
   `s[:n]` with `n` above `len(s)`, `bytes.Buffer.Cap`, `bytes.Buffer.Available`, and a read of the header through `unsafe.Pointer(&s)`, of a slice or of a string that the body makes from a slice (`x := unsafe.String(unsafe.SliceData(s), len(s))` and then `*(*unsafe.Pointer)(unsafe.Pointer(&x))`).
-  It can also be false for a function value that has a state, such as `n := 0; return func() int { n++; return n }` (issue #1077).
+  A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.
+  Such a function is a literal that writes a variable or the memory of a variable outside it, or gives that memory away, or that uses a channel; a method value of a receiver that the method writes; a function from an interface, an error or another module; or the body of a `range` over a function that can stop the loop.
   You must check that a function of the list is used so: the environment does not change, and a method of the library does not depend on something else than its receiver and arguments.
   The list is wrong for some functions, and go2lean takes two calls as equal although they are not (issue #897):
   `maps.DeleteFunc` and `maps.EqualFunc` (the order of the calls of the function). go2lean also does not see a `range` over a map that assigns with `=` (`for _, x = range m`), an address printed with a format that is not a constant or by a template, `f := fmt.Sprint`, `==` of a type parameter with a pointer as its argument (issue #1122), and `reflect.DeepEqual`, which takes two equal addresses as equal also if there is a NaN behind them.

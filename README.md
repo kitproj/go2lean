@@ -121,10 +121,10 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit). The six below count towards the 20.
-- **GA: the rest.** Five more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The six below are in the 19, so we have 6 of 20.
+- **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
-Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today.
+Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress site](https://kitproj.github.io/go2lean/) has an estimate for each night.
 
 ## Libraries with proofs
 
@@ -327,7 +327,7 @@ Supported:
 
 - pointers with one owner (lists, trees)
 
-- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers))
+- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
 - calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
 
@@ -629,7 +629,7 @@ Still to do:
 
 - what a `//lean:trusted` body can do that go2lean does not see, where a proof can be false:
 
-  - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897), [#1077](https://github.com/kitproj/go2lean/issues/1077))
+  - a read of an input ([#897](https://github.com/kitproj/go2lean/issues/897))
 
   - a read of the capacity or the header of a slice ([#1076](https://github.com/kitproj/go2lean/issues/1076))
 
