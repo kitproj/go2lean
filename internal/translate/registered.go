@@ -159,17 +159,24 @@ func (t *translator) usesFuncs(u *stateUse, e ast.Expr, skip map[ast.Expr]bool) 
 // types of the names that the package uses.
 type libraryGets struct {
 	methods map[string]bool // the names of the methods of an interface that such code gets
+	given   map[string]bool // those of an interface that such a method gives: the net.Addr of a net.Conn
 	funcs   bool            // it can set a field that has a function, such as slog.HandlerOptions.ReplaceAttr
 }
 
 // findLibraryGets finds the libraryGets of the package. A value with the type io.Writer
 // does not show it: the Write of a cipher.StreamWriter runs the Encrypt of a cipher.Block.
 func (t *translator) findLibraryGets() *libraryGets {
-	g := &libraryGets{methods: map[string]bool{}}
+	g := &libraryGets{methods: map[string]bool{}, given: map[string]bool{}}
 	outside := func(o types.Object) bool { return o.Pkg() != nil && o.Pkg() != t.pkg && !t.isDep(o.Pkg()) }
 	seen := map[types.Type]bool{}
+	depth := 0
 	var gets func(ty types.Type)
 	gets = func(ty types.Type) {
+		if u, ok := ty.Underlying().(*types.Interface); ok && depth > 0 {
+			for m := range u.Methods() {
+				g.given[m.Name()] = true
+			}
+		}
 		if seen[ty] {
 			return
 		}
@@ -178,6 +185,9 @@ func (t *translator) findLibraryGets() *libraryGets {
 		case *types.Interface:
 			for m := range u.Methods() {
 				g.methods[m.Name()] = true
+				depth++
+				gets(m.Type())
+				depth--
 			}
 		case *types.Signature:
 			gets(u.Results())
@@ -192,9 +202,12 @@ func (t *translator) findLibraryGets() *libraryGets {
 			gets(u.Elem())
 		}
 	}
-	setsVar := func(v *types.Var) {
-		if outside(v) && (v.IsField() || types.IsInterface(v.Type())) {
+	setsVar := func(v *types.Var, in bool) {
+		if in && (v.IsField() || types.IsInterface(v.Type())) {
 			gets(v.Type())
+			if u, ok := v.Type().Underlying().(*types.Interface); ok && v.IsField() && u.NumMethods() == 0 {
+				g.methods[anyMethod] = true // tls.Certificate.PrivateKey: the library asserts its type
+			}
 			// No value of flag or sync is a writer or a handler.
 			g.funcs = g.funcs || holdsFuncValue(v.Type()) && v.Pkg().Path() != "flag" && v.Pkg().Path() != "sync"
 		}
@@ -206,25 +219,39 @@ func (t *translator) findLibraryGets() *libraryGets {
 				gets(o.Signature().Params())
 			}
 		case *types.Var:
-			setsVar(o)
+			setsVar(o, outside(o))
 		}
 	}
+	named := map[ast.Expr]bool{} // the types of the type declarations
 	for _, f := range t.files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			unnamed := false // it sets fields and does not name them
+			var ty types.Type
 			switch n := n.(type) {
 			case *ast.CompositeLit:
+				ty = t.typeOf(n)
 				if len(n.Elts) > 0 {
 					_, keyed := n.Elts[0].(*ast.KeyValueExpr)
 					unnamed = !keyed
 				}
 			case *ast.CallExpr:
-				unnamed = t.info.Types[n.Fun].IsType()
+				if unnamed = t.info.Types[n.Fun].IsType(); unnamed {
+					ty = t.typeOf(n)
+					if p, ok := ty.Underlying().(*types.Pointer); ok {
+						ty = p.Elem() // (*slog.HandlerOptions)(&cfg{…})
+					}
+				}
+			case *ast.TypeSpec:
+				named[ast.Unparen(n.Type)] = true
+			case *ast.StructType:
+				// A value of a struct with no name can become one of the library with no conversion.
+				ty, unnamed = t.typeOf(n), !named[n]
 			}
 			if unnamed {
-				if st, ok := t.typeOf(n.(ast.Expr)).Underlying().(*types.Struct); ok {
+				if st, ok := ty.Underlying().(*types.Struct); ok {
+					_, noName := types.Unalias(ty).(*types.Struct)
 					for v := range st.Fields() {
-						setsVar(v)
+						setsVar(v, noName || outside(v))
 					}
 				}
 			}
@@ -241,6 +268,7 @@ func (t *translator) programGets() *libraryGets {
 		for _, p := range t.programImports() {
 			g := t.depFactsOf(p).gets
 			maps.Copy(t.gets.methods, g.methods)
+			maps.Copy(t.gets.given, g.given)
 			t.gets.funcs = t.gets.funcs || g.funcs
 		}
 	}
@@ -644,6 +672,9 @@ func (w *regWalk) value(e ast.Expr) {
 				if _, ok := t.typeOf(a).Underlying().(*types.Slice); ok {
 					w.r.mem = append(w.r.mem, t.typeOf(a)) // bytes.NewBuffer(b)
 				}
+			}
+			if len(w.r.use.calls) > 0 {
+				maps.Copy(w.r.use.dynamic, t.programGets().given)
 			}
 			return
 		} else if fn != nil && t.otherModule(fn.Pkg()) {
