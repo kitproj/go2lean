@@ -185,7 +185,7 @@ type bodyFlow struct {
 	escapes    map[*ast.FuncLit]int // see litRuns
 	readers    uint8                // see reachesReader
 	lateNames  uint8                // see namesLate
-	hooks      bool                 // see hook
+	hooks      map[ast.Expr]bool    // the values that hook adds
 	// given are the parameters with a function of the translated code, which writes nothing
 	// (bodyWrites), and follows the variables that gives looks at.
 	given   []*types.Var
@@ -866,6 +866,9 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		use |= lost
 	}()
 	for {
+		if b.hooks[e] {
+			return use | usedWrite | usedLater // the library can call a method of it later
+		}
 		up := b.parent[e]
 		// The place itself: a part of it, its address, or a write of it.
 		switch p := up.(type) {
@@ -1635,7 +1638,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use &^ bothKinds, use & bothKinds
 	}
-	if b.runsLate(fn) || b.runsHook(c, fn, e) {
+	if b.runsLate(fn) || j == 0 && b.lateMethod(fn) {
 		return usedWrite | usedLater, 0
 	}
 	if use = b.callsBack(c, e, st, flow); use&usedKeep != 0 {

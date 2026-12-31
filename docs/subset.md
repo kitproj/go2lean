@@ -2285,7 +2285,8 @@ The translator knows:
   So a function that sends one is an error if the body can be a reader of the caller (`http.Post(url, "", r)` for a parameter `r`) or have a `Read` method of the program.
   A body that the function makes of its own bytes, such as `bytes.NewReader(b)`, is accepted.
   It can also call code of the program then (issues #1681 and #1686): a function in a field of an `http.Transport`, an `httptrace.ClientTrace`, a `net.Dialer`, a `net.Resolver`, a `net.ListenConfig` or a `tls.Config` counts as code that runs later.
-  The `Transport`, the `Jar` and the `CheckRedirect` of an `http.Client` run before the call returns, so these count only if they start code that runs later themselves.
+  The library calls a value in a field of another struct before the call returns, such as the `Transport` of an `http.Client` or an `httputil.ReverseProxy`, so it counts only if it starts code that runs later itself.
+  It counts where the body, or a function that it calls, puts it in the field, also if nothing uses the client then.
   A method value counts as the function (`f := q.Do; go f()`), also in a value that the body gives to a function with such code (`w := &W{q.Do}; w.Go()`), and a deferred `w.Go(…)` runs after the wait.
   After a panic or `runtime.Goexit` the body does not wait, so it is also an error if the body, or a goroutine that calls such a body, calls `recover`, or if the function has `//lean:may_panic`.
   A goroutine that only reads is accepted.
