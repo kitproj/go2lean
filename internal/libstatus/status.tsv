@@ -166,6 +166,7 @@ flag.NArg	havoc	havoc	Os.lean:flagNArg	Derived from an opaque positional argumen
 flag.NFlag	modelled	assumption	LogInputs.lean:flagNFlag	An input: a fresh value for each call (another goroutine can change it); the logger handle is non-nil, as for the other methods
 flag.NewFlagSet	modelled	exact	FlagSet.lean:flagNewFlagSet	Empty unparsed set with the given name for supported policies
 flag.Parse	modelled	assumption	Sys.lean:flagParse	Parsing effects and exits omitted, values supplied as inputs
+flag.PrintDefaults	modelled	assumption	LogInputs.lean:flagPrintDefaults	Default command line only, no custom flags or writers. Output discarded, fresh failure outcome per call
 flag.String	havoc	havoc	Sys.lean:flagString	Requires fresh registration and successful parsing, opaque value by name (#527)
 flag.StringVar	havoc	havoc	Os.lean:flagStringVar	Requires fresh registration and successful parsing, opaque value by name (#527)
 fmt.Errorf	havoc	havoc	Strings.lean:errorf	Exact known representable formats via errorfText, opaque text otherwise including %w

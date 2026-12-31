@@ -614,6 +614,15 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return "Std.log" + name, sysValue, true
 		case "flag.NFlag":
 			return "Std.flagNFlag", sysValue, true
+		case "flag.PrintDefaults":
+			if t.flagDefaultRisk == nil {
+				risk := t.programMayUse(flagDefaultHook)
+				t.flagDefaultRisk = &risk
+			}
+			if *t.flagDefaultRisk {
+				return t.unsupported(c, "flag.PrintDefaults when the program can expose flag.CommandLine, change its writer or install custom flag values"), sysStmt, true
+			}
+			return "Std.flagPrintDefaults", sysStmt, true
 		case "flag.Parse":
 			return "Std.flagParse", sysStmt, true
 		case "flag.String", "flag.Int", "flag.Bool", "flag.Duration":
