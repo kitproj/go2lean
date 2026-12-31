@@ -2479,6 +2479,9 @@ It does not look at the `init` functions of the standard library.
     A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
     It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
     A string is then a text as above, and a number or a boolean can only be an argument of `fmt.Fprintf`. The values are unknown.
+    It can find a node with `n := m[k]` or `n, ok := m[k]`, for a captured map `m` of pointers to structs and a key `k` that is a constant, or a text or a number that the handler has.
+    It can test `ok` or `!ok`, and read the fields of `n` like those of a captured struct, also between the `Lock` and the `Unlock` of a lock of `n`.
+    A section of another lock can find a node, but cannot read its fields: with no node, Go would panic there, and the lock would stay locked.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

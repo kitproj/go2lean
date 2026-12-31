@@ -1,8 +1,11 @@
 package translate
 
 import (
+	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
+	"slices"
 )
 
 // Shared memory that the handlers of a server only read (#928).
@@ -22,86 +25,205 @@ import (
 //   - A request that holds a lock delays the others, and always lets go, as a
 //     section has only reads. A delay gives no new state of their memory: they
 //     could have been late without it. This needs that no goroutine can tell
-//     a delay. TryLock could, and a system does not have it.
+//     a delay. TryLock could, and a system does not have it. Shutdown could
+//     too, as it waits for the requests, but its model can always wait for a
+//     busy server, whatever this goroutine does.
+//
+// A read can go through a node, a pointer that the handler took from a captured
+// map. The goroutine then does the lookup first, for any entry, and keeps the
+// pointer: the others can run before the read, and the map can have another
+// pointer by then. A handler can find no node. Go then panics at the read, and
+// net/http recovers, so the goroutine only ends. With a lock held, the lock
+// would stay locked: see httpSection.
 //
 // The goroutine ends, so it does not hide a deadlock of the rest of the
 // program (Conc.deadlocked needs a state with no step).
 
-// httpRead gives the number of statements, from list[0] on, that are one read
-// of captured memory by the handler lit, or 0: x := e with a new x, or
-// m.Lock(), such reads, and m.Unlock() (or RLock and RUnlock). vars are the
-// new variables.
-func (t *translator) httpRead(lit *ast.FuncLit, list []ast.Stmt) (n int, vars []types.Object) {
-	if v := t.httpReadVar(lit, list[0]); v != nil {
-		return 1, []types.Object{v}
+// httpRun is one read of a handler: some statements of it that follow each
+// other.
+type httpRun struct {
+	list   []ast.Stmt
+	values []types.Object                     // the new variables with a string, a number or a boolean
+	finds  map[*ast.AssignStmt]*ast.IndexExpr // the lookups of a node
+	uses   []types.Object                     // the nodes that it reads
+}
+
+// httpHandlerReads finds the reads of a handler.
+type httpHandlerReads struct {
+	t     *translator
+	lit   *ast.FuncLit
+	nodes map[types.Object]*httpRun // where the handler finds each node
+}
+
+func (t *translator) httpHandlerReads(lit *ast.FuncLit) (*httpHandlerReads, []*httpRun) {
+	h := &httpHandlerReads{t: t, lit: lit, nodes: map[types.Object]*httpRun{}}
+	lists := func(visit func([]ast.Stmt)) {
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.BlockStmt:
+				visit(n.List)
+			case *ast.CommClause:
+				visit(n.Body)
+			}
+			return true
+		})
 	}
-	m, name := t.httpLock(lit, list[0])
+	// The names of the nodes first: a read needs them.
+	lists(func(list []ast.Stmt) {
+		for _, st := range list {
+			if a, _ := h.find(st); a != nil {
+				if n := h.defined(a.Lhs[0]); n != nil {
+					h.nodes[n] = nil
+				}
+			}
+		}
+	})
+	var runs []*httpRun
+	lists(func(list []ast.Stmt) {
+		for i := 0; i < len(list); i++ {
+			r := h.read(list[i:])
+			if r == nil {
+				continue
+			}
+			runs = append(runs, r)
+			for a := range r.finds {
+				if n := h.defined(a.Lhs[0]); n != nil {
+					h.nodes[n] = r
+				}
+			}
+			i += len(r.list) - 1
+		}
+	})
+	return h, runs
+}
+
+func (h *httpHandlerReads) defined(e ast.Expr) types.Object {
+	id, _ := e.(*ast.Ident)
+	return h.t.info.Defs[id]
+}
+
+// read gives the read that starts at list[0], or nil: a statement, or a
+// section.
+func (h *httpHandlerReads) read(list []ast.Stmt) *httpRun {
+	r := &httpRun{finds: map[*ast.AssignStmt]*ast.IndexExpr{}}
+	if h.one(r, list[0]) {
+		r.list = list[:1]
+		return r
+	}
+	return h.section(r, list)
+}
+
+// one adds x := e or n, ok := m[k] to the read r.
+func (h *httpHandlerReads) one(r *httpRun, st ast.Stmt) bool {
+	if a, ix := h.find(st); a != nil {
+		r.finds[a] = ix
+		return true
+	}
+	x, e := h.t.httpDecl(st)
+	if x == nil {
+		return false
+	}
+	root := h.root(e)
+	b, ok := types.Unalias(h.t.info.TypeOf(e)).(*types.Basic)
+	// fmt can run a method of a type with a name.
+	if root == nil || !ok || b.Info()&(types.IsString|types.IsInteger|types.IsBoolean) == 0 {
+		return false
+	}
+	r.values = append(r.values, x)
+	if _, node := h.nodes[root]; node {
+		r.uses = append(r.uses, root)
+	}
+	return true
+}
+
+// section adds m.Lock(), reads, and m.Unlock() (or RLock and RUnlock). A panic
+// in it would leave the lock locked. So it reads through no node, as there may
+// be none, but for the one that has the lock: with no node, Go panics before it
+// has the lock.
+func (h *httpHandlerReads) section(r *httpRun, list []ast.Stmt) *httpRun {
+	m, name, root := h.lock(list[0])
 	until := map[string]string{"Lock": "Unlock", "RLock": "RUnlock"}[name]
 	if until == "" {
-		return 0, nil
+		return nil
 	}
 	for i, st := range list[1:] {
-		if u, name := t.httpLock(lit, st); name == until && u == m {
-			return i + 2, vars
+		if u, name, _ := h.lock(st); name == until && u == m {
+			r.list = list[:i+2]
+			if _, node := h.nodes[root]; node {
+				r.uses = append(r.uses, root)
+			}
+			return r
 		}
-		v := t.httpReadVar(lit, st)
-		if v == nil {
-			return 0, nil
+		before := len(r.uses)
+		if !h.one(r, st) || len(r.uses) > before && r.uses[before] != root {
+			return nil
 		}
-		vars = append(vars, v)
 	}
-	return 0, nil
+	return nil
 }
 
-// httpReadVar gives the variable x of x := e, for a captured variable e or a
-// field of a captured struct, or nil. The type is a string, a number or a
-// boolean with no name: fmt can run a method of a named one.
-func (t *translator) httpReadVar(lit *ast.FuncLit, st ast.Stmt) types.Object {
-	x, e := t.httpDecl(st)
-	if x == nil || !t.httpCaptured(lit, e) {
-		return nil
+// find matches n := m[k] and n, ok := m[k] for a captured map m of pointers to
+// structs. The caller checks the key.
+func (h *httpHandlerReads) find(st ast.Stmt) (*ast.AssignStmt, *ast.IndexExpr) {
+	a, ok := st.(*ast.AssignStmt)
+	if !ok || a.Tok != token.DEFINE || len(a.Rhs) != 1 || len(a.Lhs) > 2 {
+		return nil, nil
 	}
-	b, ok := types.Unalias(t.info.TypeOf(e)).(*types.Basic)
-	if !ok || b.Info()&(types.IsString|types.IsInteger|types.IsBoolean) == 0 {
-		return nil
+	ix, ok := ast.Unparen(a.Rhs[0]).(*ast.IndexExpr)
+	if !ok || !sysMapPtr(h.t.info.TypeOf(ix.X)) || !h.captured(h.root(ix.X)) {
+		return nil, nil
 	}
-	return x
+	for _, l := range a.Lhs {
+		if id, ok := l.(*ast.Ident); !ok || id.Name != "_" && h.t.info.Defs[id] == nil {
+			return nil, nil // a variable that exists
+		}
+	}
+	return a, ix
 }
 
-// httpLock gives the text of the lock and the name of the method of a call of
-// a captured sync.Mutex or sync.RWMutex.
-func (t *translator) httpLock(lit *ast.FuncLit, st ast.Stmt) (lock, method string) {
+// lock gives the text of the lock, the name of the method and the variable of
+// a call of a sync.Mutex or a sync.RWMutex.
+func (h *httpHandlerReads) lock(st ast.Stmt) (lock, method string, root types.Object) {
 	s, ok := st.(*ast.ExprStmt)
 	if !ok {
-		return "", ""
+		return "", "", nil
 	}
 	c, ok := ast.Unparen(s.X).(*ast.CallExpr)
 	if !ok {
-		return "", ""
+		return "", "", nil
 	}
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-	if !ok || !t.httpCaptured(lit, sel.X) {
-		return "", ""
+	if !ok {
+		return "", "", nil
 	}
-	path, name, _ := sysNamed(t.info.TypeOf(sel.X))
-	if path != "sync" || name != "Mutex" && name != "RWMutex" {
-		return "", ""
+	root = h.root(sel.X)
+	path, name, _ := sysNamed(h.t.info.TypeOf(sel.X))
+	if root == nil || path != "sync" || name != "Mutex" && name != "RWMutex" {
+		return "", "", nil
 	}
-	return types.ExprString(ast.Unparen(sel.X)), sel.Sel.Name
+	return types.ExprString(ast.Unparen(sel.X)), sel.Sel.Name, root
 }
 
-// httpCaptured says that e is a variable of the function around the handler,
-// or a field of one.
-func (t *translator) httpCaptured(lit *ast.FuncLit, e ast.Expr) bool {
+// root gives the variable of x and of x.f, for a captured x and for a node.
+func (h *httpHandlerReads) root(e ast.Expr) types.Object {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		v, ok := t.info.Uses[e].(*types.Var)
-		return ok && !isGlobalVar(v) && v.Pkg() == t.pkg && (v.Pos() < lit.Pos() || lit.End() <= v.Pos())
+		v := h.t.info.Uses[e]
+		if _, node := h.nodes[v]; node || h.captured(v) {
+			return v
+		}
 	case *ast.SelectorExpr:
-		sel := t.info.Selections[e]
-		return sel != nil && sel.Kind() == types.FieldVal && len(sel.Index()) == 1 && t.httpCaptured(lit, e.X)
+		if sel := h.t.info.Selections[e]; sel != nil && sel.Kind() == types.FieldVal && len(sel.Index()) == 1 {
+			return h.root(e.X)
+		}
 	}
-	return false
+	return nil
+}
+
+// captured says that obj is a variable of the function around the handler.
+func (h *httpHandlerReads) captured(obj types.Object) bool {
+	v, ok := obj.(*types.Var)
+	return ok && !isGlobalVar(v) && v.Pkg() == h.t.pkg && (v.Pos() < h.lit.Pos() || h.lit.End() <= v.Pos())
 }
 
 // httpReads makes the function of the goroutine that does the reads of each
@@ -110,56 +232,96 @@ func (t *translator) httpReads(servers []*sysHTTPServer) []*ast.FuncDecl {
 	var out []*ast.FuncDecl
 	for _, s := range servers {
 		for _, lit := range s.handlers {
-			var reads [][]ast.Stmt
-			find := func(list []ast.Stmt) {
-				for i := 0; i < len(list); i++ {
-					if n, _ := t.httpRead(lit, list[i:]); n > 0 {
-						reads = append(reads, list[i:i+n])
-						i += n - 1
-					}
+			h, runs := t.httpHandlerReads(lit)
+			used := map[*httpRun]bool{}
+			for _, r := range runs {
+				for _, n := range r.uses {
+					used[h.nodes[n]] = true
 				}
-			}
-			ast.Inspect(lit.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.BlockStmt:
-					find(n.List)
-				case *ast.CommClause:
-					find(n.Body)
-				}
-				return true
-			})
-			if len(reads) == 0 {
-				continue
 			}
 			// The literal has the place of the handler, so that sysCaptures
 			// finds the same variables around it.
 			body := &ast.BlockStmt{Lbrace: lit.Body.Lbrace, Rbrace: lit.Body.Rbrace}
-			for _, r := range reads {
-				body.List = append(body.List, &ast.BlockStmt{Lbrace: r[0].Pos(), List: r, Rbrace: r[len(r)-1].End()})
+			var chains [][]*httpRun
+			for _, r := range runs {
+				body.List = append(body.List, r.list...)
+				if used[r] {
+					continue // it is in the chain of the read that uses its node
+				}
+				var chain []*httpRun
+				for _, n := range r.uses {
+					// nil: the lookup is no read, which body reports.
+					if d := h.nodes[n]; d != nil && !slices.Contains(chain, d) {
+						chain = append(chain, d)
+					}
+				}
+				chains = append(chains, append(chain, r))
+			}
+			if len(chains) == 0 {
+				continue
 			}
 			req := &ast.FuncLit{Type: &ast.FuncType{Func: lit.Type.Func, Params: &ast.FieldList{}}, Body: body}
 			t.info.Types[req] = types.TypeAndValue{Type: types.NewSignatureType(nil, nil, nil, nil, nil, false)}
 			t.sysHTTP.requests[lit] = req
-			t.sysHTTP.reads[req] = true
+			t.sysHTTP.reads[req] = chains
 			out = append(out, t.sysLit(req))
 		}
 	}
 	return out
 }
 
-// httpRequests translates the body that httpReads makes: one of its reads.
-func (sf *sysFunc) httpRequests(index map[*ast.FuncDecl]int) {
+// httpRequests translates the function that httpReads makes: one of the reads,
+// after the lookups of its nodes.
+func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int) {
 	end := sf.newLabel()
-	for i, read := range sf.fd.Body.List {
+	for i, chain := range chains {
 		next := sf.newLabel()
-		if i < len(sf.fd.Body.List)-1 {
-			sf.either(read, next)
+		at := chain[0].list[0]
+		if i < len(chains)-1 {
+			sf.either(at, next)
 		}
-		sf.block(read.(*ast.BlockStmt).List, index)
-		sf.jmp(read, end)
+		for _, r := range chain {
+			for _, n := range r.uses {
+				k, _ := ptrSlot(sysStruct(n.Type()))
+				sf.jz(r.list[0], fmt.Sprintf("(.var %d)", sf.local(n)+k), end)
+			}
+			for _, st := range r.list {
+				if a, ok := st.(*ast.AssignStmt); ok && r.finds[a] != nil {
+					sf.anyNode(a, r.finds[a])
+				} else {
+					sf.stmt(st, index)
+				}
+			}
+		}
+		sf.jmp(at, end)
 		sf.setLabel(next)
 	}
 	sf.setLabel(end)
+}
+
+// anyNode gives the variable of n := m[k] the pointer of any entry of m. It
+// stays nil if there is none.
+func (sf *sysFunc) anyNode(a *ast.AssignStmt, ix *ast.IndexExpr) {
+	m, i := sf.tmp(), sf.tmp()
+	sf.emit(a, fmt.Sprintf(".assign %d %s", m, sf.expr(ix.X)))
+	n := sf.t.info.Defs[a.Lhs[0].(*ast.Ident)]
+	if n == nil {
+		return // _, ok := m[k]
+	}
+	base := sf.local(n)
+	pick, got, none := sf.newLabel(), sf.newLabel(), sf.newLabel()
+	sf.jz(a, fmt.Sprintf("(.len (.var %d))", m), none)
+	sf.setLabel(pick)
+	sf.jz(a, fmt.Sprintf("(.lt (.add (.var %d) (.lit 1)) (.len (.var %d)))", i, m), got)
+	sf.either(a, got)
+	sf.emit(a, fmt.Sprintf(".assign %d (.add (.var %d) (.lit 1))", i, i))
+	sf.jmp(a, pick)
+	sf.setLabel(got)
+	// An entry is the list of its key and its value.
+	sf.unpack(base, sf.width(n.Type()), fmt.Sprintf("(.index (.index (.var %d) (.var %d)) (.lit 1))", m, i), a)
+	sf.setLabel(none)
+	sf.emit(a, fmt.Sprintf(".assign %d (.lit 0)", m)) // fewer states
+	sf.emit(a, fmt.Sprintf(".assign %d (.lit 0)", i))
 }
 
 // startRequests starts the goroutines of the reads.
