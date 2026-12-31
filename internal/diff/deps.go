@@ -65,44 +65,61 @@ func instanceOf(n *types.Named, name string) string {
 // goMakes tells if the Go test can write a value of the type t, or a conversion to it: it
 // cannot name an unexported type or field of another package, nor import an internal
 // package of another tree.
-func goMakes(t types.Type) bool {
+func goMakes(t types.Type) bool { return goMakesIn(t, &typeSet{}) }
+
+// goMakesIn is goMakes, where seen has the types that the walk has met: a struct can hold
+// itself, as in type node struct{ next *node }.
+func goMakesIn(t types.Type, seen *typeSet) bool {
 	t = types.Unalias(t)
-	if stateKind(t) != "" {
+	if stateKind(t) != "" || seen.has(t) {
 		return true
 	}
-	other := false
-	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg {
-		other = true
-		if !n.Obj().Exported() || !canImport(testPkg.Path(), n.Obj().Pkg().Path()) {
-			return false
-		}
-	}
-	if n, ok := t.(*types.Named); ok {
-		for a := range n.TypeArgs().Types() {
-			if !goMakes(a) {
-				return false
-			}
-		}
+	if !goNames(t, seen) {
+		return false
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
 		for f := range u.Fields() {
-			if other && !f.Exported() || !goMakes(f.Type()) {
+			if otherPkg(t) && !f.Exported() || !goMakesIn(f.Type(), seen) {
 				return false
 			}
 		}
 	case *types.Slice:
-		return goMakes(u.Elem())
+		return goMakesIn(u.Elem(), seen)
 	case *types.Array:
-		return goMakes(u.Elem())
+		return goMakesIn(u.Elem(), seen)
 	case *types.Pointer:
 		// nil needs only the name of the type.
-		if n, ok := types.Unalias(u.Elem()).(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg {
-			return n.Obj().Exported() && canImport(testPkg.Path(), n.Obj().Pkg().Path())
+		if elem := types.Unalias(u.Elem()); otherPkg(elem) {
+			return goNames(elem, seen)
 		}
-		return goMakes(u.Elem())
+		return goMakesIn(u.Elem(), seen)
 	case *types.Map:
-		return goMakes(u.Key()) && goMakes(u.Elem())
+		return goMakesIn(u.Key(), seen) && goMakesIn(u.Elem(), seen)
+	}
+	return true
+}
+
+// otherPkg tells if t is a named type of another package than the one under test.
+func otherPkg(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg
+}
+
+// goNames tells if the Go test can write the name of t, if it has one, with its type
+// arguments.
+func goNames(t types.Type, seen *typeSet) bool {
+	n, ok := t.(*types.Named)
+	if !ok {
+		return true
+	}
+	if otherPkg(n) && (!n.Obj().Exported() || !canImport(testPkg.Path(), n.Obj().Pkg().Path())) {
+		return false
+	}
+	for a := range n.TypeArgs().Types() {
+		if !goMakesIn(a, seen) {
+			return false
+		}
 	}
 	return true
 }
@@ -155,14 +172,17 @@ func depTypeWhy(fn translate.Func) string {
 // package is not one of the program. The Lean library prints the structs of the
 // standard library. A type with an Error method is printed with it, whatever
 // its fields are.
-func leanNames(t types.Type) bool {
+func leanNames(t types.Type) bool { return leanNamesIn(t, &typeSet{}) }
+
+// leanNamesIn is leanNames, where seen has the types that the walk has met.
+func leanNamesIn(t types.Type, seen *typeSet) bool {
 	t = types.Unalias(t)
-	if stateKind(t) != "" {
+	if stateKind(t) != "" || seen.has(t) {
 		return true
 	}
 	if n, ok := t.(*types.Named); ok {
 		for a := range n.TypeArgs().Types() {
-			if !leanNames(a) {
+			if !leanNamesIn(a, seen) {
 				return false
 			}
 		}
@@ -178,16 +198,16 @@ func leanNames(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
-			if !leanNames(u.Field(i).Type()) {
+			if !leanNamesIn(u.Field(i).Type(), seen) {
 				return false
 			}
 		}
 	case *types.Slice:
-		return leanNames(u.Elem())
+		return leanNamesIn(u.Elem(), seen)
 	case *types.Array:
-		return leanNames(u.Elem())
+		return leanNamesIn(u.Elem(), seen)
 	case *types.Map:
-		return leanNames(u.Key()) && leanNames(u.Elem())
+		return leanNamesIn(u.Key(), seen) && leanNamesIn(u.Elem(), seen)
 	}
 	return true
 }

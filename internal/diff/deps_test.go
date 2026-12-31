@@ -253,3 +253,50 @@ func TestCanImport(t *testing.T) {
 		}
 	}
 }
+
+// TestTypesThatHoldThemselves checks that the walks over a type end for one that holds
+// itself, and still find a name that the Go test cannot write.
+func TestTypesThatHoldThemselves(t *testing.T) {
+	fset := token.NewFileSet()
+	other := types.NewPackage("example.com/m/b/internal/c", "c")
+	hidden := types.NewNamed(types.NewTypeName(token.NoPos, other, "T", nil), types.Typ[types.Int], nil)
+	other.Scope().Insert(hidden.Obj())
+	other.MarkComplete()
+	f, err := parser.ParseFile(fset, "p.go", `package p
+
+import "example.com/m/b/internal/c"
+
+type Next struct{ next *Next }
+type Kids struct{ kids []Kids }
+type Keys struct{ keys map[string]Keys }
+type List []List
+type A struct{ b *B }
+type B struct{ a *A; n int }
+type Bad struct{ next *Bad; t c.T }
+type Box[T any] struct{ next *Box[T]; v T }
+type BadBox struct{ b Box[c.T] }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := types.Config{Importer: oneImporter{other}}
+	pkg, err := conf.Check("example.com/m/a", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockTestPkg(t, pkg, nil)
+	for name, want := range map[string]bool{"Next": true, "Kids": true, "Keys": true, "List": true, "A": true, "B": true, "Bad": false, "BadBox": false} {
+		typ := pkg.Scope().Lookup(name).Type()
+		if got := goMakes(typ); got != want {
+			t.Errorf("goMakes(%s) = %v", name, got)
+		}
+		if !leanNames(typ) {
+			t.Errorf("leanNames(%s) = false", name)
+		}
+	}
+}
+
+// oneImporter imports one package.
+type oneImporter struct{ pkg *types.Package }
+
+func (i oneImporter) Import(string) (*types.Package, error) { return i.pkg, nil }
