@@ -302,6 +302,8 @@ type depFacts struct {
 	waits map[bool]map[string]string
 	// acquiresGiven has each function (translator.acquiresGiven).
 	acquiresGiven map[string]acquireFrom
+	// jsonPure has each MarshalJSON (translator.jsonPure).
+	jsonPure map[string]string
 	// givesSync has each function (translator.givesSync).
 	givesSync   map[string]acquireFrom
 	anyAcquires bool // translator.anyAcquires
@@ -345,6 +347,7 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
+	d.jsonPure = t.jsonPurities()
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
 	d.forgeSigs = t.forgingSigs

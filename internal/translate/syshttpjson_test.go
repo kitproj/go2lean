@@ -89,7 +89,7 @@ func Run() {
 		{name: "method of an element", field: "[]in", method: `func (x in) MarshalText() ([]byte, error) { hits++; return nil, nil }; var hits int`},
 		{name: "method of a key", field: "map[key]int", method: `type key string; func (x key) MarshalText() ([]byte, error) { hits++; return nil, nil }; var hits int`},
 		{name: "interface", field: "any"},
-		{name: "pointer", field: "*in"},
+		{name: "pointer in an element", field: "[]struct{ P *in }"},
 		{name: "pointer to a number", field: "*int"},
 		{name: "function", field: "func()"},
 		{name: "channel", field: "chan int"},
