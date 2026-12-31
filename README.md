@@ -156,6 +156,8 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
+Concurrent logging and local HTTP servers accept an unused logger installer in a dependency when the checker can rule out references to it. See the [scope of the installer check](docs/trust.md#known-limits-of-the-model).
+
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
 For the Standard library bar: in 25 popular modules, 3,921 of 6,133 calls to the standard library (63.93%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
