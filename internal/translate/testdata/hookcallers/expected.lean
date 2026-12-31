@@ -7,6 +7,11 @@ set_option linter.unusedVariables false
 
 namespace hookcallers
 
+/-- `type bad struct` -/
+structure bad where
+  v : GoAny := GoAny.nil
+  deriving Repr, Inhabited
+
 /-- `type ID [4]byte` -/
 abbrev ID := (Slice UInt8)
 
@@ -18,6 +23,14 @@ structure box where
 /-- The form of `ID` in an `any`. -/
 @[simp, go_simp] def ID.anyForm : AnyForm ID := .named "local:hookcallers.ID" (AnyForm.slice AnyForm.uint8)
 
+/-- The form of `bad` in an `any`. -/
+@[simp, go_simp] def bad.anyForm : AnyForm bad where
+  to x := .named "local:hookcallers.bad" [AnyForm.any.to x.v]
+  of
+    | .named n [f0] => if n = "local:hookcallers.bad" then do return { v := ← AnyForm.any.of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
 /-- The form of `box` in an `any`. -/
 @[simp, go_simp] def box.anyForm : AnyForm box where
   to x := .named "local:hookcallers.box" [(AnyForm.slice AnyForm.uint8).to x.b]
@@ -25,6 +38,15 @@ structure box where
     | .named n [f0] => if n = "local:hookcallers.box" then do return { b := ← (AnyForm.slice AnyForm.uint8).of f0 } else none
     | _ => none
   of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
+/-- `func (b *bad) Error() string` (input.go:14) -/
+def bad.Error (b : (Option bad)) : GoM GoString := do
+  return GoString.ofList [98, 97, 100]
+
+/-- The contract of `Error`. -/
+abbrev bad.Error.spec : Prop :=
+  ∀ (b : (Option bad)),
+    ⦃ True ⦄ bad.Error b ⦃ fun _ => True ⦄
 
 /-- `func Fill(r io.Reader, b []byte) error` (input.go:25) -/
 def Fill (r : Go2Lean.Reader) (b : (Slice UInt8)) : GoIO ((Option Go2Lean.Err) × (Slice UInt8)) := do
