@@ -2182,6 +2182,7 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
+	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
 	t.findSortTypes()
