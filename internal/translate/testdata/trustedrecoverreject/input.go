@@ -43,6 +43,17 @@ func Variable(f func()) {
 }
 
 //lean:trusted
+func Wrapped(f func()) {
+	defer func() {
+		if e, ok := recover().(*failure); ok {
+			e.n = 7
+			panic(fmt.Errorf("x: %w", e))
+		}
+	}()
+	f()
+}
+
+//lean:trusted
 func Alias(f func()) {
 	defer func() {
 		r := recover()
