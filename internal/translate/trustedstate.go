@@ -41,6 +41,9 @@ type stateUse struct {
 	// type it does not know: a package that imports this one can give it a
 	// value. See anyMethod and libraryMethod.
 	dynamic map[string]bool
+	// hidden is the part of dynamic that is of //lean:trusted functions: the model does not
+	// show these calls (crossmethods.go).
+	hidden map[string]bool
 	// deps are the packages of the program whose state it can use.
 	deps map[string]*types.Package
 	// vars are the packages of the program of which it names a variable that
@@ -58,10 +61,11 @@ type stateUse struct {
 	waited, recovers bool
 	// thrown: it can write the memory of a value that it recovers, or keep the memory
 	// (writesRecovered).
-	thrown    bool
-	early     []*types.Func // the functions of endsEarly
-	recv, arg memUse        // what a method can do with its receiver and its first argument (paramUses)
-	reads     bool          // it can run assembly with a //lean:reads line (checkReads)
+	thrown bool
+	early  []*types.Func // the functions of endsEarly
+	recv   memUse        // what a method can do with its receiver (paramUses)
+	args   []memUse      // the same for each argument
+	reads  bool          // it can run assembly with a //lean:reads line (checkReads)
 	// runs are the libraries whose registered code it can run (registered.go).
 	runs library
 	// held: it writes memory that a package-level variable of the program points to, or that
@@ -71,7 +75,7 @@ type stateUse struct {
 }
 
 func newStateUse() *stateUse {
-	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{},
+	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{}, hidden: map[string]bool{},
 		deps: map[string]*types.Package{}, vars: map[*types.Package]bool{}, given: map[*types.Func][]*types.TypeName{}}
 }
 
@@ -83,6 +87,7 @@ func (u *stateUse) addBody(o *stateUse) {
 	u.early = append(u.early, o.early...)
 	maps.Copy(u.calls, o.calls)
 	maps.Copy(u.dynamic, o.dynamic)
+	maps.Copy(u.hidden, o.hidden)
 	maps.Copy(u.deps, o.deps)
 	maps.Copy(u.vars, o.vars)
 	for fn, tns := range o.given {
@@ -165,7 +170,7 @@ func (t *translator) findStateUses() {
 		changed = false
 		for _, b := range bodies {
 			u := b.u
-			n := len(u.dynamic) + len(u.deps)
+			n := len(u.dynamic) + len(u.hidden) + len(u.deps)
 			uses := u.uses
 			from := func(f *types.Func, caller *ast.FuncDecl) {
 				o := t.stateUses[f]
@@ -179,6 +184,7 @@ func (t *translator) findStateUses() {
 					u.uses = u.uses || o.uses
 					changed = u.eff.add(o.eff) || changed
 					maps.Copy(u.dynamic, o.dynamic)
+					maps.Copy(u.hidden, o.hidden)
 					maps.Copy(u.deps, o.deps)
 				}
 			}
@@ -207,6 +213,7 @@ func (t *translator) findStateUses() {
 				}
 				changed = u.addFlags(o) || changed
 				maps.Copy(u.dynamic, o.dynamic)
+				maps.Copy(u.hidden, o.hidden)
 				t.usesDep(u, f.Pkg(), o)
 				for _, tn := range u.given[f] {
 					u.uses = u.uses || len(o.dynamic) > 0
@@ -226,6 +233,7 @@ func (t *translator) findStateUses() {
 				for _, o := range t.depModelOfPkg(p).stateUses {
 					changed = u.addFlags(o) || changed
 					maps.Copy(u.dynamic, o.dynamic)
+					maps.Copy(u.hidden, o.hidden)
 					t.usesDep(u, p, o)
 				}
 			}
@@ -245,17 +253,21 @@ func (t *translator) findStateUses() {
 					for key, o := range t.depModelOfPkg(p).stateUses {
 						if _, name, ok := strings.Cut(key, "."); ok && canCall(u.dynamic, name) {
 							changed = u.addFlags(o) || changed
+							maps.Copy(u.hidden, o.hidden)
 							t.usesDep(u, p, o)
 						}
 					}
 				}
 			}
 			u.uses = u.uses || len(u.deps) > 0
+			if b.fd != nil && docHas(b.fd.Doc, "//lean:trusted") {
+				maps.Copy(u.hidden, u.dynamic)
+			}
 			if r := b.r; r != nil && u.funcs && !r.funcs {
 				t.addFuncs(r)
 				changed = true
 			}
-			changed = changed || u.uses != uses || len(u.dynamic)+len(u.deps) != n
+			changed = changed || u.uses != uses || len(u.dynamic)+len(u.hidden)+len(u.deps) != n
 		}
 	}
 	t.findRegisteredWhy()
@@ -328,7 +340,8 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 	early, any := b.endsEarly()
 	u.early, u.recovers = early, u.recovers || any
 	if fd.Recv != nil {
-		u.recv, u.arg = t.paramUse(t.funcObj(fd), 0), t.paramUse(t.funcObj(fd), 1)
+		u.recv = t.paramUse(t.funcObj(fd), 0)
+		u.args = t.argUses(t.funcObj(fd))
 	}
 	skip := map[ast.Expr]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {

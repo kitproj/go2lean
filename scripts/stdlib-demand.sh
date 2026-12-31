@@ -112,7 +112,7 @@ sort "$work/functions" > "$work/functions.sorted"
 	cat <<EOF
 # What the headline functions need from the standard library
 
-Made by \`scripts/stdlib-demand.sh\` from [headlines.tsv](headlines.tsv), with go2lean at $(git -C "$root" log -1 --format='%h of %cs' -- cmd internal lean go.mod). Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
+Made by \`scripts/stdlib-demand.sh\` from [headlines.tsv](headlines.tsv), with go2lean at $(git -C "$root" log -1 --abbrev=12 --format='%h of %cs' -- cmd internal lean go.mod). Don't edit it by hand. It helps to choose the next models of the standard library ([#1646](https://github.com/kitproj/go2lean/issues/1646)).
 
 - A **headline function** is a function that the headline theorems of a popular library are about. For a row with the status \`guess\`, nobody has written the theorems yet, and the function is only the likely main entry point.
 - A **gap** is a function or a type of the standard library that the headline function reaches and that has no model.
