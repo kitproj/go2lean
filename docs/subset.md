@@ -959,6 +959,11 @@ Go admits each of three results, so the corpus runner classifies it `nondetermin
 The range expression can be a variable, a call, or another expression, such as a field (`range e.Data`), an element (`range ms[i]`) or, for a string, a part (`range s[1:]`):
 Go evaluates it one time, before the loop, and so does the model (issue #238).
 
+A part of a slice (`for _, x := range s[1:]`) can be the range expression also in a function that writes a slice (#1566): `for _, x := range s[1:] { out = append(out, x) }`.
+Go reads the elements from the memory of `s` at each pass, so a write of the elements of `s` in the body is an error (`s[i] = x`, `copy(s[2:], …)`, `set(s)`, or a write through another name of `s`).
+`for i := range s[1:]` reads only the length, so its body can write them.
+A part of an array (`range a[1:]`) and a part with a third bound (`range s[1:2:3]`) are errors in such a function.
+
 ## Strings
 
 A string is a sequence of bytes that cannot change (`lean/Go2Lean/Str.lean`).
@@ -1141,7 +1146,7 @@ A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 A value given to code of another package of the program (an argument for an interface, a type parameter or a function, a receiver) is checked at the call, and a type argument, and a pointer to it, where the code writes it, also in a signature or a type declaration (issue #876; so `dep.Box[A]` in the signature of a `//lean:trusted` function is rejected if fmt can reach such a method from `A`, also if `dep` never prints it), because that code does not see each type of its callers: it is rejected if fmt can reach such a method from a type that the other package does not see, also through a field of it (issues #667, #822).
 A call is accepted if the function can neither print the value nor keep it.
-It, and each function that it calls, must not use `fmt`, a method of an interface that can be `String`, `Error`, `Format` or `GoString`, a function value, a package-level variable, or a goroutine.
+It, and each function that it calls, must not call a method of an interface, give an interface to the library (so it uses no `fmt`), call a function value, use a package-level variable, or start a goroutine.
 Such a function only moves the value (`dep.Mk(x)`, `l.Add(x)`), so the check is at the call that gets it next: a print, or a call such as `dep.Mk(x).Show()`.
 A `String` or `Error` of such a type counts with any type of the program inside the values that its receiver holds (issue #882).
 That is what the receiver holds, not what the body prints: if the package that is called, or another one that yours imports, has a type with a `String` or `Error` that is not pure, an error that wraps an error, or that has an `any` field, can hold it, so the argument is rejected also if the error never holds such a value, or never prints it.
@@ -2254,6 +2259,11 @@ The translator knows:
   If the body does not write it, say so: `//lean:ensures len(xs) == old(len(xs))` and `//lean:ensures forall i :: 0 <= i && i < len(xs) ==> xs[i] == old(xs[i])`.
 - **A result with the memory of a parameter** counts as a second name for it, so a later write of one name is an error if the other is read after it.
   Where the body, or a function of the package that it calls, has `unsafe.Pointer`, a channel, a function value (a literal, `m.Store` without a call, an iterator), `defer`, `go`, or a call of the library or through an interface that can put one argument in another (`m.Store(k, v)`), go2lean does not see which part of the parameter the result has: it takes any part of each parameter that can reach a result, and takes two results, or two parts of one, to share memory if their types can.
+- **A method of an interface of another package** (issues #1713 and #1718).
+  The interface can hold a value of any type, also one of the standard library that the other package gives.
+  So a call of the method in the body can run each method of the program, and can write each `//lean:heap` node that it gets: the state is unknown after it, as for an interface of the standard library.
+  A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
+  The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
@@ -2346,7 +2356,7 @@ The translator knows:
   If the function of the other package calls a method of an interface of its own, go2lean counts what the methods of this package do, and those of the types in the arguments of the call.
   If the program has no such type but the function has a parameter with a function or an interface in it (`r io.Reader`), go2lean looks for the methods of the program that give the memory of their argument back in an error, a function or an interface (`return 0, my(b)` in a `Read`, issue #978), in the types that the package sees.
   If there is one, it is an error to give its value to an interface of the library in a trusted function, and to call a method or a function of the library with that memory next to an interface (`r.Read(b)`, `io.ReadFull(r, b)`) in a function that go2lean translates.
-  A package that imports the function can still give it such a value: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
+  A package that imports the function can still give it such a value, such as a `Read` that gives its argument back in an error: a contract is for a caller that does not (issue #1161). You must check it for code of another module, and you must check that no package fills an error of the library through `reflect`.
   If the program declares such a type, return a `bool`, a number or a string from the trusted function, and make the error in code that go2lean translates.
   A function literal that reads a parameter is such a result too: the caller can write the parameter before it calls the function.
 - **A function that the body gives to the translated code** (issue #1393) must not write its arguments, or keep them for a later write: a function value of the model never does.
@@ -2417,6 +2427,15 @@ A function that makes nodes of a type gets no frame for that store.
 A loop gets the same frame in its invariant, from the heap before the loop.
 The proof of the contract proves the frame, so the frame is not trusted.
 The frame of a `//lean:trusted` function is a part of its axiom, and go2lean makes it from what the body can do (above).
+
+**Where the state is unknown (issue #1161).** A caller can give an `error`, an `io.Reader` or another value of an interface of the library whose method writes the heap or calls a function of the package that changes a variable.
+So in a function that uses the state, a call that can run such a method makes all of the state unknown: the model of the call is `Heap.outside Mem.unknown (…)`, where `Mem.unknown` is an `opaque` function with no axiom.
+The function gets no frame, and neither does a function that calls it. It runs with the world of the inputs, as a function that reads an input.
+
+- *Which calls.* A method of such a value (`err.Error()`, `r.Read(b)`), a function of the library that gets one (`io.ReadFull(r, b)`, `errors.Is(err, X)`, `fmt.Errorf("%w", err)`, `fmt.Fprintln(w, …)`), and a function of the program, also a `//lean:trusted` one or one of another package, that does one of these.
+- *Which values.* A parameter or the receiver, a package-level variable that changes, a value from a field of a node, and each value that can have one of these in it: a struct, a slice, a map, a pointer, an `any`, a wrapped error, or the result of a call. A value that the function or the program made is known (`errors.New("a")`, `io.EOF`, `bufio.NewScanner(strings.NewReader(s))`, `os.Stderr`). A value of an interface of the program is known only if no type of the program for it can hold a value of a caller: `type box struct{ e error }` with a method of the interface can. A function value of the program counts too, if it gets such a value as an argument, or if it is a method value or a literal that has one.
+- *What a contract can say.* What the function writes after the call (`count = n`), its results and its arguments. A loop invariant cannot say that the state stays the same if the body has such a call. See `examples/outside`.
+- *Errors.* Such a call in a function literal, a `defer` or a `go` statement, a call that writes a part of the state through an argument (`io.ReadFull(r, buf[:])` for a package-level `buf`), and a read of the state in the same statement (`count + len(err.Error())`), because Go does not say which is first.
 
 **Definitions for contracts (`//lean:def`).** A contract can call a function of the package whose comment has `//lean:def` and a Lean body after it, on one or more lines:
 
@@ -2654,7 +2673,12 @@ It does not look at the `init` functions of the standard library.
     The model reads each field that JSON can have, and the nodes in the maps of `x`.
     `x` can have a method `func (n *T) MarshalJSON() ([]byte, error) { type alias T; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }` in this form only, for a `sync.RWMutex` or a `sync.Mutex` (with `Lock` and `Unlock`) of the node, and the reads have this lock.
     The fields of JSON are strings, booleans, integers, structs, slices, arrays and maps of these, and maps of nodes.
-    Another method that `encoding/json` can call (`MarshalText`, `MarshalJSON` of a field, `IsZero`), an embedded field, an interface and another pointer are errors.
+    A field of a node can also be another pointer: it is always nil, as each statement that gives it a value is an error.
+    The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
+    Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
+    It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
+    Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.

@@ -1102,4 +1102,9 @@ theorem Version.Value.correct : Version.Value.spec := by
   go_verify [Version.Value]
 go_spec Version.Value.correct
 
+theorem Version.MarshalJSON.correct : Version.MarshalJSON.spec := by
+  intro v
+  exact GoM.triple_true _
+go_spec Version.MarshalJSON.correct
+
 end semver

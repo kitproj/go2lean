@@ -1746,7 +1746,9 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		over = types.NewVar(token.NoPos, nil, "the range value", ty)
 		fl.overs[st] = over
 	}
-	s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: over}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
+	if !lenOnly(st, ty) {
+		s = fl.assign(s, map[int]pairDest{0: {at: sharePlace{v: over}, strong: true}}, fl.value(st.X).under(sumRes+"0"))
+	}
 	if _, ok := fl.nloop[st]; !ok {
 		fl.nloop[st] = len(fl.nloop) + 1
 	}
@@ -1800,6 +1802,16 @@ func (fl *pairFlow) rangeStmt(st *ast.RangeStmt, s shareState, label string) sha
 		return fl.block(st.Body.List, s)
 	}, func(s shareState) shareState { return s }, true)
 	return fl.forget(out, append(fl.declared(st), over))
+}
+
+// lenOnly tells if the range st over a value of type ty reads only its length, one time:
+// for i := range s[1:] over a slice or an array. The body can then write the elements.
+func lenOnly(st *ast.RangeStmt, ty types.Type) bool {
+	switch ty.Underlying().(type) {
+	case *types.Slice, *types.Array, *types.Pointer:
+		return st.Value == nil || isBlank(st.Value)
+	}
+	return false
 }
 
 // clauses runs the clauses of a switch or a select. x is the value of a type

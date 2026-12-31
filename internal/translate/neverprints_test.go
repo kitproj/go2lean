@@ -13,7 +13,7 @@ func TestNeverPrints(t *testing.T) {
 	// Package keep has no model, for another reason. The check must see the calls of it too.
 	allCrossErrors = true
 	defer func() { allCrossErrors = false }()
-	for _, name := range []string{"use", "trust", "ok"} {
+	for _, name := range []string{"use", "trust", "state", "ok"} {
 		dir := filepath.Join("testdata", "neverprints", name)
 		var gen string
 		res, err := Dir(dir, Options{})
