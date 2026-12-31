@@ -2487,10 +2487,12 @@ So in a program with such a node, which is the package and the packages that it 
   An `error` in an `any` is an error too, also `case error:`, but not a value of an error type that holds no memory (`type E struct{ code int }`);
 - a function or a variable of another package that can give an `any` to its caller (a result, a `*T` or a `[]any` parameter, a function parameter), if that package and its imports have no such node: then it has none of these errors, and can put memory in an `any`.
   A function that only gets an `any` is fine (`utils.IntComparator(a, b)`);
-- a `//lean:trusted` function with an `any` in its signature, also in a node.
+- a `//lean:trusted` function with an `any` in its signature, also in a node;
+- a package-level variable that a function changes and that can reach such a node (`var head *node`): code that is left out of the model could put memory in the node and keep it.
 
 A caller that go2lean does not translate can give any value (`l.Add([]int{1})`).
-The code that go2lean translates cannot write the memory in it, so it does not change during a call.
+The code that go2lean translates cannot write the memory in it through the `any`.
+It can write it through another argument, so a caller must not give a function a node and a slice that share memory (`l.Add(S{xs: b}); F(l, b)`), as for any two arguments.
 
 ## Lean modules for contracts (`//lean:import`)
 

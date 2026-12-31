@@ -64,3 +64,35 @@ func Cmp(a, b any) int {
 		})
 	}
 }
+
+// TestHeapAnyVar has a package-level variable that reaches a node with an any in it. Code that
+// is left out of the model can put memory in the any, which a verified function then writes
+// through its parameter.
+func TestHeapAnyVar(t *testing.T) {
+	const bad = "that can reach a //lean:heap node with an any in it: "
+	for _, c := range []struct{ name, code, want string }{
+		{"literal", "type node struct{ v any }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = &node{} }\nfunc Set(b []int) { println(); head.v = S{b} }", bad + "head"},
+		{"literal in an array", "type node struct{ v any }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = &node{} }\nfunc Set(b []int) { println(); head.v = [1]S{{b}} }", bad + "head"},
+		{"slice of any", "type node struct{ v []any }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = &node{} }\nfunc Set(b []int) { println(); head.v = []any{S{b}} }", bad + "head"},
+		{"new node", "type node struct{ v any }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = nil }\nfunc Set(b []int) { println(); head = &node{v: S{b}} }", bad + "head"},
+		{"list", "type node struct{ v any }\ntype list struct{ head *node }\nvar l list\n\n//lean:ensures true\nfunc Init() { l = list{} }\nfunc Set(b []int) { println(); l.head = &node{v: S{b}} }", bad + "l"},
+		{"node behind a node", "type node struct{ next *item }\n\n//lean:heap\ntype item struct{ v any }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = &node{} }\nfunc Set(b []int) { println(); head.next = &item{v: S{b}} }", bad + "head"},
+		// No node with an any comes from a variable.
+		{"no any", "type node struct{ v int }\nvar head *node\n\n//lean:ensures true\nfunc Init() { head = &node{} }", ""},
+		{"parameter", "type node struct{ v any }\nvar n int\n\n//lean:requires p != nil\n//lean:ensures true\nfunc Set(p *node) { p.v = 1; n++ }", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := writeFiles(t, map[string]string{
+				"go.mod": "module m\n\ngo 1.24\n",
+				"p/p.go": "package p\n\ntype S struct{ Xs []int }\n\n//lean:heap\n" + c.code + "\n",
+			})
+			_, err := Dir(filepath.Join(dir, "p"), Options{})
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("unexpected error: %v", err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Errorf("no error with %q: %v", c.want, err)
+			}
+		})
+	}
+}

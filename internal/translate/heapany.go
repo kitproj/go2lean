@@ -30,6 +30,9 @@ import (
 // no problem: it cannot write memory in an any, because a write through a value that an
 // assertion gives is an error in each package. A //lean:trusted function can do that, and
 // is an error here.
+//
+// Code that is left out of the model has none of these errors. It can put memory in the any of
+// a node that it gets, but not in one that a package-level variable reaches (checkNodeAnyVar).
 
 // anyMemory tells if a value of type ty in an any can have memory that something else
 // has too, or can run a method on it. An any in it is none: the rule holds for what that
@@ -104,6 +107,29 @@ func (f *funcCtx) anyKeepsNoMemory(at ast.Node, ty types.Type) bool {
 		"the type "+shown+" in an any: it can hold memory, and the //lean:heap node "+t.heapAny()+" of the program has an any in it. In Go a write to that memory is seen through the node, and the model of the heap does not have it",
 		"Put a basic type in the any, or a struct with no slice, map, pointer, interface or function in it.")
 	return false
+}
+
+// checkNodeAnyVar rejects the package-level variable id, which changes and can reach a node, if
+// a node that it reaches has an any in it. A function that is left out of the model, or a
+// caller, can put memory in that any, and keep it:
+//
+//	func Set(b []int) { head.value = S{b} }
+//
+// A verified function that gets b would then write what head.value has. Its contract does not
+// name head, so the caller cannot know that the two share memory. A variable of type any that
+// changes is an error for the same reason (stateTypeWhy). A node that comes only from an
+// argument is one that the caller sees.
+func (t *translator) checkNodeAnyVar(id *ast.Ident, vs *ast.ValueSpec) {
+	found := false
+	typesIn(t.info.Defs[id].Type(), func(ty types.Type) { found = found || isAny(ty) })
+	if !found || t.stateRejected[vs] {
+		return
+	}
+	what := "a package-level variable that a function changes and that can reach a //lean:heap node with an any in it"
+	t.unsupportedFix(vs, what,
+		what+": "+id.Name+". Code that go2lean leaves out, or a caller, can put memory in the any and keep it, and the model would not see a write to that memory",
+		"Give the functions the list or the node as a parameter.")
+	t.stateRejected[vs] = true
 }
 
 // checkHeapAny rejects what can put memory in an any with no error of its own, in a
