@@ -2301,6 +2301,7 @@ func (t *translator) run() (*Result, error) {
 	t.findInputs(funcs, nil)
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
+	t.checkNodeConversions()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {
