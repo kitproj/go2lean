@@ -425,6 +425,13 @@ if late or unknown:
     names = ", ".join(sorted(late + unknown))
     warn = f'<p class="note">The table in {issue(1468)} and <code>corpus/README.md</code> do not agree on: {esc(names)}. This page uses <code>corpus/README.md</code>.</p>'
 
+ranking = (ROOT / "corpus/demand/ranking.md").read_text()
+demand = [r for r in rows(ranking) if len(r) == 6 and r[1].isdigit()][:10]
+summary = re.search(r"^Of the \d+ headline functions, .*?\*\*(\d+) have only gaps of the standard library\*\*", ranking, re.M)
+if len(demand) < 10 or not summary:
+    die("corpus/demand/ranking.md changed its shape")
+alone = "So a new model alone frees none of them, and each one here is only a part of what a library needs." if summary[1] == "0" else f"So new models alone can free {summary[1]} of them."
+
 page("progress.html", f"{NAME}: progress", f"""
 <h1>MVP: {total} of {MVP_SIZE} proved</h1>
 <p class="lead">{len(done)} of {len(mvp)} popular Go libraries have proved headline theorems. The other project of the {MVP_SIZE} is <a href="https://github.com/kitproj/kit">Kit</a>: {kit_state}. The MVP is “useful on popular Go libraries”, and it has no promised date.</p>
@@ -457,6 +464,10 @@ page("progress.html", f"{NAME}: progress", f"""
 <p>Of {CALLS:,} calls in 25 popular modules, {calls(NOW):,} count. The target is {CALLS_GOAL:,}, which is 80%. The axis does not start at 0.</p>
 <figure tabindex="0">{chart(library_calls, f'Supported standard library calls for each day. {calls(NOW):,} now.', 'calls', min(v for _, v in library_calls) // 100 * 100)}</figure>
 <details><summary>The numbers</summary>{table(['Day', 'Calls'], [[short(t), f'{v:,}'] for t, v in reversed(library_calls)], (1,))}</details>
+<h3>What the libraries need next from the standard library</h3>
+<p>{inline(summary[0])}. {alone}</p>
+{table(['Function or type with no model', 'Functions of MVP libraries that it blocks', 'And of GA libraries'], [[inline(c[0]), c[1], c[2]] for c in demand], (1, 2))}
+<p class="small">The first 10 of <a href="{URL}/blob/main/corpus/demand/ranking.md">the ranking</a>. A headline function is one that the theorems of a library are about. For many libraries nobody has written the theorems yet, and the function is a guess: the ranking says which.</p>
 <h2>Sources</h2>
 <ul><li>The bars and targets: {issue(255)}, and its status comment.</li><li>The order of the libraries and their gaps: the table in {issue(1468)}. The issue says when the gaps were measured.</li>
 <li>What is proved, and since when: <a href="{URL}/blob/main/corpus/README.md"><code>corpus/README.md</code></a> and its git history.</li>
