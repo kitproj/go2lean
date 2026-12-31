@@ -1319,12 +1319,6 @@ theorem Compare_order (n : Nat) (a b c : Version) (ha : Ordered n a) (hb : Order
 
 /-! ## The contracts -/
 
-/-- The contract of a function that can panic says nothing when it does. -/
-theorem any_result {α : Type} {P : Prop} (x : GoM α) : ⦃ P ⦄ x ⦃ fun _ => True; fun _ => True ⦄ := by
-  cases x with
-  | ok v => exact (show ⦃ P ⦄ (pure v : GoM α) ⦃ fun _ => True; fun _ => True ⦄ by vcgen)
-  | error e => exact (show ⦃ P ⦄ (throw e : GoM α) ⦃ fun _ => True; fun _ => True ⦄ by vcgen)
-
 theorem weaken {α : Type} {P : Prop} {x : GoM α} {Q : α → Prop} (h : P → ⦃ True ⦄ x ⦃ Q ⦄) : ⦃ P ⦄ x ⦃ fun _ => True ⦄ := by
   apply Std.triple_of
   intro hp
@@ -1432,7 +1426,7 @@ theorem MustConstraints.correct : MustConstraints.spec := by
   go_verify [MustConstraints]
 go_spec MustConstraints.correct
 
-theorem Constraint.Check.correct : Constraint.Check.spec := fun _ _ => any_result _
+theorem Constraint.Check.correct : Constraint.Check.spec := fun _ _ => GoM.triple_true _
 go_spec Constraint.Check.correct
 
 theorem Constraints.Len.correct : Constraints.Len.spec := by
@@ -1440,10 +1434,10 @@ theorem Constraints.Len.correct : Constraints.Len.spec := by
   go_verify [Constraints.Len]
 go_spec Constraints.Len.correct
 
-theorem Constraints.Less.correct : Constraints.Less.spec := fun _ _ _ => any_result _
+theorem Constraints.Less.correct : Constraints.Less.spec := fun _ _ _ => GoM.triple_true _
 go_spec Constraints.Less.correct
 
-theorem Constraints.Swap.correct : Constraints.Swap.spec := fun _ _ _ => any_result _
+theorem Constraints.Swap.correct : Constraints.Swap.spec := fun _ _ _ => GoM.triple_true _
 go_spec Constraints.Swap.correct
 
 theorem Constraint.String.correct : Constraint.String.spec := by
@@ -1451,7 +1445,7 @@ theorem Constraint.String.correct : Constraint.String.spec := by
   go_verify [Constraint.String]
 go_spec Constraint.String.correct
 
-theorem Constraints.String.correct : Constraints.String.spec := fun _ => any_result _
+theorem Constraints.String.correct : Constraints.String.spec := fun _ => GoM.triple_true _
 go_spec Constraints.String.correct
 
 theorem Constraint.Prerelease.correct : Constraint.Prerelease.spec := by
@@ -1534,10 +1528,10 @@ theorem Collection.Len.correct : Collection.Len.spec := by
   go_verify [Collection.Len]
 go_spec Collection.Len.correct
 
-theorem Collection.Less.correct : Collection.Less.spec := fun _ _ _ => any_result _
+theorem Collection.Less.correct : Collection.Less.spec := fun _ _ _ => GoM.triple_true _
 go_spec Collection.Less.correct
 
-theorem Collection.Swap.correct : Collection.Swap.spec := fun _ _ _ => any_result _
+theorem Collection.Swap.correct : Collection.Swap.spec := fun _ _ _ => GoM.triple_true _
 go_spec Collection.Swap.correct
 
 end version
