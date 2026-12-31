@@ -51,7 +51,7 @@ inductive GoAny where
   | list (vs : List GoAny)
   /-- A pointer that is not nil, as a field or an element. -/
   | ptr (v : GoAny)
-  deriving Inhabited
+  deriving Repr, Inhabited
 
 @[simp, go_simp] def GoAny.isNil : GoAny → Bool
   | .nil => true
@@ -101,6 +101,9 @@ attribute [simp, go_simp] of_to
 /-- A field of type `error`. -/
 @[simp, go_simp] def error : AnyForm (Option Err) :=
   ⟨GoAny.ofError, fun | .nil => some none | .err e => some (some e) | _ => none, fun x => by cases x <;> rfl⟩
+
+/-- A field of type `any`: it has the form of the value that it holds. -/
+@[simp, go_simp] def any : AnyForm GoAny := ⟨fun x => x, some, fun _ => rfl⟩
 
 /-- A slice, as a field or an element. -/
 def slice {α : Type} (f : AnyForm α) : AnyForm (Slice α) where

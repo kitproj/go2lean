@@ -141,10 +141,10 @@ func Run(dir string, opts Options) (*Report, error) {
 	lean.WriteString("\n")
 	lean.WriteString(leanStateShow)
 	lean.WriteString(leanResult)
-	lean.WriteString(leanShowInstances(res, calledFuncs(calls)))
 	if len(res.Any) > 0 {
 		lean.WriteString(leanShowAny)
 	}
+	lean.WriteString(leanShowInstances(res, calledFuncs(calls)))
 	// The calls with pointers to marked types are actions of HeapM: they make
 	// the nodes, call the function and print the nodes it reaches (#327).
 	lean.WriteString(leanLits)

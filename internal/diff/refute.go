@@ -416,10 +416,10 @@ func leanEvalFile(res *translate.Result, fn translate.Func, vals []value, scn *h
 	var b strings.Builder
 	b.WriteString(leanHeader(res))
 	b.WriteString(leanStateShow)
-	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	if len(res.Any) > 0 {
 		b.WriteString(leanShowAny)
 	}
+	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	b.WriteString(leanResult)
 	b.WriteString("\ndef go2leanRefute : IO Unit := do\n")
 	vars := make([]value, len(vals))
@@ -528,10 +528,10 @@ func leanEvalFileHeap(res *translate.Result, fn translate.Func, vals []value, sc
 	var b strings.Builder
 	b.WriteString(leanHeader(res))
 	b.WriteString(leanStateShow)
-	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	if len(res.Any) > 0 {
 		b.WriteString(leanShowAny)
 	}
+	b.WriteString(leanShowInstances(res, []translate.Func{fn}))
 	b.WriteString(leanHeapHelpers(res))
 	b.WriteString("\n" + scn.leanMem(refuteMem, res.MemName))
 	b.WriteString("\ndef go2leanRefute : IO Unit := do\n")
