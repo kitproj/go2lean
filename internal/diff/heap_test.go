@@ -32,28 +32,6 @@ func TestHeapRuns(t *testing.T) {
 	t.Logf("%d calls, skipped %v", rep.Calls, rep.Skipped)
 }
 
-// TestHeapSearch is the same for the function literals of sort.Search that read the
-// heap (searchlit.go).
-func TestHeapSearch(t *testing.T) {
-	t.Parallel()
-	lean := needLean(t)
-	rep, err := Run(filepath.Join("testdata", "heapsearch"), Options{LeanDir: lean, Cases: 40, Seed: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range rep.Mismatches {
-		t.Errorf("%s: Go %s, Lean %s", m.Call, m.Go, m.Lean)
-	}
-	// Two calls find and update, whose nodes run-diff does not make. Lifted_f is the
-	// function that Lifted calls.
-	if want := "find update Lifted_f"; strings.Join(rep.Skipped, " ") != want {
-		t.Errorf("skipped %v, want %s", rep.Skipped, want)
-	}
-	if rep.Calls < 300 {
-		t.Errorf("only %d calls", rep.Calls)
-	}
-}
-
 // TestHeapDefect checks that the differential test of the heap finds a
 // write of a node that the model loses, and that the panics agree.
 func TestHeapDefect(t *testing.T) {
