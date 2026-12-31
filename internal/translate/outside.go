@@ -69,6 +69,9 @@ func (t *translator) outsideFiles(root string) *outsideFiles {
 // writes systemErrModuleWrite looks for, and of the hooks of httpModuleHook.
 func watchedVars() map[string]bool {
 	out := map[string]bool{httpClosedName: true, "StdEncoding": true}
+	for name := range flagDefaultHooks {
+		out[name] = true
+	}
 	for _, names := range stdSentinelNames() {
 		for n := range names {
 			out[n] = true
@@ -248,4 +251,45 @@ func notInBuild(msg string) bool {
 		strings.Contains(msg, "cannot find module providing package") ||
 		strings.Contains(msg, "but does not contain package") ||
 		strings.Contains(msg, "is not in std")
+}
+
+// programMayUse checks a property of files that can be in one program
+// with this package. Include importers and their dependencies, and refuse
+// when a relevant package cannot be read. For files outside the module,
+// watchedVars must include the names the predicate looks for.
+func (t *translator) programMayUse(uses func(*ast.File) bool) bool {
+	for _, f := range t.files {
+		if uses(f) {
+			return true
+		}
+	}
+	if t.opts.Dir == "" {
+		return false
+	}
+	root := moduleRoot(t.opts.Dir)
+	if root == "" {
+		return false
+	}
+	outside := t.outsideFiles(root)
+	if outside.failed != "" {
+		return true
+	}
+	shared := t.sharedNodes(root)
+	files, fs := t.moduleFiles(root)
+	for _, f := range files {
+		if uses(f) && shared[realPath(filepath.Dir(fs.PositionFor(f.Pos(), false).Filename))] {
+			return true
+		}
+	}
+	for path, n := range outside.nodes {
+		if n.dir == "" && !n.skip && shared[path] {
+			return true
+		}
+	}
+	for i, f := range outside.files {
+		if uses(f) && shared[realPath(outside.nodes[outside.pkgs[i]].dir)] {
+			return true
+		}
+	}
+	return false
 }

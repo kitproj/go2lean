@@ -8,3 +8,7 @@ input.go:15:50: unsupported: a function value that holds the memory of a variabl
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:15:90: unsupported: a package-level variable that a function changes, in a function literal (the literal does not run in the state of the package)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
+input.go:19:1: unsupported: the function Touch can run code that the program registers in the standard library (an assignment to http.DefaultTransport.(*http.Transport).Proxy at input.go:15:2), and this code changes a package-level variable or the heap: no contract shows this change (issue #1438)
+    Register code that changes only memory of its own, or do not call the library in this function.
+input.go:22:1: unsupported: the function Run can run code that the program registers in the standard library (an assignment to http.DefaultTransport.(*http.Transport).Proxy at input.go:15:2), and this code changes a package-level variable or the heap: no contract shows this change (issue #1438)
+    Register code that changes only memory of its own, or do not call the library in this function.

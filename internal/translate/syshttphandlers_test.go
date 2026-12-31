@@ -155,6 +155,36 @@ func TestHTTPHandlerBoundaries(t *testing.T) {
 		{"address", "x := &shared.n; fmt.Fprintf(w, \"%d\", *x)"},
 		{"read into an old variable", "x := shared.n; x = shared.n; fmt.Fprintf(w, \"%d\", x)"},
 		{"format from a number", "x := shared.n; fmt.Fprintf(w, message(), x)"},
+		{"node of a changed variable", "e := nodes[\"a\"]; e = shared; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"node into an old variable", "var e *sharedState; e = nodes[\"a\"]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"node escapes", "e := nodes[\"a\"]; all <- e"},
+		{"node to a function", "e := nodes[\"a\"]; use(e)"},
+		{"copy of a node", "e := nodes[\"a\"]; f := e; x := f.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"write of a node", "e := nodes[\"a\"]; e.n = 1"},
+		{"write of the map", "nodes[\"a\"] = shared"},
+		{"delete from the map", "delete(nodes, \"a\")"},
+		{"node read in the section of another lock", "mu.Lock(); e := nodes[\"a\"]; x := e.n; mu.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"old node in the section of another lock", "e := nodes[\"a\"]; mu.Lock(); x := e.n; mu.Unlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"node in the section of another node", "e := nodes[\"a\"]; f := nodes[\"b\"]; e.rw.RLock(); x := f.n; e.rw.RUnlock(); fmt.Fprintf(w, \"%d\", x)"},
+		{"node written under its lock", "e := nodes[\"a\"]; e.rw.Lock(); e.n = 1; e.rw.Unlock()"},
+		{"computed key", "e := nodes[message()]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"key from memory", "e := nodes[shared.key]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"node test", "e := nodes[\"a\"]; if e != nil { return }"},
+		{"range over the map", "for _, e := range nodes { x := e.n; fmt.Fprintf(w, \"%d\", x) }"},
+		{"map in another variable", "m2 := nodes; e := m2[\"a\"]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"found and more", "_, ok := nodes[\"a\"]; if ok && status > 0 { return }"},
+		{"found into memory", "_, ok := nodes[\"a\"]; flag = ok"},
+		{"package map", "e := table[\"a\"]; x := e.n; fmt.Fprintf(w, \"%d\", x)"},
+		{"length of the map", "x := len(nodes); fmt.Fprintf(w, \"%d\", x)"},
+		{"path of a sum", "f, _ := os.Open(shared.key + \"x\"); f.Close()"},
+		{"path of a call", "f, _ := os.Open(clean(shared.key)); f.Close()"},
+		{"path in a section", "mu.Lock(); f, _ := os.Open(shared.key); mu.Unlock(); f.Close()"},
+		{"unused file in a section", "mu.Lock(); _, _ = os.Open(shared.key); mu.Unlock()"},
+		{"path of a copied text", "x := shared.key; f, _ := os.Open(x); f.Close()"},
+		{"path of an element", "f, _ := os.Open(names[0]); f.Close()"},
+		{"path of a package variable", "f, _ := os.Open(root); f.Close()"},
+		{"create the file of a node", "f, _ := os.Create(shared.key); f.Close()"},
+		{"stat of captured memory", "_, _ = os.Stat(shared.key)"},
 		{"format method", "fmt.Fprintf(w, \"%s\", text(\"x\"))"},
 	}
 	// Check the cases in one package so net/http need only be loaded once.
@@ -167,7 +197,11 @@ import "time"
 import "context"
 import "bufio"
 import "sync"
-type sharedState struct { rw sync.RWMutex; n int; name text; p *int; xs []int }
+type sharedState struct { rw sync.RWMutex; n int; name text; p *int; xs []int; key string }
+var table map[string]*sharedState
+func use(*sharedState) { status++ }
+var root string
+func clean(s string) string { status++; return s }
 var file *os.File
 var scan *bufio.Scanner
 func split(d []byte, end bool) (int, []byte, error) { status++; return 0, nil, nil }
@@ -195,6 +229,12 @@ func Run() {
 	_, _ = events, base
 	shared := &sharedState{}
 	shared.n = 1
+	nodes := map[string]*sharedState{"a": shared}
+	all := make(chan *sharedState)
+	flag := false
+	_, _, _ = nodes, all, flag
+	names := []string{"x"}
+	_ = names
 	var mu sync.Mutex
 	mu.Lock()
 	mu.Unlock()

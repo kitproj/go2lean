@@ -2250,6 +2250,9 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		f.t.unsupportedShared(s, "this use of append", f.ruleOfAppend(call))
 		return true
 	}
+	if f.appendsToNew(call) {
+		return false // an expression (appendNew)
+	}
 	spread := call.Ellipsis.IsValid()
 	if spread && types.ExprString(s.Lhs[0]) != types.ExprString(call.Args[0]) {
 		// c = append(a, b...) with c not a: c can share the memory of a.

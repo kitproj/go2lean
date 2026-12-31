@@ -2,7 +2,6 @@ package translate
 
 import (
 	"go/ast"
-	"path/filepath"
 	"strconv"
 
 	"github.com/kitproj/go2lean/internal/base64call"
@@ -44,7 +43,7 @@ func (t *translator) checkBase64() {
 					continue
 				}
 				if !checked {
-					unsafe = t.base64MayChange()
+					unsafe = t.programMayUse(base64Escapes)
 					checked = true
 				}
 				if unsafe {
@@ -87,43 +86,6 @@ func base64Escapes(f *ast.File) bool {
 					return true
 				}
 			}
-		}
-	}
-	return false
-}
-
-func (t *translator) base64MayChange() bool {
-	for _, f := range t.files {
-		if base64Escapes(f) {
-			return true
-		}
-	}
-	if t.opts.Dir == "" {
-		return false
-	}
-	root := moduleRoot(t.opts.Dir)
-	if root == "" {
-		return false
-	}
-	outside := t.outsideFiles(root)
-	if outside.failed != "" {
-		return true
-	}
-	shared := t.sharedNodes(root)
-	files, fs := t.moduleFiles(root)
-	for _, f := range files {
-		if base64Escapes(f) && shared[realPath(filepath.Dir(fs.PositionFor(f.Pos(), false).Filename))] {
-			return true
-		}
-	}
-	for path, n := range outside.nodes {
-		if n.dir == "" && !n.skip && shared[path] {
-			return true
-		}
-	}
-	for i, f := range outside.files {
-		if base64Escapes(f) && shared[realPath(outside.nodes[outside.pkgs[i]].dir)] {
-			return true
 		}
 	}
 	return false

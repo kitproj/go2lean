@@ -242,6 +242,23 @@ The caller then has two names for the memory, `p` and `v.f`, and go2lean knows i
 The three statements must follow each other, `v` must be the new struct, `f` a field of it, and `p` and `x` variables.
 In other forms a write through one of the two names after the store is an error.
 
+**The address of a variable that nothing uses again (#1566).** `o.level = &l`, `v, err := parse(s); p := &v; return p, err`, `&Stamp{at: &at}` and `append(ps, &n)` give the memory of a variable to a pointer.
+If nothing else uses the variable after that, go2lean reads `o.level = &l` as `lNew := new(Level); *lNew = l; o.level = lNew`: only the pointer names the memory, so nobody can see that it is new.
+The model then has the name `lNew`, or the name of the pointer in `p := &v`.
+In `p := &v` it does so only if the function gives `p` to another place (`return p`, `h.v = p`). If not, `p` is an alias of the place `v` (issue #86), with no new memory.
+What the variable holds follows the other rules: with `v := V{items: items}; h.v = &v` the caller still has a second name for the items.
+The address must be a value that a statement in a block assigns or returns, a value of a literal there, or an argument that an `append` there adds. The variable is a local or a parameter.
+It is an error, as before, if:
+
+- the variable has another use in the statement, or below it in the function;
+- a function literal inside the function that declares the variable uses it;
+- something else can have its address: `&v`, `&v.f`, `v[:]` of an array, or a call of a method with a pointer receiver (`v.Init()`);
+- a loop has the statement in it and not the variable, or the variable is one of the `for` or `range` itself;
+- the variable is a named result, or the function has a `goto`;
+- the value holds a lock, an atomic or a `strings.Builder`, which Go does not permit to copy.
+
+A function that a concurrent program can run keeps the rules for concurrent programs, and the body of a `//lean:trusted` function does not change.
+
 These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
@@ -279,6 +296,10 @@ In an append function, `return append(p, b...)` is the same for its parameter `p
 `b` is a slice of the element type of `a`, or a string for a `[]byte` (`p = append(p, s...)`, the bytes of `s`).
 In the model this is `Slice.pushAll`: the elements of `a` and then the elements of `b`, with a proved spec (the length, and each element).
 Go reads `b` before it writes `a`, and so does the model, so `b` can be `a` itself (`a = append(a, a...)`), a part of it (`a = append(a, a[1:]...)`), or a name for a part of it (`h := a[:k]; a = append(a, h...)`) that is not used after the append.
+
+**An append to a new slice (#1566).** `append([]T{x}, s...)`, `append([]T(nil), s...)`, `append(make([]T, n), x)` and `append([]byte("x"), b...)` can be anywhere in an expression: `return append([]string{c.Name}, c.Aliases...)`, `&U{s: append([]int{}, d...)}`.
+The result is new memory, so it is also the way to copy a slice.
+It is an error if an element can hold memory (a pointer, a slice, a map, an interface, or a struct with one): Go copies the elements as they are, so the two slices would share that memory.
 
 Go copies the elements of `b`, so after the append `a` and `b` share no memory, as in the model, and `b` can have room to append.
 If the elements are pointers, slices or maps, the two slices then have the same elements: the append is a store of `b`, as `rows = append(rows, t.items)` is (see "Stores that share memory" above).
@@ -1108,7 +1129,9 @@ A `String` or `Error` of such a type counts with any type of the program inside 
 That is what the receiver holds, not what the body prints: if the package that is called, or another one that yours imports, has a type with a `String` or `Error` that is not pure, an error that wraps an error, or that has an `any` field, can hold it, so the argument is rejected also if the error never holds such a value, or never prints it.
 A generic function can make a `*T` with `new(T)` or `&x`, so a type argument `A` with such a method on `*A` only is rejected too, also if the function prints only the value (issue #869).
 An interface with a method that has a type parameter (`interface{ Get() T }`) counts as implemented by each type with methods of those names (issue #871).
-Not checked: a value inside one of a type of the standard library whose `String` prints it, as `context.WithValue`, `expvar.Map` and `*net.OpError` do, or one that fmt looks into, as `reflect.Value` and `sql.Null` (issue #826).
+A value of the standard library can print a value of the program too (issue #826). The `Error` of a `*net.OpError` calls the `String` of a `net.Addr`, so a print of an `error`, and a call of `err.Error()`, is rejected if the program has a type with the methods of `net.Addr` whose `String` is not pure.
+Not checked: a `*quick.CheckError` and a `*quick.CheckEqualError` of `testing/quick`, whose `Error` prints values of the program with `%#v`.
+Inside the `String` and `Error` methods of the program, a `reflect.Value`, a context, an `expvar.Map`, a `sql.Null`, a `slog.Attr`, and an interface that can hold one of them, count as a value of any type of the program (issue #961).
 The same rule covers the `String` and `Error` methods (issue #643), which fmt also calls and the model drops: an argument that can be printed by a user-defined `String` or `Error` method that is not pure is rejected.
 A method is pure (`internal/translate/fmtpure.go`) if it reads its receiver, its fields and its arguments, constants and locals, assigns only locals, ends (issue #769), and calls only:
   - pure functions and methods of the package, with no recursion;
@@ -1118,6 +1141,10 @@ A method is pure (`internal/translate/fmtpure.go`) if it reads its receiver, its
   - `Error()` of an interface, if each implementation is pure: each type of the package and of the packages that it imports, directly or not, also an unexported or a generic one (issue #856), and with any type of the program inside an interface that it holds in any field, also in a map or a slice, or inside a value that it holds (issues #870, #877, #878), also a type of another package in a field or an element of that value (issue #887).
     This rejects two programs in which Go has no effect: a pointer there counts too (a type of your package with a field `*dep.A`, though fmt prints only its address), and so does a method that is pure, if the type of the other package holds it from a third one (your type has a field `dep3.S`, and `S` has a field `dep.Q` with a pure `String`: package `dep3` does not know the body of that `String`; a field `dep.Q` in your type is accepted).
     Any other interface method is not pure (issue #787): a value of the standard library can implement it (a `*sync.Mutex` for `Lock()`, an `http.HandlerFunc` for `ServeHTTP`, an `*exec.Cmd` for `Run()`), and the rule cannot see its body.
+
+A `//lean:trusted` function of another package can call other methods of the value through the library, such as `MarshalJSON` through `json.Marshal`, or through an interface (issue #1667).
+A call that gives it a value that can hold a type of the program with such a method is an error if the method uses a variable that changes or the heap, reads an input, or can write its receiver.
+A `//lean:trusted` function of this package can make the call: go2lean sees there that the state can change.
 
 A pure method may not make a value of a type of the standard library that has methods, nor of an array, slice, map, pointer, channel or struct type that holds one (a composite literal, `new`, a conversion such as `http.HandlerFunc(f)` or `time.Duration(n)`, or `var x T`); the one exception is a `strings.Builder` variable, which must be declared as `var sb strings.Builder` (`sb := strings.Builder{}` is a literal, and is rejected).
 The check is of those four forms: `make([]time.Time, 1)` and a literal of a struct type of the program with a `time.Duration` field are accepted.
@@ -1418,7 +1445,7 @@ func Collatz(n int) int {
 - **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true.
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
-  It does not see each one ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  It does not see a wait in the library or in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -1556,6 +1583,15 @@ These models are in `lean/Go2Lean/Sys.lean`.
   - *Flags.* `flag.Args()` is an `opaque` slice and `flag.NArg()` is its length, `flag.Arg(i)` is its element `i` or the empty string.
     `flag.Duration` is like `flag.Int`. `flag.StringVar(&x, name, value, usage)`, `IntVar`, `BoolVar` and `DurationVar` set `x` to the value of the flag `name`, as `flag.String` gives a pointer to it.
     The first argument must be `&x` where `x` is a local variable of the function: a pointer variable, a parameter or a field is an error (see the next item).
+  - *Printing flag defaults.*
+    A direct call of `flag.PrintDefaults()` assumes the original command line, built-in values and the default writer.
+    It discards the text and ordinary write errors and takes a fresh input for possible failure on each call in `GoIO` (`//lean:may_panic`).
+    A call in a function literal is rejected (#138).
+    The check looks for uses of `flag.CommandLine`, `Var`, `TextVar`, `Func`, `BoolFunc`, `Lookup`, `Visit` and `VisitAll` in packages that can run together, including importers and their dependencies.
+    These can expose mutable flags or install callbacks or writers.
+    Even harmless references and shadowed names can cause a refusal.
+    Replacing `flag.Usage` alone does not affect this call.
+    The method on a local `FlagSet` remains unsupported.
   - *Registering flags and `flag.Parse`* (issue #527).
     Go panics when a flag name is registered twice, `flag.Parse` can end the program (status 2 for a bad argument, 0 for `-h`) and it changes the registered variables.
     So: the name of `flag.String`, `Int`, `Bool`, `Duration` and the `Var` forms must be a constant that no other registration of the package has, and the function that registers must run at most once as far as the package shows (`main`, `init`, a function with no call, or one call that is outside a loop and a function literal, in a function with the same property); the contract of a function that registers assumes a fresh set of flags.
@@ -1585,8 +1621,26 @@ These models are in `lean/Go2Lean/Sys.lean`.
     So go2lean can refuse a function that is correct.
     The writer can also be a library value that calls other methods of the program than `Write`:
     `io.NewOffsetWriter(w, 0)` calls `w.WriteAt`, and a `slog` handler calls the `Level` of its options. go2lean counts each method of the program with a name that an interface in the parameters or the fields of the library has, if the program uses that function or that field.
+    If the library value has a value of the program in it, the methods of an interface that such a method gives count too, such as the `String` of the `net.Addr` that a `net.Conn` gives. A struct with no name counts as one of the library, and a field of type `any` (`tls.Certificate.PrivateKey`) counts as each method (issue #1437).
     A variable or an argument counts also if only functions with no contract use it: they have a model too.
     A program that sets `rand.Reader` cannot read it: the model of a read never panics.
+  - *Code in another table of the library* (issue #1438).
+    The rule is the same for a function that can run code of the program from one of these tables, itself (then it is a `//lean:trusted` function), in a call, or through the writer of `log`:
+
+    | The program calls or sets | A function that can run the code uses |
+    |---|---|
+    | `expvar.Publish`, `(*expvar.Map).Set` | `expvar.Get`, `expvar.Do`, `expvar.Handler`, `v.String()` |
+    | `image.RegisterFormat` | `image.Decode`, `image.DecodeConfig` |
+    | `crypto.RegisterHash` | `crypto.Hash.New`, `crypto/rsa`, `crypto/tls`, `crypto/x509` |
+    | `sql.Register`, `sql.OpenDB` | `database/sql` |
+    | `RegisterCompressor`, `RegisterDecompressor` | `archive/zip` |
+    | `rpc.Register`, `rpc.RegisterName` | `net/rpc` |
+    | `http.DefaultClient`, `http.DefaultTransport`, a field of a `http.Client` or a `http.Transport` | `http.Get`, `Head`, `Post`, `PostForm`, a method of a `http.Client` or a `http.Transport`, `httputil` |
+    | `http.Handle`, `http.HandleFunc`, and the methods of a `http.ServeMux` | a `ServeHTTP` of `net/http`, or of an interface, `http.Serve`, `http.ListenAndServe`, the methods of a `http.Server` with these names, `httptest.NewServer` |
+    | `net.DefaultResolver`, a field of a `net.Resolver` | the functions of `net` that dial, listen, look up or resolve, `net/smtp`, `net/textproto`, `net/rpc`, `log/syslog`, `crypto/tls`, `database/sql`, `http.ListenAndServe`, and what uses `http.DefaultClient` |
+
+    A call of a method of an interface counts too, if a type in the table can have it: `d.Do(r)` for a `d` of the type `interface{ Do(*http.Request) (*http.Response, error) }`.
+    go2lean does not see which entry the function uses.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
@@ -1946,7 +2000,10 @@ The calendar is the proleptic Gregorian calendar, in UTC:
 `Format(layout)` is Go's scan of the layout (`nextStdChunk` and `appendFormat`) for a time in UTC, with all the elements of a layout (`2006`, `Jan`, `Monday`, `15`, `PM`, `.000`, `.999`, `Z07:00`, `-0700`, `MST` and the others), so the common layouts (`time.RFC3339`, `time.DateTime` and so on) give the text that Go gives.
 `m.String()` and `wd.String()` of a `time.Month` and a `time.Weekday` give the names.
 - **Debug text.** Use `t.UTC().String()`. The call to `UTC` sets the zone and clears the monotonic clock reading before Go formats the text.
-- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, and `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
+- **Zones.** The model has no time zones: `time.UTC` and `time.Local` are both UTC, `t.UTC()`, `t.Local()` and `t.In(loc)` give `t`, and `time.Date(…, loc)` does not use `loc`.
+  You must check that each `time.Time` and each `*time.Location` that a function gets is in UTC, also a parameter, a field and the result of a `//lean:trusted` function: go2lean assumes it and does not check it (issue #1313).
+  With another zone, a contract about the fields or the text of a time can be proved and be false in Go: `result == true` for `return t.In(loc).Hour() == t.UTC().Hour()` with a `loc` of Europe/Paris, or for `return t.Hour() == t.UTC().Hour()` with a `t` in that zone.
+  Call `.UTC()` before you read a field of a time that can have another zone, and give `time.Date` only `time.UTC`: with another `loc` its instant is another one too. A program that runs with another `TZ` and uses `time.Local`, or a time from `time.Now()`, gives a different text in Go (see docs/trust.md). `time.LoadLocation`, `time.FixedZone`, `t.Location()` and `t.Zone()` have no model.
 - **Parse.** `time.Parse(layout, value)` and `time.ParseDuration(s)` give `opaque` values and errors of their arguments (`parseTimeValue`, `parseTimeError`, `parseDurationValue`, `parseDurationError`). A proof knows that the same text gives the same result, and nothing else, so `run-diff` cannot compare them.
 
 - **Unix units.** `time.UnixMilli` and `time.UnixMicro` accept all `int64` counts. The methods `t.UnixMilli()` and `t.UnixMicro()` round down, also for times before the epoch. The model wraps results that exceed the `int64` range, for which Go leaves the result undefined.
@@ -2126,7 +2183,7 @@ The translator rejects the code where two pointers to the same value can both be
 - in a `//lean:trusted` function, in a function literal, and in a package with a `//lean:system` function: each copy of a pointer in a function that writes through a pointer, other than a move, such as `l.head = &Node{Next: l.head}` or `l.head = l.head.Next`,
 - a return of a pointer that is not new (new: `&T{…}`, `new(T)`, `nil`, a call result, or a local variable that holds only such values),
 - two arguments of a call that can be the same memory, where the call writes one of them,
-- the address of a variable (`&x`), other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
+- the address of a variable (`&x`) that the function uses again, other than as the argument of a call that writes it (see "Places as arguments" in "Shared memory"), and a comparison of two pointers other than `&a[0] == &b[0]` (the model has no pointer identity).
 
 A cycle cannot be built.
 
@@ -2216,7 +2273,7 @@ The translator knows:
 - **A value registered in the library** (issue #908): an assignment to a variable of the standard library or of another module, or to a part of it (`http.DefaultTransport = t`, `http.DefaultClient.Transport = t`), and a call of `slog.SetDefault`, `log.SetOutput`, `flag.Var`, `http.Handle`, `sql.Register` or `expvar.Publish`, gives the library code of the program that it can run later.
   It is an error if this code uses the state or writes a parameter.
   This check knows only a direct call of these functions: the equal forms, such as `log.Default().SetOutput(w)` and `f := log.SetOutput; f(w)`, are accepted here (below).
-  For `log`, `flag` and `rand.Reader`, a function that runs the code is then the error (issue #1399).
+  For `log`, `flag`, `rand.Reader` and the tables of issue #1438, a function that runs the code is then the error.
 - **Plain memory as a node.** A body can write its argument as a node of a `//lean:heap` type: `(*P)(unsafe.Pointer(z)).N = 40` for a `z` that is not a `*P`. go2lean follows no use of a node, so it takes such a conversion as a write of all of the argument, and the caller gets a value that no proof knows (issue #1168).
 - **Memory of a parameter with another type** is an error in a result, or in a parameter that has a place for it:
   `unsafe.Slice((*byte)(unsafe.Pointer(&s.n)), 8)` gives the bytes of the number `s.n`.
@@ -2277,6 +2334,11 @@ The translator knows:
   So such a call is an error in a function with a parameter that can reach shared memory.
   This is so for a `Lock` or a `Load` of what the body does not make itself, a use of a channel that comes from another place (also `ctx.Done()`), and a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, in the body or in a function of the program that it calls.
   What the body makes and waits for itself is accepted, and so are the channels of package `time`.
+  In the functions that a trusted function calls, also in another package, go2lean does not ask which form the wait has: each use of a package-level variable that can hold a mutex, a channel, a context, a function or an interface with one of them counts, and so does a mutex or the like that the trusted function gives to one that acquires it.
+  A comparison with `nil`, `len`, an assignment of `nil` to the variable, and an unexported `var now = time.Now` that nothing changes do not count.
+  An interface counts, since another package can put a type of its own in it, unless the variable is unexported and gets only values whose type go2lean sees, or the interface has only unexported methods.
+  A pointer to an integer counts as a mutex does if a function of the program uses a function such as `atomic.LoadInt32`.
+  Something that the body makes and gives to other code through such a variable (`cur.Store(&c)`) counts too.
   A mutex or an atomic in a struct that the function gets (`s.mu.Lock()`) guards that struct, as in the translated code: the caller gets a new struct back, and keeps its other memory.
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
   A mutex that is a field of the writer counts as one that guards only the writer.
@@ -2285,7 +2347,7 @@ The translator knows:
 
 - a value or a function that the body registers in the library in another way than the ones above:
   `log.Default().SetOutput(w)`, `f := log.SetOutput; f(w)`, `flag.CommandLine.Var` and `.Func`, `http.DefaultServeMux.HandleFunc`, `rpc.Register`, the functions of `expvar` other than `Publish`, `httptest.NewServer`, `http.Transport.RegisterProtocol`, `reflect` on `&http.DefaultTransport`. go2lean accepts these in the body, and its code must not change the state or an argument (issue #908).
-  A function that can run the code of the forms of `log` and `flag` is an error if it does (issue #1399);
+  A function that can run the code of the forms of `log` and `flag` (issue #1399), or of a table that go2lean knows (issue #1438), is an error if it does;
 - a write after the return by code of a library: `net/http` can read the body of a request after the call returned (issue #1544: a `Read` or `Close` method of the program can then write), and a function of the library that runs code later and is not in the list `runsLater` (`internal/translate/trustedkeep.go`), or a function of another module, can do so too;
 - the memory of a parameter in an `error`, a function or an interface of the standard library that a function of another module makes, with a type that the program does not see: the body must not give it back or put it in a parameter (issue #909);
 - a function of the standard library or of another module that keeps an argument in another one and is not in the list `keepsArgs` (`internal/translate/trustedkeep.go`, issue #911).
@@ -2294,7 +2356,8 @@ The translator knows:
   For another module go2lean knows only the types: the function can keep the argument in another argument that has a place for it;
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
-- a lock or a wait in one of these forms (issue #1183), where the caller keeps its shared memory in the model: a channel that the body takes out of a slice, a map or an interface; a function value from a package-level variable or a field; a method of an interface that a type of `sync` has; the lock of a struct that the body finds in a package-level variable; `sync.OnceFunc`, `sync.Pool`, and a loop on `ctx.Err()`; and a function of the library or of another module that waits for a goroutine of the program (an HTTP request to a server in the same program);
+- a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
   A comparison of two addresses is an input too (#1381), since two pointers to equal values are equal in the model:
@@ -2305,13 +2368,19 @@ The translator knows:
   A method `Encode`, `EncodeElement`, `Execute`, `ExecuteTemplate` or `MarshalJSON` of an interface is one too if an argument (for `MarshalJSON`, the receiver) can hold a slice, also of an interface of the program such as `interface{ Execute(args []string) error }`: a value of the library can be behind it.
   It is no input if the results of the `Marshal` are dropped, or if the body only calls methods such as `Len`, `Index` or `SetInt` on `reflect.ValueOf(s)`, in one expression.
   A trusted function that reads an input cannot give a function value: a function value of the model gives the same result for the same arguments.
-  **A proof can be false** where go2lean does not see that the body reads something of the slice that the model does not have (issue #1076):
-  `s[:n]` with `n` above `len(s)`, `bytes.Buffer.Cap`, `bytes.Buffer.Available`, and a read of the header through `unsafe.Pointer(&s)`, of a slice or of a string that the body makes from a slice (`x := unsafe.String(unsafe.SliceData(s), len(s))` and then `*(*unsafe.Pointer)(unsafe.Pointer(&x))`).
+  The same holds for the capacity and the header of a slice that the function gets (issue #1076):
+  `s[:n]` with an `n` that is not visibly at most `len(s)`, also of an element (`s[0][:2]`), of a field (`p.s[:2]`, issue #1530) and in a helper;
+  `Cap` and `Available` of a `bytes.Buffer`, `Cap` of a `strings.Builder`, and a method `Cap() int` or `Available() int` of an interface;
+  and a read through `unsafe` of the pointer or the capacity in a slice or a string, or of any pointer as a number (`*(*uintptr)(unsafe.Pointer(&p))`).
+  go2lean compares the words of the two types at the place where the pointer goes, so the length of a slice, a field next to one, and a slice that the code sees as a string are no input.
+  If it does not see what the code does with the address of a slice, that is an input too.
+  `p.s[:n:len(p.s)]` is no input: Go panics if `n` is more than the length.
+  A bound is visible too if a `//lean:requires` of the function says `n <= len(s)` or `len(p.s) >= n`, alone or with `&&`, for a parameter `n` and a slice that the body does not change.
   A function value with a state, such as `n := 0; return func() int { n++; return n }`, is an error for the same reason (issue #1077): a trusted function that can give the translated code a function (in a result, in memory that it writes, or as an argument of a function that it gets) must have none in its body.
   Such a function is a literal that writes a variable or the memory of a variable outside it, or gives that memory away, or that uses a channel; a method value of a receiver that the method writes; a function from an interface, an error or another module; or the body of a `range` over a function that can stop the loop.
   You must check that a function of the list is used so: the environment does not change, and a method of the library does not depend on something else than its receiver and arguments.
-  The list is wrong for some functions, and go2lean takes two calls as equal although they are not (issue #897):
-  `maps.DeleteFunc` and `maps.EqualFunc` (the order of the calls of the function). go2lean also does not see a `range` over a map that assigns with `=` (`for _, x = range m`), an address printed with a format that is not a constant or by a template, `f := fmt.Sprint`, `==` of a type parameter with a pointer as its argument (issue #1122), and `reflect.DeepEqual`, which takes two equal addresses as equal also if there is a NaN behind them.
+  The order of a map is an input also in `for _, x = range m` with `=`, and in `maps.DeleteFunc` and `maps.EqualFunc` (issue #897). These two are no input with a function literal that does the same in each order: it assigns only its own variables, reads no slice, map or pointer from outside (the map itself changes), and has no loop, no index, no type assertion, no division by a variable and nothing else that can panic. It can call conversions, `len`, functions of `cmp`, and the functions of `strings`, `strconv`, `unicode` and `unicode/utf8` that only read and cannot panic.
+  A function of `fmt` as a value (`f := fmt.Sprint`) is an input, and so is `reflect.DeepEqual` of pointers, slices, maps or interfaces that can have a float or a function behind them: two equal addresses are equal, also with a NaN there.
 
 **The default frame.** The translator adds to each postcondition what the function does not change, from the code: the world, if the function does no input or output; each store that it does not write (`h.heapT = h0.heapT`); for a store that it writes but where it makes no node, that it makes no node (`h.heapT.next = h0.heapT.next`) and that each field that it does not write keeps its value in each node.
 A function that makes nodes of a type gets no frame for that store.
@@ -2521,7 +2590,7 @@ It does not look at the `init` functions of the standard library.
     It can set constant headers, write constant text with `w.Write` or `fmt.Fprintf`, call `http.Error` with a constant error status, flush with `w.(http.Flusher).Flush()`, in this form only (a flusher in a variable is an error), and serve a regular file with `http.ServeFile(w, r, "path")`.
     It can test a file with `os.Stat("path")`, whose error can be nil or not each time.
     It can read a file: `f, err := os.Open("path")` for a regular file, `f.Close()`, also with `defer`, `_, err := f.Seek(…)` with constants, `s := bufio.NewScanner(f)`, `for s.Scan() { … }`, `x := s.Text()` and `err := s.Err()`.
-    Each path is a constant, and the lines and the errors are unknown.
+    A path is a constant. The path of `os.Open` can also be memory that the handler captures, or a field of a node (see below), and must then name a regular file too. The lines and the errors are unknown.
     It can loop with `for { … }` (no condition), and use `break` and `continue` with no label.
     It can wait with `<-r.Context().Done()` and `<-time.After(d)` for a constant `d`, as a statement or as the cases of a `select`, also with a `default`; any case can run each time.
     `x := r.PathValue("name")` gives a text, as `s.Text()` does, that the handler can write, and that it cannot assign, test or use as a path.
@@ -2535,6 +2604,9 @@ It does not look at the `init` functions of the standard library.
     A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
     It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
     A string is then a text as above, and a number or a boolean can only be an argument of `fmt.Fprintf`. The values are unknown.
+    It can find a node with `n := m[k]` or `n, ok := m[k]`, for a captured map `m` of pointers to structs and a key `k` that is a constant, or a text or a number that the handler has.
+    It can test `ok` or `!ok`, and read the fields of `n` like those of a captured struct, also between the `Lock` and the `Unlock` of a lock of `n`.
+    A section of another lock can find a node, but cannot read its fields: with no node, Go would panic there, and the lock would stay locked.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
     Other captures, calls outside this subset, escaping the writer or its header, and registration on the default mux are errors.
   - The listener and server use the standard resolver, logger and response values.
@@ -2627,7 +2699,12 @@ It does not look at the `init` functions of the standard library.
   - A slice or a map that two goroutines use is one cell: a variable that a function literal uses and the program changes (also `s[i] = v`), or a field of a shared struct.
     Each use of it is a read or a write of the whole cell, so a write of `s[0]` and a read of `s[1]` with no lock are a data race in the model, and not in Go.
     The proof is for less than Go permits here, and never for more.
-    `range` over a shared slice and a shared slice as an argument are errors: copy it with `slices.Clone` under the lock first.
+    In `for i, v := range d.Parents[k]`, a shared map field can hold the slice if `d` is a variable and `k` is a variable or constant.
+    The loop keeps the original field address, key and length, and reads each element when its iteration starts.
+    An index alone needs no element read.
+    A write to `d.Parents[k][i]` keeps the slice in place.
+    The translator rejects a possible replacement, even a write to another entry, a deletion or an assignment to a field of the same map type elsewhere in the system.
+    For other shared slices in a range, or a shared slice as an argument, copy it with `slices.Clone` under the lock first.
   - A variable that no code changes after its declaration is given to a function literal, and to `go f(xs)`, as a value: the goroutines only read it.
 - A data race is a bad state, as a deadlock is: two goroutines are each at a read or a write of the same cell, at least one of the two is a write, and they are not both operations of `sync/atomic`.
   Each of the two can run next, so no lock and no channel puts one before the other.

@@ -43,8 +43,6 @@ input.go:247:7: a copy of x.(S), which has a mutex (in Go the copy of a locked m
 input.go:247:7: unsupported: an assertion or a case of type S on an any (go2lean has basic types, the error types of the package, structs, named types that are not functions and have no Error method, and interfaces)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:256:18: a copy of s, which has a mutex (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a pointer)
-input.go:263:8: unsupported: append other than a = append(a, …)
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:263:22: a call that gets xs, whose elements have a mutex: it can copy or overwrite a locked one (in Go the copy of a locked mutex is locked, and the model of a mutex has no state; use a slice of pointers, or a loop over the index)
 input.go:270:8: unsupported: append other than a = append(a, …)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
