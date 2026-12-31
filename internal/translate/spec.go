@@ -790,6 +790,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if isHeapPtr(c.info.Types[e.X].Type) {
 			// A read of a node: the value at the address in the heap of
 			// the contract, or the zero value if it is nil (Heap.at!).
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {
@@ -806,6 +809,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.typed(base+"."+modelField(sel.Recv(), e.Sel.Name), sel.Type())
 	case *ast.StarExpr:
 		if isHeapPtr(c.info.Types[e.X].Type) {
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {

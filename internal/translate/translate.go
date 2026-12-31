@@ -1002,6 +1002,11 @@ type translator struct {
 	heapEff    map[*types.Func]*heapEffect
 	heapUses   map[*types.Func]map[nodeField]bool // heapUsesOf
 	heapStores []*types.TypeName
+	// genericStores are the generic marked types, whose stores are in MemOf. genericHeap has
+	// the functions that run in it, and heapInsts the instances that Mem has (heapgeneric.go).
+	genericStores []*types.TypeName
+	genericHeap   map[*types.Func]bool
+	heapInsts     []heapInst
 	// leanDefs are the functions with //lean:def: Lean definitions that a
 	// contract can call (defs.go).
 	leanDefs  map[*types.Func]*leanDef
@@ -2324,6 +2329,7 @@ func (t *translator) run() (*Result, error) {
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
 	t.findPackageViews(funcs)
+	t.findHeapInsts(funcs)
 	t.findCodeGets()
 
 	var b strings.Builder
@@ -2345,7 +2351,7 @@ func (t *translator) run() (*Result, error) {
 	for _, s := range structs {
 		if obj := t.info.Defs[s.Name].(*types.TypeName); heapTagged(obj) && !t.scope.dropped[obj] {
 			n := s.Name.Name
-			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj))
+			fmt.Fprintf(&b, "\n/-- The tag of the addresses of `%s` (`Ref`). `%s` itself cannot be the tag, because it holds such an address in a type of its own fields. -/\ninductive %s%s%s where\n  deriving Repr\n", n, n, leanName(n), HeapTag(obj), tagParams(obj))
 		}
 	}
 	for _, s := range t.orderStructs(structs) {
@@ -2377,7 +2383,13 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString(text)
 		res.Structs = append(res.Structs, obj)
 	}
-	t.heapStores = heapTypes(res.Structs)
+	for _, tn := range heapTypes(res.Structs) {
+		if isGenericType(tn) {
+			t.genericStores = append(t.genericStores, tn)
+		} else {
+			t.heapStores = append(t.heapStores, tn)
+		}
+	}
 
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
@@ -2406,6 +2418,7 @@ func (t *translator) run() (*Result, error) {
 	// types, and the variables that change, with their values after the
 	// init functions. Then the definitions for contracts, which read it.
 	if t.hasState() {
+		b.WriteString(t.memOfDecl(t.genericStores))
 		b.WriteString(t.memDecl(t.heapStores, t.stateFields()))
 	}
 	t.checkPackageStartup()
