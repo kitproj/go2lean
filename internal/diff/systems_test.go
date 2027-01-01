@@ -483,6 +483,23 @@ func TestGoParams(t *testing.T) {
 	}
 }
 
+// TestLogger: a *log.Logger of a concurrent program, also a nil one (#928).
+func TestLogger(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "logger"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 11 {
+		t.Fatalf("got %d systems, want 11", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})
