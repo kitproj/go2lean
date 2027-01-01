@@ -159,9 +159,14 @@ type sysRef struct {
 }
 
 // sysHandle is what a handle can be. any: each thing of its kind.
+//
+// parts are the elements of a list that the code makes with .nil and .snoc, as
+// the channels of a server: a list does not change. For all other uses such a
+// value is each thing.
 type sysHandle struct {
-	refs []sysRef
-	any  bool
+	refs  []sysRef
+	any   bool
+	parts []sysHandle
 }
 
 // sysUse is an instruction that uses a thing, at one way to it.
@@ -304,6 +309,18 @@ func (e *sysEnv) handle(x sysTerm, seen []int) sysHandle {
 			}
 			return h
 		}
+	case ".nil":
+		return sysHandle{any: true, parts: []sysHandle{}}
+	case ".snoc":
+		if l := e.handle(x.args[0], seen); l.parts != nil {
+			return sysHandle{any: true, parts: append(slices.Clone(l.parts), e.handle(x.args[1], seen))}
+		}
+	case ".index":
+		if i := x.args[1]; i.head == ".lit" {
+			if l := e.handle(x.args[0], seen); i.num(0) >= 0 && i.num(0) < len(l.parts) {
+				return l.parts[i.num(0)]
+			}
+		}
 	case ".var":
 		v := x.num(0)
 		if slices.Contains(seen, v) {
@@ -316,6 +333,7 @@ func (e *sysEnv) handle(x sysTerm, seen []int) sysHandle {
 			n++
 			out.refs = slices.Clone(e.args[v].refs)
 			out.any = e.args[v].any
+			out.parts = e.args[v].parts
 		}
 		for _, i := range e.made[v] {
 			out.refs = append(out.refs, sysRef{thing: e.things[i], sure: true})
@@ -324,8 +342,10 @@ func (e *sysEnv) handle(x sysTerm, seen []int) sysHandle {
 			h := e.handle(d, seen)
 			out.refs = append(out.refs, h.refs...)
 			out.any = out.any || h.any
+			out.parts = h.parts
 		}
 		if n != 1 {
+			out.parts = nil
 			for i := range out.refs {
 				out.refs[i].sure = false
 			}

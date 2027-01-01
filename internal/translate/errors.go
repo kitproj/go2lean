@@ -672,7 +672,9 @@ func (t *translator) errTypeProblem(tn *types.TypeName) string {
 		}
 		if fd := t.methodDecl(tn, m); fd != nil {
 			if req := errMethodRequires(t, fd); req != "" {
-				return "an error type with a " + m + " method with //lean:requires " + req + ": the model reads the method for every value of the type, and its proof shows that it does not panic only under the precondition (issue #657). Only //lean:requires <receiver> != nil on a pointer receiver is permitted; remove the precondition and handle the other values in the method"
+				if why := t.errCondProblem(tn); why != "" {
+					return "an error type with a " + m + " method with //lean:requires " + req + ": the model reads the method for every value that the program can have as an error, and its proof shows that it does not panic only under the precondition (issue #657, issue #1630). That needs a check of each value where it becomes an error, and go2lean cannot check them all: " + why
+				}
 			}
 		}
 		if fn := errMethod(tn, m); fn != nil && slices.Contains(t.inout[fn.Origin()], 0) {
@@ -886,6 +888,17 @@ func (t *translator) errTypeInstance(tn *types.TypeName) string {
 		ptrRef := errRef{lean: name, dict: name + ".errTypePtr.dictionary"}
 		writeErrTypeLemmas(&b, name+".errTypePtr.model", ptrRef, t.sentinelID(tn), errCall, unwrapCall)
 	}
+	if t.errCond(tn) {
+		var conds []string
+		for _, m := range []string{"Error", "Unwrap"} {
+			fn := errMethod(tn, m)
+			if fn == nil || t.errPre[fn] == nil || t.errPre[fn].Pre == "True" {
+				continue
+			}
+			conds = append(conds, "(fun "+t.errPre[fn].Params[0]+" : "+recvLean(name, t.recvArg(tn, m))+" => "+t.errPre[fn].Pre+") "+t.recvArg(tn, m))
+		}
+		fmt.Fprintf(&b, "\n/-- The values of `%s` for which `Error` and `Unwrap` do not panic (their `//lean:requires`). The model checks it where a value becomes an `error`. -/\nabbrev %s.errType_ok (x : %s) : Prop :=\n  %s\n", tn.Name(), name, name, strings.Join(conds, " ∧ "))
+	}
 	// The proofs read the name, the text and the wrapped error.
 	ref := errRef{tn: tn, lean: name}
 	if !isStruct {
@@ -921,6 +934,15 @@ func (t *translator) recvArg(tn *types.TypeName, m string) string {
 	return "x"
 }
 
+// recvLean gives the Lean type of the receiver arg (recvArg) of a method of the
+// type name.
+func recvLean(name, arg string) string {
+	if arg == "x" {
+		return name
+	}
+	return "Option " + name
+}
+
 // toError translates a value of an error type of the package as an error.
 // A pointer *T must be &T{…}: a new pointer with one owner (a variable
 // could be a second name for the value, which the model cannot show, and a
@@ -939,11 +961,17 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 		u, isU := ast.Unparen(e).(*ast.UnaryExpr)
 		if isU && u.Op == token.AND {
 			if lit, isLit := ast.Unparen(u.X).(*ast.CompositeLit); isLit {
+				if t.errCond(ref.tn) {
+					return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
+				}
 				return "(" + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
 			}
 		}
 		return t.unsupportedIn(e, "a pointer as an error that is not &T{…} (a variable is a second name for the value; "+
 			"a nil pointer in an error is not a nil error)", issueErrors)
+	}
+	if t.errCond(ref.tn) {
+		return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 	}
 	return "(" + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 }

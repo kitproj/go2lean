@@ -737,6 +737,7 @@ See `examples/funcs`.
   If `less` is a strict weak order (`Std.IsSWO`: asymmetric, and "not less" is transitive), the result is sorted: no element is less than an element before it.
   `sort.SliceStable` and `slices.SortStableFunc` also keep the order of equal elements.
   `sort.Slice` and `slices.SortFunc` give a sorted permutation, but the order of equal elements is not known to the proofs.
+  If `less` is not a strict weak order (`<` on floats with a NaN, or `1 < 2`, `2 < 3`, `3 < 1`), a proof knows only that the result of each sort is a permutation, also for the stable ones: it depends on the pairs that Go compares (#1743).
   The model is a stable sort. Go's sort is insertion sort for at most 12 elements, which is stable, so `run-diff` agrees with the model on small inputs; for more elements with equal elements, Go can give another order.
 - `sort.Search(n, f)` is the binary search of Go, with its probes, so the result is the same as Go's also for an `f` that is not false and then true. If `f` is false and then true on 0 to `n - 1`, the result is the first index where `f` is true, or `n`.
 - `slices.IndexFunc` and `slices.ContainsFunc` give the first index where `f` is true, or -1. `slices.DeleteFunc` calls the function on each element and gives the elements where it is false. Like `slices.Delete` it moves elements in the memory of its argument, so the caller must write `v = slices.DeleteFunc(v, f)` with a local variable `v`, not a slice parameter.
@@ -799,7 +800,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
   A method with the name of a type of its package (`func (l *List) Iter() Iter`) has a prime too (`List.Iter'`): in `def List.Iter`, Lean reads `Iter` as the function itself.
   A method with a name that go2lean or Lean makes in the namespace of the type has a prime too (issue #107):
-  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error` and `errType_unwrap` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
+  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
   In a method of `T` and in `structure T`, Lean reads a name that is also a field or a method of `T` as that field or method, so the name of a type, a function or a variable of the package that is also a field or a method of `T` is the full name there (`Test.Pkg.Pos` for a field `Pos Pos`, `Test.Pkg.Done` for a function `Done` and a method `T.Done`), as is a name that go2lean or Lean makes for `T` (`madenames.chainLength` for a function `chainLength` in a method of a list `Node`).
   The same holds for the name of a struct in the dispatch of an interface (`def Shape.Grow (x : Shape) (a0 : Test.Pkg.Sq)`), where `Sq` is a case of `Shape`.
 - **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
@@ -1099,7 +1100,17 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
-  That is the only `//lean:requires` that they can have: the model reads them for every value of the type, so a proof under any other precondition would not show that they do not panic, and a panic would be read as the empty text (issue #657).
+  Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
+  The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
+  go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
+  - it is an unexported struct with no exported field (`json.Unmarshal(b, err)` could write one), and no variable, no other type and no exported function has it in its type;
+  - code that go2lean does not prove (a function that is left out, a `//lean:trusted` function, a function literal, a `go` or a `defer` statement) only reads its fields and calls its methods;
+  - a function that can make such an `error`, and that has a `//lean:requires` or a parameter that is not a plain value (a pointer, a slice, a map, a function, an interface other than `error`), is only called directly, by code that go2lean proves. Other code could break the line, or give one pointer two times. So it is also not a function value, and not an exported method, because a function such as `json.Marshal` can call that. The receiver of a method can also be a pointer to a plain value that the method does not write;
+  - each of its methods with a pointer receiver only reads a field of the receiver, calls a method of it or compares it with `nil`, also where go2lean proves the method: any code can call a method, and a write would come after the check;
+  - the condition uses only the fields of the value, constants and builtins, and not a variable or a function;
+  - no package-level variable gets a value from code that can make such an `error`, and no `init` function runs such code;
+  - a value of it does not go to a function of another package (such as `fmt.Sprint(w)`; its text `w.Error()` can), to another interface than `error`, or to a type parameter.
+  - another package that calls a function that can make such an `error` does not translate yet.
   A value of the type can be an `error` (a return, an assignment, an argument), and `fmt` prints the text of its `Error` method.
 - **Error types of other packages.** A named string type of another package of the program, such as `lz4errors.Error`, is an error type here if the model of that package has it as one.
   Its values can be an `error`, a target of `errors.Is`, an operand of `==`, and the type can be the target of `errors.As`.
@@ -2927,6 +2938,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     Use a channel with no buffer, receive in one goroutine only, do not use the result, or share the memory with `sync/atomic` only.
     A pool with no such memory (`examples/pool`) is accepted.
     A variable, a parameter and a function literal keep the name of a channel; a channel from a field, a slice, a map or a result of a function counts as each channel with a capacity in the program.
+    An exception is a field of a struct value, or an element of a slice with a constant index, that nothing changes after its literal: it keeps the name too.
   - **A send and a `close` of one channel** (issue #1378).
     Go's race detector reports the two if nothing orders them.
     The value or the `ok` of a receive from a buffered channel, and the `default` case of a `select`, can show that the send is over with no order in Go, and no state of the model has the two.
