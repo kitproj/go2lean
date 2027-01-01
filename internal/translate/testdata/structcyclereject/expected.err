@@ -1,0 +1,52 @@
+input.go:5:6: unsupported: the field root of list names entry, and the fields of entry lead back to list: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:10:6: unsupported: the field list of entry names list, and the fields of list lead back to entry: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:20:6: unsupported: the field in of owner names part, and the fields of part lead back to owner: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:22:6: unsupported: the field of of part names owner, and the fields of owner lead back to part: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:30:6: unsupported: the field b of a names b, and the fields of b lead back to a: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:31:6: unsupported: the field c of b names c, and the fields of c lead back to b: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:32:6: unsupported: the field a of c names a, and the fields of a lead back to c: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:40:6: unsupported: the field root of lru names node, and the fields of node lead back to lru: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:45:6: unsupported: the field in of node names lru, and the fields of lru lead back to node: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:63:6: unsupported: the field p of viaSlice names slicer, and the fields of slicer lead back to viaSlice: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:64:6: unsupported: the field kids of slicer names viaSlice, and the fields of viaSlice lead back to slicer: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:65:6: unsupported: the field p of viaArray names arrayer, and the fields of arrayer lead back to viaArray: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:66:6: unsupported: the field kids of arrayer names viaArray, and the fields of viaArray lead back to arrayer: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:67:6: unsupported: the field p of viaKey names keyer, and the fields of keyer lead back to viaKey: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:68:6: unsupported: the field m of keyer names viaKey, and the fields of viaKey lead back to keyer: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:69:6: unsupported: the field p of viaElem names elemer, and the fields of elemer lead back to viaElem: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:70:6: unsupported: the field m of elemer names viaElem, and the fields of viaElem lead back to elemer: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:71:6: unsupported: the field p of viaParam names paramer, and the fields of paramer lead back to viaParam: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:72:6: unsupported: the field f of paramer names viaParam, and the fields of viaParam lead back to paramer: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:73:6: unsupported: the field p of viaResult names resulter, and the fields of resulter lead back to viaResult: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:74:6: unsupported: the field f of resulter names viaResult, and the fields of viaResult lead back to resulter: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:75:6: unsupported: the field p of viaNamed names nameder, and the fields of nameder lead back to viaNamed: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:76:6: unsupported: the field kids of nameder names viaNamed, and the fields of viaNamed lead back to nameder: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:77:6: unsupported: a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:79:6: unsupported: the field b of viaArg names argued, and the fields of argued lead back to viaArg: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:80:6: unsupported: the field p of argued names viaArg, and the fields of viaArg lead back to argued: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
+    Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.

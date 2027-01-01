@@ -2844,6 +2844,12 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			t.unsupported(s, "a blank field (_ "+types.TypeString(f.Type(), t.qualifier)+") in struct "+s.Name.Name+": Go does not compare it with ==, and a positional literal sets it, so the model has no faithful field for it (name the field, or remove it)")
 			continue
 		}
+		if other := cycleThrough(obj, f.Type()); other != nil {
+			t.unsupportedFix(s, "structs that contain each other",
+				fmt.Sprintf("the field %s of %s names %s, and the fields of %s lead back to %s: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)", f.Name(), s.Name.Name, other.Name(), other.Name(), s.Name.Name),
+				"Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.")
+			continue
+		}
 		ty := t.leanType(f.Type(), s)
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, t.zero(f.Type(), s))
 	}

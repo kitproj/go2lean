@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"slices"
 	"strings"
 )
 
@@ -676,6 +677,84 @@ func keyHasInterface(ty types.Type, seen map[types.Type]bool) bool {
 		}
 	}
 	return false
+}
+
+// cycleThrough gives another struct of the package that ty, the type of a field
+// of the struct self, names, and whose declaration leads back to self, or nil.
+// Lean defines a structure from the structures before it, so two structs that
+// name each other, also in a pointer, have no order that works (issue #1810).
+// A struct that names itself is fine, also as a type argument (box[*T] in T).
+func cycleThrough(self *types.TypeName, ty types.Type) *types.TypeName {
+	seen := map[*types.TypeName]bool{}
+	var leadsBack func(o *types.TypeName) bool
+	leadsBack = func(o *types.TypeName) bool {
+		if o == self {
+			return true
+		}
+		if seen[o] {
+			return false
+		}
+		seen[o] = true
+		return slices.ContainsFunc(structsNamed(o.Type().Underlying(), self.Pkg()), leadsBack)
+	}
+	for _, o := range structsNamed(ty, self.Pkg()) {
+		if o != self && leadsBack(o) {
+			return o
+		}
+	}
+	return nil
+}
+
+// structsNamed gives the structs of pkg that the Lean type of ty names. It looks
+// into a named type that is not a struct, and not into an address of the heap,
+// which does not hold its node.
+func structsNamed(ty types.Type, pkg *types.Package) []*types.TypeName {
+	var out []*types.TypeName
+	seen := map[types.Type]bool{}
+	var walk func(ty types.Type)
+	walk = func(ty types.Type) {
+		ty = types.Unalias(ty)
+		if seen[ty] || isHeapPtr(ty) || isTypeParam(ty) {
+			return
+		}
+		seen[ty] = true
+		if n, ok := ty.(*types.Named); ok {
+			for a := range n.TypeArgs().Types() {
+				walk(a)
+			}
+			if n.Obj().Pkg() != pkg {
+				return // a package does not import one that imports it
+			}
+			if _, ok := n.Underlying().(*types.Struct); ok {
+				out = append(out, n.Obj())
+				return
+			}
+		}
+		switch u := ty.Underlying().(type) {
+		case *types.Slice:
+			walk(u.Elem())
+		case *types.Array:
+			walk(u.Elem())
+		case *types.Pointer:
+			walk(u.Elem())
+		case *types.Map:
+			walk(u.Key())
+			walk(u.Elem())
+		case *types.Signature:
+			for v := range u.Params().Variables() {
+				walk(v.Type())
+			}
+			for v := range u.Results().Variables() {
+				walk(v.Type())
+			}
+		case *types.Struct:
+			for f := range u.Fields() {
+				walk(f.Type())
+			}
+		}
+	}
+	walk(ty)
+	return out
 }
 
 // containsItself tells whether a value of the type ty, a slice, an array, a
