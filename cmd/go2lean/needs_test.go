@@ -241,6 +241,48 @@ func TestNeedsFunctions(t *testing.T) {
 	}
 }
 
+// TestNeedsTypes counts a function as blocked if a type or a variable that it uses does not
+// translate, also if the function does not name it (issue #746).
+func TestNeedsTypes(t *testing.T) {
+	dir := t.TempDir()
+	src := `package p
+
+type Queue struct {
+	values chan int
+	size   int
+}
+
+func (q *Queue) Size() int { return q.size }
+
+type Out struct{ q *Queue }
+
+func mk() *Out { return nil }
+
+func Hidden() bool { return mk() == nil }
+
+var table = map[string]chan int{}
+
+func Table() int { return len(table) }
+
+type Fine struct{ n int }
+
+func (f Fine) Get() int { return f.n }
+`
+	for name, text := range map[string]string{"go.mod": "module m\n\ngo 1.24\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	var out bytes.Buffer
+	run([]string{"needs", "-all", "."}, &out, &out)
+	for _, w := range []string{".: 5 functions: 1 translate, 0 //lean:trusted, 4 blocked", "Queue.Size (", "mk (", "Hidden (", "Table ("} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("no %q in:\n%s", w, &out)
+		}
+	}
+}
+
 // TestNeedsStatus checks that go2lean needs uses the registry of
 // internal/libstatus/status.tsv (issue #558): the havoc and assumption models
 // that the translated code reaches are listed, and a library call with no model

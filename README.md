@@ -283,6 +283,8 @@ Supported:
 
 - local struct and named string error types, also with an embedded `error`
 
+- `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
+
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
 - a package-level error of `errors.New`, or of `fmt.Errorf` with constants
@@ -605,7 +607,7 @@ Supported:
 
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 
-- the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), also through a variable whose value is another sentinel (`var ErrEOF = io.EOF`), and its other constant package-level variables in the model (a proof that needs their values is by hand)
+- the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), also through a variable whose value is another sentinel (`var ErrEOF = io.EOF`), and its other constant package-level variables in the model (`go_verify` knows the value of a number, a `bool`, a short string, and a struct of these)
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
@@ -623,7 +625,7 @@ Still to do:
 
 - printing a type of another package whose `String` or `Error` method calls or prints an interface ([#146](https://github.com/kitproj/go2lean/issues/146))
 
-- `go_verify` that unfolds the constant variables of another package
+- `go_verify` that unfolds a constant variable of another package whose value is an array, a long string, or a struct with fields that are not of a basic type
 
 - a package-level variable that holds a function of the package (an error)
 
