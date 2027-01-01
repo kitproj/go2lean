@@ -150,15 +150,35 @@ func Copies(a int8) (int, int) {
 	return n.kids[0].k + n.kids[1].k, m.kids[0].k + m.kids[1].k
 }
 
-// Siblings copies and appends a part of the value to another part, which is not above it.
+// Siblings copies a part of the value to another part, which is not above it.
 //
 //lean:may_panic
-func Siblings(a int8) (int, int, int) {
+func Siblings(a int8) int {
 	n := &Node{kids: []*Node{&Node{k: 1, kids: []*Node{nil}}, &Node{k: int(a)}}}
 	copy(n.kids[0].kids, []*Node{n.kids[1]})
-	v := Val{name: "a", sub: []Val{{name: "b"}, {name: "ccc"}}}
+	return n.kids[0].kids[0].k
+}
+
+// Element appends an element of the slice to it.
+//
+//lean:may_panic
+func Element(s string) (int, int) {
+	v := Val{name: "a", sub: []Val{{name: "b"}, {name: s}}}
 	v.sub = append(v.sub, v.sub[1])
-	return n.kids[0].kids[0].k, len(v.sub), len(v.sub[2].name)
+	return len(v.sub), len(v.sub[2].name)
+}
+
+type twoVals struct {
+	v, w Val
+}
+
+// Other appends a struct to a field of the one beside it.
+//
+//lean:may_panic
+func Other(s string) int {
+	x := twoVals{v: Val{name: s}}
+	x.w.sub = append(x.w.sub, x.v)
+	return len(x.w.sub[0].name)
 }
 
 // Grow appends a copy of the struct to its own field.
