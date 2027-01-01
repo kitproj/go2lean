@@ -147,7 +147,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 
 ## What it supports, and what is left
 
-The bars show how far we are from the GA bar. They are rough estimates of how much everyday Go code in each area go2lean handles today, except the Standard library bar, which is a count. Code that it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
+The bars show how far we are from the GA bar. They are rough estimates of how much everyday Go code in each area go2lean handles today, except the Standard library and Multi-package programs bars, which are counts. Code that it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
 
 | Area | Progress | Target for GA |
 |---|---|---|
@@ -157,7 +157,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
 | [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
-| [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
+| [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 10% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
 Concurrent logging and local HTTP servers accept an unused logger installer in a dependency when the checker can rule out references to it. See the [scope of the installer check](docs/trust.md#known-limits-of-the-model).
@@ -166,10 +166,11 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
+For the Multi-package programs bar: in the same 25 modules, 783 functions use another package of their own module, and 81 of them translate (10.3%). 75 of the 81 are in one module, `gods`. Another 197 don't translate, although everything that they name from the other package has a model. Until 1 January 2027 this bar was an estimate of 45%. We lowered it because no count of functions supports that: 45.2% is the share of the 2,960 uses of another package whose declaration has a model (1,339), and such a use can be only the name of a type, in a function that doesn't translate. The count doesn't cover `refute` and `run-diff` across packages. Only the progress number and the way we measure it changed: the target is still 80%, and go2lean translates no less than before.
+
+Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
 - **Pointers and shared state:** 74.7%. Of the 2,059 functions that only this area can stop, 1,538 translate. Of all 4,578 functions with a pointer, a slice or a map, 33.6% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Two such fixes so far refuse 72 of them, and 71 of those are from [#1557](https://github.com/kitproj/go2lean/pull/1557). One more is lost for another reason, and 193 others are new.
-- **Multi-package programs:** 45.2%. Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
