@@ -428,24 +428,25 @@ func (t *translator) errImplements(iface *types.Interface) (verdict, no string, 
 	return verdict, no, exit
 }
 
-// errHas gives the condition that the type of the error e implements iface. It gives
-// false for ok if the model does not know that for an error of the standard library.
-func (t *translator) errHas(at ast.Node, iface *types.Interface) (cond string, ok bool) {
+// errHas gives the function that tells if the type of an error implements iface. It
+// gives false for ok if the model does not know that for an error of the standard
+// library.
+func (t *translator) errHas(iface *types.Interface) (has string, ok bool) {
 	verdict, yes, no, exit := t.errImplementers(iface)
 	switch verdict {
 	case "all":
-		return "true", true
+		return "(fun _ => true)", true
 	case "":
 		return "", false
 	}
-	cond = fmt.Sprintf("Err.implements %s %q e", no, ifaceKey(iface))
-	if yes != "" {
-		cond = "Err.isOf " + yes + " e || " + cond
+	if yes == "" {
+		yes = "[]"
 	}
+	has = fmt.Sprintf("Err.has %s %s %q", yes, no, ifaceKey(iface))
 	if exit {
-		cond = "(Err.asType Exec.ExitError true e).isSome || " + cond
+		return "(fun e => (Err.asType Exec.ExitError true e).isSome || " + has + " e)", true
 	}
-	return cond, true
+	return "(" + has + ")", true
 }
 
 // errImplementers is errImplements, with the error types of the package that implement

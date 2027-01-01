@@ -52,7 +52,7 @@ func (f *funcCtx) checkReslice() {
 			continue
 		}
 		t.unsupportedFix(h.node, "a use of "+h.obj.Name()+" in a function with "+why+", which reaches a slice expression with an upper bound that can be more than the length, or an operation on a map with an any key",
-			h.obj.Name()+" (or a function that it uses) slices a slice up to a bound that Go allows up to cap(s), and the model has no capacity, or it uses a map[any]V (issue #340); the model can lose the error of a function value and of a method that an interface or the standard library calls, so "+why+" would let a contract prove a false postcondition (issue #407)",
+			h.obj.Name()+" (or a function that it uses) slices a slice up to a bound that Go allows up to cap(s), and the model has no capacity, or it uses a map[any]V (issue #340) or calls a method of an error as an interface (issue #1630); the model can lose the error of a function value and of a method that an interface or the standard library calls, so "+why+" would let a contract prove a false postcondition (issue #407)",
 			"Call the function with the slice expression directly, or change it to use len(s) as the upper bound")
 	}
 }

@@ -898,6 +898,7 @@ A local error type uses the error case, and a nil `error` makes a nil empty inte
 | `_, ok := x.(I)` on an `any`, for another interface (`fmt.Stringer`, `interface{ Area() int }`) | The same test, but the model has no type for `I`, so the value must not be used: `_` for `v`, and a case of a type switch whose value is not used. |
 | `switch v := x.(type)` on an `any` | The cases are `nil`, the types above, and `default`. A case with more than one type gives `v` the type of `x`. The cases run in order. |
 | `err.(T)`, `v, ok := err.(T)` and `switch e := err.(type)` on an `error` | `T` is an error type of the package (`CodeErr` or `*CodeErr`) or a supported empty interface, and `nil` is a case. An assertion tests the error itself. `errors.As` walks the chain. |
+| `c, ok := err.(I)` on an `error`, for an interface `I` that an error type of the package implements | The function can only call methods of `c` and compare it with nil. See "An error as an interface" below. |
 | `x == nil`, `x != nil` | |
 
 An assertion to an interface tests the case `err` too.
@@ -921,6 +922,33 @@ A field of type `any` has the form of the value that it holds, so a struct with 
 An `any` itself can be a map key: see "Maps".
 An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
+
+**An error as an interface** ([#1630](https://github.com/kitproj/go2lean/issues/1630)).
+`c, ok := err.(causer)` is supported if an error type of the package, `T` or `*T`, implements `causer`:
+
+```go
+type causer interface{ Cause() error }
+
+if c, ok := err.(causer); ok {
+	return c.Cause()
+}
+```
+
+In the model `c` is the error itself, or nil if `ok` is false.
+`c.Cause()` calls the method of the type of the error.
+For an error of a type that go2lean does not know, such as one that an importing package gives, `ok` is unknown, and the model stops at `c.Cause()`, because that method can do anything.
+No contract permits the stop, also not with `//lean:may_panic`.
+So a function that gets the error from its caller needs a `//lean:requires` that excludes such an error, for example with a `//lean:def` function.
+`Err.has` and `Err.assertIface` in `lean/Go2Lean/Errors.lean` are the definitions for the proof.
+
+These are errors:
+
+- another use of `c`: an argument, a result, a method value, a second assignment, or a use in a function literal, a `go` or a `defer` statement,
+- `err.(causer)` with no `ok`, and a case `causer` of a type switch,
+- an interface that is not declared in the package or the function, one that embeds another, and a local one that uses a local type,
+- an interface that has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`,
+- a call of a method that writes its receiver or a parameter, reads an input, uses the heap, or makes the same call again,
+- a package that declares its own `error`, `bool`, `nil`, `true`, `false` or `panic`.
 
 **Another package** ([#1618](https://github.com/kitproj/go2lean/issues/1618)).
 An `any` can go to a function of another package and come from one, and it can hold a value of a type of another package.
@@ -3052,5 +3080,5 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
-| Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, assertions on an `error` to a nonempty interface, `any` or an interface of the package in a struct field | #135 |
+| Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, other assertions on an `error` to a nonempty interface than `c, ok := err.(I)` ("An error as an interface"), `any` or an interface of the package in a struct field | #135 |
 | Errors with payloads other than structs and strings | not in an issue yet |

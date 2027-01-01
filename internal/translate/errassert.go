@@ -537,21 +537,17 @@ func (t *translator) errAssertDecl(a *errAssert, fd *ast.FuncDecl) string {
 	var b strings.Builder
 	if a.method == "" {
 		t.usesAny = true
-		cond, ok := t.errHas(a.at, t.typeOf(a.iface).Underlying().(*types.Interface))
+		has, ok := t.errHas(t.typeOf(a.iface).Underlying().(*types.Interface))
 		if !ok {
 			t.unsupported(a.at, "an assertion of an error to "+a.name+": an error of the standard library can implement it, and the model does not know the dynamic type of each one")
 			return ""
 		}
 		fmt.Fprintf(&b, "\n/-- `_, _ = err.(%s)`: the error itself, if its type implements the interface. -/\n", a.name)
 		fmt.Fprintf(&b, "@[spec] def %s (err : Option Go2Lean.Err) : GoM (Option Go2Lean.Err × Bool) :=\n", name)
-		fmt.Fprintf(&b, "  pure (match err with | some e => if %s then (some e, true) else (none, false) | none => (none, false))\n", cond)
+		fmt.Fprintf(&b, "  pure (Err.assertIface %s err)\n", has)
 		return b.String()
 	}
 	what := "a call of " + a.name + "." + a.method + " on an error"
-	if t.rec[fn] != nil {
-		t.unsupported(a.at, what+": a method that it can call calls it again")
-		return ""
-	}
 	var binders, args strings.Builder
 	for i := 1; i < sig.Params().Len(); i++ {
 		p := sig.Params().At(i)
@@ -559,8 +555,7 @@ func (t *translator) errAssertDecl(a *errAssert, fd *ast.FuncDecl) string {
 		fmt.Fprintf(&args, " a%d", i)
 	}
 	fmt.Fprintf(&b, "\n/-- The call of `%s.%s` on an error: the method of its type, if it is an error type of the package. The model stops for another type: nobody knows what its method does. -/\n", a.name, a.method)
-	fmt.Fprintf(&b, "@[spec] def %s (err : Option Go2Lean.Err)%s : GoM %s :=\n  match err with\n", name, binders.String(), atom(t.leanType(sig.Results(), a.at)))
-	b.WriteString("  | none => throw (.panic \"invalid memory address or nil pointer dereference\")\n  | some e =>\n")
+	fmt.Fprintf(&b, "@[spec] def %s (err : Option Go2Lean.Err)%s : GoM %s :=\n  if err.isNone then throw (.panic \"invalid memory address or nil pointer dereference\") else\n", name, binders.String(), atom(t.leanType(sig.Results(), a.at)))
 	for _, im := range a.impls {
 		ty := t.typeOf(im)
 		ref, ok := t.errRefOf(ty)
@@ -579,6 +574,9 @@ func (t *translator) errAssertDecl(a *errAssert, fd *ast.FuncDecl) string {
 		case t.inputs[m]:
 			t.unsupported(a.at, what+": "+recv+" reads an input (the clock, a file, a reader or the order of a map)")
 			return ""
+		case t.mayBlock(m):
+			t.unsupported(a.at, what+": "+recv+" has "+mayBlockDirective)
+			return ""
 		case len(t.inout[m]) > 0:
 			t.unsupported(a.at, what+": "+recv+" writes its receiver or a parameter")
 			return ""
@@ -587,8 +585,10 @@ func (t *translator) errAssertDecl(a *errAssert, fd *ast.FuncDecl) string {
 		if isPointerType(m.Signature().Recv().Type()) {
 			v = "(some v)"
 		}
-		fmt.Fprintf(&b, "    match %s %v e with\n    | some v => %s %s%s\n    | none =>\n", ref.typedCall("Err.asType"), ref.ptr, t.funcLeanName(m), v, args.String())
+		fmt.Fprintf(&b, "  match %s %v err with\n  | some v => %s %s%s\n  | none =>\n", ref.typedCall("Err.asTypeOf"), ref.ptr, t.funcLeanName(m), v, args.String())
 	}
-	b.WriteString("    throw .pastLen\n")
+	b.WriteString("  throw .pastLen\n")
+	// The checks of a function see the Go body, which calls the same methods.
+	t.funcDecl(fd)
 	return b.String()
 }
