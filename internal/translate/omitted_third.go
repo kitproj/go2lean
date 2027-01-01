@@ -2,14 +2,19 @@ package translate
 
 import (
 	"bytes"
+	"errors"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // A string or a node that goes to the checked package through a third one (issue #1775).
@@ -122,41 +127,110 @@ func (t *translator) textIn(p *types.Package) bool {
 
 // stdTextPut is textPutIn for the object o of the standard library (stdHasText): any package can put
 // the string there. It can write each variable. For a function, stdGivesText says what puts one.
+// It looks only at the types of a package that can have such a string, and not where its strings
+// come from: a module can have many that name os.Args, and the whole look takes a second or more.
 func (t *translator) stdTextPut(o types.Object) string {
+	if t.opts.Dir == "" || t.opts.source || t.opts.looks.off {
+		return ""
+	}
+	root := moduleRoot(t.opts.Dir)
+	if root == "" {
+		return ""
+	}
 	puts := slices.Clone(stdGivesText[stdKey(o)])
 	if _, ok := o.(*types.Var); ok {
 		puts = append(puts, stdKey(o))
 	}
-	return t.textPutBy(func(g *importerGraph) map[string]bool {
-		out, makers := maps.Clone(g.inModule), t.textMakersOf(g)
-		maps.DeleteFunc(out, func(dir string, _ bool) bool { return !makers[dir] || !namesOneOf(dir, puts) })
-		return out
-	},
-		func(it *translator, holds func(types.Type) bool) bool {
-			found := false
-			it.eachUse(func(stack []ast.Node, id *ast.Ident, x types.Object) {
-				if found || x.Pkg() == nil || !isStdPath(x.Pkg().Path()) || !slices.Contains(puts, stdKey(x)) {
-					return
-				}
-				switch x := x.(type) {
-				case *types.Var:
-					found = it.opensPlace(stack, id, false)
-				case *types.Func:
-					c := calledIn(stack, id)
-					// A call with constants only puts no such string.
-					found = c == nil || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
-						params := x.Signature().Params()
-						return it.info.Types[a].Value == nil && (holds(it.typeOf(a)) || holds(params.At(min(slices.Index(c.Args, a), params.Len()-1)).Type()))
-					}) ||
-						holds(x.Signature().Results()) && it.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, false)
-				}
-			})
-			return found
-		})
+	g, own := t.importerGraphOf(root), realPath(t.opts.Dir)
+	makers := t.textMakersOf(g)
+	for _, x := range slices.Sorted(maps.Keys(g.inModule)) {
+		if x == own || !makers[x] || !namesOneOf(x, puts) {
+			continue
+		}
+		it, why := t.typesOfImporter(x)
+		if why != "" {
+			return why
+		}
+		if it != nil && it.putsInStd(puts) {
+			return "the package in " + x + " writes " + stdKey(o)
+		}
+	}
+	return ""
 }
 
-// namesOneOf tells if a Go file in dir, for any build, has the name of one of the objects. It is
-// also an answer for a package that go2lean cannot read.
+// putsInStd tells if the package can put a string in one of the objects of the standard library.
+func (t *translator) putsInStd(puts []string) (found bool) {
+	holds := func(ty types.Type) bool { return holdsText(ty) || hidesType(ty) }
+	t.eachUse(func(stack []ast.Node, id *ast.Ident, x types.Object) {
+		if found || x.Pkg() == nil || !isStdPath(x.Pkg().Path()) || !slices.Contains(puts, stdKey(x)) {
+			return
+		}
+		switch x := x.(type) {
+		case *types.Var:
+			found = t.opensPlace(stack, id, false)
+		case *types.Func:
+			c := calledIn(stack, id)
+			params := x.Signature().Params()
+			// A call with constants only puts no such string.
+			found = c == nil || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
+				return t.info.Types[a].Value == nil && (holds(t.typeOf(a)) || holds(params.At(min(slices.Index(c.Args, a), params.Len()-1)).Type()))
+			}) || holds(x.Signature().Results()) && t.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, false)
+		}
+	})
+	return found
+}
+
+// typesOfImporter is lookAtImporter with the files and the types only.
+func (t *translator) typesOfImporter(dir string) (it *translator, why string) {
+	looks := t.opts.looks
+	r := looks.typed[dir]
+	if r == nil {
+		r = &importerRead{}
+		if looks.session == nil {
+			looks.session = NewSession()
+		}
+		srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Session: looks.session, Imported: true, looks: &importerLooks{off: true}})
+		if err == nil {
+			r.t, err = typesOnly(srcs, opts)
+		}
+		if err != nil && !errors.Is(err, ErrNoGoFiles) {
+			r.why, _, _ = strings.Cut(err.Error(), "\n")
+			r.why = "go2lean cannot read the package in " + dir + " (" + r.why + ")"
+		}
+		if looks.typed == nil {
+			looks.typed = map[string]*importerRead{}
+		}
+		looks.typed[dir] = r
+	}
+	return r.t, r.why
+}
+
+// typesOnly parses and type-checks a package, as check does, with no other look at it.
+func typesOnly(srcs map[string][]byte, opts Options) (*translator, error) {
+	fset := token.NewFileSet()
+	if opts.shared != nil {
+		fset = opts.shared.fset
+	}
+	t := &translator{fset: fset, opts: opts, info: &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
+		Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}}
+	for _, name := range slices.Sorted(maps.Keys(srcs)) {
+		f, err := parser.ParseFile(fset, name, srcs[name], parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		t.files = append(t.files, f)
+	}
+	conf := types.Config{Importer: newImporter(fset, &opts)}
+	pkg, err := checkTypes(&conf, typesPath(opts.sourcePkgPath, t.files[0].Name.Name), fset, t.files, t.info, opts.Dir)
+	if err != nil {
+		return nil, err
+	}
+	t.pkg = pkg
+	return t, nil
+}
+
+// namesOneOf tells if a Go file in dir, for any build, imports the package of one of the objects, such
+// as os.Args, and has its name. It is also an answer for a package that go2lean cannot read.
 func namesOneOf(dir string, objects []string) bool {
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -164,10 +238,38 @@ func namesOneOf(dir string, objects []string) bool {
 	}
 	return slices.ContainsFunc(files, func(name string) bool {
 		src, err := os.ReadFile(name)
-		return err != nil || slices.ContainsFunc(objects, func(o string) bool {
-			return bytes.Contains(src, []byte(o[strings.LastIndex(o, ".")+1:]))
+		if err != nil {
+			return true
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+		if err != nil {
+			return true
+		}
+		return slices.ContainsFunc(objects, func(o string) bool {
+			dot := strings.LastIndex(o, ".")
+			return hasWord(src, o[dot+1:]) && slices.ContainsFunc(f.Imports, func(im *ast.ImportSpec) bool {
+				path, err := strconv.Unquote(im.Path.Value)
+				return err != nil || path == o[:dot]
+			})
 		})
 	})
+}
+
+// hasWord tells if src has the identifier word.
+func hasWord(src []byte, word string) bool {
+	part := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for {
+		i := bytes.Index(src, []byte(word))
+		if i < 0 {
+			return false
+		}
+		before, _ := utf8.DecodeLastRune(src[:i])
+		after, _ := utf8.DecodeRune(src[i+len(word):])
+		if !part(before) && !part(after) {
+			return true
+		}
+		src = src[i+len(word):]
+	}
 }
 
 // eachUse calls visit for each identifier of the code of the package, with the nodes around it, the

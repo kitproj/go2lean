@@ -58,6 +58,8 @@ type importerLooks struct {
 	// or it would not end.
 	off  bool
 	read map[string]*importerRead
+	// typed has the packages with their types only (typesOfImporter).
+	typed map[string]*importerRead
 	// session has the analysis of the packages below them. It is not the one of the run: there
 	// off is not set.
 	session *Session
