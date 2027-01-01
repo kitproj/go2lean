@@ -2,6 +2,11 @@
 // only values with a case, or values that nothing gets (issue #1768).
 package ifacecaseok
 
+import (
+	"slices"
+	"sync/atomic"
+)
+
 type D interface{ Do() int }
 
 type K struct{}
@@ -79,4 +84,27 @@ func Own() int {
 func Trusted() int {
 	var d D = L{1}
 	return d.Do()
+}
+
+// Generic code that gives only values that it got, or that only asks.
+func same[T any](x T) T { return x }
+
+func is[T any](x any) bool {
+	_, ok := x.(T)
+	return ok
+}
+
+func to[T any](x any) T { return x.(T) }
+
+func Generic() int {
+	wait()
+	var p atomic.Pointer[D]
+	d := D(K{})
+	p.Store(&d)
+	ds := []D{d, *p.Load()}
+	slices.Reverse(ds)
+	if is[D](ds[0]) {
+		return to[int](1)
+	}
+	return F(same[D](ds[0]))
 }

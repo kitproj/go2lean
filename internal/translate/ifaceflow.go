@@ -28,7 +28,16 @@ import (
 //   - a value of which only an interface type is known, or a type parameter: x.(D), for an
 //     x of type any. An interface of the package is known, if it is no error itself.
 //
+// Two conversions are not at a place with the name of the interface:
+//   - the conversion to a type parameter that has the interface as its type argument, as in
+//     to[D](x), where the generic function gives x.(T). go2lean does not look into the generic
+//     code of another package, so each one counts, but for the packages of passesArgs;
+//   - a write of the library through the pointer to a variable, as in errors.As(err, &d): a *D
+//     that goes to an interface counts.
+//
 // A conversion whose value nothing gets, as in var _ D = (*L)(nil), is none.
+//
+// reflect and unsafe can make such a value in other ways. docs/trust.md names them.
 //
 // Another package can give the interface a value of its own type too. That is no error, and
 // docs/trust.md says so: a contract covers the values that the package of the interface makes.
@@ -38,7 +47,9 @@ import (
 func (t *translator) noCase(it *types.TypeName) *ifaceConv {
 	if t.ifaceConvs == nil {
 		t.ifaceConvs = map[*types.TypeName][]ifaceConv{}
+		t.ifaceParams = map[*types.TypeParam]bool{}
 		t.findIfaceConvs()
+		t.findArgConvs()
 	}
 	seen := map[*types.TypeName]bool{}
 	var find func(it *types.TypeName) *ifaceConv
@@ -102,6 +113,44 @@ func (t *translator) isCase(ty types.Type, it *types.TypeName) bool {
 	return isStruct
 }
 
+// passesArgs are the packages of the library whose generic code gives only values of a type
+// argument that it got. errors.AsType and reflect.TypeAssert make one from an interface.
+var passesArgs = map[string]bool{
+	"cmp": true, "iter": true, "maps": true, "math/rand/v2": true, "slices": true, "sync": true, "sync/atomic": true,
+}
+
+// findArgConvs adds a conversion from any for each interface of the package that is the type
+// argument of a type parameter to which generic code converts a value (ifaceParams).
+func (t *translator) findArgConvs() {
+	pairs := t.typeArgPairs()
+	// The type parameter of a method is not the one of its type.
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		sig := fn.Type().(*types.Signature)
+		if n := recvNamed(sig); n != nil {
+			for i := range sig.RecvTypeParams().Len() {
+				pairs = append(pairs, typeArgPair{sig.RecvTypeParams().At(i), n.Origin().TypeParams().At(i), fd.Name})
+			}
+		}
+	})
+	made := func(tp *types.TypeParam) bool {
+		p := tp.Obj().Pkg()
+		return t.ifaceParams[tp] || p != nil && p != t.pkg && !passesArgs[p.Path()]
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, p := range pairs {
+			if tp, ok := types.Unalias(p.ty).(*types.TypeParam); ok && made(p.tp) && !t.ifaceParams[tp] {
+				t.ifaceParams[tp], changed = true, true
+			}
+		}
+	}
+	for _, p := range pairs {
+		if it := ifaceName(p.ty); it != nil && t.closedName(it) && made(p.tp) {
+			t.ifaceConvs[it] = append(t.ifaceConvs[it], ifaceConv{types.NewInterfaceType(nil, nil), p.at})
+		}
+	}
+}
+
 // findIfaceConvs fills ifaceConvs from the code that is not in the model: a declaration that
 // nothing with a contract uses can be left out, and the body of a //lean:trusted function is.
 //
@@ -134,41 +183,67 @@ func (t *translator) findIfaceConvs() {
 }
 
 // ifacesTaken gives the interfaces of the package in the parameters of the functions that n
-// uses, but not of the other trusted functions.
+// uses. Another trusted function counts for the interfaces that it can give to such a function.
 func (t *translator) ifacesTaken(n ast.Node) map[*types.TypeName]bool {
-	trusted := map[*types.Func]bool{}
-	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) { trusted[fn] = docHas(fd.Doc, "//lean:trusted") })
-	taken := map[*types.TypeName]bool{}
-	ast.Inspect(n, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		if !ok {
-			return true
+	trusted := map[*types.Func]*ast.FuncDecl{}
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		if docHas(fd.Doc, "//lean:trusted") {
+			trusted[fn] = fd
 		}
-		fn, ok := t.info.Uses[id].(*types.Func)
-		if !ok || fn.Pkg() != t.pkg {
-			return true
-		}
-		sig := fn.Type().(*types.Signature)
-		if trusted[fn.Origin()] || sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
-			return true // x.Do() runs the method that x has
-		}
-		for _, p := range allParams(sig) {
-			walkFlow(p.Type(), false, func(ty types.Type, _ bool) bool {
-				if it := ifaceName(ty); it != nil {
-					taken[it] = true
-				}
-				return false
-			})
-		}
-		return true
 	})
+	taken, seen := map[*types.TypeName]bool{}, map[*types.Func]bool{}
+	var look func(n ast.Node)
+	look = func(n ast.Node) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			fn, ok := t.info.Uses[id].(*types.Func)
+			if !ok || fn.Pkg() != t.pkg {
+				return true
+			}
+			sig := fn.Type().(*types.Signature)
+			if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
+				return true // x.Do() runs the method that x has
+			}
+			if fd := trusted[fn.Origin()]; fd != nil {
+				if !seen[fn.Origin()] && fd.Body != nil {
+					seen[fn.Origin()] = true
+					look(fd.Body)
+				}
+				return true
+			}
+			for _, p := range allParams(sig) {
+				walkFlow(p.Type(), false, func(ty types.Type, _ bool) bool {
+					if it := ifaceName(ty); it != nil {
+						taken[it] = true
+					}
+					return false
+				})
+			}
+			return true
+		})
+	}
+	look(n)
 	return taken
 }
 
 // convsIn adds the conversions to an interface of the package in n, which is in the body of a
 // function with the signature sig. If only is not nil, it adds those to the interfaces of only.
 func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.TypeName) bool) {
-	add := func(from, to types.Type, at ast.Node) {
+	var add func(from, to types.Type, at ast.Node)
+	add = func(from, to types.Type, at ast.Node) {
+		if from == nil || to == nil || types.Identical(from, to) {
+			return
+		}
+		if tp, ok := types.Unalias(to).(*types.TypeParam); ok {
+			t.ifaceParams[tp] = true
+			return
+		}
+		if p, ok := types.Unalias(from).(*types.Pointer); ok && types.IsInterface(to) && types.IsInterface(p.Elem()) {
+			add(types.NewInterfaceType(nil, nil), p.Elem(), at) // errors.As(err, &d), also for a type parameter
+		}
 		it := (*types.TypeName)(nil)
 		if to != nil {
 			it = ifaceName(to)

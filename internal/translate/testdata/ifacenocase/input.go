@@ -3,6 +3,11 @@
 // the contract of a function that takes the interface can be false (issue #1768).
 package ifacenocase
 
+import (
+	"errors"
+	"reflect"
+)
+
 type K struct{}
 
 func (K) Do() int { return 1 }
@@ -377,3 +382,113 @@ func FTrusted(d ITrusted) int { return d.Do() }
 //lean:trusted
 //lean:ensures result >= 0
 func Trusted() int { return FTrusted(L{1}) }
+
+// The conversion is in generic code, and the interface is the type argument.
+func to[T any](x any) T { return x.(T) }
+
+func through[P any](x any) P { return to[P](x) }
+
+func store[T any](p *T, x any) {
+	switch x := x.(type) {
+	case T:
+		*p = x
+	}
+}
+
+type box[T any] struct{ x any }
+
+func newBox[T any](x any) *box[T] { return &box[T]{x} }
+
+func (b *box[E]) get() E { return b.x.(E) }
+
+func find[T any](err error) T {
+	var d T
+	errors.As(err, &d)
+	return d
+}
+
+func (l L) Error() string { return "" }
+
+type IArg interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FArg(d IArg) int { return d.Do() }
+
+func Arg() int {
+	wait()
+	return FArg(to[IArg](L{1}))
+}
+
+type IArgFar interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FArgFar(d IArgFar) int { return d.Do() }
+
+func ArgFar() int {
+	wait()
+	return FArgFar(through[IArgFar](L{1}))
+}
+
+type IArgStore interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FArgStore(d IArgStore) int { return d.Do() }
+
+func ArgStore() int {
+	wait()
+	var d IArgStore
+	store(&d, L{1})
+	return FArgStore(d)
+}
+
+type IArgBox interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FArgBox(d IArgBox) int { return d.Do() }
+
+func ArgBox() int {
+	wait()
+	return FArgBox(newBox[IArgBox](L{1}).get())
+}
+
+type IArgFind interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FArgFind(d IArgFind) int { return d.Do() }
+
+func ArgFind() int {
+	wait()
+	return FArgFind(find[IArgFind](L{1}))
+}
+
+// The library writes the interface through a pointer.
+type IAs interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FAs(d IAs) int { return d.Do() }
+
+func As() int {
+	wait()
+	var d IAs
+	errors.As(error(L{1}), &d)
+	return FAs(d)
+}
+
+type IReflect interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FReflect(d IReflect) int { return d.Do() }
+
+func Reflect() int {
+	wait()
+	var d IReflect
+	reflect.ValueOf(&d).Elem().Set(reflect.ValueOf(L{1}))
+	return FReflect(d)
+}
