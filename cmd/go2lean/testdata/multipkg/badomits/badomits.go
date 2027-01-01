@@ -18,4 +18,4 @@ func Value(f func(omits.S) int, s omits.S) int { return f(s) }
 
 func Method(s omits.S) bool { return s.Writes() }
 
-func Field(f func(omits.S) bool, h omits.Holder, s omits.S) bool { return h.B.Same(f, s) }
+func Field(h omits.Holder) omits.S { return h.B.Get() }

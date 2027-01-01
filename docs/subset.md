@@ -934,7 +934,7 @@ Each place where Go can see the field that is left out is an error:
 - the field by its name, a literal with no keys, and a contract that names it;
 - `==` and `!=` of two values of the struct, a `switch` on one, and a map with such a key. Also in a contract;
 - a value of the struct as an interface (`any`, `error`, an argument of `fmt`), also behind a pointer, a slice or a map, and a type assertion to the struct;
-- the struct as a type argument;
+- the struct as a type argument, and a value of a generic type that has the struct as one, as a field of type `box[S]`: code that does not use this field is no error;
 - a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
 - a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
 - a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.

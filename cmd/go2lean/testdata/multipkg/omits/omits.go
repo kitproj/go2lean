@@ -20,10 +20,10 @@ func (s *S) Set(n int) { s.N = n }
 
 func (s S) Writes() bool { return s.Out != nil }
 
-// Box is generic, and Holder has one of S: in h.B.Same, T is S, and no code there names it.
+// Box is generic, and Holder has one of S: in h.B.Get, T is S, and no code there names it.
 type Box[T any] struct{ V T }
 
-func (b Box[T]) Same(f func(T) bool, x T) bool { return f(b.V) == f(x) }
+func (b Box[T]) Get() T { return b.V }
 
 type Holder struct {
 	B Box[S]
