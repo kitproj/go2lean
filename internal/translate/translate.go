@@ -2432,16 +2432,28 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString(text)
 	}
 
+	// The ErrType instance of an error type comes after its methods.
+	pendingErr := t.errMethods()
+	for tn := range pendingErr {
+		if t.scope.dropped[tn] {
+			delete(pendingErr, tn)
+		}
+	}
+	late := &lateVars{t: t, needs: map[types.Object]map[*types.TypeName]bool{}}
 	for _, vs := range vars {
 		obj := t.objOf(vs)
 		var text string
 		if t.scope.dropped[obj] || !t.attempt(obj, vs, func() { text = t.pkgVarDecl(vs) }) {
 			continue
 		}
+		if late.add(vs, text, pendingErr) {
+			continue
+		}
 		b.WriteString("\n")
 		b.WriteString(text)
 	}
 	// The init functions run after the variables have their values.
+	before := b.Len()
 	b.WriteString(t.initSection(inits))
 	// The state of the package (issue #90, #134): the stores of the marked
 	// types, and the variables that change, with their values after the
@@ -2452,15 +2464,9 @@ func (t *translator) run() (*Result, error) {
 	}
 	t.checkPackageStartup()
 	b.WriteString(t.leanDefsText())
+	late.checkEarly(inits, b.String()[before:], pendingErr)
 
 	t.dispatched = map[string]bool{}
-	// The ErrType instance of an error type comes after its methods.
-	pendingErr := t.errMethods()
-	for tn := range pendingErr {
-		if t.scope.dropped[tn] {
-			delete(pendingErr, tn)
-		}
-	}
 	written := func(fobj *types.Func) {
 		for _, tn := range sortedTypeNames(pendingErr) {
 			ms := pendingErr[tn]
@@ -2476,6 +2482,7 @@ func (t *translator) run() (*Result, error) {
 				delete(pendingErr, tn)
 			}
 		}
+		b.WriteString(late.ready(pendingErr))
 	}
 	for _, fd := range funcs {
 		fobj := t.funcObj(fd)
@@ -2483,6 +2490,7 @@ func (t *translator) run() (*Result, error) {
 			// The functions that call each other are one definition.
 			if fd == c.funcs[0] {
 				text, made := t.cycleDecls(c)
+				late.check(fd, text)
 				b.WriteString(text)
 				res.Funcs = append(res.Funcs, made...)
 				for _, fn := range made {
@@ -2514,6 +2522,7 @@ func (t *translator) run() (*Result, error) {
 				text.WriteString(fn.text)
 				made = append(made, t.madeFunc(fd, fn))
 			}
+			late.check(fd, text.String())
 		}) {
 			t.dispatched = dispatched
 			continue
@@ -2522,6 +2531,7 @@ func (t *translator) run() (*Result, error) {
 		res.Funcs = append(res.Funcs, made...)
 		written(fobj)
 	}
+	late.checkLeft()
 	for _, e := range sysEntries {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))

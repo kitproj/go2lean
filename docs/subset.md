@@ -1110,6 +1110,8 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   The call must be the condition of an `if` (or `!` of it), the only expression of a `case` of a `switch` with no tag (or `!` of it: Go then makes the call only if no earlier case matches), the value of an assignment, a statement, or the value of a `return`, because it writes `v`.
 - **`errors.Unwrap(err)`** and **`errors.Join(errs...)`**. `errors.Join` gives nil if each error is nil.
 - **Error types of the package.** The type must be a local struct with an `Error() string` method on either receiver form, or a local named string with that method on a value receiver.
+  A package-level variable can have a value of such a type (`var ErrV error = VE{1}`), if the `Error` and `Unwrap` methods, with the functions that they call, do not use it, and if no function changes the variable (issue #1767).
+  An `init` function cannot make such an error.
   Struct fields must be integers, `bool`, `string` or `error`.
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
