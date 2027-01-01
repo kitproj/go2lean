@@ -138,17 +138,19 @@ input.go:107:37: unsupported: a value of type Shape as an any (go2lean has basic
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:107:37: unsupported: a value of type Shape as an interface (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
-input.go:111:5: unsupported: the package-level variable last, which a function changes: an interface other than error
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
-input.go:117:5: unsupported: the package-level variable start, which changes, of type S (issue #1789)
+input.go:116:34: unsupported: a conversion of a value of type S to Other (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
-input.go:125:6: unsupported: embedded field Writer of type io.Writer in struct Embeds
+input.go:120:5: unsupported: the package-level variable last, which a function changes: an interface other than error
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
+input.go:126:5: unsupported: the package-level variable start, which changes, of type S (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:134:6: unsupported: embedded field Writer of type io.Writer in struct Embeds
     give the field a name, for example `writer io.Writer`, and go through it where the code uses its promoted methods or fields (`e.writer.Write()` for `e.Write()`)
-input.go:130:6: unsupported: a blank field (_ io.Writer) in struct Blank: Go does not compare it with ==, and a positional literal sets it, so the model has no faithful field for it (name the field, or remove it)
+input.go:139:6: unsupported: a blank field (_ io.Writer) in struct Blank: Go does not compare it with ==, and a positional literal sets it, so the model has no faithful field for it (name the field, or remove it)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:135:6: unsupported: zero value of io.Writer
+input.go:144:6: unsupported: zero value of io.Writer
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:142:6: unsupported: channels
+input.go:151:6: unsupported: channels
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:142:6: unsupported: zero value of chan int
+input.go:151:6: unsupported: zero value of chan int
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

@@ -106,6 +106,15 @@ func ShapeEqual(a, b Shape) bool { return a == b }
 
 func ShapeAny(a Shape) any { return a }
 
+// A conversion to another struct type: the two can leave out different fields.
+
+type Other struct {
+	N int
+	w io.Writer
+}
+
+func Convert(s S) Other { return Other(s) }
+
 // State.
 
 var last S
