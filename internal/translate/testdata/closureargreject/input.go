@@ -98,3 +98,16 @@ func NoCopy(a int) int {
 	run(func(x int) {})
 	return a
 }
+
+//lean:trusted
+//lean:ensures true
+func trusted(f func(int)) { f(1) }
+
+// A //lean:trusted function has no model of its body, so there is no copy.
+//
+//lean:ensures true
+func Trusted() int {
+	n := 0
+	trusted(func(x int) { n += x })
+	return n
+}

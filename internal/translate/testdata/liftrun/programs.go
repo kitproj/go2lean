@@ -998,3 +998,76 @@ func C90(a, b int, s []int) (int, []int) { // never called
 	liftUnused(b, func() { n++ })
 	return n, nil
 }
+
+func liftSwap(f, g func(int), n int) {
+	f(n)
+	if n > 0 {
+		liftSwap(g, f, n-1)
+	}
+}
+func liftBoth(f, g func(int), n int) { f(n); g(n + 1) }
+func liftCross(f func(int), n int)   { liftBoth(f, liftNone, n); liftBoth(liftNone, f, n) }
+func liftNone(int)                   {}
+
+type liftOuter struct {
+	k int
+	liftList
+}
+
+func liftMany(f func(int), xs ...int) {
+	for _, x := range xs {
+		f(x)
+	}
+}
+func liftSwitch(v any, f func(int)) {
+	switch n := v.(type) {
+	case int:
+		f(n)
+	case string:
+		f(len(n))
+	}
+}
+func (l liftList) from(d int, f func(int)) { f(d + l.sum) }
+
+func C91(a, b int, s []int) (int, []int) { // the function calls itself with the parameter at another place: kept
+	n := 1
+	liftSwap(func(x int) { n = n*2 + x }, liftNone, a%5)
+	return n, nil
+}
+func C92(a, b int, s []int) (int, []int) { // the parameter at two places of another function: kept
+	n := 1
+	liftCross(func(x int) { n = n*2 + x }, a)
+	return n, nil
+}
+func C93(a, b int, s []int) (int, []int) { // *p can panic, and an argument has an effect: kept
+	n := 0
+	p := &liftList{xs: s, sum: b}
+	p.from(len(append(s, a)), func(x int) { n += x })
+	p.from(liftOne(&n), func(x int) { n += x })
+	return n, nil
+}
+func liftOne(p *int) int { *p++; return *p }
+func C94(a, b int, s []int) (int, []int) { // a promoted method: kept
+	n := 0
+	liftOuter{a, liftList{xs: s}}.each(func(x int) { n += x })
+	return n, nil
+}
+func C95(a, b int, s []int) (int, []int) { // variadic: kept
+	n := 0
+	liftMany(func(x int) { n += x }, a, b)
+	liftMany(func(x int) { n += x }, s...)
+	return n, nil
+}
+func C96(a, b int, s []int) (int, []int) { // the variable of a type switch has the name of a captured one: kept
+	n := b
+	liftSwitch(a, func(x int) { n += x })
+	return n, nil
+}
+func C97(a, b int, s []int) (int, []int) { // a type of the function hides the one of the parameter: kept
+	type liftList int
+	n := int(liftList(b))
+	liftPair(liftMake(s), func(x int) { n += x })
+	return n, nil
+}
+func liftMake(s []int) liftList        { return liftList{xs: s} }
+func liftPair(l liftList, f func(int)) { f(len(l.xs)) }
