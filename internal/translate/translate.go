@@ -498,6 +498,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The address of a node in a node is a pointer in the node (innernode.go).
+	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
+	if undoInner != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undoInner(err)
+		}
+	}
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -656,6 +668,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		unions:  unions,
 
 		embedLow: embeds,
+		inner:    inner,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -718,6 +731,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed

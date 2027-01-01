@@ -64,6 +64,7 @@ func (t *translator) markHeapTypes() {
 					}
 					if obj, ok := t.info.Defs[ts.Name].(*types.TypeName); ok {
 						heapMarked.Store(obj, true)
+						t.inner.mark(obj)
 					}
 				}
 			}
@@ -146,6 +147,9 @@ func (t *translator) checkHeapType(s *ast.TypeSpec) {
 			continue // structDecl gives the error
 		}
 		if why := heapFieldWhy(f.Type(), true); why != "" {
+			if t.inner != nil && t.inner.why[s.Name.Name] != "" && heapNamed(f.Type()) != nil {
+				why = "a //lean:heap node in a node, which go2lean only knows if the code uses its address and its fields alone (" + t.inner.why[s.Name.Name] + ")"
+			}
 			t.heapNeeds(s, fmt.Sprintf("the field %s of the //lean:heap type %s: %s", f.Name(), s.Name.Name, why))
 		}
 	}
@@ -309,6 +313,10 @@ func heapReach(ty types.Type, seen map[types.Type]bool) []*types.TypeName {
 		out = append(heapReach(u.Key(), seen), heapReach(u.Elem(), seen)...)
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
+			if n := heapNamed(u.Field(i).Type()); n != nil {
+				// A node in a node, as another package sees it: a pointer in the model (innernode.go).
+				out = append(out, n.Obj())
+			}
 			out = append(out, heapReach(u.Field(i).Type(), seen)...)
 		}
 	}

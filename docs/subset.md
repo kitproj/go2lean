@@ -2773,7 +2773,7 @@ The translator rejects (issue #90):
 - a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
-- a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+- a field of a marked type that is a value of a marked type (other than a node that the code only uses by its address and its fields, see ["A node in a node"](#a-node-in-a-node) below), an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
@@ -2841,6 +2841,36 @@ The rules:
 
 A package can use its own generic nodes only.
 A call from another package is an error (#598).
+
+### A node in a node
+
+A linked list often has a node as its root, as `container/list` has:
+
+```go
+//lean:heap
+type List struct {
+	root node // the code uses &l.root, l.root.next and l.root.prev
+	len  int
+}
+```
+
+go2lean makes `root` a pointer before the translation: `&l.root` becomes `l.root`, and `new(List)` and `&List{…}` also make a new node for `root` (issue #1850).
+In Go `&l.root` is one address for the whole life of `l`, and so is the pointer, as nothing sets it again.
+
+This needs each use of `List` and of `root` to be one that go2lean knows:
+
+- `&l.root`, `l.root.f`, and `l.root.M()`;
+- `*List`, `new(List)`, and `&List{…}` with the names of the fields and no value for `root`.
+
+With any other use in the package, the field is an error that names the line: a copy or a write of `l.root` or of `*l`, a variable or a slice of `List`, a literal in `[]*List{{…}}`, `List` as a type argument, an embedded node, a node in a node in a node, and an import of `unsafe` or `reflect`.
+
+A contract reads `l.root.f` and `&l.root`.
+The model does not know that `&l.root` is not nil, or that two lists have two roots, so a contract that needs it says it: `//lean:requires &l.root != nil && &l.root != &m.root`.
+Each is true in Go.
+A contract cannot compare the nodes themselves (`l.root == m.root`).
+
+`run-diff` and `refute` do not make such a list, so they skip a function that gets one.
+A function that makes it itself runs.
 
 ### An any in a node
 
