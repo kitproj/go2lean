@@ -72,3 +72,14 @@ func Global() bool { return root == nil }
 
 //lean:ensures true
 func Any(l lib.List) any { return l }
+
+//lean:ensures true
+func TypeArg() bool { o := lib.Opt[*lib.Node]{}; return o.Set }
+
+// mk is a local variable, so its type is only in the body.
+//
+//lean:ensures true
+func Result() bool { mk := lib.New; return mk == nil }
+
+//lean:ensures true
+func Method(e lib.Embeds) int { return e.Get() }

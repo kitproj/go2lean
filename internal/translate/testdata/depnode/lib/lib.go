@@ -35,3 +35,8 @@ func Bump() {
 		last.V = 7
 	}
 }
+
+func (n *Node) Get() int { return 1 }
+
+// Opt has no node, and its type argument can be one.
+type Opt[T any] struct{ Set bool }
