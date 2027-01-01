@@ -147,14 +147,14 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 
 ## What it supports, and what is left
 
-The bars show how far we are from the GA bar. They are rough estimates of how much everyday Go code in each area go2lean handles today, except the Standard library and Multi-package programs bars, which are counts. Code that it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
+The bars show how far we are from the GA bar. They are rough estimates of how much everyday Go code in each area go2lean handles today, except the Standard library, Multi-package programs and Pointers and shared state bars, which are counts. Code that it can't translate yet can go behind a `//lean:trusted` contract. `go2lean needs ./...` lists what your own code uses, and [docs/subset.md](docs/subset.md) has the details.
 
 | Area | Progress | Target for GA |
 |---|---|---|
 | [Core language](#core-language) | `█████████░` 90% | 90% |
 | [Errors](#errors) | `█████████░` 90% | 90% |
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
-| [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
+| [Pointers and shared state](#pointers-and-shared-state) | `██░░░░░░░░` 22% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
 | [Standard library](#standard-library) | `██████░░░░` [64.38%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
@@ -168,9 +168,14 @@ For the Standard library bar: in 25 popular modules, 3,949 of 6,133 calls to the
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 4c2ea651), and we show the count here and not in the bar:
+For the Pointers and shared state bar: 1,004 of the 4,578 functions with a pointer, a slice or a map are in the model (21.9%, in the same 25 modules, counted on 1 January 2027 at commit 9e233db6). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,606 of those something else is missing too.
 
-- **Pointers and shared state:** the model has 1,004 of the 4,578 functions with a pointer, a slice or a map: 21.9%, counted with #1844. At commit a6b0ce7 it was 486. One of them is lost, `LruList.Back` of `golang-lru`: go2lean had no error for it, but Lean never built its model ([#1810](https://github.com/kitproj/go2lean/issues/1810)). It was 738 before a struct with a field that has no model kept its other fields ([#1789](https://github.com/kitproj/go2lean/issues/1789)). A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 90.0% (1,004 of 1,115), above its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,463 of the 4,578, so the share was 83.0% at a6b0ce7, with 518 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
+- **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
+- **The next step is 2,000 functions.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone.
+- **Nothing may get lost.** At commit a6b0ce7 the count was 486, and we keep each of these functions, unless we refuse one on purpose to fix a wrong translation. That happened to one of them, `LruList.Back` of `golang-lru` ([#1810](https://github.com/kitproj/go2lean/issues/1810)).
+- **What changed on 1 January 2027:** the bar was an estimate of 60%, and the goal was 80% of the functions that only this area can stop. That share reached 90% with most of the work still to do, because a function leaves it when something else stops it too. So the bar is now the count, and the share is no goal any more. go2lean translates no less than before. Whether 80% stays the target for GA, now that it is a part of all 4,578 functions, [is still open](https://github.com/kitproj/go2lean/issues/1602).
+
+Nothing measures the other bars.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
