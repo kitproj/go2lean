@@ -80,7 +80,7 @@ func mayRegister(f *ast.File, names map[string][]string) (found bool) {
 // ownRuns gives the libraries whose registered code the package can run, itself or with a
 // function of a package that it imports.
 func (t *translator) ownRuns() (libs library) {
-	for id := range t.info.Uses {
+	for id := range t.usesInCode() {
 		libs |= t.runsLibrary(id)
 	}
 	for _, p := range t.programImports() {
@@ -147,7 +147,7 @@ func (t *translator) importerOf(dir string) *importerPkg {
 		return sh.importers[dir]
 	}
 	im := &importerPkg{}
-	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Session: t.opts.Session, Imported: true})
+	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Session: t.opts.Session, Imported: true, looks: t.opts.looks})
 	if err == nil {
 		im.t, err = check(srcs, opts)
 	}

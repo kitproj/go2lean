@@ -280,4 +280,126 @@ abbrev Kids.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
 
+/-- `func set(p *Node, v int)` (input.go:96) -/
+def set' (p : (Option (Ref Node.Tag'))) (v : Int64) : (HeapM Mem) Unit := do
+  if (← if p.isSome then (do return decide ((((← Heap.load p).S).len) > 1)) else pure false) then
+    Heap.modify p (fun s0 => (do return { s0 with S := (← s0.S.set 1 v) }))
+  pure ()
+
+/-- The contract of `set`. -/
+abbrev set'.spec : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ set' p v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
+/-- `func Defer(p *Node) int` (input.go:103) -/
+def Defer (p : (Option (Ref Node.Tag'))) : (HeapM Mem) Int64 := do
+  let mut df : List ((HeapM Mem) Unit) := []
+  let mut r : Int64 := 0
+  let xs := (← Heap.load p).S
+  let n := xs.len
+  let mut i : Int64 := 0
+  let loop_h ← get
+  while i < n
+    invariant done _h =>
+      (_h.world = loop_h.world) ∧
+        (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let x : Int64 := (← xs.get i)
+    i := i + 1
+    let d := p
+    let d_1 := (9 : Int64)
+    df := (do let _ ← set' d d_1; pure ()) :: df
+    r := r + x
+  let rv : Int64 := r
+  let _ ← runDefers df
+  return rv
+
+/-- The contract of `Defer`. -/
+abbrev Defer.spec : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Defer p
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
+/-- `func Trusted(p *Node, q *Node)` (input.go:116), trusted: go2lean did not translate its body. -/
+opaque Trusted (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) : (HeapM Mem) Unit :=
+  placeholder "Trusted" fun _ => default
+
+/-- The contract of `Trusted`. -/
+abbrev Trusted.spec : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Trusted p q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
+/-- The contract of `Trusted` is trusted (//lean:trusted). -/
+axiom Trusted.trusted : Trusted.spec
+go_spec Trusted.trusted
+
+/-- The `//lean:decreases` measure of `Deep`. -/
+@[go_simp] abbrev Deep.measure (p : (Option (Ref Node.Tag'))) (d : Int64) (_h : Mem) : Nat := d.toInt.toNat
+
+/-- A recursive call of `Deep` whose measure does not get smaller: the model does not know what it does. -/
+opaque Deep.notDecreasing (p : (Option (Ref Node.Tag'))) (d : Int64) : (HeapM Mem) Unit :=
+  fun _ => placeholderOn "Deep.notDecreasing" (p, d) fun _ => .error (.panic "go2lean:\x01 Deep.notDecreasing")
+
+/-- A proof must show that `Deep` makes no such call. -/
+@[spec] theorem Deep.notDecreasing_spec (p : (Option (Ref Node.Tag'))) (d : Int64) :
+    ⦃ fun _ => False ⦄ Deep.notDecreasing p d ⦃ fun _ _ => False ⦄ := ⟨fun _ h => h.elim⟩
+
+/-- `func Deep(p *Node, d int)` (input.go:126) -/
+def Deep (p : (Option (Ref Node.Tag'))) (d : Int64) : (HeapM Mem) Unit := fun rec_h => (do
+  if p.isNone || (decide (d = 0)) then
+    return ()
+  let xs := (← Heap.load p).Kids
+  let n := xs.len
+  let mut i : Int64 := 0
+  let loop_h ← get
+  while i < n
+    invariant done _h =>
+      (_h.world = loop_h.world) ∧
+        (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let k : (Option (Ref Node.Tag')) := (← xs.get i)
+    i := i + 1
+    let _ ← (fun (a : (Option (Ref Node.Tag'))) (a_1 : Int64) => Heap.recur (Deep.measure a a_1) (Deep.measure p d rec_h) (fun h_1 rec_lt => Deep a a_1 h_1) (Deep.notDecreasing a a_1)) k (d - (1 : Int64))
+  let v := ((← Heap.load p).N) + 1
+  Heap.modify p (fun s0 => pure { s0 with N := v })
+  pure ()
+  : (HeapM Mem) Unit) rec_h
+termination_by rec_h => Deep.measure p d rec_h
+decreasing_by all_goals exact rec_lt
+
+/-- The contract of `Deep`. -/
+abbrev Deep.spec : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (d : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (d.toInt ≥ 0) ⦄ Deep p d
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).S = (h0.heapNode.read r).S ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
+/-- The contract of `Deep` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
+abbrev Deep.specBelow (bound : Nat) : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (d : Int64) (h0 : Mem), Deep.measure p d h0 < bound →
+    ⦃ fun h => h = h0 ∧ (d.toInt ≥ 0) ⦄ Deep p d
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).S = (h0.heapNode.read r).S ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
 end heaprangeok

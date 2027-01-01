@@ -71,7 +71,7 @@ func (t *translator) sharedNode(fd *ast.FuncDecl, home string, visit func(*types
 // sharedNodeIn is sharedNode for the part n of the body b.
 func (t *translator) sharedNodeIn(b *bodyFlow, n ast.Node, home string, visit func(*types.Func)) ast.Node {
 	var at ast.Node
-	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
+	t.nodeContainerUses(n, false, func(e ast.Expr, _ string) {
 		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.newAppend(e) {
 			at = e
 		}

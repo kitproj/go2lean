@@ -46,6 +46,9 @@ func (f *funcCtx) borrowOf(call *ast.CallExpr, a ast.Expr) (borrow, string, bool
 	t := f.t
 	var b borrow
 	e := ast.Unparen(a)
+	if place := t.slicedNode(e); t.nodeContainer(place) && isBuiltinCall(t.info, call, "copy") {
+		return f.nodeCopy(call, e, place)
+	}
 	switch x := e.(type) {
 	case *ast.UnaryExpr:
 		if x.Op != token.AND {
@@ -155,6 +158,31 @@ func (f *funcCtx) borrowOf(call *ast.CallExpr, a ast.Expr) (borrow, string, bool
 			return b, "a place that is not in a variable", false
 		}
 	}
+}
+
+// nodeCopy gives the borrow for copy(p.s[i:j], src), where p.s is a slice of a node. copy keeps
+// no slice, and no call can change the node between the read and the write-back: the operands
+// have no call. src can be a part of the same slice, since the model reads it before the write,
+// as copy does for parts that overlap.
+func (f *funcCtx) nodeCopy(call *ast.CallExpr, e, place ast.Expr) (borrow, string, bool) {
+	b := borrow{place: place}
+	if f.litOf(call) != nil {
+		return b, "a slice of a //lean:heap node in a function literal", false
+	}
+	for _, a := range call.Args {
+		if hasCall(f.t.info, a) {
+			return b, "a slice of a //lean:heap node, in a copy with a call in an operand", false
+		}
+	}
+	if se, ok := e.(*ast.SliceExpr); ok {
+		b.part = se
+		for _, i := range []ast.Expr{se.Low, se.High} {
+			if i != nil && !f.addReads(&b, i) {
+				return b, "a bound with a call", false
+			}
+		}
+	}
+	return b, "", true
 }
 
 // copiedPart tells if se is the slice x in an argument x[i:j] of copy, where x is a

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -351,6 +352,7 @@ func (t *translator) initCode() *ast.FuncDecl {
 	if t.initValues != nil {
 		return t.initValues
 	}
+	t.initNames = map[*ast.Ident]bool{}
 	var sets []ast.Stmt
 	for _, f := range t.files {
 		for _, d := range f.Decls {
@@ -369,6 +371,7 @@ func (t *translator) initCode() *ast.FuncDecl {
 					if o := t.info.Defs[name]; o != nil && name.Name != "_" {
 						t.info.Uses[id] = o
 						t.info.Types[id] = types.TypeAndValue{Type: o.Type()}
+						t.initNames[id] = true
 					}
 					as.Lhs = append(as.Lhs, id)
 				}
@@ -381,6 +384,19 @@ func (t *translator) initCode() *ast.FuncDecl {
 	}
 	t.initValues = t.codeOf(sets)
 	return t.initValues
+}
+
+// usesInCode gives the identifiers of the code of the package and what they name: info.Uses
+// without the names that initCode made, which are no use of a variable. Each loop over the uses
+// takes this one, since initCode can run before it.
+func (t *translator) usesInCode() iter.Seq2[*ast.Ident, types.Object] {
+	return func(yield func(*ast.Ident, types.Object) bool) {
+		for id, o := range t.info.Uses {
+			if !t.initNames[id] && !yield(id, o) {
+				return
+			}
+		}
+	}
 }
 
 // litCode gives a function with the function literals lits as its body.

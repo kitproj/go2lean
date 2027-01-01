@@ -87,9 +87,9 @@ type Options struct {
 	// source reads the package only for what fmt can call in it (depmodel.go):
 	// the code is not prepared for a translation.
 	source bool
-	// importer says that the run is for a package that imports the one that is checked, or for a
-	// package below it: no run looks for the importers again, which would not end.
-	importer bool
+	// looks has what the run knows of the packages that import the checked one
+	// (omitted_importer.go). Each run for a package below it has the same.
+	looks *importerLooks
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -431,6 +431,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	fset := token.NewFileSet()
 	if opts.shared != nil {
 		fset = opts.shared.fset
+		if opts.looks == nil {
+			if opts.shared.looks == nil {
+				opts.shared.looks = &importerLooks{}
+			}
+			opts.looks = opts.shared.looks
+		}
+	}
+	if opts.looks == nil {
+		opts.looks = &importerLooks{}
 	}
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
@@ -523,17 +532,23 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		}
 	}
 	// An embedded struct is a field with a name (embed.go), before any analysis.
-	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
-	if undoEmbeds != nil {
+	// An embedded error or pointer gets wrappers for its methods too, if the new
+	// code has the right types.
+	var embeds *embedLowering
+	for _, methods := range []bool{true, false} {
+		var undoEmbeds func()
+		if embeds, undoEmbeds = lowerEmbedded(pkg, info, files, methods); undoEmbeds == nil {
+			break
+		}
 		loweredInfo := newInfo()
 		loweredConf := conf
 		loweredConf.DisableUnusedImportCheck = true
 		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
 			pkg, info = loweredPkg, loweredInfo
-		} else {
-			undoEmbeds()
-			embeds = nil
+			break
 		}
+		undoEmbeds()
+		embeds = nil
 	}
 	for _, f := range files {
 		dropEndBreaks(f)
@@ -787,6 +802,7 @@ type translator struct {
 	sysRuns []SystemRun // the systems, for the differential test
 	// The function literals of the systems, the functions of the package,
 	// and the variables that are shared memory (sysshared.go).
+	sysNamed           map[types.Object]*ast.FuncLit
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
 	flagDefaultRisk    *bool          // cached result of the program scan for PrintDefaults
@@ -861,6 +877,9 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// aliases gives the identity of the sentinel that the value of an error variable of
+	// the package names (sentinelAlias).
+	aliases map[types.Object]string
 
 	// initWritten are the package-level variables that an init function
 	// writes, and initSpecs their declarations: their values are the
@@ -933,10 +952,10 @@ type translator struct {
 	steppedVars  map[types.Object]bool           // those with u += n
 	textWrites   map[ast.Expr]bool               // of findTextBytes
 	textBytes    map[*types.Func]bool
-	importedBy   map[string]*translator // of lookAtImporter
-	texts        *textMakers            // of sharedTexts, or nil before it ran
-	initValues   *ast.FuncDecl          // of initCode
-	textParams   map[*types.Var]memUse  // of textParam
+	texts        *textMakers           // of sharedTexts, or nil before it ran
+	initValues   *ast.FuncDecl         // of initCode
+	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
+	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
 	fmtMethodsOf map[types.Type][]*types.Selection
@@ -1549,7 +1568,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
+			opts := Options{looks: t.opts.looks, shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -2427,16 +2446,28 @@ func (t *translator) run() (*Result, error) {
 		b.WriteString(text)
 	}
 
+	// The ErrType instance of an error type comes after its methods.
+	pendingErr := t.errMethods()
+	for tn := range pendingErr {
+		if t.scope.dropped[tn] {
+			delete(pendingErr, tn)
+		}
+	}
+	late := &lateVars{t: t, needs: map[types.Object]map[*types.TypeName]bool{}}
 	for _, vs := range vars {
 		obj := t.objOf(vs)
 		var text string
 		if t.scope.dropped[obj] || !t.attempt(obj, vs, func() { text = t.pkgVarDecl(vs) }) {
 			continue
 		}
+		if late.add(vs, text, pendingErr) {
+			continue
+		}
 		b.WriteString("\n")
 		b.WriteString(text)
 	}
 	// The init functions run after the variables have their values.
+	before := b.Len()
 	b.WriteString(t.initSection(inits))
 	// The state of the package (issue #90, #134): the stores of the marked
 	// types, and the variables that change, with their values after the
@@ -2447,15 +2478,9 @@ func (t *translator) run() (*Result, error) {
 	}
 	t.checkPackageStartup()
 	b.WriteString(t.leanDefsText())
+	late.checkEarly(inits, b.String()[before:], pendingErr)
 
 	t.dispatched = map[string]bool{}
-	// The ErrType instance of an error type comes after its methods.
-	pendingErr := t.errMethods()
-	for tn := range pendingErr {
-		if t.scope.dropped[tn] {
-			delete(pendingErr, tn)
-		}
-	}
 	written := func(fobj *types.Func) {
 		for _, tn := range sortedTypeNames(pendingErr) {
 			ms := pendingErr[tn]
@@ -2471,6 +2496,7 @@ func (t *translator) run() (*Result, error) {
 				delete(pendingErr, tn)
 			}
 		}
+		b.WriteString(late.ready(pendingErr))
 	}
 	for _, fd := range funcs {
 		fobj := t.funcObj(fd)
@@ -2478,6 +2504,7 @@ func (t *translator) run() (*Result, error) {
 			// The functions that call each other are one definition.
 			if fd == c.funcs[0] {
 				text, made := t.cycleDecls(c)
+				late.check(fd, text)
 				b.WriteString(text)
 				res.Funcs = append(res.Funcs, made...)
 				for _, fn := range made {
@@ -2509,6 +2536,7 @@ func (t *translator) run() (*Result, error) {
 				text.WriteString(fn.text)
 				made = append(made, t.madeFunc(fd, fn))
 			}
+			late.check(fd, text.String())
 		}) {
 			t.dispatched = dispatched
 			continue
@@ -2517,6 +2545,7 @@ func (t *translator) run() (*Result, error) {
 		res.Funcs = append(res.Funcs, made...)
 		written(fobj)
 	}
+	late.checkLeft()
 	for _, e := range sysEntries {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))
@@ -2880,14 +2909,45 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 }
 
 // isOrdered tells if a type is a type parameter with the constraint
-// cmp.Ordered. Its values have <, as the integer types and string have.
+// cmp.Ordered, or another one with the same types (issue #1566): the name of a
+// constraint means nothing in Go. Its values have <, as the integer types and
+// string have.
 func isOrdered(ty types.Type) bool {
 	tp, ok := ty.(*types.TypeParam)
 	if !ok {
 		return false
 	}
-	named, ok := tp.Constraint().(*types.Named)
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "cmp" && named.Obj().Name() == "Ordered"
+	if named, ok := types.Unalias(tp.Constraint()).(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "cmp" && named.Obj().Name() == "Ordered" {
+		return true
+	}
+	kinds := map[types.BasicKind]bool{}
+	return tildeKinds(tp.Constraint(), kinds) && len(kinds) == len(orderedKinds) &&
+		!slices.ContainsFunc(orderedKinds, func(k types.BasicKind) bool { return !kinds[k] })
+}
+
+// orderedKinds are the types of cmp.Ordered, each with a ~.
+var orderedKinds = []types.BasicKind{
+	types.Int, types.Int8, types.Int16, types.Int32, types.Int64,
+	types.Uint, types.Uint8, types.Uint16, types.Uint32, types.Uint64, types.Uintptr,
+	types.Float32, types.Float64, types.String,
+}
+
+// tildeKinds adds the types of a constraint to kinds. It gives false if the constraint is not
+// only a union of ~T for basic types T, or of such constraints.
+func tildeKinds(ty types.Type, kinds map[types.BasicKind]bool) bool {
+	if u, ok := types.Unalias(ty).(*types.Union); ok {
+		for term := range u.Terms() {
+			if b, ok := term.Type().(*types.Basic); ok && term.Tilde() {
+				kinds[b.Kind()] = true
+			} else if !types.IsInterface(term.Type()) || !tildeKinds(term.Type(), kinds) {
+				return false
+			}
+		}
+		return true
+	}
+	// More than one embedded type is an intersection.
+	iface, ok := ty.Underlying().(*types.Interface)
+	return ok && iface.NumMethods() == 0 && iface.NumEmbeddeds() == 1 && tildeKinds(iface.EmbeddedType(0), kinds)
 }
 
 // containsMap tells if a type contains a map.

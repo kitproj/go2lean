@@ -186,6 +186,62 @@ func TestImporterEnds(t *testing.T) {
 	}
 }
 
+// TestImporterEndsBelow has an importer app of a package h that gives a reader memory and imports the
+// checked package k, and with no unsafe and no trusted function. The analysis of h for app translates
+// k again, and that one must not look at the importers either.
+func TestImporterEndsBelow(t *testing.T) {
+	const text = "package k\n\nvar name = \"x\"\n\n//lean:ensures true\nfunc SetName(s string) { name = s }\n\n//lean:ensures true\nfunc Name() string { return name }\n"
+	for _, body := range []string{"r.Read(b)", "io.ReadFull(r, b)", "bufio.NewReader(r).Read(b)"} {
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": text,
+			"h/h.go":   "package h\n\nimport (\n\t\"bufio\"\n\t\"io\"\n\n\t\"m/k\"\n)\n\nvar X = k.Name\n\nvar _ = bufio.NewReader\n\nfunc Do(r io.Reader, b []byte) { " + body + " }\n\nfunc Nop() {}\n",
+			"app/a.go": "package app\n\nimport \"m/h\"\n\nfunc T() { h.Nop() }\n"})
+		if _, err := Dir(filepath.Join(dir, "k"), Options{}); err != nil {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
+// TestImporterTextMakers has an importer app that imports neither unsafe nor reflect, and that gets
+// the string, or what it needs to make one, from a package below it. go2lean does not read an importer
+// that can get neither.
+func TestImporterTextMakers(t *testing.T) {
+	const k = "//lean:ensures true\nfunc SetS(s string) { last = s }\n\nvar last = \"z\"\n\n//lean:ensures true\nfunc Len() int { return len(last) }\n\n"
+	const imp = "package k\n\nimport \"unsafe\"\n\n"
+	const b2s = "func B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n"
+	for _, tc := range []struct {
+		name, k, d, app string
+		bad             bool
+	}{
+		{"k gives the string", imp + k + b2s, "", "k.SetS(k.B2s(b))", true},
+		{"k gives a pointer", imp + k + "func Ptr(b *[]byte) unsafe.Pointer { return unsafe.Pointer(b) }\n", "", "k.SetS(*(*string)(k.Ptr(&b)))", true},
+		{"k gives a pointer in a method", imp + k + "type T struct{}\n\nfunc (T) Ptr(b *[]byte) unsafe.Pointer { return unsafe.Pointer(b) }\n", "", "k.SetS(*(*string)(k.T{}.Ptr(&b)))", true},
+		{"a package below k gives the string", "package k\n\nimport \"m/d\"\n\nvar _ = d.N\n\n" + k, "package d\n\nimport \"unsafe\"\n\nconst N = 1\n\n" + b2s, "k.SetS(d.B2s(b))", true},
+		{"another package gives the string", "package k\n\n" + k, "package d\n\nimport \"unsafe\"\n\n" + b2s, "k.SetS(d.B2s(b))", true},
+		{"k uses unsafe alone", imp + k + "func size(b []byte) int { return int(unsafe.Sizeof(b)) }\n", "", "k.SetS(string(b))", false},
+	} {
+		files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": tc.k}
+		imports := "import \"m/k\"\n"
+		if tc.d != "" {
+			files["d/d.go"] = tc.d
+			imports = "import (\n\t\"m/d\"\n\t\"m/k\"\n)\n"
+		}
+		files["app/a.go"] = "package app\n\n" + imports + "\nfunc T(b []byte) { " + tc.app + " }\n"
+		_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})
+		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1532")) || !tc.bad && err != nil {
+			t.Errorf("%s: error = %v, want an error: %v", tc.name, err, tc.bad)
+		}
+	}
+}
+
+// TestInitCodeUses has a variable that only its initial value sets. The names that initCode makes are
+// no uses of it, so it stays a constant.
+func TestInitCodeUses(t *testing.T) {
+	src := "package k\n\nimport \"regexp\"\n\nvar re = regexp.MustCompile(`a`)\n\n//lean:ensures true\nfunc M(s string) bool { return re.MatchString(s) }\n"
+	if _, err := Sources(map[string][]byte{"k.go": []byte(src)}, Options{}); err != nil {
+		t.Error(err)
+	}
+}
+
 // indirectNode and indirectText are packages with a variable that changes, for TestIndirect.
 const indirectNode = "package k\n\n//lean:heap\ntype Node struct {\n\tB    []byte\n\tN    int\n\tNext *Node\n}\n\nvar top *Node\n\n//lean:ensures true\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Top() *Node { return top }\n\n//lean:requires len(b) > 0\n//lean:may_panic\n//lean:ensures r == 1\nfunc F(b []byte) (r byte) {\n\tb[0] = 1\n\tif top != nil && len(top.B) > 0 {\n\t\ttop.B[0] = 2\n\t}\n\treturn b[0]\n}\n"
 const indirectText = "package k\n\nvar last = \"z\"\n\n//lean:ensures true\nfunc SetS(s string) { last = s }\n\n//lean:requires len(b) == 1 && b[0] == 5\n//lean:may_panic\n//lean:ensures r\nfunc F(b []byte) (r bool) {\n\tif len(last) != 1 || last[0] != 5 {\n\t\treturn true\n\t}\n\tb[0] = 6\n\treturn last[0] == 5\n}\n"

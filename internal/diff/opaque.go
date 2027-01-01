@@ -146,6 +146,7 @@ type Unknown struct {
 	Placeholders []string
 	Go           string
 	Lean         string
+	afterState   bool // the state of the package before the call is not known
 }
 
 // Coverage is what run-diff did for a model of the library, such as
@@ -158,7 +159,12 @@ type Coverage struct {
 }
 
 var stdName = regexp.MustCompile(`\bStd\.[A-Za-z0-9_]+`)
-var identRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_.']*`)
+
+// identRe finds a Lean name: parts with dots between them, and each can be in «».
+var identRe = regexp.MustCompile(`(?:[\p{L}_][\p{L}\p{N}_']*|«[^»]*»)(?:\.(?:[\p{L}_][\p{L}\p{N}_']*|«[^»]*»))*`)
+
+// defRe finds the definitions of a generated file.
+var defRe = regexp.MustCompile(`(?m)^(?:(?:private|partial|noncomputable|unsafe) )*def (\S+)`)
 
 // funcBodies gives the Lean definition of each function of the package in
 // the model: from "def Name" up to the next doc comment.
@@ -214,10 +220,36 @@ func ignoresParams(body string, fn translate.Func) bool {
 	return true
 }
 
+// depBodies adds the definitions of the model of an imported package to body,
+// by their full names, which the models of the other packages use.
+func depBodies(body map[string]string, d depModel) {
+	defs := defRe.FindAllStringSubmatchIndex(d.text, -1)
+	for _, m := range defs {
+		end := len(d.text)
+		if i := strings.Index(d.text[m[0]:], "\n/--"); i >= 0 {
+			end = m[0] + i
+		}
+		body[d.namespace+"."+d.text[m[2]:m[3]]] = d.text[m[0]:end]
+	}
+}
+
 // modelsReached gives, for each function of the package, the models of the
-// library (Std.xxx) that it uses, with the functions that it calls.
-func modelsReached(res *translate.Result) map[string][]string {
-	body := funcBodies(res)
+// library (Std.xxx) that it uses, with the functions that it calls, in this
+// package and in the ones that it imports (issue #812).
+func modelsReached(res *translate.Result, deps []depModel) map[string][]string {
+	own := funcBodies(res)
+	body := map[string]string{}
+	namespace := map[string]string{} // of a definition of an imported package
+	for _, d := range deps {
+		one := map[string]string{}
+		depBodies(one, d)
+		for name, b := range one {
+			body[name], namespace[name] = b, d.namespace
+		}
+	}
+	for name, b := range own {
+		body[name], namespace[name] = b, res.Namespace
+	}
 	direct := map[string]map[string]bool{}
 	calls := map[string][]string{}
 	for name, b := range body {
@@ -227,15 +259,22 @@ func modelsReached(res *translate.Result) map[string][]string {
 				direct[name][m] = true
 			}
 		}
+		ns := namespace[name]
+		_, isOwn := own[name]
 		for _, id := range identRe.FindAllString(b, -1) {
-			id = strings.TrimPrefix(id, res.Namespace+".")
+			id = strings.TrimPrefix(id, "_root_.")
+			if isOwn {
+				id = strings.TrimPrefix(id, ns+".")
+			} else if _, ok := body[ns+"."+id]; ok {
+				id = ns + "." + id
+			}
 			if _, ok := body[id]; ok && id != name {
 				calls[name] = append(calls[name], id)
 			}
 		}
 	}
 	out := map[string][]string{}
-	for name := range body {
+	for name := range own {
 		set := map[string]bool{}
 		visited := map[string]bool{}
 		var walk func(string)
@@ -261,14 +300,17 @@ func modelsReached(res *translate.Result) map[string][]string {
 }
 
 // compare fills the report from the results of Go and of Lean.
-func (r *Report) compare(leanDir string, res *translate.Result, calls []call, goOut, leanOut map[int]string, goFails map[int][]string, phs, inputs [][]string) {
-	reach := modelsReached(res)
+func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel, calls []call, goOut, leanOut map[int]string, goFails map[int][]string, phs, inputs [][]string) {
+	reach := modelsReached(res, deps)
 	bodies := funcBodies(res)
 	if r.Coverage == nil {
 		r.Coverage = map[string]*Coverage{}
 	}
 	earlier := map[string][]string{}   // the placeholders of an equal call
 	earlierIn := map[string][]string{} // and the inputs that it read
+	// The placeholders of the calls that could write the state of the package
+	// since it was new: a value that the model does not know can be in it.
+	var inState []string
 	for i, c := range calls {
 		r.Calls++
 		g, gok := goOut[i]
@@ -342,6 +384,33 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		default:
 			kind = 2
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
+		}
+		if usesState := res.State && c.fn.Heap; usesState {
+			if kind == 1 && len(inState) > 0 && outcomeDiffers(g, l) {
+				// A panic on one side only stays a difference, as for a call
+				// that reaches the stand-in itself (issue #660). The calls that
+				// run again can have another state, so Run keeps it.
+				r.lateMismatches = append(r.lateMismatches, r.Mismatches[len(r.Mismatches)-1])
+			} else if kind == 1 && len(inState) > 0 {
+				// The model and Go can have other states here (issue #866).
+				r.Mismatches = r.Mismatches[:len(r.Mismatches)-1]
+				kind, r.afterUnknown = 2, true
+				for _, p := range inState {
+					ph = mergeNames(ph, []string{"the state after " + p})
+				}
+				r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l, afterState: true})
+			}
+			if len(ph) > 0 {
+				r.unknownState = append(r.unknownState, i)
+				for _, p := range ph {
+					if !strings.HasPrefix(p, "the state after ") {
+						inState = mergeNames(inState, []string{p})
+					}
+				}
+			}
+			if slices.Contains(r.restart, i) || abnormal(g) && abnormal(l) {
+				inState = nil
+			}
 		}
 		if len(ph) > 0 && agree {
 			// The stand-in happens to give Go's value: not a comparison of
@@ -600,8 +669,7 @@ func (r *Report) printUnknown(w io.Writer) {
 // placeholderOn, whose compiled code reads them, so it is printed at each
 // call that reaches it (#660), as long as the code that calls it is not a
 // closed term: the harness turns those off in the model of the package
-// under test (noClosedTerms), but not in the packages that it imports
-// (#761), and a function that uses none of its parameters is computed once
+// under test and of the packages that it imports (harnessModel), and a function that uses none of its parameters is computed once
 // (ignoresParams). What is left closed in the library are the constants of the
 // library (osArgs, environList, flagArgList, flagParseExit, cpuCount,
 // goVersionText), which have no arguments: the fixed placeholders. libOpaque finds them in the source of
