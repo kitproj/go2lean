@@ -403,9 +403,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 				r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l, afterState: true})
 			}
 			if own := mergeNames(ph, in); late || len(own) > 0 {
-				// The call can write what it read.
-				unknown.add(use.written)
-				if use.written.some() {
+				// The call can write what it read. If only one side stopped, its
+				// state is new and the other one goes on: all of it can differ.
+				written := use.written
+				written.all = written.all || kind == 2 && outcomeDiffers(g, l)
+				unknown.add(written)
+				if written.some() {
 					r.unknownState = append(r.unknownState, i)
 					for _, p := range own {
 						if !strings.HasPrefix(p, "the state after ") {

@@ -105,3 +105,23 @@ func TestStateOfClock(t *testing.T) {
 		}
 	}
 }
+
+// TestStateAfterStop runs a package where the model stops and Go returns, so that all of the
+// state differs in later calls (issue #866).
+func TestStateAfterStop(t *testing.T) {
+	t.Parallel()
+	r, err := Run("testdata/statestop", Options{LeanDir: needLean(t), Cases: 12, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Mismatches)+len(r.Failed) != 0 {
+		t.Errorf("differences: %+v", r.Mismatches)
+	}
+	for _, f := range []string{"Count", "Cuts"} {
+		if !slices.ContainsFunc(r.Unknown, func(u Unknown) bool {
+			return u.Call == f+"()" && slices.Equal(u.Placeholders, []string{"the state after " + sliceCapacity})
+		}) {
+			t.Errorf("no call of %s has another state: %+v", f, r.Unknown)
+		}
+	}
+}
