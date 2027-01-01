@@ -1275,7 +1275,7 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 			shown[i] = "go2leanShow(" + s + ")"
 			continue
 		}
-		if hidesString(shownTypes[i], fn.Obj.Pkg()) || showsAny(shownTypes[i], map[types.Type]bool{}) {
+		if showsPlain(shownTypes[i], fn.Obj.Pkg()) {
 			// Through the address: reflect.ValueOf of an any gives the value in it.
 			shown[i] = "go2leanPlain(reflect.ValueOf(&" + s + ").Elem())"
 			continue
@@ -1321,6 +1321,18 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 	}
 	b.WriteString("\t\t_ = 0\n")
 	return strings.Replace(b.String(), "\t\t_ = 0\n", "", 1)
+}
+
+// showsPlain tells if goCall prints a value of type t, in a call of a function of pkg, with
+// go2leanPlain.
+func showsPlain(t types.Type, pkg *types.Package) bool {
+	return hidesString(t, pkg) || showsAny(t, map[types.Type]bool{})
+}
+
+// convertsStruct tells if goCall prints a result of type t with a conversion to the struct
+// type of t, which the Go test then has to write.
+func convertsStruct(t types.Type, pkg *types.Package) bool {
+	return !showsState(t) && !showsPlain(t, pkg) && plainStruct(t) != ""
 }
 
 // leanResult is showResult, which also gives the name of a recursive call

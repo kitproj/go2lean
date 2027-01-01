@@ -74,13 +74,13 @@ func goMakesIn(t types.Type, seen *typeSet) bool {
 	if stateKind(t) != "" || seen.has(t) {
 		return true
 	}
-	if !goNames(t, seen) {
+	if _, ok := t.(*types.Named); ok && !goNames(t) {
 		return false
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
 		for f := range u.Fields() {
-			if otherPkg(t) && !f.Exported() || !goMakesIn(f.Type(), seen) {
+			if !goNamesField(f) || !goMakesIn(f.Type(), seen) {
 				return false
 			}
 		}
@@ -91,7 +91,7 @@ func goMakesIn(t types.Type, seen *typeSet) bool {
 	case *types.Pointer:
 		// nil needs only the name of the type.
 		if elem := types.Unalias(u.Elem()); otherPkg(elem) {
-			return goNames(elem, seen)
+			return goNames(elem)
 		}
 		return goMakesIn(u.Elem(), seen)
 	case *types.Map:
@@ -106,23 +106,52 @@ func otherPkg(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != testPkg
 }
 
-// goNames tells if the Go test can write the name of t, if it has one, with its type
-// arguments.
-func goNames(t types.Type, seen *typeSet) bool {
-	n, ok := t.(*types.Named)
-	if !ok {
+// goNames tells if the Go test can write the type t: the names in it, and not the fields of
+// the named structs.
+func goNames(t types.Type) bool {
+	all := func(ts *types.Tuple) bool {
+		for v := range ts.Variables() {
+			if !goNames(v.Type()) {
+				return false
+			}
+		}
 		return true
 	}
-	if otherPkg(n) && (!n.Obj().Exported() || !canImport(testPkg.Path(), n.Obj().Pkg().Path())) {
-		return false
-	}
-	for a := range n.TypeArgs().Types() {
-		if !goMakesIn(a, seen) {
+	switch t := types.Unalias(t).(type) {
+	case *types.Named:
+		if otherPkg(t) && (!t.Obj().Exported() || !canImport(testPkg.Path(), t.Obj().Pkg().Path())) {
 			return false
 		}
+		for a := range t.TypeArgs().Types() {
+			if !goNames(a) {
+				return false
+			}
+		}
+	case *types.Struct:
+		for f := range t.Fields() {
+			if !goNamesField(f) || !goNames(f.Type()) {
+				return false
+			}
+		}
+	case *types.Slice:
+		return goNames(t.Elem())
+	case *types.Array:
+		return goNames(t.Elem())
+	case *types.Pointer:
+		return goNames(t.Elem())
+	case *types.Chan:
+		return goNames(t.Elem())
+	case *types.Map:
+		return goNames(t.Key()) && goNames(t.Elem())
+	case *types.Signature:
+		return all(t.Params()) && all(t.Results())
 	}
 	return true
 }
+
+// goNamesField tells if the Go test can write the name of the field f. An unexported one
+// belongs to the package that declares it, also in a type of another package.
+func goNamesField(f *types.Var) bool { return f.Exported() || f.Pkg() == testPkg }
 
 // canImport tells if the package from can import the package path: one with an element
 // internal is only for the tree of the parent of the last such element.
@@ -160,11 +189,50 @@ func depTypeWhy(fn translate.Func) string {
 		if !leanNames(r.Type()) {
 			return "the Lean side has no name for a type in " + name(r.Type())
 		}
-		if (plainStruct(r.Type()) != "" || basicContainer(r.Type()) != "") && !goMakes(r.Type()) {
+		if convertsStruct(r.Type(), fn.Obj.Pkg()) && !goNames(r.Type().Underlying()) {
 			return "the Go test cannot write the type " + name(r.Type()) + ": it has an unexported name of another package, or a type of an internal package"
 		}
 	}
 	return ""
+}
+
+// leanWrites tells if leanType has the Lean type of t, a type argument: a struct need not use
+// it, so it can be a type that no input or result has. path has the named types on the way
+// to t.
+func leanWrites(t types.Type, path []types.Type) bool {
+	t = types.Unalias(t)
+	if stateKind(t) != "" || translate.HeapPtrElem(t) != nil || isError(t) || isAny(t) {
+		return true
+	}
+	if n, ok := t.(*types.Named); ok {
+		for _, p := range path {
+			if types.Identical(p, n) {
+				return false
+			}
+		}
+		path = append(path[:len(path):len(path)], n)
+		if _, isStruct := n.Underlying().(*types.Struct); isStruct {
+			for a := range n.TypeArgs().Types() {
+				if !leanWrites(a, path) {
+					return false
+				}
+			}
+			return n.Obj().Pkg() == testPkg || depNamed(n) != ""
+		}
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsInteger|types.IsBoolean|types.IsString|types.IsFloat) != 0
+	case *types.Struct:
+		return u.NumFields() == 0
+	case *types.Slice:
+		return leanWrites(u.Elem(), path)
+	case *types.Array:
+		return leanWrites(u.Elem(), path)
+	case *types.Map:
+		return leanWrites(u.Key(), path) && leanWrites(u.Elem(), path)
+	}
+	return false
 }
 
 // leanNames tells if the Lean side can print a struct in t: each struct of
@@ -182,7 +250,7 @@ func leanNamesIn(t types.Type, seen *typeSet) bool {
 	}
 	if n, ok := t.(*types.Named); ok {
 		for a := range n.TypeArgs().Types() {
-			if !leanNamesIn(a, seen) {
+			if !leanWrites(a, nil) || !leanNamesIn(a, seen) {
 				return false
 			}
 		}

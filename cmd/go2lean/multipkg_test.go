@@ -221,11 +221,12 @@ func TestMultiPkg(t *testing.T) {
 			t.Errorf("run-diff ./%s: skipped = %v:\n%s", p, skipped, out)
 		}
 		// 9 functions with types that the test can make, and 2 of 4.
-		if want := map[string]string{"typeuse": ": 72 calls,", "typeskip": ": 16 calls,"}[p]; !strings.Contains(out, want) {
+		if want := map[string]string{"typeuse": ": 72 calls,", "typeskip": ": 32 calls,"}[p]; !strings.Contains(out, want) {
 			t.Errorf("run-diff ./%s: want %q:\n%s", p, want, out)
 		}
-		if p == "typeskip" && strings.Count(out, "the Go test cannot write a value of the type typebox.") != 2 {
-			t.Errorf("run-diff ./typeskip: want two functions skipped with the reason:\n%s", out)
+		if p == "typeskip" && (strings.Count(out, "the Go test cannot write a value of the type typebox.") != 2 ||
+			strings.Count(out, "the Lean side has no name for a type in typebox.Tag[") != 2) {
+			t.Errorf("run-diff ./typeskip: want two functions skipped with each reason:\n%s", out)
 		}
 	}
 }

@@ -256,16 +256,22 @@ func TestCanImport(t *testing.T) {
 }
 
 // TestTypesThatHoldThemselves checks that the walks over a type end for one that holds
-// itself, and still find a name that the Go test cannot write.
+// itself, and still find a name that the Go test cannot write, and a type argument that the
+// Lean side has no type for.
 func TestTypesThatHoldThemselves(t *testing.T) {
 	fset := token.NewFileSet()
 	other := types.NewPackage("example.com/m/b/internal/c", "c")
 	hidden := types.NewNamed(types.NewTypeName(token.NoPos, other, "T", nil), types.Typ[types.Int], nil)
 	other.Scope().Insert(hidden.Obj())
 	other.MarkComplete()
+	priv := types.NewPackage("example.com/m/d", "d")
+	field := types.NewField(token.NoPos, priv, "a", types.Typ[types.Int], false)
+	priv.Scope().Insert(types.NewNamed(types.NewTypeName(token.NoPos, priv, "S", nil), types.NewStruct([]*types.Var{field}, nil), nil).Obj())
+	priv.MarkComplete()
 	f, err := parser.ParseFile(fset, "p.go", `package p
 
 import "example.com/m/b/internal/c"
+import "example.com/m/d"
 
 type Next struct{ next *Next }
 type Kids struct{ kids []Kids }
@@ -276,28 +282,42 @@ type B struct{ a *A; n int }
 type Bad struct{ next *Bad; t c.T }
 type Box[T any] struct{ next *Box[T]; v T }
 type BadBox struct{ b Box[c.T] }
+type Foreign d.S
+type Tag[T any] struct{ n int }
+type NameOnly struct{ t Tag[d.S] }
+type BadName struct{ t Tag[[]func(c.T)] }
+type PtrArg struct{ t Tag[*A] }
+type RecArg struct{ t Tag[List] }
 `, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf := types.Config{Importer: oneImporter{other}}
+	conf := types.Config{Importer: pkgImporter{other.Path(): other, priv.Path(): priv}}
 	pkg, err := conf.Check("example.com/m/a", fset, []*ast.File{f}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockTestPkg(t, pkg, nil)
-	for name, want := range map[string]bool{"Next": true, "Kids": true, "Keys": true, "List": true, "A": true, "B": true, "Bad": false, "BadBox": false} {
-		typ := pkg.Scope().Lookup(name).Type()
-		if got := goMakes(typ); got != want {
-			t.Errorf("goMakes(%s) = %v", name, got)
+	lockTestPkg(t, pkg, map[string]string{priv.Path(): "d"})
+	for _, c := range []struct {
+		name        string
+		makes, lean bool
+	}{
+		{"Next", true, true}, {"Kids", true, true}, {"Keys", true, true}, {"List", true, true}, {"A", true, true}, {"B", true, true},
+		{"Bad", false, true}, {"BadBox", false, true},
+		{"Foreign", false, true}, {"NameOnly", true, true}, {"BadName", false, false},
+		{"PtrArg", true, false}, {"RecArg", true, false},
+	} {
+		typ := pkg.Scope().Lookup(c.name).Type()
+		if got := goMakes(typ); got != c.makes {
+			t.Errorf("goMakes(%s) = %v", c.name, got)
 		}
-		if !leanNames(typ) {
-			t.Errorf("leanNames(%s) = false", name)
+		if got := leanNames(typ); got != c.lean {
+			t.Errorf("leanNames(%s) = %v", c.name, got)
 		}
 	}
 }
 
-// oneImporter imports one package.
-type oneImporter struct{ pkg *types.Package }
+// pkgImporter imports the packages that it has.
+type pkgImporter map[string]*types.Package
 
-func (i oneImporter) Import(string) (*types.Package, error) { return i.pkg, nil }
+func (m pkgImporter) Import(path string) (*types.Package, error) { return m[path], nil }

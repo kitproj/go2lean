@@ -2201,6 +2201,7 @@ def Next : (HeapM Mem) Int64 := do
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
   So is an instance of a generic struct (`gen.Box[int]`), and a struct that holds one of a package that the package under test does not import itself.
   The exceptions are parameters that the Go test cannot write: a struct of another package with an unexported field, and a type of an `internal` package that the package under test cannot import.
+  Another exception, also for a result, is an instance with a type argument that the Lean side has no type for, such as a pointer or a function (`gen.Tag[*T]`).
   `run-diff` skips a function with one, says why, and tests the others; `refute` gives the reason as an error.
 - `refute` makes and builds the models of the packages that the package imports. `run-diff` does not: it uses the ones that `gen`, `check` or `refute` made and `lake build` built. After a change of an imported package, run `go2lean check` first, or `run-diff` compares the new Go code with the old model of that package.
 - A bounded quantifier in a contract (`0 <= i && i < len(xs) && …`, or `… ==> …` for `forall`) is decidable by `refute` (issue #149).

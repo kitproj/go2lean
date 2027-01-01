@@ -19,3 +19,6 @@ func MkHidden(n int) Hidden { return Hidden{n, n + 1} }
 type Inner struct{ K sec.K }
 
 func MkInner(n int) Inner { return Inner{sec.K{A: n}} }
+
+// Tag has no value of type T.
+type Tag[T any] struct{ N int }
