@@ -432,7 +432,6 @@ func (t *translator) importerTexts() string {
 // importerPulls says where a package of the module that imports this one can get such a string from
 // a third package, which another one gave it, and give it to this one, or gives "" (issue #1775).
 func (t *translator) importerPulls() string {
-	std := map[types.Object]string{}
 	for _, dir := range t.importersInModule(false) {
 		if !t.textMade() {
 			return ""
@@ -448,13 +447,8 @@ func (t *translator) importerPulls() string {
 			continue
 		}
 		at := it.namesText(func(p *types.Package) bool {
-			return p.Path() != t.opts.sourcePkgPath && t.textIn(p)
-		}, func(o types.Object) bool {
-			if _, ok := std[o]; !ok {
-				std[o] = t.stdTextPut(o)
-			}
-			return std[o] != ""
-		})
+			return p.Path() != t.opts.sourcePkgPath && t.textIn(p, it)
+		}, func(o types.Object) bool { return t.stdTextPut(stdKey(o)) != "" })
 		if at != nil {
 			return "the package in " + name + ", which imports this one, can get such a string from another package at " + it.filePos(at.Pos())
 		}

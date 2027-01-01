@@ -81,8 +81,8 @@ func (t *translator) sharedTexts() *textMakers {
 func (t *translator) namesLost() (at ast.Node) {
 	return t.namesText(func(p *types.Package) bool {
 		d := t.depFactsOf(p)
-		return d.givesText == nil || d.losesText || t.textIn(p)
-	}, func(o types.Object) bool { return t.stdTextPut(o) != "" })
+		return d.givesText == nil || d.losesText || t.textIn(p, t)
+	}, func(o types.Object) bool { return t.stdTextPut(stdKey(o)) != "" })
 }
 
 // namesText is namesLost for the packages that lost tells, and for the objects of stdHasText that

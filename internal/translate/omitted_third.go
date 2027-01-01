@@ -95,22 +95,26 @@ func stdHasText(o types.Object) bool {
 
 // textPutIn says where a package of the module, other than this one, puts a string that shares
 // memory in the package p, or gives "".
-func (t *translator) textPutIn(p *types.Package) string {
+func (t *translator) textPutIn(p *types.Package) string { return t.textPutInPath(p.Path()) }
+
+// textPutInPath is textPutIn for the package with an import path.
+func (t *translator) textPutInPath(path string) string {
 	return t.textPutBy(func(g *importerGraph) map[string]bool {
-		dir := g.dirs[p.Path()]
+		dir := g.dirs[path]
 		if dir == "" {
-			dir = p.Path()
+			dir = path
 		}
 		out := reachNodes(map[string]bool{dir: true}, g.importers)
 		delete(out, dir)
 		return out
 	},
-		func(it *translator, holds func(types.Type) bool) bool { return it.givesTextTo(p.Path(), holds) })
+		func(it *translator, holds func(types.Type) bool) bool { return it.givesTextTo(path, holds) })
 }
 
 // textIn tells if the package p, or one that it imports, can have a string that shares memory which
-// another package of the module put there.
-func (t *translator) textIn(p *types.Package) bool {
+// another package of the module put there, or can get one from the standard library. facts is the
+// translator of a package that imports p.
+func (t *translator) textIn(p *types.Package, facts *translator) bool {
 	if in, ok := t.textsIn[p.Path()]; ok {
 		return in
 	}
@@ -118,18 +122,34 @@ func (t *translator) textIn(p *types.Package) bool {
 		t.textsIn = map[string]bool{}
 	}
 	t.textsIn[p.Path()] = false // for a cycle, which Go does not have
-	in := t.textPutIn(p) != "" || slices.ContainsFunc(t.importsOf(p), func(q *types.Package) bool {
-		return q.Path() != t.opts.sourcePkgPath && !isStdPath(q.Path()) && t.textPutIn(q) != ""
+	in := slices.ContainsFunc(append([]*types.Package{p}, facts.importsOf(p)...), func(q *types.Package) bool {
+		if q.Path() == t.opts.sourcePkgPath || isStdPath(q.Path()) {
+			return false
+		}
+		return t.textPutIn(q) != "" || t.textMade() && slices.ContainsFunc(facts.depFactsOf(q).stdTexts, func(key string) bool { return t.stdTextPut(key) != "" })
 	})
 	t.textsIn[p.Path()] = in
 	return in
 }
 
-// stdTextPut is textPutIn for the object o of the standard library (stdHasText): any package can put
-// the string there. It can write each variable. For a function, stdGivesText says what puts one.
+// stdTexts gives the objects of stdHasText that the code of the package names, as stdKey.
+func (t *translator) stdTexts() []string {
+	out := map[string]bool{}
+	for _, o := range t.info.Uses {
+		if stdHasText(o) {
+			out[stdKey(o)] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(out))
+}
+
+// stdTextPut is textPutIn for the object of the standard library (stdHasText) with a key of stdKey:
+// any package can put the string there. It can write each variable. For a function, stdGivesText
+// says what puts one. A package that writes it can make such a string, or a third one gives it: after
+// g.Set(s), for func Set(s string) { log.SetPrefix(s) }.
 // It looks only at the types of a package that can have such a string, and not where its strings
 // come from: a module can have many that name os.Args, and the whole look takes a second or more.
-func (t *translator) stdTextPut(o types.Object) string {
+func (t *translator) stdTextPut(key string) string {
 	if t.opts.Dir == "" || t.opts.source || t.opts.looks.off {
 		return ""
 	}
@@ -137,25 +157,88 @@ func (t *translator) stdTextPut(o types.Object) string {
 	if root == "" {
 		return ""
 	}
-	puts := slices.Clone(stdGivesText[stdKey(o)])
-	if _, ok := o.(*types.Var); ok {
-		puts = append(puts, stdKey(o))
+	if why, ok := t.stdPut[key]; ok {
+		return why
 	}
+	if t.stdPut == nil {
+		t.stdPut = map[string]string{}
+	}
+	t.stdPut[key] = ""
+	t.stdPut[key] = t.findStdTextPut(root, key)
+	return t.stdPut[key]
+}
+
+func (t *translator) findStdTextPut(root, key string) string {
+	// A key that is no function of the list is a variable.
+	puts := append(slices.Clone(stdGivesText[key]), key)
 	g, own := t.importerGraphOf(root), realPath(t.opts.Dir)
 	makers := t.textMakersOf(g)
-	for _, x := range slices.Sorted(maps.Keys(g.inModule)) {
-		if x == own || !makers[x] || !namesOneOf(x, puts) {
+	if len(makers) == 0 {
+		return ""
+	}
+	paths := map[string]string{}
+	for path, dir := range g.dirs {
+		paths[dir] = path
+	}
+	dirs := maps.Clone(g.inModule)
+	for dir := range paths {
+		dirs[dir] = true
+	}
+	for _, x := range slices.Sorted(maps.Keys(dirs)) {
+		made := makers[x] && g.inModule[x]
+		path := paths[x]
+		if x == own {
+			path = t.opts.sourcePkgPath
+		}
+		if !made && path == "" || !namesOneOf(x, puts) || !made && t.textPutInPath(path) == "" {
 			continue
 		}
-		it, why := t.typesOfImporter(x)
+		it, why := t, ""
+		if g.inModule[x] && x != own {
+			it, why = t.typesOfImporter(x)
+		} else if x != own {
+			it, why = t.typesOutside(g, x, path)
+		}
 		if why != "" {
 			return why
 		}
 		if it != nil && it.putsInStd(puts) {
-			return "the package in " + x + " writes " + stdKey(o)
+			return "the package in " + x + " writes " + key
 		}
 	}
 	return ""
+}
+
+// typesOutside is typesOfImporter for a package of another module: one of the module that imports it
+// knows its files.
+func (t *translator) typesOutside(g *importerGraph, dir, path string) (*translator, string) {
+	looks := t.opts.looks
+	if r := looks.typed[dir]; r != nil {
+		return r.t, r.why
+	}
+	r := &importerRead{why: "go2lean cannot read the package " + path}
+	for _, x := range slices.Sorted(maps.Keys(reachNodes(map[string]bool{dir: true}, g.importers))) {
+		if !g.inModule[x] {
+			continue
+		}
+		it, _, _ := t.lookAtImporter(x)
+		if it == nil {
+			continue
+		}
+		srcs, err := it.opts.readPackage(path)
+		if err != nil {
+			continue
+		}
+		if p, err := typesOnly(srcs, it.depOptions(types.NewPackage(path, ""))); err == nil {
+			r = &importerRead{t: p}
+			break
+		}
+	}
+	if looks.typed == nil {
+		looks.typed = map[string]*importerRead{}
+	}
+	looks.typed[dir] = r
+	return r.t, r.why
 }
 
 // putsInStd tells if the package can put a string in one of the objects of the standard library.
