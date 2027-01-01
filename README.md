@@ -168,9 +168,9 @@ For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
+Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 23ae6f66), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 74.7%. Of the 2,059 functions that only this area can stop, 1,538 translate. Of all 4,578 functions with a pointer, a slice or a map, 33.6% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Two such fixes so far refuse 72 of them, and 71 of those are from [#1557](https://github.com/kitproj/go2lean/pull/1557). One more is lost for another reason, and 193 others are new.
+- **Pointers and shared state:** 72.6%. Of the 1,119 functions that only this area can stop, 813 translate. Of all 4,578 functions with a pointer, a slice or a map, 17.7% translate. Here a function counts if go2lean has no error for it, its types and its variables, so it can still call one that does not translate: in `gods`, 194 of the 230 that count are in the model. The Multi-package bar above counts only those in the model. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 688 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Three of them are refused so, by [#1557](https://github.com/kitproj/go2lean/pull/1557). No other one is lost, and 128 others are new. An earlier text here had 1,538 functions and 33.6%: that count had functions with a type that go2lean refuses, and these never translated ([#746](https://github.com/kitproj/go2lean/issues/746)).
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -300,8 +300,6 @@ Still to do:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
-  - `errors.Is` in a function of another package, which does not run an `Unwrap` method of your package. We have not got a false proof from this one yet ([#1679](https://github.com/kitproj/go2lean/issues/1679))
-
 ### Functions as values
 
 Supported:
@@ -392,15 +390,9 @@ Still to do:
 
 - two names for one memory that go2lean still accepts, where a proof can be false:
 
-  - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
-
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
-
-  - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
-
-  - a string that shares memory and comes from another package through an interface ([#1794](https://github.com/kitproj/go2lean/issues/1794))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 

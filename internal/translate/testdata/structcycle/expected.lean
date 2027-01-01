@@ -149,6 +149,26 @@ structure viaKey where
   -- The model leaves out the field p: the field p of viaKey names keyed, and the fields of keyed lead back to viaKey: Lean defines a structure from the ones before it, so it has no order for these (issue #1810).
   deriving Inhabited
 
+/-- `type other struct` -/
+structure other (X : Type) [Inhabited X] where
+  -- The model leaves out the field next: the field next of other names other[int], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  v : X := default
+  deriving Inhabited
+
+/-- `type swap struct` -/
+structure swap (K V : Type) [Inhabited K] [Inhabited V] where
+  -- The model leaves out the field next: the field next of swap names swap[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  k : K := default
+  v : V := default
+  deriving Inhabited
+
+/-- `type half struct` -/
+structure half (K V : Type) [Inhabited K] [Inhabited V] where
+  -- The model leaves out the field next: the field next of half names half[K, int], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  k : K := default
+  v : V := default
+  deriving Inhabited
+
 /-- `func (l *list) Len() int` (input.go:16) -/
 def list.Len (l : (Option list)) : GoM Int64 := do
   return (← Ptr.get l).n
@@ -220,5 +240,32 @@ def Key (k : (Option viaKey)) : GoM Bool := do
 abbrev Key.spec : Prop :=
   ∀ (k : (Option viaKey)),
     ⦃ True ⦄ Key k ⦃ fun _ => True ⦄
+
+/-- `func (x other[X]) Val() X` (input.go:95) -/
+def other.Val {X : Type} [Inhabited X] (x : (other X)) : GoM X := do
+  return x.v
+
+/-- The contract of `Val`. -/
+abbrev other.Val.spec : Prop :=
+  ∀ {X : Type} [Inhabited X] (x : (other X)),
+    ⦃ True ⦄ other.Val (X := X) x ⦃ fun _ => True ⦄
+
+/-- `func (x swap[K, V]) Val() V` (input.go:103) -/
+def swap.Val {K V : Type} [Inhabited K] [Inhabited V] (x : (swap K V)) : GoM V := do
+  return x.v
+
+/-- The contract of `Val`. -/
+abbrev swap.Val.spec : Prop :=
+  ∀ {K V : Type} [Inhabited K] [Inhabited V] (x : (swap K V)),
+    ⦃ True ⦄ swap.Val (K := K) (V := V) x ⦃ fun _ => True ⦄
+
+/-- `func (x half[K, V]) Val() V` (input.go:111) -/
+def half.Val {K V : Type} [Inhabited K] [Inhabited V] (x : (half K V)) : GoM V := do
+  return x.v
+
+/-- The contract of `Val`. -/
+abbrev half.Val.spec : Prop :=
+  ∀ {K V : Type} [Inhabited K] [Inhabited V] (x : (half K V)),
+    ⦃ True ⦄ half.Val (K := K) (V := V) x ⦃ fun _ => True ⦄
 
 end structcycle

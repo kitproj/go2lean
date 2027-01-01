@@ -207,3 +207,13 @@ type Keyer struct{ m map[ViaKey]int }
 func KeyPtr(v ViaKey) bool { return v.p == nil }
 
 func KeyLen(k Keyer) int { return len(k.m) }
+
+// A node is refused as a whole. The address of a marked struct names it, if it has no tag of its own.
+//
+//lean:heap
+type marked[X any] struct {
+	next *marked[int]
+	v    X
+}
+
+func Marked(x int) int { return x }

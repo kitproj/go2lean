@@ -509,6 +509,7 @@ A pointer to the struct itself (`next *T`) translates, but a slice or a map of t
 So for a tree with any number of children, mark the type.
 Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
+A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` has no model of that field (issue #1816).
 Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
 In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
 A proof uses it as any other address.
@@ -672,6 +673,7 @@ This holds also if a helper gives the string back, or if a function with a contr
 A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method`, `MethodByName` and `Methods` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
@@ -1209,6 +1211,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
+  The `Error` and `Unwrap` methods, with the functions that they call, must not make an error of the type itself (`func (e E) Unwrap() error { return e }`), also not through another type whose methods make one (issue #1679).
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
   The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).

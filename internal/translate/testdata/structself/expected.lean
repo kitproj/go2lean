@@ -15,6 +15,10 @@ inductive left.Tag' where
 inductive right.Tag' where
   deriving Repr
 
+/-- The tag of the addresses of `tagged` (`Ref`). `tagged` itself cannot be the tag, because it holds such an address in a type of its own fields. -/
+inductive tagged.Tag' (X : Type) where
+  deriving Repr
+
 /-- `type chain struct` -/
 structure chain where
   next : (Option chain) := none
@@ -75,6 +79,44 @@ structure inBox where
   b : (box (Option inBox)) := {}
   v : Int64 := 0
   deriving Inhabited
+
+/-- `type pair struct` -/
+structure pair (K V : Type) [Inhabited K] [Inhabited V] where
+  next : (Option (pair K V)) := none
+  k : K := default
+  v : V := default
+  deriving Inhabited
+
+/-- `type gInBox struct` -/
+structure gInBox (T : Type) [Inhabited T] where
+  b : (box (Option (gInBox T))) := {}
+  v : T := default
+  deriving Inhabited
+
+/-- `type tagged struct` (`//lean:heap`: its values are in the heap) -/
+structure tagged (X : Type) [Inhabited X] where
+  next : (Option (Ref (tagged.Tag' Int64))) := none
+  kids : (Slice (Option (Ref (tagged.Tag' X)))) := default
+  v : X := default
+  deriving Inhabited
+
+/-- The heap of the functions that use the generic types marked `//lean:heap`: the world
+of the inputs, and one store for each of these types. -/
+structure MemOf (X : Type) [Inhabited X] where
+  world : World := {}
+  heaptagged : Store (tagged.Tag' X) (tagged X) := default
+  deriving Inhabited
+
+instance {X : Type} [Inhabited X] : HasWorld (MemOf X) := ⟨MemOf.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem MemOf.world_eq {X : Type} [Inhabited X] (h : (MemOf X)) : HasWorld.world h = h.world := rfl
+@[simp, go_simp, heap_simp] theorem MemOf.setWorld_eq {X : Type} [Inhabited X] (h : (MemOf X)) (w : World) :
+    HasWorld.setWorld h w = { h with world := w } := rfl
+
+instance {X : Type} [Inhabited X] : RefTo (tagged.Tag' X) (tagged X) := ⟨⟩
+instance {X : Type} [Inhabited X] : HasStore (MemOf X) (tagged.Tag' X) (tagged X) := ⟨MemOf.heaptagged, fun h s => { h with heaptagged := s }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem MemOf.store_tagged {X : Type} [Inhabited X] (h : (MemOf X)) : HasStore.store (α := (tagged.Tag' X)) h = h.heaptagged := rfl
+@[simp, go_simp, heap_simp] theorem MemOf.setStore_tagged {X : Type} [Inhabited X] (h : (MemOf X)) (s : Store (tagged.Tag' X) (tagged X)) :
+    HasStore.setStore h s = { h with heaptagged := s } := rfl
 
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
@@ -173,5 +215,23 @@ def inBox.Val (x : inBox) : GoM Int64 := do
 abbrev inBox.Val.spec : Prop :=
   ∀ (x : inBox),
     ⦃ True ⦄ inBox.Val x ⦃ fun _ => True ⦄
+
+/-- `func (x pair[K, V]) Val() V` (input.go:67) -/
+def pair.Val {K V : Type} [Inhabited K] [Inhabited V] (x : (pair K V)) : GoM V := do
+  return x.v
+
+/-- The contract of `Val`. -/
+abbrev pair.Val.spec : Prop :=
+  ∀ {K V : Type} [Inhabited K] [Inhabited V] (x : (pair K V)),
+    ⦃ True ⦄ pair.Val (K := K) (V := V) x ⦃ fun _ => True ⦄
+
+/-- `func (x gInBox[T]) Val() T` (input.go:74) -/
+def gInBox.Val {T : Type} [Inhabited T] (x : (gInBox T)) : GoM T := do
+  return x.v
+
+/-- The contract of `Val`. -/
+abbrev gInBox.Val.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (x : (gInBox T)),
+    ⦃ True ⦄ gInBox.Val (T := T) x ⦃ fun _ => True ⦄
 
 end structself

@@ -85,3 +85,27 @@ type viaKey struct{ p phantom[map[keyed]int] }
 type keyed struct{ p *viaKey }
 
 func Key(k *viaKey) bool { return k == nil }
+
+// A generic struct that names itself with other type arguments (issue #1816).
+type other[X any] struct {
+	next *other[int]
+	v    X
+}
+
+func (x other[X]) Val() X { return x.v }
+
+type swap[K, V any] struct {
+	next *swap[V, K]
+	k    K
+	v    V
+}
+
+func (x swap[K, V]) Val() V { return x.v }
+
+type half[K, V any] struct {
+	next *half[K, int]
+	k    K
+	v    V
+}
+
+func (x half[K, V]) Val() V { return x.v }

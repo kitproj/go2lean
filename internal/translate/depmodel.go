@@ -314,6 +314,8 @@ type depFacts struct {
 	// or is nil if this is not known.
 	givesText map[string]bool
 	losesText bool // sharedTexts lost a string
+	// textMethods has the methods by name (translator.findTextMethods).
+	textMethods map[string]int
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// givesReader has each function (translator.givesReader).
@@ -382,6 +384,7 @@ func (t *translator) findFacts() (d *depFacts) {
 	for fn := range t.sharedTexts().gives {
 		d.givesText[funcKey(fn)] = true
 	}
+	d.textMethods = t.findTextMethods()
 	d.jsonPure = t.jsonPurities()
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()

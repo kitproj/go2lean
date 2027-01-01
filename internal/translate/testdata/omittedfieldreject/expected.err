@@ -192,3 +192,5 @@ input.go:209:39: unsupported: a map key that may require pointer identity (the v
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:209:39: unsupported: a map with a key of a type with an omitted field (map[ViaKey]int) (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:214:6: unsupported: the field next of marked names marked[int], the struct itself with other type arguments: Lean cannot define it (issue #1816)
+    Use the type parameters of the struct in their order, or remove the field.

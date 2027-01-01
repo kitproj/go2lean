@@ -683,7 +683,8 @@ func keyHasInterface(ty types.Type, seen map[types.Type]bool) bool {
 // of the struct self, names, and whose declaration leads back to self, or nil.
 // Lean defines a structure from the structures before it, so two structs that
 // name each other, also in a pointer, have no order that works (issue #1810).
-// A struct that names itself is fine, also as a type argument (box[*T] in T).
+// A struct that names itself is fine, also as a type argument (box[*T] in T), but
+// for a generic struct only with its own type parameters (otherInstance).
 func cycleThrough(self *types.TypeName, ty types.Type) *types.TypeName {
 	seen := map[*types.TypeName]bool{}
 	var leadsBack func(o *types.TypeName) bool
@@ -695,11 +696,33 @@ func cycleThrough(self *types.TypeName, ty types.Type) *types.TypeName {
 			return false
 		}
 		seen[o] = true
-		return slices.ContainsFunc(structsNamed(o.Type().Underlying(), self.Pkg()), leadsBack)
+		return slices.ContainsFunc(structsNamed(o.Type().Underlying(), self.Pkg()), func(n *types.Named) bool { return leadsBack(n.Obj()) })
 	}
-	for _, o := range structsNamed(ty, self.Pkg()) {
-		if o != self && leadsBack(o) {
-			return o
+	for _, n := range structsNamed(ty, self.Pkg()) {
+		if n.Obj() != self && leadsBack(n.Obj()) {
+			return n.Obj()
+		}
+	}
+	return nil
+}
+
+// otherInstance gives an instance of the generic struct self in ty, the type of
+// one of its fields, with other type arguments than its own type parameters
+// (*T[int] in T[X]), or nil. Lean defines no such structure (issue #1816).
+func otherInstance(self *types.TypeName, ty types.Type) *types.Named {
+	named := structsNamed(ty, self.Pkg())
+	if n := heapPtrElem(ty); n != nil && !heapTagged(self) {
+		named = append(named, n) // Ref (T X) names T, and Ref (T.Tag' X) does not
+	}
+	for _, n := range named {
+		if n.Obj() != self {
+			continue
+		}
+		params := n.Origin().TypeParams()
+		for i := range n.TypeArgs().Len() {
+			if types.Unalias(n.TypeArgs().At(i)) != types.Type(params.At(i)) {
+				return n
+			}
 		}
 	}
 	return nil
@@ -708,8 +731,8 @@ func cycleThrough(self *types.TypeName, ty types.Type) *types.TypeName {
 // structsNamed gives the structs of pkg that the Lean type of ty names. It looks
 // into a named type that is not a struct, and not into an address of the heap,
 // which does not hold its node.
-func structsNamed(ty types.Type, pkg *types.Package) []*types.TypeName {
-	var out []*types.TypeName
+func structsNamed(ty types.Type, pkg *types.Package) []*types.Named {
+	var out []*types.Named
 	seen := map[types.Type]bool{}
 	var walk func(ty types.Type)
 	walk = func(ty types.Type) {
@@ -726,7 +749,7 @@ func structsNamed(ty types.Type, pkg *types.Package) []*types.TypeName {
 				return // a package does not import one that imports it
 			}
 			if _, ok := n.Underlying().(*types.Struct); ok {
-				out = append(out, n.Obj())
+				out = append(out, n)
 				return
 			}
 		}
