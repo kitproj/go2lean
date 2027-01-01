@@ -793,6 +793,12 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		// A deferred call of a model of Sys.lean or Os.lean (defer f.Close()):
 		// the arguments are evaluated here.
 		if term, _, ok := f.sysCall(call); ok {
+			if name := t.libraryIface(call); name != "" {
+				t.unsupportedFix(s, "defer of a method of the interface "+name,
+					"defer of a method of the interface "+name+": Go panics at the defer statement if the value is nil, and the model would do it when the call runs (issue #1840)",
+					"Make the call before each return in place of the defer.")
+				return
+			}
 			// A GoM term is a description of the call, so the let evaluates
 			// the arguments here and the call runs at the return.
 			tn := f.tmp("d")
@@ -841,12 +847,44 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 			"Make the call before each return in place of the defer, or defer a call with only numbers and strings.")
 		return
 	}
+	var args []string
 	for _, v := range f.deferArgs(call, fn) {
 		tn := f.tmp("d")
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
-		term += " " + tn
+		args = append(args, tn)
+	}
+	// Go needs the receiver at the defer statement, after the arguments, and not when the
+	// call runs (issue #1840): the method of an interface, and the value behind a pointer.
+	if it, _ := t.ifaceCall(call); it != nil {
+		f.line(ind, "if "+args[0]+".isNil then")
+		f.line(ind+1, `throw (.panic "invalid memory address or nil pointer dereference")`)
+	} else if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Signature().Recv() != nil &&
+		isPointerType(t.typeOf(sel.X)) && !isPointerType(fn.Signature().Recv().Type()) {
+		tn := f.tmp("d")
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, f.deref(args[0])))
+		args[0] = tn
+	}
+	for _, a := range args {
+		term += " " + a
 	}
 	f.deferred = append(f.deferred, "let _ ← "+f.liftInstance(call, fn, term))
+}
+
+// libraryIface gives the name of the interface of the standard library whose method the call
+// calls, if the model has a nil of it, or "". It has none of an io.Writer and an io.Reader.
+func (t *translator) libraryIface(call *ast.CallExpr) string {
+	fn := t.callee(call)
+	if fn == nil || fn.Pkg() == nil || !t.isStd(fn) {
+		return ""
+	}
+	recv := fn.Signature().Recv()
+	if recv == nil || !types.IsInterface(recv.Type()) {
+		return ""
+	}
+	if path, name, _ := sysNamed(recv.Type()); path == "io" && (name == "Writer" || name == "Reader") {
+		return ""
+	}
+	return types.TypeString(recv.Type(), t.qualifier)
 }
 
 // deferArgs gives the Lean values of the receiver and the arguments of a
