@@ -2776,7 +2776,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     Its count must be discarded, and so must the first result of `os.Stat` and of `Seek`.
     The error can be put in a variable that the handler declares, also in one that it declared before (`_, err = …`), and tested against nil, also in `if err := …; err != nil`.
     Its message can be passed to `http.Error` under a non-nil guard, until the variable is assigned again.
-    The model runs the handler's branches and returns, with zero or more requests.
+    The model has the reads of shared memory of a handler, and no other step of it: all else has an effect on the response only.
     A proof cannot inspect the wire response, request fields or route selection.
     A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
     It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.

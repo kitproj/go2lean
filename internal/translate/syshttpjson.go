@@ -357,8 +357,8 @@ func (h *httpHandlerReads) marshal(st ast.Stmt) ast.Expr {
 	return ast.Unparen(c.Args[0])
 }
 
-// marshal translates b, err := json.Marshal(e). The goroutine of the reads does
-// what it reads.
+// marshal matches b, err := json.Marshal(e). The goroutine of the reads does what
+// it reads.
 func (h *sysHTTPHandler) marshal(s *ast.AssignStmt) bool {
 	if h.reads.marshal(s) == nil {
 		return false

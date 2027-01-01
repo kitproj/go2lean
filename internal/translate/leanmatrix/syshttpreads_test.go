@@ -231,7 +231,7 @@ func Run() {
 	}
 }
 
-// Both outcomes of a lookup are possible, and ok keeps the one that it has.
+// A handler can test the ok of a lookup, and not use a call as the key.
 func TestHTTPHandlerFindsNode(t *testing.T) {
 	const src = `package handlers
 import "net/http"
@@ -269,26 +269,18 @@ func Run() {
 	if _, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{}); err == nil {
 		t.Error("accepted a call in a key")
 	}
+	checkStates(t, fixed, false, 400)
+	// Only the lookup is a step of the model.
 	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(fixed)}, translate.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 1000
-  unless edges.isSome do throw (IO.userError "too many states")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	for name, want := range map[string]bool{"absent": true, "both": false, "present": true, "neither": false} {
+	for _, name := range []string{"absent", "both", "present", "neither"} {
 		before, _, _ := strings.Cut(fixed, "_, "+name+" :=")
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, want, name)
+		if strings.Contains(res.Gen, fmt.Sprintf(`"handler.go:%d"`, strings.Count(before, "\n")+1)) {
+			t.Errorf("the model has the write of %s", name)
+		}
 	}
-	checkHTTPSystemLean(t, lean.String())
 }
 
 // The handler of /logs/{task} in Kit at 97fa6a4 (internal/server.go), word for
@@ -392,5 +384,46 @@ open Go2Lean.Conc
   if states.any (fun st => st.panicked) then throw (IO.userError "a panic")
   unless states.any (fun st => cellRaced sys st) == %t do throw (IO.userError "wrong race result")
 `, raced))
+	}
+}
+
+// One goroutine has the reads of all the handlers: a race with the read of any of
+// them is there, and the states of the handlers do not multiply.
+func TestHTTPManyHandlers(t *testing.T) {
+	const n = 5
+	var fields, handlers strings.Builder
+	for i := range n {
+		fmt.Fprintf(&fields, "mu%d sync.Mutex; f%d int; ", i, i)
+		fmt.Fprintf(&handlers, `	m.HandleFunc("/h%d", func(w http.ResponseWriter, r *http.Request) {
+		for {
+			c.mu%d.Lock()
+			x := c.f%d
+			c.mu%d.Unlock()
+			if _, err := fmt.Fprintf(w, "%%d", x); err != nil {
+				return
+			}
+		}
+	})
+`, i, i, i, i)
+	}
+	for write := -1; write < n; write++ {
+		t.Run(fmt.Sprint(write), func(t *testing.T) {
+			t.Parallel()
+			after := "c.mu0.Lock(); c.f0 = 1; c.mu0.Unlock()"
+			if write >= 0 {
+				after = fmt.Sprintf("c.f%d = 1", write)
+			}
+			checkStates(t, `package handlers
+import ("fmt"; "net/http"; "sync")
+type cells struct { `+fields.String()+` }
+//lean:system
+func Run() {
+	c := &cells{}
+	m := http.NewServeMux()
+`+handlers.String()+`	s := &http.Server{Handler: m}
+	_ = s.ListenAndServe()
+	`+after+`
+}`, write >= 0, 1000)
+		})
 	}
 }

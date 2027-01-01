@@ -305,23 +305,13 @@ func (sf *sysFunc) httpListen(c *ast.CallExpr, s *sysHTTPServer, phase, stop, do
 		sf.check(s.base, sf.expr(s.base)) // nil from BaseContext panics
 	}
 	sf.startRequests(s, c)
-	// The checked handlers have only response-local effects, and
-	// startRequests has their reads of shared memory. Execute
-	// zero or more requests, in any order, without allocating an
-	// unbounded number of goroutines. Shutdown may see a busy server
-	// even after an accept failure.
-	if len(s.handlers) > 0 {
-		again := sf.newLabel()
-		sf.setLabel(again)
-		sf.emit(c, fmt.Sprintf(".load %d %s true", state, phase))
-		sf.jz(c, "(.eq "+v+" (.lit 1))", untrack)
-		for _, lit := range s.handlers {
-			next := sf.newLabel()
-			sf.jz(lit, sf.choice(lit), next)
-			sf.httpHandler(lit)
-			sf.jmp(lit, again)
-			sf.setLabel(next)
-		}
+	// startRequests has the reads of shared memory of the handlers. All else
+	// that a handler does has an effect on its response only, so the model
+	// does not run it: the program cannot see if a request is there, or what it
+	// gets. Shutdown may see a busy server at any time, also after an accept
+	// failure.
+	for _, lit := range s.handlers {
+		sf.checkHandler(lit)
 	}
 	// Accept can fail permanently, or wait for the listener to close.
 	// If Shutdown has started, its error wins over the accept error.
