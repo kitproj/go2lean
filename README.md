@@ -252,6 +252,8 @@ Still to do:
 
 - `defer` of a function literal or of a function value
 
+- an operand that can panic to the left of a call that need not return, such as `s[0] + f()`, is an error in a function that can go on after a panic or has `//lean:may_panic`, because Go runs the call first ([the rules](docs/subset.md#recover))
+
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
 - a `//lean:trusted` function that gives an interface of the package or an `any` is an error ([why](docs/subset.md))
