@@ -472,8 +472,8 @@ func TestGoParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 10 {
-		t.Fatalf("got %d systems, want 10", len(rep.Systems))
+	if len(rep.Systems) != 12 {
+		t.Fatalf("got %d systems, want 12", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

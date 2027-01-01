@@ -2778,6 +2778,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A method with a pointer receiver is a function with the receiver as its first parameter (`c.inc()`, `go c.run()`), also a method that a struct gets from an embedded struct (not from an embedded pointer).
   Errors: `f(g(x))` where `g` has more than one result, `defer f(x)`, a variadic function, a method with a value receiver, and a function that calls itself (the stack must have a bound).
   A function that a concurrent program calls or starts is a part of the state machine, and has an `F.spec` only if it has a contract.
+  A type that only concurrent programs name has no model in the sequential code, so it can have a field that the sequential subset does not have, such as a channel.
+  If functions or variables that nothing reachable uses name it too, go2lean leaves them out together with the type when the type does not translate.
+  If reachable sequential code or a contract names the type, its unsupported field is an error.
 - A `panic(v)` call is a step that panics, so it is an assertion at one point of the code:
   `if v <= last { panic("out of order") }` in a goroutine, and `S.safe` proves that no schedule gets there.
   The value of the panic is not in the model, but what Go does to compute it is:
