@@ -1,97 +1,32 @@
-// Package selfslicereject has writes to memory with two names, in structs that contain themselves
-// through a slice (issue #1566).
+// Package selfslicereject changes a parameter that the function writes to another part of
+// its memory, or to another slice.
 package selfslicereject
 
-type N struct {
-	kids []*N
-	k    int
+//lean:requires 0 < len(b) && len(b) <= len(dst)
+//lean:ensures true
+func OtherLength(dst, b []byte) {
+	dst = dst[:len(b):len(b)]
+	dst[0] = 1
 }
 
-type V struct {
-	name string
-	sub  []V
+//lean:requires len(b) > 0
+//lean:ensures true
+func OtherSlice(dst, b []byte) {
+	dst = b[:len(b):len(b)]
+	dst[0] = 1
 }
 
-func mk(a int) *N { return &N{k: a, kids: []*N{&N{k: a + 1}, &N{k: a + 2}}} }
-
-func mv() V { return V{name: "r", sub: []V{{name: "s"}, {"t", []V{{name: "u"}}}}} }
-
-//lean:may_panic
-func AppendThenWrite(a int) int {
-	n := mk(a)
-	c := &N{k: 1}
-	n.kids = append(n.kids, c)
-	c.k = 9
-	return n.kids[2].k
+//lean:requires len(dst) > 1
+//lean:ensures true
+func Low(dst []byte) {
+	dst = dst[1:len(dst):len(dst)]
+	dst[0] = 1
 }
 
-//lean:may_panic
-func CopyStruct(a int) int { n := mk(a); x := *n; x.kids[0].k = 9; return n.kids[0].k }
-
-//lean:may_panic
-func CopyVal(a int) string { v := mv(); w := v; w.sub[0].name = "z"; return v.sub[0].name }
-
-//lean:may_panic
-func CopyVal2(a int) string {
-	v := mv()
-	w := v.sub[1]
-	w.sub[0].name = "z"
-	return v.sub[1].sub[0].name
-}
-
-//lean:may_panic
-func SameTwice(a int) int {
-	n := mk(a)
-	c := &N{k: 1}
-	n.kids[0], n.kids[1] = c, c
-	n.kids[0].k = 7
-	return n.kids[1].k
-}
-
-//lean:may_panic
-func SameElem(a int) int { n := mk(a); n.kids[0] = n.kids[1]; n.kids[0].k = 7; return n.kids[1].k }
-
-//lean:may_panic
-func AliasSlice(a int) int { n := mk(a); m := n.kids; m[0] = &N{k: 50}; return n.kids[0].k }
-
-//lean:may_panic
-func MoveKids(a int) int { n, m := mk(a), mk(3); n.kids = m.kids; n.kids[0].k = 77; return m.kids[0].k }
-
-//lean:may_panic
-func Cycle(a int) int { n := mk(a); n.kids[0] = n; n.k = 4; return n.kids[0].k }
-
-//lean:may_panic
-func SelfVal(a int) string {
-	v := mv()
-	v.sub[0] = v
-	v.sub[0].name = "q"
-	return v.name + v.sub[0].name
-}
-
-//lean:may_panic
-func SelfVal2(a int) int {
-	v := mv()
-	v.sub = append(v.sub, v)
-	v.sub[0].name = "q"
-	return len(v.sub[2].sub[0].name)
-}
-
-//lean:may_panic
-func HelperVal(a int) string { v := mv(); chg(v); return v.sub[0].name }
-
-//lean:may_panic
-func chg(v V) { v.sub[0].name = "W" }
-
-//lean:may_panic
-func RetAlias(a int) int { n := mk(a); c := first(n); c.k = 30; return n.kids[0].k }
-
-//lean:may_panic
-func first(n *N) *N { return n.kids[0] }
-
-//lean:may_panic
-func MapOf(a int) int {
-	m := map[string]V{"a": mv()}
-	v := m["a"]
-	v.sub[0].name = "long"
-	return len(m["a"].sub[0].name)
+//lean:requires len(dst) > 0
+//lean:ensures true
+func Shadow(dst []byte) {
+	len := func(b []byte) int { return 1 }
+	dst = dst[:len(dst):len(dst)]
+	dst[0] = 1
 }

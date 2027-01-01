@@ -80,9 +80,12 @@ structure Other (K V : Type) [Inhabited K] [Inhabited V] where
   -- The model leaves out the field a: the field a of Other names Other[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
   -- The model leaves out the field b: the field b of Other names Other[int, string], the struct itself with other type arguments: Lean cannot define it (issue #1816).
   next : (Option (Other K V)) := none
-  -- The model leaves out the field kids: a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling).
+  kids'raw : Array (Other K V) := #[]
   k : K := default
   deriving Inhabited
+
+/-- The field `kids` of `Other`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
+@[simp, go_simp] def Other.kids {K V : Type} [Inhabited K] [Inhabited V] (x : Other K V) : Slice (Other K V) := Slice.ofArray x.kids'raw
 
 /-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
 def Other.chainLength {K V : Type} [Inhabited K] [Inhabited V] : Option (Other K V) → Nat

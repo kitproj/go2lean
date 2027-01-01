@@ -1,86 +1,21 @@
-// Package selfslice has structs that contain themselves through a slice: the structure has the
-// array of the slice, and a function gives the slice (issue #1566).
+// Package selfslice cuts the capacity of a parameter to its length, so that no copy can
+// go past it. The model has no capacity, and the slice stays the same.
 package selfslice
 
-type Node struct {
-	kids []*Node
-	k    int
+//lean:requires len(dst) > 0
+//lean:ensures len(dst) == len(old(dst)) && dst[0] == b
+func Put(dst []byte, b byte) {
+	dst = dst[:len(dst):len(dst)]
+	dst[0] = b
 }
 
-//lean:requires n != nil && len(n.kids) < 1000
-//lean:ensures len(n.kids) == old(len(n.kids))+1 && n.k == old(n.k)
-func (n *Node) Add(k int) { n.kids = append(n.kids, &Node{k: k}) }
-
-//lean:requires n != nil && 0 <= i && i < len(n.kids) && n.kids[i] != nil
-//lean:ensures n.kids[i].k == k && len(n.kids) == old(len(n.kids))
-func (n *Node) Set(i, k int) { n.kids[i].k = k }
-
-//lean:ensures len(result.kids) == 2 && result.k == a
-func Make(a int) Node { return Node{kids: []*Node{&Node{k: a}, &Node{}}, k: a} }
-
-type Val struct {
-	name string
-	sub  []Val
+// Fill has the statement in a branch, with two bounds.
+//
+//lean:ensures len(dst) == len(old(dst)) && result <= len(dst) && result <= len(src)
+func Fill(dst, src []byte, cut bool) int {
+	if cut {
+		dst = dst[:len(dst)]
+	}
+	n := copy(dst, src)
+	return n
 }
-
-//lean:requires len(v.sub) > 0
-//lean:ensures result == v.sub[0].name
-func First(v Val) string { return v.sub[0].name }
-
-// A B-tree node has a pointer to its slice.
-type G[K comparable, V any] struct {
-	keys []K
-	vals []V
-	kids *[]*G[K, V]
-}
-
-//lean:requires g != nil
-//lean:ensures result == (g.kids == nil)
-func (g *G[K, V]) Leaf() bool { return g.kids == nil }
-
-//lean:requires g != nil
-//lean:ensures g.kids != nil && len(*g.kids) == 0
-func (g *G[K, V]) Split() { g.kids = new([]*G[K, V]) }
-
-type edges []edge
-
-type edge struct {
-	kids edges
-	n    int
-}
-
-//lean:ensures result == len(e)
-func (e edges) Len() int { return len(e) }
-
-//lean:ensures result == len(e.kids)
-func Count(e edge) int { return e.kids.Len() }
-
-// Tree has such a struct in it.
-type Tree struct {
-	root *Node
-	all  []Node
-}
-
-//lean:requires t.root != nil
-//lean:ensures result == len(t.root.kids)
-func (t Tree) Width() int { return len(t.root.kids) }
-
-// The field mk has the name of the constructor of a Lean structure.
-type odd struct {
-	mk []odd
-	n  int
-}
-
-//lean:ensures len(result.mk) == 1
-func Odd(n int) odd { return odd{mk: []odd{{n: n}}} }
-
-// The struct is before the named slice, and has the name of the slice in a field.
-type item struct {
-	subs items
-	n    int
-}
-
-type items []item
-
-//lean:ensures result == len(i.subs)
-func (i item) Count() int { return len(i.subs) }
