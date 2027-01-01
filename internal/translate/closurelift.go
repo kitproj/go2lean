@@ -170,7 +170,8 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 // parameters of each lifted function have the types that the captured
 // variables and the parameters of the literal had, and each name that the
 // rewrite copied is still the name of the same thing: a name can mean another
-// type, constant or function outside the function.
+// type, constant or function outside the function. A true, a false or a nil that the rewrite
+// wrote must be the predeclared one.
 func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info *types.Info, oldPkg *types.Package, oldInfo *types.Info) bool {
 	for name, l := range res.funcs {
 		fn, ok := pkg.Scope().Lookup(name).(*types.Func)
@@ -213,7 +214,13 @@ func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info 
 			}
 			at := oldPos(id.Pos())
 			if !at.IsValid() {
-				return true
+				// The rewrite wrote the name: a true is the one of the language, and not one that the
+				// program declares (issue #1821).
+				switch id.Name {
+				case "true", "false", "nil":
+					same = info.Uses[id] == types.Universe.Lookup(id.Name)
+				}
+				return same
 			}
 			same = sameObject(info.Defs[id], pkg, defs[at], oldPkg, oldPos) &&
 				sameObject(info.Uses[id], pkg, uses[at], oldPkg, oldPos)
