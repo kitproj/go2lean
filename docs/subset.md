@@ -656,6 +656,15 @@ A conversion of the node to or from another type, and a node in `reflect`, are e
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
 
+**A node with two types (issue #1730).**
+A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
+The model has a store for each marked type, so a `*a` and a `*b` are never one node.
+If the first type has no mark, it is an error only if another place can have these fields too: a node of another marked type, or a part of a node or of a package-level variable (`(*b)(&p.in)`, `(*b)(&p.list[0])`).
+If `T` is a marked type of another package of the program, the error is at the `package` clause of the file with the conversion.
+A package that has the other place, and that imports a package with such a conversion, gets the error at its own `package` clause.
+A conversion to a pointer to a type with no mark, `(*alias)(p)`, is permitted there. Do not give a function the node and that pointer: a pointer to a type with no mark is a value in the model, as for two such pointers to one value.
+The same is true for a slice and a node that you make from an element of it, `f(xs, (*b)(&xs[0]))`.
+
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.
 The code that recovers a function can call it, so a `panic` with a function that uses the variable is an error too (`panic(func() []byte { return table })`), also in a struct, a map or an interface.
@@ -1101,6 +1110,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
+  The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
   The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
   go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
@@ -2232,11 +2242,10 @@ def Next : (HeapM Mem) Int64 := do
   A struct with a `String` method is compared by its fields, as the model prints it.
   An `any` is compared by its dynamic type and the value in it: `example.com/m/a.Kind{int(1)}`.
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
-  A type that is an exception makes the Lean or the Go side of the test fail to compile: in `run-diff` for the whole package, in `refute` only if the function has the type.
-  The exceptions are:
-  - a parameter or a result with a struct that holds a struct of a package that the package under test does not import itself;
-  - a parameter that is a struct of another package with an unexported field (Go cannot write it), or a type of an `internal` package that the package under test cannot import;
-  - an instance of a generic struct of another package. As a field of a struct it fails earlier: the generated model does not build, since the generic struct has no `Repr` and `DecidableEq` there.
+  So is an instance of a generic struct (`gen.Box[int]`), and a struct that holds one of a package that the package under test does not import itself.
+  The exceptions are parameters that the Go test cannot write: a struct of another package with an unexported field, and a type of an `internal` package that the package under test cannot import.
+  Another exception, also for a result, is an instance with a type argument that the Lean side has no type for, such as a pointer or a function (`gen.Tag[*T]`).
+  `run-diff` skips a function with one, says why, and tests the others; `refute` gives the reason as an error.
 - `refute` makes and builds the models of the packages that the package imports. `run-diff` does not: it uses the ones that `gen`, `check` or `refute` made and `lake build` built. After a change of an imported package, run `go2lean check` first, or `run-diff` compares the new Go code with the old model of that package.
 - A bounded quantifier in a contract (`0 <= i && i < len(xs) && …`, or `… ==> …` for `forall`) is decidable by `refute` (issue #149).
 

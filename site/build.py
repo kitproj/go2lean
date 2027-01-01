@@ -76,13 +76,14 @@ if len(kit) != 1 or kit[0]["bar"] != "MVP" or len(mvp) + 1 != MVP_SIZE or len(mv
     die(f"#1468 has {len(mvp)} libraries for the MVP, {len(rest)} for GA and {len(kit)} rows for Kit")
 kit = kit[0]
 # A complete search counts for Kit when the theorem does not fit (#1603). The claim says what was searched.
-if kit["status"].startswith("complete search") or (kit["proved"] and "search" in kit["status"]):
+if kit["status"].startswith("complete search") or (kit["proved"] and re.search("search|explore", kit["status"])):
     lacks = [what for what, pattern in {
         "'complete search, not a Lean theorem' at its start": r"^complete search, not a Lean theorem\b",
         "the driver": r"\bdriver `\w+`",
         "the number of nodes": r"\b[\d,]+ nodes?\b",
         "the number of events": r"\b[\d,]+ events?\b",
         "the number of states": r"\b[\d,]+ states?\b",
+        "'found no deadlock, no panic and no data race' as its only result": r"(?i)^(?!.*\bfound (?!no deadlock,)).*\bfound no deadlock, no panic and no data race\b",
     }.items() if not re.search(pattern, kit["status"])]
     if lacks:
         die(f"the status of Kit in #1468 is a search and does not say {', '.join(lacks)}")
