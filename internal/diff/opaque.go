@@ -145,6 +145,7 @@ type Unknown struct {
 	Placeholders []string
 	Go           string
 	Lean         string
+	afterState   bool // the state of the package before the call is not known
 }
 
 // Coverage is what run-diff did for a model of the library, such as
@@ -306,6 +307,9 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 	}
 	earlier := map[string][]string{}   // the placeholders of an equal call
 	earlierIn := map[string][]string{} // and the inputs that it read
+	// The placeholders of the calls that could write the state of the package
+	// since it was new: a value that the model does not know can be in it.
+	var inState []string
 	for i, c := range calls {
 		r.Calls++
 		g, gok := goOut[i]
@@ -378,6 +382,28 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 		default:
 			kind = 2
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
+		}
+		if usesState := res.State && c.fn.Heap; usesState {
+			if kind == 1 && len(inState) > 0 {
+				// The model and Go can have other states here (issue #866).
+				r.Mismatches = r.Mismatches[:len(r.Mismatches)-1]
+				kind, r.afterUnknown = 2, true
+				for _, p := range inState {
+					ph = mergeNames(ph, []string{"the state after " + p})
+				}
+				r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l, afterState: true})
+			}
+			if len(ph) > 0 {
+				r.unknownState = append(r.unknownState, i)
+				for _, p := range ph {
+					if !strings.HasPrefix(p, "the state after ") {
+						inState = mergeNames(inState, []string{p})
+					}
+				}
+			}
+			if slices.Contains(r.restart, i) || abnormal(g) && abnormal(l) {
+				inState = nil
+			}
 		}
 		if len(ph) > 0 && agree {
 			// The stand-in happens to give Go's value: not a comparison of

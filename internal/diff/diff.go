@@ -76,6 +76,13 @@ type Report struct {
 	// versions differ, a difference may come from that (#469, #470).
 	Unicode   []string
 	Toolchain translate.Toolchain
+
+	// restart are the calls after which the state of the package started again,
+	// for compare. It sets unknownState, the calls that left a value in the
+	// state that the model does not know, and afterUnknown, if a later call has
+	// another result than Go's (issue #866).
+	restart, unknownState []int
+	afterUnknown          bool
 }
 
 // Run tests the package in dir.
@@ -160,36 +167,65 @@ func Run(dir string, opts Options) (*Report, error) {
 		_ = os.WriteFile(os.Getenv("GO2LEAN_DIFF_KEEP"), []byte(lean.String()), 0o644)
 	}
 	unlock()
-	var goOut map[int]string
-	var goFails map[int][]string
-	var goErr error
-	var wg sync.WaitGroup
-	wg.Add(1)
-	run := func() {
-		defer wg.Done()
-		goOut, goFails, goErr = runGoFails(dir, goSrc, nil)
-	}
 	mayBlock := slices.ContainsFunc(calls, func(c call) bool { return c.fn.MayBlock })
-	if !mayBlock {
-		go run()
+	// run runs both sides. The calls of restart start the state of the package
+	// again after them.
+	run := func(restart []int) error {
+		var goOut map[int]string
+		var goFails map[int][]string
+		var goErr error
+		var wg sync.WaitGroup
+		wg.Add(1)
+		src := goSrc + goRestart(restart)
+		runGo := func() {
+			defer wg.Done()
+			goOut, goFails, goErr = runGoFails(dir, src, nil)
+		}
+		if !mayBlock {
+			go runGo()
+		}
+		leanOut, leanStderr, leanErr := runLean(opts.LeanDir, leanRestart(lean.String(), restart))
+		if mayBlock {
+			// Go can loop without end where the model stops at its bound, so
+			// it does not run those calls.
+			src += goSkip(leanOut)
+			runGo()
+		}
+		wg.Wait()
+		if goErr != nil {
+			return goErr
+		}
+		if leanErr != nil {
+			return leanErr
+		}
+		phs, inputs := placeholdersByCall(leanStderr, len(calls))
+		rep.restart = restart
+		rep.compare(opts.LeanDir, res, deps, calls, goOut, leanOut, goFails, phs, inputs)
+		return nil
 	}
-	leanOut, leanStderr, leanErr := runLean(opts.LeanDir, lean.String())
-	if mayBlock {
-		// Go can loop without end where the model stops at its bound, so
-		// it does not run those calls.
-		goSrc += goSkip(leanOut)
-		run()
+	if err := run(nil); err != nil {
+		return nil, err
 	}
-	wg.Wait()
-	if goErr != nil {
-		return nil, goErr
+	if rep.afterUnknown {
+		// A call stored what the model does not know in the state of the
+		// package, and the results of later calls differ for that (issue #866).
+		// Run the calls again, with a new state after each call like that, so
+		// that the later calls have a result to compare. The report keeps the
+		// calls that differed: nothing tells if the model wrote the rest of
+		// the state as Go did.
+		restart := rep.unknownState
+		var late []Unknown
+		for _, u := range rep.Unknown {
+			if u.afterState {
+				late = append(late, u)
+			}
+		}
+		rep.Calls, rep.Mismatches, rep.Unknown, rep.Failed, rep.Coverage = 0, nil, nil, nil, nil
+		if err := run(restart); err != nil {
+			return nil, err
+		}
+		rep.Unknown = append(rep.Unknown, late...)
 	}
-	if leanErr != nil {
-		return nil, leanErr
-	}
-
-	phs, inputs := placeholdersByCall(leanStderr, len(calls))
-	rep.compare(opts.LeanDir, res, deps, calls, goOut, leanOut, goFails, phs, inputs)
 	return rep, nil
 }
 
@@ -353,6 +389,29 @@ func goSkip(leanOut map[int]string) string {
 		}
 	}
 	return b.String()
+}
+
+// goRestart is the Go code that runs the calls after each call of restart in a
+// new process, as after a panic.
+func goRestart(restart []int) string {
+	var b strings.Builder
+	for _, i := range restart {
+		fmt.Fprintf(&b, "\nfunc init() { go2leanRestart[%d] = true }\n", i)
+	}
+	return b.String()
+}
+
+// noRestart is the line of the harness that leanRestart changes.
+const noRestart = "def diffRestart' : _root_.List _root_.Nat := []\n"
+
+// leanRestart is goRestart for the Lean side: the harness src, with the state
+// of the package new after each call of restart.
+func leanRestart(src string, restart []int) string {
+	var is []string
+	for _, i := range restart {
+		is = append(is, strconv.Itoa(i))
+	}
+	return strings.Replace(src, noRestart, strings.Replace(noRestart, "[]", "["+strings.Join(is, ", ")+"]", 1), 1)
 }
 
 // GoResults runs the function fn of the package in dir in Go, on the inputs
@@ -1101,6 +1160,9 @@ const goChildHelpers = `var go2leanHang, go2leanHangs = 20 * time.Second, 2
 var go2leanSkip = map[int]bool{}
 var go2leanName = map[int]string{}
 
+// The next call runs in a new process (issue #866).
+var go2leanRestart = map[int]bool{}
+
 func go2leanMain(t *testing.T, calls []func() string) {
 	if s := os.Getenv("GO2LEAN_DIFF_FROM"); s != "" {
 		from, _ := strconv.Atoi(s)
@@ -1114,7 +1176,7 @@ func go2leanMain(t *testing.T, calls []func() string) {
 				}
 				continue
 			}
-			if go2leanRun(i, calls[i]) && go2leanReset {
+			if go2leanRun(i, calls[i]) && go2leanReset || go2leanRestart[i] {
 				// A panic ends the program in the model: the next call
 				// runs in a new process (issue #134).
 				fmt.Println("RESTART")
@@ -1450,14 +1512,14 @@ func writeLeanCalls(lean *strings.Builder, res *translate.Result, calls []call) 
 		}
 	}
 	if res.State {
-		fmt.Fprintf(lean, `
+		fmt.Fprintf(lean, "\n"+noRestart+`
 def diffRunPart' (first : _root_.Nat) (part : _root_.Array (%[1]s)) (mem0 : %[2]s) : IO %[2]s := do
   let mut mem := mem0
   let mut i := first
   for c in part do
     IO.eprintln s!"%[3]s{i}"
     let (out, mem') := c mem
-    mem := mem'
+    mem := if diffRestart'.contains i then {} else mem'
     IO.println s!"RESULT {i} {out}"
     i := i + 1
   return mem
