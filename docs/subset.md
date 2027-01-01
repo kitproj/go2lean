@@ -25,7 +25,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Package-level variables that no function changes, with a value that has no call (lookup tables), and package-level variables that an `init` function gives a value | A Lean definition. An array also gets a lemma for its size. A value `strings.NewReplacer(…)` with an even number of arguments that have no call is a definition too (see "Strings" below). So is `regexp.MustCompile("…")` with a constant pattern, for a variable that is not exported and that nothing changes (see "Net/url and regexp" below). A variable that only `init` functions write is a table too: its value is the result of the `init` functions (see "Init functions" below). A variable with a `//go:embed` line is an error (issue #858). |
 | `var _ I = (*T)(nil)`, and each other package-level declaration with only the name `_` whose value runs no code (nil, a constant, `T{}`, `&T{}`, `new(T)`, or a conversion of one) | Nothing: it asks the compiler if `T` implements `I`. So `I` can be an interface that has no model, such as one of another package. |
 | Package-level variables that a function changes (counters, caches in package maps, tables that `init` fills and a function changes, the top of a list of `//lean:heap` nodes) | A field of the state `Mem` of the package, and the functions that use them run in `HeapM Mem`. See "Package-level variables that change" below. |
-| `copy(dst, src)` of a slice, from a slice or a string (issue #449) | `Slice.copyInto` gives the count, `min(len(dst), len(src))`, and the new `dst`; the caller takes it back, as for a call that writes a slice (`copy(a[:], src)` of a local array, `copy(a[2:], src)`, a slice parameter, a field behind a pointer parameter). An array behind an owned pointer supports `copy(p[i:j], src)` and `copy(p.Array[i:j], src)`, with or without the bounds (issue #700). The bounds have no call. The source expression may use reads and conversions. It can be a part of a slice, `copy(dst[i:], src[j:])`, if the elements hold no memory. `n += copy(dst, src)` adds the count to a variable, and the count can be in a larger expression, as `n += uint(copy(dst, src))`: see "In-out calls in an expression". The pointer must be a parameter or a local that owns fresh storage. The checks reject package storage and array views that could observe a write through the pointer. The source is a value, so an overlap (`copy(xs[1:], xs)`) gives what `memmove` gives. `copy` follows the rules of a call that writes a slice: the same slice twice (`copy(x, x)`), a destination with a second name, a source that is a slice expression in a function that writes a slice, a destination in a package variable, in a struct value or in a map, are errors. The count is the only result. See `examples/copies`. |
+| `copy(dst, src)` of a slice, from a slice or a string (issue #449) | `Slice.copyInto` gives the count, `min(len(dst), len(src))`, and the new `dst`; the caller takes it back, as for a call that writes a slice (`copy(a[:], src)` of a local array, `copy(a[2:], src)`, a slice parameter, a field behind a pointer parameter). An array behind an owned pointer supports `copy(p[i:j], src)` and `copy(p.Array[i:j], src)`, with or without the bounds (issue #700). The bounds have no call. The source expression may use reads and conversions. It can be a part of a slice, `copy(dst[i:], src[j:])`. If the elements hold memory, they have a second name in `dst` after it, as for all of a slice, and a write through one of the two names is an error. `n += copy(dst, src)` adds the count to a variable, and the count can be in a larger expression, as `n += uint(copy(dst, src))`: see "In-out calls in an expression". The pointer must be a parameter or a local that owns fresh storage. The checks reject package storage and array views that could observe a write through the pointer. The source is a value, so an overlap (`copy(xs[1:], xs)`) gives what `memmove` gives. `copy` follows the rules of a call that writes a slice: the same slice twice (`copy(x, x)`), a destination with a second name, a source that is a part of a package-level variable or of an array, a destination in a package variable, in a struct value or in a map, are errors. The count is the only result. See `examples/copies`. |
 | `p[i]` for a pointer to an array | The same as `(*p)[i]`, as in Go: a read, an assignment and `p[i]++`, also in a contract. A nil pointer panics (issue #959). In a contract, the size of the array is `len(*p)`; `len(p)` is a constant in Go, so it is an error there (issue #1213). Go makes `len(*p)` a constant too, also for a nil `p`, so the contract has both: the size of the array in the model and Go's constant (issue #1262). The model has size 0 for a nil `p`, so `//lean:requires len(*p) == 4` also requires that `p` is not nil. In the `ensures` of a `//lean:trusted` function, `len(*p)` is the constant if `p` is nil. If `p` is not nil, the contract also requires that `*p` has its size (issue #1263). |
 | `len(p[:])` for a pointer to an array | The model dereferences `p` once. A nil pointer panics. The other views of an array behind a pointer are in the rows for `copy` and for `f(x, p[:])`. |
 | `f(x, p[:])` for a pointer to an array | All of the array is an argument of a function of the program, which writes it or only reads it, and the caller takes the new elements back. The pointer owns the array: it is a parameter, or a local from `new(T)` or `&T{}`. The elements hold no memory. The function does not keep the slice or give it back, no other argument has the array, and the call is not in a `defer`, a `go` statement or a function literal. |
@@ -620,7 +620,7 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   See `examples/closures`.
 - **A literal that is an argument (issue #1750).**
   In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
-  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  The called function must be a function or a method of the same file that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
   It can only call the parameter, or give it to itself or to another such function.
   The copy has the `//lean:` lines of the called function, except those that name the parameter.
   The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
@@ -668,8 +668,10 @@ An error that go2lean does not know (`last = err`) is accepted only if the progr
 A string of the model has no memory.
 So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
+A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method`, `MethodByName` and `Methods` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
@@ -1183,6 +1185,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
+  The `Error` and `Unwrap` methods, with the functions that they call, must not make an error of the type itself (`func (e E) Unwrap() error { return e }`), also not through another type whose methods make one (issue #1679).
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
   The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
@@ -1544,7 +1547,28 @@ Each yields the elements of one value in a fixed order, with no effect and no pa
 Use `iterations()` to count completed iterations in an invariant.
 The backward form is available in ordinary functions.
 The translator makes this rewrite on the syntax tree before any check (`internal/translate/seqrange.go`); `run-diff` compares it with Go (`internal/diff` test `TestSeqRanges`).
-Any other range over a function is an error: an iterator that you write, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
+**An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same file that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
+The body of the loop is the function literal that the iterator gets, and the rules of a literal that is an argument apply (see "Function values"): the models are `F_AllIterWith`, the copy of the iterator, and `F_AllIterFunc`, the body.
+The `//lean:` lines directly before the loop are about the body, where `result` is false if the loop stops, and the ones with `callee` are about the copy of the iterator:
+
+```go
+total := 0
+//lean:callee requires total == 0 && 0 <= n && n <= 100
+//lean:callee ensures total == n
+//lean:callee invariant total == i && i <= n
+//lean:requires 0 <= total && total <= 1000
+//lean:ensures total == old(total) + 1 && result
+for range UpTo(n) {
+	total++
+}
+```
+
+The iterator can only call `yield`, or give it to a function that does the same, and it has no `defer`, `go` or function literal.
+Go panics if an iterator calls `yield` again after the loop stopped.
+So for a loop with a `break` or a `return`, each call in the iterator must be `if !yield(x) { return }`, or its last statement.
+The body can have `continue`, `break` and `return`, but no label, `defer` or `recover`.
+A body that changes no local variable around the loop and has no `return` stays a function value, so the iterator has a model for every `yield` (`AllIter`) and not a copy for the loop, and the loop can have no `callee` lines.
+These stay errors: a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
 Go calls the iterator with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`.
 A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body.
 A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
@@ -2656,7 +2680,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct (for a generic type see "A generic node" below),
-- a value with a node of a marked type of another package in it, in the code, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
+- a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
 - a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
@@ -3143,7 +3167,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The recursion that "Recursion" rejects | #745 |
 | `fallthrough`, and the labels that "Labels and goto" rejects | not in an issue yet |
 | A `break` in a `switch` that has other code of the case after it | not in an issue yet |
-| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #45 (PLAN.md 8.54) |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value or an iterator of the same file (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
 | Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, other assertions on an `error` to a nonempty interface than `c, ok := err.(I)` ("An error as an interface"), `any` or an interface of the package in a struct field | #135 |
