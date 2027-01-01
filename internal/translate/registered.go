@@ -219,7 +219,7 @@ func (t *translator) findLibraryGets() *libraryGets {
 			g.funcs = g.funcs || holdsFuncValue(v.Type()) && v.Pkg().Path() != "flag" && v.Pkg().Path() != "sync"
 		}
 	}
-	for _, o := range t.info.Uses {
+	for _, o := range t.usesInCode() {
 		switch o := o.(type) {
 		case *types.Func: // an interface of the program can have a method of the library
 			if recv := o.Signature().Recv(); outside(o) || recv != nil && types.IsInterface(recv.Type()) {
@@ -323,7 +323,7 @@ func (t *translator) valueNames() map[*types.Func]bool {
 		})
 	}
 	names := map[*types.Func]bool{}
-	for id, o := range t.info.Uses {
+	for id, o := range t.usesInCode() {
 		if fn, ok := o.(*types.Func); ok && !called[id] {
 			names[fn.Origin()] = true
 		}
@@ -333,7 +333,7 @@ func (t *translator) valueNames() map[*types.Func]bool {
 
 // registers tells if the package has a place that can register code, on the syntax.
 func (t *translator) registers() bool {
-	for _, o := range t.info.Uses {
+	for _, o := range t.usesInCode() {
 		switch o := o.(type) {
 		case *types.Func:
 			if registrarOf(o) != 0 {
@@ -880,7 +880,7 @@ func (t *translator) holdsStdTarget(ty types.Type, lib library) (found bool) {
 // slice of the memory of a bytes.Buffer.
 func (t *translator) stdVisible(lib library) (found bool) {
 	buffer := false
-	for _, o := range t.info.Uses {
+	for _, o := range t.usesInCode() {
 		buffer = buffer || o.Pkg() != nil && o.Pkg().Path() == "bytes" && strings.Contains(o.Name(), "Buffer")
 	}
 	t.eachVisible(lib, func(v *types.Var) { found = found || t.holdsStdTarget(v.Type(), lib) })

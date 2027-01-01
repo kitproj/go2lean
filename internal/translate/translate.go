@@ -87,6 +87,9 @@ type Options struct {
 	// source reads the package only for what fmt can call in it (depmodel.go):
 	// the code is not prepared for a translation.
 	source bool
+	// looks has what the run knows of the packages that import the checked one
+	// (omitted_importer.go). Each run for a package below it has the same.
+	looks *importerLooks
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -428,6 +431,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	fset := token.NewFileSet()
 	if opts.shared != nil {
 		fset = opts.shared.fset
+		if opts.looks == nil {
+			if opts.shared.looks == nil {
+				opts.shared.looks = &importerLooks{}
+			}
+			opts.looks = opts.shared.looks
+		}
+	}
+	if opts.looks == nil {
+		opts.looks = &importerLooks{}
 	}
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
@@ -942,6 +954,8 @@ type translator struct {
 	textWrites   map[ast.Expr]bool                // of findTextBytes
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
+	initValues   *ast.FuncDecl         // of initCode
+	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
@@ -1558,7 +1572,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
+			opts := Options{looks: t.opts.looks, shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {

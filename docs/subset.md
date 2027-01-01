@@ -645,7 +645,9 @@ A string of the model has no memory.
 So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
-The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`.
+The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
+A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
 Else make a new string: `string(b)`, `strings.Clone(s)`.
 
@@ -657,6 +659,14 @@ Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
+The same holds for the initial value of a package-level variable, whether something with a contract uses it or not (`var n = &node{b: buf}`, issue #1752).
+
+**A node that another package gives memory (issue #1532).**
+The same rule holds for each package of the module that imports the one with the variable, directly or not, also for its translated code:
+after `k.Set(&k.Node{B: b})`, a call `k.F(b)` gives the package the same memory twice, and no contract of `k` holds for it.
+The error is in the package with the variable and names the place in the other one.
+A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
+go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
 
 **A node with two types (issue #1730).**
 A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
