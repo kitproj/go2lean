@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -25,7 +26,7 @@ func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Ob
 	if len(nodeVars) == 0 {
 		return
 	}
-	for _, dir := range t.importersInModule() {
+	for _, dir := range t.importersInModule(false) {
 		at := t.importerShares(dir)
 		if at == "" {
 			continue
@@ -44,31 +45,158 @@ func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Ob
 	}
 }
 
+// importerLooks has the packages of the module that go2lean read since they import the checked one,
+// by directory, and the graph of each module, by its root.
+type importerLooks struct {
+	// off: the run is itself for such a package, or for one below it. It looks for no importers,
+	// or it would not end.
+	off  bool
+	read map[string]*importerRead
+	// session has the analysis of the packages below them. It is not the one of the run: there
+	// off is not set.
+	session *Session
+	graphs  map[string]*importerGraph
+}
+
+// importerRead is a package of the module, or why go2lean cannot read it. Both are empty if it is
+// not in this build.
+type importerRead struct {
+	t   *translator
+	why string
+}
+
+// importerGraph has the packages of a module by directory, or by path if that is not known: those
+// in the module, those that import unsafe, reflect or C, and the packages that import each one.
+type importerGraph struct {
+	inModule, unsafe map[string]bool
+	importers        map[string][]string
+}
+
+// importerGraphOf gives the graph of the module at root.
+func (t *translator) importerGraphOf(root string) *importerGraph {
+	if g := t.opts.looks.graphs[root]; g != nil {
+		return g
+	}
+	g := &importerGraph{inModule: map[string]bool{}, unsafe: map[string]bool{}}
+	files, fset := t.moduleFiles(root)
+	for _, f := range files {
+		dir := realPath(filepath.Dir(fset.PositionFor(f.Pos(), false).Filename))
+		g.inModule[dir] = true
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			if givesUnsafe(path) {
+				g.unsafe[dir] = true
+			}
+		}
+	}
+	outside := t.outsideFiles(root)
+	for path, n := range outside.nodes {
+		if slices.ContainsFunc(n.imports, givesUnsafe) {
+			if n.dir != "" {
+				path = realPath(n.dir)
+			}
+			g.unsafe[path] = true
+		}
+	}
+	_, g.importers = t.moduleGraph(root)
+	if outside.unread != "" {
+		g.unsafe = nil // go2lean does not know
+	}
+	if t.opts.looks.graphs == nil {
+		t.opts.looks.graphs = map[string]*importerGraph{}
+	}
+	t.opts.looks.graphs[root] = g
+	return g
+}
+
+// givesUnsafe tells if a package with the import path can give a program an unsafe.Pointer.
+func givesUnsafe(path string) bool { return path == "unsafe" || path == "reflect" || path == "C" }
+
 // importersInModule gives the directories of the packages of the module that import this one,
-// directly or not.
-func (t *translator) importersInModule() []string {
-	if t.opts.Dir == "" || t.opts.source || t.opts.importer {
+// directly or not. If text is true, it leaves out those that cannot make a string with unsafe.
+func (t *translator) importersInModule(text bool) []string {
+	if t.opts.Dir == "" || t.opts.source || t.opts.looks.off {
 		return nil
 	}
 	root := moduleRoot(t.opts.Dir)
 	if root == "" {
 		return nil
 	}
-	files, fset := t.moduleFiles(root)
-	inModule := map[string]bool{}
-	for _, f := range files {
-		inModule[realPath(filepath.Dir(fset.PositionFor(f.Pos(), false).Filename))] = true
+	g, own := t.importerGraphOf(root), realPath(t.opts.Dir)
+	makers := map[string]bool{}
+	if text && g.unsafe != nil {
+		makers = reachNodes(t.textMakersIn(g, own), g.importers)
 	}
-	own := realPath(t.opts.Dir)
-	_, importers := t.moduleGraph(root)
 	var out []string
-	for dir := range reachNodes(map[string]bool{own: true}, importers) {
-		if dir != own && inModule[dir] {
+	for dir := range reachNodes(map[string]bool{own: true}, g.importers) {
+		if dir != own && g.inModule[dir] && (!text || g.unsafe == nil || makers[dir]) {
 			out = append(out, dir)
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// textMakersIn gives the packages of g.unsafe without this one and those below it that give no
+// string that shares memory to another package, and nothing to make one with.
+func (t *translator) textMakersIn(g *importerGraph, own string) map[string]bool {
+	out := maps.Clone(g.unsafe)
+	if out[own] && len(t.sharedTexts().gives) == 0 && t.sharedTexts().lost == nil && !givesPointer(t.pkg) {
+		delete(out, own)
+	}
+	for _, p := range t.programImports() {
+		dir := p.Path()
+		if d := t.opts.goPackages[dir].Dir; d != "" {
+			dir = realPath(d)
+		}
+		if out[dir] && !givesPointer(p) && (t.isDep(p) || t.otherModule(p)) {
+			if d := t.depFactsOf(p); d.givesText != nil && len(d.givesText) == 0 && !d.losesText {
+				delete(out, dir)
+			}
+		}
+	}
+	return out
+}
+
+// givesPointer tells if something that the package declares has an unsafe.Pointer or a type of
+// package reflect in its type: another package can then make a string of memory, and import neither.
+func givesPointer(p *types.Package) (found bool) {
+	seen := map[types.Type]bool{}
+	var look func(ty types.Type)
+	look = func(ty types.Type) {
+		if found || ty == nil || seen[ty] {
+			return
+		}
+		typesIn(ty, func(ty types.Type) {
+			if found || seen[ty] {
+				return
+			}
+			seen[ty] = true
+			n, _ := ty.(*types.Named)
+			if isUnsafePointer(ty) || n != nil && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "reflect" {
+				found = true
+				return
+			}
+			if n != nil && n.Obj().Pkg() == p {
+				for m := range n.Methods() {
+					look(m.Type())
+				}
+			}
+			switch u := ty.Underlying().(type) {
+			case *types.Signature:
+				look(u.Params())
+				look(u.Results())
+			case *types.Interface:
+				for m := range u.Methods() {
+					look(m.Type())
+				}
+			}
+		})
+	}
+	for _, name := range p.Scope().Names() {
+		look(p.Scope().Lookup(name).Type())
+	}
+	return found
 }
 
 // lookAtImporter gives the package in dir and its name for a message, or why go2lean cannot read
@@ -78,26 +206,33 @@ func (t *translator) lookAtImporter(dir string) (it *translator, name, why strin
 	if rel, err := filepath.Rel(realPath(moduleRoot(t.opts.Dir)), dir); err == nil {
 		name = "./" + filepath.ToSlash(rel)
 	}
-	if im := t.importedBy[dir]; im != nil {
-		return im, name, ""
+	looks := t.opts.looks
+	r := looks.read[dir]
+	if r == nil {
+		r = &importerRead{}
+		// These packages have types of their own, so the marks are only for these looks.
+		if looks.session == nil {
+			looks.session = NewSession()
+		}
+		srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Session: looks.session, Imported: true, looks: &importerLooks{off: true}})
+		if err == nil {
+			r.t, err = check(srcs, opts)
+		}
+		if err != nil {
+			r.t = nil
+			if !errors.Is(err, ErrNoGoFiles) {
+				r.why, _, _ = strings.Cut(err.Error(), "\n")
+			}
+		}
+		if looks.read == nil {
+			looks.read = map[string]*importerRead{}
+		}
+		looks.read[dir] = r
 	}
-	// With no session, the package has types of its own, so the marks are only for this look.
-	srcs, opts, err := Load(dir, Options{Version: t.opts.Version, Imported: true, importer: true})
-	if err == nil {
-		it, err = check(srcs, opts)
+	if r.why != "" {
+		return nil, name, "go2lean cannot read the package in " + name + ", which imports this one (" + r.why + ")"
 	}
-	switch {
-	case errors.Is(err, ErrNoGoFiles):
-		return nil, name, ""
-	case err != nil:
-		why, _, _ = strings.Cut(err.Error(), "\n")
-		return nil, name, "go2lean cannot read the package in " + name + ", which imports this one (" + why + ")"
-	}
-	if t.importedBy == nil {
-		t.importedBy = map[string]*translator{}
-	}
-	t.importedBy[dir] = it
-	return it, name, ""
+	return r.t, name, ""
 }
 
 // importerShares says where the package in dir gives a node of this package memory that is not
@@ -108,7 +243,9 @@ func (t *translator) importerShares(dir string) string {
 		return why
 	}
 	path := t.opts.sourcePkgPath
+	marked := it.marked
 	it.markNodesOf(t.pkg, path)
+	defer func() { it.marked = marked }()
 	at, todo, seen := "", []*ast.FuncDecl{it.initCode()}, map[*ast.FuncDecl]bool{}
 	it.eachFunc(func(fd *ast.FuncDecl, _ *types.Func) {
 		if fd.Body != nil && (it.namesNodeOf(fd.Body, path) || it.namesReflect(fd.Body)) {
@@ -209,7 +346,7 @@ func (t *translator) namesNodeOf(body ast.Node, path string) (found bool) {
 // importerTexts says where a package of the module that imports this one makes a string of shared
 // memory with unsafe that this package can get, or gives "" (see omitted_text.go).
 func (t *translator) importerTexts() string {
-	for _, dir := range t.importersInModule() {
+	for _, dir := range t.importersInModule(true) {
 		it, name, why := t.lookAtImporter(dir)
 		if it == nil {
 			if why != "" {
@@ -268,7 +405,7 @@ func (t *translator) givesTextTo(path string, holds func(types.Type) bool) bool 
 		}
 		return to[p]
 	}
-	for _, o := range t.info.Uses {
+	for _, o := range t.usesInCode() {
 		switch o := o.(type) {
 		case *types.Var:
 			if takes(o.Pkg()) && holds(o.Type()) {

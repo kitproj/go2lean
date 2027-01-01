@@ -183,7 +183,7 @@ func (t *translator) loadsWords() bool {
 	const yes, no = 1, 2
 	if t.wordLoads == 0 {
 		t.wordLoads = no
-		for _, o := range t.info.Uses {
+		for _, o := range t.usesInCode() {
 			if fn, ok := o.(*types.Func); ok && pathOf(fn) == "sync/atomic" && fn.Type().(*types.Signature).Recv() == nil {
 				if does, _ := acquireFunc(fn); does {
 					t.wordLoads = yes
