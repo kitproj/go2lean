@@ -218,6 +218,8 @@ Supported:
 
 - `if`/`switch`/`for`/`range`
 
+- a loop that counts (`for i := 0; i < len(x); i++`) needs no `//lean:decreases` ([the rules](docs/subset.md#loops))
+
 - labels and `goto` ([the rules](docs/subset.md#labels-and-goto))
 
 - methods, named types, generics, interfaces
