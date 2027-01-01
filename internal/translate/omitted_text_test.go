@@ -2,6 +2,8 @@ package translate
 
 import (
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -191,6 +193,53 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 	const asm = "package dep\n\nfunc Text(b []byte) string\n\nfunc Size(b []byte) int\n"
 	const asmVar = "package dep\n\nfunc text(b []byte) string\n\nvar Text = text\n"
 	const asmOut = "package dep\n\nfunc Out(p *string, b []byte)\n\nfunc Size(b []byte) int\n"
+	// Types that the checked package does not name (issue #1794).
+	const hid = `package dep
+
+import "unsafe"
+
+func str(b []byte) string { return unsafe.String(&b[0], len(b)) }
+
+type R interface{ Get([]byte) string }
+
+type r struct{}
+
+func (r) Get(b []byte) string { return str(b) }
+
+func (r) Size(b []byte) int { return len(str(b)) }
+
+func (r) String() string { return "r" }
+
+var D R = r{}
+
+var Any any = r{}
+
+type S interface{ Size([]byte) int }
+
+var Sizer S = r{}
+`
+	const out = `package dep
+
+import "unsafe"
+
+type T struct{}
+
+func (T) Get(s *string, b []byte) { *s = unsafe.String(&b[0], len(b)) }
+
+func (T) Each(b []byte, f func(string)) { f(unsafe.String(&b[0], len(b))) }
+
+func (T) Size(b []byte) int { return len(b) }
+
+type w struct{ s string }
+
+func (x *w) Write(b []byte) (int, error) { x.s = unsafe.String(&b[0], len(b)); return len(b), nil }
+
+func (x *w) String() string { return x.s }
+
+func New() interface{ Write([]byte) (int, error) } { return &w{} }
+`
+	const hidAsm = "package dep\n\ntype R interface{ Get([]byte) string }\n\ntype r struct{}\n\nfunc (r) Get(b []byte) string\n\nvar D R = r{}\n"
+	const outAsm = "package dep\n\ntype T struct{}\n\nfunc (T) Get(s *string, b []byte)\n\nfunc (T) Size(b []byte) int { return 1 }\n"
 	const mid = "package mid\n\nimport \"m/dep\"\n\ntype M struct{ *dep.B }\n\nvar keep string\n\nfunc Text(b []byte) string { x := &dep.B{}; x.Set(b); return x.Get() }\n"
 	const far = "package far\n\nimport \"m/dep\"\n\nfunc Pan(b []byte) { dep.Pan(b) }\n"
 	for _, tc := range []struct {
@@ -223,11 +272,41 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		{asmVar, "last = string(b)", false},
 		{asmOut, "var s string; dep.Out(&s, b); last = s", true},
 		{asmOut, "last = string(b[:dep.Size(b)])", false},
+
+		{hid, "last = dep.D.Get(b)", true},
+		{hid, "last = dep.Any.(interface{ Get([]byte) string }).Get(b)", true},
+		{hid, "f := dep.D.Get; last = f(b)", true},
+		{hid, "last = via(dep.D, b) }\n\nfunc via[X interface{ Get([]byte) string }](x X, b []byte) string { return x.Get(b)", true},
+		{hid, "last = reflect.ValueOf(dep.Any).MethodByName(\"Get\").Call([]reflect.Value{reflect.ValueOf(b)})[0].String()", true},
+		{hid, "last = reflect.TypeOf(dep.Any).Method(0).Func.Call([]reflect.Value{reflect.ValueOf(dep.Any), reflect.ValueOf(b)})[0].String()", true},
+		{hid, "last = strings.Clone(dep.D.Get(b))", false},
+		{hid, "last = string(b[:dep.Sizer.Size(b)])", false},
+		{hid, "last = dep.Any.(interface{ String() string }).String()", false},
+		{hid, "for _, m := range reflect.ValueOf(dep.Any).Methods() { last = m.Call([]reflect.Value{reflect.ValueOf(b)})[0].String() }", true},
+		{hid, "for m := range reflect.TypeOf(dep.Any).Methods() { last = m.Func.Call([]reflect.Value{reflect.ValueOf(dep.Any), reflect.ValueOf(b)})[0].String() }", true},
+		{out, "var s string; for _, m := range reflect.ValueOf(dep.T{}).Methods() { m.Call([]reflect.Value{reflect.ValueOf(&s), reflect.ValueOf(b)}) }; last = s", true},
+		{out, "var s string; var i interface{ Get(*string, []byte) } = dep.T{}; i.Get(&s, b); last = s", true},
+		{out, "var i interface{ Each([]byte, func(string)) } = dep.T{}; i.Each(b, func(s string) { last = s })", true},
+		{out, "x := dep.New(); x.Write(b); last = x.(interface{ String() string }).String()", true},
+		{out, "var s string; reflect.ValueOf(dep.T{}).Method(1).Call([]reflect.Value{reflect.ValueOf(&s), reflect.ValueOf(b)}); last = s", true},
+		{out, "var _ dep.T; last = name(own{}) }\n\ntype own struct{}\n\nfunc (own) Name() string { return \"a\" }\n\nfunc name(x interface{ Name() string }) string { println(); return x.Name()", false},
+		{out, "var i interface{ Size([]byte) int } = dep.T{}; last = string(b[:i.Size(b)])", false},
+		{hidAsm, "last = dep.D.Get(b)", true},
+		{outAsm, "var s string; var i interface{ Get(*string, []byte) } = dep.T{}; i.Get(&s, b); last = s", true},
+		{outAsm, "var i interface{ Size([]byte) int } = dep.T{}; last = string(b[:i.Size(b)])", false},
 	} {
+		if _, ok := reflect.TypeFor[reflect.Value]().MethodByName("Methods"); !ok && strings.Contains(tc.set, ".Methods()") {
+			continue // an older Go
+		}
 		src := "package p\n\n"
 		for _, path := range []string{"dep", "mid", "far"} {
 			if strings.Contains(tc.set, path+".") {
 				src += "import \"m/" + path + "\"\n\n"
+			}
+		}
+		for _, path := range []string{"reflect", "strings"} {
+			if strings.Contains(tc.set, path+".") {
+				src += "import \"" + path + "\"\n\n"
 			}
 		}
 		src += "type getter interface{ Get() string }\n\nvar last string\n\nfunc Set(b []byte) { println(); " + tc.set + " }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n"
@@ -235,10 +314,50 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		if tc.dep == lost {
 			files["mid/m.go"], files["far/f.go"] = mid, far
 		}
-		if tc.dep == asm || tc.dep == asmOut || tc.dep == asmVar {
+		if slices.Contains([]string{asm, asmOut, asmVar, hidAsm, outAsm}, tc.dep) {
 			files["dep/d.s"] = "// Go accepts a function with no body in a package with an assembly file.\n"
 		}
 		_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
+		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !tc.bad && err != nil {
+			t.Errorf("%s: error = %v, want an error: %v", tc.set, err, tc.bad)
+		}
+	}
+}
+
+// TestOmittedTextModule has the type that only an interface names in another module, and the panic
+// with such a string (issue #1794).
+func TestOmittedTextModule(t *testing.T) {
+	const lib = `package lib
+
+import "unsafe"
+
+type r struct{}
+
+func (r) Get(b []byte) string { return unsafe.String(&b[0], len(b)) }
+
+func (r) Size(b []byte) int { return len(b) }
+
+var D interface{ Size([]byte) int } = r{}
+
+func Size(b []byte) int { return len(b) }
+
+func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
+`
+	for _, tc := range []struct {
+		set string
+		bad bool
+	}{
+		{"last = lib.D.(interface{ Get([]byte) string }).Get(b)", true},
+		{"defer func() { last = recover().(string) }(); lib.Pan(b)", true},
+		{"last = string(b[:lib.Size(b)])", false},
+	} {
+		dir := writeFiles(t, map[string]string{
+			"go.mod":     "module example.com/m\n\ngo 1.24\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ./lib\n",
+			"lib/go.mod": "module example.com/lib\n\ngo 1.24\n",
+			"lib/l.go":   lib,
+			"p/p.go":     "package p\n\nimport \"example.com/lib\"\n\nvar last string\n\nfunc Set(b []byte) { println(); " + tc.set + " }\n\n//lean:ensures true\nfunc Reset() { last = \"\" }\n",
+		})
+		_, err := Dir(filepath.Join(dir, "p"), Options{})
 		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !tc.bad && err != nil {
 			t.Errorf("%s: error = %v, want an error: %v", tc.set, err, tc.bad)
 		}
