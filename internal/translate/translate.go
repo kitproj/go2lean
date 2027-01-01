@@ -2598,9 +2598,6 @@ func (t *translator) run() (*Result, error) {
 		written(fobj)
 	}
 	late.checkLeft()
-	for fd := range sysOnly {
-		t.checkOmittedSys(fd)
-	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))
