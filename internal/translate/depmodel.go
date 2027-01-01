@@ -35,8 +35,8 @@ type depModel struct {
 	capTaint, capHidden, readTaint map[string]bool
 	anyMaps                        map[string]bool // see Result.anyMaps
 	// sortTaint gives the functions that can reach a sort with a less or
-	// cmp function (sortpanic.go).
-	sortTaint map[string]bool
+	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
+	sortTaint, unixTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -548,7 +548,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return m
 	}
-	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.recTaint
+	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
 	m.anyMaps = res.anyMaps
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}

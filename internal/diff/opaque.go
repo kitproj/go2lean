@@ -34,7 +34,8 @@ import (
 //     If its results are equal it is a comparison, as any other. A call
 //     where one side panics (or exits) and the other returns is a mismatch,
 //     unless the model stopped where Go returned and the call read an
-//     input at run time (inputStop, issue #660).
+//     input at run time (inputStop, issue #660), or the model does not know
+//     if Go panics there (partialSort, sliceCapacity).
 //   - What the spec promises is still checked. A function can have
 //     //diff:holds lines in its doc comment: a Go boolean expression of the
 //     parameters (by name) and of the results r0, r1, … It is evaluated on the
@@ -329,12 +330,13 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 			// call: there is nothing to compare.
 			ph, kind = mergeNames(ph, []string{"loopBound"}), 2
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
-		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(ph) && !slices.Contains(ph, sliceCapacity) && !slices.Contains(ph, otherKey)):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(ph) && !slices.Contains(ph, partialSort) && !slices.Contains(ph, sliceCapacity) && !slices.Contains(ph, otherKey)):
 			// Go panics and the model returns, or the reverse: a
 			// difference (issue #660), unless the model stopped where Go
 			// returned and this call read an input, or it reached a
-			// recursive call whose measure does not get smaller or a slice
-			// expression past the length of the slice.
+			// recursive call whose measure does not get smaller, a slice
+			// expression past the length of the slice, or a sort whose
+			// less function panics for a pair.
 			kind = 1
 			r.Mismatches = append(r.Mismatches, Mismatch{Call: name, Go: g, Lean: l})
 		default:
@@ -365,6 +367,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 		}
 	}
 }
+
+// partialSort is the placeholder of a sort whose less or cmp function panics
+// for a pair of elements. Go calls it only on the pairs that it compares, so
+// the model does not know if the sort panics or returns, and a proof does not
+// either: the result is opaque (issue #668).
+const partialSort = "partialSort"
 
 // sliceCapacity is what the model does not know at a slice expression with an
 // end over the length (GoError.pastLen): Go returns if the end is not over the

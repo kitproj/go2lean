@@ -167,4 +167,6 @@ roots = [
   "spike.heap.heap_diff",
   "spike.heap.heap_translated",
   "spike.heap.heap_verify",
+  "zz.p.p_gen",
+  "zz.p.p_proofs",
 ]

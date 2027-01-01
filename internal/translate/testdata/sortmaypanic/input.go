@@ -1,22 +1,22 @@
-package sortlessmaypanic
+package sortmaypanic
 
 import (
 	"maps"
 	"slices"
 	"sort"
-	"time"
 )
 
 // Issue #668: the models of the sorts with a less or cmp function call it on
-// each pair of elements, (x, x) included, and panic if one call panics. Go
-// calls it only on the pairs that it compares. With //lean:may_panic the
-// postcondition is proved for the returns only, so a contract could prove
-// false: for n = 2, Go calls less(1, 0) only and returns, and the model also
-// calls less(1, 1), which divides by 0. The translator rejects each of
-// these sorts in a //lean:may_panic function.
+// each pair of elements, (x, x) included. Go calls it only on the pairs that it
+// compares. If one of the calls panics, the result of the model is opaque, so
+// a //lean:may_panic function can sort: a proof does not know if the sort
+// panics, and if it returns, only that the result is a permutation.
 
+// For n = 2, Go calls less(1, 0) only and returns, and the model also calls
+// less(1, 1), which divides by 0. No proof can use that.
+//
 //lean:may_panic
-//lean:ensures false
+//lean:ensures true
 func F() {
 	a := []int{1, 2}
 	sort.Slice(a, func(i, j int) bool { return 10/(a[i]-a[j]) < 0 })
@@ -56,9 +56,7 @@ func SortIface(x []string) { sort.Sort(byLen(x)) }
 //lean:may_panic
 func StableIface(x []string) { sort.Stable(sort.Reverse(byLen(x))) }
 
-// A function that sorts, without //lean:may_panic: it translates, but a
-// //lean:may_panic function that uses it, directly or through another
-// function, is rejected.
+// A function that sorts, without //lean:may_panic, and functions that use it.
 
 func SortAll(a []int) {
 	sort.Slice(a, func(i, j int) bool { return a[i] < a[j] })
@@ -84,8 +82,7 @@ func InLiteral(a []int) int {
 	return g()
 }
 
-// Not rejected: a sort whose Less cannot panic, and a sort that takes no
-// function.
+// A sort whose Less cannot panic, and a sort that takes no function.
 
 //lean:may_panic
 func Ints(a []int, s []string) {
@@ -94,22 +91,3 @@ func Ints(a []int, s []string) {
 	sort.Ints(a)
 	slices.Sort(a)
 }
-
-// Instant calls time.Unix, whose model panics for a large sec: Go returns 1.
-//
-//lean:may_panic
-//lean:ensures sec < 1<<62
-func Instant(sec int64) int {
-	_ = time.Unix(sec, 0)
-	return 1
-}
-
-//lean:requires 0 < sec && sec < 1<<40
-//lean:ensures true
-func instant(sec int64) int64 { return time.Unix(sec, 0).Unix() }
-
-// InstantCall reaches it.
-//
-//lean:may_panic
-//lean:ensures sec < 1<<62
-func InstantCall(sec int64) int64 { return instant(sec) }
