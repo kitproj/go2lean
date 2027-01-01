@@ -306,7 +306,7 @@ Supported:
 
 - closures, with literals that change the variables around them if the function only calls them ([the rules](docs/subset.md))
 
-- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same file and not generic ([the rules](docs/subset.md))
+- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same package and not generic ([the rules](docs/subset.md))
 
 - function values in structs, slices, arrays and maps
 
@@ -318,13 +318,13 @@ Supported:
 
 - `sort`/`slices` functions that take a function (with `MaxFunc`, `MinFunc`, `IsSortedFunc`, `EqualFunc`, `CompareFunc`, `CompactFunc`, `BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find`, `sort.Reverse`, `sort.IntSlice`, `sort.StringSlice`, `sort.IsSorted`, `maps.EqualFunc` and `maps.DeleteFunc`)
 
-- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same file and not generic ([the rules](docs/subset.md))
+- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same package and not generic ([the rules](docs/subset.md))
 
 - `range` over `slices.All`, `slices.Backward`, `slices.Values`, `maps.All`, `maps.Keys`, `maps.Values`, `slices.Chunk` and `strings.Lines`, `SplitSeq`, `SplitAfterSeq`, `FieldsSeq`, `FieldsFuncSeq`
 
 Still to do:
 
-- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another file or package, or does more than call it ([the rules](docs/subset.md))
+- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another package, or does more than call it ([the rules](docs/subset.md))
 
 - what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
@@ -332,7 +332,7 @@ Still to do:
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
-- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another file or package, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another package, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
 
 ### Pointers and shared state
 

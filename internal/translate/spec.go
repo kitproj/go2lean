@@ -290,14 +290,13 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 // copies of a function (closurearg.go) have the lines of the function, so it is
 // the last one before n in the text.
 func (t *translator) commentBefore(n ast.Node) *ast.CommentGroup {
-	p := t.fset.Position(n.Pos())
 	for _, file := range t.files {
-		if t.fset.Position(file.Pos()).Filename != p.Filename {
+		if t.fset.File(file.Pos()) != t.fset.File(n.Pos()) {
 			continue
 		}
 		var last *ast.CommentGroup
 		for _, g := range file.Comments {
-			if g.End() <= n.Pos() && t.fset.Position(g.End()).Line == p.Line-1 {
+			if g.End() <= n.Pos() && directlyBefore(t.fset, g.End(), n.Pos()) {
 				last = g
 			}
 		}
