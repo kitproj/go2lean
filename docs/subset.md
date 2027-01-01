@@ -3118,6 +3118,15 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   It rules out user-defined writers under the same standard stream assumptions.
   The model omits the text and assumes that writes to the standard streams return normally.
   It omits the logger’s internal mutex, so it can report a race that the logger orders in Go.
+- **A `*log.Logger` in a concurrent program** (issue #928).
+  `log.New(w, prefix, flags)` gives a logger for `w` that is `os.Stdout`, `os.Stderr` or `io.Discard`, written so in the call.
+  Another writer is an error: its `Write` can wait or change shared memory, and the model would not have that.
+  A logger can be a variable, a parameter, a result, a field, an element of a slice or a map, and a value of a channel.
+  `==` is exact: each `log.New` gives another logger.
+  `l.Print`, `l.Printf` and `l.Println` are statements with the rules of `log.Print` above.
+  They panic if `l` is nil, after Go computes the arguments.
+  Go can read `t.l` in `t.l.Print(t.set())` before or after the call, so this is an error if `t.l` is shared memory: give one of them to a variable first.
+  Errors: the other methods, a method value, `go l.Print(x)`, `defer l.Print(x)`, a `log.Logger` that is not behind a pointer, `&log.Logger{}`, and a logger in `//lean:always`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;
