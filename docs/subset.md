@@ -1565,6 +1565,7 @@ If a call in the body gets the slice of the bound and writes it (`for i := 0; i 
 
 In a package with contracts, this is so only for the code that a contract uses.
 Other code with such a loop is left out of the model, as before, so that a new version of go2lean does not ask you for an invariant there.
+A package with no contracts that another package of the program imports is the same: nothing in it has a contract, so a call of such a function from the importer is an error that names the loop.
 A `//lean:` line in the doc comment of the function, or a `//lean:decreases` line before the loop, puts it into the model.
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. At a `break` it already counts the pass that breaks: with `s++` at the end of the body, `s == iterations()` is false there, because `iterations()` is `s+1`.
