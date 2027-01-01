@@ -348,7 +348,7 @@ abbrev Count.spec : Prop :=
   ∀ (t : (Option Iter)),
     ⦃ ((t ≠ none) ∧ (((t.getD default).i.toInt) = 0)) ∧ ((((t.getD default).xs).size : Int) < 1000) ⦄ Count t ⦃ fun (result, t') => result.toInt = (((t'.getD default).xs).size : Int) ⦄
 
-/-- `func (t *Iter) Add() bool` (input.go:186) -/
+/-- `func (t *Iter) Add() bool` (input.go:188) -/
 def Iter.Add (t : (Option Iter)) : (HeapM Mem) (Bool × (Option Iter)) := do
   let mut t_1 := t
   let v := ((← Ptr.get t_1).i) + 1
@@ -360,11 +360,11 @@ def Iter.Add (t : (Option Iter)) : (HeapM Mem) (Bool × (Option Iter)) := do
 /-- The contract of `Add`. -/
 abbrev Iter.Add.spec : Prop :=
   ∀ (t : (Option Iter)) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ True ⦄ Iter.Add t
+    ⦃ fun h => h = h0 ∧ (t ≠ none) ⦄ Iter.Add t
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func State(t *Iter) bool` (input.go:195) -/
+/-- `func State(t *Iter) bool` (input.go:197) -/
 def State (t : (Option Iter)) : (HeapM Mem) (Bool × (Option Iter)) := do
   let mut t_1 := t
   let r ← Iter.Add t_1
@@ -383,7 +383,7 @@ abbrev State.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world) ⦄
 
-/-- `func grow(p *int) bool` (input.go:197) -/
+/-- `func grow(p *int) bool` (input.go:200) -/
 def grow (p : (Option Int64)) : GoM (Bool × (Option Int64)) := do
   let mut p_1 := p
   let v := (← Ptr.get p_1) + 1
@@ -393,9 +393,9 @@ def grow (p : (Option Int64)) : GoM (Bool × (Option Int64)) := do
 /-- The contract of `grow`. -/
 abbrev grow.spec : Prop :=
   ∀ (p : (Option Int64)),
-    ⦃ True ⦄ grow p ⦃ fun _ => True ⦄
+    ⦃ p ≠ none ⦄ grow p ⦃ fun _ => True ⦄
 
-/-- `func Address(k int) int` (input.go:203) -/
+/-- `func Address(k int) int` (input.go:206) -/
 def Address (k : Int64) : GoM Int64 := do
   let mut x : Int64 := k
   let r ← grow (some x)
@@ -410,7 +410,7 @@ abbrev Address.spec : Prop :=
   ∀ (k : Int64),
     ⦃ True ⦄ Address k ⦃ fun _ => True ⦄
 
-/-- `func Init(t *Iter, b bool) int` (input.go:215) -/
+/-- `func Init(t *Iter, b bool) int` (input.go:218) -/
 def Init (t : (Option Iter)) (b : Bool) : GoM (Int64 × (Option Iter)) := do
   let mut t_1 := t
   let mut cond : Bool := b
@@ -436,7 +436,7 @@ abbrev Init.spec : Prop :=
   ∀ (t : (Option Iter)) (b : Bool),
     ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Init t b ⦃ fun _ => True ⦄
 
-/-- `func Type(t *Iter, b bool, v any) int` (input.go:229) -/
+/-- `func Type(t *Iter, b bool, v any) int` (input.go:232) -/
 def «Type» (t : (Option Iter)) (b : Bool) (v : GoAny) : GoM (Int64 × (Option Iter)) := do
   let mut t_1 := t
   let mut cond : Bool := b

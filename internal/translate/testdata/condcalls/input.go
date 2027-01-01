@@ -183,6 +183,8 @@ func Count(t *Iter) int {
 var total int
 
 // Add writes a package-level variable too.
+//
+//lean:requires t != nil
 func (t *Iter) Add() bool {
 	t.i++
 	total++
@@ -194,6 +196,7 @@ func (t *Iter) Add() bool {
 //lean:requires t != nil
 func State(t *Iter) bool { return (t.Add() && total > 3) || total == 1 }
 
+//lean:requires p != nil
 func grow(p *int) bool {
 	*p++
 	return *p < 9
