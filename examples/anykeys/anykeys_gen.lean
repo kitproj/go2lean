@@ -7,11 +7,11 @@ set_option linter.unusedVariables false
 
 namespace examples.anykeys
 
-/-- `func known(m map[any]int, k any) bool` (anykeys.go:49), a definition for contracts (`//lean:def`). -/
+/-- `func known(m map[any]int, k any) bool` (anykeys.go:55), a definition for contracts (`//lean:def`). -/
 def known (m : (AnyMap Int64)) (k : GoAny) : Prop :=
   m ≠ .other ∧ k.plain = true
 
-/-- `func value(m map[any]int, k any) int` (anykeys.go:52), a definition for contracts (`//lean:def`). -/
+/-- `func value(m map[any]int, k any) int` (anykeys.go:58), a definition for contracts (`//lean:def`). -/
 def value (m : (AnyMap Int64)) (k : GoAny) : Int :=
   ((m.look k).getD default).toInt
 
@@ -68,7 +68,16 @@ abbrev Get.spec : Prop :=
   ∀ (m : (AnyMap Int64)) (k : GoAny),
     ⦃ known m k ⦄ Get m k ⦃ fun result => result.toInt = (value m k) ⦄
 
-/-- `func Use(s string) int` (anykeys.go:57) -/
+/-- `func Port(m map[any]int) int` (anykeys.go:52) -/
+def Port (m : (AnyMap Int64)) : GoM Int64 := do
+  return (← m.find (GoAny.string (GoString.ofList [112, 111, 114, 116])))
+
+/-- The contract of `Port`. -/
+abbrev Port.spec : Prop :=
+  ∀ (m : (AnyMap Int64)),
+    ⦃ known m (GoAny.string (GoString.ofList [112, 111, 114, 116])) ⦄ Port m ⦃ fun result => result.toInt = (value m (GoAny.string (GoString.ofList [112, 111, 114, 116]))) ⦄
+
+/-- `func Use(s string) int` (anykeys.go:63) -/
 def Use (s : GoString) : GoM Int64 := do
   let m : (AnyMap Int64) := (← (AnyMap.ofList [(GoAny.string s, 1)] : GoM (AnyMap Int64)))
   return (← Get m (GoAny.string s))

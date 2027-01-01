@@ -223,7 +223,10 @@ type Result struct {
 	Package *types.Package
 	Structs []*types.TypeName // the struct types, in the order of the model
 	Deps    []Dep             // the other packages of the program that it calls
-	Systems []string          // the //lean:system functions: S.system is the state machine
+	// Program are the packages of the program that the package imports, also through
+	// another one, with their names in Lean.
+	Program []Dep
+	Systems []string // the //lean:system functions: S.system is the state machine
 	// SystemRuns has, for each of Systems, what the differential test needs
 	// to run it in Go.
 	SystemRuns []SystemRun
@@ -261,8 +264,8 @@ type Result struct {
 	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
 	anyMaps map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
-	// cmp function (sortpanic.go).
-	sortTaint map[string]bool
+	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
+	sortTaint, unixTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -750,7 +753,8 @@ type translator struct {
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
 	// sort with a less or cmp function (sortpanic.go), once it is computed.
-	sortTaint map[types.Object]bool
+	// unixTaint is the set of those that reach time.Unix.
+	sortTaint, unixTaint map[types.Object]bool
 	// deferTaint is the set of the functions of the package that reach a
 	// defer that panicDefers finds (recover.go), once it is computed.
 	deferTaint map[types.Object]bool
@@ -1011,6 +1015,9 @@ type translator struct {
 	heapEff    map[*types.Func]*heapEffect
 	heapUses   map[*types.Func]map[nodeField]bool // heapUsesOf
 	heapStores []*types.TypeName
+	// nodeConversions are the marked types, also of other packages, to a pointer to which the
+	// package converts a pointer to another type (heapconvert.go).
+	nodeConversions map[*types.TypeName]bool
 	// genericStores are the generic marked types, whose stores are in MemOf. genericHeap has
 	// the functions that run in it, and heapInsts the instances that Mem has (heapgeneric.go).
 	genericStores []*types.TypeName
@@ -1104,6 +1111,7 @@ type stdModel struct {
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
+	"runtime.Callers":                  {lean: "Std.runtimeCallers", inout: []int{1}, noKeep: true},
 	"sort.Ints":                        {lean: "Std.sortInts", inout: []int{0}},
 	"unicode/utf16.DecodeRune":         {lean: "Std.utf16DecodeRune"},
 	"math/big.NewInt":                  {lean: "Std.bigNewInt"},
@@ -2317,6 +2325,7 @@ func (t *translator) run() (*Result, error) {
 	t.findInputs(funcs, nil)
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
+	t.checkNodeConversions()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {
@@ -2565,13 +2574,17 @@ func (t *translator) run() (*Result, error) {
 		imports += "import " + m + "\n"
 	}
 	res.Deps = deps
+	for _, p := range t.programImports() {
+		res.Program = append(res.Program, Dep{Path: p.Path(), Names: t.depNames(p)})
+	}
 	res.State = len(t.stateFields()) > 0 || len(t.packageViews) > 0
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
 	res.anyMaps = taintNames(t.anyMapUsers())
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
-	res.sortTaint = t.sortTaintNames()
+	t.sortTainted()
+	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
 	res.recTaint = t.recTaintNames()
 	res.recovers, res.deferTaint = t.recoverNames(), t.panicDeferNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)

@@ -35,8 +35,8 @@ type depModel struct {
 	capTaint, capHidden, readTaint map[string]bool
 	anyMaps                        map[string]bool // see Result.anyMaps
 	// sortTaint gives the functions that can reach a sort with a less or
-	// cmp function (sortpanic.go).
-	sortTaint map[string]bool
+	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
+	sortTaint, unixTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -51,10 +51,17 @@ type depModel struct {
 	mayBlock map[string]bool
 	// heap gives the functions that run in the state of their package
 	// (HeapM Mem: package-level variables that change, or a marked type).
-	heap  map[string]bool
-	mem   string
-	slots map[packageSlot]string
-	sync  map[string]bool
+	heap map[string]bool
+	mem  string
+	// marked are the names of the types of the package with //lean:heap. The
+	// importer has other objects for them, so heapNamed does not know them.
+	marked map[string]bool
+	// argStructs is translator.argStructs.
+	argStructs map[string]bool
+	// nodeConversions are translator.nodeConversions, by typeKey.
+	nodeConversions map[string]bool
+	slots           map[packageSlot]string
+	sync            map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -226,15 +233,15 @@ func (t *translator) keptNames(res *Result, named []*types.TypeName) map[string]
 	for _, f := range res.Funcs {
 		kept[funcKey(f.Obj)] = true
 	}
-	for fn := range t.leanDefs {
-		kept[funcKey(fn)] = true
-	}
 	return kept
 }
 
 // whyNames gives the reasons that declarations are left out, by name.
 func (t *translator) whyNames() map[string]string {
 	why := map[string]string{}
+	for fn := range t.leanDefs {
+		why[funcKey(fn)] = "it is a //lean:def function, a definition for contracts: the code cannot use it (issue #1435)"
+	}
 	for obj, w := range t.scope.why {
 		if f, ok := obj.(*types.Func); ok {
 			why[funcKey(f)] = w
@@ -527,6 +534,15 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for fn, u := range dt.outsideUses {
 		m.outsideUses[funcKey(fn)] = u
 	}
+	m.marked = map[string]bool{}
+	for _, tn := range dt.markedTypes() {
+		m.marked[tn.Name()] = true
+	}
+	m.argStructs = dt.argStructs()
+	m.nodeConversions = map[string]bool{}
+	for tn := range dt.nodeConversions {
+		m.nodeConversions[typeKey(tn)] = true
+	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {
 		if h {
@@ -548,7 +564,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return m
 	}
-	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.recTaint
+	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
 	m.anyMaps = res.anyMaps
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}

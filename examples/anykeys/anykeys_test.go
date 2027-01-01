@@ -9,4 +9,7 @@ func TestAnyKeys(t *testing.T) {
 	if Get(map[any]int{int64(1): 2}, 1) != 0 {
 		t.Error("an int and an int64 are one key")
 	}
+	if Port(map[any]int{"port": 80}) != 80 {
+		t.Error("Port does not read the key")
+	}
 }

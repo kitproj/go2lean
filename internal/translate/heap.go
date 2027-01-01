@@ -618,6 +618,7 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	}
 	walk(fd.Body, false)
 	t.checkNodeContainers(fd.Body)
+	t.checkNodeRanges(fd.Body)
 	t.checkUnseenCode(fd)
 	t.checkOutsideCalls(fd)
 	t.checkUnseenMemory(fd)

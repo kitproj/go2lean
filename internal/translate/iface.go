@@ -23,6 +23,17 @@ func (t *translator) interfaceDecl(s *ast.TypeSpec) string {
 		t.impls = map[*types.TypeName][]*types.TypeName{}
 	}
 	t.impls[obj] = impls
+	for _, im := range impls {
+		// Code that is left out can still give such a value to a function here, and
+		// a contract is for each value of the interface. So it is not enough to
+		// leave out the case (issue #918).
+		if why := t.scope.why[im]; why != "" || t.scope.dropped[im] {
+			t.unsupportedFix(s, "an interface with an implementation that is left out of the model",
+				"the interface "+obj.Name()+", which the type "+im.Name()+" implements: the type is left out of the model ("+why+")",
+				"Make the type translate, or remove the method that makes it an implementation")
+			return ""
+		}
+	}
 	name := leanName(s.Name.Name)
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-- `type %s interface`: the struct types of the package that implement it, or nil. -/\n", s.Name.Name)

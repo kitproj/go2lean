@@ -85,6 +85,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf`, `log.Print`, `log.Println`, `log.Printf`, `w.Write(p)`, `io.Copy(w, r)`, `flag.Parse` | Output (`flag.Parse` can also exit: `//lean:may_panic`), as a statement (also `_, _ = …`). The model writes nothing and the proof does not depend on the text. `w.Write(p)`, `io.Copy(w, r)`, `fmt.Fprint`, `fmt.Fprintln` and `fmt.Fprintf` to an opaque writer have results and may panic (`//lean:may_panic`): see "Output is an effect" below. For the others the results (the count and the error) are not available. See "Input, output, exit and mutexes" below. |
 | `os.Exit`, `log.Fatal`, `log.Fatalf`, `log.Fatalln` | The program ends (`GoError.exit`). The contract needs `//lean:may_panic`. |
 | `os.Getenv`, `flag.String`, `flag.Int`, `flag.Bool`, `time.Now`, `os.Stdin`, `os.Stdout`, `os.Stderr` | Inputs that the model does not know (opaque values; `time.Now` has a new value at each call, see "The world of the inputs"). |
+| `runtime.Callers(skip, pc)` | Writes an unknown prefix of return addresses to a writable slice and returns the number written. |
 | `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
 | `os.Args`, `os.LookupEnv`, `syscall.Getenv`, `runtime.NumCPU`, `runtime.Version`, `os.Setenv`, `os.Unsetenv`, `os.Environ`, `flag.Args`, `flag.Arg`, `flag.NArg`, `flag.Duration`, `flag.StringVar`, `flag.IntVar`, `flag.BoolVar`, `flag.DurationVar` | The environment, the flags, the number of processors and the version of Go, as inputs (opaque values, the same for the whole run). A proof does not know that `runtime.NumCPU()` is positive. `flag.StringVar(&x, …)` and the others change the variable `x`. |
 | `flag.NewFlagSet`, `FlagSet.IntVar`, `BoolVar`, `StringVar`, bounded `Var`, `Parse`, `FlagSet.Name`, `Parsed`, `NFlag`, `NArg`, `Arg`, `Args`, `Lookup` nil tests and metadata | A read-only snapshot, and the registration and `Parse` of a local `ContinueOnError` set in one idiom. See “Local flag sets” below. |
@@ -111,7 +112,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `hex.EncodeToString`, `hex.DecodeString`, `hex.Encode`, `hex.Decode`, `hex.EncodedLen`, `hex.DecodedLen`, `hex.ErrLength` | Lean models with proved specs (`lean/Go2Lean/Hex.lean`): two lower case digits for each byte, and the bytes of the pairs before the first error (`InvalidByteError`, or `ErrLength` for a last digit with no pair). The text decodes to the bytes (`Hex.decodeList_encodeList`). `Encode(dst, src)` and `Decode(dst, src)` write `dst`, as in-out calls, and panic if `dst` is too short, as in Go. `errors.Is(err, hex.ErrLength)` works; `hex.InvalidByteError` as a type is an error. |
 | `filepath.Join`, `filepath.Base`, `filepath.Clean`, `filepath.Dir`, `filepath.IsAbs`, `filepath.Split`, `filepath.Ext`, `filepath.ToSlash`, `filepath.FromSlash`, `filepath.Abs` | `Join` is `Std.filepathJoin` (#498), apart from `path.Join`; prove it does not panic under the bound in the `path.Join` row. The other operations use the `path` models and the path itself for `ToSlash` and `FromSlash`: the separator is `/` on the platforms of go2lean. With `GOOS=windows` or `GOOS=plan9`, a function of `path/filepath` in the code or in a contract is an error (#904). `filepath.Abs` of an absolute path is `Path.clean`; of a relative path it reads the working directory like `os.Getwd`, as an input (GoIO, a new opaque value per call, so two calls are never proved equal). Symbolic links are not resolved, as in Go. |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. The text after the directive (`//lean:trusted the reason`) is a reason that go2lean does not read (issue #890). The function can take an interface of the package or an `any`, but it is an error if its signature gives one: as a result, through a pointer, a slice or a map that go2lean sees it write, or as an argument of a function that it gets, also inside a slice, a map, a struct or a function (issue #867). go2lean reads the body only to see what it can change (see "The body of a trusted function" below). The model of the interface has a case only for the values that translated code can make, so a proof about another value (a pointer, a generic struct) would be wrong. It is an error also if the body gives only values that have a case: go2lean does not check the body. So these are errors too: a trusted function that nothing uses, or that only another trusted function calls (move its body into that function), and a variadic `Log(f string, a ...any)` that writes `a[0]`. Give the struct, and convert it in code that go2lean translates. An `error` is fine. A trusted generic function that gives a value of its type parameter (`Get[T any]() T`), and a generic function that uses it, cannot have a type argument with such an interface in it, also from another package, and also if the function only gives back a value that it got. If it takes one (`Each[F any](f F)`), the type argument cannot be a function that takes such an interface, as the body can call it. |
-| `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. It does not permit a slice expression past the length (see the slice expressions above). With a reason after it (`//lean:may_panic the reason`) it is the same directive for each check: a sort with a less function (#668), a recursion (#797), `time.Unix` (its model panics out of its range) and an `Error` method that can panic are errors (issue #890). |
+| `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. It does not permit a slice expression past the length (see the slice expressions above). With a reason after it (`//lean:may_panic the reason`) it is the same directive for each check: a recursion (#797), `time.Unix` (its model panics out of its range) and an `Error` method that can panic are errors (issue #890). |
 | `//lean:on_panic e` | The contract permits a panic, and `e` is true if the function panics. The limits of `//lean:may_panic` apply. See [Recover](#recover). |
 | Concurrent programs: a `//lean:system` function and the functions, methods and function literals that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `select`, `switch` with a value or with conditions (not a type switch), calls of functions and methods of the package with results, `panic`, `sync.WaitGroup`, `sync.Mutex`, `sync.RWMutex`, and `defer` of their methods; shared memory (`&x`, `*p`, structs, `sync/atomic`) with a data race check | A state machine. See "Concurrency" below. |
 | `//lean:may_block` | A `for` loop of the function can have no `//lean:decreases`, and the contract is for the runs that return. See "Loops that need not end" below. |
@@ -569,6 +570,7 @@ A function with no parameters takes a `Unit`.
 A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements).
 A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic.
 A function value can be a parameter, a result, a local variable and a field of a struct (see "Function values in structs" below).
+A package-level variable can hold a function literal that uses no `//lean:heap` node and calls no function of the package. It cannot hold a function or a method of the package (`var h = each`, also in a slice, a map or a struct): the model has these variables before the functions, and the checks of `//lean:trusted` code do not follow a call of the variable (issue #1377).
 It cannot be an element of a slice, a map, an array or a pointer.
 
 **Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. In these cases it is not the same, or the copy would lose a write:
@@ -655,6 +657,15 @@ A conversion of the node to or from another type, and a node in `reflect`, are e
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
 
+**A node with two types (issue #1730).**
+A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
+The model has a store for each marked type, so a `*a` and a `*b` are never one node.
+If the first type has no mark, it is an error only if another place can have these fields too: a node of another marked type, or a part of a node or of a package-level variable (`(*b)(&p.in)`, `(*b)(&p.list[0])`).
+If `T` is a marked type of another package of the program, the error is at the `package` clause of the file with the conversion.
+A package that has the other place, and that imports a package with such a conversion, gets the error at its own `package` clause.
+A conversion to a pointer to a type with no mark, `(*alias)(p)`, is permitted there. Do not give a function the node and that pointer: a pointer to a type with no mark is a value in the model, as for two such pointers to one value.
+The same is true for a slice and a node that you make from an element of it, `f(xs, (*b)(&xs[0]))`.
+
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.
 The code that recovers a function can call it, so a `panic` with a function that uses the variable is an error too (`panic(func() []byte { return table })`), also in a struct, a map or an interface.
@@ -729,7 +740,9 @@ See `examples/funcs`.
 - A spec needs `(f x).Returns` for each argument that Go can use.
   The sort models check every pair of elements, including self-comparisons.
   Go might skip a pair that panics. In that case the model leaves open whether the sort panics or returns a permutation.
-  The translator still rejects the following sorts in a function with `//lean:may_panic` (#668):
+  So a function with `//lean:may_panic` can sort with a function that panics for some pairs: a proof knows only that the result is a permutation, if the sort returns.
+  With `//lean:on_panic` and a deferred `recover`, the contract or the code can see the slice after a panic in the sort, and the model does not know it.
+  So the following sorts are errors there (#668):
   `sort.Slice`, `sort.SliceStable`, `slices.SortFunc`, `slices.SortStableFunc`, `slices.SortedFunc`, `slices.SortedStableFunc`, and `sort.Sort` and `sort.Stable` with a `Less` method of the package.
   This restriction also applies through calls, methods, interfaces, function variables, formatting and package boundaries.
   Sorts without callbacks and `sort.Sort` on `sort.IntSlice`, `sort.StringSlice` and their reversals remain available.
@@ -1100,6 +1113,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
+  The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
   The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
   go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
@@ -1352,7 +1366,7 @@ These are errors:
 - in the function that calls `recover`: a `recover()` that is not the first thing that the function does (`r := recover()`, `if r := recover(); …`, or on the left of the first condition), a second one, a use of its value other than `r == nil` and `r != nil`, and `recover` in a method, a generic function, a recursive function or a function literal that is not the call of a `defer`;
 - in the function with the `defer`: a `defer` that is not its first statement (other than the returns above), a second `defer`, a deferred function of another package or with `//lean:trusted`, an argument that is not `&err` of a named result or a value with no memory, an argument that reads a named result (it is still zero there), an assignment to a named result that can hold a slice, a map or a pointer, or that has an array whose length the model does not know after a panic (an array of arrays), the heap, a package-level variable that changes, `sync`, and a call of a function of another package;
 - in the function with the `defer`, in one with `//lean:on_panic`, and in a function that these use: another `defer`, except of `Unlock`, `RUnlock` or `Done` of a type of `sync` or of a function that calls `recover`. Go runs the deferred call after a panic too, where it can end the program (`os.Exit`), and the model does not run it;
-- in the function with the `defer`, and in one with `//lean:on_panic`: what `//lean:may_panic` does not permit, because the model can panic there where Go returns. That is a sort with a less function (#668), a recursion (#797) and `time.Unix`. A slice expression can have an upper bound, and the proof shows that it is at most the length: `go_verify_panic` gives it a path of its own.
+- in the function with the `defer`, and in one with `//lean:on_panic`: what `//lean:may_panic` does not permit, because the model can panic there where Go returns: a recursion (#797) and `time.Unix`. Also a sort with a less function (#668), because the model does not know the slice after a panic in the sort. A slice expression can have an upper bound, and the proof shows that it is at most the length: `go_verify_panic` gives it a path of its own.
 
 ## Type switches on a type parameter
 
@@ -1609,8 +1623,16 @@ These models are in `lean/Go2Lean/Sys.lean`.
   They are `opaque` functions of the key or the name, so a proof cannot use a value, and the model gives the same value for the same name.
   This is true if the program does not change its environment or flags (`os.Setenv` does not change what `os.Getenv` gives: see "Files, the environment, flags, loggers and sync.Once").
   `time.Now()` is `nowTime` of a tick, an `opaque` value, so no proof can learn it (see "Time").
+- **Stack addresses.**
+  A direct `runtime.Callers(skip, pc)` takes a fresh input in `GoIO` for the return addresses after the requested skip.
+  The model copies at most `len(pc)` addresses into the writable destination and returns the number copied.
+  It preserves the length and all entries after that prefix, including the whole slice when the count is zero.
+  The proof cannot infer the call stack, the number of available frames or the identity of an address.
+  Use a qualified call, including with a renamed import.
+  An unqualified call through a dot import, a call in a function literal and a destination with unsupported aliases are rejected.
+  `runtime.CallersFrames` is outside this model.
 - **The world of the inputs** (issue #138).
-  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
+  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.Callers`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
   Go can give two values for two calls with the same arguments.
   Their models run in `GoIO`, which is `StateT World GoM`: the world counts the inputs that the program has read, each call takes a new tick, and its value is an `opaque` function of the tick and the arguments.
   So no proof can equate two calls. A function that calls an input, or a function of the program that does, runs in `GoIO` too; its contract is `⦃ fun _ => P ⦄ F args ⦃ fun result _ => Q ⦄`, which holds for each world at the call, and a loop invariant takes the world (`invariant done _w =>`), which no contract names.
@@ -2231,11 +2253,10 @@ def Next : (HeapM Mem) Int64 := do
   A struct with a `String` method is compared by its fields, as the model prints it.
   An `any` is compared by its dynamic type and the value in it: `example.com/m/a.Kind{int(1)}`.
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
-  A type that is an exception makes the Lean or the Go side of the test fail to compile: in `run-diff` for the whole package, in `refute` only if the function has the type.
-  The exceptions are:
-  - a parameter or a result with a struct that holds a struct of a package that the package under test does not import itself;
-  - a parameter that is a struct of another package with an unexported field (Go cannot write it), or a type of an `internal` package that the package under test cannot import;
-  - an instance of a generic struct of another package. As a field of a struct it fails earlier: the generated model does not build, since the generic struct has no `Repr` and `DecidableEq` there.
+  So is an instance of a generic struct (`gen.Box[int]`), and a struct that holds one of a package that the package under test does not import itself.
+  The exceptions are parameters that the Go test cannot write: a struct of another package with an unexported field, and a type of an `internal` package that the package under test cannot import.
+  Another exception, also for a result, is an instance with a type argument that the Lean side has no type for, such as a pointer or a function (`gen.Tag[*T]`).
+  `run-diff` skips a function with one, says why, and tests the others; `refute` gives the reason as an error.
 - `refute` makes and builds the models of the packages that the package imports. `run-diff` does not: it uses the ones that `gen`, `check` or `refute` made and `lake build` built. After a change of an imported package, run `go2lean check` first, or `run-diff` compares the new Go code with the old model of that package.
 - A bounded quantifier in a contract (`0 <= i && i < len(xs) && …`, or `… ==> …` for `forall`) is decidable by `refute` (issue #149).
 
@@ -2334,6 +2355,11 @@ The translator knows:
 - a function that calls itself, with a measure that can read the nodes (see "Recursion").
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
+
+**A `range` over a slice or a map of a node (issue #1754).** Go reads each element from the node at its pass, and the model from a copy before the loop.
+So the body of `for _, x := range p.s` must not write what the loop reads later. It is an error to write an element of the field `s` of a node, through `p` or another pointer, or to call a function that writes the field `s` of a node.
+The body can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
+Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at its pass in the model too.
 
 **The body of a trusted function** (issues #891, #892). The contract of a `//lean:trusted` function is an axiom, with the default frame (below) in it: what the function does not change is the same after the call. go2lean does not translate the body. It reads it, and the bodies of the functions of the program that the body can run, to find what they can change:
 
@@ -2542,6 +2568,8 @@ A body that names `h0` (the heap at the call) is for postconditions only: the de
 A generic function gives a generic definition, with the instances of its constraint.
 The type of the result: `bool` is `Prop`, an integer is `Int`, `[]*T` is a Lean list of addresses (`len` of it in a contract is its length), and Lean infers the others.
 The arguments in a contract are variables, fields, constants, `nil`, `old(…)` of one, or calls of other definitions whose result is not a `bool` or an integer.
+If the parameter is an `any`, the contract puts the argument in it as Go does: `nil`, an integer, a string, a `bool`, an `error`, or a struct or a named type that has [a form in an `any`](#any-and-type-assertions).
+Another value (a slice, a pointer, a float, a value of an error type) is an error there, and so is a value of a type of its own for a parameter that is another interface.
 The code cannot call a `//lean:def` function, and go2lean does not translate its Go body: a contract means the Lean body, and the Go body is for tests.
 The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that the contract calls.
 See `examples/stack` and `spike/heap`.
