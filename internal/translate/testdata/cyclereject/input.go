@@ -205,3 +205,18 @@ func Opassign(x int) bool {
 	*p = b
 	return a.next.next.next == nil
 }
+
+func Second(x int) bool {
+	a := &T{k: 1}
+	b := &T{next: a}
+	a.k, a.next = x, b
+	return a.next.next.next == nil
+}
+
+func TwoNodes(x int) bool {
+	a := &T{k: 1}
+	b := &T{next: a}
+	c := &T{k: x}
+	a.next = &T{l: c, r: b}
+	return a.next.r.next.next == nil
+}
