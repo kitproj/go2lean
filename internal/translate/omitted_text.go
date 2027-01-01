@@ -12,6 +12,7 @@ import (
 // A string of the model has no memory. But unsafe.String(&b[0], len(b)) gives one that
 // changes with b, and the code can put it in a package-level variable, also through a
 // function that is translated (put(s)) or a helper that gives it back (b2s(b)). A
+// function with no body, as one in assembly, can make one too (issue #1790). A
 // //lean:trusted body has its own check (trustedtext.go).
 
 // textMakers are the functions of the package that can give such a string back, and lost is a
@@ -28,6 +29,11 @@ func (t *translator) sharedTexts() *textMakers {
 	}
 	m := &textMakers{gives: map[*types.Func]bool{}}
 	t.texts = m
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		if fd.Body == nil && !docHas(fd.Doc, "//lean:trusted") && holdsText(fn.Type().(*types.Signature).Results()) {
+			m.gives[fn] = true
+		}
+	})
 	bodies := map[*ast.FuncDecl]*bodyFlow{}
 	look := func(fd *ast.FuncDecl, fn *types.Func) (changed bool) {
 		if fd == nil || fd.Body == nil || docHas(fd.Doc, "//lean:trusted") {
@@ -139,7 +145,7 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 				}
 				where := ""
 				if at := t.sharedTexts().lost; at != nil {
-					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe, and go2lean does not see that it stays out of the variable"
+					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe or in assembly, and go2lean does not see that it stays out of the variable"
 				} else if at := t.importerTexts(); at != "" {
 					where = at + " (issue #1532)"
 				} else {
@@ -181,7 +187,7 @@ func (t *translator) mayShareText(m *textMakers, body *ast.BlockStmt) (found boo
 			case *types.Builtin:
 				found = found || o.Name() == "String"
 			case *types.Func:
-				found = found || t.givesShared(m, o)
+				found = found || t.givesShared(m, o) || t.asmWritesText(o)
 			}
 		}
 		if e, ok := n.(ast.Expr); ok && !found {
@@ -191,6 +197,28 @@ func (t *translator) mayShareText(m *textMakers, body *ast.BlockStmt) (found boo
 		return !found
 	})
 	return found
+}
+
+// asmWritesText tells if fn is a function of the package with no body that can write a string
+// through a parameter, or a method of an interface that can be one. A //lean:trusted function
+// with no body has one that calls the assembly (lowerAsm), and its contract does not say whose
+// memory the string has.
+func (t *translator) asmWritesText(fn *types.Func) bool {
+	fn = fn.Origin()
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
+		return slices.ContainsFunc(t.namedMethods(fn.Name()), func(m *types.Func) bool {
+			return !types.IsInterface(m.Type().(*types.Signature).Recv().Type()) && t.asmWritesText(m)
+		})
+	}
+	if fn.Pkg() != t.pkg {
+		return false
+	}
+	fd := t.declOf(fn)
+	return fd != nil && (fd.Body == nil || t.runsAsm(fn)) && slices.ContainsFunc(allParams(sig), func(p *types.Var) bool {
+		// The conversion to an unsafe.Pointer counts itself (textHeader).
+		return textPlace(p.Type(), false) && !isUnsafePointer(p.Type())
+	})
 }
 
 // eachSharedText calls visit for each expression of the body that gives a string, or a value
@@ -223,8 +251,9 @@ func (b *bodyFlow) eachSharedText(m *textMakers, visit func(ast.Expr)) {
 				visit(n)
 			}
 		case *ast.Ident:
-			if fn, ok := t.info.Uses[n].(*types.Func); ok && !calls[n] && t.givesShared(m, fn) && m.lost == nil {
-				m.lost = n // a function value
+			fn, ok := t.info.Uses[n].(*types.Func)
+			if ok && (!calls[n] && t.givesShared(m, fn) || t.asmWritesText(fn)) && m.lost == nil {
+				m.lost = n // a function value, or a place for a string
 			}
 		}
 		return true
