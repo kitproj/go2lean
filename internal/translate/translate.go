@@ -1052,7 +1052,9 @@ type translator struct {
 	regImporters *[]string
 	// outsideUses has each function, and outsideCalls the calls after which the state is
 	// unknown (outsidecode.go).
-	outsideUses  map[*types.Func]*outsideUse
+	outsideUses map[*types.Func]*outsideUse
+	// ifaceAsserts is assertsToInterface, once it is computed.
+	ifaceAsserts *bool
 	outsideCalls map[*ast.CallExpr]bool
 	// unseenCalls has the ones of outsideCalls that are a call of a function value that
 	// go2lean does not see: the result is unknown too (findUnseenCalls).

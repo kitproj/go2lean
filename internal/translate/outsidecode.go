@@ -20,7 +20,9 @@ import (
 // A value is one of the caller if it comes from a parameter, from a node or a package-level
 // variable that changes, or from a place that go2lean does not follow. An interface of the
 // program is a sum of the types that go2lean knows, so it has a value of the caller only if one of
-// these types can. An any is such a sum too, and it can hold an error of the caller.
+// these types can. An any is such a sum too, and it can hold an error of the caller. But code with
+// no model, such as a //lean:trusted body, can assert that error to an interface of the program:
+// then such an interface can have a value of the caller too (assertsToInterface, issue #1885).
 //
 // A function value that the caller gives has a rule of its own (unseencode.go). A function value of
 // the program counts here if its code can run a method of the caller: a function literal or a
@@ -63,7 +65,7 @@ func (t *translator) callerValue(ty types.Type) bool {
 			if isError(ty) || u.NumMethods() == 0 || std && (named == nil || named.Obj().Exported()) {
 				return true
 			}
-			return !std && slices.ContainsFunc(t.sumTypes(u), func(ty types.Type) bool { return walk(ty, false) })
+			return !std && (t.assertsToInterface() || slices.ContainsFunc(t.sumTypes(u), func(ty types.Type) bool { return walk(ty, false) }))
 		case *types.Signature:
 			return true
 		case *types.Pointer:
@@ -97,6 +99,49 @@ func (t *translator) callerValue(ty types.Type) bool {
 	}
 	t.callerValues[ty] = out
 	return out
+}
+
+// assertsToInterface tells if the package, or one of the program that it imports, has a type
+// assertion or a case of a type switch with an interface of the program that has methods.
+func (t *translator) assertsToInterface() bool {
+	if t.ifaceAsserts != nil {
+		return *t.ifaceAsserts
+	}
+	found := false
+	to := func(e ast.Expr) {
+		if e == nil {
+			return // x.(type)
+		}
+		ty := types.Unalias(t.typeOf(e))
+		i, ok := ty.Underlying().(*types.Interface)
+		if !ok || i.NumMethods() == 0 || isError(ty) {
+			return
+		}
+		n, _ := ty.(*types.Named)
+		found = found || n == nil || n.Obj().Pkg() == nil || !isStdPath(n.Obj().Pkg().Path())
+	}
+	for _, f := range t.files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.TypeAssertExpr:
+				to(n.Type)
+			case *ast.TypeSwitchStmt:
+				for _, c := range n.Body.List {
+					for _, e := range c.(*ast.CaseClause).List {
+						if t.info.Types[e].IsType() {
+							to(e)
+						}
+					}
+				}
+			}
+			return !found
+		})
+	}
+	for _, p := range t.programImports() {
+		found = found || t.depModelOfPkg(p).ifaceAsserts
+	}
+	t.ifaceAsserts = &found
+	return found
 }
 
 // sumTypes gives the types of the program that have the methods of i. The names decide. If
@@ -341,7 +386,8 @@ func (b *outsideBody) globalOutside(o *types.Var) bool {
 	switch {
 	case o.Pkg() == t.pkg:
 		_, changes := t.stateVars[o]
-		return changes
+		_, written := t.extWrites[o.Name()]
+		return changes || written // also by another package of the module (issue #721)
 	case t.isDep(o.Pkg()):
 		m := t.depModelOf(o)
 		return m.err != nil || !m.consts[o.Name()]
