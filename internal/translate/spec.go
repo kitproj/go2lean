@@ -259,17 +259,23 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 	return invs, dec
 }
 
-// commentBefore finds the comment group that ends on the line before n.
+// commentBefore finds the comment group that ends on the line before n. The
+// copies of a function (closurearg.go) have the lines of the function, so it is
+// the last one before n in the text.
 func (t *translator) commentBefore(n ast.Node) *ast.CommentGroup {
 	p := t.fset.Position(n.Pos())
 	for _, file := range t.files {
 		if t.fset.Position(file.Pos()).Filename != p.Filename {
 			continue
 		}
+		var last *ast.CommentGroup
 		for _, g := range file.Comments {
-			if t.fset.Position(g.End()).Line == p.Line-1 {
-				return g
+			if g.End() <= n.Pos() && t.fset.Position(g.End()).Line == p.Line-1 {
+				last = g
 			}
+		}
+		if last != nil {
+			return last
 		}
 	}
 	return nil

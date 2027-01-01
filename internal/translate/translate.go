@@ -471,16 +471,14 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		return nil, err
 	}
 	// Function literals that change the variables around them, and that the
-	// code only calls, become functions (closurelift.go).
-	var lifted map[string]*liftedFunc
-	if l := liftClosures(fset, pkg, info, files, srcs); l != nil {
+	// code only calls, become functions (closurelift.go, closurearg.go).
+	pkg, info, files, _, lifted := liftLits(fset, pkg, info, files, srcs, func(files []*ast.File) (*types.Package, *types.Info, error) {
 		liftedInfo := newInfo()
 		liftedConf := conf
 		liftedConf.DisableUnusedImportCheck = true
-		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && l.sameLifted(fset, liftedPkg, liftedInfo, pkg, info) {
-			pkg, info, files, lifted = liftedPkg, liftedInfo, l.files, l.funcs
-		}
-	}
+		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
+		return liftedPkg, liftedInfo, err
+	})
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
