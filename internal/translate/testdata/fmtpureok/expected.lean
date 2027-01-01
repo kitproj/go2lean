@@ -240,38 +240,6 @@ abbrev Pt.String.spec : Prop :=
   ∀ (p : Pt),
     ⦃ True ⦄ Pt.String p ⦃ fun _ => True ⦄
 
-/-- `func (l List) String() string` (input.go:39) -/
-def List.String (l : List) : GoM GoString := do
-  let mut sb : Go2Lean.Builder := {}
-  let mut i : Int64 := 0
-  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
-  while i < l.Items.len
-    invariant done =>
-      (done → ¬ (i < l.Items.len))
-    decreasing ((l.Items.size : Int) - i.toInt).toNat
-  do
-    let r ← Std.builderWriteString sb (← l.Items.get i)
-    sb := r.2.2
-    i := i + 1
-  let n : Int64 := 3
-  let mut i_1 : Int64 := 0
-  while i_1 < n
-    invariant done =>
-      (0 ≤ i_1.toInt ∧ i_1.toInt ≤ n.toInt) ∧
-        (done → ¬ i_1 < n)
-    decreasing (n.toInt - i_1.toInt).toNat
-  do
-    let i_2 : Int64 := i_1
-    i_1 := i_1 + 1
-    let r_1 ← Std.builderFprintf sb (GoString.ofList [37, 100]) [fmtArg "int" i_2]
-    sb := r_1.2.2
-  return (← GoString.concat (Std.builderString sb) (← Std.stringsJoin l.Items (GoString.ofList [44])))
-
-/-- The contract of `String`. -/
-abbrev List.String.spec : Prop :=
-  ∀ (l : List),
-    ⦃ True ⦄ List.String l ⦃ fun _ => True ⦄
-
 /-- `func (r Raw) String() string` (input.go:52) -/
 def Raw.String (r : Raw) : GoM GoString := do
   return (← Std.strconvItoa (← Go2Lean.Utf8.RuneCount r.Buf))

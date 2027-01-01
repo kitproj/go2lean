@@ -96,3 +96,44 @@ func Blocks(n int) {
 	for i := 0; i < n; i++ {
 	}
 }
+
+// The measure has the value of a constant bound.
+//
+//lean:requires len(a) == 4
+//lean:ensures true
+func Array(a [4]int) int {
+	s := 0
+	//lean:invariant 0 <= i
+	for i := 0; i < len(a); i++ {
+		s ^= a[i]
+	}
+	return s
+}
+
+//lean:ensures true
+func Float(n int) {
+	for i := n; i < 1e3; i++ {
+	}
+}
+
+// No contract uses this function, so it is left out, and the package needs no invariant for it.
+func Unused(x []int) int {
+	s := 0
+	for i := 0; i < len(x); i++ {
+		s ^= x[i]
+	}
+	return s
+}
+
+// A contract uses this one.
+//
+//lean:ensures true
+func Uses(x []int) int { return used(len(x)) }
+
+func used(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		s ^= i
+	}
+	return s
+}

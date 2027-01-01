@@ -137,3 +137,9 @@ func SecondLater(b *buf, d *buf) {
 		d.n++
 	}
 }
+
+func MapLen(m map[int]int) {
+	for i := 0; i < len(m); i++ {
+		m[i] = 1
+	}
+}

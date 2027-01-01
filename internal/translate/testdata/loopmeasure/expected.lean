@@ -189,4 +189,70 @@ abbrev Blocks.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Blocks n ⦃ fun _ => True; fun e => e = .blocked ⦄
 
+/-- `func Array(a [4]int) int` (input.go:104) -/
+def Array (a : (Slice Int64)) : GoM Int64 := do
+  let mut s : Int64 := 0
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < 4
+    invariant done =>
+      (0 ≤ i.toInt) ∧
+        (done → ¬ (i < 4))
+    decreasing (4 - i.toInt).toNat
+  do
+    s := s ^^^ (← a.get i)
+    i := i + 1
+  return s
+
+/-- The contract of `Array`. -/
+abbrev Array.spec : Prop :=
+  ∀ (a : (Slice Int64)),
+    ⦃ (a.size : Int) = 4 ⦄ Array a ⦃ fun _ => True ⦄
+
+/-- `func Float(n int)` (input.go:114) -/
+def Float' (n : Int64) : GoM Unit := do
+  let mut i : Int64 := n
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < 1000
+    invariant done =>
+      (done → ¬ (i < 1000))
+    decreasing (1000 - i.toInt).toNat
+  do
+    pure ()
+    i := i + 1
+  pure ()
+
+/-- The contract of `Float`. -/
+abbrev Float'.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ Float' n ⦃ fun _ => True ⦄
+
+/-- `func used(n int) int` (input.go:133) -/
+def used (n : Int64) : GoM Int64 := do
+  let mut s : Int64 := 0
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < n
+    invariant done =>
+      (done → ¬ (i < n))
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    s := s ^^^ i
+    i := i + 1
+  return s
+
+/-- The contract of `used`. -/
+abbrev used.spec : Prop :=
+  ∀ (n : Int64),
+    ⦃ True ⦄ used n ⦃ fun _ => True ⦄
+
+/-- `func Uses(x []int) int` (input.go:131) -/
+def Uses (x : (Slice Int64)) : GoM Int64 := do
+  return (← used x.len)
+
+/-- The contract of `Uses`. -/
+abbrev Uses.spec : Prop :=
+  ∀ (x : (Slice Int64)),
+    ⦃ True ⦄ Uses x ⦃ fun _ => True ⦄
+
 end loopmeasure

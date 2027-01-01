@@ -2,6 +2,7 @@ package translate
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 )
@@ -10,11 +11,15 @@ import (
 // the text of a contract: for for …; i < e; i++ it is e - i. Lean proves it, as one that the user
 // writes, so a wrong one gives a proof that fails, and not a false proof.
 //
-// It gives "" if the proof would need an invariant that go2lean does not know: if the body can
+// It gives "" in a declaration that no contract uses, if the package has contracts: such a
+// declaration is left out if it does not translate. With a measure it would translate, and a
+// package that passes check would then need an invariant for a loop that nobody asked about.
+//
+// It also gives "" if the proof would need an invariant that go2lean does not know: if the body can
 // change i or something that e reads, or if e is not simple.
 func (t *translator) defaultMeasure(n ast.Node) string {
 	fs, ok := n.(*ast.ForStmt)
-	if !ok || fs.Cond == nil {
+	if !ok || fs.Cond == nil || t.cur != nil && t.scope.skippable(t.objOf(t.cur)) {
 		return ""
 	}
 	cond, ok := ast.Unparen(fs.Cond).(*ast.BinaryExpr)
@@ -34,7 +39,12 @@ func (t *translator) defaultMeasure(n ast.Node) string {
 	if !t.simpleBound(cond.Y, reads) || t.changesIn(fs.Body, reads) {
 		return ""
 	}
-	e := "(" + types.ExprString(cond.Y) + ")"
+	text := types.ExprString(cond.Y)
+	if v := t.info.Types[cond.Y].Value; v != nil {
+		// The condition of the model has the value, also for the len of an array.
+		text = constant.ToInt(v).ExactString()
+	}
+	e := "(" + text + ")"
 	switch {
 	case post.Tok == token.INC && cond.Op == token.LSS:
 		return e + " - " + i.Name
@@ -48,8 +58,8 @@ func (t *translator) defaultMeasure(n ast.Node) string {
 	return ""
 }
 
-// simpleBound tells if e is a constant, a variable, a field, len of one, or a sum or a
-// difference of these, and adds the variables in it to reads. The variable of the loop is not
+// simpleBound tells if e is a constant, a variable, a field, len of one that is not a map (a
+// proof does not know how a map grows), or a sum or a difference of these, and adds the variables in it to reads. The variable of the loop is not
 // permitted.
 func (t *translator) simpleBound(e ast.Expr, reads map[types.Object]bool) bool {
 	e = ast.Unparen(e)
@@ -69,6 +79,11 @@ func (t *translator) simpleBound(e ast.Expr, reads map[types.Object]bool) bool {
 		return sel != nil && sel.Kind() == types.FieldVal && t.simpleBound(e.X, reads)
 	case *ast.CallExpr:
 		id, ok := ast.Unparen(e.Fun).(*ast.Ident)
+		if len(e.Args) == 1 {
+			if _, isMap := underlying(t.info.TypeOf(e.Args[0])).(*types.Map); isMap {
+				return false
+			}
+		}
 		return ok && id.Name == "len" && t.info.Types[id].IsBuiltin() && len(e.Args) == 1 && t.simpleBound(e.Args[0], reads)
 	case *ast.BinaryExpr:
 		return (e.Op == token.ADD || e.Op == token.SUB) && t.simpleBound(e.X, reads) && t.simpleBound(e.Y, reads)

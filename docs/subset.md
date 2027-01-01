@@ -1546,11 +1546,16 @@ A `for` loop needs a `//lean:decreases` line, but go2lean supplies the measure o
 | `for …; i > e; i--` | `i - e` |
 | `for …; i >= e; i--` | `i - e + 1` |
 
-Here `e` is a constant, a variable, a field, the `len` of one, or a sum or a difference of these.
+Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
 Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
 A write of an element (`x[i] = 0`) does not change `len(x)`.
 A variable of the package in `e` is not permitted, because another function can change it.
 The model has a comment at such a loop, and a `//lean:decreases` line before the loop replaces the measure.
+If a call in the body gets the slice of the bound and writes it (`for i := 0; i < len(x); i++ { g(x) }`), the proof needs an invariant that says what `len(x)` is, also with a line of your own.
+
+In a package with contracts, this is so only for the code that a contract uses.
+Other code with such a loop is left out of the model, as before, so that a new version of go2lean does not ask you for an invariant there.
+A `//lean:` line in the doc comment of the function, or a `//lean:decreases` line before the loop, puts it into the model.
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. At a `break` it already counts the pass that breaks: with `s++` at the end of the body, `s == iterations()` is false there, because `iterations()` is `s+1`.
 
