@@ -400,6 +400,12 @@ types in `no` (the name, and if it is a pointer). -/
 @[simp, go_simp] def Err.implements (no : List (String × Bool)) (iface : String) (e : Err) : Bool :=
   if e.notIn no then false else Err.dynImplements iface e
 
+/-- The dynamic type of the error is one of `yes` (the name, and if it is a
+pointer): an error type of the package. -/
+@[simp, go_simp] def Err.isOf (yes : List (String × Bool)) : Err → Bool
+  | .val ty p _ _ _ _ => yes.contains (ty, p)
+  | _ => false
+
 /-- Go `errors.As(err, &target)` for a target of an error type `α` of a
 package (`ptr` false), or of the type `*α` (`ptr` true): the first error of
 that type in the walk, or `none` (Go then does not change the target). -/
