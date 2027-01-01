@@ -159,7 +159,7 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "UInt64", true
 		}
-	case "reflect.StructTag":
+	case "reflect.StructTag", "encoding/json.Number":
 		if !ptr {
 			return "GoString", true
 		}
@@ -686,6 +686,18 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	}
 	rpath, rname, _ := sysNamed(sig.Recv().Type())
 	switch rpath + "." + rname + "." + name {
+	case "encoding/json.Number.Int64", "encoding/json.Number.Float64":
+		s := t.info.Selections[sel]
+		if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || !types.Identical(s.Recv(), sig.Recv().Type()) {
+			return t.unsupported(c, "json.Number."+name+" requires a direct value receiver"), sysValue, true
+		}
+		// encoding/json/decode.go passes the literal bytes to strconv,
+		// including for strings that are not valid JSON numbers.
+		n := atom(f.value(sel.X))
+		if name == "Int64" {
+			return "Std.strconvParseInt " + n + " 10 64", sysValue, true
+		}
+		return "Std.strconvParseFloat " + n + " 64", sysValue, true
 	case "net/netip.Addr.IsValid", "net/netip.Addr.Unmap", "net/netip.Addr.WithZone", "net/netip.Addr.String", "net/netip.Prefix.Contains":
 		s := t.info.Selections[sel]
 		if len(s.Index()) != 1 || !isNetipValue(s.Recv()) {

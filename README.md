@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.27%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 10% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,13 +164,13 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,942 of 6,133 calls to the standard library (64.27%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 For the Multi-package programs bar: in the same 25 modules, 783 functions use another package of their own module, and 81 of them translate (10.3%). 75 of the 81 are in one module, `gods`. Another 197 don't translate, although everything that they name from the other package has a model. Until 1 January 2027 this bar was an estimate of 45%. We lowered it because no count of functions supports that: 45.2% is the share of the 2,960 uses of another package whose declaration has a model (1,339), and such a use can be only the name of a type, in a function that doesn't translate. The count doesn't cover `refute` and `run-diff` across packages. Only the progress number and the way we measure it changed: the target is still 80%, and go2lean translates no less than before.
 
-Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 23ae6f66), and we show the count here and not in the bar:
+Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 4c2ea651), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 72.6%. Of the 1,119 functions that only this area can stop, 813 translate. Of all 4,578 functions with a pointer, a slice or a map, 17.7% translate. Here a function counts if go2lean has no error for it, its types and its variables, so it can still call one that does not translate: in `gods`, 194 of the 230 that count are in the model. The Multi-package bar above counts only those in the model. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 688 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Three of them are refused so, by [#1557](https://github.com/kitproj/go2lean/pull/1557). No other one is lost, and 128 others are new. An earlier text here had 1,538 functions and 33.6%: that count had functions with a type that go2lean refuses, and these never translated ([#746](https://github.com/kitproj/go2lean/issues/746)).
+- **Pointers and shared state:** the model has 738 of the 4,578 functions with a pointer, a slice or a map: 16.1%. At commit a6b0ce7 it was 486, and none of them is lost since then. A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 80.0% (738 of 922), so it has just reached its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,656 of the 4,578, so the share was higher at a6b0ce7, 83.0%, with 252 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -513,6 +513,8 @@ Supported:
 - `os` (including `Chdir`, `Chmod`, `RemoveAll` and `MkdirTemp` with an opaque error)
 
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
+
+- `json.Number.Int64` and `Float64` on direct values, with an opaque floating-point result
 
 - [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
 
