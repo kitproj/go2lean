@@ -281,6 +281,9 @@ func heapInputWhy1(n *types.Named, visiting map[*types.TypeName]bool) string {
 		return ""
 	}
 	visiting[n.Obj()] = true
+	if translate.IsCopiedNode(n.Obj()) {
+		return fmt.Sprintf("the node %s is a copy of one of another package, which the test cannot make or print", n.Obj().Name())
+	}
 	st := cellStruct(n)
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)

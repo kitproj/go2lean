@@ -50,7 +50,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. `new(x)` of a value (Go 1.26) is an error, in sequential and concurrent code: use `v := x` and `&v`, or `&T{…}`. |
 | Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` (also a constraint of your own that lists the same types) | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A `comparable` or `cmp.Ordered` type parameter that gets a float or an interface in the package, also in code that is left out of the model, is an error (issue #1778). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string`; a type argument with a float is an error. A type argument that is a fixed array (`[2]byte`, a named array, or an array of arrays) is an error too: the generic code takes the zero value of `T` (`var z T`, `make([]T, n)`, a missing key of a map) from `Inhabited T`, whose `default` for a Lean slice has no element (issue #388). A struct with an array field is fine: its `Inhabited` instance is the zero value `{}`. A union of integer types, `[T uint16 \| int32]`, is a constraint of a generic struct too: the struct, its methods and the functions that have one in the signature are translated once, with `[DecidableEq T] [GoInteger T]`. In them, a value of `T` can be moved, compared with `==`, converted (`int(x)`, `T(i)`) and used as an index, and a constant can be a `T`. Arithmetic, `<`, `min` and a call of a function that is translated once for each type are errors. In a contract, a `T` is its integer, `GoInteger.toGoInt x`. A proof does not know its range: `Go2Lean.toInt_conv` gives the value of `int(x)` from a bound in the contract. For code that depends on `T`, see "Type switches on a type parameter" below. |
-| Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. The interface is an error if code of the package that is left out of the model (or a `//lean:trusted` body, for a function that it calls) gives it another value: a pointer, a slice, or `x.(I)` of an `any` (issue #1768). An interface that embeds others (`interface { Reader; Closer }`) has the methods of all of them, a call dispatches on the interface of the value, and a value of such an interface is a `Reader` (`var r Reader = rc`) by a match on its cases (issue #342). An interface that no struct implements has the case `nil` only (issue #339). A value with no case (a pointer, a generic struct, a named type that is not a struct, a value of another package) is an error where the code converts it to the interface. go2lean does not see that conversion in the body of a `//lean:trusted` function, so such a function cannot give an interface of the package or an `any` to the translated code (issue #867): see `//lean:trusted` below. A value given as an interface of another package is an error too. A call of a method of an interface of another package (`dep.New().M()`) needs a function in that package that calls the method through the same interface; else it is an error (issue #1856). |
+| Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. The interface is an error if code of the package that is left out of the model (or a `//lean:trusted` body, for a function that it calls) gives it another value: a pointer, a slice, or `x.(I)` of an `any` (issue #1768). An interface that embeds others (`interface { Reader; Closer }`) has the methods of all of them, a call dispatches on the interface of the value, and a value of such an interface is a `Reader` (`var r Reader = rc`) by a match on its cases (issue #342). An interface that no struct implements has the case `nil` only (issue #339). A function that calls a method through the interface is left out if the package leaves out that method of one of the structs (issue #1879). A value with no case (a pointer, a generic struct, a named type that is not a struct, a value of another package) is an error where the code converts it to the interface. go2lean does not see that conversion in the body of a `//lean:trusted` function, so such a function cannot give an interface of the package or an `any` to the translated code (issue #867): see `//lean:trusted` below. A value given as an interface of another package is an error too. A call of a method of an interface of another package (`dep.New().M()`) needs a function in that package that calls the method through the same interface; else it is an error (issue #1856). |
 | `nil` for a pointer, a map, a slice, an error, a function value, an interface of the package and `any`; `== nil` and `!= nil` on a pointer, a map, an error, a function value, an interface of the package and `any`, and on a slice (exact where the code shows what an empty one is, else an input) | See "Nil" below. |
 | `struct{}` and `struct{}{}`, also in `map[K]struct{}`, `[]struct{}` and `chan struct{}` (in `//lean:system`) | `Unit`, which has one value. A `struct{}` as an `any` (and so an argument of `fmt`), and an array of them in `==`, are errors, as is each other struct type with no name (issue #928). |
 | Values of type `any` (basic types, structs and named types of the package, errors), `x.(T)`, `v, ok := x.(T)` and `switch v := x.(type)` on `any` and on `error`, and on `any` to an interface (`x.(Shape)`, `_, ok := x.(fmt.Stringer)`) | See "Any and type assertions" below. |
@@ -227,6 +227,17 @@ The checks above follow the locals. A value that goes into another place makes a
 The value can be a slice, a map, a pointer, or a struct or an array value with one in it.
 A store is an error if the value can share memory with a place that lives on: a parameter, a field, an element, `*p`, a variable of the package, a local that is read after the store, or the result of a call that can share the memory of an argument (`u.items = t.Items()`).
 This is so in a function that writes memory behind a slice, a map or a pointer (a store into a field of a pointer is such a write); a store into a variable of the package or a channel is an error in any function.
+
+**A node that reaches itself (issue #1877).** In the value model a pointer is the one owner of what it points to, so a node cannot reach itself.
+`b := &T{next: a}; a.next = b` is an error, also if nothing uses `b` later.
+So is each assignment to memory of `a` of a value through which the code can reach `a`: `a.next = f(b)`, `a.next = &T{next: b}`, `a.next = xs[0]`, `*a = *b`.
+A store of a part that is below `a` is fine (`a.next = b.next.next`, where `b.next` is `a`).
+In an assignment of two or more values, each value counts: `a.next, c.next = c, b`, where `b.next` is `a`, makes a cycle too.
+For nodes with a cycle, mark the type with `//lean:heap`.
+
+**Two targets for one memory (issue #1887).** In an assignment of two or more values, one target can keep a slice, a map or a pointer while another target writes its memory: `a.next, c.k = c, 9`, `r, s[0] = s, 7`.
+In Go `a.next.k` is 9. This is an error: use two statements, `c.k = 9` and then `a.next = c`.
+A swap (`a.next, b.next = b.next, a.next`) is fine, as no target writes memory behind the other value.
 
 **Memory that a new local holds (issue #1572).**
 A function can take a slice or a map out of its parameter and write it through a new local:
@@ -1508,7 +1519,7 @@ These are errors:
 - in the function with the `defer`: a `defer` that is not its first statement (other than the returns above), a second `defer`, a deferred function of another package or with `//lean:trusted`, an argument that is not `&err` of a named result or a value with no memory, an argument that reads a named result (it is still zero there), an assignment to a named result that can hold a slice, a map or a pointer, or that has an array whose length the model does not know after a panic (an array of arrays), the heap, a package-level variable that changes, `sync`, and a call of a function of another package;
 - in the function with the `defer`, in one with `//lean:on_panic`, and in a function that these use: another `defer`, except of `Unlock`, `RUnlock` or `Done` of a type of `sync` or of a function that calls `recover`. Go runs the deferred call after a panic too, where it can end the program (`os.Exit`), and the model does not run it;
 - in the function with the `defer`, and in one with `//lean:on_panic`: what `//lean:may_panic` does not permit, because the model can panic there where Go returns: a recursion (#797) and `time.Unix`. Also a sort with a less function (#668), because the model does not know the slice after a panic in the sort. A slice expression can have an upper bound, and the proof shows that it is at most the length: `go_verify_panic` gives it a path of its own.
-- in the function with the `defer`, in one with `//lean:on_panic` or `//lean:may_panic`, and in a function that these use: an operand that can panic to the left of a call that need not return, such as `p.n + f()`, `f(s[0], g())`, `x, y = p.n, f()`, and `p.next.n = f()` with a `//lean:heap` node (#1855). Go runs the call first, and the model goes from left to right, so the model can panic where Go ends the program or does not end. Put the operand or the call in a statement of its own. With `//lean:may_block` and only `//lean:may_panic`, it is permitted: the contract does not say that the function ends. A call need not return if it reaches `os.Exit`, `log.Fatal`, `flag.Parse`, a `for` loop other than a `range` of a value or a number, a recursion, a function of `sync`, a channel operation, a function value, or a `//lean:trusted` function with a `requires` or a `may_panic` line.
+- in the function with the `defer`, in one with `//lean:on_panic` or `//lean:may_panic`, and in a function that these use: an operand that can panic to the left of a call that need not return, such as `p.n + f()`, `f(s[0], g())`, `x, y = p.n, f()`, and `p.next.n = f()` with a `//lean:heap` node (#1855). Go runs the call first, and the model goes from left to right, so the model can panic where Go ends the program or does not end. Put the operand or the call in a statement of its own. With `//lean:may_block` and only `//lean:may_panic`, it is permitted: the contract does not say that the function ends. A call need not return if it reaches `os.Exit`, `log.Fatal`, `flag.Parse`, a `for` loop other than a `range` of a value or a number and `for i := a; i < b; i++` (or `i > b; i--`) where `b` has only constants, local integers and lengths of local variables that the function does not change, a recursion, a function of `sync`, a channel operation, a function value, or a `//lean:trusted` function with a `requires` or a `may_panic` line. `time.Sleep` and a read of a file or of `os.Stdin` count as calls that return, as their models assume.
 
 ## Type switches on a type parameter
 
@@ -2499,7 +2510,7 @@ The rules, so that the model is the same as Go:
   The caller’s `Mem` has one slot for each reachable store or variable, even when multiple imports reach it, and one world for all calls.
   The arguments and results follow the rules of a call with no state: a slice, a map or a pointer that the function writes comes back, and two names for one memory are an error.
   Two copies of a struct with the same nodes are fine (`b := *a; b.SetFirst(7)`, and then `a.First()` is 7): the nodes are in the store of their package.
-  The importer cannot have a node itself (issue #1785, see "The translator rejects" under `//lean:heap`), so a contract here cannot name one: put what the callers need in the contract of the method.
+  The importer can have a node itself only if go2lean can copy it, see ["The nodes of another package"](#the-nodes-of-another-package) (issue #1785). If it cannot, put what the callers need in the contract of the method.
   The default frame of a function says nothing about the state of another package, and neither does the axiom of a `//lean:trusted` one. A loop that calls no function of another package keeps that state in its invariant.
   Direct access to imported variables, generic functions and methods, a method as a value, a call in a function literal, and deferred or concurrent heap calls are rejected.
   For packages that own or import this state, initialization cannot call functions or refer to imported state.
@@ -2805,7 +2816,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct (for a generic type see "A generic node" below),
-- a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
+- a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes, if go2lean cannot copy them (see ["The nodes of another package"](#the-nodes-of-another-package)).
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
 - a field of a marked type that is a value of a marked type (other than a node that the code only uses by its address and its fields, see ["A node in a node"](#a-node-in-a-node) below), an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`); a `time.Time`, a `time.Duration`, a `time.Month` and a `time.Weekday` are fine, as the model of each is a plain value, and a `time.Time` has no location in it,
@@ -2913,6 +2924,48 @@ A contract cannot compare the nodes themselves (`l.root == m.root`).
 
 `run-diff` and `refute` do not make such a list, so they skip a function that gets one.
 A function that makes it itself runs.
+
+### The nodes of another package
+
+A package can use the `//lean:heap` nodes of another package of its module, as a cache uses the list of a package `internal` (issue #1850):
+
+```go
+type Cache struct {
+	l *internal.List
+}
+
+func New() *Cache { return &Cache{l: internal.NewList()} }
+```
+
+go2lean copies the nodes into the importer before the translation.
+The model of the cache has the types `internal_List` and `internal_Node` and the function `internal_NewList`, and its state has their stores.
+The copy has the marked types, all their methods, and the functions that use a marked type and that the importer calls.
+Each importer has a copy of its own, with its own proofs: the proofs in `internal` say nothing about it.
+
+It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value.
+After the copy, go2lean checks that each name and each expression means what it did before.
+
+The node stays an error, with the reason, if
+
+- another type of its package has a marked type in it;
+- a package-level variable of its package or of the importer can have a node in it, also in an `any`, an interface or a function: then other code can write the node, and the copy does not see it;
+- the importer or a copied function converts a pointer to or from a node (#1730), or a node type has an `Error` method;
+- a copied declaration uses another name of its package, such as a variable, a constant, a type that is not marked, or a function that has no node, or uses `reflect`, `runtime` or `unsafe`;
+- a copied function has a `//lean:` line other than `requires`, `ensures`, `invariant`, `decreases` and `may_panic`, or a contract with a name that one of the two packages declares;
+- a struct embeds the node;
+- a file of its package has a Go version of its own;
+- the importer has a node that it got from a third package: Go has one type there, and the copies are two.
+
+A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
+But only one package of those in its model can have a copy of the nodes of a package.
+With two, a caller could give both the same node, and the model would have two, so that is an error.
+
+A `//lean:trusted` function can call code that has no model.
+So if a program with a copy has one, no other package of it can use these nodes, or have a package-level variable that can have one in it (also an `any`, an interface or a function).
+Packages here are those that the checked one imports, directly or not, also those that only a trusted body names, and not the standard library.
+
+`run-diff` and `refute` do not make such a node, so they skip a function that gets or returns one.
+A function that makes it itself runs: Go uses the real package, and the model the copy.
 
 ### An any in a node
 
@@ -3185,6 +3238,13 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   They panic if `l` is nil, after Go computes the arguments.
   Go can read `t.l` in `t.l.Print(t.set())` before or after the call, so this is an error if `t.l` is shared memory: give one of them to a variable first.
   Errors: the other methods, a method value, `go l.Print(x)`, `defer l.Print(x)`, a `log.Logger` that is not behind a pointer, `&log.Logger{}`, and a logger in `//lean:always`.
+- **Waits for a time in a concurrent program** (issue #710): `time.Sleep(d)`, also in a `defer`, and `<-time.After(d)` as statements, and `case <-time.After(d):` in a `select`.
+  The model has no real time: each wait can end at any moment after it starts, also before a shorter one that started earlier.
+  So the model has each schedule of Go, and more: a proof covers each duration, and go2lean can report a panic or a race that the durations make unlikely in Go.
+  A wait gives no order: `x = 1` in a goroutine and a read of `x` after a `time.Sleep` is a data race, as in Go.
+  A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
+  go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
+  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.AfterFunc`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;

@@ -27,6 +27,7 @@ The exit status is 1 if a module fails: a proof, the axiom check, a difference i
 |---|---|
 | `module.txt` | `path@version` |
 | `goflags.txt` | Only if the proofs are for one build of the module: the `-tags` flag of it. Each public claim must name the tag |
+| `package.txt` | Only if the proofs are for a package that is not at the root of the module: its directory |
 | `contracts.patch` | The `//lean:` contracts, as a patch over the pinned version: comment lines only |
 | `proofs.lean` | The proof file, with the proofs written by hand. (Not named `*_proofs.lean`, so that the axiom check of this repository does not take it as a proof of an example.) |
 | `probes.txt` | Inputs for `refute`, one call on each line, for the paths that the random inputs of `run-diff` do not reach |
@@ -49,9 +50,10 @@ The rules are those of #255: the library's code is not changed; `//lean:trusted`
 | [`dustin/go-humanize`](go-humanize/README.md) | v1.1.0 | `ParseBytes` never panics, up to 2^60 bytes: **proved**. It round-trips on whole units: **proved** (no claim on a decimal point) | both proved |
 | [`cespare/xxhash`](cespare-xxhash/README.md) | v2.3.0, **only with `-tags=purego`** | `Sum64` never panics: **proved**. `Sum64(b)` is the XXH64 hash of `b` with seed 0: **proved**. Nothing about the assembly, which amd64 and arm64 use without the tag | both proved, for the `purego` build |
 | [`joho/godotenv`](joho-godotenv/README.md) | v1.5.1 | `UnmarshalBytes` never panics and always ends: **proved** up to 2^60 bytes, **with one exception**: a value of 2^63 bytes or more, which only an input with a `$` or a `\` can ask for (memory is not modelled). A simple line `K=V` gives the map `{K: V}`: **proved** (no claim about the error) | both proved, the first with an exception |
+| [`hashicorp/golang-lru`](golang-lru/README.md) | v2.0.7, **the package `simplelru`** | It is safe and bounded: **proved** for a size from 1 to 2^62 - 1 (also in `Resize`), a nil callback and one goroutine. It is an LRU cache: **proved** for the same. Nothing about `Purge`, the root package with its lock, or keys with a float or an interface | only for `simplelru`: both proved. Not counted in the 20 until the maintainer says so ([#1602](https://github.com/kitproj/go2lean/issues/1602)) |
 | `spf13/pflag` | | parsing never panics; the last value of a flag wins | not started |
 | [`tidwall/gjson`](tidwall-gjson/README.md) | v1.21.3 | `ValidBytes` never panics and always ends, up to 1 MB (2^20 bytes): **proved**. It is true exactly for the JSON texts of RFC 8259: **proved** for the same inputs (it does not check UTF-8). Nothing about `Valid` or `Get` | both proved, for up to 1 MB |
 
 [demand/ranking.md](demand/ranking.md) lists what the headline functions of these libraries, and of the ones to come, still need from the standard library.
 
-Limits of the script: one package at the root of the module; the comment check reads the lines of the patch, so a `//` line inside a raw string literal would pass it (none of the patches has one). The nightly corpus workflow runs this check.
+Limits of the script: one package of the module; the comment check reads the lines of the patch, so a `//` line inside a raw string literal would pass it (none of the patches has one). The nightly corpus workflow runs this check.
