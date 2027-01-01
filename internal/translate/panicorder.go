@@ -34,6 +34,9 @@ func (f *funcCtx) checkPanicOrder() {
 	if with == "" {
 		return
 	}
+	if t.readsAfterPanic(f.fd) == "" && docHas(f.fd.Doc, mayBlockDirective) {
+		return // the contract permits an exit, and a call that does not end
+	}
 	t.orderTainted()
 	const why = "Go runs the call before the operand panics, and the model does not, so a contract could be proved of a call that ends the program or does not end (issue #1855)"
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {

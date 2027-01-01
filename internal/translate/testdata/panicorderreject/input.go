@@ -157,3 +157,9 @@ func Node(p *N) { p.next.n = stop() }
 
 //lean:on_panic true
 func NodeElement(p *N) { p.next.s[0] = stop() }
+
+// A wait is permitted, and //lean:on_panic does not permit an exit.
+//
+//lean:may_block
+//lean:on_panic true
+func Waits(s []int) int { return s[0] + stop() }

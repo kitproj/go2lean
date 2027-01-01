@@ -42,3 +42,7 @@ input.go:156:19: unsupported: the operand p.next can panic, and the call in stop
     Put the operand or the call in a statement of its own before this one
 input.go:159:26: unsupported: the operand p.next.s can panic, and the call in stop() need not return: Go runs the call before the operand panics, and the model does not, so a contract could be proved of a call that ends the program or does not end (issue #1855)
     Put the operand or the call in a statement of its own before this one
+input.go:165:1: //lean:may_block and //lean:on_panic on Waits: the model can wait at a call where Go panics first, so it does not show that the condition is true at each panic. Use //lean:may_panic
+input.go:165:1: //lean:may_block on Waits, which has no loop of its own without a //lean:decreases, and calls no function with the directive. Remove it: it only makes the contract weaker
+input.go:165:34: unsupported: the operand s[0] can panic, and the call in stop() need not return: Go runs the call before the operand panics, and the model does not, so a contract could be proved of a call that ends the program or does not end (issue #1855)
+    Put the operand or the call in a statement of its own before this one
