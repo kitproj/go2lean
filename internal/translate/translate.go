@@ -704,6 +704,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	t.rewriteAliases()
 	// A range over slices.All(s) and the like is the loop over s (seqrange.go).
 	t.rewriteSeqRanges()
+	t.rewriteDepFuncs()
 	return t, nil
 }
 
