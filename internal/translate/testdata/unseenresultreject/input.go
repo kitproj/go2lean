@@ -80,3 +80,12 @@ func Range(n *Node, f func(int) int) int {
 	}
 	return r
 }
+
+// FuncArg gives a function, which the function can keep.
+//
+//lean:may_panic
+//lean:ensures true
+func FuncArg(n *Node, f func(func(int) int) int) int {
+	n.N = f(func(x int) int { return x })
+	return n.N
+}

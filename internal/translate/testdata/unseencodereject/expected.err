@@ -10,7 +10,7 @@ input.go:87:46: unsupported: a call that can run a function value that go2lean d
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
 input.go:110:45: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
-input.go:114:67: unsupported: a call that can run a method of a value of the caller, in a function that uses the heap or a package-level variable that changes, in a function literal: the method can write them, and the model takes them as unknown only after a call in the body (issue #1161)
+input.go:114:67: unsupported: a call of a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes, in a function literal: the function can write them, and the model takes them as unknown only after a call in the body (issue #1566)
     Make the call in the function itself.
 input.go:118:49: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
@@ -45,7 +45,7 @@ input.go:164:37: unsupported: a bufio.Scanner method on a Scanner that is not a 
 input.go:170:2: bufio.Scanner.Split has no model in go2lean dev
     Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/45
-input.go:170:65: unsupported: a call that can run a method of a value of the caller, in a function that uses the heap or a package-level variable that changes, in a function literal: the method can write them, and the model takes them as unknown only after a call in the body (issue #1161)
+input.go:170:65: unsupported: a call of a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes, in a function literal: the function can write them, and the model takes them as unknown only after a call in the body (issue #1566)
     Make the call in the function itself.
 input.go:171:6: unsupported: a bufio.Scanner method on a Scanner whose method value, field or method is not one that the model has (a copy of the pointer)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
