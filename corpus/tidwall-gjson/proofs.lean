@@ -3136,4 +3136,24 @@ theorem isSafePathKeyChar.correct : isSafePathKeyChar.spec := by
   go_verify [isSafePathKeyChar]
 go_spec isSafePathKeyChar.correct
 
+theorem modReverse_ForEachFunc.correct : modReverse_ForEachFunc.spec := by
+  intro values arg1 value
+  go_verify [modReverse_ForEachFunc]
+go_spec modReverse_ForEachFunc.correct
+
+theorem modReverse_ForEachFunc2.correct : modReverse_ForEachFunc2.spec := by
+  intro keyValues key value
+  go_verify [modReverse_ForEachFunc2]
+go_spec modReverse_ForEachFunc2.correct
+
+theorem modKeys_ForEachFunc.correct : modKeys_ForEachFunc.spec := by
+  intro obj out i key arg4
+  go_verify [modKeys_ForEachFunc]
+go_spec modKeys_ForEachFunc.correct
+
+theorem modValues_ForEachFunc.correct : modValues_ForEachFunc.spec := by
+  intro out i arg2 value
+  go_verify [modValues_ForEachFunc]
+go_spec modValues_ForEachFunc.correct
+
 end gjson
