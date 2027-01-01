@@ -353,7 +353,8 @@
             "github.com/acme/lib.Point"
           ]
         }
-      ]
+      ],
+      "leftOut": []
     },
     {
       "dir": "./greet",
@@ -380,7 +381,8 @@
             "os.Hostname"
           ]
         }
-      ]
+      ],
+      "leftOut": []
     },
     {
       "dir": "./shapes",
@@ -395,6 +397,9 @@
           "reason": "os.Getppid",
           "count": 1,
           "reasons": [
+            "os.Getppid"
+          ],
+          "callReasons": [
             "os.Getppid"
           ]
         },
@@ -418,7 +423,8 @@
             "os.Getpid"
           ]
         }
-      ]
+      ],
+      "leftOut": []
     },
     {
       "dir": "./shared",
@@ -554,7 +560,8 @@
             "a slice expression in a function that writes a slice (the copy and the slice share memory)"
           ]
         }
-      ]
+      ],
+      "leftOut": []
     }
   ]
 }
