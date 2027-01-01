@@ -15,11 +15,10 @@ import (
 // function with no body, as one in assembly, can make one too (issue #1790). A
 // //lean:trusted body has its own check (trustedtext.go).
 
-// textMakers are the functions of the package that can give such a string back (asm are the ones
-// with no body), and lost is a place that can put one where go2lean does not follow it, or nil.
+// textMakers are the functions of the package that can give such a string back, and lost is a
+// place that can put one where go2lean does not follow it, or nil.
 type textMakers struct {
 	gives map[*types.Func]bool
-	asm   map[*types.Func]bool
 	lost  ast.Node
 }
 
@@ -28,14 +27,13 @@ func (t *translator) sharedTexts() *textMakers {
 	if t.texts != nil {
 		return t.texts
 	}
-	m := &textMakers{gives: map[*types.Func]bool{}, asm: map[*types.Func]bool{}}
+	m := &textMakers{gives: map[*types.Func]bool{}}
 	t.texts = m
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 		if fd.Body == nil && !docHas(fd.Doc, "//lean:trusted") && holdsText(fn.Type().(*types.Signature).Results()) {
-			m.gives[fn], m.asm[fn] = true, true
+			m.gives[fn] = true
 		}
 	})
-	m.lost = t.asmValue(m)
 	bodies := map[*ast.FuncDecl]*bodyFlow{}
 	look := func(fd *ast.FuncDecl, fn *types.Func) (changed bool) {
 		if fd == nil || fd.Body == nil || docHas(fd.Doc, "//lean:trusted") {
@@ -62,12 +60,12 @@ func (t *translator) sharedTexts() *textMakers {
 		})
 		return changed
 	}
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	for changed := true; changed; {
 		changed = false
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) { changed = look(fd, fn) || changed })
 	}
-	look(t.varCode(), nil) // it can call a function that gives one
+	look(t.initCode(), nil) // it can call a function that gives one
 	if m.lost == nil {
 		m.lost = t.namesLost()
 	}
@@ -118,7 +116,7 @@ func (t *translator) namesLost() (at ast.Node) {
 		})
 	}
 	t.eachFunc(look)
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	return at
 }
 
@@ -133,12 +131,16 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 				if o == nil || t.stateRejected[vs] || !t.isStateObj(o) || !holdsText(o.Type()) {
 					continue
 				}
-				at := t.sharedTexts().lost
-				if at == nil {
+				where := ""
+				if at := t.sharedTexts().lost; at != nil {
+					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe or in assembly, and go2lean does not see that it stays out of the variable"
+				} else if at := t.importerTexts(); at != "" {
+					where = at + " (issue #1532)"
+				} else {
 					return
 				}
 				what := "the package-level variable " + id.Name + ", which can have a string that shares memory with a slice"
-				t.unsupportedFix(vs, what, what+": the code at "+t.filePos(at.Pos())+" makes such a string with unsafe or in assembly, and go2lean does not see that it stays out of the variable. The model, which leaves that code out, would not see a write to the slice (issue #1535)",
+				t.unsupportedFix(vs, what, what+": "+where+". The model, which leaves that code out, would not see a write to the slice (issue #1535)",
 					"Make a new string: string(b) or strings.Clone(s).")
 				t.stateRejected[vs] = true
 			}
@@ -205,32 +207,6 @@ func (t *translator) asmWritesText(fn *types.Func) bool {
 		// The conversion to an unsafe.Pointer counts itself (textHeader).
 		return textPlace(p.Type(), false) && !isUnsafePointer(p.Type())
 	})
-}
-
-// asmValue gives a place where the first value of a package-level variable has a function with
-// no body that can give a string with shared memory, as in var impl = str, or nil. A call of
-// the variable does not say which function runs.
-func (t *translator) asmValue(m *textMakers) (at ast.Node) {
-	for _, f := range t.files {
-		for _, d := range f.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok || g.Tok != token.VAR {
-				continue
-			}
-			ast.Inspect(g, func(n ast.Node) bool {
-				if _, ok := n.(*ast.FuncLit); ok || at != nil {
-					return false // varCode has the literals
-				}
-				if id, ok := n.(*ast.Ident); ok {
-					if fn, ok := t.info.Uses[id].(*types.Func); ok && (t.asmWritesText(fn) || m.asm[fn.Origin()]) {
-						at = id
-					}
-				}
-				return true
-			})
-		}
-	}
-	return at
 }
 
 // eachSharedText calls visit for each expression of the body that gives a string, or a value

@@ -56,6 +56,8 @@ type sharedDeps struct {
 	// sentinelWrites are the results of moduleSentinelWrites, by the same
 	// directory.
 	sentinelWrites map[string][]sentinelWrite
+	// looks are the packages that import a checked one, and the graphs (omitted_importer.go).
+	looks *importerLooks
 	// importers are the packages of importerOf, by directory.
 	importers map[string]*importerPkg
 }
