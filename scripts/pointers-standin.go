@@ -59,7 +59,7 @@ import (
 // output of go2lean needs. An error with a rule is always one of the area. A call of
 // a function value that go2lean does not see is one if it can change, or gets, a
 // package-level variable: without the shared state there is no error.
-var areaPlace = regexp.MustCompile(`package-level variable|^a call of a function that writes an argument|^a type that contains itself|^return f\(\) in a function that writes|^defer of a call that writes`)
+var areaPlace = regexp.MustCompile(`package-level variable|^a call of a function that writes an argument|^a type that contains itself|^structs that contain each other|^a generic struct that contains itself|^return f\(\) in a function that writes|^defer of a call that writes`)
 
 // otherPlace are errors that name a package-level variable and are of another area: a
 // function that can wait is one for concurrency, and the variable is only the reason.
