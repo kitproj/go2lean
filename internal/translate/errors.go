@@ -918,7 +918,7 @@ func (t *translator) errTypeInstance(tn *types.TypeName) string {
 	}
 	fmt.Fprintf(&b, "  unwrap x := %s\n", unwrap)
 	if splitUnwrap {
-		fmt.Fprintf(&b, "\n/-- The pointer method set includes `Unwrap`. -/\ndef %s.errTypePtr.dictionary : ErrType %s :=\n", name, name)
+		fmt.Fprintf(&b, "\n/-- The pointer method set includes `Unwrap`. -/\n@[instance_reducible] def %s.errTypePtr.dictionary : ErrType %s :=\n", name, name)
 		fmt.Fprintf(&b, "  { (inferInstance : ErrType %s) with unwrap := fun x => %s }\n", name, unwrapCall)
 		ptrRef := errRef{lean: name, dict: name + ".errTypePtr.dictionary"}
 		writeErrTypeLemmas(&b, name+".errTypePtr.model", ptrRef, t.sentinelID(tn), errCall, unwrapCall)
