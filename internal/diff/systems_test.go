@@ -500,14 +500,14 @@ func TestLogger(t *testing.T) {
 	}
 }
 
-// TestTimers: time.Sleep, and a receive from time.After (#710).
+// TestTimers: time.Sleep, a receive from time.After, and time.AfterFunc (#710).
 func TestTimers(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "timers"), Options{LeanDir: needLean(t), Runs: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 14 {
-		t.Fatalf("got %d systems, want 14", len(rep.Systems))
+	if len(rep.Systems) != 33 {
+		t.Fatalf("got %d systems, want 33", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

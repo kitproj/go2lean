@@ -873,6 +873,7 @@ type translator struct {
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
 	sysHTTP            sysHTTPProgram // checked local HTTP servers
+	sysTimers          sysTimers      // the timers of time.AfterFunc (sysafterfunc.go)
 	sysDone            bool           // the concurrent program calls the method Done of a context
 	sysByObj           map[types.Object]*ast.FuncDecl
 	sysCells           map[types.Object]bool

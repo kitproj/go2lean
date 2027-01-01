@@ -3191,7 +3191,16 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A wait gives no order: `x = 1` in a goroutine and a read of `x` after a `time.Sleep` is a data race, as in Go.
   A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
   go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
-  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.AfterFunc`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+- **The timers of `time.AfterFunc` in a concurrent program** (issue #710): `t := time.AfterFunc(d, func() { … })`, and `t.Stop()` and `t.Reset(d)` as statements, also `defer t.Stop()`.
+  As for a `time.Sleep`, there is no real time: a timer that is set can fire at any moment, and then the function runs in a goroutine of its own.
+  `Stop` does not wait for a function that has started, and after a `Reset` two runs of the function can overlap, as in Go.
+  So a variable that the function writes needs a lock, a channel or an atomic value, also after a `Stop`.
+  A `*time.Timer` can be a variable, a parameter, a result, a field, an element of a slice or a map, and a value of a channel.
+  `==` is exact, and a call of `Stop` or `Reset` of a nil timer panics.
+  The result of `Stop` and of `Reset` is an error: it can show what another goroutine did, and Go gives no order for that, so the program can have a data race that the model does not show.
+  A program that makes a timer, or calls `Reset`, again and again has no finite number of states.
+  Other errors: a function that is not a function literal (write `func() { f() }`), a timer that `time.AfterFunc` did not make, its `C`, `go t.Stop()`, `t.Stop` as a value, an embedded timer, and a timer in `//lean:always`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;

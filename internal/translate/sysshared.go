@@ -356,8 +356,8 @@ func sysStruct(ty types.Type) *types.Struct {
 			return nil
 		}
 	}
-	if isLogger(ty) {
-		return nil // syslogger.go
+	if isLogger(ty) || isTimer(ty) {
+		return nil // syslogger.go and sysafterfunc.go
 	}
 	st, _ := ty.Underlying().(*types.Struct)
 	if st == nil || st.NumFields() == 0 {
@@ -372,7 +372,7 @@ func sysStruct(ty types.Type) *types.Struct {
 // that the model does not have).
 func (sf *sysFunc) fieldKind(ty types.Type) string {
 	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
-		if sysIntBool(p.Elem()) || isLogger(p.Elem()) {
+		if sysIntBool(p.Elem()) || isLogger(p.Elem()) || isTimer(p.Elem()) {
 			return "cell"
 		}
 		return "bad"
