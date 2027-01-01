@@ -720,6 +720,11 @@ type translator struct {
 	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
 	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
 	csv        *csvInfo               // the idioms of encoding/csv (csv.go)
+	// noErrType has the error types whose ErrType instance is not written yet, while run writes
+	// the functions: Lean rejects a use of one there (issue #1679). noErrSaid has the places
+	// with that error.
+	noErrType map[*types.TypeName][]*types.Func
+	noErrSaid map[token.Pos]bool
 	// sumsFor is the function that findSummaries looks at (keeps.go).
 	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
@@ -2503,6 +2508,7 @@ func (t *translator) run() (*Result, error) {
 	b.WriteString(t.leanDefsText())
 	late.checkEarly(inits, b.String()[before:], pendingErr)
 
+	t.noErrType = pendingErr
 	t.dispatched = map[string]bool{}
 	written := func(fobj *types.Func) {
 		for _, tn := range sortedTypeNames(pendingErr) {
@@ -2702,6 +2708,22 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 	edges := t.findCycles(funcs)
 	done := map[*ast.FuncDecl]bool{}
+	inSeq := map[*ast.FuncDecl]bool{}
+	for _, fd := range funcs {
+		inSeq[fd] = true
+	}
+	open := map[*ast.FuncDecl]bool{} // visit has begun, and they are not in out
+	var reachesOpen func(fd *ast.FuncDecl, seen map[*ast.FuncDecl]bool) bool
+	reachesOpen = func(fd *ast.FuncDecl, seen map[*ast.FuncDecl]bool) bool {
+		if open[fd] {
+			return true
+		}
+		if seen[fd] {
+			return false
+		}
+		seen[fd] = true
+		return slices.ContainsFunc(edges[fd], func(e callEdge) bool { return reachesOpen(e.to, seen) })
+	}
 	var out []*ast.FuncDecl
 	var visit func(fd *ast.FuncDecl)
 	visit = func(fd *ast.FuncDecl) {
@@ -2714,12 +2736,24 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 			group = c.funcs
 		}
 		for _, g := range group {
-			done[g] = true
+			done[g], open[g] = true, true
 		}
 		for _, g := range group {
 			for _, e := range edges[g] {
 				visit(e.to)
 			}
+		}
+		// An error type that the body can make an error of needs its instance before, but a
+		// function still comes after those that it calls.
+		for _, g := range group {
+			for _, m := range t.errMethodsIn(g) {
+				if inSeq[m] && !done[m] && !reachesOpen(m, map[*ast.FuncDecl]bool{}) {
+					visit(m)
+				}
+			}
+		}
+		for _, g := range group {
+			delete(open, g)
 		}
 		out = append(out, group...)
 	}
@@ -2742,6 +2776,41 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 	for _, fd := range funcs {
 		visit(fd)
 	}
+	return out
+}
+
+// errMethodsIn gives the Error and Unwrap methods of the error types of the package that an
+// expression in the body of fd has. The type of its own receiver is not one: the instance of the
+// type comes after both methods in any order.
+func (t *translator) errMethodsIn(fd *ast.FuncDecl) (out []*ast.FuncDecl) {
+	if fd.Body == nil {
+		return nil
+	}
+	seen := map[*types.TypeName]bool{}
+	if recv := t.funcObj(fd).Signature().Recv(); recv != nil && (fd.Name.Name == "Error" || fd.Name.Name == "Unwrap") {
+		if tn := t.errTypeOf(recv.Type()); tn != nil {
+			seen[tn] = true
+		}
+	}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		if !ok {
+			return true
+		}
+		ty := t.typeOf(e)
+		if ty == nil {
+			return true
+		}
+		if tn := t.errTypeOf(ty); tn != nil && !seen[tn] {
+			seen[tn] = true
+			for _, m := range []string{"Error", "Unwrap"} {
+				if fd := t.methodDecl(tn, m); fd != nil {
+					out = append(out, fd)
+				}
+			}
+		}
+		return true
+	})
 	return out
 }
 
