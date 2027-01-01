@@ -118,3 +118,19 @@ func Last[T any](l *List[T], d T) T {
 func (t *Tree) chainLength() int { return 1 }
 
 func (l *List[T]) chainLength() int { return 2 }
+
+// Other has pointers to other instances of itself, and a slice of itself. The model leaves those
+// fields out, and the length follows only next.
+type Other[K, V any] struct {
+	a    *Other[V, K]
+	b    *Other[int, string]
+	next *Other[K, V]
+	kids []Other[K, V]
+	k    K
+}
+
+// Swapped has no length, as its only pointer is to another instance.
+type Swapped[K, V any] struct {
+	o *Swapped[V, K]
+	k K
+}

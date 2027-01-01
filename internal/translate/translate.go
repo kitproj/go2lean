@@ -2988,13 +2988,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	// Lean cannot derive DecidableEq for a structure that contains itself,
 	// or for one that contains such a structure.
-	selfPtr := []string{}
+	var selfPtr []string
 	if heapNamed(obj.Type()) == nil {
-		for _, f := range selfPointers(obj.Type().(*types.Named)) {
-			if t.omitted[obj.Name()][f] == "" {
-				selfPtr = append(selfPtr, f)
-			}
-		}
+		selfPtr = selfPointers(obj.Type().(*types.Named))
 	}
 	var derives []string
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {

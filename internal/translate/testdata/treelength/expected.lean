@@ -75,6 +75,35 @@ decreasing_by cases n; simp; omega
     List.chainLength (some n) = List.chainLength n.next + 1 := by
   rw [List.chainLength]
 
+/-- `type Other struct` -/
+structure Other (K V : Type) [Inhabited K] [Inhabited V] where
+  -- The model leaves out the field a: the field a of Other names Other[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  -- The model leaves out the field b: the field b of Other names Other[int, string], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  next : (Option (Other K V)) := none
+  -- The model leaves out the field kids: a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling).
+  k : K := default
+  deriving Inhabited
+
+/-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
+def Other.chainLength {K V : Type} [Inhabited K] [Inhabited V] : Option (Other K V) → Nat
+  | none => 0
+  | some n => Other.chainLength n.next + 1
+termination_by p => sizeOf p
+decreasing_by cases n; simp; omega
+
+@[simp, go_simp] theorem Other.chainLength_none {K V : Type} [Inhabited K] [Inhabited V] : Other.chainLength (none : Option (Other K V)) = 0 := by
+  rw [Other.chainLength]
+
+@[simp, go_simp] theorem Other.chainLength_some {K V : Type} [Inhabited K] [Inhabited V] (n : Other K V) :
+    Other.chainLength (some n) = Other.chainLength n.next + 1 := by
+  rw [Other.chainLength]
+
+/-- `type Swapped struct` -/
+structure Swapped (K V : Type) [Inhabited K] [Inhabited V] where
+  -- The model leaves out the field o: the field o of Swapped names Swapped[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  k : K := default
+  deriving Inhabited
+
 /-- The `//lean:decreases` measure of `Height`. -/
 @[go_simp] abbrev Height.measure (t : (Option Tree)) : Nat := (Tree.chainLength t : Int).toNat
 
