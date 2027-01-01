@@ -1673,6 +1673,11 @@ func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
 	if f.mut[obj] {
 		kw = "let mut"
 	}
+	// Only a checked FuncForPC local can hold this read-only handle.
+	if f.runtimeFuncObject(obj) {
+		f.line(ind, fmt.Sprintf("let %s : Option Go2Lean.RuntimeFunc := %s", n, strip(value)))
+		return
+	}
 	// Only a checked Lookup local has this type. General *flag.Flag
 	// values would allow an untracked alias of the registered flag.
 	if f.flagLookupLocal(obj, at) {
