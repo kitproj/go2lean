@@ -786,7 +786,7 @@ type translator struct {
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
 	fmtDecls   map[types.Object]*ast.FuncDecl
-	fmtPure    map[*types.Func]*purity
+	fmtPure    map[purityKey]*purity
 	// fmtNoIface makes a call of a method of an interface, and a print of a
 	// value that can hold an interface, impure: set when the purity is for
 	// another package, which can see types that this one does not
@@ -795,8 +795,18 @@ type translator struct {
 	// fmtStack is the functions whose purity is being decided, outermost
 	// first, and fmtShrink tells if the call that is being checked is an
 	// Error call on an error field of the receiver (fmtpure.go).
-	fmtStack  []*types.Func
+	fmtStack  []purityKey
 	fmtShrink bool
+	// fmtFree is on for a print whose text the model does not know, which can
+	// run a Format method (fmtfree.go). fmtFreePure is fmtPure for it, fmtVerb the
+	// verb of the print, and fmtFrame the function that is being decided.
+	// fmtStd tells that a walk of fmtReach went through a value of the standard
+	// library, which prints with verbs of its own.
+	fmtFree     bool
+	fmtFreePure map[purityKey]*purity
+	fmtVerb     int64
+	fmtFrame    *fmtFrame
+	fmtStd      bool
 	// genText is the Lean text of the declarations, for needs (needs.go).
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
