@@ -2851,7 +2851,8 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     The model assumes the standard streams stay valid and that code does not change the files through an alias.
     Assigning or taking the address of `http.ErrServerClosed` is also an error.
     For other system-level setup the same trust assumptions apply as elsewhere in the standard library model.
-- A local `f := func() { … }` can be called by `f()` in the same goroutine.
+- A local `f := func() { … }` can be called by `f()` in the function or literal that declares it.
+  Calling it from another literal can fail even in the same goroutine.
   Every use must be a direct call statement, with no arguments or results.
   Each call uses the current values of captured variables and the same cells for shared memory.
   A return ends just that call.

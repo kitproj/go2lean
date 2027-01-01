@@ -44,3 +44,15 @@ func Escape() {
 	invoke(f)
 	f()
 }
+
+//lean:system
+func Parameter() {
+	f := func(n int) { panic(n) }
+	f(1)
+}
+
+//lean:system
+func Result() {
+	f := func() int { return 1 }
+	f()
+}
