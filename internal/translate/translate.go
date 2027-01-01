@@ -988,6 +988,7 @@ type translator struct {
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
 	initValues   *ast.FuncDecl         // of initCode
+	nodeInst     *bool                 // nodeInstance, or nil before it ran
 	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.

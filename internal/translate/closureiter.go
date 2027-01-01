@@ -59,7 +59,8 @@ type iterLoop struct {
 	results  []string
 }
 
-// expandIters rewrites the ranges over an iterator of the program. It gives nil
+// expandIters rewrites the ranges over an iterator of the program, and those over
+// strings.Lines and slices.Chunk (stdloop.go). It gives nil
 // if there is none, and the names of the new functions.
 func expandIters(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File, srcs map[string][]byte, skip map[token.Pos]bool) (*liftResult, []string, []token.Pos) {
 	names := map[string]bool{}
@@ -108,6 +109,13 @@ func expandIters(fset *token.FileSet, pkg *types.Package, info *types.Info, file
 				if !ok || r.Pos() < end || skip[r.Pos()] {
 					return true
 				}
+				if s := x.stdLoop(l, r); s != nil {
+					from := x.above(r)
+					x.writeStdLoop(w, s, pos, from, taken)
+					pos, end = r.End(), r.End()
+					at = append(at, r.Pos())
+					return false
+				}
 				it := x.iterLoop(l, r)
 				if it == nil {
 					return true
@@ -133,8 +141,8 @@ func expandIters(fset *token.FileSet, pkg *types.Package, info *types.Info, file
 					}
 				}
 				from := r.Pos()
-				if g := x.commentsOf(r); g != nil && it.returns {
-					from = g.Pos() // the variables go before the comments
+				if it.returns {
+					from = x.above(r)
 				}
 				w.copy(pos, from)
 				x.writeIterVars(w, l, it, from)
@@ -164,6 +172,21 @@ func expandIters(fset *token.FileSet, pkg *types.Package, info *types.Info, file
 		return nil, nil, nil
 	}
 	return res, made, at
+}
+
+// above gives the place for variables of the loop r: before the comments that are
+// directly before it on lines of their own.
+func (x *argExpander) above(r *ast.RangeStmt) token.Pos {
+	g := x.commentsOf(r)
+	if g == nil {
+		return r.Pos()
+	}
+	from := x.fset.File(g.Pos()).Offset(g.Pos())
+	line := x.src[bytes.LastIndexByte(x.src[:from], '\n')+1 : from]
+	if len(bytes.TrimSpace(line)) > 0 {
+		return r.Pos() // a comment after code
+	}
+	return g.Pos()
 }
 
 // iterBase gives the start of the names of the variables of a loop.

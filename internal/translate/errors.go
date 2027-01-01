@@ -725,7 +725,7 @@ func (t *translator) checkErrType(tn *types.TypeName, at ast.Node) bool {
 			t.noErrSaid = map[token.Pos]bool{}
 		}
 		t.noErrSaid[at.Pos()] = true // fmt.Errorf can look at an argument more than once
-		t.unsupportedIn(at, "a value of the error type "+tn.Name()+" here: its Error or Unwrap method makes such an error itself, directly or through what it calls, or does not translate (the model needs these methods before it can have a value of the type as an error)", issueErrors)
+		t.unsupportedIn(at, "a value of the error type "+tn.Name()+" here: its Error or Unwrap method makes or asserts such an error itself, directly or through what it calls, or does not translate (the model needs these methods before it can have a value of the type as an error)", issueErrors)
 		return false
 	}
 	return true
