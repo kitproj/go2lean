@@ -84,3 +84,13 @@ type items []item
 
 //lean:ensures result == len(i.subs)
 func (i item) Count() int { return len(i.subs) }
+
+// Flip has a slice of another instance of itself, which the model leaves out.
+type Flip[K, V any] struct {
+	kids  []Flip[K, V]
+	other []Flip[V, K]
+	k     K
+}
+
+//lean:ensures result == len(ks)
+func Flips(ks []Flip[int, string]) int { return len(ks) }

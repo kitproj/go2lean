@@ -74,6 +74,16 @@ structure item where
 /-- `type items []item` -/
 abbrev items := (Slice item)
 
+/-- `type Flip struct` -/
+structure Flip (K V : Type) [Inhabited K] [Inhabited V] where
+  kids'raw : Array (Flip K V) := #[]
+  -- The model leaves out the field other: the field other of Flip names Flip[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
+  k : K := default
+  deriving Inhabited
+
+/-- The field `kids` of `Flip`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
+@[simp, go_simp] def Flip.kids {K V : Type} [Inhabited K] [Inhabited V] (x : Flip K V) : Slice (Flip K V) := Slice.ofArray x.kids'raw
+
 /-- `func (n *Node) Add(k int)` (input.go:12) -/
 def Node.Add (n : (Option Node)) (k : Int64) : GoM (Option Node) := do
   let mut n_1 := n
@@ -180,5 +190,14 @@ def item.Count (i : item) : GoM Int64 := do
 abbrev item.Count.spec : Prop :=
   ∀ (i : item),
     ⦃ True ⦄ item.Count i ⦃ fun result => result.toInt = (i.subs.size : Int) ⦄
+
+/-- `func Flips(ks []Flip[int, string]) int` (input.go:96) -/
+def Flips (ks : (Slice (Flip Int64 GoString))) : GoM Int64 := do
+  return ks.len
+
+/-- The contract of `Flips`. -/
+abbrev Flips.spec : Prop :=
+  ∀ (ks : (Slice (Flip Int64 GoString))),
+    ⦃ True ⦄ Flips ks ⦃ fun result => result.toInt = (ks.size : Int) ⦄
 
 end kidslice
