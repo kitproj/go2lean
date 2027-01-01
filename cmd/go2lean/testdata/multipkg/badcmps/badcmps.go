@@ -18,3 +18,10 @@ func Inferred() func(int) int { return cmps.Same }
 func Bound(t cmps.T) func(int) int { return t.Get }
 
 var Global = cmps.Less
+
+// Recovers stops the panic in Go. With a literal that calls Stop, it would not.
+func Recovers() {
+	f := cmps.Stop
+	defer f()
+	panic("x")
+}

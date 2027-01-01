@@ -15,7 +15,10 @@ import (
 //	treemap.NewWith(func(x1, x2 interface{}) int { return utils.IntComparator(x1, x2) })
 //
 // A function value of Go has no address that the program can see, and == of two is not Go, so
-// the two cannot be told apart, other than in the text of a stack. rewriteDepFuncs makes this
+// the two cannot be told apart, other than in the text of a stack, and by recover: with
+// f := dep.Rec and defer f(), a recover() in Rec stops the panic, and in the literal it is one call
+// too deep and gives nil. So this rewrite is right only while a defer of a function value is an
+// error (badcmps of TestMultiPkg has the case). rewriteDepFuncs makes this
 // rewrite before the analyses, as rewriteSeqRanges does. So there are no rules of its own for such a
 // value: the call in the literal has the rules for a call of another package and for code in a
 // function literal (a write of an argument, an input, state, a panic, a function that is left out).

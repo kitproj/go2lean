@@ -33,4 +33,7 @@ func Same[T any](x T) T { return x }
 //lean:ensures true
 func Nothing(a int) {}
 
+//lean:ensures true
+func Stop() { recover() }
+
 func Waits(c chan int) int { return <-c }

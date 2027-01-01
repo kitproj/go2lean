@@ -188,7 +188,7 @@ func TestMultiPkg(t *testing.T) {
 	if code != 1 {
 		t.Errorf("gen ./badcmps = %d:\n%s", code, out)
 	}
-	for _, line := range []string{"6", "8", "10", "12", "14", "16", "18", "20"} {
+	for _, line := range []string{"6", "8", "10", "12", "14", "16", "18", "20", "25"} {
 		if !strings.Contains(out, "badcmps.go:"+line+":") {
 			t.Errorf("gen ./badcmps: no error for line %s in:\n%s", line, out)
 		}
