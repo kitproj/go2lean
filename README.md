@@ -300,8 +300,6 @@ Still to do:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
-  - `errors.Is` in a function of another package, which does not run an `Unwrap` method of your package. We have not got a false proof from this one yet ([#1679](https://github.com/kitproj/go2lean/issues/1679))
-
 ### Functions as values
 
 Supported:

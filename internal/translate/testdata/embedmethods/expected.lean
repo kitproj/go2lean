@@ -57,15 +57,6 @@ inductive lener where
   | .nil => true
   | _ => false
 
-/-- `func (w *withError) Unwrap() error` (input.go:28) -/
-def withError.Unwrap (w : (Option withError)) : GoM (Option Go2Lean.Err) := do
-  return (← Ptr.get w).error
-
-/-- The contract of `Unwrap`. -/
-abbrev withError.Unwrap.spec : Prop :=
-  ∀ (w : (Option withError)),
-    ⦃ w ≠ none ⦄ withError.Unwrap w ⦃ fun _ => True ⦄
-
 /-- `func (x withError) Error() string` (input.go:20) -/
 def withError.Error (x : withError) : GoM GoString := do
   return (← Err.error x.error)
@@ -74,6 +65,15 @@ def withError.Error (x : withError) : GoM GoString := do
 abbrev withError.Error.spec : Prop :=
   ∀ (x : withError),
     ⦃ x.error ≠ none ⦄ withError.Error x ⦃ fun _ => True ⦄
+
+/-- `func (w *withError) Unwrap() error` (input.go:28) -/
+def withError.Unwrap (w : (Option withError)) : GoM (Option Go2Lean.Err) := do
+  return (← Ptr.get w).error
+
+/-- The contract of `Unwrap`. -/
+abbrev withError.Unwrap.spec : Prop :=
+  ∀ (w : (Option withError)),
+    ⦃ w ≠ none ⦄ withError.Unwrap w ⦃ fun _ => True ⦄
 
 /-- `withError` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType withError where
