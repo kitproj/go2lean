@@ -854,6 +854,9 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// aliases gives the identity of the sentinel that the value of an error variable of
+	// the package names (sentinelAlias).
+	aliases map[types.Object]string
 
 	// initWritten are the package-level variables that an init function
 	// writes, and initSpecs their declarations: their values are the
