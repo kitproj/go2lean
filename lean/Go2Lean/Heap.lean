@@ -516,6 +516,16 @@ panics is that of the model of the function: a contract has `returns(f(x))` for 
   Heap.havoc unknown
   return Heap.unknownResult (HasWorld.world h).tick r
 
+/-- Two calls have two ticks, so a proof cannot show that they give the same result. -/
+example {σ α : Type} [HasWorld σ] (unknown : Nat → σ → σ) (r : α) (h : σ) :
+    (do let a ← Heap.outsideResult unknown (pure r)
+        let b ← Heap.outsideResult unknown (pure r)
+        return (a, b)).run' h =
+      (pure (Heap.unknownResult (HasWorld.world h).tick r,
+        Heap.unknownResult ((HasWorld.world h).tick + 1) r) : GoM (α × α)) := by
+  simp [Heap.outsideResult, Heap.havoc, StateT.run', bind, StateT.bind, pure, StateT.pure, get,
+    getThe, MonadStateOf.get, StateT.get, Except.bind, Except.pure, Functor.map, Except.map]
+
 /-! ## Recursive functions in `HeapM` (#1566)
 
 The measure of a recursive function can read the heap, so the function takes the heap at
