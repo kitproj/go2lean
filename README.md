@@ -156,21 +156,21 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.27%](cmd/stdinventory/USAGE.md) | 80% |
-| [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 10% | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.37%](cmd/stdinventory/USAGE.md) | 80% |
+| [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
 Concurrent logging and local HTTP servers accept an unused logger installer in a dependency when the checker can rule out references to it. See the [scope of the installer check](docs/trust.md#known-limits-of-the-model).
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,942 of 6,133 calls to the standard library (64.27%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,948 of 6,133 calls to the standard library (64.37%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-For the Multi-package programs bar: in the same 25 modules, 783 functions use another package of their own module, and 81 of them translate (10.3%). 75 of the 81 are in one module, `gods`. Another 197 don't translate, although everything that they name from the other package has a model. Until 1 January 2027 this bar was an estimate of 45%. We lowered it because no count of functions supports that: 45.2% is the share of the 2,960 uses of another package whose declaration has a model (1,339), and such a use can be only the name of a type, in a function that doesn't translate. The count doesn't cover `refute` and `run-diff` across packages. Only the progress number and the way we measure it changed: the target is still 80%, and go2lean translates no less than before.
+For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
 Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 4c2ea651), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** the model has 738 of the 4,578 functions with a pointer, a slice or a map: 16.1%. At commit a6b0ce7 it was 486, and none of them is lost since then. A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 80.0% (738 of 922), so it has just reached its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,656 of the 4,578, so the share was higher at a6b0ce7, 83.0%, with 252 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
+- **Pointers and shared state:** the model has 967 of the 4,578 functions with a pointer, a slice or a map: 21.1%, counted with #1826. At commit a6b0ce7 it was 486. One of them is lost, `LruList.Back` of `golang-lru`: go2lean had no error for it, but Lean never built its model ([#1810](https://github.com/kitproj/go2lean/issues/1810)). It was 738 before a struct with a field that has no model kept its other fields ([#1789](https://github.com/kitproj/go2lean/issues/1789)). A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 90.0% (967 of 1,074), above its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,504 of the 4,578, so the share was 83.0% at a6b0ce7, with 481 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -282,7 +282,7 @@ Supported:
 
 - `errors.Is`/`As`/`Join`/`Unwrap`
 
-- local struct and named string error types, also with an embedded `error`
+- local struct and named string error types, also with an embedded `error`, or with a field that points to a slice of `uintptr` that nothing writes (the stack of `pkg/errors`)
 
 - `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
 
@@ -388,13 +388,11 @@ Still to do:
 
 - pointer keys outside the heap, heap in goroutines, heap types from other packages, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
 
-- direct access to another package’s variables, reference-bearing arguments or results in cross-package heap calls, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
+- direct access to another package’s variables, a generic function or a `defer` in a call that uses the state of another package, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
 
 - two names for one memory that go2lean still accepts, where a proof can be false:
 
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
-
-  - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
@@ -518,6 +516,8 @@ Supported:
 
 - `json.Number.Int64` and `Float64` on direct values, with an opaque floating-point result
 
+- `runtime.FuncForPC` for nil tests and read-only `Name` and `FileLine` calls with unknown metadata
+
 - [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
 
 - `io.ReadFull` (also into a part of a named array, including reads from the `crypto/rand.Reader` input)
@@ -604,11 +604,15 @@ Supported:
 
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
 
+- a call of a function or a method that uses the variables or the `//lean:heap` nodes of its own package, such as `s.l.Add(v)` for a list of another package ([the rules](docs/subset.md))
+
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 
 - the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), also through a variable whose value is another sentinel (`var ErrEOF = io.EOF`), and its other constant package-level variables in the model (`go_verify` knows the value of a number, a `bool`, a short string, and a struct of these)
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
+
+- a struct with another field that does not translate: the model has the other fields, and the code that can see that one is an error ([the rules](docs/subset.md#a-field-with-no-model))
 
 - an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
@@ -618,7 +622,7 @@ Supported:
 
 Still to do:
 
-- the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
+- a struct with an embedded field that does not translate, or with one that holds a lock, a channel or a context ([#1789](https://github.com/kitproj/go2lean/issues/1789)): the model leaves out the whole struct
 
 - an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
 

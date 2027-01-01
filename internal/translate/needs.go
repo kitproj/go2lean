@@ -192,16 +192,25 @@ func (t *translator) declErrors(errs []*Error) func(ast.Node) []*Error {
 				look(s)
 			}
 		}
+		// As the scope, which does not reach the type of such a field from its struct.
+		hasField := func(ty types.Type, f *types.Var) bool {
+			n, ok := ty.(*types.Named)
+			return !ok || n.Obj().Pkg() != t.pkg || !t.omitNamed(n.Origin().Obj(), f.Origin())
+		}
 		look = func(n ast.Node) {
+			ts, _ := n.(*ast.TypeSpec)
 			ast.Inspect(n, func(n ast.Node) bool {
+				if ts != nil && t.omittedField(ts, n) {
+					return false
+				}
 				if id, ok := n.(*ast.Ident); ok {
 					use(t.info.Uses[id])
 				}
-				if e, ok := n.(ast.Expr); ok {
+				if e, ok := n.(ast.Expr); ok && (ts == nil || e != ts.Type) { // the walk has its fields
 					// The type of x in x := make() has no name here.
 					if ty := t.info.Types[e].Type; ty != nil && !met[ty] {
 						met[ty] = true
-						typesIn(ty, func(ty types.Type) {
+						typesInFields(ty, hasField, func(ty types.Type) {
 							if n, ok := types.Unalias(ty).(*types.Named); ok {
 								use(n.Origin().Obj())
 							}
