@@ -145,6 +145,16 @@ func TestMultiPkg(t *testing.T) {
 		t.Fatalf("check ./usesent = %d:\n%s", code, out)
 	}
 
+	// An error variable whose value is another sentinel has its identity (issue #784).
+	out, code = go2lean("check", "-no-lock", "./usealias")
+	if code != 0 || !strings.Contains(out, "checked 5 contracts, 0 without a proof") {
+		t.Fatalf("check ./usealias = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "./usealias")
+	if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, "skipped") {
+		t.Errorf("run-diff ./usealias = %d:\n%s", code, out)
+	}
+
 	// Across packages too, a sentinel of a package in a directory io is
 	// not io.EOF (issue #776).
 	out, code = go2lean("check", "-no-lock", "./useio")
