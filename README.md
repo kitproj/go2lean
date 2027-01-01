@@ -356,7 +356,7 @@ Supported:
 
 - a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
 
-- calls that write owned arguments in an expression that Go always evaluates, also in a function that uses the heap ([the rules](docs/subset.md))
+- calls that write owned arguments in an expression, also in the condition of a loop (`for it.Next() { … }`) and beside `&&` and `||`, and in a function that uses the heap ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
 
