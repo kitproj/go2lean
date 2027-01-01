@@ -2587,7 +2587,10 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 
 The translator rejects (issue #90):
 
-- `//lean:heap` on a type that is not a struct, or a marked type of another package (for a generic type see "A generic node" below),
+- `//lean:heap` on a type that is not a struct (for a generic type see "A generic node" below),
+- a value with a node of a marked type of another package in it, in the code, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
+  A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
+  Put the code that reads the node in the package of the type,
 - a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),

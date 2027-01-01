@@ -102,6 +102,9 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 			}
 		}
 		if _, ok := ty.Underlying().(*types.Struct); ok && t.isDep(ty.Obj().Pkg()) {
+			if n := t.nodeType(ty); n != nil {
+				return t.rejectDepNode(at, n)
+			}
 			if t.depLeftOut(at, ty.Obj()) {
 				return "sorry"
 			}
