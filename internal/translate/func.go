@@ -769,6 +769,10 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		}
 		return // checkRecoverDefer gave the reason
 	}
+	if t.multiArg(call) {
+		t.unsupported(call, multiArgWhat)
+		return
+	}
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "sync" {
 		if place, _ := t.lockHavoc(call); place != nil {
 			t.unsupported(s, "defer of a Lock of a mutex that another goroutine can reach (the lock makes the struct that holds it unknown, and the model has no write after the return)")
@@ -835,12 +839,6 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 			fmt.Sprintf("%s (line %d): in Go the deferred call sees the write, and the model gives it the memory as it is at the defer (issue #971)", what, t.fset.Position(w.Pos()).Line),
 			"Make the call before each return in place of the defer, or defer a call with only numbers and strings.")
 		return
-	}
-	if len(call.Args) == 1 {
-		if tup, ok := t.info.Types[call.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
-			t.unsupported(call, "f(g()) with a multi-value g")
-			return
-		}
 	}
 	for _, v := range f.deferArgs(call, fn) {
 		tn := f.tmp("d")
@@ -1286,6 +1284,10 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 		}
 		f.hoistAcquire(ind, nil, call)
 		f.hoistInout(ind, call, nil, call)
+		if t.multiArg(call) {
+			t.unsupported(call, multiArgWhat)
+			return
+		}
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
 				f.line(ind, "throw "+f.panicValue(call))

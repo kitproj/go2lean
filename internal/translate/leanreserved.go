@@ -41,6 +41,9 @@ var LeanReservedNames = []string{
 	"floatToUInt16", "floatToUInt32", "floatToUInt64", "floatToUInt8", "fmtArg",
 	"fmtErrArg", "fmtOpaque", "goDiv", "goMod", "goShiftCount", "placeholder", "placeholderOn", "toErr",
 	"toErrIf", "toErrPtr", "runDefers", "runDefersMayPanic", "loopBound", "loopTurn",
+	// Names that the harness of run-diff and refute writes without a
+	// qualifier in the namespace of the package (issue #868).
+	"GoShow", "IO", "goShow", "showResult", "toString",
 	// The binder of a loop invariant (`invariant done =>`): an invariant that
 	// names a Go variable or a //lean:def function done would mean the binder.
 	"done",
