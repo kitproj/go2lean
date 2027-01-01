@@ -375,9 +375,23 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 			call += " []" // a nil slice of addresses: the empty list
 			continue
 		}
+		if isNil(c.info, a) {
+			if it := t.ifaceOf(ps[i].Type()); it != nil {
+				call += " " + leanName(it.Name()) + ".nil"
+				continue
+			}
+			if isAny(ps[i].Type()) {
+				t.usesAny = true
+				call += " GoAny.nil"
+				continue
+			}
+		}
 		v, ok := c.defArg(a)
 		if !ok {
 			return specVal{kind: kOther}
+		}
+		if why := t.defArgConverts(c.info.Types[a].Type, ps[i].Type()); why != "" {
+			return c.errorf("the argument %d of %s %s", i+1, d.obj.Name(), why)
 		}
 		if t.defList(ps[i].Type()) != "" && v.kind != kList {
 			return c.errorf("the argument %d of %s is a list of addresses: give a call of a //lean:def function that gives one", i+1, d.obj.Name())
@@ -385,13 +399,46 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 		if v.kind == kInt {
 			// The variable of a quantifier is a mathematical integer (see
 			// funcApp and mapKey for the same conversion).
-			v.s = "(" + t.leanType(ps[i].Type().Underlying(), a) + ".ofInt " + atom(v.s) + ")"
+			it := ps[i].Type()
+			if isAny(it) {
+				it = c.info.Types[a].Type
+			}
+			v.s = "(" + t.leanType(it.Underlying(), a) + ".ofInt " + atom(v.s) + ")"
+		}
+		if from := c.info.Types[a].Type; isAny(ps[i].Type()) && !isAny(from) {
+			// Go converts the argument to any.
+			if !c.f.anyKeepsNoMemory(a, from) {
+				return specVal{kind: kOther}
+			}
+			t.usesAny = true
+			to := "GoAny.ofError"
+			if ctor, ok := t.anyCtor(from); ok {
+				to = anyTo(ctor)
+			}
+			v.s = "(" + to + " " + atom(v.s) + ")"
 		}
 		call += " " + atom(v.s)
 	}
 	rt, k := t.defType(sig.Results().At(0).Type())
 	_ = rt
 	return specVal{s: "(" + call + ")", kind: k}
+}
+
+// defArgConverts tells why a contract cannot give a value of type from to a parameter of
+// type to of a //lean:def function, where Go converts it to an interface, or "". The
+// contract language has the conversions to any of an error and of the types of anyCtor.
+func (t *translator) defArgConverts(from, to types.Type) string {
+	if from == nil || from == types.Typ[types.UntypedNil] || !types.IsInterface(to) || isTypeParam(to) || types.Identical(from, to) {
+		return ""
+	}
+	shown := "is a value of type " + types.TypeString(from, t.qualifier) + ", and the parameter has the type " + typeString(to, t.qualifier)
+	if isAny(to) {
+		if _, ok := t.anyCtor(from); ok || isAny(from) || isError(from) {
+			return ""
+		}
+		return shown + ": a contract can put an integer, a string, a bool, an error, or a struct or a named type that has a form in an any (docs/subset.md) in it. Give the function a parameter of the type itself"
+	}
+	return shown + ": a contract does not convert to that interface. Give the function a parameter of the type itself"
 }
 
 // defArg translates an argument of a //lean:def function: the value of the

@@ -2519,6 +2519,8 @@ A body that names `h0` (the heap at the call) is for postconditions only: the de
 A generic function gives a generic definition, with the instances of its constraint.
 The type of the result: `bool` is `Prop`, an integer is `Int`, `[]*T` is a Lean list of addresses (`len` of it in a contract is its length), and Lean infers the others.
 The arguments in a contract are variables, fields, constants, `nil`, `old(…)` of one, or calls of other definitions whose result is not a `bool` or an integer.
+If the parameter is an `any`, the contract puts the argument in it as Go does: `nil`, an integer, a string, a `bool`, an `error`, or a struct or a named type that has [a form in an `any`](#any-and-type-assertions).
+Another value (a slice, a pointer, a float, a value of an error type) is an error there, and so is a value of a type of its own for a parameter that is another interface.
 The code cannot call a `//lean:def` function, and go2lean does not translate its Go body: a contract means the Lean body, and the Go body is for tests.
 The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that the contract calls.
 See `examples/stack` and `spike/heap`.
