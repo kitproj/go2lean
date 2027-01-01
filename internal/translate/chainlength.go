@@ -17,6 +17,10 @@ func selfPointers(named *types.Named) []string {
 	}
 	var out []string
 	for f := range st.Fields() {
+		switch f.Name() {
+		case "chainLength", "chainLength_none", "chainLength_some":
+			return nil // Lean has a function with the name of each field
+		}
 		p, ok := types.Unalias(f.Type()).(*types.Pointer)
 		if !ok {
 			continue
@@ -39,7 +43,8 @@ func selfPointers(named *types.Named) []string {
 // chainLength gives the definition of length(p) in a contract, for the struct obj with the
 // fields self that point to it: the number of nodes of a list or a tree. In the value model
 // each pointer is the one owner of its node, so there is no cycle, and each node has a smaller
-// length than the one that points to it. tparams are the binders of a generic type.
+// length than the one that points to it. The variable is x', as a Go type can be n.
+// tparams are the binders of a generic type.
 func (t *translator) chainLength(obj *types.TypeName, self []string, tparams string) string {
 	if len(self) == 0 {
 		return ""
@@ -58,23 +63,23 @@ func (t *translator) chainLength(obj *types.TypeName, self []string, tparams str
 	}
 	var calls, fields []string
 	for _, f := range self {
-		calls = append(calls, fmt.Sprintf("%s.chainLength n.%s", n, leanField(f)))
+		calls = append(calls, fmt.Sprintf("%s.chainLength x'.%s", n, leanField(f)))
 		fields = append(fields, "`"+f+"`")
 	}
 	sum := strings.Join(calls, " + ") + " + 1"
-	what, by := "in the chain from `p`, along "+fields[0], "cases n; simp; omega"
+	what, by := "in the chain from `p`, along "+fields[0], "cases x'; simp; omega"
 	if len(self) > 1 {
-		what, by = "from `p`, along "+strings.Join(fields, " and "), "all_goals (cases n; simp; omega)"
+		what, by = "from `p`, along "+strings.Join(fields, " and "), "all_goals (cases x'; simp; omega)"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n/-- The number of nodes %s: `length(p)` in a contract. -/\n", what)
-	fmt.Fprintf(&b, "def %s.chainLength%s : Option %s → Nat\n  | none => 0\n  | some n => %s\n", n, binders, ty, sum)
+	fmt.Fprintf(&b, "def %s.chainLength%s : Option %s → Nat\n  | none => 0\n  | some x' => %s\n", n, binders, ty, sum)
 	b.WriteString("termination_by p => sizeOf p\ndecreasing_by " + by + "\n")
 	none := "none"
 	if tparams != "" {
 		none = "(none : Option " + ty + ")"
 	}
 	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_none%s : %s.chainLength %s = 0 := by\n  rw [%s.chainLength]\n", n, binders, n, none, n)
-	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some%s (n : %s) :\n    %s.chainLength (some n) = %s := by\n  rw [%s.chainLength]\n", n, binders, strings.Trim(ty, "()"), n, sum, n)
+	fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some%s (x' : %s) :\n    %s.chainLength (some x') = %s := by\n  rw [%s.chainLength]\n", n, binders, strings.Trim(ty, "()"), n, sum, n)
 	return b.String()
 }

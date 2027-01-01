@@ -134,3 +134,25 @@ type Swapped[K, V any] struct {
 	o *Swapped[V, K]
 	k K
 }
+
+// n has the name of a variable that go2lean could use in the definition.
+type n struct{ l, r *n }
+
+//lean:decreases length(t)
+func count(t *n) int {
+	if t == nil {
+		return 0
+	}
+	return count(t.l)&1 + count(t.r)&1
+}
+
+// Count calls it.
+//
+//lean:ensures true
+func Count(t *n) int { return count(t) }
+
+// Field has a field with the name of the definition, so it has no length.
+type Field struct{ chainLength, r *Field }
+
+//lean:ensures result == (f == nil)
+func Nil(f *Field) bool { return f == nil }

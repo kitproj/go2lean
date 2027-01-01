@@ -57,15 +57,15 @@ structure node (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] where
 /-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
 def node.chainLength {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] : Option (node K V) → Nat
   | none => 0
-  | some n => node.chainLength n.next + 1
+  | some x' => node.chainLength x'.next + 1
 termination_by p => sizeOf p
-decreasing_by cases n; simp; omega
+decreasing_by cases x'; simp; omega
 
 @[simp, go_simp] theorem node.chainLength_none {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] : node.chainLength (none : Option (node K V)) = 0 := by
   rw [node.chainLength]
 
-@[simp, go_simp] theorem node.chainLength_some {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (n : node K V) :
-    node.chainLength (some n) = node.chainLength n.next + 1 := by
+@[simp, go_simp] theorem node.chainLength_some {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (x' : node K V) :
+    node.chainLength (some x') = node.chainLength x'.next + 1 := by
   rw [node.chainLength]
 
 /-- `type lru struct` -/

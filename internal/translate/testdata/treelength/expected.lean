@@ -17,15 +17,15 @@ structure Tree where
 /-- The number of nodes from `p`, along `l` and `r`: `length(p)` in a contract. -/
 def Tree.chainLength : Option Tree → Nat
   | none => 0
-  | some n => Tree.chainLength n.l + Tree.chainLength n.r + 1
+  | some x' => Tree.chainLength x'.l + Tree.chainLength x'.r + 1
 termination_by p => sizeOf p
-decreasing_by all_goals (cases n; simp; omega)
+decreasing_by all_goals (cases x'; simp; omega)
 
 @[simp, go_simp] theorem Tree.chainLength_none : Tree.chainLength none = 0 := by
   rw [Tree.chainLength]
 
-@[simp, go_simp] theorem Tree.chainLength_some (n : Tree) :
-    Tree.chainLength (some n) = Tree.chainLength n.l + Tree.chainLength n.r + 1 := by
+@[simp, go_simp] theorem Tree.chainLength_some (x' : Tree) :
+    Tree.chainLength (some x') = Tree.chainLength x'.l + Tree.chainLength x'.r + 1 := by
   rw [Tree.chainLength]
 
 /-- `type Node struct` -/
@@ -44,15 +44,15 @@ instance (K V : Type) [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] 
 /-- The number of nodes from `p`, along `l` and `m` and `r`: `length(p)` in a contract. -/
 def Node.chainLength {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] : Option (Node K V) → Nat
   | none => 0
-  | some n => Node.chainLength n.l + Node.chainLength n.m + Node.chainLength n.r + 1
+  | some x' => Node.chainLength x'.l + Node.chainLength x'.m + Node.chainLength x'.r + 1
 termination_by p => sizeOf p
-decreasing_by all_goals (cases n; simp; omega)
+decreasing_by all_goals (cases x'; simp; omega)
 
 @[simp, go_simp] theorem Node.chainLength_none {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] : Node.chainLength (none : Option (Node K V)) = 0 := by
   rw [Node.chainLength]
 
-@[simp, go_simp] theorem Node.chainLength_some {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : Node K V) :
-    Node.chainLength (some n) = Node.chainLength n.l + Node.chainLength n.m + Node.chainLength n.r + 1 := by
+@[simp, go_simp] theorem Node.chainLength_some {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (x' : Node K V) :
+    Node.chainLength (some x') = Node.chainLength x'.l + Node.chainLength x'.m + Node.chainLength x'.r + 1 := by
   rw [Node.chainLength]
 
 /-- `type List struct` -/
@@ -64,15 +64,15 @@ structure List (T : Type) [Inhabited T] where
 /-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
 def List.chainLength {T : Type} [Inhabited T] : Option (List T) → Nat
   | none => 0
-  | some n => List.chainLength n.next + 1
+  | some x' => List.chainLength x'.next + 1
 termination_by p => sizeOf p
-decreasing_by cases n; simp; omega
+decreasing_by cases x'; simp; omega
 
 @[simp, go_simp] theorem List.chainLength_none {T : Type} [Inhabited T] : List.chainLength (none : Option (List T)) = 0 := by
   rw [List.chainLength]
 
-@[simp, go_simp] theorem List.chainLength_some {T : Type} [Inhabited T] (n : List T) :
-    List.chainLength (some n) = List.chainLength n.next + 1 := by
+@[simp, go_simp] theorem List.chainLength_some {T : Type} [Inhabited T] (x' : List T) :
+    List.chainLength (some x') = List.chainLength x'.next + 1 := by
   rw [List.chainLength]
 
 /-- `type Other struct` -/
@@ -87,15 +87,15 @@ structure Other (K V : Type) [Inhabited K] [Inhabited V] where
 /-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
 def Other.chainLength {K V : Type} [Inhabited K] [Inhabited V] : Option (Other K V) → Nat
   | none => 0
-  | some n => Other.chainLength n.next + 1
+  | some x' => Other.chainLength x'.next + 1
 termination_by p => sizeOf p
-decreasing_by cases n; simp; omega
+decreasing_by cases x'; simp; omega
 
 @[simp, go_simp] theorem Other.chainLength_none {K V : Type} [Inhabited K] [Inhabited V] : Other.chainLength (none : Option (Other K V)) = 0 := by
   rw [Other.chainLength]
 
-@[simp, go_simp] theorem Other.chainLength_some {K V : Type} [Inhabited K] [Inhabited V] (n : Other K V) :
-    Other.chainLength (some n) = Other.chainLength n.next + 1 := by
+@[simp, go_simp] theorem Other.chainLength_some {K V : Type} [Inhabited K] [Inhabited V] (x' : Other K V) :
+    Other.chainLength (some x') = Other.chainLength x'.next + 1 := by
   rw [Other.chainLength]
 
 /-- `type Swapped struct` -/
@@ -103,6 +103,32 @@ structure Swapped (K V : Type) [Inhabited K] [Inhabited V] where
   -- The model leaves out the field o: the field o of Swapped names Swapped[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816).
   k : K := default
   deriving Inhabited
+
+/-- `type n struct` -/
+structure n where
+  l : (Option n) := none
+  r : (Option n) := none
+  deriving Repr, Inhabited
+
+/-- The number of nodes from `p`, along `l` and `r`: `length(p)` in a contract. -/
+def n.chainLength : Option n → Nat
+  | none => 0
+  | some x' => n.chainLength x'.l + n.chainLength x'.r + 1
+termination_by p => sizeOf p
+decreasing_by all_goals (cases x'; simp; omega)
+
+@[simp, go_simp] theorem n.chainLength_none : n.chainLength none = 0 := by
+  rw [n.chainLength]
+
+@[simp, go_simp] theorem n.chainLength_some (x' : n) :
+    n.chainLength (some x') = n.chainLength x'.l + n.chainLength x'.r + 1 := by
+  rw [n.chainLength]
+
+/-- `type Field struct` -/
+structure Field where
+  chainLength : (Option Field) := none
+  r : (Option Field) := none
+  deriving Repr, Inhabited
 
 /-- The `//lean:decreases` measure of `Height`. -/
 @[go_simp] abbrev Height.measure (t : (Option Tree)) : Nat := (Tree.chainLength t : Int).toNat
@@ -215,67 +241,67 @@ abbrev Leaf.spec : Prop :=
     ⦃ True ⦄ Leaf t ⦃ fun result => ((t ≠ none) → ((Tree.chainLength t : Int) = (((Tree.chainLength ((t.getD default).l) : Int) + (Tree.chainLength ((t.getD default).r) : Int)) + 1))) ∧ ((result = true) → ((Tree.chainLength t : Int) = 1)) ⦄
 
 /-- The `//lean:decreases` measure of `Get`. -/
-@[go_simp] abbrev Node.Get.measure {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (k : K) : Nat := (Node.chainLength n : Int).toNat
+@[go_simp] abbrev Node.Get.measure {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (k : K) : Nat := (Node.chainLength n_1 : Int).toNat
 
 /-- A recursive call of `Get` whose measure does not get smaller: the model does not know what it does. -/
-opaque Node.Get.notDecreasing {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (k : K) : GoM (V × Bool) :=
-  placeholderOn "Node.Get.notDecreasing" (n, k) fun _ => .error (.panic "go2lean:\x01 Node.Get.notDecreasing")
+opaque Node.Get.notDecreasing {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (k : K) : GoM (V × Bool) :=
+  placeholderOn "Node.Get.notDecreasing" (n_1, k) fun _ => .error (.panic "go2lean:\x01 Node.Get.notDecreasing")
 
 /-- A proof must show that `Get` makes no such call. -/
-@[spec] theorem Node.Get.notDecreasing_spec {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (k : K) :
-    ⦃ False ⦄ Node.Get.notDecreasing (K := K) (V := V) n k ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
+@[spec] theorem Node.Get.notDecreasing_spec {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (k : K) :
+    ⦃ False ⦄ Node.Get.notDecreasing (K := K) (V := V) n_1 k ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
 /-- `func (n *Node[K, V]) Get(k K) (V, bool)` (input.go:80) -/
-def Node.Get {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (k : K) : GoM (V × Bool) := do
+def Node.Get {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (k : K) : GoM (V × Bool) := do
   let zero : V := default
-  if n.isNone then
+  if n_1.isNone then
     return (zero, false)
-  if k < ((← Ptr.get n).key) then
-    return (← (fun (a : (Option (Node K V))) (a_1 : K) => if rec_lt : Node.Get.measure (K := K) (V := V) a a_1 < Node.Get.measure (K := K) (V := V) n k then Node.Get (K := K) (V := V) a a_1 else Node.Get.notDecreasing (K := K) (V := V) a a_1) ((← Ptr.get n).l) k)
-  else if k > ((← Ptr.get n).key) then
-    return (← (fun (a_2 : (Option (Node K V))) (a_3 : K) => if rec_lt : Node.Get.measure (K := K) (V := V) a_2 a_3 < Node.Get.measure (K := K) (V := V) n k then Node.Get (K := K) (V := V) a_2 a_3 else Node.Get.notDecreasing (K := K) (V := V) a_2 a_3) ((← Ptr.get n).r) k)
-  return ((← Ptr.get n).val, true)
-termination_by Node.Get.measure (K := K) (V := V) n k
+  if k < ((← Ptr.get n_1).key) then
+    return (← (fun (a : (Option (Node K V))) (a_1 : K) => if rec_lt : Node.Get.measure (K := K) (V := V) a a_1 < Node.Get.measure (K := K) (V := V) n_1 k then Node.Get (K := K) (V := V) a a_1 else Node.Get.notDecreasing (K := K) (V := V) a a_1) ((← Ptr.get n_1).l) k)
+  else if k > ((← Ptr.get n_1).key) then
+    return (← (fun (a_2 : (Option (Node K V))) (a_3 : K) => if rec_lt : Node.Get.measure (K := K) (V := V) a_2 a_3 < Node.Get.measure (K := K) (V := V) n_1 k then Node.Get (K := K) (V := V) a_2 a_3 else Node.Get.notDecreasing (K := K) (V := V) a_2 a_3) ((← Ptr.get n_1).r) k)
+  return ((← Ptr.get n_1).val, true)
+termination_by Node.Get.measure (K := K) (V := V) n_1 k
 decreasing_by all_goals exact rec_lt
 
 /-- The contract of `Get`. -/
 abbrev Node.Get.spec : Prop :=
-  ∀ {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (k : K),
-    ⦃ True ⦄ Node.Get (K := K) (V := V) n k ⦃ fun _ => True ⦄
+  ∀ {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (k : K),
+    ⦃ True ⦄ Node.Get (K := K) (V := V) n_1 k ⦃ fun _ => True ⦄
 
 /-- The contract of `Get` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
 abbrev Node.Get.specBelow {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (bound : Nat) : Prop :=
-  ∀ (n : (Option (Node K V))) (k : K), Node.Get.measure (K := K) (V := V) n k < bound →
-    ⦃ True ⦄ Node.Get (K := K) (V := V) n k ⦃ fun _ => True ⦄
+  ∀ (n_1 : (Option (Node K V))) (k : K), Node.Get.measure (K := K) (V := V) n_1 k < bound →
+    ⦃ True ⦄ Node.Get (K := K) (V := V) n_1 k ⦃ fun _ => True ⦄
 
 /-- The `//lean:decreases` measure of `Walk`. -/
-@[go_simp] abbrev Walk.measure {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (d : Int64) : Nat := (Node.chainLength n : Int).toNat
+@[go_simp] abbrev Walk.measure {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (d : Int64) : Nat := (Node.chainLength n_1 : Int).toNat
 
 /-- A recursive call of `Walk` whose measure does not get smaller: the model does not know what it does. -/
-opaque Walk.notDecreasing {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (d : Int64) : GoM Int64 :=
-  placeholderOn "Walk.notDecreasing" (n, d) fun _ => .error (.panic "go2lean:\x01 Walk.notDecreasing")
+opaque Walk.notDecreasing {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (d : Int64) : GoM Int64 :=
+  placeholderOn "Walk.notDecreasing" (n_1, d) fun _ => .error (.panic "go2lean:\x01 Walk.notDecreasing")
 
 /-- A proof must show that `Walk` makes no such call. -/
-@[spec] theorem Walk.notDecreasing_spec {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (d : Int64) :
-    ⦃ False ⦄ Walk.notDecreasing (K := K) (V := V) n d ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
+@[spec] theorem Walk.notDecreasing_spec {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (d : Int64) :
+    ⦃ False ⦄ Walk.notDecreasing (K := K) (V := V) n_1 d ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
 /-- `func Walk[K cmp.Ordered, V any](n *Node[K, V], d int) int` (input.go:95) -/
-def Walk {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (d : Int64) : GoM Int64 := do
-  if n.isNone then
+def Walk {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (d : Int64) : GoM Int64 := do
+  if n_1.isNone then
     return d
-  return (← (fun (a : (Option (Node K V))) (a_1 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a a_1 < Walk.measure (K := K) (V := V) n d then Walk (K := K) (V := V) a a_1 else Walk.notDecreasing (K := K) (V := V) a a_1) ((← Ptr.get n).r) (← (fun (a_2 : (Option (Node K V))) (a_3 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a_2 a_3 < Walk.measure (K := K) (V := V) n d then Walk (K := K) (V := V) a_2 a_3 else Walk.notDecreasing (K := K) (V := V) a_2 a_3) ((← Ptr.get n).m) (← (fun (a_4 : (Option (Node K V))) (a_5 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a_4 a_5 < Walk.measure (K := K) (V := V) n d then Walk (K := K) (V := V) a_4 a_5 else Walk.notDecreasing (K := K) (V := V) a_4 a_5) ((← Ptr.get n).l) d)))
-termination_by Walk.measure (K := K) (V := V) n d
+  return (← (fun (a : (Option (Node K V))) (a_1 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a a_1 < Walk.measure (K := K) (V := V) n_1 d then Walk (K := K) (V := V) a a_1 else Walk.notDecreasing (K := K) (V := V) a a_1) ((← Ptr.get n_1).r) (← (fun (a_2 : (Option (Node K V))) (a_3 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a_2 a_3 < Walk.measure (K := K) (V := V) n_1 d then Walk (K := K) (V := V) a_2 a_3 else Walk.notDecreasing (K := K) (V := V) a_2 a_3) ((← Ptr.get n_1).m) (← (fun (a_4 : (Option (Node K V))) (a_5 : Int64) => if rec_lt : Walk.measure (K := K) (V := V) a_4 a_5 < Walk.measure (K := K) (V := V) n_1 d then Walk (K := K) (V := V) a_4 a_5 else Walk.notDecreasing (K := K) (V := V) a_4 a_5) ((← Ptr.get n_1).l) d)))
+termination_by Walk.measure (K := K) (V := V) n_1 d
 decreasing_by all_goals exact rec_lt
 
 /-- The contract of `Walk`. -/
 abbrev Walk.spec : Prop :=
-  ∀ {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n : (Option (Node K V))) (d : Int64),
-    ⦃ True ⦄ Walk (K := K) (V := V) n d ⦃ fun _ => True ⦄
+  ∀ {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (n_1 : (Option (Node K V))) (d : Int64),
+    ⦃ True ⦄ Walk (K := K) (V := V) n_1 d ⦃ fun _ => True ⦄
 
 /-- The contract of `Walk` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
 abbrev Walk.specBelow {K V : Type} [Inhabited K] [DecidableEq K] [GoOrdered K] [Inhabited V] (bound : Nat) : Prop :=
-  ∀ (n : (Option (Node K V))) (d : Int64), Walk.measure (K := K) (V := V) n d < bound →
-    ⦃ True ⦄ Walk (K := K) (V := V) n d ⦃ fun _ => True ⦄
+  ∀ (n_1 : (Option (Node K V))) (d : Int64), Walk.measure (K := K) (V := V) n_1 d < bound →
+    ⦃ True ⦄ Walk (K := K) (V := V) n_1 d ⦃ fun _ => True ⦄
 
 /-- `func Last[T any](l *List[T], d T) T` (input.go:108) -/
 def Last {T : Type} [Inhabited T] (l : (Option (List T))) (d : T) : GoM T := do
@@ -312,5 +338,52 @@ def List.chainLength' {T : Type} [Inhabited T] (l : (Option (List T))) : GoM Int
 abbrev List.chainLength'.spec : Prop :=
   ∀ {T : Type} [Inhabited T] (l : (Option (List T))),
     ⦃ True ⦄ List.chainLength' (T := T) l ⦃ fun _ => True ⦄
+
+/-- The `//lean:decreases` measure of `count`. -/
+@[go_simp] abbrev count.measure (t : (Option n)) : Nat := (n.chainLength t : Int).toNat
+
+/-- A recursive call of `count` whose measure does not get smaller: the model does not know what it does. -/
+opaque count.notDecreasing (t : (Option n)) : GoM Int64 :=
+  placeholderOn "count.notDecreasing" t fun _ => .error (.panic "go2lean:\x01 count.notDecreasing")
+
+/-- A proof must show that `count` makes no such call. -/
+@[spec] theorem count.notDecreasing_spec (t : (Option n)) :
+    ⦃ False ⦄ count.notDecreasing t ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
+
+/-- `func count(t *n) int` (input.go:142) -/
+def count (t : (Option n)) : GoM Int64 := do
+  if t.isNone then
+    return 0
+  return ((← (fun (a : (Option n)) => if rec_lt : count.measure a < count.measure t then count a else count.notDecreasing a) ((← Ptr.get t).l)) &&& (1 : Int64)) + ((← (fun (a_1 : (Option n)) => if rec_lt : count.measure a_1 < count.measure t then count a_1 else count.notDecreasing a_1) ((← Ptr.get t).r)) &&& (1 : Int64))
+termination_by count.measure t
+decreasing_by all_goals exact rec_lt
+
+/-- The contract of `count`. -/
+abbrev count.spec : Prop :=
+  ∀ (t : (Option n)),
+    ⦃ True ⦄ count t ⦃ fun _ => True ⦄
+
+/-- The contract of `count` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
+abbrev count.specBelow (bound : Nat) : Prop :=
+  ∀ (t : (Option n)), count.measure t < bound →
+    ⦃ True ⦄ count t ⦃ fun _ => True ⦄
+
+/-- `func Count(t *n) int` (input.go:152) -/
+def Count (t : (Option n)) : GoM Int64 := do
+  return (← count t)
+
+/-- The contract of `Count`. -/
+abbrev Count.spec : Prop :=
+  ∀ (t : (Option n)),
+    ⦃ True ⦄ Count t ⦃ fun _ => True ⦄
+
+/-- `func Nil(f *Field) bool` (input.go:158) -/
+def Nil (f : (Option Field)) : GoM Bool := do
+  return f.isNone
+
+/-- The contract of `Nil`. -/
+abbrev Nil.spec : Prop :=
+  ∀ (f : (Option Field)),
+    ⦃ True ⦄ Nil f ⦃ fun result => (result = true) ↔ (f = none) ⦄
 
 end treelength
