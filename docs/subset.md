@@ -644,7 +644,8 @@ An error that go2lean does not know (`last = err`) is accepted only if the progr
 A string of the model has no memory.
 So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
-A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790).
+A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
+A package-level variable whose first value has such a function (`var impl = str`) is a place where go2lean loses the string.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.

@@ -15,10 +15,11 @@ import (
 // function with no body, as one in assembly, can make one too (issue #1790). A
 // //lean:trusted body has its own check (trustedtext.go).
 
-// textMakers are the functions of the package that can give such a string back, and lost is a
-// place that can put one where go2lean does not follow it, or nil.
+// textMakers are the functions of the package that can give such a string back (asm are the ones
+// with no body), and lost is a place that can put one where go2lean does not follow it, or nil.
 type textMakers struct {
 	gives map[*types.Func]bool
+	asm   map[*types.Func]bool
 	lost  ast.Node
 }
 
@@ -27,13 +28,14 @@ func (t *translator) sharedTexts() *textMakers {
 	if t.texts != nil {
 		return t.texts
 	}
-	m := &textMakers{gives: map[*types.Func]bool{}}
+	m := &textMakers{gives: map[*types.Func]bool{}, asm: map[*types.Func]bool{}}
 	t.texts = m
 	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
 		if fd.Body == nil && !docHas(fd.Doc, "//lean:trusted") && holdsText(fn.Type().(*types.Signature).Results()) {
-			m.gives[fn] = true
+			m.gives[fn], m.asm[fn] = true, true
 		}
 	})
+	m.lost = t.asmValue(m)
 	bodies := map[*ast.FuncDecl]*bodyFlow{}
 	look := func(fd *ast.FuncDecl, fn *types.Func) (changed bool) {
 		if fd == nil || fd.Body == nil || docHas(fd.Doc, "//lean:trusted") {
@@ -184,16 +186,51 @@ func (t *translator) mayShareText(m *textMakers, body *ast.BlockStmt) (found boo
 }
 
 // asmWritesText tells if fn is a function of the package with no body that can write a string
-// through a parameter.
+// through a parameter, or a method of an interface that can be one. A //lean:trusted function
+// with no body has one that calls the assembly (lowerAsm), and its contract does not say whose
+// memory the string has.
 func (t *translator) asmWritesText(fn *types.Func) bool {
-	if fn = fn.Origin(); fn.Pkg() != t.pkg {
+	fn = fn.Origin()
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
+		return slices.ContainsFunc(t.namedMethods(fn.Name()), func(m *types.Func) bool {
+			return !types.IsInterface(m.Type().(*types.Signature).Recv().Type()) && t.asmWritesText(m)
+		})
+	}
+	if fn.Pkg() != t.pkg {
 		return false
 	}
 	fd := t.declOf(fn)
-	return fd != nil && fd.Body == nil && !docHas(fd.Doc, "//lean:trusted") && slices.ContainsFunc(allParams(fn.Type().(*types.Signature)), func(p *types.Var) bool {
+	return fd != nil && (fd.Body == nil || t.runsAsm(fn)) && slices.ContainsFunc(allParams(sig), func(p *types.Var) bool {
 		// The conversion to an unsafe.Pointer counts itself (textHeader).
 		return textPlace(p.Type(), false) && !isUnsafePointer(p.Type())
 	})
+}
+
+// asmValue gives a place where the first value of a package-level variable has a function with
+// no body that can give a string with shared memory, as in var impl = str, or nil. A call of
+// the variable does not say which function runs.
+func (t *translator) asmValue(m *textMakers) (at ast.Node) {
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.VAR {
+				continue
+			}
+			ast.Inspect(g, func(n ast.Node) bool {
+				if _, ok := n.(*ast.FuncLit); ok || at != nil {
+					return false // varCode has the literals
+				}
+				if id, ok := n.(*ast.Ident); ok {
+					if fn, ok := t.info.Uses[id].(*types.Func); ok && (t.asmWritesText(fn) || m.asm[fn.Origin()]) {
+						at = id
+					}
+				}
+				return true
+			})
+		}
+	}
+	return at
 }
 
 // eachSharedText calls visit for each expression of the body that gives a string, or a value

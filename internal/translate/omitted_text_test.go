@@ -66,6 +66,12 @@ func TestOmittedText(t *testing.T) {
 		{"func (x *state) fill(b []byte)\n\nfunc Set(b []byte) { var x state; x.fill(b); last = x.s }", true},
 		{"func fill(s *string, b []byte)\n\nfunc Set(b []byte) { f := fill; var s string; f(&s, b); last = s }", true},
 		{"func fill(s unsafe.Pointer, b []byte)\n\nfunc Set(b []byte) { var s string; fill(unsafe.Pointer(&s), b); last = s }", true},
+		{"//lean:trusted\n//lean:requires s != nil\nfunc fill(s *string, b []byte)\n\nfunc Set(b []byte) { var s string; fill(&s, b); last = s }", true},
+		{asm + "var impl = text\n\nfunc Set(b []byte) { last = impl(b) }", true},
+		{"func fill(s *string, b []byte)\n\nvar impl = fill\n\nfunc Set(b []byte) { var s string; impl(&s, b); last = s }", true},
+		{"func fill(s *string, b []byte)\n\nvar tab = []func(*string, []byte){fill}\n\nfunc Set(b []byte) { var s string; tab[0](&s, b); last = s }", true},
+		{"type c struct{}\n\nfunc (c) fill(s *string, b []byte)\n\ntype filler interface{ fill(*string, []byte) }\n\nfunc Set(x filler, b []byte) { var s string; x.fill(&s, b); last = s }", true},
+		{"func size(b []byte) int\n\nvar impl = size\n\nfunc Set(b []byte) { last = string(b[:impl(b)]) }", false},
 		{asm + "func Set(b []byte) { last = strings.Clone(text(b)); println(len(text(b))) }", false},
 		{"func size(b []byte) int\n\nfunc Set(b []byte) { last = string(b[:size(b)]) }", false},
 		{"func sum(x *[8]byte, b []byte)\n\nfunc Set(b []byte) { var x [8]byte; sum(&x, b); last = string(x[:]) }", false},
@@ -183,6 +189,7 @@ func Size(b []byte) int { return len(b) }
 func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 `
 	const asm = "package dep\n\nfunc Text(b []byte) string\n\nfunc Size(b []byte) int\n"
+	const asmVar = "package dep\n\nfunc text(b []byte) string\n\nvar Text = text\n"
 	const asmOut = "package dep\n\nfunc Out(p *string, b []byte)\n\nfunc Size(b []byte) int\n"
 	const mid = "package mid\n\nimport \"m/dep\"\n\ntype M struct{ *dep.B }\n\nvar keep string\n\nfunc Text(b []byte) string { x := &dep.B{}; x.Set(b); return x.Get() }\n"
 	const far = "package far\n\nimport \"m/dep\"\n\nfunc Pan(b []byte) { dep.Pan(b) }\n"
@@ -212,6 +219,8 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		{lost, "last = string(b)", false},
 		{asm, "last = dep.Text(b)", true},
 		{asm, "last = string(b[:dep.Size(b)])", false},
+		{asmVar, "last = dep.Text(b)", true},
+		{asmVar, "last = string(b)", false},
 		{asmOut, "var s string; dep.Out(&s, b); last = s", true},
 		{asmOut, "last = string(b[:dep.Size(b)])", false},
 	} {
@@ -226,7 +235,7 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		if tc.dep == lost {
 			files["mid/m.go"], files["far/f.go"] = mid, far
 		}
-		if tc.dep == asm || tc.dep == asmOut {
+		if tc.dep == asm || tc.dep == asmOut || tc.dep == asmVar {
 			files["dep/d.s"] = "// Go accepts a function with no body in a package with an assembly file.\n"
 		}
 		_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
