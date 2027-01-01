@@ -1,5 +1,6 @@
-// Package structcyclereject has structs that contain each other, which Lean cannot define.
-package structcyclereject
+// Package structcycle has structs that contain each other, which Lean cannot define: the model leaves
+// out the fields of the cycle (issues #1810 and #1789).
+package structcycle
 
 // A pointer each way.
 type list struct {
@@ -51,7 +52,7 @@ type node[K comparable, V any] struct {
 
 func (l *lru[K, V]) Len() int { return l.n }
 
-// outer leads to a cycle and is not in it: only the cycle has the error.
+// outer leads to a cycle and is not in it: its model has each field.
 type outer struct {
 	l list
 	v int
@@ -59,29 +60,31 @@ type outer struct {
 
 func (o outer) Val() int { return o.v }
 
-// The way back is in a slice, an array, a map, a function, a named type or a type argument.
+// The way back is in a slice, an array, a map, a function or a type argument.
 type viaSlice struct{ p *slicer }
 type slicer struct{ kids []viaSlice }
 type viaArray struct{ p *arrayer }
 type arrayer struct{ kids [2]viaArray }
-type viaKey struct{ p *keyer }
-type keyer struct{ m map[viaKey]int }
 type viaElem struct{ p *elemer }
 type elemer struct{ m map[int]viaElem }
 type viaParam struct{ p *paramer }
 type paramer struct{ f func(viaParam) int }
 type viaResult struct{ p *resulter }
 type resulter struct{ f func() viaResult }
-type viaNamed struct{ p *nameder }
-type nameder struct{ kids nameds }
-type nameds []viaNamed
 type box[T any] struct{ v T }
 type viaArg struct{ b box[argued] }
 type argued struct{ p *viaArg }
 
-func Via(a viaSlice, b viaArray, c viaKey, d viaElem, e viaParam, f viaResult, g viaNamed, h viaArg) int {
+func Via(a viaSlice, b viaArray, d viaElem, e viaParam, f viaResult, h viaArg) int {
 	return 1
 }
+
+// phantom does not hold its argument, but the name of its type is in the field.
+type phantom[T any] struct{ n int }
+type viaKey struct{ p phantom[map[keyed]int] }
+type keyed struct{ p *viaKey }
+
+func Key(k *viaKey) bool { return k == nil }
 
 // A generic struct that names itself with other type arguments (issue #1816).
 type other[X any] struct {
@@ -106,11 +109,3 @@ type half[K, V any] struct {
 }
 
 func (x half[K, V]) Val() V { return x.v }
-
-// The address of a marked struct names it, if it has no tag of its own.
-//
-//lean:heap
-type marked[X any] struct {
-	next *marked[int]
-	v    X
-}
