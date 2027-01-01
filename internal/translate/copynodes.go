@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The nodes of another package of the module (#1850).
@@ -40,8 +41,8 @@ import (
 
 // nodeCopies is what copyNodes did.
 type nodeCopies struct {
-	// types are the types of the new package that are a copy.
-	types map[*types.TypeName]bool
+	// types are the positions of the types of the new package that are a copy.
+	types map[token.Pos]bool
 	// why says for the path of an imported package why go2lean does not copy its nodes.
 	why map[string]string
 }
@@ -52,6 +53,23 @@ func (c *nodeCopies) reason(p *types.Package) string {
 		return ""
 	}
 	return "; go2lean cannot copy the nodes of " + p.Path() + " into this package: " + c.why[p.Path()]
+}
+
+// copiedTypes has the types that are a copy, as heapMarked has the marked types.
+var copiedTypes sync.Map
+
+// IsCopiedNode tells if the type is a copy of a type of another package: the source of the
+// program does not have its name.
+func IsCopiedNode(tn *types.TypeName) bool {
+	_, ok := copiedTypes.Load(tn)
+	return ok
+}
+
+// mark records the type of the new package if it is a copy.
+func (c *nodeCopies) mark(tn *types.TypeName) {
+	if c != nil && c.types[tn.Pos()] {
+		copiedTypes.Store(tn, true)
+	}
 }
 
 // nodeCopy makes the copy of one package.
@@ -379,8 +397,7 @@ func (c *nodeCopy) contract(l *ast.Comment, scope *types.Scope) {
 // type-checks files, and load reads the files of a package. It gives the package as it was if
 // there is nothing to copy.
 func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File, opts *Options, check func(path string, files []*ast.File) (*types.Package, *types.Info, error)) (*types.Package, *types.Info, []*ast.File, *nodeCopies) {
-	out := &nodeCopies{types: map[*types.TypeName]bool{}, why: map[string]string{}}
-	var names []string // of the copied types
+	out := &nodeCopies{types: map[token.Pos]bool{}, why: map[string]string{}}
 	for _, p := range pkg.Imports() {
 		if isStdPath(p.Path()) || opts.goPackages == nil || opts.modules[p.Path()] != opts.modules[opts.sourcePkgPath] {
 			continue
@@ -408,12 +425,7 @@ func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files 
 		}
 		pkg, info, files = npkg, ninfo, nfiles
 		for tn := range c.marked {
-			names = append(names, c.prefix()+tn.Name())
-		}
-	}
-	for _, n := range names {
-		if tn, ok := pkg.Scope().Lookup(n).(*types.TypeName); ok {
-			out.types[tn] = true
+			out.types[tn.Pos()] = true
 		}
 	}
 	return pkg, info, files, out
@@ -470,6 +482,9 @@ func (c *nodeCopy) into(pkg *types.Package, info *types.Info, files []*ast.File,
 	if c.why == "" {
 		var err error
 		if npkg, ninfo, err = check(pkg.Path(), out); err != nil {
+			if te, ok := err.(types.Error); ok {
+				err = fmt.Errorf("line %d: %s", c.fset.Position(te.Pos).Line, te.Msg)
+			}
 			c.fail("the code with the copy does not type-check: %v", err)
 		} else {
 			c.same(files, info, ninfo, npkg, made)

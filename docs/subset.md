@@ -2479,7 +2479,7 @@ The rules, so that the model is the same as Go:
   The caller’s `Mem` has one slot for each reachable store or variable, even when multiple imports reach it, and one world for all calls.
   The arguments and results follow the rules of a call with no state: a slice, a map or a pointer that the function writes comes back, and two names for one memory are an error.
   Two copies of a struct with the same nodes are fine (`b := *a; b.SetFirst(7)`, and then `a.First()` is 7): the nodes are in the store of their package.
-  The importer cannot have a node itself (issue #1785, see "The translator rejects" under `//lean:heap`), so a contract here cannot name one: put what the callers need in the contract of the method.
+  The importer can have a node itself only if go2lean can copy it, see ["The nodes of another package"](#the-nodes-of-another-package) (issue #1785). If it cannot, put what the callers need in the contract of the method.
   The default frame of a function says nothing about the state of another package, and neither does the axiom of a `//lean:trusted` one. A loop that calls no function of another package keeps that state in its invariant.
   Direct access to imported variables, generic functions and methods, a method as a value, a call in a function literal, and deferred or concurrent heap calls are rejected.
   For packages that own or import this state, initialization cannot call functions or refer to imported state.
@@ -2784,7 +2784,7 @@ In a proof by hand, `go_mem` puts each verification condition in a form for the 
 The translator rejects (issue #90):
 
 - `//lean:heap` on a type that is not a struct (for a generic type see "A generic node" below),
-- a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
+- a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes, if go2lean cannot copy them (see ["The nodes of another package"](#the-nodes-of-another-package)).
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
 - a field of a marked type that is a value of a marked type (other than a node that the code only uses by its address and its fields, see ["A node in a node"](#a-node-in-a-node) below), an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`); a `time.Time`, a `time.Duration`, a `time.Month` and a `time.Weekday` are fine, as the model of each is a plain value, and a `time.Time` has no location in it,
@@ -2891,6 +2891,40 @@ A contract cannot compare the nodes themselves (`l.root == m.root`).
 
 `run-diff` and `refute` do not make such a list, so they skip a function that gets one.
 A function that makes it itself runs.
+
+### The nodes of another package
+
+A package can use the `//lean:heap` nodes of another package of its module, as a cache uses the list of a package `internal` (issue #1850):
+
+```go
+type Cache struct {
+	l *internal.List
+}
+
+func New() *Cache { return &Cache{l: internal.NewList()} }
+```
+
+go2lean copies the nodes into the importer before the translation.
+The model of the cache has the types `internal_List` and `internal_Node` and the function `internal_NewList`, and its state has their stores.
+The copy has the marked types, all their methods, and the functions that use a marked type and that the importer calls.
+Each importer has a copy of its own, with its own proofs: the proofs in `internal` say nothing about it.
+
+It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value.
+After the copy, go2lean checks that each name and each expression means what it did before.
+
+The node stays an error, with the reason, if
+
+- another type of its package has a marked type in it;
+- a copied declaration uses another name of its package, such as a variable, a constant, a type that is not marked, or a function that has no node, or uses `reflect`, `runtime` or `unsafe`;
+- a copied function has a `//lean:` line other than `requires`, `ensures`, `invariant`, `decreases` and `may_panic`, or a contract with a name that one of the two packages declares;
+- a struct embeds the node;
+- a file of its package has a Go version of its own;
+- the importer has a node that it got from a third package: Go has one type there, and the copies are two.
+
+A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
+
+`run-diff` and `refute` do not make such a node, so they skip a function that gets or returns one.
+A function that makes it itself runs: Go uses the real package, and the model the copy.
 
 ### An any in a node
 
