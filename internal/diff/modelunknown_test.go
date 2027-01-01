@@ -164,7 +164,7 @@ func TestFixedPlaceholders(t *testing.T) {
 	if want := []string{"cpuCount", "environList", "flagArgList", "flagParseExit", "goVersionText", "osArgs"}; !slices.Equal(fixed, want) {
 		t.Errorf("fixed placeholders %v, want %v", fixed, want)
 	}
-	for _, p := range []string{"parseFloatError", "parseFloatValue", "envText", "nanBits64", "extremeDate", "erfValue", "bytes.Buffer.Grow", "sprintfOther", "sprintOther", "sprintlnOther", "errorfOther", "powValue", "hypotValue", "writerCount", "unstableOrder", "hashDigest", "readerAbort", "fileBytes", "globNames", "lookPathText", "stackText", "tempDirText"} {
+	for _, p := range []string{"parseFloatError", "parseFloatValue", "envText", "nanBits64", "extremeDate", "erfValue", "bytes.Buffer.Grow", "sprintfOther", "sprintOther", "sprintlnOther", "errorfOther", "powValue", "hypotValue", "writerCount", "unstableOrder", "stableOrder", "hashDigest", "readerAbort", "fileBytes", "globNames", "lookPathText", "stackText", "tempDirText"} {
 		if lib.fixed[p] {
 			t.Errorf("%s is fixed", p)
 		}

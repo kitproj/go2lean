@@ -737,6 +737,7 @@ See `examples/funcs`.
   If `less` is a strict weak order (`Std.IsSWO`: asymmetric, and "not less" is transitive), the result is sorted: no element is less than an element before it.
   `sort.SliceStable` and `slices.SortStableFunc` also keep the order of equal elements.
   `sort.Slice` and `slices.SortFunc` give a sorted permutation, but the order of equal elements is not known to the proofs.
+  If `less` is not a strict weak order (`<` on floats with a NaN, or `1 < 2`, `2 < 3`, `3 < 1`), a proof knows only that the result of each sort is a permutation, also for the stable ones: it depends on the pairs that Go compares (#1743).
   The model is a stable sort. Go's sort is insertion sort for at most 12 elements, which is stable, so `run-diff` agrees with the model on small inputs; for more elements with equal elements, Go can give another order.
 - `sort.Search(n, f)` is the binary search of Go, with its probes, so the result is the same as Go's also for an `f` that is not false and then true. If `f` is false and then true on 0 to `n - 1`, the result is the first index where `f` is true, or `n`.
 - `slices.IndexFunc` and `slices.ContainsFunc` give the first index where `f` is true, or -1. `slices.DeleteFunc` calls the function on each element and gives the elements where it is false. Like `slices.Delete` it moves elements in the memory of its argument, so the caller must write `v = slices.DeleteFunc(v, f)` with a local variable `v`, not a slice parameter.

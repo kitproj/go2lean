@@ -587,7 +587,7 @@ slices.Replace	modelled	exact	SlicesOrd.lean:slicesReplace	Supported element typ
 slices.Reverse	modelled	exact	Slices.lean:slicesReverse	Supported element types in the slice value model, subject to the alias checks
 slices.Sort	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
 slices.SortFunc	havoc	havoc	Funcs.lean:slicesSortFunc	Sorted permutation under a total strict weak ordering, unknown tie order
-slices.SortStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Total effect-free callback satisfying the operation’s ordering or predicate contract
+slices.SortStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Stable sort under a total strict weak ordering, else an unknown permutation or panic
 slices.Sorted	modelled	assumption	Slices.lean:slicesSort	Slice contents only, excluding capacity, nil identity and observable sharing
 slices.SortedFunc	havoc	havoc	Funcs.lean:slicesSortFunc	Sorted permutation under a total strict weak ordering, unknown tie order
 slices.SortedStableFunc	modelled	assumption	Funcs.lean:slicesSortStableFunc	Stable on slice values, map iterators use a permutation with unknown tie order
@@ -600,9 +600,9 @@ sort.SearchInts	modelled	exact	SlicesOrd.lean:sortSearchOrd	Supported element ty
 sort.SearchStrings	modelled	exact	SlicesOrd.lean:sortSearchOrd	Supported element types in the slice value model, subject to the alias checks
 sort.Slice	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
 sort.SliceIsSorted	modelled	assumption	SlicesFunc.lean:sortSliceIsSorted	Total effect-free callback satisfying the operation’s ordering or predicate contract
-sort.SliceStable	modelled	assumption	Funcs.lean:sortSliceStable	Total effect-free callback satisfying the operation’s ordering or predicate contract
+sort.SliceStable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
 sort.Sort	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
-sort.Stable	modelled	assumption	Funcs.lean:sortSliceStable	Total effect-free callback satisfying the operation’s ordering or predicate contract
+sort.Stable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
 sort.Strings	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
 sort.StringsAreSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
 strconv.AppendBool	modelled	exact	Runes.lean:strconvAppendBool	Append lowercase boolean, len(dst)+5 fits int under slice sharing restrictions
