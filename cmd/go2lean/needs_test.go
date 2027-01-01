@@ -242,6 +242,50 @@ func TestNeedsFunctions(t *testing.T) {
 	}
 }
 
+// TestNeedsOmittedField counts a function as translated if its struct has a field that the
+// model leaves out, and the type of that field has a name and does not translate (issue #1789).
+func TestNeedsOmittedField(t *testing.T) {
+	dir := t.TempDir()
+	src := `package p
+
+type edges []edge
+
+type edge struct {
+	kids edges
+	n    int
+}
+
+type Tree struct {
+	root  *edge
+	byKey map[string]edges
+	size  int
+}
+
+func (t *Tree) Len() int { return t.size }
+
+func mk() *Tree { return nil }
+
+func IsNil() bool { return mk() == nil }
+
+func Keys(t Tree) int { return len(t.byKey) }
+
+func Edges(e edges) int { return len(e) }
+`
+	for name, text := range map[string]string{"go.mod": "module m\n\ngo 1.24\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	var out bytes.Buffer
+	run([]string{"needs", "-all", "."}, &out, &out)
+	for _, w := range []string{".: 5 functions: 3 translate, 0 //lean:trusted, 2 blocked", "Keys (", "Edges ("} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("no %q in:\n%s", w, &out)
+		}
+	}
+}
+
 // TestNeedsTypes counts a function as blocked if a type or a variable that it uses does not
 // translate, also if the function does not name it (issue #746).
 func TestNeedsTypes(t *testing.T) {
