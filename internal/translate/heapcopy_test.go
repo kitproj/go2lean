@@ -95,11 +95,38 @@ func TestCopiesValue(t *testing.T) {
 		{"wrapped, returned after a method", "type W struct{ N NODE }\n\nfunc (w *W) set() { SET(&w.N) }\n\nfunc mk() W { var w W; w.N.B = make([]byte, 1); w.set(); return w }\n\nfunc T() { c := mk(); SET(&c.N) }", true},
 		{"wrapped, function for a generic one", "type W struct{ N NODE }\n\nfunc two[X any](f func() X) (X, X) { x := f(); return x, x }\n\nfunc T() { a, c := two(func() W { return W{NODE{B: make([]byte, 1)}} }); c.N.Next = &a.N; SET(&c.N) }", true},
 		{"ok blank", "type W struct{ N NODE }\n\nfunc T() { w := W{NODE{B: make([]byte, 1)}}; _ = w; SET(&w.N) }", false},
+		{"value method through a pointer", "type W struct{ N NODE }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { w := &W{NODE{B: make([]byte, 2)}}; x := w.Me(); link(&w.N, &x.N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method through an interface", "type W struct{ N NODE }\n\ntype I interface{ Me() *W }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { var s I = W{NODE{B: make([]byte, 2)}}; link(&s.Me().N, &s.Me().N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method of a pointer in an interface", "type W struct{ N NODE }\n\ntype I interface{ Me() *W }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { var s I = &W{NODE{B: make([]byte, 2)}}; link(&s.Me().N, &s.Me().N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"method value of a literal", "type W struct{ N NODE }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { f := W{NODE{B: make([]byte, 2)}}.Me; link(&f().N, &f().N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method that returns the receiver", "type W struct{ N NODE }\n\nfunc (w W) Me() W { return w }\n\nfunc T() { w := &W{NODE{B: make([]byte, 2)}}; x := w.Me(); link(&w.N, &x.N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method for the library", "type W struct{ N NODE }\n\nvar ps []*NODE\n\nfunc (w W) Error() string { ps = append(ps, &w.N); return \"\" }\n\nfunc T() { var e error = W{NODE{B: make([]byte, 2)}}; println(errors.Join(e, e).Error()); link(ps[0], ps[1]) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method with a function literal", "type W struct{ N NODE }\n\nfunc (w W) Me() func() *NODE { return func() *NODE { return &w.N } }\n\nfunc T() { w := &W{NODE{B: make([]byte, 2)}}; link(&w.N, w.Me()()) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method, embedded pointer", "type W struct{ N NODE }\n\ntype P struct{ *W }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { p := P{&W{NODE{B: make([]byte, 2)}}}; x := p.Me(); link(&p.N, &x.N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"value method of an embedded type", "type W struct{ N NODE }\n\ntype O struct{ W }\n\nfunc (w W) Me() *W { return &w }\n\nfunc T() { p := &O{W{NODE{B: make([]byte, 2)}}}; x := p.Me(); link(&p.N, &x.N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"slice to an array", "func T() { s := []NODE{{B: make([]byte, 2)}}; a := [1]NODE(s); link(&a[0], &s[0]) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"slice to an array of a struct", "type W struct{ N NODE }\n\ntype A [1]W\n\nfunc T() { s := []W{{NODE{B: make([]byte, 2)}}}; a := A(s); link(&a[0].N, &s[0].N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic result", "var st = map[string]any{}\n\nfunc Get[X any](k string) X { return st[k].(X) }\n\nfunc T() { st[\"a\"] = NODE{B: make([]byte, 2)}; p := Get[NODE](\"a\"); q := Get[NODE](\"a\"); link(&p, &q) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic pointer result", "var st any\n\nfunc Get[X any]() *X { x := st.(X); return &x }\n\nfunc T() { st = NODE{B: make([]byte, 2)}; link(Get[NODE](), Get[NODE]()) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic result of a wrapped one", "type W struct{ N NODE }\n\nvar st any\n\nfunc Get[X any]() *X { x := st.(X); return &x }\n\nfunc T() { st = W{NODE{B: make([]byte, 2)}}; link(&Get[W]().N, &Get[W]().N) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic function result", "var st any\n\nfunc Get[X any]() func() *X { return func() *X { x := st.(X); return &x } }\n\nfunc T() { st = NODE{B: make([]byte, 2)}; f := Get[NODE](); link(f(), f()) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"method of a generic type", "type C[X any] struct{ v any }\n\nfunc (c *C[X]) Get() *X { x := c.v.(X); return &x }\n\nfunc T() { c := &C[NODE]{NODE{B: make([]byte, 2)}}; link(c.Get(), c.Get()) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic callback", "var st any\n\nfunc Each[X any](f func(*X)) { x := st.(X); f(&x) }\n\nfunc T() { st = NODE{B: make([]byte, 2)}; var ps []*NODE; g := func(p *NODE) { ps = append(ps, p) }; Each(g); Each(g); link(ps[0], ps[1]) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"generic global", "var st any\n\ntype H[X any] struct{ p *X }\n\nfunc (h *H[X]) Fill() { x := st.(X); h.p = &x }\n\nfunc T() { st = NODE{B: make([]byte, 2)}; var a, c H[NODE]; a.Fill(); c.Fill(); link(a.p, c.p) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"map with ok", "func T() { m := map[string]NODE{\"a\": {B: make([]byte, 2)}}; p, _ := m[\"a\"]; q, _ := m[\"a\"]; link(&p, &q) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"map with ok in a var", "func T() { m := map[string]NODE{\"a\": {B: make([]byte, 2)}}; var p, _ = m[\"a\"]; var q, _ = m[\"a\"]; link(&p, &q) }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"map with ok in an if", "type W struct{ N NODE }\n\nfunc T() { m := map[string]W{\"a\": {NODE{B: make([]byte, 2)}}}; if p, ok := m[\"a\"]; ok { if q, ok := m[\"a\"]; ok { link(&p.N, &q.N) } } }\n\nfunc link(p, q *NODE) { p.Next = q; SET(p) }", true},
+		{"ok map, only ok", "func T() { m := map[string]NODE{\"a\": {B: make([]byte, 2)}}; if _, ok := m[\"a\"]; ok { SET(nil) } }", false},
+		{"ok value method that reads", "type W struct{ N NODE }\n\nfunc (w W) Len() int { return len(w.N.B) }\n\nfunc T() { SET(&NODE{B: make([]byte, 2)}); println(W{}.Len()) }", false},
+		{"ok generic of pointers", "func Get[X any](v any) X { return v.(X) }\n\nfunc T() { n := &NODE{B: make([]byte, 2)}; SET(Get[*NODE](n)) }", false},
+		{"ok atomic.Pointer", "var ap atomic.Pointer[NODE]\n\nfunc T() { ap.Store(&NODE{B: make([]byte, 2)}); SET(ap.Load()) }", false},
 	} {
 		code := func(node, set string) string {
 			imports := ""
-			if strings.Contains(tc.code, "slices.") {
-				imports = "import \"slices\"\n"
+			for _, path := range []string{"errors", "slices", "sync/atomic"} {
+				if strings.Contains(tc.code, filepath.Base(path)+".") {
+					imports += "import \"" + path + "\"\n"
+				}
 			}
 			return imports + "\n" + strings.ReplaceAll(strings.ReplaceAll(tc.code, "NODE", node), "SET", set) + "\n"
 		}
