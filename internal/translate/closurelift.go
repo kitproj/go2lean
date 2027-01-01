@@ -242,6 +242,9 @@ func sameObject(o types.Object, pkg *types.Package, old types.Object, oldPkg *ty
 		b, ok := old.(*types.PkgName)
 		return ok && a.Imported() == b.Imported()
 	}
+	if old.Pkg() != oldPkg && o.Pkg() != old.Pkg() {
+		return false // import . of another package, in another file
+	}
 	// A declaration that the rewrite copied is the same declaration. One that
 	// it wrote is a parameter of the new function.
 	at := oldPos(o.Pos())

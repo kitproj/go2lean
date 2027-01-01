@@ -245,3 +245,28 @@ func F(x float64) bool { return USE }
 		}
 	}
 }
+
+// With import . the name of a function of another package can be that of another
+// one in the file of the call, with the same type: the call stays.
+func TestOtherFileDotImport(t *testing.T) {
+	t.Parallel()
+	const use = `package p
+
+import . "unicode/utf8"
+
+func F(c rune) int {
+	n := 0
+	pick(c, func(e int) { n = e })
+	return n
+}
+
+func H(c rune) int { return RuneLen(c) }
+`
+	for path, lifts := range map[string]bool{"unicode/utf8": true, "unicode/utf16": false} {
+		list := "package p\n\nimport . \"" + path + "\"\n\nfunc pick(c rune, f func(int)) { f(RuneLen(c)) }\n"
+		out := liftSources(t, map[string][]byte{"list.go": []byte(list), "use.go": []byte(use)})
+		if got := strings.Contains(string(out["use.go"]), "F_pickWith"); got != lifts {
+			t.Errorf("with %s: the call is rewritten: %v, want %v", path, got, lifts)
+		}
+	}
+}
