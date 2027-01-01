@@ -771,6 +771,12 @@ func (f *funcCtx) aliasOf(def ast.Stmt, lhs ast.Expr, e ast.Expr) *alias {
 	if !ok || types.IsInterface(v.Type()) && fillable(t.typeOf(e), true) {
 		return nil // var i I = &x: a method of i can put a function in x (checkTrustedGive)
 	}
+	if t.ifaceOf(types.Unalias(v.Type())) != nil {
+		// var q I = &c, for an interface I of the package: a call q.M() goes
+		// through the interface, and c.M() does not (issue #1121). So q is a value
+		// of the interface.
+		return nil
+	}
 	a := &alias{v: v, id: id, def: def, value: ast.Unparen(e)}
 	if u, ok := a.value.(*ast.UnaryExpr); types.IsInterface(v.Type()) && (!ok || u.Op != token.AND) {
 		// var i any = p.next: i holds a type, so it is not nil when p.next is

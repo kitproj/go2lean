@@ -264,8 +264,8 @@ type Result struct {
 	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
 	anyMaps map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
-	// cmp function (sortpanic.go).
-	sortTaint map[string]bool
+	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
+	sortTaint, unixTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -753,7 +753,8 @@ type translator struct {
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
 	// sort with a less or cmp function (sortpanic.go), once it is computed.
-	sortTaint map[types.Object]bool
+	// unixTaint is the set of those that reach time.Unix.
+	sortTaint, unixTaint map[types.Object]bool
 	// deferTaint is the set of the functions of the package that reach a
 	// defer that panicDefers finds (recover.go), once it is computed.
 	deferTaint map[types.Object]bool
@@ -2582,7 +2583,8 @@ func (t *translator) run() (*Result, error) {
 	t.capTainted()
 	res.anyMaps = taintNames(t.anyMapUsers())
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
-	res.sortTaint = t.sortTaintNames()
+	t.sortTainted()
+	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
 	res.recTaint = t.recTaintNames()
 	res.recovers, res.deferTaint = t.recoverNames(), t.panicDeferNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
