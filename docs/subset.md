@@ -2078,11 +2078,16 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
 - **Local mutexes.** A mutex in a local variable, or in a field of one or of a value parameter, is not shared: no other goroutine can reach it, so the lock does nothing and the function stays in `GoM`.
 - **Errors.** A deferred `Lock` of a shared mutex (`defer s.mu.Lock()`), and a lock of a shared mutex in a function literal (a function literal does not run in `GoIO`). A call of a method that locks is an in-out call: see "In-out calls in an expression" below for `if s.Get() > 0`.
 - **In-out calls in an expression.** A call of `copy`, or of a function of the program that writes an argument, or locks a mutex of it, and has one result can be a part of a condition of an `if`, the tag of a `switch`, a `return`, the right side of an assignment, a `var` or an argument of a call (`if s.Pop() > 1`, `switch n.getPhase()`, `f(n.getPhase(), n.Kind)`).
-  The model makes the call before the statement, so it is an error if Go does not always make it (the right side of `&&` or `||`), if another call is before it in the statement (also in a target: `a[f(k)] = 1 + s.Pop()`), or if the statement also uses a variable that can have the memory that the call writes (`x + bump(&x)`: Go does not say which is first).
+  The model makes the call before the statement, so it is an error if Go does not always make it (see below for `&&` and `||`), if another call is before it in the statement (also in a target: `a[f(k)] = 1 + s.Pop()`), or if the statement also uses a variable that can have the memory that the call writes (`x + bump(&x)`: Go does not say which is first).
   The last rule does not count for a function that only locks a mutex: with no data race, a read of the statement gives the same value before the lock and after it.
-  The condition of a `for`, a `case`, a function literal and a recursive function are errors too.
+  A `case`, a function literal and a recursive function are errors too.
   In a function that uses the heap or a variable of the package that changes (`return r.NewRoute().Name(s)`, #1566), so is a call that writes a place in a node or in such a variable (`1 + copy(n.S, xs)`), and a read of a field or a variable in a statement with a call that writes it (`n.N + r.inc(n)`).
   Give the result to a variable in a statement of its own.
+- **In-out calls in a condition (#1566).** `for it.Next() { … }`, `for n < 5 && it.Next() { … }`, `if a || it.Next() { … } else { … }`, `return ok && it.Next()` and `ok = ok && it.Next()` translate.
+  go2lean rewrites them to the statements that Go defines them by: `for { if !it.Next() { break }; … }`, and `c := ok; if c { c = it.Next() }; return c`.
+  For `&&` and `||` with such a call this needs the whole condition of an `if` or a `for`, the only result of a `return`, or the only value of an assignment to a variable.
+  The invariant of such a loop must hold where the condition is evaluated, and also after the last call, which ends the loop.
+  The proof knows only the invariant after the loop, and not that the last call gave false.
 
 ## Math/big
 
