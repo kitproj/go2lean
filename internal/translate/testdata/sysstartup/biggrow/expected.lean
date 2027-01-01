@@ -7,12 +7,47 @@ set_option linter.unusedVariables false
 
 namespace biggrow
 
+/-- `func init()` (biggrow.go:11) -/
+def init_1 (s : GoString) (n : Int64) : GoM (GoString × Int64) := do
+  let mut s_1 := s
+  let mut n_1 := n
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < 4611686018427387904
+    invariant done =>
+      (done → ¬ (i < 4611686018427387904))
+    decreasing (4611686018427387904 - i.toInt).toNat
+  do
+    n_1 := n_1 + 1
+    i := i + 1
+  let mut i_1 : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i_1 < 60
+    invariant done =>
+      (done → ¬ (i_1 < 60))
+    decreasing (60 - i_1.toInt).toNat
+  do
+    s_1 := (← GoString.concat s_1 s_1)
+    i_1 := i_1 + 1
+  return (s_1, n_1)
+
 /-- The package-level variables that the init functions write: their
 initial values, and then each init function, in the order of the source. -/
 def initVars : GoM (GoString × Int64) := do
   let v0 : GoString := GoString.ofList [97]
   let v1 : Int64 := 0
-  pure (v0, v1)
+  let r1 ← init_1 v0 v1
+  pure (r1.1, r1.2)
+
+/-- `var s`: its value after the init functions (unknown if the model of one
+fails). -/
+def s : GoString :=
+  (GoM.valueD initVars (GoM.initFailed "example.com/sysstartup/biggrow")).1
+
+/-- `var n`: its value after the init functions (unknown if the model of one
+fails). -/
+def n : Int64 :=
+  (GoM.valueD initVars (GoM.initFailed "example.com/sysstartup/biggrow")).2
 
 /-- The concurrent program that `main` starts (biggrow.go:23): a state machine. -/
 def main.system : Conc.Sys := { main := 0, funcs := [
