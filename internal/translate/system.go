@@ -1109,6 +1109,17 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 				sf.nilCheck(u.X)
 			}
 		}
+		// A deferred text call copies the argument now but may read a
+		// map or slice through it at return. The temporary below records
+		// only the first read (issue #1880).
+		if t.sysTextFunc(s.Call) != "" {
+			for _, a := range s.Call.Args {
+				if ty := t.info.TypeOf(a); ty != nil && sysHasRef(ty) {
+					sf.errorf(a, "a deferred text call with a slice or map, also inside an array or struct (compute the text before the defer)")
+					return
+				}
+			}
+		}
 		// Go computes the arguments at the defer statement: each one that
 		// is not a constant goes to a new local here (issue #261).
 		call := &ast.CallExpr{Fun: s.Call.Fun, Lparen: s.Call.Lparen, Ellipsis: s.Call.Ellipsis, Rparen: s.Call.Rparen}

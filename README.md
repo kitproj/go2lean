@@ -457,6 +457,8 @@ Still to do:
 
   - the other functions of `context` (`WithValue`, `Cause`) and general error values beyond `context` and the checked HTTP lifecycle
 
+  - a deferred formatting call or `strings.Join` with a slice or map, also inside an array or struct
+
   - `sync.Once`, a type switch, `defer` in a loop
 
   - a `range` over a map that adds entries to it

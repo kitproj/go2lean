@@ -3197,6 +3197,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
     The argument of `panic` alone does not count as text that the program builds.
     When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
+    A deferred call of `fmt` or `strings.Join` with a map or slice argument, even inside a struct or array, is an error (issue #1880).
+    Go copies the argument at the `defer` but can read its elements at return, after another goroutine starts.
+    To read the elements now, compute the string before the `defer`.
     An argument of a function of `fmt` is an integer, a boolean, a string, an `error`, or an array, a slice, a map or a struct of these, with no methods.
     `run-diff` does not compare the variables with text in them.
   - **A map of pointers to structs** (`map[string]*node`, issue #928).
