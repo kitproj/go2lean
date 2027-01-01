@@ -114,3 +114,17 @@ func pick[T any](n *Node, v T, g func(T) int) int {
 //lean:may_panic
 //lean:ensures true
 func TypeArg(n *Node, f func() int, g func(func() int) int) int { return pick(n, f, g) }
+
+func one[T any](n *Node, v T, g func(T) int) int {
+	n.N = 1
+	return g(v)
+}
+
+// two is fine: the types at its calls decide.
+func two[T any](n *Node, v T, g func(T) int) int { return one(n, v, g) }
+
+//lean:may_panic
+//lean:ensures true
+func TypeArgOfTwo(n *Node, f func() int) int {
+	return two(n, f, func(f func() int) int { return 1 })
+}

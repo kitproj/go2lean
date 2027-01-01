@@ -40,3 +40,5 @@ input.go:108:11: unsupported: the name f
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:116:74: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
     Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
+input.go:129:9: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
+    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.

@@ -886,8 +886,9 @@ func (t *translator) hasUnseen(c *ast.CallExpr) bool {
 	}
 	if r.runs.openType {
 		// The function itself has no error for a function value in a value of its type
-		// parameter: the types at the call decide.
-		if u := t.atTypes(calleeIdent(c)); u.open || u.openType {
+		// parameter: the types at the call decide. If they are type parameters of this
+		// function, the types at its own calls do (codeBody.at).
+		if t.atTypes(calleeIdent(c)).open {
 			return false
 		}
 	}

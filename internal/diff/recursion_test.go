@@ -363,7 +363,7 @@ func TestUnseenResult(t *testing.T) {
 // For a proof, the result of the function value and the state after the call are unknown.
 func TestUnseenResultProof(t *testing.T) {
 	t.Parallel()
-	recursionProof(t, "unseenresultproof", []string{"BadField", "BadGeneric", "BadGenericError", "BadPanic", "BadResult", "BadState", "BadTwice"})
+	recursionProof(t, "unseenresultproof", []string{"BadField", "BadGeneric", "BadGenericError", "BadGenericTwo", "BadPanic", "BadResult", "BadState", "BadTwice"})
 }
 
 // recursionProof checks that the default proofs of the functions want of the package fail, and

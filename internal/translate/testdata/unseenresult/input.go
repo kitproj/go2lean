@@ -104,9 +104,17 @@ func text[T any](p *item[T], err error) int {
 //lean:may_panic
 func UseGeneric(p *item[int], eq func(a, b int) bool, err error) (bool, int, int) {
 	calls = 1
-	ok := has(p, 3, eq)
+	ok := hasTwo(p, 3, 4, eq)
 	c := calls
 	calls = 2
 	n := text(p, err)
 	return ok, c, n + calls
+}
+
+// hasTwo calls a generic function with its own type parameter.
+//
+//lean:may_panic
+func hasTwo[T any](p *item[T], v, w T, eq func(a, b T) bool) bool {
+	ok := has(p, v, eq)
+	return has(p, w, eq) || ok
 }

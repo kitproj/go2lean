@@ -115,3 +115,16 @@ func BadGenericError(p *item[int], err error) int {
 	text(p, err)
 	return calls
 }
+
+//lean:requires forall a int :: returns(f(a))
+func run2[T any](p *item[T], f func(int) int) int { return run(p, f) }
+
+// BadGenericTwo has one more generic function between.
+//
+//lean:requires forall a int :: returns(f(a))
+//lean:ensures result == 5
+func BadGenericTwo(p *item[int], f func(int) int) int {
+	calls = 5
+	run2(p, f)
+	return calls
+}
