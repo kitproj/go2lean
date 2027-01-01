@@ -81,11 +81,11 @@ func (t *translator) sharedTexts() *textMakers {
 func (t *translator) namesLost() (at ast.Node) {
 	return t.namesText(func(p *types.Package) bool {
 		d := t.depFactsOf(p)
-		return d.givesText == nil || d.losesText || t.textPutIn(p) != ""
+		return d.givesText == nil || d.losesText || t.textIn(p)
 	}, func(o types.Object) bool { return t.stdTextPut(o) != "" })
 }
 
-// namesText is namesLost for the packages that lost tells, and for the objects of stdKeepsText that
+// namesText is namesLost for the packages that lost tells, and for the objects of stdHasText that
 // std tells.
 func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Object) bool) (at ast.Node) {
 	loses := map[*types.Package]bool{}
@@ -107,7 +107,7 @@ func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Ob
 			if !ok || at != nil {
 				return at == nil
 			}
-			if o := t.info.Uses[id]; o != nil && o.Pkg() != nil && o.Parent() == o.Pkg().Scope() && stdKeepsText[o.Pkg().Path()+"."+o.Name()] && std(o) {
+			if o := t.info.Uses[id]; stdHasText(o) && std(o) {
 				at = id
 				return false
 			}

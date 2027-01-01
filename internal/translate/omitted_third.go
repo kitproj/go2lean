@@ -1,11 +1,15 @@
 package translate
 
 import (
+	"bytes"
 	"go/ast"
 	"go/token"
 	"go/types"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // A string or a node that goes to the checked package through a third one (issue #1775).
@@ -16,25 +20,73 @@ import (
 // variables of h, and code that does not name the node copies one to the other with reflect:
 // hidesNode finds the place that stores the node where its type does not show.
 
-// stdKeepsText has what package variables and functions of the standard library give a string that
-// other code put there. The others make a new string, or give one of an argument.
-var stdKeepsText = map[string]bool{
-	"os.Args": true, "log.Prefix": true, "log.Default": true, "log/slog.Default": true, "expvar.Get": true, "expvar.Do": true,
-	"flag.CommandLine": true, "flag.Lookup": true, "flag.Visit": true, "flag.VisitAll": true, "flag.Args": true, "flag.Arg": true,
-	"net/http.DefaultServeMux": true, "net/http.DefaultClient": true, "net/http.DefaultTransport": true,
-	"time.Local": true, "runtime/pprof.Lookup": true, "runtime/pprof.Profiles": true,
-	"mime.TypeByExtension": true, "mime.ExtensionsByType": true, "database/sql.Drivers": true,
+// stdGivesText has the functions of the standard library that give a string that other code put in
+// it, with the functions and the variables that take one. The others make a new string, or give one
+// of an argument. A variable of the library needs no list: see stdTextPut.
+var stdGivesText = map[string][]string{
+	"log.Prefix":                   {"log.SetPrefix", "log.Default"},
+	"log.Writer":                   {"log.SetOutput", "log.Default"},
+	"log.Default":                  {"log.SetPrefix", "log.SetOutput", "log.Default"},
+	"log/slog.Default":             {"log/slog.SetDefault"},
+	"expvar.Get":                   stdExpvar,
+	"expvar.Do":                    stdExpvar,
+	"flag.Lookup":                  stdFlags,
+	"flag.Visit":                   stdFlags,
+	"flag.VisitAll":                stdFlags,
+	"flag.Arg":                     {"os.Args", "flag.CommandLine"},
+	"flag.Args":                    {"os.Args", "flag.CommandLine"},
+	"mime.TypeByExtension":         {"mime.AddExtensionType"},
+	"mime.ExtensionsByType":        {"mime.AddExtensionType"},
+	"database/sql.Drivers":         {"database/sql.Register"},
+	"runtime/pprof.Lookup":         {"runtime/pprof.NewProfile"},
+	"runtime/pprof.Profiles":       {"runtime/pprof.NewProfile"},
+	"image.Decode":                 {"image.RegisterFormat"},
+	"image.DecodeConfig":           {"image.RegisterFormat"},
+	"(time.Time).Zone":             {"time.Local"},
+	"(time.Time).String":           {"time.Local"},
+	"(time.Time).Format":           {"time.Local"},
+	"(time.Time).AppendFormat":     {"time.Local"},
+	"(time.Time).Location":         {"time.Local"},
+	"(*time.Location).String":      {"time.Local"},
+	"(*net/http.ServeMux).Handler": stdMux,
+	"net/http.DefaultServeMux":     stdMux,
+	"flag.CommandLine":             append([]string{"os.Args"}, stdFlags...),
 }
 
+var (
+	stdExpvar = []string{"expvar.Publish", "expvar.NewString", "expvar.NewMap", "expvar.NewInt", "expvar.NewFloat", "expvar.Get", "expvar.Do"}
+	stdFlags  = []string{"flag.CommandLine", "flag.Var", "flag.TextVar", "flag.Func", "flag.BoolFunc", "flag.String", "flag.StringVar", "flag.Bool", "flag.BoolVar", "flag.Int", "flag.IntVar", "flag.Int64", "flag.Int64Var", "flag.Uint", "flag.UintVar", "flag.Uint64", "flag.Uint64Var", "flag.Float64", "flag.Float64Var", "flag.Duration", "flag.DurationVar", "flag.Set", "os.Args"}
+	stdMux    = []string{"net/http.Handle", "net/http.HandleFunc", "net/http.DefaultServeMux"}
+)
+
 // stdKeepsValue has the functions of the standard library that keep a value where other code finds
-// it. Each function of a package in stdContainers does too.
+// it, and not in an argument or in the receiver, which hidesInCall sees.
 var stdKeepsValue = map[string]bool{
 	"flag.Var": true, "flag.TextVar": true, "flag.Func": true, "flag.BoolFunc": true, "log.SetOutput": true, "log/slog.SetDefault": true,
 	"net/http.Handle": true, "net/http.HandleFunc": true, "database/sql.Register": true, "encoding/gob.Register": true, "encoding/gob.RegisterName": true,
-	"runtime/pprof.NewProfile": true, "time.AfterFunc": true,
+	"runtime/pprof.NewProfile": true, "time.AfterFunc": true, "expvar.Publish": true, "runtime.SetFinalizer": true, "runtime.AddCleanup": true,
+	"image.RegisterFormat": true,
 }
 
-var stdContainers = []string{"sync", "sync/atomic", "container/list", "container/ring", "container/heap", "runtime", "expvar"}
+// stdKey names an object of the standard library: log.Prefix, or (time.Time).Zone.
+func stdKey(o types.Object) string {
+	if fn, ok := o.(*types.Func); ok {
+		return fn.FullName()
+	}
+	return o.Pkg().Path() + "." + o.Name()
+}
+
+// stdHasText tells if o is a variable of the standard library that can hold a string, or a function
+// of stdGivesText.
+func stdHasText(o types.Object) bool {
+	if o == nil || o.Pkg() == nil || !isStdPath(o.Pkg().Path()) {
+		return false
+	}
+	if v, ok := o.(*types.Var); ok && isGlobalVar(v) && holdsText(v.Type()) {
+		return true
+	}
+	return stdGivesText[stdKey(o)] != nil
+}
 
 // textPutIn says where a package of the module, other than this one, puts a string that shares
 // memory in the package p, or gives "".
@@ -51,27 +103,260 @@ func (t *translator) textPutIn(p *types.Package) string {
 		func(it *translator, holds func(types.Type) bool) bool { return it.givesTextTo(p.Path(), holds) })
 }
 
-// stdTextPut is textPutIn for the object o of stdKeepsText: any package can put the string there.
+// textIn tells if the package p, or one that it imports, can have a string that shares memory which
+// another package of the module put there.
+func (t *translator) textIn(p *types.Package) bool {
+	if in, ok := t.textsIn[p.Path()]; ok {
+		return in
+	}
+	if t.textsIn == nil {
+		t.textsIn = map[string]bool{}
+	}
+	t.textsIn[p.Path()] = false // for a cycle, which Go does not have
+	in := t.textPutIn(p) != "" || slices.ContainsFunc(t.importsOf(p), func(q *types.Package) bool {
+		return q.Path() != t.opts.sourcePkgPath && !isStdPath(q.Path()) && t.textPutIn(q) != ""
+	})
+	t.textsIn[p.Path()] = in
+	return in
+}
+
+// stdTextPut is textPutIn for the object o of the standard library (stdHasText): any package can put
+// the string there. It can write each variable. For a function, stdGivesText says what puts one.
 func (t *translator) stdTextPut(o types.Object) string {
-	return t.textPutBy(func(g *importerGraph) map[string]bool { return g.inModule },
+	puts := slices.Clone(stdGivesText[stdKey(o)])
+	if _, ok := o.(*types.Var); ok {
+		puts = append(puts, stdKey(o))
+	}
+	return t.textPutBy(func(g *importerGraph) map[string]bool {
+		out, makers := maps.Clone(g.inModule), t.textMakersOf(g)
+		maps.DeleteFunc(out, func(dir string, _ bool) bool { return !makers[dir] || !namesOneOf(dir, puts) })
+		return out
+	},
 		func(it *translator, holds func(types.Type) bool) bool {
-			for _, x := range it.usesInCode() {
-				if x.Pkg() == nil || x.Pkg().Path() != o.Pkg().Path() {
-					continue
+			found := false
+			it.eachUse(func(stack []ast.Node, id *ast.Ident, x types.Object) {
+				if found || x.Pkg() == nil || !isStdPath(x.Pkg().Path()) || !slices.Contains(puts, stdKey(x)) {
+					return
 				}
 				switch x := x.(type) {
 				case *types.Var:
-					if holds(x.Type()) && (o.Pkg().Path() != "os" || x.Name() == "Args") {
-						return true
-					}
+					found = it.opensPlace(stack, id, openPlace)
 				case *types.Func:
-					if holds(x.Signature().Params()) && o.Pkg().Path() != "os" {
+					c := calledIn(stack, id)
+					// A call with constants only puts no such string.
+					found = c == nil || slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
+						params := x.Signature().Params()
+						return it.info.Types[a].Value == nil && (holds(it.typeOf(a)) || holds(params.At(min(slices.Index(c.Args, a), params.Len()-1)).Type()))
+					}) ||
+						holds(x.Signature().Results()) && it.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, openPlace)
+				}
+			})
+			return found
+		})
+}
+
+// namesOneOf tells if a Go file in dir, for any build, has the name of one of the objects. It is
+// also an answer for a package that go2lean cannot read.
+func namesOneOf(dir string, objects []string) bool {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(files, func(name string) bool {
+		src, err := os.ReadFile(name)
+		return err != nil || slices.ContainsFunc(objects, func(o string) bool {
+			return bytes.Contains(src, []byte(o[strings.LastIndex(o, ".")+1:]))
+		})
+	})
+}
+
+// eachUse calls visit for each identifier of the code of the package, with the nodes around it, the
+// outer one first.
+func (t *translator) eachUse(visit func(stack []ast.Node, id *ast.Ident, o types.Object)) {
+	for _, f := range t.files {
+		var stack []ast.Node
+		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			if id, ok := n.(*ast.Ident); ok {
+				if o := t.info.Uses[id]; o != nil {
+					visit(stack, id, o)
+				}
+			}
+			stack = append(stack, n)
+			return true
+		})
+	}
+}
+
+// calledIn gives the call of the function that id names, with the nodes of stack around it, or nil
+// if it is a function value there.
+func calledIn(stack []ast.Node, id *ast.Ident) *ast.CallExpr {
+	var cur ast.Node = id
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch p := stack[i].(type) {
+		case *ast.ParenExpr:
+		case *ast.SelectorExpr:
+			if p.Sel != cur {
+				return nil
+			}
+		case *ast.IndexExpr:
+			if p.X != cur {
+				return nil
+			}
+		case *ast.IndexListExpr:
+			if p.X != cur {
+				return nil
+			}
+		case *ast.CallExpr:
+			if p.Fun == cur {
+				return p
+			}
+			return nil
+		default:
+			return nil
+		}
+		cur = stack[i]
+	}
+	return nil
+}
+
+// callDepth gives the number of nodes at the end of stack from the call c.
+func callDepth(stack []ast.Node, c *ast.CallExpr) int {
+	return len(stack) - slices.Index(stack, ast.Node(c))
+}
+
+// openPlace tells if code that has a value of type ty can write a string, or a value with one, in
+// memory that other code has: in a slice, a map, a channel, behind a pointer, or through a function.
+// Nobody can write a field of the library that is not exported, such as the name in an *os.File.
+func openPlace(ty types.Type) bool {
+	seen := map[types.Type]bool{}
+	var open func(ty types.Type, mem bool) bool
+	open = func(ty types.Type, mem bool) bool {
+		if ty = types.Unalias(ty); ty == nil || seen[ty] {
+			return false
+		}
+		seen[ty] = true
+		defer delete(seen, ty)
+		if isTypeParam(ty) {
+			return true
+		}
+		switch u := ty.Underlying().(type) {
+		case *types.Basic:
+			return mem && u.Info()&types.IsString != 0 || u.Kind() == types.UnsafePointer
+		case *types.Pointer:
+			return open(u.Elem(), true)
+		case *types.Slice:
+			return open(u.Elem(), true)
+		case *types.Map:
+			return open(u.Elem(), true) || open(u.Key(), true)
+		case *types.Chan:
+			return open(u.Elem(), true)
+		case *types.Array:
+			return open(u.Elem(), mem)
+		case *types.Struct:
+			n, _ := ty.(*types.Named)
+			std := n != nil && n.Obj().Pkg() != nil && isStdPath(n.Obj().Pkg().Path())
+			if std && mem && slices.ContainsFunc(slices.Collect(types.NewMethodSet(types.NewPointer(n)).Methods()), func(m *types.Selection) bool {
+				return m.Obj().Exported() && stdPutsText(m.Obj().(*types.Func))
+			}) {
+				return true // l.SetPrefix(s), for a *log.Logger l
+			}
+			for f := range u.Fields() {
+				if (f.Exported() || !std) && open(f.Type(), mem) {
+					return true
+				}
+			}
+		case *types.Signature:
+			return holdsText(u.Params())
+		case *types.Interface:
+			return mem // a place for a value with any method
+		}
+		return false
+	}
+	return open(ty, false)
+}
+
+// stdPutsText tells if the method fn of the standard library can put a string, or a value with one,
+// in its receiver. Those that write it to a file or a log do not.
+func stdPutsText(fn *types.Func) bool {
+	if fn.Pkg() == nil || !isStdPath(fn.Pkg().Path()) || fn.Pkg().Path() == "regexp" {
+		return false
+	}
+	for _, name := range []string{"Write", "Print", "Fatal", "Panic", "Output", "Log", "Debug", "Info", "Warn", "Error"} {
+		if strings.HasPrefix(fn.Name(), name) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(slices.Collect(fn.Signature().Params().Variables()), func(v *types.Var) bool { return holdsText(v.Type()) || hidesType(v.Type()) })
+}
+
+// opensPlace tells if the code around e, an expression with the nodes of stack around it, can write
+// a place in the value of e: it writes one, or gives the value or its address to other code or to a
+// variable, and open tells that a value of its type has such a place.
+func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Type) bool) bool {
+	cur := e
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch p := stack[i].(type) {
+		case *ast.ParenExpr:
+			cur = p
+		case *ast.StarExpr:
+			cur = p
+		case *ast.SelectorExpr:
+			if p.Sel != cur {
+				if s := t.info.Selections[p]; s == nil || s.Kind() != types.FieldVal {
+					// A method of this module is a use of its own.
+					fn, _ := t.info.Uses[p.Sel].(*types.Func)
+					if fn == nil || !stdPutsText(fn) {
+						return false
+					}
+					c := calledIn(stack[:i+1], p.Sel)
+					return c == nil || slices.ContainsFunc(c.Args, func(a ast.Expr) bool { return t.info.Types[a].Value == nil })
+				}
+			}
+			cur = p
+		case *ast.IndexExpr:
+			if p.X != cur {
+				return false
+			}
+			cur = p
+		case *ast.SliceExpr:
+			if p.X != cur {
+				return false
+			}
+			cur = p
+		case *ast.AssignStmt:
+			return slices.ContainsFunc(p.Lhs, func(l ast.Expr) bool { return l == cur }) || open(t.typeOf(cur))
+		case *ast.SendStmt:
+			return p.Chan == cur || open(t.typeOf(cur))
+		case *ast.UnaryExpr:
+			return p.Op == token.AND || open(t.typeOf(p))
+		case *ast.RangeStmt:
+			return p.X != cur || open(elemOf(t.typeOf(cur)))
+		case *ast.CallExpr:
+			if p.Fun == cur {
+				return true // a function value, which can put its argument there
+			}
+			if b, ok := t.info.Uses[identOf(ast.Unparen(p.Fun))].(*types.Builtin); ok {
+				switch b.Name() {
+				case "len", "cap", "print", "println":
+					return false
+				case "copy", "append", "clear", "delete":
+					if p.Args[0] == cur {
 						return true
 					}
 				}
 			}
+			return open(t.typeOf(cur))
+		case *ast.ReturnStmt, *ast.ValueSpec, *ast.CompositeLit, *ast.KeyValueExpr:
+			return open(t.typeOf(cur))
+		default:
 			return false
-		})
+		}
+	}
+	return false
 }
 
 // textPutBy looks at each package of from in the module, but this one, that can
@@ -219,12 +504,14 @@ func (t *translator) hidesInCall(b *bodyFlow, c *ast.CallExpr, into func(ty type
 	case fn == nil: // a function value
 	case fn.Pkg() == nil, fn.Pkg() == t.pkg && !types.IsInterface(recvTypeOf(fn)):
 		return // see sharedNode for the functions of the package
-	case t.isStd(fn):
-		// A method, as of a *flag.FlagSet or a *http.ServeMux, keeps it in the receiver.
-		name := fn.Pkg().Path() + "." + fn.Name()
-		if recv != nil && b.ownMemory(recv) || !slices.Contains(stdContainers, fn.Pkg().Path()) && !stdKeepsValue[name] {
-			return // it keeps no argument where other code finds it
+	case t.isStd(fn) && !stdKeepsValue[fn.FullName()] && fn.Pkg().Path() != "log/slog": // its Handler can be any
+		if !t.stdOpens(b, c, fn, recv) {
+			return
 		}
+		for _, a := range c.Args {
+			into(types.Universe.Lookup("any").Type(), a, 0)
+		}
+		return
 	}
 	sig, ok := t.typeOf(fun).Underlying().(*types.Signature)
 	if !ok {
@@ -233,6 +520,143 @@ func (t *translator) hidesInCall(b *bodyFlow, c *ast.CallExpr, into func(ty type
 	for i, a := range c.Args {
 		into(sig.Params().At(min(i, sig.Params().Len()-1)).Type(), a, 0)
 	}
+}
+
+// stdOpens tells if the call c of the function fn of the standard library gets something that other
+// code has and that can keep another argument. The library keeps a node only there: maps.Copy(m, x),
+// l.PushBack(x), errors.As(x, &v), slices.IndexFunc(s, h.Keep), heap.Push(h.Queue, x).
+func (t *translator) stdOpens(b *bodyFlow, c *ast.CallExpr, fn *types.Func, recv ast.Expr) bool {
+	if recv != nil && !b.ownMemory(recv) && !b.ownLibValue(recv) && !stdOnlyReads(fn) {
+		ty := t.typeOf(recv)
+		if n := namedOf(ty); n != nil && n.Obj().Pkg() != nil && isStdPath(n.Obj().Pkg().Path()) && !types.IsInterface(n) && stdTakesAny(n) || t.hidesNodeIn(ty) {
+			return true
+		}
+	}
+	params := fn.Signature().Params()
+	return slices.ContainsFunc(c.Args, func(a ast.Expr) bool {
+		ty := t.typeOf(a)
+		switch u := ty.Underlying().(type) {
+		case *types.Pointer, *types.Slice, *types.Map, *types.Chan:
+			if t.hidesNodeIn(ty) && !b.ownMemory(a) && !b.ownLibValue(a) {
+				return true
+			}
+		case *types.Signature:
+			if t.hidesNodeIn(u.Params()) {
+				if _, ok := ast.Unparen(a).(*ast.FuncLit); ok {
+					return false
+				}
+				f, ok := t.info.Uses[identOf(ast.Unparen(a))].(*types.Func)
+				return !ok || f.Pkg() != t.pkg || types.IsInterface(recvTypeOf(f))
+			}
+		}
+		// The library can call a method of a, as heap.Push does.
+		at, ok := t.info.Types[c.Fun].Type.(*types.Signature)
+		if !ok || params.Len() == 0 {
+			return false
+		}
+		in, ok := at.Params().At(min(slices.Index(c.Args, a), params.Len()-1)).Type().Underlying().(*types.Interface)
+		if n := namedOf(ty); !ok || n != nil && n.Obj().Pkg() == t.pkg && !types.IsInterface(n) {
+			return false
+		}
+		for m := range in.Methods() {
+			if t.hidesNodeIn(m.Signature().Params()) && !isContext(ty) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// stdOnlyReads tells if the method fn of the standard library keeps none of its arguments.
+func stdOnlyReads(fn *types.Func) bool {
+	switch path := fn.Pkg().Path(); {
+	case path == "log":
+		return fn.Name() != "SetOutput"
+	case path == "testing":
+		return true
+	case strings.HasPrefix(path, "encoding/"):
+		return true
+	}
+	return false
+}
+
+// stdTakesAny tells if code can put a value of any type in a value of the type n of the standard library.
+func stdTakesAny(n *types.Named) bool {
+	seen := map[types.Type]bool{}
+	var look func(ty types.Type) bool
+	look = func(ty types.Type) bool {
+		if seen[ty] {
+			return false
+		}
+		seen[ty] = true
+		switch u := ty.Underlying().(type) {
+		case *types.Interface, *types.Signature:
+			return true
+		case *types.Basic:
+			return u.Kind() == types.UnsafePointer
+		case *types.Pointer:
+			return look(u.Elem())
+		case *types.Slice:
+			return look(u.Elem())
+		case *types.Array:
+			return look(u.Elem())
+		case *types.Map:
+			return look(u.Key()) || look(u.Elem())
+		case *types.Chan:
+			return look(u.Elem())
+		case *types.Struct:
+			for f := range u.Fields() {
+				if look(f.Type()) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return look(n)
+}
+
+// ownLibValue tells if e is a local variable with a new value of the library, such as list.New(), and
+// the code only calls its methods: nothing else has its memory.
+func (b *bodyFlow) ownLibValue(e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, ok := b.t.info.Uses[id].(*types.Var)
+	if !ok || isGlobalVar(v) || v.Pos() < b.fd.Body.Pos() || v.Pos() >= b.fd.Body.End() {
+		return false
+	}
+	fresh := false
+	ast.Inspect(b.fd.Body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				fresh = fresh || b.t.info.Defs[l.(*ast.Ident)] == v && b.newList(as.Rhs[i])
+			}
+		}
+		return true
+	})
+	return fresh && !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
+		sel, ok := b.outer(id).(*ast.SelectorExpr)
+		if !ok || b.t.info.Selections[sel] == nil || b.t.info.Selections[sel].Kind() != types.MethodVal {
+			return true
+		}
+		c, ok := b.outer(sel).(*ast.CallExpr)
+		return !ok || ast.Unparen(c.Fun) != ast.Expr(sel)
+	})
+}
+
+// newList tells if e is a call of a function of the library that makes a new value.
+func (b *bodyFlow) newList(e ast.Expr) bool {
+	if b.fromLibrary(e) {
+		return true
+	}
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn := b.t.callee(c)
+	return fn != nil && (fn.FullName() == "container/list.New" || fn.FullName() == "container/ring.New")
 }
 
 // recvTypeOf gives the type of the receiver of fn, or an empty struct if it has none.
@@ -386,6 +810,8 @@ func (t *translator) nodeTypes(ty types.Type, named bool) bool {
 					return true
 				}
 			}
+		case *types.Tuple:
+			return slices.ContainsFunc(slices.Collect(u.Variables()), func(v *types.Var) bool { return look(v.Type()) })
 		}
 		return false
 	}
@@ -460,4 +886,13 @@ func (t *translator) methodGivesNode(ty types.Type) bool {
 		}
 	}
 	return false
+}
+
+// namedOf gives the named type of ty, or the one that it points to, or nil.
+func namedOf(ty types.Type) *types.Named {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok {
+		ty = p.Elem()
+	}
+	n, _ := types.Unalias(ty).(*types.Named)
+	return n
 }

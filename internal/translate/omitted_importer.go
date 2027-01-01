@@ -430,7 +430,7 @@ func (t *translator) importerTexts() string {
 // importerPulls says where a package of the module that imports this one can get such a string from
 // a third package, which another one gave it, and give it to this one, or gives "" (issue #1775).
 func (t *translator) importerPulls() string {
-	put, std := map[string]string{}, map[types.Object]string{}
+	std := map[types.Object]string{}
 	for _, dir := range t.importersInModule(false) {
 		if !t.textMade() {
 			return ""
@@ -446,10 +446,7 @@ func (t *translator) importerPulls() string {
 			continue
 		}
 		at := it.namesText(func(p *types.Package) bool {
-			if _, ok := put[p.Path()]; !ok && p.Path() != t.opts.sourcePkgPath {
-				put[p.Path()] = t.textPutIn(p)
-			}
-			return put[p.Path()] != ""
+			return p.Path() != t.opts.sourcePkgPath && t.textIn(p)
 		}, func(o types.Object) bool {
 			if _, ok := std[o]; !ok {
 				std[o] = t.stdTextPut(o)
@@ -502,17 +499,29 @@ func (t *translator) givesTextTo(path string, holds func(types.Type) bool) bool 
 		}
 		return to[p]
 	}
-	for _, o := range t.usesInCode() {
+	found := false
+	t.eachUse(func(stack []ast.Node, id *ast.Ident, o types.Object) {
+		if found {
+			return
+		}
 		switch o := o.(type) {
 		case *types.Var:
-			if takes(o.Pkg()) && holds(o.Type()) {
-				return true
-			}
+			found = takes(o.Pkg()) && holds(o.Type())
 		case *types.Func:
-			if takes(o.Pkg()) && holds(o.Signature().Params()) {
-				return true
+			if !takes(o.Pkg()) {
+				return
+			}
+			if holds(o.Signature().Params()) {
+				found = true
+				return
+			}
+			// A result can be a place for the string: *h.P() = s, h.L()[0] = s.
+			if c := calledIn(stack, id); c != nil {
+				found = t.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, openPlace)
+			} else {
+				found = openPlace(o.Signature().Results())
 			}
 		}
-	}
-	return false
+	})
+	return found
 }

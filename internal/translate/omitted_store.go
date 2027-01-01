@@ -79,7 +79,7 @@ func (t *translator) sharedNodeIn(b *bodyFlow, n ast.Node, home string, visit fu
 	if at != nil {
 		return at
 	}
-	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}, home: home}
+	u := &nodeUses{t: t, bodies: map[*types.Func]*bodyFlow{}, safe: map[*types.Var]bool{}, globals: map[*types.Var]bool{}, into: map[*types.TypeName]bool{}, from: map[*types.TypeName]bool{}, home: home}
 	u.lookAt(b, n, visit)
 	// (*node)(u) and reflect.ValueOf(p) give the node another name too.
 	if u.shares || u.copied || u.converted || u.unseen != "" || len(u.exposed) > 0 {
