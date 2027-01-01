@@ -117,6 +117,9 @@ func axiomsIn(out string) ([]string, bool) {
 	return axs, true
 }
 
+// leanMarks removes what a Lean name has and a Go name has not.
+var leanMarks = strings.NewReplacer("«", "", "»", "", "'", "")
+
 // Refute runs the function name of the package in dir on the inputs args
 // (Go literals, one for each parameter, with the receiver first), in Go and
 // in the Lean model, and proves that its contract is false for them.
@@ -140,8 +143,11 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	var fn *translate.Func
 	var names []string
 	for i := range res.Funcs {
-		names = append(names, res.Funcs[i].Name)
-		if res.Funcs[i].Name == name {
+		// The Lean name of a Go function get is get', and of matches it is
+		// «matches»: a person gives the name that the Go code has.
+		goName := leanMarks.Replace(res.Funcs[i].Name)
+		names = append(names, goName)
+		if res.Funcs[i].Name == name || fn == nil && goName == name {
 			fn = &res.Funcs[i]
 		}
 	}

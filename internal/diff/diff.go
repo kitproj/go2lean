@@ -155,7 +155,7 @@ func Run(dir string, opts Options) (*Report, error) {
 		}
 	}
 	writeLeanCalls(&lean, res, calls)
-	fmt.Fprintf(&lean, "\n%s\n\ndef main : IO Unit := %s.main\n", end, res.Namespace)
+	fmt.Fprintf(&lean, "\n%s\n\ndef main : IO Unit := %s.diffMain'\n", end, res.Namespace)
 	if os.Getenv("GO2LEAN_DIFF_KEEP") != "" {
 		_ = os.WriteFile(os.Getenv("GO2LEAN_DIFF_KEEP"), []byte(lean.String()), 0o644)
 	}
@@ -1462,7 +1462,7 @@ def diffRunPart' (first : _root_.Nat) (part : _root_.Array (%[1]s)) (mem0 : %[2]
     i := i + 1
   return mem
 
-def main : IO Unit := do
+def diffMain' : IO Unit := do
   let mem : %[2]s := {}
 %[4]s  let _ := mem
 `, typ, res.MemName, callMarker, main.String())
@@ -1476,7 +1476,7 @@ def diffRunPart' (first : _root_.Nat) (part : _root_.Array (%s)) : IO Unit := do
     IO.println s!"RESULT {i} {c ()}"
     i := i + 1
 
-def main : IO Unit := do
+def diffMain' : IO Unit := do
 %s`, typ, callMarker, main.String())
 }
 
