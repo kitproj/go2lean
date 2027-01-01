@@ -376,6 +376,8 @@ Supported:
 
 - generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory
 
+- a `//lean:heap` node in a node, as the `root` of a linked list, if the code only uses its address and its fields ([the rules](docs/subset.md#a-node-in-a-node))
+
 - an `any` in a `//lean:heap` node (`value any`), if the program puts no memory in an `any` ([the rules](docs/subset.md#an-any-in-a-node))
 
 - package variables that change (including an `io.Reader` assigned from `crypto/rand.Reader` or a reader variable, with `//lean:may_panic` on functions that read it)
