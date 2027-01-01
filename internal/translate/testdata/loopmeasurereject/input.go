@@ -221,3 +221,11 @@ func CondChanges(c *counter) {
 	for i := 0; i < c.n && c.more(); i++ {
 	}
 }
+
+type owner struct{ c *counter }
+
+// The node is in a field.
+func CondChangesField(o owner) {
+	for i := 0; i < o.c.n && o.c.more(); i++ {
+	}
+}
