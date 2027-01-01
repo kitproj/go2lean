@@ -164,3 +164,61 @@ func Nested(t *Iter, b bool) int {
 	}
 	return n
 }
+
+// Count knows at the end that the last call gave false.
+//
+//lean:requires t != nil && t.i == 0 && len(t.xs) < 1000
+//lean:ensures result == len(t.xs)
+func Count(t *Iter) int {
+	n := 0
+	//lean:invariant t != nil && 0 <= t.i && t.i <= len(t.xs) && n == t.i && len(t.xs) < 1000
+	//lean:invariant ended() ==> t.i == len(t.xs)
+	//lean:decreases len(t.xs) - t.i
+	for t.Next() {
+		n++
+	}
+	return n
+}
+
+var total int
+
+// Add writes a package-level variable too.
+func (t *Iter) Add() bool {
+	t.i++
+	total++
+	return t.i < 5
+}
+
+// State reads the variable that the call writes, also after another &&.
+//
+//lean:requires t != nil
+func State(t *Iter) bool { return (t.Add() && total > 3) || total == 1 }
+
+func grow(p *int) bool {
+	*p++
+	return *p < 9
+}
+
+// Address reads a variable that the call writes through a pointer.
+func Address(k int) int {
+	x := k
+	p := &x
+	if grow(p) && x > 3 {
+		return x
+	}
+	return -x
+}
+
+// Init has the condition in the statement before an if and a switch.
+//
+//lean:requires t != nil && 0 <= t.i && t.i <= len(t.xs)
+func Init(t *Iter, b bool) int {
+	if ok := b && t.Next(); ok {
+		return 1
+	}
+	switch ok := b || t.Next(); {
+	case ok:
+		return 2
+	}
+	return 3
+}
