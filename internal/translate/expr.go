@@ -1002,6 +1002,9 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
+	if f.t.multiArg(c) {
+		return f.t.unsupported(c, multiArgWhat) // x, y := f(g()) does not pass callValue
+	}
 	if !f.t.outsideCalls[c] {
 		return f.seenTerm(c)
 	}

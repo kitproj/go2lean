@@ -61,5 +61,28 @@ func Append() []int { return append(slice()) }
 
 func Delete() { delete(entry()) }
 
+// A call that has several results itself, in a return and in an assignment.
+func Return() (int, int) { return swap(two()) }
+
+func Define() int {
+	x, y := swap(two())
+	return x + y
+}
+
+func Assign() (x, y int) {
+	x, y = swap(two())
+	return x, y
+}
+
+func Variadic() (int, bool) { return more(two()) }
+
+func Value(f func(a, b int) (int, int)) (int, int) { return f(two()) }
+
+func Cut() (string, string, bool) { return strings.Cut(texts()) }
+
+func swap(a, b int) (int, int) { return b, a }
+
+func more(a, b int, xs ...int) (int, bool) { return a, len(xs) > b }
+
 // One result is an argument as usual.
 func Good() string { return fmt.Sprintf("%d", add(1, 2)) }
