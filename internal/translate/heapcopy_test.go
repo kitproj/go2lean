@@ -86,6 +86,15 @@ func TestCopiesValue(t *testing.T) {
 		{"named result in a deferred literal", "func mk() (r NODE) { defer func() { SET(&r) }(); return NODE{B: make([]byte, 1)} }\n\nfunc T() { n := mk(); SET(&n) }", true},
 		{"ok named result of a literal", "func T() { mk := func() (r NODE) { r.B = make([]byte, 1); return r }; n := mk(); SET(&n) }", false},
 		{"ok named result, bare return", "func mk() (r NODE) { r.B = make([]byte, 1); return }\n\nfunc T() { n := mk(); SET(&n) }", false},
+		{"wrapped, asserted twice", "type W struct{ N NODE }\n\nfunc T() { var x any = W{NODE{B: make([]byte, 1)}}; a := x.(W); c := x.(W); c.N.Next = &a.N; SET(&c.N) }", true},
+		{"wrapped, type switch", "type W struct{ N NODE }\n\nfunc T() { var x any = W{NODE{B: make([]byte, 1)}}; var ps []*NODE; for range 2 { switch a := x.(type) { case W: ps = append(ps, &a.N) } }; ps[0].Next = ps[1]; SET(ps[0]) }", true},
+		{"wrapped result of a literal", "type W struct{ N NODE }\n\nfunc T() { mk := func() (r W) { SET(&r.N); r.N.B = make([]byte, 1); return }; c := mk(); SET(&c.N) }", true},
+		{"wrapped, returned twice", "type W struct{ N NODE }\n\nfunc mk() (W, W) { var w W; w.N.B = make([]byte, 1); return w, w }\n\nfunc T() { a, c := mk(); c.N.Next = &a.N; SET(&c.N) }", true},
+		{"wrapped, returned with a literal", "type W struct{ N NODE }\n\nfunc mk() (W, func()) { var w W; w.N.B = make([]byte, 1); return w, func() { SET(&w.N) } }\n\nfunc T() { c, f := mk(); f(); SET(&c.N) }", true},
+		{"wrapped, returned with a slice", "type W struct{ N NODE }\n\nfunc mk() ([1]W, []W) { var w [1]W; w[0].N.B = make([]byte, 1); return w, w[:] }\n\nfunc T() { a, c := mk(); c[0].N.Next = &a[0].N; SET(&c[0].N) }", true},
+		{"wrapped, returned after a method", "type W struct{ N NODE }\n\nfunc (w *W) set() { SET(&w.N) }\n\nfunc mk() W { var w W; w.N.B = make([]byte, 1); w.set(); return w }\n\nfunc T() { c := mk(); SET(&c.N) }", true},
+		{"wrapped, function for a generic one", "type W struct{ N NODE }\n\nfunc two[X any](f func() X) (X, X) { x := f(); return x, x }\n\nfunc T() { a, c := two(func() W { return W{NODE{B: make([]byte, 1)}} }); c.N.Next = &a.N; SET(&c.N) }", true},
+		{"ok blank", "type W struct{ N NODE }\n\nfunc T() { w := W{NODE{B: make([]byte, 1)}}; _ = w; SET(&w.N) }", false},
 	} {
 		code := func(node, set string) string {
 			imports := ""
