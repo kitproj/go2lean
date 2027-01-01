@@ -71,6 +71,95 @@ func (t *translator) omitField(tn *types.TypeName, f *types.Var) bool {
 	return true
 }
 
+// selfNamed gives the first named type in ty that contains itself, and for which the package
+// has no model (containsItself): edges, for type edges []edge and type edge struct{ next edges }.
+// The error for it is at its own declaration, and not at a field of that type. It does not
+// look into a struct, whose model leaves out such a field itself.
+func (t *translator) selfNamed(ty types.Type) *types.Named {
+	seen := map[types.Type]bool{}
+	var in func(ty types.Type) *types.Named
+	tuple := func(vs *types.Tuple) *types.Named {
+		for v := range vs.Variables() {
+			if n := in(v.Type()); n != nil {
+				return n
+			}
+		}
+		return nil
+	}
+	in = func(ty types.Type) *types.Named {
+		ty = types.Unalias(ty)
+		if seen[ty] {
+			return nil
+		}
+		seen[ty] = true
+		if n, ok := ty.(*types.Named); ok {
+			for a := range n.TypeArgs().Types() {
+				if s := in(a); s != nil {
+					return s
+				}
+			}
+			if n.Obj().Pkg() != t.pkg {
+				return nil
+			}
+			switch n.Underlying().(type) {
+			case *types.Slice, *types.Array, *types.Map, *types.Signature:
+				if t.containsItself(n.Underlying()) {
+					return n
+				}
+			case *types.Struct:
+				return nil
+			}
+		}
+		switch u := ty.Underlying().(type) {
+		case *types.Pointer:
+			return in(u.Elem())
+		case *types.Slice:
+			return in(u.Elem())
+		case *types.Array:
+			return in(u.Elem())
+		case *types.Map:
+			if n := in(u.Key()); n != nil {
+				return n
+			}
+			return in(u.Elem())
+		case *types.Signature:
+			if n := tuple(u.Params()); n != nil {
+				return n
+			}
+			return tuple(u.Results())
+		}
+		return nil
+	}
+	return in(ty)
+}
+
+// omitNamed tells if the model of the struct tn leaves out its field f because of the name of
+// the type of f (selfNamed). It needs no translation, so the scope can use it: the struct does
+// not need the declaration of that type.
+func (t *translator) omitNamed(tn *types.TypeName, f *types.Var) bool {
+	return !f.Embedded() && f.Name() != "_" && t.selfNamed(f.Type()) != nil && t.omitField(tn, f)
+}
+
+// omittedField tells if omitNamed is true for the fields that the line n of the struct s
+// declares. They have one type.
+func (t *translator) omittedField(s *ast.TypeSpec, n ast.Node) bool {
+	f, ok := n.(*ast.Field)
+	if !ok || len(f.Names) == 0 {
+		return false
+	}
+	tn, _ := t.info.Defs[s.Name].(*types.TypeName)
+	st, ok := s.Type.(*ast.StructType)
+	if tn == nil || !ok || !slices.Contains(st.Fields.List, f) {
+		return false
+	}
+	for _, id := range f.Names {
+		if v, ok := t.info.Defs[id].(*types.Var); !ok || !t.omitNamed(tn, v) {
+			return false
+		}
+	}
+	return true
+}
+
 // guardsType tells if ty has a type in it that other rules look for, and that must not become
 // an omitted field which they do not see: the types of concurrent code, a //lean:heap node,
 // whose writes are in the state of a package, and unsafe.Pointer.

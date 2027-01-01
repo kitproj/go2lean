@@ -178,8 +178,12 @@ func (t *translator) newScope() *scope {
 					walk = append(walk, fd.Recv)
 				}
 			}
+			ts, _ := node.(*ast.TypeSpec)
 			for _, w := range walk {
 				t.inspectSortCallbacks(w, func(n ast.Node) bool {
+					if ts != nil && t.omittedField(ts, n) {
+						return false
+					}
 					if call, ok := n.(*ast.CallExpr); ok {
 						for _, m := range t.httpJSONCalls().methods[call] {
 							mark(t.info.Defs[m.Name])
@@ -390,8 +394,9 @@ func (t *translator) usesDropped(n ast.Node) *ast.Ident {
 		return nil
 	}
 	var found *ast.Ident
+	ts, _ := n.(*ast.TypeSpec)
 	t.inspectSortCallbacks(n, func(x ast.Node) bool {
-		if found != nil {
+		if found != nil || ts != nil && t.omittedField(ts, x) {
 			return false
 		}
 		if id, ok := x.(*ast.Ident); ok {
