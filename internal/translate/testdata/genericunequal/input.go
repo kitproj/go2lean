@@ -73,3 +73,28 @@ func CallSet(x float64) int {
 	s.m[x] = 1
 	return s.Len()
 }
+
+// The float goes through a method, whose type parameter is not the one of its type.
+//
+//lean:ensures r
+func InMethod[T comparable](a T) (r bool) { return a == a }
+
+type box[K comparable] struct{ x K }
+
+func (b *box[Q]) check() bool { wait(); return InMethod(b.in()) }
+
+func (b box[K]) in() K { return b.x }
+
+func CallMethod(x float64) bool { return (&box[float64]{x}).check() }
+
+//lean:ensures r
+func InField[T comparable](a T) (r bool) { return a == a }
+
+type chanBox[K comparable] struct {
+	x K
+	c chan K
+}
+
+func (b chanBox[K]) check() bool { return InField([1]K{b.x}) }
+
+func CallField2(x any) bool { return chanBox[any]{x: x}.check() }

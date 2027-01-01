@@ -13,6 +13,11 @@ structure pair where
   s : GoString := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type box struct` -/
+structure box (K : Type) [Inhabited K] [DecidableEq K] where
+  x : K := default
+  deriving Inhabited
+
 /-- `func Same[T comparable](a T) (r bool)` (input.go:14) -/
 def Same {T : Type} [Inhabited T] [DecidableEq T] (a : T) : GoM Bool := do
   let mut r : Bool := false

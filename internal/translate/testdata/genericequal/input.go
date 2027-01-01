@@ -31,3 +31,9 @@ func Calls(n int, s string, p *float64, c chan float64) bool {
 	return Same(n) && Same(s) && Same(pair{n, s}) && Same([2]int{n}) && Same(p) && Same(c) &&
 		Ordered(n) && Ordered(s) && through(n) && One(1.5) == 1 && One[any](n) == 1
 }
+
+type box[K comparable] struct{ x K }
+
+func (b box[K]) check() bool { wait(); return Same(b.x) }
+
+func CallMethod(n int) bool { return box[int]{n}.check() && box[*float64]{nil}.check() }

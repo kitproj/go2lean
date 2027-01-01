@@ -92,6 +92,15 @@ func (t *translator) findUnequalArgs() {
 			return true
 		})
 	}
+	// The type parameters of a method are not the ones of its type: K in func (b Box[K]).
+	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+		sig := fn.Type().(*types.Signature)
+		if n := recvNamed(sig); n != nil {
+			for i := range sig.RecvTypeParams().Len() {
+				pairs = append(pairs, pair{sig.RecvTypeParams().At(i), n.Origin().TypeParams().At(i), fd.Name})
+			}
+		}
+	})
 	for changed := true; changed; {
 		changed = false
 		for _, p := range pairs {
