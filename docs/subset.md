@@ -3031,7 +3031,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     So a proof covers each text, and a search can report a panic that Go does not have (`if fmt.Sprint(1) != "1" { panic(…) }`).
     In a program with one of these, `==` of structs or arrays with strings in them and a comparison of strings in `//lean:always` are errors.
     A map with strings in its keys is also an error, except for a string key when only errors or the answers to string predicates are unknown.
-    For example, `fmt.Errorf("missing %q", name)` allows a `map[string]int`, but `fmt.Errorf("missing %q", strings.ToLower(name))` builds a string too.
+    A string built as a direct argument of `fmt.Errorf` or `errors.New` can only contribute to the error, so `fmt.Errorf("cycle %s", strings.Join(cycle, " -> "))` allows a `map[string]int`.
+    The check still looks inside that argument for other built strings, as in `fmt.Errorf("%s", strings.ToUpper(m[fmt.Sprint(n)]))`.
+    Storing the built string in a variable first also keeps the restriction.
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
     The argument of `panic` alone does not count as text that the program builds.
     When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
