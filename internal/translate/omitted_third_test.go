@@ -145,6 +145,11 @@ func TestThirdPackage(t *testing.T) {
 		{"string: a logger in a variable", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; l := log.Default(); l.SetPrefix(mk(b)); k.Pull(); return k.F(b) }", "", "", true},
 		{"string: ok os.Stdout.WriteString", indirectText + "\nfunc Pull() { SetS(os.Stdout.Name()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; os.Stdout.WriteString(mk(b)); k.Pull(); return k.F(b) }", "", "", false},
 		{"string: ok log.Default().Println", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; log.Default().Println(mk(b)); log.Default().SetPrefix(\"x\"); k.Pull(); return k.F(b) }", "", "", false},
+		{"string: a setter in a variable", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; f := log.SetPrefix; f(mk(b)); k.Pull(); return k.F(b) }", "", "", true},
+		{"string: ok a setter with a constant", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; log.SetPrefix(\"x\"); println(mk(b)); k.Pull(); return k.F(b) }", "", "", false},
+		{"node: ok a logger of h", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; h.L.Println(x); h.Do(); k.Set(x); return k.Two(x, y) }", "var L = log.New(nil, \"\", 0)\n\nfunc Do() { _ = reflect.TypeOf(1) }", "", false},
+		{"node: a local list in h", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; l := list.New(); h.L = l; l.PushBack(x); l.PushBack(y); h.Do(); k.Set(x); return k.Two(x, y) }", "var L *list.List\n\nfunc Do() { reflect.ValueOf(L.Front().Value).Elem().Set(reflect.ValueOf(L.Back().Value).Elem()) }", "", true},
+		{"string: two importers and two packages", indirectText, "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; x.Put(mk(b)); app2.Pull(); return k.F(b) }\npackage app2\nfunc Pull() { k.SetS(h.Get()) }", "func Get() string { return x.Get() }", "var cur string\n\nfunc Put(s string) { cur = s }\n\nfunc Get() string { return cur }", true},
 		{"string: ok log.Println", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; log.Println(len(mk(b))); k.Pull(); return k.F(b) }", "", "", false},
 		{"string: ok len(os.Args)", indirectText + "\nfunc Pull() { SetS(os.Args[0]) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; println(len(os.Args), mk(b)); k.Pull(); return k.F(b) }", "", "", false},
 		{"string: ok a flag with constants", indirectText + "\nfunc Pull() { SetS(flag.Arg(0)) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; flag.Bool(\"v\", false, \"verbose\"); println(mk(b)); k.Pull(); return k.F(b) }", "", "", false},
@@ -158,7 +163,7 @@ func TestThirdPackage(t *testing.T) {
 					return
 				}
 				imports := ""
-				for _, path := range []string{"bytes", "container/heap", "container/list", "crypto/rand", "encoding/json", "errors", "flag", "fmt", "go/build", "image", "io", "log", "log/slog", "maps", "net/http", "os", "reflect", "slices", "sort", "sync", "sync/atomic", "text/template", "time", "unsafe", "m/app", "m/h", "m/k", "m/x"} {
+				for _, path := range []string{"bytes", "container/heap", "container/list", "crypto/rand", "encoding/json", "errors", "flag", "fmt", "go/build", "image", "io", "log", "log/slog", "maps", "net/http", "os", "reflect", "slices", "sort", "sync", "sync/atomic", "text/template", "time", "unsafe", "m/app", "m/app2", "m/h", "m/k", "m/x"} {
 					if path != "m/"+name && regexp.MustCompile(`(^|[^.\w])`+filepath.Base(path)+`\.`).MatchString(src) {
 						imports += "import \"" + path + "\"\n"
 					}
@@ -169,7 +174,9 @@ func TestThirdPackage(t *testing.T) {
 				add("k", tc.k+app)
 			} else {
 				add("k", tc.k)
+				app, app2, _ := strings.Cut(app, "\npackage app2\n")
 				add("app", app)
+				add("app2", app2)
 			}
 			add("h", tc.h)
 			add("x", tc.x)

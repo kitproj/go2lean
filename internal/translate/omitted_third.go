@@ -330,7 +330,7 @@ func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Ty
 		case *ast.AssignStmt:
 			return slices.ContainsFunc(p.Lhs, func(l ast.Expr) bool { return l == cur }) || open(t.typeOf(cur))
 		case *ast.SendStmt:
-			return p.Chan == cur || open(t.typeOf(cur))
+			return open(t.typeOf(cur))
 		case *ast.UnaryExpr:
 			return p.Op == token.AND || open(t.typeOf(p))
 		case *ast.RangeStmt:
@@ -340,13 +340,8 @@ func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Ty
 				return true // a function value, which can put its argument there
 			}
 			if b, ok := t.info.Uses[identOf(ast.Unparen(p.Fun))].(*types.Builtin); ok {
-				switch b.Name() {
-				case "len", "cap", "print", "println":
+				if slices.Contains([]string{"len", "cap", "print", "println"}, b.Name()) {
 					return false
-				case "copy", "append", "clear", "delete":
-					if p.Args[0] == cur {
-						return true
-					}
 				}
 			}
 			return open(t.typeOf(cur))
