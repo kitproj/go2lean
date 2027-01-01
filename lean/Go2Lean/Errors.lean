@@ -94,6 +94,20 @@ a flag that tells it from a value of the type. -/
 def toErrPtr {α : Type} [ErrType α] (x : α) : Option Err :=
   some (.val (ErrType.name α) true (ErrType.fields x) (ErrType.errs x) (ErrType.error x) (ErrType.unwrap x))
 
+/-- `conv x` (`toErr` or `toErrPtr`) for an error type with a `//lean:requires` on
+its `Error` or `Unwrap` method, `ok`. The model has the text of the error from
+here on, also where the method would panic, so it stops for a value for which
+`ok` is false. Go does not panic there: `GoError.pastLen` is not a panic, no
+contract permits it, and nothing recovers it (issue #1630). -/
+def toErrIf {α : Type} (ok : α → Prop) [DecidablePred ok] (conv : α → Option Err) (x : α) :
+    GoM (Option Err) :=
+  if ok x then pure (conv x) else throw .pastLen
+
+@[spec] theorem toErrIf_spec {α : Type} (ok : α → Prop) [DecidablePred ok] (conv : α → Option Err) (x : α) :
+    ⦃ ok x ⦄ toErrIf ok conv x ⦃ fun r => r = conv x ⦄ := by
+  vcgen [toErrIf]
+  contradiction
+
 @[simp, go_simp] theorem toErrPtr_ne_none {α : Type} [ErrType α] (x : α) : (toErrPtr x = none) ↔ False := by
   simp [toErrPtr]
 

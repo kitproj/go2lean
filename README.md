@@ -166,10 +166,10 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 45.2% (counted later, with [#1733](https://github.com/kitproj/go2lean/pull/1733)). Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Pointers and shared state:** 74.7%. Of the 2,059 functions that only this area can stop, 1,538 translate. Of all 4,578 functions with a pointer, a slice or a map, 33.6% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Two such fixes so far refuse 72 of them, and 71 of those are from [#1557](https://github.com/kitproj/go2lean/pull/1557). One more is lost for another reason, and 193 others are new.
+- **Multi-package programs:** 45.2%. Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -229,7 +229,7 @@ Supported:
 
 - a deferred function that calls `recover` ([the rules](docs/subset.md#recover))
 
-- recursion with `//lean:decreases`
+- recursion with `//lean:decreases`, also on `//lean:heap` nodes and with package variables that change
 
 - a function with no body (assembly) that is `//lean:trusted`, or that `//lean:trusted` functions call, also with a struct that holds slices (`//lean:same_pointers`, [the rules](docs/contracts.md))
 
@@ -239,7 +239,7 @@ Still to do:
 
 - a `//lean:may_block` function in a function literal, a `defer` or a `go` statement, behind an interface, or with recursion ([the rules](docs/subset.md#loops-that-need-not-end))
 
-- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input, use the heap or change package state ([#745](https://github.com/kitproj/go2lean/issues/745))
+- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input, unless they use the heap or package variables that change ([#745](https://github.com/kitproj/go2lean/issues/745))
 
 - in a contract, `s == nil` for a slice that is a parameter, a field or an element (in the code it is an input, with [exceptions](docs/subset.md))
 
@@ -265,7 +265,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - a `//lean:trusted` function that waits in the library or in another module, while another goroutine changes memory that its caller reads ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
 ### Errors
 
@@ -292,6 +292,8 @@ Still to do:
 - known cases where a proof can be false:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
+
+  - `errors.Is` in a function of another package, which does not run an `Unwrap` method of your package. We have not got a false proof from this one yet ([#1679](https://github.com/kitproj/go2lean/issues/1679))
 
 ### Functions as values
 
@@ -320,6 +322,10 @@ Still to do:
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a `//lean:may_panic` function, because the model calls the function on each pair of elements ([the rules](docs/subset.md#function-values))
 
 - `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+
+- known cases where a proof can be false:
+
+  - a stable sort with a less function that is not an order ([#1743](https://github.com/kitproj/go2lean/issues/1743))
 
 ### Pointers and shared state
 
@@ -379,7 +385,13 @@ Still to do:
 
   - a function that the model leaves out and that keeps its argument in a node of another package ([#1532](https://github.com/kitproj/go2lean/issues/1532))
 
-  - a string with the memory of its argument in a variable of the package ([#1535](https://github.com/kitproj/go2lean/issues/1535))
+  - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
+
+  - the initial value of a package-level variable, when it gives a node or a string memory that has a second name ([#1752](https://github.com/kitproj/go2lean/issues/1752))
+
+  - a `range` over a slice or a map of a node, when the body writes it through another name or in a function that it calls ([#1754](https://github.com/kitproj/go2lean/issues/1754))
+
+  - a conversion between pointers to two node types, in code that the model leaves out ([#1730](https://github.com/kitproj/go2lean/issues/1730))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 

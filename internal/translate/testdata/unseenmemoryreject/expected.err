@@ -82,6 +82,8 @@ input.go:280:3: unsupported: a call that gives the memory of a package-level var
     Give the function value a copy, such as slices.Clone(table), or the elements that it needs.
 input.go:287:3: unsupported: a call that gives the memory of a package-level variable to a function value that go2lean does not see: a //lean:trusted function, or a caller that go2lean does not translate, can give a function that writes it, and the model has the variable as a constant (issue #1351)
     Give the function value a copy, such as slices.Clone(table), or the elements that it needs.
+input.go:291:12: unsupported: the function inVar in the value of a package-level variable: the model has these variables before the functions (call the function by its name, or use a function literal that calls no function of the package)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:331:3: unsupported: a call that gives the memory of a package-level variable to a function value that go2lean does not see: a //lean:trusted function, or a caller that go2lean does not translate, can give a function that writes it, and the model has the variable as a constant (issue #1351)
     Give the function value a copy, such as slices.Clone(table), or the elements that it needs.
 input.go:339:2: unsupported: a call that gives the memory of a package-level variable to a function value that go2lean does not see: a //lean:trusted function, or a caller that go2lean does not translate, can give a function that writes it, and the model has the variable as a constant (issue #1351)

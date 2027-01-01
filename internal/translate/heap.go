@@ -941,32 +941,81 @@ func (t *translator) callsHeap(es []ast.Expr) bool {
 // heapMeasure gives the measure of a loop that walks a list of nodes, for
 // `//lean:decreases length(p)` in a function in HeapM: the number of nodes
 // from p along the field that the loop steps by (p = p.next), in the heap
-// _h at each iteration (Store.length).
+// _h at each iteration (Store.length). The measure of a recursive function is
+// the same, along the field of the recursive calls (F(p.next)).
 func (f *funcCtx) heapMeasure(obj types.Object, tn *types.Named, at ast.Node) (string, bool) {
 	t := f.t
 	n, ok := f.names[obj]
-	if !ok || f.curLoop == nil {
+	if !ok {
 		return "", false
 	}
 	field := ""
-	ast.Inspect(f.curLoop, func(nd ast.Node) bool {
-		as, ok := nd.(*ast.AssignStmt)
-		if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
-			return true
-		}
-		if l, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident); ok && t.info.Uses[l] == obj {
-			if sel, ok := ast.Unparen(as.Rhs[0]).(*ast.SelectorExpr); ok {
-				if x, ok := ast.Unparen(sel.X).(*ast.Ident); ok && t.info.Uses[x] == obj {
-					field = sel.Sel.Name
+	if f.curLoop == nil {
+		field = f.recField(obj)
+	} else {
+		ast.Inspect(f.curLoop, func(nd ast.Node) bool {
+			as, ok := nd.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+				return true
+			}
+			if l, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident); ok && t.info.Uses[l] == obj {
+				if x := t.fieldOf(as.Rhs[0], obj); x != "" {
+					field = x
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 	if field == "" {
 		return "", false
 	}
 	return fmt.Sprintf("((_h.%s.length %s.%s %s : Nat) : Int)", storeField(tn.Obj()), t.typeRef(tn.Obj().Name()), leanField(field), n), true
+}
+
+// fieldOf gives the name of the field f if e is obj.f, or "".
+func (t *translator) fieldOf(e ast.Expr, obj types.Object) string {
+	if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+		if x, ok := ast.Unparen(sel.X).(*ast.Ident); ok && t.info.Uses[x] == obj {
+			return sel.Sel.Name
+		}
+	}
+	return ""
+}
+
+// recField gives the one field f of the parameter obj that the recursive calls of the
+// function pass (F(obj.f), obj.f.M()), or "". Another field than the one that the recursion
+// follows would only make the proof fail.
+func (f *funcCtx) recField(obj types.Object) string {
+	t := f.t
+	found := map[string]bool{}
+	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn := t.calledFunc(c)
+		if fn == nil || t.rec[t.funcObj(f.fd)] == nil || t.rec[fn.Origin()] != t.rec[t.funcObj(f.fd)] {
+			return true
+		}
+		args := c.Args
+		if sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+			args = append([]ast.Expr{sel.X}, args...)
+		}
+		for _, a := range args {
+			// p.f goes to a node of the same store as p.
+			if x := t.fieldOf(a, obj); x != "" && types.Identical(t.typeOf(a), obj.Type()) {
+				found[x] = true
+			}
+		}
+		return true
+	})
+	if len(found) != 1 {
+		return ""
+	}
+	for x := range found {
+		return x
+	}
+	return ""
 }
 
 // throughHeap tells if a place is in the heap: its path reads a node
