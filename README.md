@@ -370,7 +370,7 @@ Supported:
 
 - maps of slices and maps of maps
 
-- heap for `//lean:heap` types with frames and `old()`
+- heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
 
 - two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
 
