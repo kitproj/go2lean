@@ -64,3 +64,14 @@ func Alias() {
 	cycle := children["a"]
 	_ = fmt.Errorf("cycle %s", strings.Join(cycle, " -> "))
 }
+
+// A string built for the error does not make the other argument
+// safe to read at return (issue #1880).
+type graph struct{ M map[string][]string }
+
+//lean:system
+func Deferred() {
+	d := &graph{M: map[string][]string{"a": {"b", "c"}}}
+	defer fmt.Errorf("%s %v", strings.ToUpper("x"), d.M["a"])
+	go func() { d.M["a"][1] = "x" }()
+}
