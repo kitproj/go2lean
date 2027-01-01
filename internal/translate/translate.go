@@ -1110,6 +1110,7 @@ type stdModel struct {
 
 // stdModels are the standard library functions that have a Lean model.
 var stdModels = map[string]stdModel{
+	"runtime.Callers":                  {lean: "Std.runtimeCallers", inout: []int{1}, noKeep: true},
 	"sort.Ints":                        {lean: "Std.sortInts", inout: []int{0}},
 	"unicode/utf16.DecodeRune":         {lean: "Std.utf16DecodeRune"},
 	"math/big.NewInt":                  {lean: "Std.bigNewInt"},
