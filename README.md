@@ -669,7 +669,7 @@ Still to do:
 
 - `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186))
 
-- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660))
+- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149)): it compares no result that depends on one, and none of a function that can read a constant of the run, such as `os.Args`, if the result is not the one of Go
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
