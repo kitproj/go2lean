@@ -445,6 +445,8 @@ Supported:
 
 - integers that wrap as in Go
 
+- `time.Sleep`, and `<-time.After(d)` also in a `select` with no `default`, where each wait can end at any time ([the rules](docs/subset.md#concurrency))
+
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
 
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
@@ -457,7 +459,7 @@ Still to do:
 
   - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
-  - timers such as `time.After` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
+  - timers such as `time.AfterFunc`, `time.NewTimer` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
   - the other functions of `context` (`WithValue`, `Cause`) and general error values beyond `context` and the checked HTTP lifecycle
 
