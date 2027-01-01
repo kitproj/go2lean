@@ -208,6 +208,8 @@ func TestImporterTextMakers(t *testing.T) {
 	const k = "//lean:ensures true\nfunc SetS(s string) { last = s }\n\nvar last = \"z\"\n\n//lean:ensures true\nfunc Len() int { return len(last) }\n\n"
 	const imp = "package k\n\nimport \"unsafe\"\n\n"
 	const b2s = "func B2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n"
+	const asm = "func Str(b []byte) string\n"
+	const size = "func Size(b []byte) int\n"
 	for _, tc := range []struct {
 		name, k, d, app string
 		bad             bool
@@ -217,6 +219,10 @@ func TestImporterTextMakers(t *testing.T) {
 		{"k gives a pointer in a method", imp + k + "type T struct{}\n\nfunc (T) Ptr(b *[]byte) unsafe.Pointer { return unsafe.Pointer(b) }\n", "", "k.SetS(*(*string)(k.T{}.Ptr(&b)))", true},
 		{"a package below k gives the string", "package k\n\nimport \"m/d\"\n\nvar _ = d.N\n\n" + k, "package d\n\nimport \"unsafe\"\n\nconst N = 1\n\n" + b2s, "k.SetS(d.B2s(b))", true},
 		{"another package gives the string", "package k\n\n" + k, "package d\n\nimport \"unsafe\"\n\n" + b2s, "k.SetS(d.B2s(b))", true},
+		{"assembly in k", "package k\n\n" + k + asm, "", "k.SetS(k.Str(b))", true},
+		{"assembly in another package", "package k\n\n" + k, "package d\n\n" + asm, "k.SetS(d.Str(b))", true},
+		{"assembly in another package that gives a number", "package k\n\n" + k, "package d\n\n" + size, "k.SetS(string(b[:d.Size(b)]))", false},
+		{"assembly in the importer", "package k\n\n" + k, "", "k.SetS(str(b)) }\n\nfunc str(b []byte) string\n\nfunc U() {", true},
 		{"k uses unsafe alone", imp + k + "func size(b []byte) int { return int(unsafe.Sizeof(b)) }\n", "", "k.SetS(string(b))", false},
 	} {
 		files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": tc.k}
@@ -224,6 +230,11 @@ func TestImporterTextMakers(t *testing.T) {
 		if tc.d != "" {
 			files["d/d.go"] = tc.d
 			imports = "import (\n\t\"m/d\"\n\t\"m/k\"\n)\n"
+		}
+		for dir, src := range map[string]string{"k": tc.k, "d": tc.d, "app": tc.app} {
+			if strings.Contains(src, asm) || strings.Contains(src, size) || strings.Contains(src, "func str(b []byte) string\n") {
+				files[dir+"/a.s"] = "// Go accepts a function with no body in a package with an assembly file.\n"
+			}
 		}
 		files["app/a.go"] = "package app\n\n" + imports + "\nfunc T(b []byte) { " + tc.app + " }\n"
 		_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})

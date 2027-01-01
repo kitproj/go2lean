@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -279,6 +280,25 @@ func (f Fine) Get() int { return f.n }
 	for _, w := range []string{".: 5 functions: 1 translate, 0 //lean:trusted, 4 blocked", "Queue.Size (", "mk (", "Hidden (", "Table ("} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("no %q in:\n%s", w, &out)
+		}
+	}
+	// -json has each reason, also one that is in a type only.
+	out.Reset()
+	run([]string{"needs", "-all", "-json", "."}, &out, &out)
+	var rep struct {
+		Functions []struct {
+			BlockedFunctions []struct {
+				Name    string
+				Reasons []string
+			}
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.Functions[0].BlockedFunctions {
+		if !slices.Contains(f.Reasons, "channels") {
+			t.Errorf("the reasons of %s are %q, want channels in them", f.Name, f.Reasons)
 		}
 	}
 }
