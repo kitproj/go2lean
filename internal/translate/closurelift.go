@@ -1430,7 +1430,7 @@ func (l *lifter) needed(c *liftedLit) bool {
 					// A method of another package with a pointer receiver. The model
 					// of a literal that is a value can lock a mutex around it, so
 					// this alone is no reason for a copy of a function (closurearg.go).
-					if l.keepSync && fn.Pkg().Path() == "sync" {
+					if l.keepSync && fn.Pkg() != nil && fn.Pkg().Path() == "sync" { // the Error of error has no package
 						return true
 					}
 					if _, ok := fn.Type().(*types.Signature).Recv().Type().Underlying().(*types.Pointer); ok {
