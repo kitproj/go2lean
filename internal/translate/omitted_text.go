@@ -54,12 +54,12 @@ func (t *translator) sharedTexts() *textMakers {
 		})
 		return changed
 	}
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	for changed := true; changed; {
 		changed = false
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) { changed = look(fd, fn) || changed })
 	}
-	look(t.varCode(), nil) // it can call a function that gives one
+	look(t.initCode(), nil) // it can call a function that gives one
 	if m.lost == nil {
 		m.lost = t.namesLost()
 	}
@@ -110,7 +110,7 @@ func (t *translator) namesLost() (at ast.Node) {
 		})
 	}
 	t.eachFunc(look)
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	return at
 }
 

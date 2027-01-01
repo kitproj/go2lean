@@ -289,6 +289,16 @@ theorem Slice.within_panics (a : Slice α) (hi : GoInt) (Q : GoInt → Prop) (E 
   simpa using GoM.triple_panics (Slice.within_spec a hi) (msg := "slice bounds out of range")
     (fun h => by simp only [Slice.within, ite_eq_right h]) Q E
 
+theorem toErrIf_panics {α : Type} (ok : α → Prop) [DecidablePred ok] (conv : α → Option Err) (x : α)
+    (Q : Option Err → Prop) (E : GoError → Prop) :
+    ⦃ (ok x → Q (conv x)) ∧ (¬ ok x → E .pastLen) ⦄ toErrIf ok conv x ⦃ Q; E ⦄ := by
+  refine Triple.intro fun ⟨hq, he⟩ => ?_
+  by_cases h : ok x
+  · simp only [toErrIf, h, ite_true]
+    exact (by vcgen : ⦃ Q (conv x) ⦄ (pure (conv x) : GoM (Option Err)) ⦃ Q; E ⦄).le_wp (hq h)
+  · simp only [toErrIf, h, ite_false]
+    exact (by vcgen : ⦃ E .pastLen ⦄ (throw .pastLen : GoM (Option Err)) ⦃ Q; E ⦄).le_wp (he h)
+
 theorem Slice.splice_panics (a : Slice α) (lo hi : GoInt) (b : Slice α) (Q : Slice α → Prop)
     (E : GoError → Prop) :
     ⦃ (0 ≤ lo.toInt ∧ lo.toInt ≤ hi.toInt ∧ hi.toInt ≤ a.size ∧ (b.size : Int) = hi.toInt - lo.toInt →
@@ -455,6 +465,7 @@ macro "go_verify_panic" "[" defs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => 
   vcgen [$defs,*, Go2Lean.Slice.get_panics, Go2Lean.Slice.set_panics, Go2Lean.Slice.swap_panics,
     Go2Lean.Slice.make_panics, Go2Lean.Slice.slice_panics, Go2Lean.Slice.extract_panics,
     Go2Lean.Slice.slice3_panics, Go2Lean.Slice.partIdx_panics, Go2Lean.Slice.splice_panics,
+    Go2Lean.toErrIf_panics,
     Go2Lean.Slice.withFirst_panics, Go2Lean.Slice.within_panics,
     Go2Lean.GoString.get_panics, Go2Lean.GoString.slice_panics, Go2Lean.goDiv_panics,
     Go2Lean.goMod_panics, Go2Lean.goShiftCount_panics, Go2Lean.Ptr.get_panics]

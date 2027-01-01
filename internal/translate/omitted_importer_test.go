@@ -2,6 +2,7 @@ package translate
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -182,5 +183,107 @@ func TestImporterEnds(t *testing.T) {
 		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1532")) || !tc.bad && err != nil {
 			t.Errorf("%s\n\terror = %v, want an error: %v", tc.app, err, tc.bad)
 		}
+	}
+}
+
+// indirectNode and indirectText are packages with a variable that changes, for TestIndirect.
+const indirectNode = "package k\n\n//lean:heap\ntype Node struct {\n\tB    []byte\n\tN    int\n\tNext *Node\n}\n\nvar top *Node\n\n//lean:ensures true\nfunc Set(p *Node) { top = p }\n\n//lean:ensures true\nfunc Top() *Node { return top }\n\n//lean:requires len(b) > 0\n//lean:may_panic\n//lean:ensures r == 1\nfunc F(b []byte) (r byte) {\n\tb[0] = 1\n\tif top != nil && len(top.B) > 0 {\n\t\ttop.B[0] = 2\n\t}\n\treturn b[0]\n}\n"
+const indirectText = "package k\n\nvar last = \"z\"\n\n//lean:ensures true\nfunc SetS(s string) { last = s }\n\n//lean:requires len(b) == 1 && b[0] == 5\n//lean:may_panic\n//lean:ensures r\nfunc F(b []byte) (r bool) {\n\tif len(last) != 1 || last[0] != 5 {\n\t\treturn true\n\t}\n\tb[0] = 6\n\treturn last[0] == 5\n}\n"
+
+// TestIndirect has code that gives a node or a string shared memory on a route that does not go
+// through a body that names the node: an initial value, a helper that gets the node in a T or an
+// any, and a method that the package runs through an interface (issues #1532 and #1752). The code is
+// in the package app, which imports k, with helpers in h, or in k itself.
+func TestIndirect(t *testing.T) {
+	const (
+		node  = indirectNode
+		text  = indirectText
+		iface = text + "\ntype G interface{ Get() string }\n\n//lean:may_panic\nfunc Each(g G) { SetS(g.Get()) }\n"
+		errs  = text + "\n//lean:may_panic\nfunc Each(g error) { SetS(g.Error()) }\n"
+	)
+	for _, tc := range []struct {
+		name, k, app, h string
+		bad             bool
+	}{
+		{"initial value: node var", node, "var b = []byte{0, 0}\nvar n = &k.Node{B: b}\n\nfunc T() byte { k.Set(n); return k.F(b) }", "", true},
+		{"initial value: value var", node, "var b = []byte{0, 0}\nvar n = k.Node{B: b}\n\nfunc T() byte { k.Set(&n); return k.F(b) }", "", true},
+		{"initial value: slice lit", node, "var b = []byte{0, 0}\nvar n = []*k.Node{{B: b}}\n\nfunc T() byte { k.Set(n[0]); return k.F(b) }", "", true},
+		{"initial value: map lit", node, "var b = []byte{0, 0}\nvar n = map[int]*k.Node{1: {B: b}}\n\nfunc T() byte { k.Set(n[1]); return k.F(b) }", "", true},
+		{"initial value: b = n.B", node, "var n = &k.Node{B: []byte{0}}\nvar b = n.B\n\nfunc T() byte { k.Set(n); return k.F(b) }", "", true},
+		{"initial value: x = set()", node, "var b = []byte{0, 0}\nvar x = set(&k.Node{B: b})\n\nfunc set(p *k.Node) int { k.Set(p); return 1 }\n\nfunc T() byte { return k.F(b) }", "", true},
+		{"initial value: _ = set()", node, "var b = []byte{0, 0}\nvar _ = set(&k.Node{B: b})\n\nfunc set(p *k.Node) int { k.Set(p); return 1 }\n\nfunc T() byte { return k.F(b) }", "", true},
+		{"initial value: in h", node, "func T() byte { return k.F(h.Buf) }", "var Buf = []byte{0, 0}\nvar n = &k.Node{B: Buf}\n\nfunc init() { k.Set(n) }", true},
+		{"initial value: addr", node, "var n = &k.Node{}\nvar p = &n.N\n\nfunc T() { k.Set(n) }", "", true},
+		{"initial value: string", text, "var b = []byte{5}\nvar s = unsafe.String(&b[0], 1)\n\nfunc T() bool { k.SetS(s); return k.F(b) }", "", true},
+		{"initial value: string conv", text, "var b = []byte{5}\nvar s = *(*string)(unsafe.Pointer(&b))\n\nfunc T() bool { k.SetS(s); return k.F(b) }", "", true},
+		{"initial value: string in h", text, "func T() bool { k.SetS(h.S); return k.F(h.B) }", "var B = []byte{5}\nvar S = unsafe.String(&B[0], 1)\n\nvar _ = k.F", true},
+		{"initial value: string in h, no import", text, "func T() bool { k.SetS(h.S); return k.F(h.B) }", "var B = []byte{5}\nvar S = unsafe.String(&B[0], 1)", true},
+		{"initial value: ok fresh", node, "var n = &k.Node{B: []byte{1}}\n\nfunc T() { k.Set(n) }", "", false},
+		{"initial value: ok clone", node, "var b = []byte{1}\nvar n = &k.Node{B: slices.Clone(b)}\n\nfunc T() { k.Set(n) }", "", false},
+		{"initial value: ok own", node, "var b = []byte{1}\n\ntype N struct{ B []byte }\n\nvar n = &N{b}\n\nfunc T() { k.Set(nil) }", "", false},
+		{"initial value: ok string", text, "var b = []byte{5}\nvar s = string(b)\n\nfunc T() { k.SetS(s) }", "", false},
+		{"helper: h.Copy", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; h.Copy(n, m); n.Next = m; k.Set(n) }", "var X = k.Top\n\nfunc Copy[T any](p, q *T) { *p = *q }", true},
+		{"helper: own Copy", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; Copy(n, m); n.Next = m; k.Set(n) }\n\nfunc Copy[T any](p, q *T) { *p = *q }", "", true},
+		{"helper: h.Dup", node, "func T() { m := &k.Node{B: make([]byte, 2)}; n := h.Dup(m); n.Next = m; k.Set(n) }", "var X = k.Top\n\nfunc Dup[T any](q *T) *T { x := *q; return &x }", true},
+		{"helper: own Dup", node, "func T() { m := &k.Node{B: make([]byte, 2)}; n := Dup(m); n.Next = m; k.Set(n) }\n\nfunc Dup[T any](q *T) *T { x := *q; return &x }", "", true},
+		{"helper: own Dup ret", node, "func T() { m := &k.Node{B: make([]byte, 2)}; n := Dup(m); n.Next = m; k.Set(&n) }\n\nfunc Dup[T any](q *T) T { return *q }", "", true},
+		{"helper: own Copy2", node, "func T() { n := []*k.Node{{}, {B: make([]byte, 2)}}; Copy2(n); k.Set(n[0]) }\n\nfunc Copy2[T any](s []*T) { *s[0] = *s[1] }", "", true},
+		{"helper: h.Copy2", node, "func T() { n := []*k.Node{{}, {B: make([]byte, 2)}}; h.Copy2(n); k.Set(n[0]) }", "var X = k.Top\n\nfunc Copy2[T any](s []*T) { *s[0] = *s[1] }", true},
+		{"helper: h.CopyAny", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; h.CopyAny(n, m); n.Next = m; k.Set(n) }", "var X = k.Top\n\nfunc CopyAny(p, q any) { reflect.ValueOf(p).Elem().Set(reflect.ValueOf(q).Elem()) }", true},
+		{"helper: own CopyAny", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; CopyAny(n, m); n.Next = m; k.Set(n) }\n\nfunc CopyAny(p, q any) { reflect.ValueOf(p).Elem().Set(reflect.ValueOf(q).Elem()) }", "", true},
+		{"helper: two steps", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; C2(n, m); n.Next = m; k.Set(n) }\n\nfunc C2[T any](p, q *T) { Copy(p, q) }\n\nfunc Copy[T any](p, q *T) { *p = *q }", "", true},
+		{"helper: through any", node, "var xs []any\n\nfunc G() { CopyAny(xs[0], xs[1]) }\n\nfunc T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; xs = []any{n, m}; G(); n.Next = m; k.Set(n) }\n\nfunc CopyAny(p, q any) { reflect.ValueOf(p).Elem().Set(reflect.ValueOf(q).Elem()) }", "", true},
+		{"helper: func value", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; f := Copy[k.Node]; f(n, m); n.Next = m; k.Set(n) }\n\nfunc Copy[T any](p, q *T) { *p = *q }", "", true},
+		{"helper: h func value", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; f := h.Copy[k.Node]; f(n, m); n.Next = m; k.Set(n) }", "var X = k.Top\n\nfunc Copy[T any](p, q *T) { *p = *q }", true},
+		{"helper: generic type", node, "type P[T any] struct{ p, q *T }\n\nfunc (x P[T]) Do() { *x.p = *x.q }\n\nfunc T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; P[k.Node]{n, m}.Do(); n.Next = m; k.Set(n) }", "", true},
+		{"helper: h generic type", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; h.P[k.Node]{n, m}.Do(); n.Next = m; k.Set(n) }", "var X = k.Top\n\ntype P[T any] struct{ A, B *T }\n\nfunc (x P[T]) Do() { *x.A = *x.B }", true},
+		{"helper: h typed global", node, "func T() { n, m := &k.Node{}, &k.Node{B: make([]byte, 2)}; h.A, h.B = n, m; h.Do(); n.Next = m; k.Set(n) }", "var X = k.Top\n\nvar A, B any\n\nfunc Do() { reflect.ValueOf(A).Elem().Set(reflect.ValueOf(B).Elem()) }", true},
+		{"helper: h swap ok typed", node, "func T() { k.Set(h.Mk(1)) }", "var X = k.Top\n\nfunc Mk(n int) *k.Node { return &k.Node{N: n} }", false},
+		{"helper: h typed bad", node, "func T(b []byte) { k.Set(h.Mk(b)) }", "var X = k.Top\n\nfunc Mk(b []byte) *k.Node { return &k.Node{B: b} }", true},
+		{"helper: ok unrelated generic", node, "func Max[T int | float64](a, b T) T { if a > b { return a }; return b }\n\nfunc T() { k.Set(&k.Node{N: Max(1, 2)}) }", "", false},
+		{"helper: ok unrelated copy", node, "func Copy[T any](p, q *T) { *p = *q }\n\nfunc T() { k.Set(nil); a, b := 1, 2; Copy(&a, &b) }", "", false},
+		{"helper: ok stack of ints", node, "type St[T any] struct{ xs []T }\n\nfunc (s *St[T]) Push(x T) { s.xs = append(s.xs, x) }\n\nfunc T() { k.Set(nil); s := &St[int]{}; s.Push(1) }", "", false},
+		{"helper: ok fmt", node, "func T() { k.Set(nil); fmt.Println(\"x\") }", "", false},
+		{"method: iface", iface, "type g struct{ b []byte }\n\nfunc (g g) Get() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() bool { b := []byte{5}; k.Each(g{b}); return k.F(b) }", "", true},
+		{"method: iface type of h", iface, "func T() bool { b := []byte{5}; k.Each(h.G{b}); return k.F(b) }", "type G struct{ B []byte }\n\nfunc (g G) Get() string { return unsafe.String(&g.B[0], 1) }", true},
+		{"method: iface New of h", iface, "func T() bool { b := []byte{5}; k.Each(h.New(b)); return k.F(b) }", "type g struct{ B []byte }\n\nfunc New(b []byte) interface{ Get() string } { return g{b} }\n\nfunc (g g) Get() string { return unsafe.String(&g.B[0], 1) }", true},
+		{"method: error", errs, "type g struct{ b []byte }\n\nfunc (g g) Error() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() bool { b := []byte{5}; k.Each(g{b}); return k.F(b) }", "", true},
+		{"method: struct with iface", text + "\ntype O struct{ G interface{ Get() string } }\n\n//lean:may_panic\nfunc Each(o O) { SetS(o.G.Get()) }\n", "type g struct{ b []byte }\n\nfunc (g g) Get() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() bool { b := []byte{5}; k.Each(k.O{g{b}}); return k.F(b) }", "", true},
+		{"method: generic", text + "\n//lean:may_panic\nfunc Each[G interface{ Get() string }](g G) { SetS(g.Get()) }\n", "type g struct{ b []byte }\n\nfunc (g g) Get() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() bool { b := []byte{5}; k.Each(g{b}); return k.F(b) }", "", true},
+		{"method: ok method only used here", text, "type g struct{ b []byte }\n\nfunc (g g) Get() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() { println(g{[]byte{1}}.Get()); k.SetS(\"x\") }", "", false},
+		{"method: ok safe method", iface, "type g struct{ b []byte }\n\nfunc (g g) Get() string { return string(g.b) }\n\nfunc T() { k.Each(g{[]byte{1}}) }", "", false},
+		{"append lit", node, "func T(b []byte) { k.Set(&k.Node{B: append([]byte(nil), b...)}) }", "", false},
+		{"in k: initial value: node", node, "var gb = []byte{0, 0}\nvar gn = &Node{B: gb}\n\nfunc T() byte { Set(gn); return F(gb) }", "", true},
+		{"in k: initial value: string", text, "var b = []byte{5}\nvar s = unsafe.String(&b[0], 1)\n\nfunc T() bool { SetS(s); return F(b) }", "", true},
+		{"in k: initial value: reachable", node, "var gb = []byte{0, 0}\nvar gn = &Node{B: gb}\n\n//lean:requires len(b) > 0\n//lean:may_panic\n//lean:ensures r == 1\nfunc F2(b []byte) (r byte) { b[0] = 1; if gn != nil && len(gn.B) > 0 { gn.B[0] = 2 }; return b[0] }\n\nfunc T() byte { return F2(gb) }", "", true},
+		{"in k: helper: Copy", node, "func T() { n, m := &Node{}, &Node{B: make([]byte, 2)}; Copy(n, m); n.Next = m; Set(n) }\n\nfunc Copy[T any](p, q *T) { *p = *q }", "", true},
+		{"in k: helper: Dup", node, "func T() { m := &Node{B: make([]byte, 2)}; n := Dup(m); n.Next = m; Set(n) }\n\nfunc Dup[T any](q *T) *T { x := *q; return &x }", "", true},
+		{"in k: i3", iface, "type g struct{ b []byte }\n\nfunc (g g) Get() string { return unsafe.String(&g.b[0], 1) }\n\nfunc T() bool { b := []byte{5}; Each(g{b}); return F(b) }", "", true},
+		{"in k: ok", node, "var gn = &Node{B: []byte{1}}\n\nfunc T() { Set(gn) }", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pkg := func(name, src string) string {
+				imports := ""
+				for _, path := range []string{"fmt", "reflect", "slices", "unsafe", "m/h", "m/k"} {
+					if regexp.MustCompile(`\b` + filepath.Base(path) + `\.`).MatchString(src) {
+						imports += "import \"" + path + "\"\n"
+					}
+				}
+				return "package " + name + "\n\n" + imports + "\n" + src + "\n"
+			}
+			files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "k/k.go": tc.k}
+			if strings.HasPrefix(tc.name, "in k: ") {
+				files["k/more.go"] = pkg("k", tc.app)
+			} else {
+				files["app/a.go"] = pkg("app", tc.app)
+			}
+			if tc.h != "" {
+				files["h/h.go"] = pkg("h", tc.h)
+			}
+			_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})
+			if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1532|1434|1535)\)`).MatchString(err.Error()) {
+				t.Errorf("error = %v, want an error: %v", err, tc.bad)
+			}
+		})
 	}
 }

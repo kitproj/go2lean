@@ -662,6 +662,12 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	// errConds are the error types with a //lean:requires on Error or Unwrap,
+	// errCondWhy why one cannot have it, and errPre the preconditions of the
+	// methods (errcond.go).
+	errConds   map[*types.TypeName]bool
+	errCondWhy map[*types.TypeName]string
+	errPre     map[*types.Func]*errPre
 	imp        types.Importer         // reads the packages that the package imports, directly or not
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
@@ -925,6 +931,7 @@ type translator struct {
 	textBytes    map[*types.Func]bool
 	importedBy   map[string]*translator // of lookAtImporter
 	texts        *textMakers            // of sharedTexts, or nil before it ran
+	initValues   *ast.FuncDecl          // of initCode
 	textParams   map[*types.Var]memUse  // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
@@ -1874,7 +1881,7 @@ var leanMadeNames = map[string]bool{
 //     (interfaceDecl);
 //   - for a struct with one field that points to itself, chainLength,
 //     chainLength_none and chainLength_some (structDecl);
-//   - for a struct that is an error, errType_name, errType_error and
+//   - for a struct that is an error, errType_ok, errType_name, errType_error and
 //     errType_unwrap (errTypeInstance).
 //
 // It does not depend on the package that translates the type, so a call
@@ -1898,7 +1905,7 @@ func madeName(named *types.Named, name string) bool {
 				}
 			}
 			return self == 1
-		case "errType_name", "errType_error", "errType_unwrap":
+		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
 		}
@@ -2600,6 +2607,12 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 		}
 		return !hasLoop
 	})
+	if fd.Recv != nil && len(fn.params) > 0 {
+		if t.errPre == nil {
+			t.errPre = map[*types.Func]*errPre{}
+		}
+		t.errPre[fobj] = &errPre{Params: fn.params, Pre: fn.pre}
+	}
 	t.recTainted()
 	outer := ""
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {

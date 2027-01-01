@@ -101,8 +101,8 @@ func (f *funcCtx) facts() *sharedFacts {
 		odd:     map[types.Object]bool{},
 	}
 	t.shared[f.fd] = s
-	if f.fd.Body == nil {
-		return s
+	if f.fd == nil || f.fd.Body == nil {
+		return s // f.fd is nil in the value of a package-level variable (issue #1132)
 	}
 	obj := func(id *ast.Ident) types.Object {
 		if o := t.info.Defs[id]; o != nil {

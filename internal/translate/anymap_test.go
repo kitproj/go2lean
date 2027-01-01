@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,12 +57,34 @@ func Call(k any) int { m := map[any]int{}; return Put(m, k) }
 
 //lean:may_panic
 //lean:ensures result == 1
+func Range(m map[any]int) int {
+	for range m {
+	}
+	return 1
+}
+
+//lean:may_panic
+//lean:ensures result == 1
+func Nil(m map[any]int) int { _ = m == nil; return 1 }
+
+//lean:may_panic
+//lean:ensures result == 1
 func None(n int) int { return 1 }
 `)}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(res.Gen, "; GoError.mayPanic ⦄"); n != 2 {
-		t.Errorf("%d contracts with GoError.mayPanic, want 2:\n%s", n, res.Gen)
+	if n := strings.Count(res.Gen, "; GoError.mayPanic ⦄"); n != 4 {
+		t.Errorf("%d contracts with GoError.mayPanic, want 4:\n%s", n, res.Gen)
+	}
+}
+
+// TestAnyMapInitAcrossPackages checks that an init function cannot reach an operation on a
+// map[any]V in another package either.
+func TestAnyMapInitAcrossPackages(t *testing.T) {
+	_, err := Dir(filepath.Join("testdata", "anymapinit", "app"), Options{})
+	const want = "an init function reaches an operation on a map with an any key"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want one with %q", err, want)
 	}
 }

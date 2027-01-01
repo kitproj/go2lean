@@ -569,6 +569,7 @@ A function with no parameters takes a `Unit`.
 A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements).
 A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic.
 A function value can be a parameter, a result, a local variable and a field of a struct (see "Function values in structs" below).
+A package-level variable can hold a function literal that uses no `//lean:heap` node and calls no function of the package. It cannot hold a function or a method of the package (`var h = each`, also in a slice, a map or a struct): the model has these variables before the functions, and the checks of `//lean:trusted` code do not follow a call of the variable (issue #1377).
 It cannot be an element of a slice, a map, an array or a pointer.
 
 **Variables around a function literal.** Lean has no variable that two functions share, so a function literal has the *value* of each variable that it uses from the code around it, at the time that the literal is made. This is the same as Go if nothing changes the variable while the literal can still run. In these cases it is not the same, or the copy would lose a write:
@@ -643,6 +644,8 @@ So code that is left out of the model must not give a package-level variable tha
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
+A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
 Else make a new string: `string(b)`, `strings.Clone(s)`.
 
@@ -653,13 +656,15 @@ If a package-level variable that changes can reach a `//lean:heap` node, such a 
 Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
+A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
+The same holds for the initial value of a package-level variable, whether something with a contract uses it or not (`var n = &node{b: buf}`, issue #1752).
 
 **A node that another package gives memory (issue #1532).**
 The same rule holds for each package of the module that imports the one with the variable, directly or not, also for its translated code:
 after `k.Set(&k.Node{B: b})`, a call `k.F(b)` gives the package the same memory twice, and no contract of `k` holds for it.
 The error is in the package with the variable and names the place in the other one.
+A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
 go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
-A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
 
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.
@@ -743,6 +748,7 @@ See `examples/funcs`.
   If `less` is a strict weak order (`Std.IsSWO`: asymmetric, and "not less" is transitive), the result is sorted: no element is less than an element before it.
   `sort.SliceStable` and `slices.SortStableFunc` also keep the order of equal elements.
   `sort.Slice` and `slices.SortFunc` give a sorted permutation, but the order of equal elements is not known to the proofs.
+  If `less` is not a strict weak order (`<` on floats with a NaN, or `1 < 2`, `2 < 3`, `3 < 1`), a proof knows only that the result of each sort is a permutation, also for the stable ones: it depends on the pairs that Go compares (#1743).
   The model is a stable sort. Go's sort is insertion sort for at most 12 elements, which is stable, so `run-diff` agrees with the model on small inputs; for more elements with equal elements, Go can give another order.
 - `sort.Search(n, f)` is the binary search of Go, with its probes, so the result is the same as Go's also for an `f` that is not false and then true. If `f` is false and then true on 0 to `n - 1`, the result is the first index where `f` is true, or `n`.
 - `slices.IndexFunc` and `slices.ContainsFunc` give the first index where `f` is true, or -1. `slices.DeleteFunc` calls the function on each element and gives the elements where it is false. Like `slices.Delete` it moves elements in the memory of its argument, so the caller must write `v = slices.DeleteFunc(v, f)` with a local variable `v`, not a slice parameter.
@@ -805,7 +811,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
   A method with the name of a type of its package (`func (l *List) Iter() Iter`) has a prime too (`List.Iter'`): in `def List.Iter`, Lean reads `Iter` as the function itself.
   A method with a name that go2lean or Lean makes in the namespace of the type has a prime too (issue #107):
-  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error` and `errType_unwrap` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
+  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
   In a method of `T` and in `structure T`, Lean reads a name that is also a field or a method of `T` as that field or method, so the name of a type, a function or a variable of the package that is also a field or a method of `T` is the full name there (`Test.Pkg.Pos` for a field `Pos Pos`, `Test.Pkg.Done` for a function `Done` and a method `T.Done`), as is a name that go2lean or Lean makes for `T` (`madenames.chainLength` for a function `chainLength` in a method of a list `Node`).
   The same holds for the name of a struct in the dispatch of an interface (`def Shape.Grow (x : Shape) (a0 : Test.Pkg.Sq)`), where `Sq` is a case of `Shape`.
 - **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
@@ -969,11 +975,20 @@ These are errors:
 
 ```go
 //lean:requires known(m, k)
+//lean:ensures result == value(m, k)
 func Get(m map[any]int, k any) int { return m[k] }
 
-//lean:def (∃ g, m = .known g) ∧ k.plain = true
+//lean:def m ≠ .other ∧ k.plain = true
 func known(m map[any]int, k any) bool { return false }
+
+//lean:def ((m.look k).getD default).toInt
+func value(m map[any]int, k any) int { return 0 }
 ```
+
+If `m ≠ .other`, `m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+For `.other` no proof knows them.
+See `examples/anykeys`: `go_verify` proves these contracts.
+`run-diff` and `refute` cannot make a `map[any]V` as an argument, so they skip a function with one.
 
 A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
@@ -1096,7 +1111,18 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
-  That is the only `//lean:requires` that they can have: the model reads them for every value of the type, so a proof under any other precondition would not show that they do not panic, and a panic would be read as the empty text (issue #657).
+  The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
+  Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
+  The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
+  go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
+  - it is an unexported struct with no exported field (`json.Unmarshal(b, err)` could write one), and no variable, no other type and no exported function has it in its type;
+  - code that go2lean does not prove (a function that is left out, a `//lean:trusted` function, a function literal, a `go` or a `defer` statement) only reads its fields and calls its methods;
+  - a function that can make such an `error`, and that has a `//lean:requires` or a parameter that is not a plain value (a pointer, a slice, a map, a function, an interface other than `error`), is only called directly, by code that go2lean proves. Other code could break the line, or give one pointer two times. So it is also not a function value, and not an exported method, because a function such as `json.Marshal` can call that. The receiver of a method can also be a pointer to a plain value that the method does not write;
+  - each of its methods with a pointer receiver only reads a field of the receiver, calls a method of it or compares it with `nil`, also where go2lean proves the method: any code can call a method, and a write would come after the check;
+  - the condition uses only the fields of the value, constants and builtins, and not a variable or a function;
+  - no package-level variable gets a value from code that can make such an `error`, and no `init` function runs such code;
+  - a value of it does not go to a function of another package (such as `fmt.Sprint(w)`; its text `w.Error()` can), to another interface than `error`, or to a type parameter.
+  - another package that calls a function that can make such an `error` does not translate yet.
   A value of the type can be an `error` (a return, an assignment, an argument), and `fmt` prints the text of its `Error` method.
 - **Error types of other packages.** A named string type of another package of the program, such as `lz4errors.Error`, is an error type here if the model of that package has it as one.
   Its values can be an `error`, a target of `errors.Is`, an operand of `==`, and the type can be the target of `errors.As`.
@@ -1492,6 +1518,27 @@ A function with type parameters can call itself only with the same type paramete
 A function literal that calls itself (`var f func(int) int; f = …`) needs the measure in the comment before it (see "Function values").
 A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list.
 
+**With `//lean:heap` nodes or package variables that change (issue #1566).** The measure can read them: it is the value at the call.
+A recursion down a tree can use a field of the node, and one along a list can use its length:
+
+```go
+//lean:requires p.isTree()
+//lean:decreases p.Height
+func (p *Node) Find(v int) (*Node, bool)
+
+//lean:decreases length(p)
+func Double(p *Item) int // calls Double(p.Next)
+```
+
+- The measure of a call is that of the state just before the call, and it must be less than that of the function at its own call.
+  So a write before the call counts (`calls--` with the measure `calls`).
+- The code can have a cycle of nodes, where such a recursion does not end. The proof excludes it: say in the `//lean:requires` lines what makes the measure smaller, for example with a `//lean:def` function that says that each child has a smaller `Height`.
+  Say it of the nodes that `p` reaches, and not of each address: an address with no node reads as the zero value, so a condition on all of them can be false in each heap, and the contract says nothing then. A caller that has to prove the condition shows that it can be true.
+  A number of levels, `d` in `Insert(p.L, v, d-1)`, needs no such condition.
+- `length(p)` follows the one field `f` that the recursive calls pass (`F(p.f)`). With two of them (`p.L` and `p.R`), it is an error.
+
+See `examples/recursion/tree.go`.
+
 ## Loops that need not end
 
 A loop that polls, or that ends for a reason that no one can prove, has no measure. With `//lean:may_block` in the doc comment of the function (issue #1140), its `for` loops need no `//lean:decreases`, and the contract is weaker: *if* the function returns, then the `ensures` lines are true.
@@ -1516,7 +1563,8 @@ func Collatz(n int) int {
 - **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true.
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
-  It does not see a wait in the library or in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  A call of the library is trusted not to wait for a goroutine of the same program that changes this memory ([the assumption](trust.md)).
+  go2lean does not see a wait in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2294,7 +2342,8 @@ The translator knows:
 - pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
 - methods with a pointer receiver,
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
-- `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
+- `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`),
+- a function that calls itself, with a measure that can read the nodes (see "Recursion").
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
 
@@ -2445,7 +2494,8 @@ The translator knows:
   For another module go2lean knows only the types: the function can keep the argument in another argument that has a place for it;
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
-- a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait in a function of the library for a goroutine of the program that changes the shared memory of the caller: the model takes it that there is none (issue #1183, an assumption in [trust.md](trust.md)). Such a wait can be an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- the same wait in a function of another module (issue #1183);
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
@@ -2525,7 +2575,7 @@ The translator rejects (issue #90):
   For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
-- in a contract: `length(p)` (only in `//lean:decreases`), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
+- in a contract: `length(p)` (only in the `//lean:decreases` of a loop or of a function that calls itself), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
 
 **A read of the heap in the literal of `sort.Search`.** `i := sort.Search(len(p.edges), func(i int) bool { return p.edges[i].label >= c })` is accepted: the literal runs only during the call, and nothing writes the heap then.
@@ -2917,6 +2967,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     Use a channel with no buffer, receive in one goroutine only, do not use the result, or share the memory with `sync/atomic` only.
     A pool with no such memory (`examples/pool`) is accepted.
     A variable, a parameter and a function literal keep the name of a channel; a channel from a field, a slice, a map or a result of a function counts as each channel with a capacity in the program.
+    An exception is a field of a struct value, or an element of a slice with a constant index, that nothing changes after its literal: it keeps the name too.
   - **A send and a `close` of one channel** (issue #1378).
     Go's race detector reports the two if nothing orders them.
     The value or the `ok` of a receive from a buffered channel, and the `default` case of a `select`, can show that the send is over with no order in Go, and no state of the model has the two.

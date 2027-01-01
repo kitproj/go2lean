@@ -54,6 +54,25 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 		}
 	}
 	t.checkOmittedText(decls)
+	lookNodes := func(fd *ast.FuncDecl, name string) {
+		if len(nodeVars) == 0 {
+			return
+		}
+		at := t.sharedNode(fd, "", func(*types.Func) {})
+		if at == nil {
+			return
+		}
+		for _, id := range nodeVars {
+			vs := vars[t.info.Defs[id]]
+			if t.stateRejected[vs] {
+				continue
+			}
+			what := "the package-level variable " + id.Name + ", which can reach a //lean:heap node that shares memory with other code"
+			t.unsupportedFix(vs, what, what+": "+name+" at "+t.filePos(at.Pos())+" gives a slice, a map or the address of a place of a node a second name, and the model, which leaves that code out, would not see a change through the other name (issue #1434)",
+				"Give the node a copy: slices.Clone(x) or maps.Clone(x).")
+			t.stateRejected[vs] = true
+		}
+	}
 	for _, d := range t.scope.decls {
 		fd, isFunc := d.node.(*ast.FuncDecl)
 		omitted := isFunc && (!stateScanned[fd] || trusted[d.obj]) && (fd.Recv != nil || fd.Name.Name != "init")
@@ -89,23 +108,12 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 					t.stateRejected[vs] = true
 				}
 			})
-			if len(nodeVars) == 0 {
-				continue
-			}
-			if at := t.sharedNode(d.node, ""); at != nil {
-				for _, id := range nodeVars {
-					vs := vars[t.info.Defs[id]]
-					if t.stateRejected[vs] {
-						continue
-					}
-					what := "the package-level variable " + id.Name + ", which can reach a //lean:heap node that shares memory with other code"
-					t.unsupportedFix(vs, what, what+": "+d.obj.Name()+" at "+t.filePos(at.Pos())+" gives a slice, a map or the address of a place of a node a second name, and the model, which leaves that code out, would not see a change through the other name (issue #1434)",
-						"Give the node a copy: slices.Clone(x) or maps.Clone(x).")
-					t.stateRejected[vs] = true
-				}
+			if isFunc {
+				lookNodes(fd, d.obj.Name())
 			}
 		}
 	}
+	lookNodes(t.initCode(), "the initial value")
 	t.checkImporterNodes(nodeVars, vars)
 }
 

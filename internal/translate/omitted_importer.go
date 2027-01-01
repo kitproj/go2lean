@@ -4,6 +4,7 @@ import (
 	"errors"
 	"go/ast"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,18 +109,67 @@ func (t *translator) importerShares(dir string) string {
 	}
 	path := t.opts.sourcePkgPath
 	it.markNodesOf(t.pkg, path)
-	at := ""
-	look := func(fd *ast.FuncDecl, _ *types.Func) {
-		if at != "" || fd == nil || fd.Body == nil || !it.namesNodeOf(fd.Body, path) {
-			return
+	at, todo, seen := "", []*ast.FuncDecl{it.initCode()}, map[*ast.FuncDecl]bool{}
+	it.eachFunc(func(fd *ast.FuncDecl, _ *types.Func) {
+		if fd.Body != nil && (it.namesNodeOf(fd.Body, path) || it.namesReflect(fd.Body)) {
+			todo = append(todo, fd)
 		}
-		if n := it.sharedNode(fd, path); n != nil {
-			at = fd.Name.Name + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", gives a slice, a map or the address of a place of a node a second name"
+	})
+	for len(todo) > 0 && at == "" {
+		fd := todo[0]
+		todo = todo[1:]
+		if fd == nil || seen[fd] || fd == it.initValues && !it.namesNodeOf(fd.Body, path) && !it.namesReflect(fd.Body) {
+			continue
+		}
+		seen[fd] = true
+		// A function that gets the node in a T or an any does not name its type.
+		n := it.sharedNode(fd, path, func(fn *types.Func) {
+			if takesAny(fn) {
+				todo = append(todo, it.declOf(fn.Origin()))
+			}
+		})
+		if n != nil {
+			what := fd.Name.Name
+			if fd == it.initValues {
+				what = "the initial value"
+			}
+			at = what + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", gives a slice, a map or the address of a place of a node a second name"
 		}
 	}
-	it.eachFunc(look)
-	look(it.varCode(), nil)
 	return at
+}
+
+// takesAny tells if the function can get a node in a parameter whose type does not name one: an
+// interface or a type parameter.
+func takesAny(fn *types.Func) bool {
+	return slices.ContainsFunc(allParams(fn.Origin().Signature()), func(p *types.Var) bool { return hidesType(p.Type()) })
+}
+
+// hidesType tells if a value of type ty can have in it a value of a type that ty does not name.
+func hidesType(ty types.Type) (found bool) {
+	typesIn(ty, func(ty types.Type) {
+		_, isFunc := ty.Underlying().(*types.Signature)
+		found = found || isFunc || isTypeParam(ty) || types.IsInterface(ty) && !isContext(ty)
+		if n, ok := ty.(*types.Named); ok && n.TypeArgs() != nil {
+			for a := range n.TypeArgs().Types() {
+				found = found || isTypeParam(a)
+			}
+		}
+	})
+	return found
+}
+
+// namesReflect tells if the body uses the package reflect or unsafe, which can get a node from an
+// any and copy it with no name of its type.
+func (t *translator) namesReflect(body ast.Node) (found bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			p, _ := t.info.Uses[id].(*types.PkgName)
+			found = found || p != nil && (p.Imported() == types.Unsafe || p.Imported().Path() == "reflect")
+		}
+		return !found
+	})
+	return found
 }
 
 // markNodesOf marks the types of the import path that are nodes in p, the same package.
@@ -167,8 +217,38 @@ func (t *translator) importerTexts() string {
 			}
 			continue
 		}
-		if at := it.sharedTexts().lost; at != nil && it.givesTextTo(t.opts.sourcePkgPath) {
+		at := it.sharedTexts().lost
+		if at != nil && it.givesTextTo(t.opts.sourcePkgPath, holdsText) {
 			return "the package in " + name + ", which imports this one, makes such a string at " + it.filePos(at.Pos())
+		}
+		// An interface in a parameter can run a method that gives such a string.
+		if m := it.textMethod(t.opts.sourcePkgPath); m != "" && it.givesTextTo(t.opts.sourcePkgPath, hidesType) {
+			return "the package in " + name + ", which imports this one, can give it a value with the method " + m + ", which makes such a string"
+		}
+	}
+	return ""
+}
+
+// textMethod gives a method of the package, or of one below it other than path, that gives a string
+// that shares memory, or "".
+func (t *translator) textMethod(path string) string {
+	for _, m := range t.allMethods() {
+		if t.sharedTexts().gives[m] {
+			return funcKey(m)
+		}
+	}
+	for _, p := range t.programImports() {
+		if p.Path() == path || !t.isDep(p) && !t.otherModule(p) {
+			continue
+		}
+		d := t.depFactsOf(p)
+		if d.givesText == nil {
+			return "of the package " + p.Path() + " that go2lean cannot read"
+		}
+		for _, key := range slices.Sorted(maps.Keys(d.givesText)) {
+			if strings.Contains(key, ".") {
+				return p.Name() + "." + key
+			}
 		}
 	}
 	return ""
@@ -176,8 +256,8 @@ func (t *translator) importerTexts() string {
 
 // givesTextTo tells if the code of the package names something that can take a string to the
 // package path: a function with a string in a parameter, a variable or a field, of that package
-// or of one that imports it.
-func (t *translator) givesTextTo(path string) bool {
+// or of one that imports it. holds tells if a value of a type can have the string.
+func (t *translator) givesTextTo(path string, holds func(types.Type) bool) bool {
 	to := map[*types.Package]bool{}
 	takes := func(p *types.Package) bool {
 		if p == nil || p == t.pkg {
@@ -191,11 +271,11 @@ func (t *translator) givesTextTo(path string) bool {
 	for _, o := range t.info.Uses {
 		switch o := o.(type) {
 		case *types.Var:
-			if takes(o.Pkg()) && holdsText(o.Type()) {
+			if takes(o.Pkg()) && holds(o.Type()) {
 				return true
 			}
 		case *types.Func:
-			if takes(o.Pkg()) && holdsText(o.Signature().Params()) {
+			if takes(o.Pkg()) && holds(o.Signature().Params()) {
 				return true
 			}
 		}

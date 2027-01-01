@@ -190,7 +190,7 @@ func (u *nodeUses) lookAt(b *bodyFlow, root ast.Node, visit func(*types.Func)) {
 				if kv, ok := el.(*ast.KeyValueExpr); ok {
 					el = kv.Value
 				}
-				u.shares = u.shares || mayShare(t.typeOf(el)) && !t.freshContainer(el, nil) && !(u.fn == nil && b.newCall(el))
+				u.shares = u.shares || mayShare(t.typeOf(el)) && !t.freshContainer(el, nil) && !(u.fn == nil && (b.newCall(el) || b.newAppend(el)))
 			}
 		case *ast.CallExpr:
 			if id := identOf(n.Fun); id != nil {
@@ -383,8 +383,9 @@ func (u *nodeUses) name(b *bodyFlow, id *ast.Ident, fn *types.Func, called bool,
 
 // gives records that the function fn, whose code go2lean does not see, gets a node.
 func (u *nodeUses) gives(fn *types.Func, what string) {
-	if u.home != "" && fn != nil && (fn.Pkg().Path() == u.home || slices.ContainsFunc(u.t.importsOf(fn.Pkg()), func(p *types.Package) bool { return p.Path() == u.home })) {
-		return // that package has the same check
+	if u.home != "" && fn != nil && (fn.Pkg().Path() == u.home ||
+		!takesAny(fn) && slices.ContainsFunc(u.t.importsOf(fn.Pkg()), func(p *types.Package) bool { return p.Path() == u.home })) {
+		return // that package has the same check, for the code that names a node
 	}
 	u.unseen = what
 	if fn != nil {
