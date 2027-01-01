@@ -134,6 +134,21 @@ structure viaArg where
   -- The model leaves out the field b: the field b of viaArg names argued, and the fields of argued lead back to viaArg: Lean defines a structure from the ones before it, so it has no order for these (issue #1810).
   deriving Inhabited
 
+/-- `type phantom struct` -/
+structure phantom (T : Type) [Inhabited T] where
+  n : Int64 := 0
+  deriving Inhabited
+
+/-- `type keyed struct` -/
+structure keyed where
+  -- The model leaves out the field p: the field p of keyed names viaKey, and the fields of viaKey lead back to keyed: Lean defines a structure from the ones before it, so it has no order for these (issue #1810).
+  deriving Inhabited
+
+/-- `type viaKey struct` -/
+structure viaKey where
+  -- The model leaves out the field p: the field p of viaKey names keyed, and the fields of keyed lead back to viaKey: Lean defines a structure from the ones before it, so it has no order for these (issue #1810).
+  deriving Inhabited
+
 /-- `func (l *list) Len() int` (input.go:16) -/
 def list.Len (l : (Option list)) : GoM Int64 := do
   return (← Ptr.get l).n
@@ -196,5 +211,14 @@ def Via (a_1 : viaSlice) (b_1 : viaArray) (d : viaElem) (e : viaParam) (f : viaR
 abbrev Via.spec : Prop :=
   ∀ (a_1 : viaSlice) (b_1 : viaArray) (d : viaElem) (e : viaParam) (f : viaResult) (h : viaArg),
     ⦃ True ⦄ Via a_1 b_1 d e f h ⦃ fun _ => True ⦄
+
+/-- `func Key(k *viaKey) bool` (input.go:87) -/
+def Key (k : (Option viaKey)) : GoM Bool := do
+  return k.isNone
+
+/-- The contract of `Key`. -/
+abbrev Key.spec : Prop :=
+  ∀ (k : (Option viaKey)),
+    ⦃ True ⦄ Key k ⦃ fun _ => True ⦄
 
 end structcycle

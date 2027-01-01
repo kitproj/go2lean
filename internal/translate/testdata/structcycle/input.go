@@ -78,3 +78,10 @@ type argued struct{ p *viaArg }
 func Via(a viaSlice, b viaArray, d viaElem, e viaParam, f viaResult, h viaArg) int {
 	return 1
 }
+
+// phantom does not hold its argument, but the name of its type is in the field.
+type phantom[T any] struct{ n int }
+type viaKey struct{ p phantom[map[keyed]int] }
+type keyed struct{ p *viaKey }
+
+func Key(k *viaKey) bool { return k == nil }
