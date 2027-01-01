@@ -44,3 +44,12 @@ func ToShape(p P) {}
 //lean:trusted
 //lean:requires refl(nil)
 func Trusted() {}
+
+//lean:def x = x
+func ofMap(x map[string]int, y []int) bool { return true }
+
+//lean:requires ofMap(nil, xs)
+func NilMap(xs []int) {}
+
+//lean:requires ofMap(m, nil)
+func NilSlice(m map[string]int) {}

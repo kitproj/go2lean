@@ -16,6 +16,11 @@ structure Box where
   A : GoAny := GoAny.nil
   deriving Repr, Inhabited
 
+/-- `type G struct` -/
+structure G (T : Type) [Inhabited T] where
+  V : T := default
+  deriving Inhabited
+
 /-- The form of `Kind` in an `any`. -/
 @[simp, go_simp] def Kind.anyForm : AnyForm Kind := .named "local:anydefarg.Kind" AnyForm.int
 
@@ -56,6 +61,14 @@ def noShape (s : Shape) : Prop :=
 /-- `func refl[T any](x T) bool` (input.go:31), a definition for contracts (`//lean:def`). -/
 def refl {T : Type} [Inhabited T] (x : T) : Prop :=
   x = x
+
+/-- `func eq[T any](x T, y T) bool` (input.go:74), a definition for contracts (`//lean:def`). -/
+def eq {T : Type} [Inhabited T] (x : T) (y : T) : Prop :=
+  x = y
+
+/-- `func (g G[T]) has(x T) bool` (input.go:77), a definition for contracts (`//lean:def`). -/
+def G.has {T : Type} [Inhabited T] (g : (G T)) (x : T) : Prop :=
+  g.V = x
 
 /-- `func (b Box) Area() int` (input.go:17) -/
 def Box.Area (b : Box) : GoM Int64 := do
@@ -169,5 +182,41 @@ def Others (n : Int64) : GoM Unit := do
 abbrev Others.spec : Prop :=
   ∀ (n : Int64),
     ⦃ ((¬ (fails none)) ∧ (noShape Shape.nil)) ∧ (refl n) ⦄ Others n ⦃ fun _ => True ⦄
+
+/-- `func GenericNil() any` (input.go:80) -/
+def GenericNil : GoM GoAny := do
+  return GoAny.nil
+
+/-- The contract of `GenericNil`. -/
+abbrev GenericNil.spec : Prop :=
+  ⦃ True ⦄ GenericNil ⦃ fun result => (eq result GoAny.nil) ∧ (¬ (eq (GoAny.int (1 : Int64)) result)) ⦄
+
+/-- `func GenericMethod(g G[any])` (input.go:83) -/
+def GenericMethod (g : (G GoAny)) : GoM Unit := do
+  pure ()
+  pure ()
+
+/-- The contract of `GenericMethod`. -/
+abbrev GenericMethod.spec : Prop :=
+  ∀ (g : (G GoAny)),
+    ⦃ (G.has g (GoAny.int (1 : Int64))) ∨ (G.has g GoAny.nil) ⦄ GenericMethod g ⦃ fun _ => True ⦄
+
+/-- `func GenericInt[T any](n int, x T)` (input.go:86) -/
+def GenericInt {T : Type} [Inhabited T] (n : Int64) (x : T) : GoM Unit := do
+  pure ()
+  pure ()
+
+/-- The contract of `GenericInt`. -/
+abbrev GenericInt.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (n : Int64) (x : T),
+    ⦃ (eq n (1 : Int64)) ∧ (eq x x) ⦄ GenericInt (T := T) n x ⦃ fun _ => True ⦄
+
+/-- `func OldConst() any` (input.go:89) -/
+def OldConst : GoM GoAny := do
+  return GoAny.bool true
+
+/-- The contract of `OldConst`. -/
+abbrev OldConst.spec : Prop :=
+  ⦃ True ⦄ OldConst ⦃ fun result => ((same result (GoAny.bool true)) ∧ (¬ (same result (GoAny.bool false)))) ∧ (¬ (same result (GoAny.int (1 : Int64)))) ⦄
 
 end anydefarg

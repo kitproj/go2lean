@@ -165,6 +165,8 @@ roots = [
   "examples.wordcount.wordcount_gen",
   "examples.wordcount.wordcount_proofs",
   "spike.heap.heap_diff",
+  "spike.heap.heap_gen",
+  "spike.heap.heap_proofs",
   "spike.heap.heap_translated",
   "spike.heap.heap_verify",
 ]
