@@ -50,7 +50,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. `new(x)` of a value (Go 1.26) is an error, in sequential and concurrent code: use `v := x` and `&v`, or `&T{…}`. |
 | Generic functions, types and methods with the constraints `any`, `comparable` and `cmp.Ordered` (also a constraint of your own that lists the same types) | Lean implicit type parameters with `Inhabited` (and `DecidableEq`; for `cmp.Ordered` also `GoOrdered`, the order of Go). A `comparable` or `cmp.Ordered` type parameter that gets a float or an interface in the package, also in code that is left out of the model, is an error (issue #1778). A contract can use `==` only where Go can, and `<` on a `cmp.Ordered` type parameter. A `cmp.Ordered` type argument must be an integer type or `string`; a type argument with a float is an error. A type argument that is a fixed array (`[2]byte`, a named array, or an array of arrays) is an error too: the generic code takes the zero value of `T` (`var z T`, `make([]T, n)`, a missing key of a map) from `Inhabited T`, whose `default` for a Lean slice has no element (issue #388). A struct with an array field is fine: its `Inhabited` instance is the zero value `{}`. A union of integer types, `[T uint16 \| int32]`, is a constraint of a generic struct too: the struct, its methods and the functions that have one in the signature are translated once, with `[DecidableEq T] [GoInteger T]`. In them, a value of `T` can be moved, compared with `==`, converted (`int(x)`, `T(i)`) and used as an index, and a constant can be a `T`. Arithmetic, `<`, `min` and a call of a function that is translated once for each type are errors. In a contract, a `T` is its integer, `GoInteger.toGoInt x`. A proof does not know its range: `Go2Lean.toInt_conv` gives the value of `int(x)` from a bound in the contract. For code that depends on `T`, see "Type switches on a type parameter" below. |
-| Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. An interface that embeds others (`interface { Reader; Closer }`) has the methods of all of them, a call dispatches on the interface of the value, and a value of such an interface is a `Reader` (`var r Reader = rc`) by a match on its cases (issue #342). An interface that no struct implements has the case `nil` only (issue #339). A value with no case (a pointer, a generic struct, a named type that is not a struct, a value of another package) is an error where the code converts it to the interface. go2lean does not see that conversion in the body of a `//lean:trusted` function, so such a function cannot give an interface of the package or an `any` to the translated code (issue #867): see `//lean:trusted` below. A value given as an interface of another package is an error too. |
+| Interfaces of the package, method calls on them, type switches, type assertions, `== nil` | A closed sum type: the struct types of the package that implement the interface (value receivers), or nil. The interface is an error if code of the package that is left out of the model (or a `//lean:trusted` body, for a function that it calls) gives it another value: a pointer, a slice, or `x.(I)` of an `any` (issue #1768). An interface that embeds others (`interface { Reader; Closer }`) has the methods of all of them, a call dispatches on the interface of the value, and a value of such an interface is a `Reader` (`var r Reader = rc`) by a match on its cases (issue #342). An interface that no struct implements has the case `nil` only (issue #339). A value with no case (a pointer, a generic struct, a named type that is not a struct, a value of another package) is an error where the code converts it to the interface. go2lean does not see that conversion in the body of a `//lean:trusted` function, so such a function cannot give an interface of the package or an `any` to the translated code (issue #867): see `//lean:trusted` below. A value given as an interface of another package is an error too. |
 | `nil` for a pointer, a map, a slice, an error, a function value, an interface of the package and `any`; `== nil` and `!= nil` on a pointer, a map, an error, a function value, an interface of the package and `any`, and on a slice (exact where the code shows what an empty one is, else an input) | See "Nil" below. |
 | `struct{}` and `struct{}{}`, also in `map[K]struct{}`, `[]struct{}` and `chan struct{}` (in `//lean:system`) | `Unit`, which has one value. A `struct{}` as an `any` (and so an argument of `fmt`), and an array of them in `==`, are errors, as is each other struct type with no name (issue #928). |
 | Values of type `any` (basic types, structs and named types of the package, errors), `x.(T)`, `v, ok := x.(T)` and `switch v := x.(type)` on `any` and on `error`, and on `any` to an interface (`x.(Shape)`, `_, ok := x.(fmt.Stringer)`) | See "Any and type assertions" below. |
@@ -616,7 +616,29 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   `old(total)` is the value at the call. It can also name a local constant of a basic type.
   The proof of a function that calls the literal knows only this contract.
   See `examples/closures`.
-- It stays an error if the literal is passed, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
+- **A literal that is an argument (issue #1750).**
+  In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
+  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  It can only call the parameter, or give it to itself or to another such function.
+  The copy has the `//lean:` lines of the called function, except those that name the parameter.
+  The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
+
+  ```go
+  total := 0
+  //lean:callee requires total == 0 && 0 <= n && n <= 100
+  //lean:callee ensures total == 10*n
+  //lean:callee invariant total == 10*i && i <= n
+  //lean:requires 0 <= total && total <= 1000
+  //lean:ensures total == old(total) + 10 && result
+  Times(n, func(int) bool { total += 10; return true })
+  ```
+
+  They can name the parameters and variables of the called function, and the variables around the literal.
+  If the literal or its contract uses a variable `x`, and the called function has an `x` too, then `x` is the variable around the literal, and the one of the called function is `xIn`.
+  `invariant` and `decreases` go to the loop of the called function, which must have only one.
+  It stays an error for two literals in one call, a call in the head of a loop if the literal uses a variable of that loop, and a called function with a literal, a label, a `defer` or a `go` statement in it.
+- The model of a literal says that the address of each variable that it changes is not nil, in its contract and in the invariants of its loops. You cannot write this, and need not.
+- It stays an error if the literal is passed in another way, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
 - `run-diff` and `refute` do not call the new function by itself. They call the function that has it.
 
 A function value never writes its arguments in the model, so a named function that writes a slice parameter is rejected as a value.
@@ -645,7 +667,9 @@ A string of the model has no memory.
 So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
-The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`.
+The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
+A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
 Else make a new string: `string(b)`, `strings.Clone(s)`.
 
@@ -657,6 +681,14 @@ Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
+The same holds for the initial value of a package-level variable, whether something with a contract uses it or not (`var n = &node{b: buf}`, issue #1752).
+
+**A node that another package gives memory (issue #1532).**
+The same rule holds for each package of the module that imports the one with the variable, directly or not, also for its translated code:
+after `k.Set(&k.Node{B: b})`, a call `k.F(b)` gives the package the same memory twice, and no contract of `k` holds for it.
+The error is in the package with the variable and names the place in the other one.
+A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
+go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
 
 **A node with two types (issue #1730).**
 A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
@@ -1931,7 +1963,8 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
 - **In-out calls in an expression.** A call of `copy`, or of a function of the program that writes an argument, or locks a mutex of it, and has one result can be a part of a condition of an `if`, the tag of a `switch`, a `return`, the right side of an assignment, a `var` or an argument of a call (`if s.Pop() > 1`, `switch n.getPhase()`, `f(n.getPhase(), n.Kind)`).
   The model makes the call before the statement, so it is an error if Go does not always make it (the right side of `&&` or `||`), if another call is before it in the statement (also in a target: `a[f(k)] = 1 + s.Pop()`), or if the statement also uses a variable that can have the memory that the call writes (`x + bump(&x)`: Go does not say which is first).
   The last rule does not count for a function that only locks a mutex: with no data race, a read of the statement gives the same value before the lock and after it.
-  The condition of a `for`, a `case`, a function literal, a recursive function, and a function that uses the heap or a variable of the package that changes are errors too.
+  The condition of a `for`, a `case`, a function literal and a recursive function are errors too.
+  In a function that uses the heap or a variable of the package that changes (`return r.NewRoute().Name(s)`, #1566), so is a call that writes a place in a node or in such a variable (`1 + copy(n.S, xs)`), and a read of a field or a variable in a statement with a call that writes it (`n.N + r.inc(n)`).
   Give the result to a variable in a statement of its own.
 
 ## Math/big

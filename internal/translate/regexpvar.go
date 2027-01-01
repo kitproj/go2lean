@@ -113,7 +113,7 @@ func (t *translator) constRegexps() map[types.Object]bool {
 		})
 	}
 	// Uses has each name of the package, wherever it is.
-	for id, obj := range t.info.Uses {
+	for id, obj := range t.usesInCode() {
 		if t.regexpVars[obj] && !read[id] {
 			delete(t.regexpVars, obj)
 		}

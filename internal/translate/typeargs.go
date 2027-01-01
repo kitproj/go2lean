@@ -41,66 +41,7 @@ func (t *translator) unequalArgOf(tp *types.TypeParam) *unequalArg {
 }
 
 func (t *translator) findUnequalArgs() {
-	type pair struct {
-		tp *types.TypeParam
-		ty types.Type
-		at ast.Node
-	}
-	var pairs []pair
-	add := func(tps *types.TypeParamList, args *types.TypeList, at ast.Node) {
-		for i := range min(tps.Len(), args.Len()) {
-			pairs = append(pairs, pair{tps.At(i), args.At(i), at})
-		}
-	}
-	seen := map[types.Type]bool{}
-	// A type can have an instance with no identifier for it: the result of another function.
-	met := map[types.Type]bool{}
-	typesOf := func(ty types.Type, at ast.Node) {
-		if met[ty] {
-			return
-		}
-		met[ty] = true
-		typesIn(ty, func(ty types.Type) {
-			if n, ok := types.Unalias(ty).(*types.Named); ok && n.TypeArgs().Len() > 0 && !seen[n] {
-				seen[n] = true
-				add(n.Origin().TypeParams(), n.TypeArgs(), at)
-			}
-		})
-	}
-	for _, f := range t.files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			if e, ok := n.(ast.Expr); ok {
-				if ty := t.info.Types[e].Type; ty != nil {
-					typesOf(ty, e)
-				}
-			}
-			id, ok := n.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			obj := t.info.Uses[id]
-			if obj == nil {
-				obj = t.info.Defs[id]
-			}
-			if obj != nil && obj.Type() != nil {
-				typesOf(obj.Type(), id)
-			}
-			if fn, ok := obj.(*types.Func); ok {
-				sig := fn.Origin().Type().(*types.Signature)
-				add(sig.TypeParams(), t.info.Instances[id].TypeArgs, id)
-			}
-			return true
-		})
-	}
-	// The type parameters of a method are not the ones of its type: K in func (b Box[K]).
-	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
-		sig := fn.Type().(*types.Signature)
-		if n := recvNamed(sig); n != nil {
-			for i := range sig.RecvTypeParams().Len() {
-				pairs = append(pairs, pair{sig.RecvTypeParams().At(i), n.Origin().TypeParams().At(i), fd.Name})
-			}
-		}
-	})
+	pairs := t.typeArgPairs()
 	for changed := true; changed; {
 		changed = false
 		for _, p := range pairs {

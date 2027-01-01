@@ -39,7 +39,7 @@ func (t *translator) httpPages() map[types.Object]bool {
 			return true
 		})
 	}
-	for id, obj := range t.info.Uses {
+	for id, obj := range t.usesInCode() {
 		if t.pages[obj] && !allowed[id] {
 			delete(t.pages, obj)
 		}

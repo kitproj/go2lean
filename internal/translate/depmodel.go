@@ -60,8 +60,11 @@ type depModel struct {
 	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
-	slots           map[packageSlot]string
-	sync            map[string]bool
+	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
+	// are not known.
+	ifaceParams, boxedParams map[string]bool
+	slots                    map[packageSlot]string
+	sync                     map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -435,7 +438,7 @@ func (t *translator) depFactsOf(p *types.Package) *depFacts {
 // depOptions gives the options of the translation of another package of the
 // program.
 func (t *translator) depOptions(p *types.Package) Options {
-	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, shared: t.opts.shared,
+	opts := Options{PkgPath: p.Path(), sourcePkgPath: p.Path(), ModulePath: t.opts.modules[p.Path()], Dir: t.opts.goPackages[p.Path()].Dir, Version: t.opts.Version, Imported: true, looks: t.opts.looks, shared: t.opts.shared,
 		exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow,
 		depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depModels: t.opts.depModels, depFacts: t.opts.depFacts}
 	if opts.rootModule = t.opts.rootModule; opts.rootModule == "" {
@@ -514,6 +517,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for obj := range dt.embeddedTypes() {
 		m.embeds[typeKey(obj)] = true
 	}
+	dt.findConvs()
+	m.ifaceParams, m.boxedParams = dt.paramKeys(dt.ifaceParams), dt.paramKeys(dt.boxedParams)
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {
 		m.handOut[funcKey(fn)] = fl

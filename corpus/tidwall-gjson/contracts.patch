@@ -1,5 +1,5 @@
 diff --git a/gjson.go b/gjson.go
-index d20e650..ab1ffe0 100644
+index d20e650..2591503 100644
 --- a/gjson.go
 +++ b/gjson.go
 @@ -111,6 +111,8 @@ func (t Result) String() string {
@@ -219,3 +219,35 @@ index d20e650..ab1ffe0 100644
  func ValidBytes(json []byte) bool {
  	_, ok := validpayload(json, 0)
  	return ok
+@@ -3073,6 +3112,7 @@ func modReverse(json, arg string) string {
+ 	res := Parse(json)
+ 	if res.IsArray() {
+ 		var values []Result
++		//lean:requires len(values) <= 1<<60
+ 		res.ForEach(func(_, value Result) bool {
+ 			values = append(values, value)
+ 			return true
+@@ -3090,6 +3130,7 @@ func modReverse(json, arg string) string {
+ 	}
+ 	if res.IsObject() {
+ 		var keyValues []Result
++		//lean:requires len(keyValues) <= 1<<60
+ 		res.ForEach(func(key, value Result) bool {
+ 			keyValues = append(keyValues, key, value)
+ 			return true
+@@ -3173,6 +3214,7 @@ func modKeys(json, arg string) string {
+ 	var out strings.Builder
+ 	out.WriteByte('[')
+ 	var i int
++	//lean:requires out.Len() <= 1<<60 && len(key.Raw) <= 1<<60
+ 	v.ForEach(func(key, _ Result) bool {
+ 		if i > 0 {
+ 			out.WriteByte(',')
+@@ -3203,6 +3245,7 @@ func modValues(json, arg string) string {
+ 	var out strings.Builder
+ 	out.WriteByte('[')
+ 	var i int
++	//lean:requires out.Len() <= 1<<60 && len(value.Raw) <= 1<<60
+ 	v.ForEach(func(_, value Result) bool {
+ 		if i > 0 {
+ 			out.WriteByte(',')

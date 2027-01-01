@@ -144,7 +144,7 @@ def GrowLit_f (b : (Option Go2Lean.Buffer)) : GoIO (Option Go2Lean.Buffer) := do
 /-- The contract of `GrowLit_f`. -/
 abbrev GrowLit_f.spec : Prop :=
   ∀ (b : (Option Go2Lean.Buffer)),
-    ⦃ fun _ => b ≠ none ⦄ GrowLit_f b ⦃ fun _ _ => True ⦄
+    ⦃ fun _ => b ≠ none ⦄ GrowLit_f b ⦃ fun b' _ => b' ≠ none ⦄
 
 /-- `func GrowLit() int` (input.go:70) -/
 def GrowLit : GoIO Int64 := do
