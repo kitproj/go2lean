@@ -82,3 +82,19 @@ func Interface(i I) int { return i.M(stop()) }
 
 //lean:on_panic true
 func Node(p *N) { p.n = stop() }
+
+func count(s []int, k int) int {
+	n := 0
+	for i := 0; i < len(s)-k; i++ {
+		n += s[i]
+	}
+	for j := 3; j > 0; j-- {
+		n++
+	}
+	return n
+}
+
+// Counts calls a function whose loops count to a bound that does not change.
+//
+//lean:may_panic
+func Counts(s []int) int { return s[0] + count(s, 1) }

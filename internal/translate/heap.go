@@ -65,6 +65,7 @@ func (t *translator) markHeapTypes() {
 					if obj, ok := t.info.Defs[ts.Name].(*types.TypeName); ok {
 						heapMarked.Store(obj, true)
 						t.inner.mark(obj)
+						t.copies.mark(obj)
 					}
 				}
 			}

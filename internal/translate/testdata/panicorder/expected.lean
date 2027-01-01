@@ -205,4 +205,41 @@ abbrev Node.spec : Prop :=
         (h.world = h0.world) ∧
         (h.heapN.next = h0.heapN.next); GoError.onPanic (True) ⦄
 
+/-- `func count(s []int, k int) int` (input.go:86) -/
+def count (s : (Slice Int64)) (k : Int64) : GoM Int64 := do
+  let mut n : Int64 := 0
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < (s.len - k)
+    invariant done =>
+      (done → ¬ (i < (s.len - k)))
+    decreasing (((s.size : Int) - k.toInt) - i.toInt).toNat
+  do
+    n := n + (← s.get i)
+    i := i + 1
+  let mut j : Int64 := 3
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while j > 0
+    invariant done =>
+      (done → ¬ (j > 0))
+    decreasing (j.toInt - 0).toNat
+  do
+    n := n + 1
+    j := j - 1
+  return n
+
+/-- The contract of `count`. -/
+abbrev count.spec : Prop :=
+  ∀ (s : (Slice Int64)) (k : Int64),
+    ⦃ True ⦄ count s k ⦃ fun _ => True ⦄
+
+/-- `func Counts(s []int) int` (input.go:100) -/
+def Counts (s : (Slice Int64)) : GoM Int64 := do
+  return (← s.get 0) + (← count s 1)
+
+/-- The contract of `Counts`. -/
+abbrev Counts.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Counts s ⦃ fun _ => True; fun _ => True ⦄
+
 end panicorder
