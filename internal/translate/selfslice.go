@@ -175,18 +175,27 @@ func (t *translator) rawFieldFuncs(obj *types.TypeName, tparams string, at ast.N
 			of = "Option.map Slice.ofArray"
 		}
 		fmt.Fprintf(&b, "\n/-- The field `%s` of `%s`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/\n", f.Name(), obj.Name())
-		fmt.Fprintf(&b, "@[simp, go_simp] def %s.%s%s (x : %s) : %s := %s x.%s\n", n, leanField(f.Name()), binders, self, t.rawFieldType(f.Type(), "Slice", at), of, rawName(f.Name()))
+		fmt.Fprintf(&b, "@[simp, go_simp] def %s.%s%s (x' : %s) : %s := %s x'.%s\n", n, leanField(f.Name()), binders, self, t.rawFieldType(f.Type(), "Slice", at), of, rawName(f.Name()))
 	}
 	return b.String()
 }
 
 // selfElem tells if ty is a slice of a struct, or of pointers to it, whose own fields make the
 // slice contain itself: those fields have the array, or the model leaves them out. So Lean can
-// define the type of the slice.
-func selfElem(ty types.Type) bool {
+// define the type of the slice. It cannot if the slice is in a type argument of the struct:
+// kids []P[G] in G.
+func (t *translator) selfElem(ty types.Type) bool {
 	if _, ok := ty.(*types.Slice); !ok {
 		return false
 	}
 	e, _ := selfSliceForm(ty)
-	return e != nil
+	if e == nil {
+		return false
+	}
+	for a := range e.TypeArgs().Types() {
+		if reachesType(a, ty, map[types.Type]bool{}) {
+			return false
+		}
+	}
+	return true
 }

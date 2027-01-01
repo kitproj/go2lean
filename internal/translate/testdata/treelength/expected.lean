@@ -85,7 +85,7 @@ structure Other (K V : Type) [Inhabited K] [Inhabited V] where
   deriving Inhabited
 
 /-- The field `kids` of `Other`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def Other.kids {K V : Type} [Inhabited K] [Inhabited V] (x : Other K V) : Slice (Other K V) := Slice.ofArray x.kids'raw
+@[simp, go_simp] def Other.kids {K V : Type} [Inhabited K] [Inhabited V] (x' : Other K V) : Slice (Other K V) := Slice.ofArray x'.kids'raw
 
 /-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
 def Other.chainLength {K V : Type} [Inhabited K] [Inhabited V] : Option (Other K V) → Nat

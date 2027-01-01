@@ -14,7 +14,7 @@ structure Node where
   deriving Repr, Inhabited
 
 /-- The field `kids` of `Node`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def Node.kids (x : Node) : Slice (Option Node) := Slice.ofArray x.kids'raw
+@[simp, go_simp] def Node.kids (x' : Node) : Slice (Option Node) := Slice.ofArray x'.kids'raw
 
 /-- `type Val struct` -/
 structure Val where
@@ -23,7 +23,7 @@ structure Val where
   deriving Repr, Inhabited
 
 /-- The field `sub` of `Val`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def Val.sub (x : Val) : Slice Val := Slice.ofArray x.sub'raw
+@[simp, go_simp] def Val.sub (x' : Val) : Slice Val := Slice.ofArray x'.sub'raw
 
 /-- `type G struct` -/
 structure G (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] where
@@ -33,7 +33,7 @@ structure G (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] where
   deriving Inhabited
 
 /-- The field `kids` of `G`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def G.kids {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (x : G K V) : Option (Slice (Option (G K V))) := Option.map Slice.ofArray x.kids'raw
+@[simp, go_simp] def G.kids {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V] (x' : G K V) : Option (Slice (Option (G K V))) := Option.map Slice.ofArray x'.kids'raw
 
 /-- `type edge struct` -/
 structure edge where
@@ -42,7 +42,7 @@ structure edge where
   deriving Repr, Inhabited
 
 /-- The field `kids` of `edge`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def edge.kids (x : edge) : Slice edge := Slice.ofArray x.kids'raw
+@[simp, go_simp] def edge.kids (x' : edge) : Slice edge := Slice.ofArray x'.kids'raw
 
 /-- `type edges []edge` -/
 abbrev edges := (Slice edge)
@@ -60,7 +60,7 @@ structure odd where
   deriving Repr, Inhabited
 
 /-- The field `mk` of `odd`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def odd.mk' (x : odd) : Slice odd := Slice.ofArray x.mk'raw
+@[simp, go_simp] def odd.mk' (x' : odd) : Slice odd := Slice.ofArray x'.mk'raw
 
 /-- `type item struct` -/
 structure item where
@@ -69,7 +69,7 @@ structure item where
   deriving Repr, Inhabited
 
 /-- The field `subs` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def item.subs (x : item) : Slice item := Slice.ofArray x.subs'raw
+@[simp, go_simp] def item.subs (x' : item) : Slice item := Slice.ofArray x'.subs'raw
 
 /-- `type items []item` -/
 abbrev items := (Slice item)
@@ -82,7 +82,28 @@ structure Flip (K V : Type) [Inhabited K] [Inhabited V] where
   deriving Inhabited
 
 /-- The field `kids` of `Flip`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def Flip.kids {K V : Type} [Inhabited K] [Inhabited V] (x : Flip K V) : Slice (Flip K V) := Slice.ofArray x.kids'raw
+@[simp, go_simp] def Flip.kids {K V : Type} [Inhabited K] [Inhabited V] (x' : Flip K V) : Slice (Flip K V) := Slice.ofArray x'.kids'raw
+
+/-- `type Pair struct` -/
+structure Pair (T : Type) [Inhabited T] where
+  x : T := default
+  deriving Inhabited
+
+/-- `type Through struct` -/
+structure Through where
+  -- The model leaves out the field kids: a type that contains itself through a slice, an array, a map or a function (type T struct{ kids map[string]T }): Lean cannot define it (a field []T, []*T or *[]*T in the struct T translates; with //lean:heap on T, so do other forms with *T).
+  -- The model leaves out the field ptrs: a type that contains itself through a slice, an array, a map or a function (type T struct{ kids map[string]T }): Lean cannot define it (a field []T, []*T or *[]*T in the struct T translates; with //lean:heap on T, so do other forms with *T).
+  k : Int64 := 0
+  deriving Inhabited
+
+/-- `type Small struct` -/
+structure Small (x : Type) [Inhabited x] where
+  kids'raw : Array (Small x) := #[]
+  v : x := default
+  deriving Inhabited
+
+/-- The field `kids` of `Small`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
+@[simp, go_simp] def Small.kids {x : Type} [Inhabited x] (x' : Small x) : Slice (Small x) := Slice.ofArray x'.kids'raw
 
 /-- `func (n *Node) Add(k int)` (input.go:12) -/
 def Node.Add (n : (Option Node)) (k : Int64) : GoM (Option Node) := do
@@ -199,5 +220,23 @@ def Flips (ks : (Slice (Flip Int64 GoString))) : GoM Int64 := do
 abbrev Flips.spec : Prop :=
   ∀ (ks : (Slice (Flip Int64 GoString))),
     ⦃ True ⦄ Flips ks ⦃ fun result => result.toInt = (ks.size : Int) ⦄
+
+/-- `func (t Through) K() int` (input.go:109) -/
+def Through.K (t : Through) : GoM Int64 := do
+  return t.k
+
+/-- The contract of `K`. -/
+abbrev Through.K.spec : Prop :=
+  ∀ (t : Through),
+    ⦃ True ⦄ Through.K t ⦃ fun result => result.toInt = t.k.toInt ⦄
+
+/-- `func (s Small[x]) Len() int` (input.go:118) -/
+def Small.Len {x : Type} [Inhabited x] (s : (Small x)) : GoM Int64 := do
+  return s.kids.len
+
+/-- The contract of `Len`. -/
+abbrev Small.Len.spec : Prop :=
+  ∀ {x : Type} [Inhabited x] (s : (Small x)),
+    ⦃ True ⦄ Small.Len (x := x) s ⦃ fun result => result.toInt = (s.kids.size : Int) ⦄
 
 end kidslice

@@ -54,7 +54,7 @@ structure item (T : Type) [Inhabited T] where
   deriving Inhabited
 
 /-- The field `kids` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def item.kids {T : Type} [Inhabited T] (x : item T) : Slice (item T) := Slice.ofArray x.kids'raw
+@[simp, go_simp] def item.kids {T : Type} [Inhabited T] (x' : item T) : Slice (item T) := Slice.ofArray x'.kids'raw
 
 /-- `type list[T any] []item[T]` -/
 abbrev list (T : Type) [Inhabited T] := (Slice (item T))

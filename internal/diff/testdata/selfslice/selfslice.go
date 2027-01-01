@@ -138,3 +138,24 @@ func Names(a int) int {
 	o.rec = append(o.rec, odd{n: 5})
 	return o.mk[0].n + o.rec[0].n + o.where[1].n
 }
+
+// Copies moves elements with copy, with no node that reaches itself.
+//
+//lean:may_panic
+func Copies(a int8) (int, int) {
+	n := &Node{kids: []*Node{&Node{k: int(a)}, &Node{k: 2, kids: []*Node{&Node{k: 7}}}, &Node{k: 3}}}
+	copy(n.kids, n.kids[1:])
+	n.kids = n.kids[:2]
+	copy(n.kids, n.kids[0].kids)
+	return n.kids[0].k, n.kids[1].k
+}
+
+// Grow appends a copy of the struct to its own field.
+//
+//lean:may_panic
+func Grow(s string) (int, int) {
+	v := Val{name: s, sub: []Val{{name: "b"}, {name: "cc"}}}
+	t := v
+	v.sub = append(v.sub, t)
+	return len(v.sub[2].sub), len(v.sub[2].name)
+}

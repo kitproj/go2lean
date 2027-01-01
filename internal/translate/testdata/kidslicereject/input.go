@@ -161,3 +161,98 @@ func CycleSwap() bool {
 	a.kids[0], b.kids[0] = b.kids[0], a.kids[0]
 	return a.kids[0] == nil || a.kids[0].kids[0] == nil
 }
+
+// copy makes a node its own child.
+
+//lean:may_panic
+func CopyNode() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	copy(a.kids[0].kids, a.kids)
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyCount() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	n := copy(a.kids[0].kids, a.kids)
+	_ = n
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyIf() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	if copy(a.kids[0].kids, a.kids) > 5 {
+		return true
+	}
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyLiteral() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	copy(a.kids[0].kids, []*N{a.kids[0]})
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyCall() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	copy(a.kids[0].kids, ks(a))
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyPointer() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	p := &a.kids
+	copy((*p)[0].kids, *p)
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyAlias() bool {
+	a := &N{k: 1, kids: []*N{&N{k: 2, kids: []*N{&N{k: 3}}}}}
+	y := a.kids[0]
+	copy(y.kids, a.kids)
+	return a.kids[0].kids[0].kids[0].k == 3
+}
+
+//lean:may_panic
+func CopyValue() bool {
+	v := V{name: "a", sub: []V{{name: "b", sub: []V{{name: "c"}}}, {name: "d"}}}
+	copy(v.sub[0].sub, v.sub)
+	return len(v.sub[0].sub[0].sub) == 0
+}
+
+//lean:may_panic
+func CopyItself() bool {
+	v := V{name: "a", sub: []V{{name: "b", sub: []V{{name: "c"}}}, {name: "d"}}}
+	copy(v.sub, []V{v})
+	return len(v.sub[0].sub[0].sub) == 0
+}
+
+// The Go compiler can write v.sub before it copies v to the new element.
+
+//lean:may_panic
+func AppendItself() bool {
+	v := V{name: "a", sub: []V{{name: "b", sub: []V{{name: "c"}}}, {name: "d"}}}
+	v.sub = append(v.sub, v)
+	return len(v.sub[2].sub) == 2
+}
+
+//lean:may_panic
+func AppendSecond() bool {
+	v := V{name: "a", sub: []V{{name: "b", sub: []V{{name: "c"}}}, {name: "d"}}}
+	v.sub = append(v.sub, V{}, v)
+	return len(v.sub[3].sub) == 2
+}
+
+//lean:may_panic
+func AppendPart() bool {
+	v := V{name: "a", sub: []V{{name: "b", sub: []V{{name: "c"}}}, {name: "d"}}}
+	v.sub[0].sub = append(v.sub[0].sub, v.sub[0])
+	return len(v.sub[0].sub[1].sub) == 1
+}
+
+func ks(n *N) []*N { return n.kids }

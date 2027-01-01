@@ -48,3 +48,27 @@ input.go:153:2: unsupported: a write to memory that has a second name, w[…].ki
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:161:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:170:7: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:177:12: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:185:10: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:194:7: unsupported: a copy of a.kids[…] to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:201:7: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:209:7: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:217:7: unsupported: a copy of a.kids to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:224:7: unsupported: a copy of v.sub to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:231:7: unsupported: a copy of v to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:240:24: unsupported: an append to v.sub of v, which has that field: the Go compiler can change the field before it copies the struct, so the program does not do what the Go specification says
+    Copy the struct to a new variable first: t := v; v.sub = append(v.sub, t).
+input.go:247:29: unsupported: an append to v.sub of v, which has that field: the Go compiler can change the field before it copies the struct, so the program does not do what the Go specification says
+    Copy the struct to a new variable first: t := v; v.sub = append(v.sub, t).
+input.go:254:38: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

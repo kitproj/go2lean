@@ -94,3 +94,25 @@ type Flip[K, V any] struct {
 
 //lean:ensures result == len(ks)
 func Flips(ks []Flip[int, string]) int { return len(ks) }
+
+// Through has itself in a type argument of the element. Lean cannot define that, so the model
+// leaves the field out.
+type Through struct {
+	kids []Pair[Through]
+	ptrs []*Pair[*Through]
+	k    int
+}
+
+type Pair[T any] struct{ x T }
+
+//lean:ensures result == t.k
+func (t Through) K() int { return t.k }
+
+// The type parameter has the name of the variable that go2lean could use.
+type Small[x any] struct {
+	kids []Small[x]
+	v    x
+}
+
+//lean:ensures result == len(s.kids)
+func (s Small[x]) Len() int { return len(s.kids) }

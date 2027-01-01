@@ -84,6 +84,7 @@ func (f *funcCtx) checkPairs(lc *localCopies, writes []writeAt, seen map[token.P
 	f.checkFuncPairs(fl, fn, c)
 	fl.checkReadResult(c)
 	fl.checkPacked()
+	fl.checkAppendSelf()
 }
 
 // hasError tells whether the translation has an error in the body.
@@ -237,6 +238,11 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 		fl.besideError(w, p)
 		return
 	}
+	if name := fl.copiesAbove(p, w); name != "" {
+		c.seen[pos] = true
+		t.unsupportedShared(w.n, "a copy of "+name+" to elements below it: in Go a node then reaches itself, and the model copies the nodes (use a new slice)", RuleHeap)
+		return
+	}
 	if name := fl.keptBeside(p, w); name != "" {
 		c.seen[pos] = true
 		t.unsupportedShared(w.n, "a write to memory of "+name+", which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)", RuleHeap)
@@ -319,6 +325,63 @@ func (fl *pairFlow) storesAbove(w writeAt, r sharePair) bool {
 		}
 	}
 	return false
+}
+
+// copiesAbove gives the name of a place at or above p that the write w copies to the elements of
+// p: copy(a.kids[0].kids, a.kids). The node a.kids[0] then is its own child, as with an assignment
+// (storesAbove). "" is none. Both places are in one variable, so there is no pair of them.
+func (fl *pairFlow) copiesAbove(p sharePlace, w writeAt) string {
+	name := ""
+	inspectHead(w.at, func(n ast.Node) {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || name != "" || !isBuiltinCall(fl.t.info, c, "copy") || c.Args[0] != w.n {
+			return
+		}
+		for _, l := range fl.value(c.Args[1]).leaves {
+			// A reference in an element (copy(a.kids, []V{a})) can also be to the memory of p itself.
+			// The slice that copy reads can have it: copy(a.kids, a.kids[1:]) moves the elements.
+			n, in := refSteps(l.src.path), refSteps(l.dst) > 0
+			if l.src.v == p.v && (n < refSteps(p.path) || in && n == refSteps(p.path)) && comparablePaths(l.src.path, p.path) {
+				name = fl.name(l.src)
+			}
+		}
+	})
+	return name
+}
+
+// checkAppendSelf rejects an append to a field of a struct of the struct itself: v.sub =
+// append(v.sub, v), for type V struct{ sub []V; … }. The compiler of Go 1.24 to 1.27 writes v.sub
+// before it copies v to the new element, if it optimizes, so the program does not do what the
+// specification says, and what the model has.
+func (fl *pairFlow) checkAppendSelf() {
+	t := fl.t
+	ast.Inspect(fl.body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false // checked on its own
+		}
+		c, ok := n.(*ast.CallExpr)
+		if !ok || !t.isBuiltinAppend(c) || c.Ellipsis.IsValid() {
+			return true
+		}
+		p, ok := fl.writePlace(c.Args[0])
+		if !ok {
+			return true
+		}
+		for _, a := range c.Args[1:] {
+			if _, ok := t.typeOf(a).Underlying().(*types.Struct); !ok {
+				continue
+			}
+			q, ok := fl.place(a)
+			pos := t.fset.Position(a.Pos())
+			if ok && q.v == p.v && len(q.path) < len(p.path) && comparablePaths(q.path, p.path) && !fl.check.seen[pos] {
+				fl.check.seen[pos] = true
+				t.unsupportedFix(a, "an append to a field of a struct of the struct itself",
+					"an append to "+fl.name(p)+" of "+fl.name(q)+", which has that field: the Go compiler can change the field before it copies the struct, so the program does not do what the Go specification says",
+					"Copy the struct to a new variable first: t := v; v.sub = append(v.sub, t).")
+			}
+		}
+		return true
+	})
 }
 
 // keptBeside gives the name of a value that the statement of the write w stores in another
