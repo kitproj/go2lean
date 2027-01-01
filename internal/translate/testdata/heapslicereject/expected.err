@@ -36,7 +36,9 @@ input.go:52:37: unsupported: a slice or pointer argument that the function write
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:58:1: unsupported: the //lean:trusted function Longer uses code that gives a slice or a map of a //lean:heap node a second name: the model copies it
     Copy the elements in a loop.
-input.go:67:3: unsupported: a write in the body of a range loop over n.S, in the call of copy, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
+input.go:69:11: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:77:3: unsupported: a write in the body of a range loop over n.S, in the call of copy, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
     Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).
-input.go:67:8: unsupported: a write in the body of a range loop to the memory of its elements: in Go the loop reads the elements from that memory at each pass, and the model reads them from a copy before the loop (write after the loop, or range over the indexes)
+input.go:77:8: unsupported: a write in the body of a range loop to the memory of its elements: in Go the loop reads the elements from that memory at each pass, and the model reads them from a copy before the loop (write after the loop, or range over the indexes)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

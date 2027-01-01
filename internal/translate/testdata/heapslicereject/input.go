@@ -60,6 +60,16 @@ func Longer(n *Node) int {
 	return n.S[len(n.S)-1]
 }
 
+// Hidden copies elements after the length, which the model does not have.
+//
+//lean:trusted
+//lean:ensures true
+func Hidden(n *Node) int {
+	xs := make([]int, 9)
+	copy(xs, n.S[:cap(n.S)])
+	return xs[len(n.S)]
+}
+
 //lean:ensures true
 func Elem(n *Node) int {
 	r := 0
