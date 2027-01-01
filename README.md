@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem. Kit's HTTP server has [such a search](corpus/kit/README.md) now, for one small driver; Kit isn't done.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.27%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,7 +164,7 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,942 of 6,133 calls to the standard library (64.27%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
@@ -318,6 +318,8 @@ Supported:
 
 - `sort`/`slices` functions that take a function (with `MaxFunc`, `MinFunc`, `IsSortedFunc`, `EqualFunc`, `CompareFunc`, `CompactFunc`, `BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find`, `sort.Reverse`, `sort.IntSlice`, `sort.StringSlice`, `sort.IsSorted`, `maps.EqualFunc` and `maps.DeleteFunc`)
 
+- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same file and not generic ([the rules](docs/subset.md))
+
 - `range` over `slices.All`, `slices.Backward`, `slices.Values`, `maps.All`, `maps.Keys`, `maps.Values` and `strings.SplitSeq`, `SplitAfterSeq`, `FieldsSeq`, `FieldsFuncSeq`
 
 Still to do:
@@ -330,7 +332,7 @@ Still to do:
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
-- `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another file or package, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
 
 ### Pointers and shared state
 
@@ -512,6 +514,8 @@ Supported:
 
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
 
+- `json.Number.Int64` and `Float64` on direct values, with an opaque floating-point result
+
 - [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
 
 - `io.ReadFull` (also into a part of a named array, including reads from the `crypto/rand.Reader` input)
@@ -646,7 +650,7 @@ Supported:
 
 - `needs` (it lists the same for the translated code, the status of a library call with no model, and the gaps inside a goroutine, a `select` or a deferred literal that it rejects)
 
-- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong)
+- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong), also for a function literal with a contract
 
 - a check of what the body of a `//lean:trusted` function can change, keep, write after it returns and read ([the rules](docs/subset.md))
 
@@ -655,8 +659,6 @@ Supported:
 Still to do:
 
 - the stronger-contract check for methods, named types, pointers, inputs, generics and `//lean:always` ([#352](https://github.com/kitproj/go2lean/issues/352); those still need a new lock)
-
-- the contracts of function literals in `contracts.lock` ([#956](https://github.com/kitproj/go2lean/issues/956))
 
 - `run-diff` and `explore` for a `main` that calls a `//lean:system` function ([#1083](https://github.com/kitproj/go2lean/issues/1083))
 

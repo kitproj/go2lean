@@ -99,6 +99,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `url.ParseQuery`, `URL.Query`, and `url.Values` (`make(url.Values)`, an empty literal, a parameter or a field) with `Get`, `Has`, `Encode`, `Set`, `Add` and `Del` | A GoMap of slices (`Std.urlValues…`). `Set`, `Add` and `Del` change the map, so the call is an in-out call of the variable (as a function that writes a map parameter is) and a copy that shares the map (`w := v`, `f(v, v)`) is rejected as for any map. Rejected, with the reason: `v[k]`, a range with the slices, `delete`, a literal with elements, a conversion from or to another map type, `*url.Values`. A nil `Values` has the nil map of Go: `Set` and `Add` panic. `ParseQuery` and `Query` are errors if the build names the `GODEBUG` setting `urlmaxqueryparams` or the module can change `GODEBUG` while it runs, and the result for 10000 `&` or more is not known (#903). |
 | `reflect`: `reflect.ValueOf` and `reflect.TypeOf` of an operand of a known type or of `nil`, `Value.IsValid`, `Value.Kind`, `Value.Type`, `Type.Kind`, `Type.Elem`, `Type.Key`, `Type.Len`, `Type.Name`, `Type.String`, `Type.PkgPath`, `Kind.String`, the `Kind` constants, and `==` and `!=` of two `reflect.Type`s | Read-only metadata for supported scalars, unnamed composites and concrete named pointers. Closed `TypeOf` calls also admit named structs and composites with static interface components. See "Reflect" below. |
 | `reflect.StructTag.Get`, `Lookup` | Direct calls on a `reflect.StructTag` string, with Go 1.24.11 byte scanning and unquoting. |
+| `json.Number.Int64` and `json.Number.Float64` | Calls on direct values use `strconv.ParseInt(string(n), 10, 64)` and `strconv.ParseFloat(string(n), 64)` respectively, even on malformed JSON numbers. The float is opaque. Pointer receivers, promoted methods and method expressions are outside this model. |
 | `encoding/json`: `json.Marshal` of a plain `string`, `map[string]string` or a value with a [supported `MarshalText` method](#json-text-marshaling), and `json.Unmarshal(data, &dst)` into a local `string`, `map[string]string` or `[]string` | The collection destination must be a new local variable with no prior uses, a zero or literal map or a zero or empty literal slice. Collection decode calls in loops and function literals are rejected. A decoded slice can only be indexed, ranged over or passed to `len`. Maps encode in byte order of the keys, with nil encoded as `null`. Malformed input and a top-level type mismatch preserve the destination. A valid object or array can update the destination even on an element type error. Unmarshal errors can be discarded or compared with `nil` ([#475](https://github.com/kitproj/go2lean/issues/475)). |
 | `encoding/csv`: `csv.NewReader(strings.NewReader(s)).Read()` (also through a variable of a new `strings.Reader` and one of the `csv.Reader`, with no other use), and `w := csv.NewWriter(b)` with `w.Write(record)` and `w.Flush()` on a `bytes.Buffer` that the function makes empty | Only these two idioms. The reader gives the first record of its input, with default settings; the error is compared with `nil` or `io.EOF` and nothing else (its text is a placeholder: not returned, not printed, not wrapped), and `Read` runs once, not in a loop. The writer gives the bytes of each record to the buffer at `Write`, and the buffer is read only after `Flush`, a statement of the block of `csv.NewWriter`; the error of `Write` is nil. Rejected, with the reason: `Comma`, `UseCRLF` and the other fields, `ReadAll`, `Error`, `WriteAll`, a second `Read` or `Flush`, another reader or writer, a reader or buffer with another use. |
 | `net/url`: `url.Parse`, `URL.String`, `Redacted`, `ResolveReference`, `JoinPath`, `Hostname`, `Port`, `EscapedPath`, `IsAbs`, the fields of `url.URL`, `*url.Userinfo` (`url.User`, `url.UserPassword`, `Username`, `Password`, `String`), `url.QueryEscape`, `PathEscape`, `QueryUnescape`, `PathUnescape` | A port of the algorithms of Go 1.24 to 1.28; another version is an error (#903). See "Net/url and regexp" below. |
@@ -622,7 +623,7 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   See `examples/closures`.
 - **A literal that is an argument (issue #1750).**
   In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
-  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  The called function must be a function or a method of the same file that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
   It can only call the parameter, or give it to itself or to another such function.
   The copy has the `//lean:` lines of the called function, except those that name the parameter.
   The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
@@ -1573,7 +1574,28 @@ Each yields the elements of one value in a fixed order, with no effect and no pa
 Use `iterations()` to count completed iterations in an invariant.
 The backward form is available in ordinary functions.
 The translator makes this rewrite on the syntax tree before any check (`internal/translate/seqrange.go`); `run-diff` compares it with Go (`internal/diff` test `TestSeqRanges`).
-Any other range over a function is an error: an iterator that you write, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
+**An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same file that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
+The body of the loop is the function literal that the iterator gets, and the rules of a literal that is an argument apply (see "Function values"): the models are `F_AllIterWith`, the copy of the iterator, and `F_AllIterFunc`, the body.
+The `//lean:` lines directly before the loop are about the body, where `result` is false if the loop stops, and the ones with `callee` are about the copy of the iterator:
+
+```go
+total := 0
+//lean:callee requires total == 0 && 0 <= n && n <= 100
+//lean:callee ensures total == n
+//lean:callee invariant total == i && i <= n
+//lean:requires 0 <= total && total <= 1000
+//lean:ensures total == old(total) + 1 && result
+for range UpTo(n) {
+	total++
+}
+```
+
+The iterator can only call `yield`, or give it to a function that does the same, and it has no `defer`, `go` or function literal.
+Go panics if an iterator calls `yield` again after the loop stopped.
+So for a loop with a `break` or a `return`, each call in the iterator must be `if !yield(x) { return }`, or its last statement.
+The body can have `continue`, `break` and `return`, but no label, `defer` or `recover`.
+A body that changes no local variable around the loop and has no `return` stays a function value, so the iterator has a model for every `yield` (`AllIter`) and not a copy for the loop, and the loop can have no `callee` lines.
+These stay errors: a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
 Go calls the iterator with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`.
 A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body.
 A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
@@ -3172,7 +3194,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The recursion that "Recursion" rejects | #745 |
 | `fallthrough`, and the labels that "Labels and goto" rejects | not in an issue yet |
 | A `break` in a `switch` that has other code of the case after it | not in an issue yet |
-| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #45 (PLAN.md 8.54) |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value or an iterator of the same file (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
 | Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, other assertions on an `error` to a nonempty interface than `c, ok := err.(I)` ("An error as an interface"), `any` or an interface of the package in a struct field | #135 |
