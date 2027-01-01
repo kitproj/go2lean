@@ -254,6 +254,12 @@ type Result struct {
 	// takes as constants: no package of the module writes them, and the
 	// model assumes that no package outside it does (issue #721).
 	ExportedVars []string
+	// OmittedFields are the fields that the model of their struct leaves out: T.f (the
+	// reason).
+	OmittedFields []string
+	// HasOmitted tells if a type has such a field in it, at any depth, also one of another
+	// package.
+	HasOmitted func(types.Type) bool
 
 	// kept and why are what the model has and why it leaves out the
 	// others (see depModel).
@@ -843,7 +849,7 @@ type translator struct {
 	sysStrings         map[string]int        // the number of each string constant
 	sysNilPtr          bool                  // the concurrent program has a map of pointers to structs, so a pointer can be nil (sysmapptr.go)
 	sysText            bool                  // the concurrent program builds text (sysunknown.go), or has a server, whose errors are unknown
-	sysBuilt           bool                  // it builds text itself
+	sysBuiltString     bool                  // the program can build an unknown string
 	errs               []*Error
 	cur                ast.Node                   // the declaration that is translated now, for internal errors
 	scope              *scope                     // which declarations must be translated
@@ -898,6 +904,9 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// omitted has the fields that the model of a struct leaves out, with the reasons, by the
+	// name of the struct (omitted_field.go).
+	omitted map[string]map[string]string
 	// aliases gives the identity of the sentinel that the value of an error variable of
 	// the package names (sentinelAlias).
 	aliases map[types.Object]string
@@ -979,6 +988,7 @@ type translator struct {
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
 	initValues   *ast.FuncDecl         // of initCode
+	nodeInst     *bool                 // nodeInstance, or nil before it ran
 	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
@@ -2274,6 +2284,7 @@ func (t *translator) run() (*Result, error) {
 	ns := names.Namespace
 	t.findSortTypes()
 	t.scope = t.newScope()
+	t.omitted = map[string]map[string]string{}
 	t.checkImportedFlagInits()
 	t.checkNetValues()
 	t.checkNetip()
@@ -2462,6 +2473,7 @@ func (t *translator) run() (*Result, error) {
 		}
 	}
 
+	t.checkOmittedState()
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
 	for _, is := range ifaces {
@@ -2582,6 +2594,9 @@ func (t *translator) run() (*Result, error) {
 		written(fobj)
 	}
 	late.checkLeft()
+	for fd := range sysOnly {
+		t.checkOmittedSys(fd)
+	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))
@@ -2671,6 +2686,8 @@ func (t *translator) run() (*Result, error) {
 		res.Any = t.anyCases(res.Structs, namedOK)
 	}
 	res.ExportedVars = t.exportedConstVars(res.Gen)
+	res.OmittedFields = t.omittedNames()
+	res.HasOmitted = t.hasOmitted
 	return res, nil
 }
 
@@ -2913,20 +2930,30 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			t.unsupported(s, "a blank field (_ "+types.TypeString(f.Type(), t.qualifier)+") in struct "+s.Name.Name+": Go does not compare it with ==, and a positional literal sets it, so the model has no faithful field for it (name the field, or remove it)")
 			continue
 		}
+		before, ty, zero := len(t.errs), "", ""
 		if other := cycleThrough(obj, f.Type()); other != nil {
 			t.unsupportedFix(s, "structs that contain each other",
 				fmt.Sprintf("the field %s of %s names %s, and the fields of %s lead back to %s: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)", f.Name(), s.Name.Name, other.Name(), other.Name(), s.Name.Name),
 				"Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.")
-			continue
-		}
-		if other := otherInstance(obj, f.Type()); other != nil {
+		} else if other := otherInstance(obj, f.Type()); other != nil {
 			t.unsupportedFix(s, "a generic struct that contains itself with other type arguments",
 				fmt.Sprintf("the field %s of %s names %s, the struct itself with other type arguments: Lean cannot define it (issue #1816)", f.Name(), s.Name.Name, types.TypeString(other, t.qualifier)),
 				"Use the type parameters of the struct in their order, or remove the field.")
+		} else {
+			ty, zero = t.leanType(f.Type(), s), t.zero(f.Type(), s)
+		}
+		if len(t.errs) > before && t.omitField(obj, f) {
+			// The model has the other fields (omitted_field.go).
+			if t.omitted[obj.Name()] == nil {
+				t.omitted[obj.Name()] = map[string]string{}
+			}
+			why := oneLine(t.errs[before])
+			t.omitted[obj.Name()][f.Name()] = why
+			t.errs = t.errs[:before]
+			fmt.Fprintf(&b, "  -- The model leaves out the field %s: %s.\n", f.Name(), why)
 			continue
 		}
-		ty := t.leanType(f.Type(), s)
-		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, t.zero(f.Type(), s))
+		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, zero)
 	}
 	// Lean derives Inhabited from the `default` of the field types, which is
 	// not the zero value of a field of a fixed array type (issue #388). Such

@@ -67,8 +67,8 @@ github.com/gorilla/mux	mux.go	matchInArray
 github.com/gorilla/mux	mux.go	matchMapWithString	
 github.com/gorilla/mux	mux.go	uniqueVars	
 github.com/gorilla/mux	regexp.go	extractVars	
-github.com/hashicorp/golang-lru/v2	internal/list.go	LruList.Back	
-github.com/hashicorp/golang-lru/v2	internal/list.go	LruList.Length	
+github.com/hashicorp/golang-lru/v2	internal/list.go	LruList.Back	#1810
+github.com/hashicorp/golang-lru/v2	internal/list.go	LruList.Length	#1810
 github.com/joho/godotenv	godotenv.go	filenamesOrDefault	
 github.com/joho/godotenv	parser.go	expandVariables	
 github.com/joho/godotenv	parser.go	hasQuotePrefix	

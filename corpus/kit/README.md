@@ -4,7 +4,7 @@
 
 ```sh
 make kit-search                              # all five programs
-go run ./scripts/kit-search.go quiet         # one of them (build lean/ first)
+go run ./scripts/kit-search.go quiet         # one of them (build lean/ first, with Go 1.26 or newer)
 ```
 
 It runs every night, and fails if a result or a number of states is not the one in [expected.txt](expected.txt). go2lean is the commit that you run it from.
@@ -26,6 +26,8 @@ It runs every night, and fails if a result or a number of states is not the one 
 | `nomarshal`: as `quiet`, with no `MarshalJSON`, so with reads with no lock | 45,842 | **yes** | no | no | no |
 
 The last two have a defect put in, to show that the search finds it.
+
+None of the five can run forever: their states have no cycle. That is about the model of the server, where a run has at most one read by one handler, and not about a real server, which gets requests until it stops.
 
 The two findings in Kit as it is:
 
