@@ -163,7 +163,7 @@ func TestMultiPkg(t *testing.T) {
 	if code != 1 {
 		t.Errorf("gen ./badomits = %d:\n%s", code, out)
 	}
-	for _, line := range []string{"7", "9", "11", "13", "15", "17", "19"} {
+	for _, line := range []string{"7", "9", "11", "13", "15", "17", "19", "21"} {
 		if !regexp.MustCompile(`badomits\.go:` + line + `:\d+: unsupported: .*(issue #1789|omits\.S\.Writes is left out)`).MatchString(out) {
 			t.Errorf("gen ./badomits: no error for line %s in:\n%s", line, out)
 		}

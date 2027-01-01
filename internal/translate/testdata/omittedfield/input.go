@@ -59,3 +59,14 @@ func Element(m map[int]S, k int) int { return m[k].N }
 func (s S) Method() int { return s.N }
 
 func (s S) Calls() int { return s.Method() }
+
+// The other fields of a struct with a field of a generic type at S.
+type Held struct {
+	b Cell[S]
+	N int
+}
+
+type Cell[T any] struct{ v T }
+
+//lean:ensures result == h.N
+func HeldN(h Held) int { return h.N }

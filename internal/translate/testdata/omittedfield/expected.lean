@@ -32,6 +32,17 @@ structure G (T : Type) [Inhabited T] where
 /-- The zero value of `G`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
 instance (T : Type) [Inhabited T] : Inhabited (G T) := ⟨{}⟩
 
+/-- `type Cell struct` -/
+structure Cell (T : Type) [Inhabited T] where
+  v : T := default
+  deriving Inhabited
+
+/-- `type Held struct` -/
+structure Held where
+  b : (Cell S) := {}
+  N : Int64 := 0
+  deriving Inhabited
+
 /-- `func Read(s S) int` (input.go:26) -/
 def Read (s : S) : GoM Int64 := do
   return s.N
@@ -156,5 +167,14 @@ def S.Calls (s : S) : GoM Int64 := do
 abbrev S.Calls.spec : Prop :=
   ∀ (s : S),
     ⦃ True ⦄ S.Calls s ⦃ fun _ => True ⦄
+
+/-- `func HeldN(h Held) int` (input.go:72) -/
+def HeldN (h : Held) : GoM Int64 := do
+  return h.N
+
+/-- The contract of `HeldN`. -/
+abbrev HeldN.spec : Prop :=
+  ∀ (h : Held),
+    ⦃ True ⦄ HeldN h ⦃ fun result => result.toInt = h.N.toInt ⦄
 
 end omittedfield

@@ -217,3 +217,48 @@ type marked[X any] struct {
 }
 
 func Marked(x int) int { return x }
+
+// A type argument in the type of a field: in h.b.Twice, T is S, and no code there names it.
+type Crate[T any] struct{ v T }
+
+func (b Crate[T]) Twice(f func(T) bool, x T) bool { return f(b.v) == f(x) }
+
+type Holder struct {
+	b  Crate[S]
+	p  *Crate[S]
+	m  map[string]Crate[S]
+	l  List[S]
+	ph Phantom[S]
+	o  Outer[S]
+	N  int
+}
+
+type List[T any] []T
+
+func (l List[T]) Twice(f func(T) bool) bool { return f(l[0]) == f(l[1]) }
+
+type Phantom[T any] struct{ n int }
+
+func (p Phantom[T]) Twice(f func(T) bool, a, b T) bool { return f(a) == f(b) }
+
+type Outer[T any] struct{ in Crate[T] }
+
+func (o Outer[T]) Twice(f func(T) bool, x T) bool { return o.in.Twice(f, x) }
+
+func HField(f func(S) bool, h Holder, s S) bool   { return h.b.Twice(f, s) }
+func HPtr(f func(S) bool, h Holder, s S) bool     { return h.p.Twice(f, s) }
+func HMap(f func(S) bool, h Holder, s S) bool     { return h.m["a"].Twice(f, s) }
+func HList(f func(S) bool, h Holder) bool         { return h.l.Twice(f) }
+func HPhantom(f func(S) bool, h Holder, s S) bool { return h.ph.Twice(f, s, s) }
+func HOuter(f func(S) bool, h Holder, s S) bool   { return h.o.Twice(f, s) }
+func HValue(h Holder) func(func(S) bool, S) bool  { return h.b.Twice }
+func HRange(f func(S) bool, h Holder, s S) bool {
+	for _, b := range h.m {
+		if b.Twice(f, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func Delete(m map[any]int, s S) { delete(m, s) }

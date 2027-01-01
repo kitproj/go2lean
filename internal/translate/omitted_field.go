@@ -29,7 +29,8 @@ import (
 //     of a type switch to such a type (4): fmt, errors.As, reflect and == of two interfaces
 //     can see the field;
 //   - such a type as a type argument (5): in the generic code the type is only T, and it can
-//     compare two values, or give them to a function value;
+//     compare two values, or give them to a function value. Also each expression whose type
+//     has such a type argument, as the field b of type box[S] in h.b.M(): no code names S there;
 //   - a value of such a type as an argument, a receiver or a result of code that the model
 //     has only as a function of its arguments, or does not have: a //lean:trusted function, a
 //     function value, a method of an interface, a function of the standard library or of
@@ -292,6 +293,10 @@ func (t *translator) omittedUses(n ast.Node, info *types.Info, sig *types.Signat
 					add(e, "a map with a key of a type with an omitted field ("+shown(tv.Type)+")")
 					return false
 				}
+				if a := t.omittedInstance(info.TypeOf(e)); a != nil {
+					add(e, "a value of the generic type "+shown(info.TypeOf(e))+", with the type argument "+shown(a)+", which has an omitted field")
+					return false
+				}
 			}
 			switch n := n.(type) {
 			case *ast.FuncLit:
@@ -493,6 +498,28 @@ func (t *translator) omittedArgs(at ast.Node, args *types.TypeList, add func(ast
 	}
 }
 
+// omittedInstance gives a type argument with an omitted field of ty, or of what ty points
+// to, or nil. An expression can have such a type where no code names it: b is a field of type
+// box[S], and in h.b.M() the method M of box[T] gets S as T.
+func (t *translator) omittedInstance(ty types.Type) types.Type {
+	for ty != nil {
+		ty = types.Unalias(ty)
+		if n, ok := ty.(*types.Named); ok {
+			for a := range n.TypeArgs().Types() {
+				if t.hasOmitted(a) {
+					return a
+				}
+			}
+		}
+		p, ok := ty.(*types.Pointer)
+		if !ok {
+			return nil
+		}
+		ty = p.Elem()
+	}
+	return nil
+}
+
 // omittedCall adds the places of a call: an argument that becomes an interface, and a value of
 // a type with an omitted field that goes to code that the model does not translate, or comes
 // from it.
@@ -515,6 +542,11 @@ func (t *translator) omittedCall(n *ast.CallExpr, info *types.Info, add func(ast
 				if t.hasOmitted(info.TypeOf(a)) {
 					add(a, "an argument of "+id.Name+" of type "+types.TypeString(info.TypeOf(a), t.qualifier))
 				}
+			}
+		}
+		if id := identOf(fun); id != nil && id.Name == "delete" && len(n.Args) == 2 {
+			if m, ok := underlying(info.TypeOf(n.Args[0])).(*types.Map); ok {
+				convert(n.Args[1], m.Key())
 			}
 		}
 		if id := identOf(fun); id != nil && id.Name == "append" && len(n.Args) > 1 && !n.Ellipsis.IsValid() {

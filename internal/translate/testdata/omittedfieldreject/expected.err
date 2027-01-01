@@ -142,7 +142,7 @@ input.go:101:40: unsupported: a call of Size, which gets or gives a value of a t
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
 input.go:105:47: unsupported: the type argument S, with an omitted field (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
-input.go:107:28: unsupported: the type argument S, with an omitted field (issue #1789)
+input.go:107:28: unsupported: a value of the generic type G[S], with the type argument S, which has an omitted field (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
 input.go:123:60: unsupported: a call of a function value, which gets or gives a value of a type with an omitted field: the model has that code only as a function of its arguments, and the field is not one of them (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
@@ -194,3 +194,29 @@ input.go:209:39: unsupported: a map with a key of a type with an omitted field (
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
 input.go:214:6: unsupported: the field next of marked names marked[int], the struct itself with other type arguments: Lean cannot define it (issue #1816)
     Use the type parameters of the struct in their order, or remove the field.
+input.go:248:60: unsupported: a value of the generic type Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:249:60: unsupported: a value of the generic type *Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:250:60: unsupported: a value of the generic type Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:251:60: unsupported: a value of the generic type List[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:252:60: unsupported: a value of the generic type Phantom[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:253:60: unsupported: a value of the generic type Outer[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:254:60: unsupported: a method value of a method that appends to a slice of its receiver: in Go the append writes memory that another name can see, at each call of the value (use a function literal that calls the method)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:254:60: unsupported: a method of a generic type as a value
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:254:60: unsupported: a value of the generic type Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:256:9: unsupported: a value of the generic type Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:257:6: unsupported: a value of the generic type Crate[S], with the type argument S, which has an omitted field (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:264:45: unsupported: a value of type S as an any: the type is or has in it io.Writer, which has no form in an any
+    Give the any a type without it, or a basic type.
+input.go:264:45: unsupported: a value of type S as an interface (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
