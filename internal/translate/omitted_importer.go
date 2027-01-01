@@ -269,7 +269,7 @@ func (t *translator) importerShares(dir string) string {
 		seen[fd] = true
 		// A function that gets the node in a T or an any does not name its type.
 		n := it.sharedNode(fd, path, func(fn *types.Func) {
-			if takesAny(fn) {
+			if takesAny(fn) || fn.Origin().Signature().TypeParams() != nil || fn.Origin().Signature().RecvTypeParams() != nil {
 				todo = append(todo, it.declOf(fn.Origin()))
 			}
 		})

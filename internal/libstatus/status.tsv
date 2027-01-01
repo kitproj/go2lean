@@ -209,8 +209,9 @@ io/fs.ErrExist	modelled	exact	Errors.lean:errExist	Package sentinel identity for
 io/fs.ErrInvalid	modelled	exact	Errors.lean:errInvalid	Package sentinel identity for the supported error tree
 io/fs.ErrNotExist	modelled	exact	Errors.lean:errNotExist	Package sentinel identity for the supported error tree
 io/fs.ErrPermission	modelled	exact	Errors.lean:errPermission	Package sentinel identity for the supported error tree
-io/fs.FileInfo	havoc	havoc	Os.lean:FileInfo	Stat snapshot of presence, name, size and directory status
+io/fs.FileInfo	havoc	havoc	Os.lean:FileInfo	Stat snapshot of presence, name, size, directory status and modification time
 io/fs.FileInfo.IsDir	havoc	havoc	Os.lean:fileInfoIsDir	External input
+io/fs.FileInfo.ModTime	havoc	havoc	Os.lean:fileInfoModTime	Opaque time of a fresh read-only os.Stat result, panic on failure
 io/fs.FileInfo.Name	havoc	havoc	Os.lean:fileInfoName	External input
 io/fs.FileInfo.Size	havoc	havoc	Os.lean:fileInfoSize	External input
 log.Default	modelled	assumption	Os.lean:logDefault	Non-nil logger handle without identity or mutable output settings
@@ -556,6 +557,10 @@ regexp.Regexp.String	modelled	exact	Regexp.lean:regexpString	Original compiled p
 regexp.Regexp.SubexpIndex	modelled	exact	Regexp.lean:regexpSubexpIndex	First named capture index, empty or absent name gives -1
 regexp.Regexp.SubexpNames	modelled	exact	Regexp.lean:regexpSubexpNames	Capture names in order including unnamed groups and slot zero
 runtime.Callers	havoc	havoc	Host.lean:runtimeCallers	Fresh return PCs, bounded prefix write to an owned destination, count and untouched suffix preserved
+runtime.Func	havoc	havoc	Host.lean:RuntimeFunc	Read-only metadata of a FuncForPC result, no pointer identity
+runtime.Func.FileLine	havoc	havoc	Host.lean:runtimeFuncFileLine	Opaque file and line for the given PC, panic on nil
+runtime.Func.Name	havoc	havoc	Host.lean:runtimeFuncName	Opaque name, empty on nil
+runtime.FuncForPC	havoc	havoc	Host.lean:runtimeFuncForPC	Fresh optional metadata for a nil test or direct observations, no escape
 runtime.NumCPU	havoc	havoc	Host.lean:runtimeNumCPU	One opaque value for the run, not known to be positive
 runtime.Version	havoc	havoc	Host.lean:runtimeVersion	One opaque value for the run
 runtime/debug.Stack	havoc	havoc	Host.lean:debugStack	Fresh bytes for each call
@@ -607,6 +612,8 @@ sort.SliceIsSorted	modelled	assumption	SlicesFunc.lean:sortSliceIsSorted	Total e
 sort.SliceStable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
 sort.Sort	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
 sort.Stable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
+sort.StringSlice	modelled	exact	Slice.lean:Slice	Only a fresh local made with make, no aliases
+sort.StringSlice.Sort	modelled	exact	Slices.lean:slicesSort	Direct calls on a fresh local with checked receiver write-back
 sort.Strings	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
 sort.StringsAreSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
 strconv.AppendBool	modelled	exact	Runes.lean:strconvAppendBool	Append lowercase boolean, len(dst)+5 fits int under slice sharing restrictions

@@ -105,11 +105,6 @@ func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 			if !ok || fd.Body == nil {
 				continue
 			}
-			from := fd.Pos()
-			if fd.Doc != nil {
-				from = fd.Doc.Pos() // the contract is in the comment
-			}
-			lo, hi := t.fset.Position(from), t.fset.Position(fd.End())
 			fs := FuncStatus{Name: fd.Name.Name, Pos: t.fset.Position(fd.Pos())}
 			if fd.Recv != nil && len(fd.Recv.List) == 1 {
 				fs.Name = declRecvName(fd.Recv.List[0].Type) + "." + fs.Name
@@ -121,7 +116,7 @@ func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 			}
 			var cause *Error
 			for _, e := range errs {
-				if e.Pos.Filename != lo.Filename || e.Pos.Offset < lo.Offset || e.Pos.Offset > hi.Offset {
+				if !t.errorIn(e, fd) && (fd.Doc == nil || !t.errorIn(e, fd.Doc)) { // the contract is in the comment
 					continue
 				}
 				if e.Kind == Unsupported && strings.HasPrefix(e.Name, "the name ") && cause != nil {
@@ -176,9 +171,8 @@ func (t *translator) declErrors(errs []*Error) func(ast.Node) []*Error {
 				default:
 					continue
 				}
-				lo, hi := t.fset.Position(s.Pos()), t.fset.Position(s.End())
 				for _, e := range errs {
-					if e.Pos.Filename == lo.Filename && e.Pos.Offset >= lo.Offset && e.Pos.Offset <= hi.Offset {
+					if t.errorIn(e, s) {
 						own[s] = append(own[s], e)
 					}
 				}
@@ -198,16 +192,25 @@ func (t *translator) declErrors(errs []*Error) func(ast.Node) []*Error {
 				look(s)
 			}
 		}
+		// As the scope, which does not reach the type of such a field from its struct.
+		hasField := func(ty types.Type, f *types.Var) bool {
+			n, ok := ty.(*types.Named)
+			return !ok || n.Obj().Pkg() != t.pkg || !t.omitNamed(n.Origin().Obj(), f.Origin())
+		}
 		look = func(n ast.Node) {
+			ts, _ := n.(*ast.TypeSpec)
 			ast.Inspect(n, func(n ast.Node) bool {
+				if ts != nil && t.omittedField(ts, n) {
+					return false
+				}
 				if id, ok := n.(*ast.Ident); ok {
 					use(t.info.Uses[id])
 				}
-				if e, ok := n.(ast.Expr); ok {
+				if e, ok := n.(ast.Expr); ok && (ts == nil || e != ts.Type) { // the walk has its fields
 					// The type of x in x := make() has no name here.
 					if ty := t.info.Types[e].Type; ty != nil && !met[ty] {
 						met[ty] = true
-						typesIn(ty, func(ty types.Type) {
+						typesInFields(ty, hasField, func(ty types.Type) {
 							if n, ok := types.Unalias(ty).(*types.Named); ok {
 								use(n.Origin().Obj())
 							}

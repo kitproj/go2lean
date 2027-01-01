@@ -5,6 +5,9 @@ import (
 	"go/token"
 	"go/types"
 	"strings"
+
+	"github.com/kitproj/go2lean/internal/statcall"
+	"github.com/kitproj/go2lean/internal/stringslicesort"
 )
 
 // The output, process and synchronisation functions (lean/Go2Lean/Sys.lean).
@@ -445,7 +448,7 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	sig := fn.Type().(*types.Signature)
 	path := fn.Pkg().Path()
 	// The type checker uses the current package's short name as its path.
-	if (path == "flag" || path == "net/netip") && fn.Pkg() == t.pkg {
+	if (path == "flag" || path == "net/netip" || path == "sort") && fn.Pkg() == t.pkg {
 		return "", 0, false
 	}
 	name := fn.Name()
@@ -457,6 +460,11 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	}
 	if sig.Recv() == nil {
 		switch path + "." + name {
+		case "runtime.FuncForPC":
+			if fn.Pkg() == t.pkg || f.fd == nil || f.pure || !isPkgFunc(t.info, c, "runtime", "FuncForPC") || (!f.runtimeFuncRead(c) && f.runtimeFuncLocal(c) == nil) {
+				return t.unsupported(c, "runtime.FuncForPC requires a nil test or a direct Name or FileLine call on the result or a fresh local"), sysValue, true
+			}
+			return "Std.runtimeFuncForPC " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysValue, true
 		case "net/netip.ParseAddr", "net/netip.MustParsePrefix":
 			if name == "ParseAddr" && !t.netipParse[c] {
 				return t.unsupported(c, "the error from netip.ParseAddr can only be discarded or compared with nil in Go code (it cannot appear in a contract)"), sysValue, true
@@ -686,6 +694,21 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 	}
 	rpath, rname, _ := sysNamed(sig.Recv().Type())
 	switch rpath + "." + rname + "." + name {
+	case "sort.StringSlice.Sort":
+		if f.fd == nil || !stringslicesort.Direct(f.fd, c, t.info) {
+			return t.unsupported(c, "sort.StringSlice.Sort requires a fresh local without aliases"), sysValue, true
+		}
+		return "Std.slicesSort " + atom(f.value(sel.X)), sysValue, true
+	case "runtime.Func.Name", "runtime.Func.FileLine":
+		s := t.info.Selections[sel]
+		if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || !f.runtimeFuncReceiver(sel.X) {
+			return t.unsupported(c, "runtime.Func."+name+" requires a direct FuncForPC result or a fresh lookup local"), sysValue, true
+		}
+		term := "Std.runtimeFunc" + name + " " + atom(f.value(sel.X))
+		if name == "FileLine" {
+			term += " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type()))
+		}
+		return term, sysValue, true
 	case "encoding/json.Number.Int64", "encoding/json.Number.Float64":
 		s := t.info.Selections[sel]
 		if s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 || !types.Identical(s.Recv(), sig.Recv().Type()) {
@@ -770,6 +793,11 @@ func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bo
 			return t.unsupported(c, "a promoted WriteString method"), sysStmt, true
 		}
 		return "Std.writerWriteStringResult " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+	case "io/fs.FileInfo.ModTime":
+		if f.fd == nil || !statcall.Direct(f.fd, c, t.info) {
+			return t.unsupported(c, "FileInfo.ModTime requires a fresh read-only local from os.Stat"), sysValue, true
+		}
+		return "Std.fileInfoModTime " + atom(f.value(sel.X)), sysValue, true
 	case "io/fs.FileInfo.Name", "io/fs.FileInfo.Size", "io/fs.FileInfo.IsDir":
 		return "Std.fileInfo" + name + " " + atom(f.value(sel.X)), sysValue, true
 	case "log.Logger.Print", "log.Logger.Println", "log.Logger.Printf", "log.Logger.Fatal", "log.Logger.Fatalln",

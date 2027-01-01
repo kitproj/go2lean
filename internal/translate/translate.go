@@ -254,6 +254,12 @@ type Result struct {
 	// takes as constants: no package of the module writes them, and the
 	// model assumes that no package outside it does (issue #721).
 	ExportedVars []string
+	// OmittedFields are the fields that the model of their struct leaves out: T.f (the
+	// reason).
+	OmittedFields []string
+	// HasOmitted tells if a type has such a field in it, at any depth, also one of another
+	// package.
+	HasOmitted func(types.Type) bool
 
 	// kept and why are what the model has and why it leaves out the
 	// others (see depModel).
@@ -269,6 +275,9 @@ type Result struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
+	// stopTaint gives the functions that can reach code that need not return, and
+	// orderTaint those that can reach an operand that panics before it (panicorder.go).
+	stopTaint, orderTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -300,6 +309,7 @@ func (c AnyCase) To() string { return anyTo(c.Ctor) }
 // Error is a translation error at a source position.
 type Error struct {
 	Pos token.Position
+	at  token.Pos // the place in the text that was translated, if known
 	Msg string
 
 	// Kind is NoModel for a library function, type or variable with no
@@ -491,6 +501,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The address of a node in a node is a pointer in the node (innernode.go).
+	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
+	if undoInner != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undoInner(err)
+		}
+	}
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -649,6 +671,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		unions:  unions,
 
 		embedLow: embeds,
+		inner:    inner,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -711,6 +734,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
@@ -725,6 +749,8 @@ type translator struct {
 	// with that error.
 	noErrType map[*types.TypeName][]*types.Func
 	noErrSaid map[token.Pos]bool
+	// errSliceWhy is errSliceProblem for each slice type that it looked at.
+	errSliceWhy map[*types.TypeName]string
 	// sumsFor is the function that findSummaries looks at (keeps.go).
 	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
@@ -794,6 +820,8 @@ type translator struct {
 	// sort with a less or cmp function (sortpanic.go), once it is computed.
 	// unixTaint is the set of those that reach time.Unix.
 	sortTaint, unixTaint map[types.Object]bool
+	// stopTaint and orderTaint are those of orderTainted (panicorder.go).
+	stopTaint, orderTaint map[types.Object]bool
 	// deferTaint is the set of the functions of the package that reach a
 	// defer that panicDefers finds (recover.go), once it is computed.
 	deferTaint map[types.Object]bool
@@ -898,6 +926,11 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// kept gives the value of each variable that condSplitter.tuple makes.
+	kept map[types.Object]ast.Expr
+	// omitted has the fields that the model of a struct leaves out, with the reasons, by the
+	// name of the struct (omitted_field.go).
+	omitted map[string]map[string]string
 	// aliases gives the identity of the sentinel that the value of an error variable of
 	// the package names (sentinelAlias).
 	aliases map[types.Object]string
@@ -979,6 +1012,7 @@ type translator struct {
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
 	initValues   *ast.FuncDecl         // of initCode
+	nodeInst     *bool                 // nodeInstance, or nil before it ran
 	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
@@ -1253,6 +1287,7 @@ var stdModels = map[string]stdModel{
 	"strconv.Unquote":                  {lean: "Std.strconvUnquote"},
 	"strconv.UnquoteChar":              {lean: "Std.strconvUnquoteChar"},
 	"strconv.CanBackquote":             {lean: "Std.strconvCanBackquote"},
+	"sort.StringSlice.Sort":            {lean: "Std.slicesSort", inout: []int{0}},
 	"sort.Strings":                     {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Sort":                      {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Contains":                  {lean: "Std.slicesContains"},
@@ -2259,7 +2294,7 @@ func (t *translator) calledFunc(c *ast.CallExpr) *types.Func {
 // errorf records an error at the position of n and returns a placeholder,
 // so that the translation can continue and find more errors.
 func (t *translator) errorf(pos token.Pos, format string, args ...any) string {
-	return t.record(&Error{Pos: t.fset.Position(pos), Msg: fmt.Sprintf(format, args...)})
+	return t.record(&Error{Pos: t.fset.Position(pos), at: pos, Msg: fmt.Sprintf(format, args...)})
 }
 
 // record records an error and returns a placeholder, as errorf does.
@@ -2274,6 +2309,7 @@ func (t *translator) run() (*Result, error) {
 	ns := names.Namespace
 	t.findSortTypes()
 	t.scope = t.newScope()
+	t.omitted = map[string]map[string]string{}
 	t.checkImportedFlagInits()
 	t.checkNetValues()
 	t.checkNetip()
@@ -2369,6 +2405,7 @@ func (t *translator) run() (*Result, error) {
 	allFuncs := funcs
 	funcs = t.order(seq)
 	t.findInOut(funcs)
+	t.splitConds(funcs)
 	t.findHandOut(funcs)
 	for _, g := range varDecls {
 		t.checkHandOut(g)
@@ -2462,6 +2499,7 @@ func (t *translator) run() (*Result, error) {
 		}
 	}
 
+	t.checkOmittedState()
 	t.anyStructs, t.anyNamed = res.Structs, namedOK
 	b.WriteString("@@ANY@@")
 	for _, is := range ifaces {
@@ -2656,6 +2694,8 @@ func (t *translator) run() (*Result, error) {
 	t.sortTainted()
 	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
 	res.recTaint = t.recTaintNames()
+	t.orderTainted()
+	res.stopTaint, res.orderTaint = taintNames(t.stopTaint), taintNames(t.orderTaint)
 	res.recovers, res.deferTaint = t.recoverNames(), t.panicDeferNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)
@@ -2671,6 +2711,8 @@ func (t *translator) run() (*Result, error) {
 		res.Any = t.anyCases(res.Structs, namedOK)
 	}
 	res.ExportedVars = t.exportedConstVars(res.Gen)
+	res.OmittedFields = t.omittedNames()
+	res.HasOmitted = t.hasOmitted
 	return res, nil
 }
 
@@ -2913,20 +2955,33 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			t.unsupported(s, "a blank field (_ "+types.TypeString(f.Type(), t.qualifier)+") in struct "+s.Name.Name+": Go does not compare it with ==, and a positional literal sets it, so the model has no faithful field for it (name the field, or remove it)")
 			continue
 		}
+		before, ty, zero := len(t.errs), "", ""
 		if other := cycleThrough(obj, f.Type()); other != nil {
 			t.unsupportedFix(s, "structs that contain each other",
 				fmt.Sprintf("the field %s of %s names %s, and the fields of %s lead back to %s: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)", f.Name(), s.Name.Name, other.Name(), other.Name(), s.Name.Name),
 				"Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.")
-			continue
-		}
-		if other := otherInstance(obj, f.Type()); other != nil {
+		} else if other := otherInstance(obj, f.Type()); other != nil {
 			t.unsupportedFix(s, "a generic struct that contains itself with other type arguments",
 				fmt.Sprintf("the field %s of %s names %s, the struct itself with other type arguments: Lean cannot define it (issue #1816)", f.Name(), s.Name.Name, types.TypeString(other, t.qualifier)),
 				"Use the type parameters of the struct in their order, or remove the field.")
+		} else if t.omitNamed(obj, f) {
+			n := t.selfNamed(f.Type()).Obj().Name()
+			t.unsupported(s, "a field with the type "+n+", which contains itself through a slice, an array, a map or a function: Lean cannot define "+n)
+		} else {
+			ty, zero = t.leanType(f.Type(), s), t.zero(f.Type(), s)
+		}
+		if len(t.errs) > before && t.omitField(obj, f) {
+			// The model has the other fields (omitted_field.go).
+			if t.omitted[obj.Name()] == nil {
+				t.omitted[obj.Name()] = map[string]string{}
+			}
+			why := oneLine(t.errs[before])
+			t.omitted[obj.Name()][f.Name()] = why
+			t.errs = t.errs[:before]
+			fmt.Fprintf(&b, "  -- The model leaves out the field %s: %s.\n", f.Name(), why)
 			continue
 		}
-		ty := t.leanType(f.Type(), s)
-		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, t.zero(f.Type(), s))
+		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, zero)
 	}
 	// Lean derives Inhabited from the `default` of the field types, which is
 	// not the zero value of a field of a fixed array type (issue #388). Such
@@ -3263,7 +3318,7 @@ func (t *translator) checkUnusedDirectives() {
 				if strings.HasPrefix(c.Text, "//lean:import") {
 					t.errorf(c.Pos(), "//lean:import is permitted only before the package clause")
 				} else if _, _, ok := calleeLine(c); ok {
-					t.errorf(c.Pos(), "//lean:callee is not directly before a call that go2lean makes a copy of the called function for: a call, not in the head of a loop, of a function of the same file that only calls the function literal that it gets, where the literal changes a variable around it. The line is //lean:callee with requires, ensures, invariant or decreases, and the last two need a function with one loop")
+					t.errorf(c.Pos(), "//lean:callee is not directly before a call that go2lean makes a copy of the called function for: a call, not in the head of a loop, of a function of the same package that only calls the function literal that it gets, where the literal changes a variable around it. The line is //lean:callee with requires, ensures, invariant or decreases, and the last two need a function with one loop")
 				} else if strings.HasPrefix(c.Text, "//lean:") {
 					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}

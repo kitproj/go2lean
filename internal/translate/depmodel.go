@@ -37,6 +37,9 @@ type depModel struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
+	// stopTaint gives the functions that can reach code that need not return, and
+	// orderTaint those that can reach an operand that panics before it (panicorder.go).
+	stopTaint, orderTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -104,6 +107,8 @@ type depModel struct {
 	// path and the name, issue #776).
 	consts    map[string]bool
 	sentinels map[string]string
+	// omitted is translator.omitted of the package.
+	omitted map[string]map[string]string
 	// stringErrors are the named string types of the package that its model
 	// has as error types, with an ErrType dictionary.
 	stringErrors map[string]bool
@@ -585,7 +590,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
-	m.anyMaps = res.anyMaps
+	m.anyMaps, m.omitted = res.anyMaps, dt.omitted
+	m.stopTaint, m.orderTaint = res.stopTaint, res.orderTaint
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
@@ -666,7 +672,7 @@ func (t *translator) depLeftOut(at ast.Node, obj types.Object) bool {
 	default:
 		what = fmt.Sprintf("%s is not in the model of package %s", name, path)
 	}
-	e := &Error{Pos: t.fset.Position(at.Pos()), Kind: Unsupported, Name: "a type or a function that the model of another package leaves out",
+	e := &Error{Pos: t.fset.Position(at.Pos()), at: at.Pos(), Kind: Unsupported, Name: "a type or a function that the model of another package leaves out",
 		Msg: fmt.Sprintf("unsupported: %s\n    Make it translate in package %s, or use it only in the bodies of functions with //lean:trusted, whose parameters and results have types that go2lean translates",
 			what, obj.Pkg().Name())}
 	// One error for each place: leanType can see a place more than once.

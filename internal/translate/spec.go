@@ -107,7 +107,10 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		scope.Insert(v)
 		resObjs[v] = f.resultNames[i]
 		if t.embedLow != nil {
-			t.embedLow.nameResult(f.fd, name, i)
+			nameResult(t.embedLow.pkg, t.embedLow.info, f.fd, name, i)
+		}
+		if t.inner != nil {
+			nameResult(t.inner.pkg, t.inner.info, f.fd, name, i)
 		}
 	}
 
@@ -273,6 +276,18 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			t.errorf(d.pos, "//lean:%s is not permitted on a loop; use invariant or decreases", d.kind)
 		}
 	}
+	if dec == "" && !optionalDec && !f.mayBlock {
+		if text := t.defaultMeasure(s); text != "" {
+			// A bound that a contract cannot read needs the line of the user.
+			before := len(t.errs)
+			d := f.specExpr(directive{kind: "decreases", text: text, pos: s.Pos()}, pos, nil, true)
+			if len(t.errs) == before {
+				dec = d
+				f.line(f.loopInd, "-- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.")
+			}
+			t.errs = t.errs[:before]
+		}
+	}
 	_, label := s.(*ast.LabeledStmt)
 	// A function literal has a context of its own, with no directive.
 	if dec == "" && !optionalDec && (label || !f.mayBlock) {
@@ -290,14 +305,13 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 // copies of a function (closurearg.go) have the lines of the function, so it is
 // the last one before n in the text.
 func (t *translator) commentBefore(n ast.Node) *ast.CommentGroup {
-	p := t.fset.Position(n.Pos())
 	for _, file := range t.files {
-		if t.fset.Position(file.Pos()).Filename != p.Filename {
+		if t.fset.File(file.Pos()) != t.fset.File(n.Pos()) {
 			continue
 		}
 		var last *ast.CommentGroup
 		for _, g := range file.Comments {
-			if g.End() <= n.Pos() && t.fset.Position(g.End()).Line == p.Line-1 {
+			if g.End() <= n.Pos() && directlyBefore(t.fset, g.End(), n.Pos()) {
 				last = g
 			}
 		}
@@ -332,6 +346,7 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
+	e, innerErr := t.inner.contract(t.fset, e, scopePos)
 	// The promoted fields of the source, as in the code (embed.go).
 	pkg, promoted := t.pkg, &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
 	if t.embedLow != nil {
@@ -347,10 +362,16 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		}
 		return t.errorf(d.pos, "//lean:%s: %s", d.kind, msg)
 	}
+	if innerErr != nil && t.inner.uses(info) {
+		return t.errorf(d.pos, "//lean:%s: %v", d.kind, innerErr)
+	}
 	if x, n := t.exprNode(e, info); n != nil {
 		return t.errorf(d.pos, "//lean:%s: %s has a node of the //lean:heap type %s.%s of another package: the nodes are in the state of that package (issue #1785)", d.kind, types.ExprString(x), n.Obj().Pkg().Name(), n.Obj().Name())
 	}
 	derefArrayIndexes(e, info)
+	if why := t.omittedSpec(e, info); why != "" {
+		return t.errorf(d.pos, "//lean:%s: %s", d.kind, why)
+	}
 	if !t.checkStdUses(info.Uses, d.pos) {
 		return "sorry"
 	}

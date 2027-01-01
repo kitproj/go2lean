@@ -178,8 +178,12 @@ func (t *translator) newScope() *scope {
 					walk = append(walk, fd.Recv)
 				}
 			}
+			ts, _ := node.(*ast.TypeSpec)
 			for _, w := range walk {
 				t.inspectSortCallbacks(w, func(n ast.Node) bool {
+					if ts != nil && t.omittedField(ts, n) {
+						return false
+					}
 					if call, ok := n.(*ast.CallExpr); ok {
 						for _, m := range t.httpJSONCalls().methods[call] {
 							mark(t.info.Defs[m.Name])
@@ -356,7 +360,7 @@ func (t *translator) dropFailedUnreachable() {
 	}
 	kept := t.errs[:0]
 	for _, e := range t.errs {
-		if d := t.declAt(e.Pos); d != nil && t.scope.skippable(d.obj) {
+		if d := t.declAt(e); d != nil && t.scope.skippable(d.obj) {
 			t.dropErr(d.obj, e)
 			// A variable spec can declare several names.
 			for _, o := range t.scope.decls {
@@ -371,12 +375,22 @@ func (t *translator) dropFailedUnreachable() {
 	t.errs = kept
 }
 
-// declAt finds the package-level declaration that contains a position.
-func (t *translator) declAt(p token.Position) *scopeDecl {
+// errorIn tells if an error is in a node. It compares the places in the text:
+// a function can be a copy of one of another file, with the file name and the
+// lines of that one (closurearg.go).
+func (t *translator) errorIn(e *Error, n ast.Node) bool {
+	if e.at.IsValid() {
+		return within(n, e.at)
+	}
+	from, to := t.fset.Position(n.Pos()), t.fset.Position(n.End())
+	return from.Filename == e.Pos.Filename && from.Offset <= e.Pos.Offset && e.Pos.Offset < to.Offset
+}
+
+// declAt finds the package-level declaration that contains an error.
+func (t *translator) declAt(e *Error) *scopeDecl {
 	for i := range t.scope.decls {
 		d := &t.scope.decls[i]
-		start, end := t.fset.Position(d.node.Pos()), t.fset.Position(d.node.End())
-		if start.Filename == p.Filename && start.Offset <= p.Offset && p.Offset < end.Offset {
+		if t.errorIn(e, d.node) {
 			return d
 		}
 	}
@@ -390,8 +404,9 @@ func (t *translator) usesDropped(n ast.Node) *ast.Ident {
 		return nil
 	}
 	var found *ast.Ident
+	ts, _ := n.(*ast.TypeSpec)
 	t.inspectSortCallbacks(n, func(x ast.Node) bool {
-		if found != nil {
+		if found != nil || ts != nil && t.omittedField(ts, x) {
 			return false
 		}
 		if id, ok := x.(*ast.Ident); ok {
@@ -435,11 +450,14 @@ func (t *translator) attempt(obj types.Object, node ast.Node, step func()) bool 
 		defer func() {
 			// A bug of go2lean in one declaration must not stop the others.
 			if r := recover(); r != nil {
-				t.errs = append(t.errs, &Error{Pos: t.fset.Position(node.Pos()), Kind: Internal,
+				t.errs = append(t.errs, &Error{Pos: t.fset.Position(node.Pos()), at: node.Pos(), Kind: Internal,
 					Msg: fmt.Sprintf("internal error: %v (a bug of go2lean: please open an issue)", r)})
 			}
 		}()
 		step()
+		if _, isType := node.(*ast.TypeSpec); !isType {
+			t.checkOmitted(node)
+		}
 	}()
 	if len(t.errs) > before && t.scope.skippable(obj) {
 		t.dropErr(obj, t.errs[before])

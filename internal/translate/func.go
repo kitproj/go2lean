@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kitproj/go2lean/internal/stringslicesort"
 )
 
 // funcCtx is the state of the translation of one function.
@@ -346,6 +348,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkSortLess()
 	f.checkRecursionPanic()
 	if !docHas(fd.Doc, "//lean:trusted") {
+		f.checkPanicOrder()
 		f.checkPools()
 		f.findRecover()
 		f.checkPanicDefers()
@@ -783,6 +786,12 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		if term, _, ok := f.sysCall(call); ok {
 			if parts := strings.SplitN(term, " ", 2); len(parts) == 2 {
 				tn := f.tmp("d")
+				if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && t.isPointer(sel.X) {
+					// Go keeps the pointer here, and needs the mutex only when the call runs (issue #1862).
+					f.line(ind, fmt.Sprintf("let %s := %s", tn, f.value(sel.X)))
+					f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+atom(f.deref(tn)))
+					return
+				}
 				f.line(ind, fmt.Sprintf("let %s := %s", tn, parts[1]))
 				f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
 			}
@@ -790,9 +799,23 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg && len(t.inoutArgs(call)) == 0 {
+		// A nil interface panics when registering the call, before a
+		// later panic or os.Exit can skip the deferred action (#1838).
+		if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+			if path, name, _ := sysNamed(recv.Type()); path == "io/fs" && name == "FileInfo" {
+				t.unsupported(s, "defer of a FileInfo method (a nil receiver panics at registration, issue #1838)")
+				return
+			}
+		}
 		// A deferred call of a model of Sys.lean or Os.lean (defer f.Close()):
 		// the arguments are evaluated here.
 		if term, _, ok := f.sysCall(call); ok {
+			if name := t.libraryIface(call); name != "" {
+				t.unsupportedFix(s, "defer of a method of the interface "+name,
+					"defer of a method of the interface "+name+": Go panics at the defer statement if the value is nil, and the model would do it when the call runs (issue #1840)",
+					"Make the call before each return in place of the defer.")
+				return
+			}
 			// A GoM term is a description of the call, so the let evaluates
 			// the arguments here and the call runs at the return.
 			tn := f.tmp("d")
@@ -841,12 +864,44 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 			"Make the call before each return in place of the defer, or defer a call with only numbers and strings.")
 		return
 	}
+	var args []string
 	for _, v := range f.deferArgs(call, fn) {
 		tn := f.tmp("d")
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
-		term += " " + tn
+		args = append(args, tn)
+	}
+	// Go needs the receiver at the defer statement, after the arguments, and not when the
+	// call runs (issue #1840): the method of an interface, and the value behind a pointer.
+	if it, _ := t.ifaceCall(call); it != nil {
+		f.line(ind, "if "+args[0]+".isNil then")
+		f.line(ind+1, `throw (.panic "invalid memory address or nil pointer dereference")`)
+	} else if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Signature().Recv() != nil &&
+		isPointerType(t.typeOf(sel.X)) && !isPointerType(fn.Signature().Recv().Type()) {
+		tn := f.tmp("d")
+		f.line(ind, fmt.Sprintf("let %s := %s", tn, f.deref(args[0])))
+		args[0] = tn
+	}
+	for _, a := range args {
+		term += " " + a
 	}
 	f.deferred = append(f.deferred, "let _ ← "+f.liftInstance(call, fn, term))
+}
+
+// libraryIface gives the name of the interface of the standard library whose method the call
+// calls, if the model has a nil of it, or "". It has none of an io.Writer and an io.Reader.
+func (t *translator) libraryIface(call *ast.CallExpr) string {
+	fn := t.callee(call)
+	if fn == nil || fn.Pkg() == nil || !t.isStd(fn) {
+		return ""
+	}
+	recv := fn.Signature().Recv()
+	if recv == nil || !types.IsInterface(recv.Type()) {
+		return ""
+	}
+	if path, name, _ := sysNamed(recv.Type()); path == "io" && (name == "Writer" || name == "Reader") {
+		return ""
+	}
+	return types.TypeString(recv.Type(), t.qualifier)
 }
 
 // deferArgs gives the Lean values of the receiver and the arguments of a
@@ -1672,6 +1727,15 @@ func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
 	kw := "let"
 	if f.mut[obj] {
 		kw = "let mut"
+	}
+	if f.fd != nil && stringslicesort.Local(f.fd, obj, f.t.info) {
+		f.line(ind, fmt.Sprintf("%s %s : Slice GoString := %s", kw, n, strip(value)))
+		return
+	}
+	// Only a checked FuncForPC local can hold this read-only handle.
+	if f.runtimeFuncObject(obj) {
+		f.line(ind, fmt.Sprintf("let %s : Option Go2Lean.RuntimeFunc := %s", n, strip(value)))
+		return
 	}
 	// Only a checked Lookup local has this type. General *flag.Flag
 	// values would allow an untracked alias of the registered flag.
@@ -3626,7 +3690,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		const what = "range over a function (iter.Seq, iter.Seq2)"
 		t.unsupportedFix(s.X, what,
 			what+": the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)",
-			"Range over an iterator of the same file that is not generic, only calls yield, and returns at once if yield gives false (docs/subset.md, Range over a function), or write the loop without it.")
+			"Range over an iterator of the same package that is not generic, only calls yield, and returns at once if yield gives false, with no defer in the loop (docs/subset.md, Range over a function), or write the loop without it.")
 		f.insideRange(s, ind)
 		return
 	default:
