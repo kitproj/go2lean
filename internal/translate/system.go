@@ -433,8 +433,8 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 		sf := &sysFunc{fd: fd, lit: t.sysLitOf[fd], fid: index[fd], index: index, locals: map[types.Object]int{}, params: map[types.Object]bool{}, t: t, labelAt: map[int]int{}}
 		if fd == entry {
 			invs = sf.invariants()
-			if t.sysText || t.sysRangesMap(order) {
-				// Channel 0, the first one, is closed: see choice.
+			if t.sysText || t.sysRangesMap(order) || t.sysWaits(order) {
+				// Channel 0, the first one, is closed: see choice and systimer.go.
 				first := sf.tmp()
 				sf.emit(fd.Body, fmt.Sprintf(".makeChan %d 0", first))
 				sf.emit(fd.Body, fmt.Sprintf(".close (.var %d)", first))
@@ -1338,6 +1338,13 @@ func (sf *sysFunc) selectStmt(s *ast.SelectStmt, index map[*ast.FuncDecl]int) {
 		case *ast.SendStmt:
 			lean = fmt.Sprintf(".send %s %s", sf.expr(comm.Chan), sf.sendValue(comm))
 		case *ast.ExprStmt:
+			if ch, after := sf.afterRecv(comm.X); after {
+				if hasDefault(s) {
+					sf.errorf(comm, "time.After in a select with a default case (the model has no time, so it does not know if the default case can run)")
+				}
+				lean = fmt.Sprintf(".recv %s %d %d", ch, sf.tmp(), sf.tmp())
+				break
+			}
 			lean, ok = recv(comm.X, sf.tmp(), sf.tmp())
 		case *ast.AssignStmt:
 			// v := <-ch, v, ok := <-ch, and the same with =.
@@ -1964,6 +1971,9 @@ func (sf *sysFunc) nilOf(ty types.Type, at ast.Node) string {
 // the methods of sync.WaitGroup, sync.Mutex and sync.RWMutex.
 func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	t := sf.t
+	if sf.waitStmt(e, at) {
+		return
+	}
 	if u, ok := ast.Unparen(e).(*ast.UnaryExpr); ok && u.Op == token.ARROW {
 		sf.emit(at, fmt.Sprintf(".recv %s %d %d", sf.expr(u.X), sf.tmp(), sf.tmp()))
 		return

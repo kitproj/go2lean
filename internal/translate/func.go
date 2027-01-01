@@ -846,10 +846,16 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
+	if it := t.depIfaceCall(call); it != nil && !t.checkDispatched(call, it, fn) {
+		return
+	}
 	if !t.checkGenericCall(call, fn) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if name := t.dispatchName(call, fn); name != "" {
+		term = name
+	}
 	if suffix := t.callInstance(call, fn); suffix != "" {
 		term += "_" + suffix // an instance of a function with union constraints
 	}
@@ -872,7 +878,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	}
 	// Go needs the receiver at the defer statement, after the arguments, and not when the
 	// call runs (issue #1840): the method of an interface, and the value behind a pointer.
-	if it, _ := t.ifaceCall(call); it != nil {
+	if it, _ := t.ifaceCall(call); it != nil || t.depIfaceCall(call) != nil {
 		f.line(ind, "if "+args[0]+".isNil then")
 		f.line(ind+1, `throw (.panic "invalid memory address or nil pointer dereference")`)
 	} else if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Signature().Recv() != nil &&
@@ -2338,10 +2344,25 @@ func (f *funcCtx) appendValue(call *ast.CallExpr, ind int) string {
 	cur := f.value(call.Args[0])
 	for _, x := range call.Args[1:] {
 		v := f.tmp("v")
-		f.line(ind, fmt.Sprintf("let %s := %s", v, strip(f.value(x))))
+		f.line(ind, fmt.Sprintf("let %s := %s", f.appendedName(call, x, v), strip(f.appended(call, x))))
 		cur = fmt.Sprintf("(← %s.push %s)", atom(cur), v)
 	}
 	return cur
+}
+
+// appended gives the value of x in append(a, x) as an element of the slice: a
+// value of another type becomes a case of an interface.
+func (f *funcCtx) appended(call *ast.CallExpr, x ast.Expr) string {
+	return f.valueAs(x, f.t.typeOf(call).Underlying().(*types.Slice).Elem())
+}
+
+// appendedName is the name v of a let for appended(call, x), with its type if
+// Lean needs it: a nil has none of its own.
+func (f *funcCtx) appendedName(call *ast.CallExpr, x ast.Expr, v string) string {
+	if isNil(f.t.info, x) {
+		return v + " : " + f.t.leanType(f.t.typeOf(call).Underlying().(*types.Slice).Elem(), x)
+	}
+	return v
 }
 
 // appendStmt translates a = append(a, x, y), with the same variable a, to
@@ -2403,17 +2424,9 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 			return true
 		}
 		cur := f.value(s.Lhs[0])
-		elem := f.t.typeOf(call).Underlying().(*types.Slice).Elem()
 		for _, x := range call.Args[1:] {
 			v := f.tmp("v")
-			val := ""
-			if isNil(f.t.info, x) {
-				v, val = v+" : "+f.t.leanType(elem, x), f.valueAs(x, elem) // Lean needs the type
-			} else {
-				val = f.value(x)
-			}
-			f.line(ind, fmt.Sprintf("let %s := %s", v, strip(val)))
-			v, _, _ = strings.Cut(v, " : ")
+			f.line(ind, fmt.Sprintf("let %s := %s", f.appendedName(call, x, v), strip(f.appended(call, x))))
 			cur = fmt.Sprintf("(← %s.push %s)", atom(cur), v)
 		}
 		f.assign(s.Lhs[0], cur, ind)
@@ -2447,7 +2460,7 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 		return true
 	}
 	for _, x := range call.Args[1:] {
-		f.line(ind, fmt.Sprintf("%s ← %s.push %s", a, a, atom(f.value(x))))
+		f.line(ind, fmt.Sprintf("%s ← %s.push %s", a, a, atom(f.appended(call, x))))
 	}
 	return true
 }
