@@ -256,7 +256,7 @@ Still to do:
 
 - embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
-- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader` ([#1840](https://github.com/kitproj/go2lean/issues/1840))
+- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader`
 
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
@@ -277,6 +277,8 @@ Still to do:
   - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+
+  - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
 
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
@@ -665,6 +667,16 @@ Still to do:
 - a package-level variable that holds a function of the package (an error)
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
+
+- known cases where a proof can be false:
+
+  - a `//lean:trusted` function that writes a `//lean:heap` node of another package ([#1876](https://github.com/kitproj/go2lean/issues/1876))
+
+  - a `//lean:trusted` function that runs the `Error` method of an error in a variable of another package, when that method writes a node ([#1885](https://github.com/kitproj/go2lean/issues/1885))
+
+  - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
+
+  - a package-level constant with the name of a parameter, in a contract of a package that uses the `//lean:heap` nodes of another one ([#1892](https://github.com/kitproj/go2lean/issues/1892))
 
 ### Tooling
 
