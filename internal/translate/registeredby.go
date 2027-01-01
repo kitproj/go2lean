@@ -3,6 +3,7 @@ package translate
 import (
 	"errors"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"maps"
 	"path/filepath"
@@ -60,7 +61,9 @@ func registrarNames(libs library) map[string][]string {
 	return out
 }
 
-// mayRegister tells if the file f has one of names, of registrarNames.
+// mayRegister tells if the file f has one of names, of registrarNames. A read of rand.Reader
+// registers nothing: it counts in the place of an assignment and in &rand.Reader, as in
+// findRegistered. A read of http.DefaultClient counts, as other code can set a field through it.
 func mayRegister(f *ast.File, names map[string][]string) (found bool) {
 	imports := map[string]bool{"": true}
 	for _, imp := range f.Imports {
@@ -68,9 +71,33 @@ func mayRegister(f *ast.File, names map[string][]string) (found bool) {
 			imports[path] = true
 		}
 	}
+	changed := map[*ast.Ident]bool{}
+	change := func(places ...ast.Expr) {
+		for _, e := range places {
+			if e != nil {
+				ast.Inspect(e, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						changed[id] = true
+					}
+					return true
+				})
+			}
+		}
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok && !found {
-			found = slices.ContainsFunc(names[id.Name], func(path string) bool { return imports[path] })
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			change(n.Lhs...)
+		case *ast.RangeStmt:
+			change(n.Key, n.Value)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				changed[identOf(ast.Unparen(n.X))] = true
+			}
+		case *ast.Ident:
+			if n.Name != "Reader" || changed[n] {
+				found = found || slices.ContainsFunc(names[n.Name], func(path string) bool { return imports[path] })
+			}
 		}
 		return !found
 	})
