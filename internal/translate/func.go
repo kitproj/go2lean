@@ -1381,6 +1381,14 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	m, k := call.Args[0], call.Args[1]
 	f.bindIndexes(m, ind)
+	if ty := f.t.typeOf(m); f.t.isAnyMap(ty) {
+		if f.t.inMapEntry(m) {
+			f.t.anyMapNotHere(call, "delete in an entry of a map")
+			return
+		}
+		f.assign(m, "(← "+atom(f.value(m))+".erase "+f.anyMapKey(k, ty.Underlying().(*types.Map))+")", ind)
+		return
+	}
 	if !f.t.inMapEntry(m) {
 		f.assign(m, "("+atom(f.value(m))+".erase "+atom(f.value(k))+")", ind)
 		return
@@ -1753,6 +1761,23 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 				}
 			}
 			r := f.tmp("r")
+			assignPair := func(r string) {
+				for i, l := range s.Lhs {
+					v := r + proj(i, 2)
+					switch {
+					case isBlank(l):
+					case isNew(l) != nil:
+						f.let(isNew(l), l, v, ind)
+					default:
+						f.assign(l, v, ind)
+					}
+				}
+			}
+			if t.isAnyMap(t.info.Types[ix.X].Type) {
+				f.line(ind, fmt.Sprintf("let %s ← %s", r, f.anyMapFind(ix, "find?")))
+				assignPair(r)
+				return
+			}
 			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
 			mt := t.info.Types[ix.X].Type.Underlying().(*types.Map)
 			find := fmt.Sprintf("%s.find %s", m, k)
@@ -1760,16 +1785,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 				find = strings.TrimSuffix(strings.TrimPrefix(t.mapFind(m, k, mt, ix), "("), ")")
 			}
 			f.line(ind, fmt.Sprintf("let %s := (%s, %s.has %s)", r, find, m, k))
-			for i, l := range s.Lhs {
-				v := r + proj(i, 2)
-				switch {
-				case isBlank(l):
-				case isNew(l) != nil:
-					f.let(isNew(l), l, v, ind)
-				default:
-					f.assign(l, v, ind)
-				}
-			}
+			assignPair(r)
 			return
 		}
 	}
@@ -1980,7 +1996,12 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			return root, append(steps, step{kind: 'i', index: tn}), ok
 		}
 		root, steps, ok := f.path(x.X, ind)
-		i := f.value(x.Index)
+		var i string
+		if ty := t.info.Types[x.X].Type; t.isAnyMap(ty) {
+			i = f.anyMapKey(x.Index, ty.Underlying().(*types.Map))
+		} else {
+			i = f.value(x.Index)
+		}
 		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
@@ -2163,6 +2184,10 @@ func (t *translator) update(cur string, steps []step, value string, depth int) s
 
 // assign translates an assignment to a variable, or to a part of one.
 func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
+	if f.t.inAnyMapEntry(l) {
+		f.t.anyMapNotHere(l, "a write in an entry")
+		return
+	}
 	if f.stateAssign(l, value, ind) {
 		return // a package-level variable that changes (issue #134)
 	}
@@ -3047,6 +3072,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 			case *ast.BinaryExpr:
 				impure = impure || f.t.inputCompare(n)
 			}
+			impure = impure || n != nil && f.t.anyMapOp(n)
 			return !impure
 		})
 		if impure {

@@ -903,6 +903,7 @@ An assertion to a type parameter, or to an interface with a type parameter in a 
 An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
 A field of type `any` has the form of the value that it holds, so a struct with one can be in an `any` too.
 `==` between two `any` values is an error, and so is `==`, a `switch` or a map key with a type that has an `any` in it.
+An `any` itself can be a map key: see "Maps".
 An interface of the package, and a `sync.Map`, in a struct field or a named type is an error.
 The panic message of a failed assertion is "interface conversion", not the text of Go.
 
@@ -940,7 +941,44 @@ A contract can use `x == nil` and `x != nil` on an `any`.
 
 ## Maps
 
-A map with an interface key (`map[any]V`, `map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds one, is an error (issue #340): Go compares the dynamic types and the values and panics for a key that cannot be hashed, and the model of a map needs a decidable equality of the keys, which the sum types of `any` and of the interfaces do not have.
+**A map with an `any` key** (`map[any]V`, issue #340) is an `AnyMap V` (`lean/Go2Lean/AnyMap.lean`).
+Go compares the dynamic types and the values of two keys, and panics for a key that cannot be hashed.
+The model knows the equality only of a *plain* key: nil, a bool, an integer, a string, or a value of a named type with only plain fields.
+So `1`, `int64(1)` and `Kind(1)` are three keys.
+
+An operation with another key (an error, a pointer, an array, a slice, a float) stops with `GoError.otherKey`.
+So does each operation on a map that has such a key already, for example one that a caller gives: that map is `AnyMap.other`.
+No contract permits this stop, also not one with `//lean:may_panic`, so a proof must show that each key is plain and that the map is not `other`.
+`run-diff` says that the model does not know the result of such a call.
+
+The model has a literal, `make`, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil` and `range`.
+These are errors:
+
+- `clear`, the functions of `maps`, `fmt` and `encoding/json` with such a map;
+- a write in an entry (`m[k][i] = v`), a `delete` from such a map in an entry of another map, and a read with a value type whose zero value is not the Lean default, such as an array;
+- an operation in an `init` function or in the first value of a package-level variable, itself or in a function that it calls: no proof covers it, and Go goes on where the model stops;
+- an operation in a function literal or a goroutine of a function with `//lean:may_panic`, `//lean:on_panic` or a deferred `recover`, and such a function as a value there: the model could lose the stop;
+- `any` as the type argument of a `comparable` type parameter;
+- `len(m)`, `m[k]`, `has(m, k)` and `m == nil` in a contract. A function with `//lean:def` can say it in Lean:
+
+```go
+//lean:requires known(m, k)
+//lean:ensures result == value(m, k)
+func Get(m map[any]int, k any) int { return m[k] }
+
+//lean:def m ≠ .other ∧ k.plain = true
+func known(m map[any]int, k any) bool { return false }
+
+//lean:def ((m.look k).getD default).toInt
+func value(m map[any]int, k any) int { return 0 }
+```
+
+If `m ≠ .other`, `m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+For `.other` no proof knows them.
+See `examples/anykeys`: `go_verify` proves these contracts.
+`run-diff` and `refute` cannot make a `map[any]V` as an argument, so they skip a function with one.
+
+A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
 Map keys need Go equality. A pointer in the value model loses its address, so go2lean rejects keys that use such a pointer directly or inside a struct or array (#336). An address of a `//lean:heap` node keeps its identity. An unresolved `comparable` key may be a pointer and is rejected too.
 
@@ -1501,7 +1539,8 @@ func Collatz(n int) int {
 - **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true.
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
-  It does not see a wait in the library or in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  A call of the library is trusted not to wait for a goroutine of the same program that changes this memory ([the assumption](trust.md)).
+  go2lean does not see a wait in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2431,7 +2470,8 @@ The translator knows:
   For another module go2lean knows only the types: the function can keep the argument in another argument that has a place for it;
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
-- a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait in a function of the library for a goroutine of the program that changes the shared memory of the caller: the model takes it that there is none (issue #1183, an assumption in [trust.md](trust.md)). Such a wait can be an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- the same wait in a function of another module (issue #1183);
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
@@ -2869,6 +2909,8 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `s[n.Add(1)] = s[n.Add(1)][:1]`, with an `atomic.Int64` `n`, is an error (issue #1123).
     A new value has no other name: a literal, `make`, `nil`, a `Clone`, a receive and the result of a call.
   - A parameter that is a slice or a map is for reading only: a change of it is an error, and so is its return.
+    A function literal can use a parameter that is a slice, a map, or a struct with one in it, if the program starts the function only with `go`, and never with a plain call: a caller of a plain call can still change the elements.
+    A function literal can use a struct parameter with no slice and no map in it in each function, if nothing changes the parameter.
     A function returns a variable of its own, or a new value.
     A return of one variable in two results (`return xs, xs`, `return m, m[1]`), or of a variable that a goroutine got (`go f(xs)`, or a function literal that uses it), is an error (issues #1081 and #1082).
     The argument is a variable of the caller that is not shared, or a new value.

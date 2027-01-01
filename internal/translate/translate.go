@@ -258,6 +258,8 @@ type Result struct {
 	// where the model can lose the error of one (reslice.go). readTaint gives
 	// those that can reach assembly with a //lean:reads line: capTaint has them too.
 	capTaint, capHidden, readTaint map[string]bool
+	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
+	anyMaps map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
@@ -785,6 +787,7 @@ type translator struct {
 	sysCells           map[types.Object]bool
 	sysAssigned        map[types.Object]bool
 	sysFlat            map[types.Object]bool // struct variables with one local for each field
+	sysGoParam         map[types.Object]bool // the parameters of the functions that the program only starts with go
 	sysGiven           map[types.Object]bool // the variables that a goroutine gets: a capture, or a slice or a map in a go statement
 	sysParamObj        map[types.Object]bool // the parameters of the functions of a system
 	sysStrings         map[string]int        // the number of each string constant
@@ -2328,6 +2331,7 @@ func (t *translator) run() (*Result, error) {
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
+	t.checkFirstAnyMaps()
 	t.findPackageViews(funcs)
 	t.findHeapInsts(funcs)
 	t.findCodeGets()
@@ -2559,6 +2563,7 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
+	res.anyMaps = taintNames(t.anyMapUsers())
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
 	res.sortTaint = t.sortTaintNames()
 	res.recTaint = t.recTaintNames()

@@ -329,7 +329,7 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 			// call: there is nothing to compare.
 			ph, kind = mergeNames(ph, []string{"loopBound"}), 2
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
-		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(ph) && !slices.Contains(ph, sliceCapacity)):
+		case !gok || !lok || len(ph) == 0 || (outcomeDiffers(g, l) && !inputStop(g, l, in) && !recursionStop(ph) && !slices.Contains(ph, sliceCapacity) && !slices.Contains(ph, otherKey)):
 			// Go panics and the model returns, or the reverse: a
 			// difference (issue #660), unless the model stopped where Go
 			// returned and this call read an input, or it reached a
@@ -371,6 +371,10 @@ func (r *Report) compare(leanDir string, res *translate.Result, calls []call, go
 // capacity, and panics if it is.
 const sliceCapacity = "the capacity of a slice"
 
+// otherKey is what the model does not know at an operation on a map[any]V with a key that
+// is not plain (GoError.otherKey, issue #340): Go panics, or compares the key.
+const otherKey = "a key of a map[any]V that is not plain"
+
 // cutStop splits the result of the model that diffResult' printed: a panic
 // of a recursive call whose measure does not get smaller has the name of its
 // placeholder after translate.StopPrefix, which no panic of the program has,
@@ -384,7 +388,7 @@ const sliceCapacity = "the capacity of a slice"
 // call is reported as a difference: run-diff does not guess that a call
 // reached the recursion, since that would hide a true difference.
 //
-// A stop at sliceCapacity has that name in the same way.
+// A stop at sliceCapacity or otherKey has that name in the same way.
 func cutStop(l string) (string, []string) {
 	if name, ok := strings.CutPrefix(l, "panic "+translate.StopPrefix); ok {
 		return "panic", []string{name}

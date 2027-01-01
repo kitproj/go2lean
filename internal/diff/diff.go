@@ -1328,6 +1328,7 @@ def diffResult' {α : Type} (fmt : α → String) (x : GoM α) : String :=
   match x with
   | .error (.panic m) => if m.startsWith ` + strconv.Quote(translate.StopPrefix) + ` then "panic " ++ m else "panic"
   | .error .pastLen => "panic " ++ ` + strconv.Quote(translate.StopPrefix+sliceCapacity) + `
+  | .error .otherKey => "panic " ++ ` + strconv.Quote(translate.StopPrefix+otherKey) + `
   | x => showResult fmt x
 `
 
