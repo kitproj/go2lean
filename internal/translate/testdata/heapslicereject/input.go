@@ -65,9 +65,8 @@ func Longer(n *Node) int {
 //lean:trusted
 //lean:ensures true
 func Hidden(n *Node) int {
-	xs := make([]int, 9)
-	copy(xs, n.S[:cap(n.S)])
-	return xs[len(n.S)]
+	xs := append([]int(nil), n.S[:cap(n.S)]...)
+	return xs[len(xs)-1]
 }
 
 //lean:ensures true
