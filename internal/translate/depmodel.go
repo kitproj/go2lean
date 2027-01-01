@@ -579,6 +579,9 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			if dt.sentinels[obj] {
 				m.sentinels[obj.Name()] = dt.sentinelID(obj)
 			}
+			if id := dt.aliases[obj]; id != "" {
+				m.sentinels[obj.Name()] = id
+			}
 		}
 	}
 	m.stringErrors = map[string]bool{}

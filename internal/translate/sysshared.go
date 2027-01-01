@@ -30,8 +30,8 @@ import (
 // same cells.
 
 // sysLit gives the function of a system for a function literal that a go
-// statement starts. Its parameters are those of the literal, and then the
-// variables of the functions around it that it uses (sysCaptures).
+// statement starts or a local name calls. Its parameters are those of the
+// literal, then the variables it captures (sysCaptures).
 func (t *translator) sysLit(lit *ast.FuncLit) *ast.FuncDecl {
 	if fd, ok := t.sysLits[lit]; ok {
 		return fd
@@ -887,7 +887,7 @@ func (sf *sysFunc) spawn(lit *ast.FuncLit, at ast.Node) {
 	sf.emit(at, fmt.Sprintf(".spawn %d [%s]", sf.index[sf.t.sysLit(lit)], strings.Join(sf.captureArgs(lit, at), ", ")))
 }
 
-// captureArgs gives the arguments of a go of a function literal for the
+// captureArgs gives the arguments of a function literal for the
 // variables that the literal uses. A variable that is a cell gives its
 // address. Each other variable gives its value: so it must not change after
 // its declaration.
