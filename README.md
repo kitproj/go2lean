@@ -229,7 +229,7 @@ Supported:
 
 - a deferred function that calls `recover` ([the rules](docs/subset.md#recover))
 
-- recursion with `//lean:decreases`
+- recursion with `//lean:decreases`, also on `//lean:heap` nodes and with package variables that change
 
 - a function with no body (assembly) that is `//lean:trusted`, or that `//lean:trusted` functions call, also with a struct that holds slices (`//lean:same_pointers`, [the rules](docs/contracts.md))
 
@@ -239,7 +239,7 @@ Still to do:
 
 - a `//lean:may_block` function in a function literal, a `defer` or a `go` statement, behind an interface, or with recursion ([the rules](docs/subset.md#loops-that-need-not-end))
 
-- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input, use the heap or change package state ([#745](https://github.com/kitproj/go2lean/issues/745))
+- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input, unless they use the heap or package variables that change ([#745](https://github.com/kitproj/go2lean/issues/745))
 
 - in a contract, `s == nil` for a slice that is a parameter, a field or an element (in the code it is an input, with [exceptions](docs/subset.md))
 
