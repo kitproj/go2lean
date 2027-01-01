@@ -61,3 +61,47 @@ func TestStateAfterUnknown(t *testing.T) {
 		t.Errorf("%d calls of Less differ, want 12: %+v", less, r.Mismatches)
 	}
 }
+
+// TestStateOfClock runs a package that stores the clock in its state, which is not a
+// difference in a later call, and a function with a wrong model that does not read it:
+// its difference does not move to unknown (issue #866).
+func TestStateOfClock(t *testing.T) {
+	t.Parallel()
+	opts := Options{LeanDir: needLean(t), Cases: 12, Seed: 1}
+	r, err := Run("testdata/stateclock", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Mismatches)+len(r.Failed) != 0 {
+		t.Errorf("differences: %+v", r.Mismatches)
+	}
+	for _, f := range []string{"At", "Copied"} {
+		if !slices.ContainsFunc(r.Unknown, func(u Unknown) bool {
+			return u.Call == f+"()" && slices.Equal(u.Placeholders, []string{"the state after nowTime"})
+		}) {
+			t.Errorf("no call of %s has the clock in its state: %+v", f, r.Unknown)
+		}
+	}
+
+	opts.Defect = "lt-as-le"
+	r, err = Run("testdata/stateclock", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	less := 0
+	for _, m := range r.Mismatches {
+		if !strings.HasPrefix(m.Call, "Less(") {
+			t.Errorf("a difference in %+v", m)
+			continue
+		}
+		less++
+	}
+	if less == 0 {
+		t.Errorf("a wrong < in the model is no difference: %+v", r.Unknown)
+	}
+	for _, u := range r.Unknown {
+		if strings.HasPrefix(u.Call, "Less(") || strings.HasPrefix(u.Call, "Inc(") {
+			t.Errorf("%s reads nothing unknown: %+v", u.Call, u)
+		}
+	}
+}

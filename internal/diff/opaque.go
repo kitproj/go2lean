@@ -308,8 +308,11 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 	}
 	earlier := map[string][]string{}   // the placeholders of an equal call
 	earlierIn := map[string][]string{} // and the inputs that it read
-	// The placeholders of the calls that could write the state of the package
-	// since it was new: a value that the model does not know can be in it.
+	// The variables of the package that can have a value that the model does not
+	// know, since the state was new, and the placeholders of the calls that
+	// wrote them.
+	vars := stateVars(res, deps)
+	var unknown stateSet
 	var inState []string
 	for i, c := range calls {
 		r.Calls++
@@ -386,13 +389,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
 		}
 		if usesState := res.State && c.fn.Heap; usesState {
-			if kind == 1 && len(inState) > 0 && outcomeDiffers(g, l) {
-				// A panic on one side only stays a difference, as for a call
-				// that reaches the stand-in itself (issue #660). The calls that
-				// run again can have another state, so Run keeps it.
-				r.lateMismatches = append(r.lateMismatches, r.Mismatches[len(r.Mismatches)-1])
-			} else if kind == 1 && len(inState) > 0 {
-				// The model and Go can have other states here (issue #866).
+			use := vars[c.fn.Name]
+			late := use.used.meets(unknown)
+			if kind == 1 && late && !outcomeDiffers(g, l) {
+				// The model and Go can have other states here (issue #866). A
+				// panic on one side only stays a difference, as for a call that
+				// reaches the stand-in itself (issue #660).
 				r.Mismatches = r.Mismatches[:len(r.Mismatches)-1]
 				kind, r.afterUnknown = 2, true
 				for _, p := range inState {
@@ -400,16 +402,20 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 				}
 				r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l, afterState: true})
 			}
-			if len(ph) > 0 {
-				r.unknownState = append(r.unknownState, i)
-				for _, p := range ph {
-					if !strings.HasPrefix(p, "the state after ") {
-						inState = mergeNames(inState, []string{p})
+			if own := mergeNames(ph, in); late || len(own) > 0 {
+				// The call can write what it read.
+				unknown.add(use.written)
+				if use.written.some() {
+					r.unknownState = append(r.unknownState, i)
+					for _, p := range own {
+						if !strings.HasPrefix(p, "the state after ") {
+							inState = mergeNames(inState, []string{p})
+						}
 					}
 				}
 			}
 			if slices.Contains(r.restart, i) || abnormal(g) && abnormal(l) {
-				inState = nil
+				unknown, inState = stateSet{}, nil
 			}
 		}
 		if len(ph) > 0 && agree {
