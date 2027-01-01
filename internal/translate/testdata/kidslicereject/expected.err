@@ -30,3 +30,21 @@ input.go:86:55: unsupported: a write to memory that has a second name, n.kids[�
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:95:2: unsupported: a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:105:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:113:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:121:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:129:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:136:14: unsupported: a slice in a struct or a slice shares its memory
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:137:9: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:145:7: unsupported: a write to memory that has a second name, w[…].kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:153:2: unsupported: a write to memory that has a second name, w[…].kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:161:2: unsupported: a write to memory that has a second name, b.kids[…]: in Go the write is seen through both names, and the model writes only one of two copies (use one name, or copy the memory)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

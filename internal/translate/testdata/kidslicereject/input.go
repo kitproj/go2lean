@@ -95,3 +95,69 @@ func MapOf(a int) int {
 	v.sub[0].name = "long"
 	return len(m["a"].sub[0].name)
 }
+
+// A node that reaches itself through the slice (issue #1877).
+
+//lean:may_panic
+func CycleAppend() bool {
+	a := &N{k: 1}
+	b := &N{kids: []*N{a}}
+	a.kids = append(a.kids, b)
+	return len(a.kids[0].kids[0].kids) == 0
+}
+
+//lean:may_panic
+func CycleElement() bool {
+	a := &N{k: 1, kids: []*N{nil}}
+	b := &N{kids: []*N{a}}
+	a.kids[0] = b
+	return a.kids[0].kids[0].kids[0] == nil
+}
+
+//lean:may_panic
+func CycleSlice() bool {
+	a := &N{k: 1}
+	b := &N{kids: []*N{a}}
+	a.kids = b.kids
+	return len(a.kids[0].kids) == 0
+}
+
+//lean:may_panic
+func CycleLiteral() bool {
+	a := &N{k: 1}
+	b := &N{kids: []*N{a}}
+	a.kids = []*N{b}
+	return len(a.kids[0].kids[0].kids) == 0
+}
+
+//lean:may_panic
+func CycleValue() bool {
+	s := []V{{name: "a"}}
+	w := V{sub: s}
+	s[0] = w
+	return len(s[0].sub[0].sub) == 0
+}
+
+//lean:may_panic
+func CycleCopy() bool {
+	a := &N{kids: []*N{nil}}
+	w := []*N{&N{kids: []*N{a}}}
+	copy(a.kids, w)
+	return a.kids[0].kids[0].kids[0] == nil
+}
+
+//lean:may_panic
+func CycleSpread() bool {
+	a := &N{}
+	w := []*N{&N{kids: []*N{a}}}
+	a.kids = append(a.kids, w...)
+	return len(a.kids[0].kids[0].kids) == 0
+}
+
+//lean:may_panic
+func CycleSwap() bool {
+	a := &N{kids: []*N{nil}}
+	b := &N{kids: []*N{a}}
+	a.kids[0], b.kids[0] = b.kids[0], a.kids[0]
+	return a.kids[0] == nil || a.kids[0].kids[0] == nil
+}
