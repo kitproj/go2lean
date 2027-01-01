@@ -187,8 +187,16 @@ func TestMultiPkg(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Lean proved Next.refuted : ¬ Next.spec, by decide.") {
 		t.Errorf("refute ./regr.Next 4 = %d:\n%s", code, out)
 	}
+	out, code = go2lean("refute", "./typeuse.Mid", "typemid.M{N: 2}")
+	if !strings.Contains(out, "is not a counterexample") || !strings.Contains(out, "Go:   {{1 0} 2}") || !strings.Contains(out, "Lean: {{1 0} 2}") {
+		t.Errorf("refute ./typeuse.Mid = %d:\n%s", code, out)
+	}
+	out, code = go2lean("refute", "./typeskip.Hidden", "typebox.Hidden{B: 1}")
+	if code == 0 || !strings.Contains(out, "the Go test cannot write a value of the type typebox.Hidden") {
+		t.Errorf("refute ./typeskip.Hidden = %d:\n%s", code, out)
+	}
 	// run-diff does not make or build the models of the other packages.
-	pkgs := []string{"regs", "nest", "v2", "same", "anyq", "anyuse", "anynowrite", "anyinfield", "movesuse"}
+	pkgs := []string{"regs", "nest", "v2", "same", "anyq", "anyuse", "anynowrite", "anyinfield", "movesuse", "typeuse", "typeskip"}
 	build := []string{"build"}
 	for _, p := range pkgs {
 		if out, code := go2lean("gen", "./"+p); code != 0 {
@@ -209,8 +217,16 @@ func TestMultiPkg(t *testing.T) {
 		if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, ": 0 calls") {
 			t.Errorf("run-diff ./%s = %d:\n%s", p, code, out)
 		}
-		if skipped := strings.Contains(out, "skipped"); skipped != (p == "regs" || p == "anyq") {
+		if skipped := strings.Contains(out, "skipped"); skipped != (p == "regs" || p == "anyq" || p == "typeskip") {
 			t.Errorf("run-diff ./%s: skipped = %v:\n%s", p, skipped, out)
+		}
+		// 9 functions with types that the test can make, and 2 of 4.
+		if want := map[string]string{"typeuse": ": 72 calls,", "typeskip": ": 32 calls,"}[p]; !strings.Contains(out, want) {
+			t.Errorf("run-diff ./%s: want %q:\n%s", p, want, out)
+		}
+		if p == "typeskip" && (strings.Count(out, "the Go test cannot write a value of the type typebox.") != 2 ||
+			strings.Count(out, "the Lean side has no name for a type in typebox.Tag[") != 2) {
+			t.Errorf("run-diff ./typeskip: want two functions skipped with each reason:\n%s", out)
 		}
 	}
 

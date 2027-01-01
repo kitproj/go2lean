@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.14%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,7 +164,7 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
@@ -509,6 +509,8 @@ Supported:
 
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
 
+- [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
+
 - `io.ReadFull` (also into a part of a named array, including reads from the `crypto/rand.Reader` input)
 
 - `net.Interfaces` as an input with read-only fields
@@ -589,7 +591,7 @@ Supported:
 
 - `gen`, `check` and `refute` of one package translate the packages that it imports
 
-- `refute` and `run-diff` make and print the exported structs and named types of the packages that it imports directly, [with some exceptions](docs/subset.md)
+- `refute` and `run-diff` make and print the exported structs and named types of the other packages of the program, also instances of generic structs, [with some exceptions](docs/subset.md)
 
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
 
@@ -606,8 +608,6 @@ Supported:
 - a value whose `String` or `Error` method has an effect, in a call of another package that can [neither print nor keep it](docs/subset.md)
 
 Still to do:
-
-- `refute` and `run-diff` of a generic struct of another package, and of a struct that holds a type of a package that is not imported directly
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 

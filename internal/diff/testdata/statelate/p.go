@@ -33,3 +33,12 @@ func Panic(n int) int {
 	}
 	return total
 }
+
+// Less panics in a model whose < is <=.
+func Less(n int) int {
+	m := n
+	if m < n {
+		panic("comparison must fail")
+	}
+	return total
+}

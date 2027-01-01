@@ -85,6 +85,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf`, `log.Print`, `log.Println`, `log.Printf`, `w.Write(p)`, `io.Copy(w, r)`, `flag.Parse` | Output (`flag.Parse` can also exit: `//lean:may_panic`), as a statement (also `_, _ = …`). The model writes nothing and the proof does not depend on the text. `w.Write(p)`, `io.Copy(w, r)`, `fmt.Fprint`, `fmt.Fprintln` and `fmt.Fprintf` to an opaque writer have results and may panic (`//lean:may_panic`): see "Output is an effect" below. For the others the results (the count and the error) are not available. See "Input, output, exit and mutexes" below. |
 | `os.Exit`, `log.Fatal`, `log.Fatalf`, `log.Fatalln` | The program ends (`GoError.exit`). The contract needs `//lean:may_panic`. |
 | `os.Getenv`, `flag.String`, `flag.Int`, `flag.Bool`, `time.Now`, `os.Stdin`, `os.Stdout`, `os.Stderr` | Inputs that the model does not know (opaque values; `time.Now` has a new value at each call, see "The world of the inputs"). |
+| `runtime.Callers(skip, pc)` | Writes an unknown prefix of return addresses to a writable slice and returns the number written. |
 | `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
 | `os.Args`, `os.LookupEnv`, `syscall.Getenv`, `runtime.NumCPU`, `runtime.Version`, `os.Setenv`, `os.Unsetenv`, `os.Environ`, `flag.Args`, `flag.Arg`, `flag.NArg`, `flag.Duration`, `flag.StringVar`, `flag.IntVar`, `flag.BoolVar`, `flag.DurationVar` | The environment, the flags, the number of processors and the version of Go, as inputs (opaque values, the same for the whole run). A proof does not know that `runtime.NumCPU()` is positive. `flag.StringVar(&x, …)` and the others change the variable `x`. |
 | `flag.NewFlagSet`, `FlagSet.IntVar`, `BoolVar`, `StringVar`, bounded `Var`, `Parse`, `FlagSet.Name`, `Parsed`, `NFlag`, `NArg`, `Arg`, `Args`, `Lookup` nil tests and metadata | A read-only snapshot, and the registration and `Parse` of a local `ContinueOnError` set in one idiom. See “Local flag sets” below. |
@@ -655,6 +656,15 @@ Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
+
+**A node with two types (issue #1730).**
+A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
+The model has a store for each marked type, so a `*a` and a `*b` are never one node.
+If the first type has no mark, it is an error only if another place can have these fields too: a node of another marked type, or a part of a node or of a package-level variable (`(*b)(&p.in)`, `(*b)(&p.list[0])`).
+If `T` is a marked type of another package of the program, the error is at the `package` clause of the file with the conversion.
+A package that has the other place, and that imports a package with such a conversion, gets the error at its own `package` clause.
+A conversion to a pointer to a type with no mark, `(*alias)(p)`, is permitted there. Do not give a function the node and that pointer: a pointer to a type with no mark is a value in the model, as for two such pointers to one value.
+The same is true for a slice and a node that you make from an element of it, `f(xs, (*b)(&xs[0]))`.
 
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.
@@ -1611,8 +1621,16 @@ These models are in `lean/Go2Lean/Sys.lean`.
   They are `opaque` functions of the key or the name, so a proof cannot use a value, and the model gives the same value for the same name.
   This is true if the program does not change its environment or flags (`os.Setenv` does not change what `os.Getenv` gives: see "Files, the environment, flags, loggers and sync.Once").
   `time.Now()` is `nowTime` of a tick, an `opaque` value, so no proof can learn it (see "Time").
+- **Stack addresses.**
+  A direct `runtime.Callers(skip, pc)` takes a fresh input in `GoIO` for the return addresses after the requested skip.
+  The model copies at most `len(pc)` addresses into the writable destination and returns the number copied.
+  It preserves the length and all entries after that prefix, including the whole slice when the count is zero.
+  The proof cannot infer the call stack, the number of available frames or the identity of an address.
+  Use a qualified call, including with a renamed import.
+  An unqualified call through a dot import, a call in a function literal and a destination with unsupported aliases are rejected.
+  `runtime.CallersFrames` is outside this model.
 - **The world of the inputs** (issue #138).
-  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
+  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.Callers`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
   Go can give two values for two calls with the same arguments.
   Their models run in `GoIO`, which is `StateT World GoM`: the world counts the inputs that the program has read, each call takes a new tick, and its value is an `opaque` function of the tick and the arguments.
   So no proof can equate two calls. A function that calls an input, or a function of the program that does, runs in `GoIO` too; its contract is `⦃ fun _ => P ⦄ F args ⦃ fun result _ => Q ⦄`, which holds for each world at the call, and a loop invariant takes the world (`invariant done _w =>`), which no contract names.
@@ -2233,11 +2251,10 @@ def Next : (HeapM Mem) Int64 := do
   A struct with a `String` method is compared by its fields, as the model prints it.
   An `any` is compared by its dynamic type and the value in it: `example.com/m/a.Kind{int(1)}`.
   An exported struct or named type of another package of the module that the package imports, in a parameter, a result or a field, is made and printed as one of the package (issue #146), and a literal for `refute` can name the types of the packages that the file of the function imports, or else another file of the package (`Pair{A: shapes.Box{W: 2}}`, `shapes.Kind(3)`).
-  A type that is an exception makes the Lean or the Go side of the test fail to compile: in `run-diff` for the whole package, in `refute` only if the function has the type.
-  The exceptions are:
-  - a parameter or a result with a struct that holds a struct of a package that the package under test does not import itself;
-  - a parameter that is a struct of another package with an unexported field (Go cannot write it), or a type of an `internal` package that the package under test cannot import;
-  - an instance of a generic struct of another package. As a field of a struct it fails earlier: the generated model does not build, since the generic struct has no `Repr` and `DecidableEq` there.
+  So is an instance of a generic struct (`gen.Box[int]`), and a struct that holds one of a package that the package under test does not import itself.
+  The exceptions are parameters that the Go test cannot write: a struct of another package with an unexported field, and a type of an `internal` package that the package under test cannot import.
+  Another exception, also for a result, is an instance with a type argument that the Lean side has no type for, such as a pointer or a function (`gen.Tag[*T]`).
+  `run-diff` skips a function with one, says why, and tests the others; `refute` gives the reason as an error.
 - `refute` makes and builds the models of the packages that the package imports. `run-diff` does not: it uses the ones that `gen`, `check` or `refute` made and `lake build` built. After a change of an imported package, run `go2lean check` first, or `run-diff` compares the new Go code with the old model of that package.
 - A bounded quantifier in a contract (`0 <= i && i < len(xs) && …`, or `… ==> …` for `forall`) is decidable by `refute` (issue #149).
 
@@ -2336,6 +2353,11 @@ The translator knows:
 - a function that calls itself, with a measure that can read the nodes (see "Recursion").
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
+
+**A `range` over a slice or a map of a node (issue #1754).** Go reads each element from the node at its pass, and the model from a copy before the loop.
+So the body of `for _, x := range p.s` must not write what the loop reads later. It is an error to write an element of the field `s` of a node, through `p` or another pointer, or to call a function that writes the field `s` of a node.
+The body can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
+Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at its pass in the model too.
 
 **The body of a trusted function** (issues #891, #892). The contract of a `//lean:trusted` function is an axiom, with the default frame (below) in it: what the function does not change is the same after the call. go2lean does not translate the body. It reads it, and the bodies of the functions of the program that the body can run, to find what they can change:
 

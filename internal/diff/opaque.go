@@ -384,7 +384,12 @@ func (r *Report) compare(leanDir string, res *translate.Result, deps []depModel,
 			r.Unknown = append(r.Unknown, Unknown{Call: name, Placeholders: ph, Go: g, Lean: l})
 		}
 		if usesState := res.State && c.fn.Heap; usesState {
-			if kind == 1 && len(inState) > 0 {
+			if kind == 1 && len(inState) > 0 && outcomeDiffers(g, l) {
+				// A panic on one side only stays a difference, as for a call
+				// that reaches the stand-in itself (issue #660). The calls that
+				// run again can have another state, so Run keeps it.
+				r.lateMismatches = append(r.lateMismatches, r.Mismatches[len(r.Mismatches)-1])
+			} else if kind == 1 && len(inState) > 0 {
 				// The model and Go can have other states here (issue #866).
 				r.Mismatches = r.Mismatches[:len(r.Mismatches)-1]
 				kind, r.afterUnknown = 2, true
@@ -958,7 +963,7 @@ func recursionStop(ph []string) bool {
 // one (issue #673).
 var inputPlaceholders = map[string]bool{
 	"ioError": true, "fileBytes": true, "statInfo": true, "getwdText": true, "uidAt": true, "gidAt": true,
-	"globNames": true, "lookPathText": true, "stackText": true, "tempDirText": true,
+	"globNames": true, "lookPathText": true, "stackText": true, "callerPCs": true, "tempDirText": true,
 	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
 	"flagNamesAt": true, "nowTime": true, "sinceValue": true, "untilValue": true,
 	"writerStop": true, "writerCount": true, "writerError": true,

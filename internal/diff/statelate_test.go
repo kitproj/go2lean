@@ -20,8 +20,8 @@ func TestStateAfterUnknown(t *testing.T) {
 	if len(r.Mismatches)+len(r.Failed) != 0 {
 		t.Errorf("differences: %+v", r.Mismatches)
 	}
-	if r.Calls != 6*12 {
-		t.Errorf("%d calls, want %d", r.Calls, 6*12)
+	if r.Calls != 7*12 {
+		t.Errorf("%d calls, want %d", r.Calls, 7*12)
 	}
 	late := 0
 	for _, u := range r.Unknown {
@@ -45,9 +45,17 @@ func TestStateAfterUnknown(t *testing.T) {
 	if len(r.Mismatches) == 0 {
 		t.Errorf("a wrong < in the model is no difference: %+v", r.Unknown)
 	}
+	less := 0
 	for _, m := range r.Mismatches {
+		if strings.HasPrefix(m.Call, "Less(") && m.Lean == "panic" {
+			less++ // each one, also after a call of Erf
+			continue
+		}
 		if !strings.HasPrefix(m.Call, "Below(") && !strings.HasPrefix(m.Call, "Panic(") {
 			t.Errorf("a difference in %+v", m)
 		}
+	}
+	if less != 12 {
+		t.Errorf("%d calls of Less differ, want 12: %+v", less, r.Mismatches)
 	}
 }

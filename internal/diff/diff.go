@@ -83,6 +83,9 @@ type Report struct {
 	// another result than Go's (issue #866).
 	restart, unknownState []int
 	afterUnknown          bool
+	// lateMismatches are the Mismatches where only one side panics, after a call
+	// of unknownState.
+	lateMismatches []Mismatch
 }
 
 // Run tests the package in dir.
@@ -213,7 +216,7 @@ func Run(dir string, opts Options) (*Report, error) {
 		// that the later calls have a result to compare. The report keeps the
 		// calls that differed: nothing tells if the model wrote the rest of
 		// the state as Go did.
-		restart := rep.unknownState
+		restart, lateMismatches := rep.unknownState, rep.lateMismatches
 		var late []Unknown
 		for _, u := range rep.Unknown {
 			if u.afterState {
@@ -225,6 +228,11 @@ func Run(dir string, opts Options) (*Report, error) {
 			return nil, err
 		}
 		rep.Unknown = append(rep.Unknown, late...)
+		for _, m := range lateMismatches {
+			if !slices.Contains(rep.Mismatches, m) {
+				rep.Mismatches = append(rep.Mismatches, m)
+			}
+		}
 	}
 	return rep, nil
 }
@@ -251,7 +259,7 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 	for _, c := range res.Any {
 		// Only the types that the test can make: a struct with a pointer
 		// field has no inputs, and one with no Lean name has no literal.
-		if leanPrints(c.Type) {
+		if leanPrints(c.Type) && goMakes(c.Type) {
 			anyCases = append(anyCases, c)
 		}
 	}
@@ -291,11 +299,21 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 				ok = false
 			}
 		}
-		if !ok || fn.Trusted || printsNoErrorText(fn) {
+		if !ok || fn.Trusted {
 			skipped = append(skipped, fn.Name)
 			if why := skipReason(fn); why != "" {
-				reasons[fn.Name] = why
+				reasons[fn.Name] = "the test cannot make a heap for its pointers: " + why
 			}
+			continue
+		}
+		if printsNoErrorText(fn) {
+			skipped = append(skipped, fn.Name)
+			reasons[fn.Name] = "it gives a value of an error type that the model leaves out as an error, so the model has no text for it"
+			continue
+		}
+		if why := depTypeWhy(fn); why != "" {
+			skipped = append(skipped, fn.Name)
+			reasons[fn.Name] = why
 			continue
 		}
 		_, _, heap := heapPtrs(fn)
@@ -1075,12 +1093,12 @@ func leanTypeName(t types.Type) string {
 	if st, ok := types.Unalias(t).(*types.Struct); ok && st.NumFields() == 0 {
 		return "Unit" // struct{}
 	}
-	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() == testPkg && n.TypeArgs().Len() == 0 {
-		return translate.LeanName(n.Obj().Name())
+	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() == testPkg {
+		return instanceOf(n, translate.LeanName(n.Obj().Name()))
 	}
 	if n, ok := types.Unalias(t).(*types.Named); ok {
 		if name := depNamed(n); name != "" {
-			return name
+			return instanceOf(n, name)
 		}
 	}
 	return types.TypeString(t, messageQualifier)
@@ -1332,7 +1350,7 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 			shown[i] = "go2leanShow(" + s + ")"
 			continue
 		}
-		if hidesString(shownTypes[i], fn.Obj.Pkg()) || showsAny(shownTypes[i], map[types.Type]bool{}) {
+		if showsPlain(shownTypes[i], fn.Obj.Pkg()) {
 			// Through the address: reflect.ValueOf of an any gives the value in it.
 			shown[i] = "go2leanPlain(reflect.ValueOf(&" + s + ").Elem())"
 			continue
@@ -1378,6 +1396,18 @@ func goCall(fn translate.Func, args []value, holds []string, scn *heapScenario) 
 	}
 	b.WriteString("\t\t_ = 0\n")
 	return strings.Replace(b.String(), "\t\t_ = 0\n", "", 1)
+}
+
+// showsPlain tells if goCall prints a value of type t, in a call of a function of pkg, with
+// go2leanPlain.
+func showsPlain(t types.Type, pkg *types.Package) bool {
+	return hidesString(t, pkg) || showsAny(t, map[types.Type]bool{})
+}
+
+// convertsStruct tells if goCall prints a result of type t with a conversion to the struct
+// type of t, which the Go test then has to write.
+func convertsStruct(t types.Type, pkg *types.Package) bool {
+	return !showsState(t) && !showsPlain(t, pkg) && plainStruct(t) != ""
 }
 
 // leanResult is showResult, which also gives the name of a recursive call
@@ -1689,13 +1719,10 @@ func printsError(t types.Type) bool {
 	return types.Implements(t, types.Universe.Lookup("error").Type().Underlying().(*types.Interface))
 }
 
-func leanShowInstance(s *types.TypeName) string {
-	return leanShowInstanceAs(s, translate.LeanName(s.Name()))
-}
-
-// leanShowInstanceAs is leanShowInstance with the Lean name of the type.
-func leanShowInstanceAs(s *types.TypeName, name string) string {
-	st := s.Type().Underlying().(*types.Struct)
+// leanShowInstanceAs gives the instance that prints the struct ty, whose Lean name is name, as
+// fmt does: {v1 v2}.
+func leanShowInstanceAs(ty types.Type, name string) string {
+	st := ty.Underlying().(*types.Struct)
 	var parts []string
 	for i := 0; i < st.NumFields(); i++ {
 		parts = append(parts, "goShow x."+translate.LeanFieldName(st.Field(i).Name()))
@@ -1704,7 +1731,7 @@ func leanShowInstanceAs(s *types.TypeName, name string) string {
 	if len(parts) > 0 {
 		body = `"{" ++ " ".intercalate [` + strings.Join(parts, ", ") + `] ++ "}"`
 	}
-	if printsError(s.Type()) {
+	if printsError(ty) {
 		// fmt prints a value of an error type with its Error method.
 		body = "goShow (Err.textOf (toErr x))"
 	}
@@ -1822,7 +1849,7 @@ func (r *Report) Print(w io.Writer, dir string) {
 	sort.Strings(r.Skipped)
 	for _, s := range r.Skipped {
 		if why := r.SkipReasons[s]; why != "" {
-			fmt.Fprintf(w, "  skipped %s: the test cannot make a heap for its pointers: %s\n", s, why)
+			fmt.Fprintf(w, "  skipped %s: %s\n", s, why)
 			continue
 		}
 		fmt.Fprintf(w, "  skipped %s: the test cannot make inputs of its types or print its results\n", s)
