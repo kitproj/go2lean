@@ -1930,7 +1930,8 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
 - **In-out calls in an expression.** A call of `copy`, or of a function of the program that writes an argument, or locks a mutex of it, and has one result can be a part of a condition of an `if`, the tag of a `switch`, a `return`, the right side of an assignment, a `var` or an argument of a call (`if s.Pop() > 1`, `switch n.getPhase()`, `f(n.getPhase(), n.Kind)`).
   The model makes the call before the statement, so it is an error if Go does not always make it (the right side of `&&` or `||`), if another call is before it in the statement (also in a target: `a[f(k)] = 1 + s.Pop()`), or if the statement also uses a variable that can have the memory that the call writes (`x + bump(&x)`: Go does not say which is first).
   The last rule does not count for a function that only locks a mutex: with no data race, a read of the statement gives the same value before the lock and after it.
-  The condition of a `for`, a `case`, a function literal, a recursive function, and a function that uses the heap or a variable of the package that changes are errors too.
+  The condition of a `for`, a `case`, a function literal and a recursive function are errors too.
+  In a function that uses the heap or a variable of the package that changes (`return r.NewRoute().Name(s)`, #1566), so is a call that writes a place in a node or in such a variable (`1 + copy(n.S, xs)`), and a read of a field or a variable in a statement with a call that writes it (`n.N + r.inc(n)`).
   Give the result to a variable in a statement of its own.
 
 ## Math/big
