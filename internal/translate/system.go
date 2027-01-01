@@ -1934,7 +1934,7 @@ func (sf *sysFunc) nilOf(ty types.Type, at ast.Node) string {
 	if _, ok := ty.Underlying().(*types.Chan); ok {
 		return "(.lit (-1))"
 	}
-	if p, ok := types.Unalias(ty).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem())) {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem()) || isLogger(p.Elem())) {
 		return "(.lit 0)"
 	}
 	if sysVal(ty) {
@@ -1986,6 +1986,9 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 		return
 	}
 	if _, ok := sf.textCall(c, true); ok {
+		return
+	}
+	if _, ok := sf.loggerCall(c, true); ok {
 		return
 	}
 	if sf.cancelValue(c.Fun) {
@@ -2097,6 +2100,9 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return r
 		}
 		if r, ok := sf.textCall(e, false); ok {
+			return r
+		}
+		if r, ok := sf.loggerCall(e, false); ok {
 			return r
 		}
 		if !sf.cloneCall(e) && sf.libraryCall(e) {

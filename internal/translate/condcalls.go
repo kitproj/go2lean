@@ -59,7 +59,8 @@ func (s *condSplitter) lazy(e ast.Expr) bool {
 	return false
 }
 
-// uses tells if e uses a variable that can hold memory, or one of x.
+// uses tells if e uses a variable that a call in x can write: one that can hold memory, a
+// package-level variable, or one of x.
 func (s *condSplitter) uses(e, x ast.Expr) bool {
 	vars := func(e ast.Expr, is func(v *types.Var) bool) (found bool) {
 		ast.Inspect(e, func(n ast.Node) bool {
@@ -73,7 +74,7 @@ func (s *condSplitter) uses(e, x ast.Expr) bool {
 		return found
 	}
 	return vars(e, func(v *types.Var) bool {
-		return mayHold(v.Type()) || vars(x, func(w *types.Var) bool { return v == w })
+		return mayHold(v.Type()) || v.Parent() == s.t.pkg.Scope() || vars(x, func(w *types.Var) bool { return v == w })
 	})
 }
 
@@ -92,13 +93,28 @@ func (s *condSplitter) list(list []ast.Stmt) []ast.Stmt {
 }
 
 func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
+	// The statement before the condition of an if or the tag of a switch: if it becomes more
+	// than one, they go before the if, in a block for their variables.
+	var init *ast.Stmt
+	switch st := st.(type) {
+	case *ast.IfStmt:
+		init = &st.Init
+	case *ast.SwitchStmt:
+		init = &st.Init
+	case *ast.TypeSwitchStmt:
+		init = &st.Init
+	}
+	if init != nil && *init != nil {
+		if l := s.stmt(*init); len(l) > 1 {
+			*init = nil
+			return []ast.Stmt{&ast.BlockStmt{Lbrace: st.Pos(), List: append(l, s.stmt(st)...), Rbrace: st.End()}}
+		}
+	}
 	switch st := st.(type) {
 	case *ast.BlockStmt:
 		s.block(st)
 	case *ast.LabeledStmt:
-		if l := s.stmt(st.Stmt); len(l) == 1 {
-			st.Stmt = l[0]
-		}
+		st.Stmt = one(s.stmt(st.Stmt), st.Stmt)
 	case *ast.SwitchStmt:
 		s.clauses(st.Body)
 	case *ast.TypeSwitchStmt:
@@ -115,11 +131,7 @@ func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
 	case *ast.IfStmt:
 		s.block(st.Body)
 		if st.Else != nil {
-			if l := s.stmt(st.Else); len(l) == 1 {
-				st.Else = l[0]
-			} else {
-				st.Else = &ast.BlockStmt{Lbrace: st.Else.Pos(), List: l, Rbrace: st.Else.End()}
-			}
+			st.Else = one(s.stmt(st.Else), st.Else)
 		}
 		if !s.lazy(st.Cond) {
 			break
@@ -143,6 +155,9 @@ func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
 			return append(s.value(&st.Results[0]), st)
 		}
 	case *ast.AssignStmt:
+		if l := s.tuple(st); l != nil {
+			return l
+		}
 		if len(st.Lhs) == 1 && len(st.Rhs) == 1 && s.lazy(st.Rhs[0]) {
 			if _, ok := ast.Unparen(st.Lhs[0]).(*ast.Ident); ok {
 				return append(s.value(&st.Rhs[0]), st)
@@ -150,6 +165,14 @@ func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
 		}
 	}
 	return []ast.Stmt{st}
+}
+
+// one gives the statements list, made of st, as one statement.
+func one(list []ast.Stmt, st ast.Stmt) ast.Stmt {
+	if len(list) == 1 {
+		return list[0]
+	}
+	return &ast.BlockStmt{Lbrace: st.Pos(), List: list, Rbrace: st.End()}
 }
 
 func (s *condSplitter) clauses(b *ast.BlockStmt) {

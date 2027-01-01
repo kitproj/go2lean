@@ -22,8 +22,7 @@ func newList[V any]() *list[V] { return new(list[V]).init() }
 func zero[V any]() *list[V] { return &list[V]{} }
 
 func (l *list[V]) init() *list[V] {
-	l.root.next = &l.root
-	l.root.prev = &l.root
+	l.root.next, l.root.prev = &l.root, &l.root
 	l.len = 0
 	return l
 }
@@ -131,6 +130,7 @@ func (s *span) move(d int) {
 	p := &s.from
 	p.x += d
 	s.to.x = p.x + s.to.y
+	s.from.y, s.to.y = s.to.y, s.from.y+1
 }
 
 // Span has two nodes in one.
