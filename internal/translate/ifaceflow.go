@@ -31,7 +31,8 @@ import (
 // Two conversions are not at a place with the name of the interface:
 //   - the conversion to a type parameter that has the interface as its type argument, as in
 //     to[D](x), where the generic function gives x.(T). go2lean does not look into the generic
-//     code of another package, so each one counts, but for the packages of passesArgs;
+//     code of the library and of another module, so each one counts there, but for the packages
+//     of passesArgs;
 //   - a write of the library through the pointer to a variable, as in errors.As(err, &d): a *D
 //     that goes to an interface counts.
 //
@@ -45,12 +46,7 @@ import (
 // noCase finds a conversion to the interface it in code that is left out of the model, or in
 // a //lean:trusted function, that can give a value with no case. It gives nil if there is none.
 func (t *translator) noCase(it *types.TypeName) *ifaceConv {
-	if t.ifaceConvs == nil {
-		t.ifaceConvs = map[*types.TypeName][]ifaceConv{}
-		t.ifaceParams = map[*types.TypeParam]bool{}
-		t.findIfaceConvs()
-		t.findArgConvs()
-	}
+	t.findConvs()
 	seen := map[*types.TypeName]bool{}
 	var find func(it *types.TypeName) *ifaceConv
 	find = func(it *types.TypeName) *ifaceConv {
@@ -73,6 +69,40 @@ func (t *translator) noCase(it *types.TypeName) *ifaceConv {
 		return nil
 	}
 	return find(it)
+}
+
+// findConvs fills ifaceConvs and ifaceParams once.
+func (t *translator) findConvs() {
+	if t.ifaceConvs != nil {
+		return
+	}
+	t.ifaceConvs = map[*types.TypeName][]ifaceConv{}
+	t.ifaceParams = map[*types.TypeParam]bool{}
+	t.findIfaceConvs()
+	t.findArgConvs()
+}
+
+// ifaceParamKeys gives the type parameters of the package to which its code converts a value,
+// by typeParamKey, for the packages that import it.
+func (t *translator) ifaceParamKeys() map[string]bool {
+	t.findConvs()
+	out := map[string]bool{}
+	add := func(tps *types.TypeParamList, owner string) {
+		for i := range tps.Len() {
+			if t.ifaceParams[tps.At(i)] {
+				out[typeParamKey(owner, i)] = true
+			}
+		}
+	}
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) { add(fn.Type().(*types.Signature).TypeParams(), funcKey(fn)) })
+	for _, name := range t.pkg.Scope().Names() {
+		if tn, ok := t.pkg.Scope().Lookup(name).(*types.TypeName); ok {
+			if n, ok := tn.Type().(*types.Named); ok {
+				add(n.TypeParams(), name)
+			}
+		}
+	}
+	return out
 }
 
 // An ifaceConv is a conversion of a value of type from to an interface.
@@ -128,24 +158,31 @@ func (t *translator) findArgConvs() {
 		sig := fn.Type().(*types.Signature)
 		if n := recvNamed(sig); n != nil {
 			for i := range sig.RecvTypeParams().Len() {
-				pairs = append(pairs, typeArgPair{sig.RecvTypeParams().At(i), n.Origin().TypeParams().At(i), fd.Name})
+				pairs = append(pairs, typeArgPair{sig.RecvTypeParams().At(i), "", n.Origin().TypeParams().At(i), fd.Name})
 			}
 		}
 	})
-	made := func(tp *types.TypeParam) bool {
-		p := tp.Obj().Pkg()
-		return t.ifaceParams[tp] || p != nil && p != t.pkg && !passesArgs[p.Path()]
+	made := func(a typeArgPair) bool {
+		p := a.tp.Obj().Pkg()
+		if t.ifaceParams[a.tp] || p == nil || p == t.pkg {
+			return t.ifaceParams[a.tp]
+		}
+		if t.isDep(p) {
+			params := t.depModelOfPkg(p).ifaceParams
+			return params == nil || params[a.key]
+		}
+		return !passesArgs[p.Path()]
 	}
 	for changed := true; changed; {
 		changed = false
 		for _, p := range pairs {
-			if tp, ok := types.Unalias(p.ty).(*types.TypeParam); ok && made(p.tp) && !t.ifaceParams[tp] {
+			if tp, ok := types.Unalias(p.ty).(*types.TypeParam); ok && made(p) && !t.ifaceParams[tp] {
 				t.ifaceParams[tp], changed = true, true
 			}
 		}
 	}
 	for _, p := range pairs {
-		if it := ifaceName(p.ty); it != nil && t.closedName(it) && made(p.tp) {
+		if it := ifaceName(p.ty); it != nil && t.closedName(it) && made(p) {
 			t.ifaceConvs[it] = append(t.ifaceConvs[it], ifaceConv{types.NewInterfaceType(nil, nil), p.at})
 		}
 	}
