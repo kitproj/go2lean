@@ -533,6 +533,10 @@ func (sf *sysFunc) invariants() []sysInvariant {
 			t.errorf(d.pos, "//lean:always: %s (a condition is over the variables of the top level of the function body)", msg)
 			continue
 		}
+		if t.inner.uses(info) {
+			t.errorf(d.pos, "//lean:always cannot have a //lean:heap node that is a field of another node")
+			continue
+		}
 		if b, ok := info.Types[e].Type.Underlying().(*types.Basic); !ok || b.Info()&types.IsBoolean == 0 {
 			t.errorf(d.pos, "//lean:always needs a condition")
 			continue
