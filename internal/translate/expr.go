@@ -1132,6 +1132,7 @@ func (f *funcCtx) dropPacked(term string, c *ast.CallExpr, fn *types.Func) strin
 // with s...: then that slice is the parameter. subst, if not nil, gives the
 // type of a parameter in an instance of a generic function.
 func (f *funcCtx) callArgs(c *ast.CallExpr, sig *types.Signature, subst func(types.Type) types.Type) string {
+	f.t.checkPromotedCall(c)
 	t := f.t
 	params := sig.Params()
 	ptype := func(i int) types.Type {

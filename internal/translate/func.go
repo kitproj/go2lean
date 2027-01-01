@@ -846,6 +846,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 // deferred call of fn. As in a call (callArgs), each has the type of its
 // parameter, and the arguments of a ... parameter are one slice.
 func (f *funcCtx) deferArgs(call *ast.CallExpr, fn *types.Func) []string {
+	f.t.checkPromotedCall(call)
 	t := f.t
 	var out []string
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Type().(*types.Signature).Recv() != nil {
