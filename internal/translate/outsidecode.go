@@ -471,8 +471,8 @@ func (b *outsideBody) bodyUse() (runs, gives bool) {
 // caller, after findHeap found these functions. Such a function reads an input: what the method
 // writes is not known.
 func (t *translator) findOutsideCalls(funcs []*ast.FuncDecl) {
-	t.outsideCalls = map[*ast.CallExpr]bool{}
-	inputs := false
+	t.outsideCalls, t.unseenCalls = map[*ast.CallExpr]bool{}, map[*ast.CallExpr]bool{}
+	inputs := t.findUnseenCalls(funcs)
 	for _, fd := range funcs {
 		if fd.Body == nil || !t.heapFuncs[t.funcObj(fd)] || docHas(fd.Doc, "//lean:trusted") {
 			continue
@@ -494,15 +494,73 @@ func (t *translator) findOutsideCalls(funcs []*ast.FuncDecl) {
 	}
 }
 
+// findUnseenCalls finds the calls of a function value that go2lean does not see (unseencode.go) in
+// the functions of the heap, as findOutsideCalls does for the methods of the caller. It tells if
+// there is one. checkUnseenCode rejects the forms that are not here.
+func (t *translator) findUnseenCalls(funcs []*ast.FuncDecl) (found bool) {
+	for _, fd := range funcs {
+		fn := t.funcObj(fd)
+		if fd.Body == nil || !t.heapFuncs[fn] || docHas(fd.Doc, "//lean:trusted") {
+			continue
+		}
+		b := t.newCodeBody(fn, fd.Type, fd.Body)
+		b.noTypeParams = true
+		b.run(func(n ast.Node, u codeUse) {
+			if c, ok := n.(*ast.CallExpr); ok && (u.open || len(u.params) > 0) && t.unseenCallOK(c) {
+				t.outsideCalls[c], t.unseenCalls[c], t.inputs[fn], found = true, true, true, true
+			}
+		})
+	}
+	return found
+}
+
+// unseenCallOK tells if the model can have the call c of a function value that go2lean does not
+// see. The function gets no memory that it could write or keep, and gives none: a result could
+// be a slice of a node. An argument of a type parameter or an any is one as for a function with
+// no state.
+func (t *translator) unseenCallOK(c *ast.CallExpr) bool {
+	sig := t.funcValueSig(c)
+	if sig == nil {
+		return false
+	}
+	if _, isLit := ast.Unparen(c.Fun).(*ast.FuncLit); isLit {
+		return false // its body runs here
+	}
+	for p := range sig.Params().Variables() {
+		iface, isIface := p.Type().Underlying().(*types.Interface)
+		if mayShare(p.Type()) && !isTypeParam(p.Type()) && !(isIface && iface.Empty()) || holdsFuncOnly(p.Type()) {
+			return false
+		}
+	}
+	for r := range sig.Results().Variables() {
+		if mayShare(r.Type()) || holdsFuncOnly(r.Type()) {
+			return false
+		}
+	}
+	return true
+}
+
+// outsideName gives the Lean function for the call c of outsideCalls.
+func (t *translator) outsideName(c *ast.CallExpr) string {
+	if t.unseenCalls[c] {
+		return "Heap.outsideResult"
+	}
+	return "Heap.outside"
+}
+
 // checkOutsideCalls rejects a call of outsideCalls in a place where the model cannot take the
 // state as unknown after it.
 func (t *translator) checkOutsideCalls(fd *ast.FuncDecl) {
 	if fd.Body == nil || len(t.outsideCalls) == 0 {
 		return
 	}
-	const what = "a call that can run a method of a value of the caller, in a function that uses the heap or a package-level variable that changes"
-	reject := func(n ast.Node, where, fix string) {
-		t.unsupportedFix(n, what+", "+where, what+", "+where+": the method can write them, and the model takes them as unknown only after a call in the body (issue #1161)", fix)
+	const in = ", in a function that uses the heap or a package-level variable that changes, "
+	reject := func(c *ast.CallExpr, n ast.Node, where, fix string) {
+		what, writer, issue := "a call that can run a method of a value of the caller", "method", "1161"
+		if t.unseenCalls[c] {
+			what, writer, issue = "a call of a function value that go2lean does not see", "function", "1566"
+		}
+		t.unsupportedFix(n, what+in+where, what+in+where+": the "+writer+" can write them, and the model takes them as unknown only after a call in the body (issue #"+issue+")", fix)
 	}
 	var stack []ast.Node
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
@@ -516,19 +574,19 @@ func (t *translator) checkOutsideCalls(fd *ast.FuncDecl) {
 			return true
 		}
 		if slices.ContainsFunc(stack, func(n ast.Node) bool { _, lit := n.(*ast.FuncLit); return lit }) {
-			reject(c, "in a function literal", "Make the call in the function itself.")
+			reject(c, c, "in a function literal", "Make the call in the function itself.")
 			return true
 		}
 		if len(stack) > 1 {
 			switch stack[len(stack)-2].(type) {
 			case *ast.DeferStmt, *ast.GoStmt:
-				reject(c, "in a defer or a go statement", "Make the call before each return.")
+				reject(c, c, "in a defer or a go statement", "Make the call before each return.")
 				return true
 			}
 		}
 		for _, a := range t.inoutArgs(c) {
 			if tn, _ := t.heapWriteTarget(withoutAddr(a)); tn != nil || t.stateRoot(withoutAddr(a)) != nil {
-				reject(a, "with memory of them as an argument that it writes", "Give the call a variable of the function, and assign it after the call.")
+				reject(c, a, "with memory of them as an argument that it writes", "Give the call a variable of the function, and assign it after the call.")
 			}
 		}
 		return true
@@ -538,6 +596,7 @@ func (t *translator) checkOutsideCalls(fd *ast.FuncDecl) {
 // unknownEffect is the effect of code that go2lean does not see: a write of all of the state.
 func (t *translator) unknownEffect() *heapEffect {
 	e := newHeapEffect()
+	e.open = true
 	for _, tn := range t.markedTypes() {
 		e.write(tn, "*")
 		e.allocs[tn] = true

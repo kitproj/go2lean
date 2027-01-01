@@ -346,6 +346,26 @@ func TestRecursionProof(t *testing.T) {
 	}
 }
 
+// A function of the heap calls a function value that go2lean does not see (#1566): the model
+// runs it as Go does.
+func TestUnseenResult(t *testing.T) {
+	t.Parallel()
+	const cases = 60
+	r, err := Run(filepath.Join("testdata", "unseenresult"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Calls != 4*cases || len(r.Failed)+len(r.Mismatches)+len(r.Unknown) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+}
+
+// For a proof, the result of the function value and the state after the call are unknown.
+func TestUnseenResultProof(t *testing.T) {
+	t.Parallel()
+	recursionProof(t, "unseenresultproof", []string{"BadField", "BadGeneric", "BadGenericError", "BadGenericTwo", "BadPanic", "BadResult", "BadState", "BadTwice"})
+}
+
 // recursionProof checks that the default proofs of the functions want of the package fail, and
 // that all the others build.
 func recursionProof(t *testing.T, pkg string, want []string) {
