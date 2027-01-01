@@ -213,4 +213,58 @@ abbrev Not.spec : Prop :=
   ∀ (t : (Option Iter)) (k : Int64),
     ⦃ (((t ≠ none) ∧ (((t.getD default).i.toInt) = 0)) ∧ (0 ≤ k.toInt)) ∧ (k.toInt < 9) ⦄ Not t k ⦃ fun (result, t') => result.toInt ≤ k.toInt ⦄
 
+/-- `func Other(t *Iter, u *Iter) int` (input.go:119) -/
+def Other (t : (Option Iter)) (u : (Option Iter)) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let r ← Iter.Next t_1
+  t_1 := r.2
+  if r.1 then
+    if ((← Ptr.get u).i) = 1 then
+      return (1, t_1)
+  return (0, t_1)
+
+/-- The contract of `Other`. -/
+abbrev Other.spec : Prop :=
+  ∀ (t : (Option Iter)) (u : (Option Iter)),
+    ⦃ (((t ≠ none) ∧ (u ≠ none)) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Other t u ⦃ fun _ => True ⦄
+
+/-- `func Inside(t *Iter, ks []int) int` (input.go:129) -/
+def Inside (t : (Option Iter)) (ks : (Slice Int64)) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut n : Int64 := 0
+  let n_1 := ks.len
+  let mut i : Int64 := 0
+  while i < n_1
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_1.toInt) ∧
+        ((ks.size : Int) = n_1.toInt) ∧
+        (((t_1 ≠ none) ∧ (0 ≤ ((t_1.getD default).i.toInt))) ∧ (((t_1.getD default).i.toInt) ≤ (((t_1.getD default).xs).size : Int))) ∧
+        (done → ¬ i < n_1)
+    decreasing (n_1.toInt - i.toInt).toNat
+  do
+    let k : Int64 := (← ks.get i)
+    i := i + 1
+    if k > 3 then
+      if k > 5 then
+        let z : Int64 := k % (7 : Int64)
+        let mut cond : Bool := decide (z > 2)
+        if !cond then
+          let r ← Iter.Next t_1
+          t_1 := r.2
+          cond := r.1
+        if cond then
+          n := z
+    else
+      if k > 1 then
+        let r_1 ← Iter.Next t_1
+        t_1 := r_1.2
+        if r_1.1 then
+          n := k
+  return (n, t_1)
+
+/-- The contract of `Inside`. -/
+abbrev Inside.spec : Prop :=
+  ∀ (t : (Option Iter)) (ks : (Slice Int64)),
+    ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Inside t ks ⦃ fun _ => True ⦄
+
 end condcalls

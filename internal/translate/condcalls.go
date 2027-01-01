@@ -29,7 +29,7 @@ type condSplitter struct {
 func (t *translator) splitConds(funcs []*ast.FuncDecl) {
 	s := &condSplitter{t}
 	for _, fd := range funcs {
-		if fd.Body != nil && !docHas(fd.Doc, "//lean:trusted") {
+		if fd.Body != nil {
 			s.block(fd.Body)
 		}
 	}
@@ -39,10 +39,7 @@ func (t *translator) splitConds(funcs []*ast.FuncDecl) {
 func (s *condSplitter) calls(e ast.Node) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
-		if _, ok := n.(*ast.FuncLit); ok || found {
-			return false
-		}
-		if c, ok := n.(*ast.CallExpr); ok && !s.t.noCall(c) && s.t.plainInout(c) && !isBuiltinCall(s.t.info, c, "copy") {
+		if c, ok := n.(*ast.CallExpr); ok && !s.t.noCall(c) && s.t.plainInout(c) {
 			found = true
 		}
 		return !found
@@ -110,7 +107,7 @@ func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
 		s.block(st.Body)
 	case *ast.ForStmt:
 		s.block(st.Body)
-		if st.Cond != nil && s.calls(st.Cond) && s.t.scanCallIn(st.Cond) == nil {
+		if st.Cond != nil && s.calls(st.Cond) {
 			test := s.list(s.leave(st.Cond, false))
 			st.Cond = nil
 			st.Body.List = append(test, st.Body.List...)

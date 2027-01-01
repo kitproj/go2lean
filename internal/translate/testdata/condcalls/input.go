@@ -112,3 +112,38 @@ func Not(t *Iter, k int) int {
 	}
 	return n
 }
+
+// Other reads another variable, which can have the same memory.
+//
+//lean:requires t != nil && u != nil && 0 <= t.i && t.i <= len(t.xs)
+func Other(t, u *Iter) int {
+	if t.Next() && u.i == 1 {
+		return 1
+	}
+	return 0
+}
+
+// Inside has the conditions in other statements, and an if with its own variable.
+//
+//lean:requires t != nil && 0 <= t.i && t.i <= len(t.xs)
+func Inside(t *Iter, ks []int) int {
+	n := 0
+	//lean:invariant t != nil && 0 <= t.i && t.i <= len(t.xs)
+	for _, k := range ks {
+		switch {
+		case k > 3:
+			if k > 5 {
+				if z := k % 7; z > 2 || t.Next() {
+					n = z
+				}
+			}
+		default:
+			{
+				if k > 1 && t.Next() {
+					n = k
+				}
+			}
+		}
+	}
+	return n
+}

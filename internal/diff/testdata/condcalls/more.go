@@ -143,3 +143,20 @@ func Literal(n, i int8) int {
 	}
 	return c*100 + t.I
 }
+
+// Copy has copy in the two places.
+//
+//lean:may_panic
+func Copy(xs, ys []int, b bool) int {
+	a := make([]int, 3)
+	n := 0
+	//lean:decreases 5 - n
+	for n < 4 && copy(a, xs) > 1 {
+		n++
+		a[0]++
+	}
+	if b && copy(a[1:], ys) > 0 {
+		n += 10
+	}
+	return n*1000 + a[0]%10*100 + a[1]%10*10 + a[2]%10
+}
