@@ -89,3 +89,28 @@ func FuncArg(n *Node, f func(func(int) int) int) int {
 	n.N = f(func(x int) int { return x })
 	return n.N
 }
+
+//lean:may_panic
+//lean:ensures true
+func Direct(n *Node, f func() int) int {
+	n.N = func() int { return f() }()
+	return n.N
+}
+
+// pick runs a function value only if its type argument is one.
+//
+//lean:may_panic
+func pick[T any](n *Node, v T, g func(T) int) int {
+	n.N = g(v)
+	apply := func(x T, h func(T) int) int { return h(x) }
+	return apply(v, func(x T) int {
+		if f, ok := any(x).(func() int); ok {
+			return f()
+		}
+		return 0
+	})
+}
+
+//lean:may_panic
+//lean:ensures true
+func TypeArg(n *Node, f func() int, g func(func() int) int) int { return pick(n, f, g) }
