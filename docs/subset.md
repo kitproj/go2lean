@@ -350,7 +350,8 @@ And the call `v = F(v, …)` is an append to `v` for the checks of copies (see "
 - a move: the first name is not used after the copy.
   `b := a` where `a` is not used after it, `s.items = items` where `items` is a local that is not used after it, `return S{items: items}`, `out := append(base, v)` where `base` is a local that is not used after it, and `s.items = s.items[:n]` (the field takes a part of its own value).
   Only one name is left, so it is the one owner, as in the model.
-  A full slice of a local array is a move too in `return buf[:]` and in a struct literal for a new local, `r := reader{b: buf[:]}`, if nothing names `buf` after that, in a write either;
+  A full slice of a local array is a move too in `return buf[:]` and in a struct literal for a new local, `r := reader{b: buf[:]}`, if nothing names `buf` after that, in a write either.
+  A part of a local array, `st := buf[:n]`, is a move to a new local if nothing names `buf` after that and the bounds do not name it. An array that `runtime.Callers` filled can be moved too.
 - a copy that is not written: neither name is written while both are used. `b := a; return a[0] + b[len(b)-1]` is the same in Go and in the model, because no write can be seen through the other name. The first name can be a parameter that the function does not use again (`rest := src`).
 
 A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, and a use in a function literal.
@@ -509,6 +510,7 @@ A map of slices or maps in a variable of the package that a function changes is 
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
 A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
 So for a tree with any number of children, mark the type.
+A struct with a field of such a type still has a model, without that field: see "A field with no model" below.
 Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
 A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` has no model of that field (issue #1816).
@@ -930,6 +932,7 @@ All other comparisons of addresses of elements are errors.
 
 A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself, or a field through which two structs contain each other).
 The model of the struct then has the other fields (issue #1789).
+The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges []edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
 `gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
 
 The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
@@ -1020,7 +1023,7 @@ These are errors:
 - another use of `c`: an argument, a result, a method value, a second assignment, or a use in a function literal, a `go` or a `defer` statement,
 - `err.(causer)` with no `ok`, and a case `causer` of a type switch,
 - an interface that is not declared in the package or the function, one that embeds another, and a local one that uses a local type,
-- an interface that has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`,
+- an interface that has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary` (but `interface{ Error() string }` is accepted: each error implements it),
 - a call of a method that writes its receiver or a parameter, reads an input, uses the heap, or makes the same call again,
 - a package that declares its own `error`, `bool`, `nil`, `true`, `false` or `panic`.
 
@@ -1214,7 +1217,13 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
 - **Error types of the package.** The type must be a local struct with an `Error() string` method on either receiver form, or a local named string with that method on a value receiver.
   A package-level variable can have a value of such a type (`var ErrV error = VE{1}`), if the `Error` and `Unwrap` methods, with the functions that they call, do not use it, and if no function changes the variable (issue #1767).
   An `init` function cannot make such an error.
-  Struct fields must be integers, `bool`, `string` or `error`.
+  Struct fields must be integers, `bool`, `string`, `error`, or a pointer to an unexported slice type of `uintptr`, `uint` or `uint64` (`type stack []uintptr` and a field `*stack`, issue #1630).
+  The model has the slice behind such a pointer as a value, so nothing may write it. go2lean checks that in the whole package, also in code with no proof:
+  - the field is not exported, and `stack` is only used in `*stack` (a field, a receiver, a result of an unexported function) and for a local variable of a function that go2lean proves;
+  - that variable starts with `make`, a literal or a part of a local array, and the function returns its address, with `return &st`;
+  - code with a `*stack` reads an element or the length, ranges over it, calls a method of it, compares it with `nil`, or gives it on as a `*stack`. It does not write it, and does not give it to a call, an interface or a type parameter;
+  - no package that can be in one program with this one imports `unsafe`, `reflect` or `C`, or has assembly: such code can write the slice through the error itself (`reflect.Value.Clear` does, for a field that is not exported). go2lean looks at the packages that import this one, directly or not, and at all that they import, also in other modules. A test file does not count.
+
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.

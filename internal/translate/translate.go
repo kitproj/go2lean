@@ -731,6 +731,8 @@ type translator struct {
 	// with that error.
 	noErrType map[*types.TypeName][]*types.Func
 	noErrSaid map[token.Pos]bool
+	// errSliceWhy is errSliceProblem for each slice type that it looked at.
+	errSliceWhy map[*types.TypeName]string
 	// sumsFor is the function that findSummaries looks at (keeps.go).
 	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
@@ -2940,6 +2942,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			t.unsupportedFix(s, "a generic struct that contains itself with other type arguments",
 				fmt.Sprintf("the field %s of %s names %s, the struct itself with other type arguments: Lean cannot define it (issue #1816)", f.Name(), s.Name.Name, types.TypeString(other, t.qualifier)),
 				"Use the type parameters of the struct in their order, or remove the field.")
+		} else if t.omitNamed(obj, f) {
+			n := t.selfNamed(f.Type()).Obj().Name()
+			t.unsupported(s, "a field with the type "+n+", which contains itself through a slice, an array, a map or a function: Lean cannot define "+n)
 		} else {
 			ty, zero = t.leanType(f.Type(), s), t.zero(f.Type(), s)
 		}

@@ -20,3 +20,7 @@ func Number(n int) int {
 	s.Set(n + 1)
 	return s.Twice()
 }
+
+//lean:requires k.N < 100
+//lean:ensures result == k.N+1
+func NextKid(k omits.Kid) int { return k.N + 1 }

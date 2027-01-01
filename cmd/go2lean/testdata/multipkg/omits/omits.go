@@ -29,3 +29,11 @@ type Holder struct {
 	B Box[S]
 	N int
 }
+
+// Kids contains itself, so no model has it, and the one of Kid has the other field.
+type Kids []Kid
+
+type Kid struct {
+	Kids Kids
+	N    int
+}
