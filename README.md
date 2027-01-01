@@ -213,7 +213,7 @@ What go2lean supports in each area of the [table](#what-it-supports-and-what-is-
 
 Supported:
 
-- integers, booleans, strings, structs (also an embedded one with no methods), arrays, slices (with `clear`), maps
+- integers, booleans, strings, structs (also an embedded one with no methods, and an embedded pointer), arrays, slices (with `clear`), maps
 
 - `if`/`switch`/`for`/`range`
 
@@ -245,7 +245,7 @@ Still to do:
 
 - `fallthrough` and a `break` in a `switch` with other code of the case after it ([the list](docs/subset.md#not-yet))
 
-- embedded pointers and embedded types with methods, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
+- embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
 - `defer` of a function literal or of a function value
 
@@ -279,7 +279,7 @@ Supported:
 
 - `errors.Is`/`As`/`Join`/`Unwrap`
 
-- local struct and named string error types
+- local struct and named string error types, also with an embedded `error`
 
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 

@@ -520,17 +520,23 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		}
 	}
 	// An embedded struct is a field with a name (embed.go), before any analysis.
-	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
-	if undoEmbeds != nil {
+	// An embedded error or pointer gets wrappers for its methods too, if the new
+	// code has the right types.
+	var embeds *embedLowering
+	for _, methods := range []bool{true, false} {
+		var undoEmbeds func()
+		if embeds, undoEmbeds = lowerEmbedded(pkg, info, files, methods); undoEmbeds == nil {
+			break
+		}
 		loweredInfo := newInfo()
 		loweredConf := conf
 		loweredConf.DisableUnusedImportCheck = true
 		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
 			pkg, info = loweredPkg, loweredInfo
-		} else {
-			undoEmbeds()
-			embeds = nil
+			break
 		}
+		undoEmbeds()
+		embeds = nil
 	}
 	for _, f := range files {
 		dropEndBreaks(f)

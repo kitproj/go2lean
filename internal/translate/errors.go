@@ -965,7 +965,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 		if isU && u.Op == token.AND {
 			if lit, isLit := ast.Unparen(u.X).(*ast.CompositeLit); isLit {
 				if t.errCond(ref.tn) {
-					return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
+					return "(← toErrIf " + ref.lean + ".errType_ok " + atom(ref.conversion("toErrPtr")) + " " + atom(f.compositeLit(lit)) + ")"
 				}
 				return "(" + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
 			}
@@ -974,7 +974,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 			"a nil pointer in an error is not a nil error)", issueErrors)
 	}
 	if t.errCond(ref.tn) {
-		return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
+		return "(← toErrIf " + ref.lean + ".errType_ok " + atom(ref.conversion("toErr")) + " " + atom(f.value(e)) + ")"
 	}
 	return "(" + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 }

@@ -89,7 +89,7 @@ func (t *translator) newScope() *scope {
 				if d.Recv != nil {
 					methods[d.Name.Name] = append(methods[d.Name.Name], obj)
 				}
-				if hasDirective(d.Doc) {
+				if hasDirective(d.Doc) && !t.embedLow.wrapper(d) {
 					roots = append(roots, obj)
 				}
 				if d.Recv == nil && d.Name.Name == "init" {
