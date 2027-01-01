@@ -508,9 +508,9 @@ A map of slices or maps in a variable of the package that a function changes is 
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
 A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
 So for a tree with any number of children, mark the type.
-Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) are an error at each field of the cycle, also with more structs in it: Lean defines a structure from the ones before it.
+Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
-A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` is an error (issue #1816).
+A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` has no model of that field (issue #1816).
 Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
 In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
 A proof uses it as any other address.
@@ -924,6 +924,35 @@ This holds for `==` and `!=`, for slices with elements of an integer, boolean or
 `a` or `b` can be a `//lean:reads` field.
 It is an error in the same places as `s == nil`, and in each contract.
 All other comparisons of addresses of elements are errors.
+
+## A field with no model
+
+A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself, or a field through which two structs contain each other).
+The model of the struct then has the other fields (issue #1789).
+`gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
+
+The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
+A contract can name the other fields.
+
+Each place where Go can see the field that is left out is an error:
+
+- the field by its name, a literal with no keys, and a contract that names it;
+- `==` and `!=` of two values of the struct, a `switch` on one, and a map with such a key. Also in a contract;
+- a value of the struct as an interface (`any`, `error`, an argument of `fmt`), also behind a pointer, a slice or a map, and a type assertion to the struct;
+- the struct as a type argument, and a value of a generic type that has the struct as one, as a field of type `box[S]`: code that does not use this field is no error;
+- a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
+- a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
+- a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.
+
+The same is true for each type that has such a struct in it, and for an interface with an implementation that has one.
+
+The model leaves out the whole struct, as for a type with no model, in these cases:
+
+- the field is embedded, or its name is `_`;
+- the type of the field has a type of `sync`, `sync/atomic` or `context`, a channel, a `//lean:heap` node or an `unsafe.Pointer` in it;
+- the struct is a `//lean:heap` node, an error type, or implements an interface of the package.
+
+`run-diff` skips a function that gets or gives such a struct, and `refute` gives the reason as an error.
 
 ## Any and type assertions
 
