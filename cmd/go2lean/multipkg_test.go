@@ -169,6 +169,31 @@ func TestMultiPkg(t *testing.T) {
 		}
 	}
 
+	// A concurrent program has the fields from the Go types, so a field with no model that it
+	// does not use is no error (issue #1853).
+	if out, code = go2lean("check", "-no-lock", "./sysomits"); code != 0 {
+		t.Errorf("check ./sysomits = %d:\n%s", code, out)
+	}
+
+	// A function of another package as a value.
+	out, code = go2lean("check", "-no-lock", "./usecmps")
+	if code != 0 || !strings.Contains(out, " contracts, 0 without a proof") {
+		t.Errorf("check ./usecmps = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "./usecmps")
+	if code != 0 || !strings.Contains(out, " calls, 0 with different results") {
+		t.Errorf("run-diff ./usecmps = %d:\n%s", code, out)
+	}
+	out, code = go2lean("gen", "./badcmps")
+	if code != 1 {
+		t.Errorf("gen ./badcmps = %d:\n%s", code, out)
+	}
+	for _, line := range []string{"6", "8", "10", "12", "14", "16", "18", "20", "25"} {
+		if !strings.Contains(out, "badcmps.go:"+line+":") {
+			t.Errorf("gen ./badcmps: no error for line %s in:\n%s", line, out)
+		}
+	}
+
 	// go_verify unfolds the constant variables of another package.
 	out, code = go2lean("check", "-no-lock", "./uselimits")
 	if code != 0 || !strings.Contains(out, "checked 9 contracts, 0 without a proof") {

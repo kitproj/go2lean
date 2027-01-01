@@ -137,3 +137,67 @@ func used(n int) int {
 	}
 	return s
 }
+
+// A condition with more parts.
+//
+//lean:ensures true
+func And(a string) int {
+	diff := 0
+	//lean:invariant 0 <= i
+	for i := 0; i < len(a) && diff == 0; i++ {
+		diff = int(a[i])
+	}
+	return diff
+}
+
+// The step is in the body, and a break can leave before it.
+//
+//lean:ensures true
+func While(x []int) int {
+	i := 0
+	//lean:invariant 0 <= i
+	for i < len(x) && x[i] != 0 {
+		if x[i] == 7 {
+			break
+		}
+		i++
+	}
+	return i
+}
+
+// The part that counts is the last one.
+//
+//lean:ensures true
+func Last(x []int, ok bool) int {
+	i := len(x) - 1
+	//lean:invariant i < len(x)
+	for ok && (i >= 0) {
+		ok = x[i] > 0
+		i--
+	}
+	return i
+}
+
+// Another variable also counts.
+//
+//lean:ensures true
+func TwoCounters(x []int) uint8 {
+	i, n := 0, uint8(0)
+	for i < len(x) {
+		n++
+		i++
+	}
+	return n
+}
+
+func (b *buf) has(i int) bool { return b != nil && i > 2 }
+
+// A method in the condition that only reads.
+//
+//lean:requires b != nil
+//lean:ensures result == 7
+func Reads(b *buf) int {
+	for i := 0; i < b.n && b.has(i); i++ {
+	}
+	return 7
+}
