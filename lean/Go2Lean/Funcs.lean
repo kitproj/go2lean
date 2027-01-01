@@ -144,23 +144,39 @@ elab "go_fn_inst" : tactic => do
         | .mdata _ b => stack := stack.push b
         | _ => pure ()
     return out
+  -- The hypotheses `∀ y : Int, …`, and the ones in a conjunction (the precondition of a
+  -- function in `HeapM` is one hypothesis). Only one that uses an `ofInt` of the variable.
+  let isForall (ty : Expr) : Bool := match ty with
+    | .forallE _ (.const ``Int []) b _ =>
+      (b.find? (fun e => e.isApp && e.getAppFn.isConst &&
+        (e.getAppFn.constName!.toString.endsWith ".ofInt"))).isSome
+    | _ => false
   let foralls ← withMainContext do
-    (← getLCtx).foldlM (init := #[]) fun acc d => do
-      if d.isImplementationDetail then return acc
-      match ← instantiateMVars d.type with
-      | .forallE _ (.const ``Int []) b _ =>
-        -- Only a hypothesis that uses an `ofInt` of the variable.
-        if b.find? (fun e => e.isApp && e.getAppFn.isConst &&
-            (e.getAppFn.constName!.toString.endsWith ".ofInt")) |>.isSome then
-          return acc.push d.fvarId
-        return acc
-      | _ => return acc
-  for h in foralls do
+    let mut out : Array (Expr × Expr) := #[]
+    let mut stack : Array (Expr × Expr) := #[]
+    for d in (← getLCtx) do
+      if !d.isImplementationDetail then
+        stack := stack.push (mkFVar d.fvarId, ← instantiateMVars d.type)
+    while h : stack.size > 0 do
+      let (pf, ty) := stack.back
+      stack := stack.pop
+      if isForall ty then out := out.push (pf, ty)
+      else if let some (a, b) := ty.and? then
+        stack := stack.push (mkApp3 (mkConst ``And.left) a b pf, a)
+          |>.push (mkApp3 (mkConst ``And.right) a b pf, b)
+    return out.reverse
+  for (pf, ty) in foralls do
     for (a, n) in args do
-      liftMetaTactic fun g => g.withContext do
-        let pf := mkApp (mkFVar h) (mkApp (mkConst (n ++ `toInt)) a)
-        let (_, g') ← (← g.assert `hfn (← inferType pf) pf).intro1P
-        return [g']
+      let at1 (pf ty : Expr) (a : Expr) (n : Name) : Expr × Expr :=
+        let v := mkApp (mkConst (n ++ `toInt)) a
+        (mkApp pf v, ty.bindingBody!.instantiate1 v)
+      let (pf, ty) := at1 pf ty a n
+      -- `∀ a b : Int, (f (ofInt a) (ofInt b)).Returns`: each pair of arguments.
+      let insts := if isForall ty then args.map fun (b, m) => at1 pf ty b m else #[(pf, ty)]
+      for (pf, _) in insts do
+        liftMetaTactic fun g => g.withContext do
+          let (_, g') ← (← g.assert `hfn (← inferType pf) pf).intro1P
+          return [g']
 
 open Lean Elab Tactic Meta in
 /-- `go_subst_toInt` replaces a variable `x : Int64` with `y` where a hypothesis

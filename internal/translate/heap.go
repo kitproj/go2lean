@@ -1098,6 +1098,9 @@ type heapEffect struct {
 	vars map[types.Object]bool
 	// imports records a call that uses an imported package view.
 	imports bool
+	// open: it runs code that go2lean does not see (unknownEffect), which can write all of
+	// the state, also what the function itself cannot name (liftInstance).
+	open bool
 }
 
 func newHeapEffect() *heapEffect {
@@ -1106,8 +1109,8 @@ func newHeapEffect() *heapEffect {
 
 // add adds the effect o to e, and tells if e changed.
 func (e *heapEffect) add(o *heapEffect) bool {
-	changed := o.imports && !e.imports
-	e.imports = e.imports || o.imports
+	changed := o.imports && !e.imports || o.open && !e.open
+	e.imports, e.open = e.imports || o.imports, e.open || o.open
 	for tn, fs := range o.writes {
 		for f := range fs {
 			changed = e.write(tn, f) || changed

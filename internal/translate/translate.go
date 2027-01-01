@@ -958,6 +958,9 @@ type translator struct {
 	// unknown (outsidecode.go).
 	outsideUses  map[*types.Func]*outsideUse
 	outsideCalls map[*ast.CallExpr]bool
+	// unseenCalls has the ones of outsideCalls that are a call of a function value that
+	// go2lean does not see: the result is unknown too (findUnseenCalls).
+	unseenCalls  map[*ast.CallExpr]bool
 	callerValues map[types.Type]bool // the results of callerValue
 	seenBelow    *[]*types.Var
 	litsWrite    *bool // the result of captures, or nil before it ran

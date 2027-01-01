@@ -2585,14 +2585,23 @@ The translator rejects (issue #90):
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
-- a call that can run a function value that go2lean does not see (a parameter, a field, an element), in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, also if the call gives it no node (issue #1151).
-  This includes a call of a function that runs its parameter or a field (`each(xs, f)`, `d.Do()`), `slices.IndexFunc(xs, f)`, and a function value that comes back from a generic function (`id(f)()`).
+- a call that can run a function value that go2lean does not see (a parameter, a field, an element), in a function that uses the heap or a package-level variable that changes, except in the forms under "A function value of the caller" below: a caller can give a function that writes the state, also if the call gives it no node (issue #1151).
+  This includes a call of a function with no state that runs its parameter or a field (`each(xs, f)`, `d.Do()`), `slices.IndexFunc(xs, f)`, and a function value that comes back from a generic function (`id(f)()`).
   A literal, a named function, and a local variable or a result that only holds these are fine (`each(xs, func(x int) int { … })`).
   For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
 - in a contract: `length(p)` (only in the `//lean:decreases` of a loop or of a function that calls itself), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
+
+**A function value of the caller (issue #1566).** A function that uses the state can call a function value that go2lean does not see: `t.less(k, n.Key)`, or `visit(n)` for a parameter `visit`.
+The function can read and write all of the state, so the result and all of the state are unknown after the call, as after a method of a caller's `error` (see "Where the state is unknown"): the model is `Heap.outsideResult Mem.unknown (…)`.
+Two calls with the same arguments can give two results.
+
+- *What the function can get and give.* An argument can be a number, a string, a node, or a value of a type parameter or an `any`, and not a slice, a map, another pointer or a function. A result can hold no memory other than a node.
+- *What a contract can say.* `//lean:requires forall a, b int :: returns(less(a, b))` says that the function returns. **It is a promise about each state of the heap and of the variables, and each call**, also if the function reads them: the caller must give a function that always returns. What `less(a, b)` is in the contract says nothing about the result of a call in the code. So a proof can show that the code does not panic, that a loop ends and what the function writes after the last call, and not that a search finds a key.
+- *A function that calls such a function* has no frame either, also for a generic function, whose own state is only a part of that of the package.
+- *Errors.* A call in a literal, a `defer` or a `go` statement, and a read of the state in the same statement (`n.N + f()`), because Go does not say which is first.
 
 **A read of the heap in the literal of `sort.Search`.** `i := sort.Search(len(p.edges), func(i int) bool { return p.edges[i].label >= c })` is accepted: the literal runs only during the call, and nothing writes the heap then.
 The model takes the heap before the statement, and the literal reads it (`Heap.loadAt`).

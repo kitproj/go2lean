@@ -321,6 +321,9 @@ func (t *translator) memOfDecl(heaps []*types.TypeName) string {
 	for _, tn := range heaps {
 		b.WriteString(storeInstances(t.typeRef(tn.Name()), tn, mem, bind, memTy, full))
 	}
+	if len(t.outsideCalls) > 0 {
+		fmt.Fprintf(&b, "\n/-- The state of a generic function after code of the caller ran, as `%s.unknown`. -/\nopaque %s.unknown%s (tick : Nat) (h : %s) : %s := h\n", t.memName(), mem, bind, memTy, memTy)
+	}
 	return b.String()
 }
 
@@ -406,7 +409,12 @@ func (f *funcCtx) liftInstance(c *ast.CallExpr, fn *types.Func, term string) str
 	if !f.heap || f.pure || f.lit != nil {
 		return t.heapNeeds(c, "a call of a function of a generic //lean:heap type outside the statements of a function")
 	}
-	return "Heap.liftPackage _root_." + t.names().Namespace + "." + t.memName() + "." + instView(i) + " " + atom(term)
+	term = "Heap.liftPackage _root_." + t.names().Namespace + "." + t.memName() + "." + instView(i) + " " + atom(term)
+	if e := t.heapEff[fn.Origin()]; e != nil && e.open {
+		// The code of the caller that fn runs can write all of Mem, and fn has only MemOf.
+		term = "Heap.outside " + t.memName() + ".unknown (do return (← " + term + "))"
+	}
+	return term
 }
 
 // checkHeapInstances checks a function that uses the heap of a package with a generic marked

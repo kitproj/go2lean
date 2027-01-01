@@ -788,7 +788,7 @@ func shiftIf(op token.Token, xs, n, lt string, w int, signed bool) string {
 func (f *funcCtx) call(c *ast.CallExpr) val {
 	v := f.callValue(c)
 	if f.t.outsideCalls[c] && !f.outsideDone[c] {
-		v.s = "(← Heap.outside " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return " + v.s + "))"
+		v.s = "(← " + f.t.outsideName(c) + " " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return " + v.s + "))"
 	}
 	return v
 }
@@ -982,7 +982,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		f.outsideDone = map[*ast.CallExpr]bool{}
 	}
 	f.outsideDone[c] = true
-	return "Heap.outside " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return (← " + f.seenTerm(c) + "))"
+	return f.t.outsideName(c) + " " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return (← " + f.seenTerm(c) + "))"
 }
 
 // seenTerm is callTerm without the unknown state after a call of outsideCalls.

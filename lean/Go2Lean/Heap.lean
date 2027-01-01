@@ -501,6 +501,21 @@ def Heap.havoc {σ : Type} [HasWorld σ] (unknown : Nat → σ → σ) : HeapM �
   Heap.havoc unknown
   return r
 
+/-- The result of a function value of the caller, for the tick of the call: `r` is what the
+model of the function gives, and the function in Go can read the state and give another one.
+It has no axiom, so a proof knows nothing about it. -/
+opaque Heap.unknownResult {α : Type} (tick : Nat) (r : α) : α := r
+
+/-- The call `x` of a function value that go2lean does not see (#1151, #1566): it can read and
+write all of the state, so the result and the state after it are unknown. If it returns or
+panics is that of the model of the function: a contract has `returns(f(x))` for that. -/
+@[spec] def Heap.outsideResult {σ α : Type} [HasWorld σ] (unknown : Nat → σ → σ) (x : HeapM σ α) :
+    HeapM σ α := do
+  let r ← x
+  let h ← get
+  Heap.havoc unknown
+  return Heap.unknownResult (HasWorld.world h).tick r
+
 /-! ## Recursive functions in `HeapM` (#1566)
 
 The measure of a recursive function can read the heap, so the function takes the heap at
