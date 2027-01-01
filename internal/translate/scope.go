@@ -440,6 +440,9 @@ func (t *translator) attempt(obj types.Object, node ast.Node, step func()) bool 
 			}
 		}()
 		step()
+		if _, isType := node.(*ast.TypeSpec); !isType {
+			t.checkOmitted(node)
+		}
 	}()
 	if len(t.errs) > before && t.scope.skippable(obj) {
 		t.dropErr(obj, t.errs[before])

@@ -64,7 +64,9 @@ goose-semantics:
 # corpus/kit: all its states, and not a Lean theorem. It fails if a result or a
 # number of states changes. About six minutes with three searches at the same time;
 # not a part of test. Set KIT_JOBS for another number: each needs about 2 GB.
+# GOTOOLCHAIN is the version in the go.mod of Kit: go2lean cannot read a module for
+# a newer Go than the one it was built with, and the go.mod here has an older one.
 KIT_JOBS ?= 3
 kit-search:
 	cd lean && lake build
-	go run ./scripts/kit-search.go -jobs $(KIT_JOBS)
+	GOTOOLCHAIN=go1.26.0 go run ./scripts/kit-search.go -jobs $(KIT_JOBS)
