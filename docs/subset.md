@@ -508,6 +508,9 @@ A map of slices or maps in a variable of the package that a function changes is 
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
 A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
 So for a tree with any number of children, mark the type.
+Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) are an error at each field of the cycle, also with more structs in it: Lean defines a structure from the ones before it.
+Mark them with `//lean:heap`, or remove a field of the cycle.
+A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` is an error (issue #1816).
 Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
 In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
 A proof uses it as any other address.
