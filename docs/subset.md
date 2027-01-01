@@ -799,7 +799,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
   A method with the name of a type of its package (`func (l *List) Iter() Iter`) has a prime too (`List.Iter'`): in `def List.Iter`, Lean reads `Iter` as the function itself.
   A method with a name that go2lean or Lean makes in the namespace of the type has a prime too (issue #107):
-  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error` and `errType_unwrap` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
+  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
   In a method of `T` and in `structure T`, Lean reads a name that is also a field or a method of `T` as that field or method, so the name of a type, a function or a variable of the package that is also a field or a method of `T` is the full name there (`Test.Pkg.Pos` for a field `Pos Pos`, `Test.Pkg.Done` for a function `Done` and a method `T.Done`), as is a name that go2lean or Lean makes for `T` (`madenames.chainLength` for a function `chainLength` in a method of a list `Node`).
   The same holds for the name of a struct in the dispatch of an interface (`def Shape.Grow (x : Shape) (a0 : Test.Pkg.Sq)`), where `Sq` is a case of `Shape`.
 - **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
@@ -963,11 +963,20 @@ These are errors:
 
 ```go
 //lean:requires known(m, k)
+//lean:ensures result == value(m, k)
 func Get(m map[any]int, k any) int { return m[k] }
 
-//lean:def (∃ g, m = .known g) ∧ k.plain = true
+//lean:def m ≠ .other ∧ k.plain = true
 func known(m map[any]int, k any) bool { return false }
+
+//lean:def ((m.look k).getD default).toInt
+func value(m map[any]int, k any) int { return 0 }
 ```
+
+If `m ≠ .other`, `m.look k` is the value of a key or `none`, `m.size` the number of entries, and `m.live` is false for a nil map.
+For `.other` no proof knows them.
+See `examples/anykeys`: `go_verify` proves these contracts.
+`run-diff` and `refute` cannot make a `map[any]V` as an argument, so they skip a function with one.
 
 A map with another interface key (`map[error]V`, `map[I]V`), or with a key that is an array or a struct that holds an interface, is an error: the sum types of the interfaces have no decidable equality.
 
@@ -1090,8 +1099,18 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
-  That is the only `//lean:requires` that they can have: the model reads them for every value of the type, so a proof under any other precondition would not show that they do not panic, and a panic would be read as the empty text (issue #657).
   The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
+  Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
+  The proof of each function that makes an `error` of a value of the type must show it there. Go does not panic at that place, so go2lean asks for more than Go does. `//lean:may_panic` and `recover` do not change that.
+  go2lean must see each place where a value becomes an `error`, so a type with a condition has these limits:
+  - it is an unexported struct with no exported field (`json.Unmarshal(b, err)` could write one), and no variable, no other type and no exported function has it in its type;
+  - code that go2lean does not prove (a function that is left out, a `//lean:trusted` function, a function literal, a `go` or a `defer` statement) only reads its fields and calls its methods;
+  - a function that can make such an `error`, and that has a `//lean:requires` or a parameter that is not a plain value (a pointer, a slice, a map, a function, an interface other than `error`), is only called directly, by code that go2lean proves. Other code could break the line, or give one pointer two times. So it is also not a function value, and not an exported method, because a function such as `json.Marshal` can call that. The receiver of a method can also be a pointer to a plain value that the method does not write;
+  - each of its methods with a pointer receiver only reads a field of the receiver, calls a method of it or compares it with `nil`, also where go2lean proves the method: any code can call a method, and a write would come after the check;
+  - the condition uses only the fields of the value, constants and builtins, and not a variable or a function;
+  - no package-level variable gets a value from code that can make such an `error`, and no `init` function runs such code;
+  - a value of it does not go to a function of another package (such as `fmt.Sprint(w)`; its text `w.Error()` can), to another interface than `error`, or to a type parameter.
+  - another package that calls a function that can make such an `error` does not translate yet.
   A value of the type can be an `error` (a return, an assignment, an argument), and `fmt` prints the text of its `Error` method.
 - **Error types of other packages.** A named string type of another package of the program, such as `lz4errors.Error`, is an error type here if the model of that package has it as one.
   Its values can be an `error`, a target of `errors.Is`, an operand of `==`, and the type can be the target of `errors.As`.
@@ -1511,7 +1530,8 @@ func Collatz(n int) int {
 - **With `//lean:trusted`** the contract is an axiom: if the function returns, then the `ensures` lines are true.
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
-  It does not see a wait in the library or in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  A call of the library is trusted not to wait for a goroutine of the same program that changes this memory ([the assumption](trust.md)).
+  go2lean does not see a wait in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2440,7 +2460,8 @@ The translator knows:
   For another module go2lean knows only the types: the function can keep the argument in another argument that has a place for it;
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
-- a wait in a function of the library or of another module for a goroutine of the program, where the caller keeps its shared memory in the model (issue #1183): an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- a wait in a function of the library for a goroutine of the program that changes the shared memory of the caller: the model takes it that there is none (issue #1183, an assumption in [trust.md](trust.md)). Such a wait can be an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
+- the same wait in a function of another module (issue #1183);
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
