@@ -323,20 +323,20 @@ func (fl *pairFlow) storesAbove(w writeAt, r sharePair) bool {
 
 // keptBeside gives the name of a value that the statement of the write w stores in another
 // target, and that holds the memory that w writes at the place p: a.next, c.k = c, 9. In Go the
-// target sees the write. The model stores the value from before it (issue #1887). The value of
-// the target of w itself does not count, nor does the one with w in it: the other checks have
-// those. "" is none.
+// target sees the write. The model stores the value from before it (issue #1887). A value
+// with w in it does not count, as in s, n = append(s, v), 1: the other checks have it. "" is
+// none.
 func (fl *pairFlow) keptBeside(p sharePlace, w writeAt) string {
 	as, ok := w.at.(*ast.AssignStmt)
 	if !ok || len(as.Rhs) < 2 {
 		return ""
 	}
-	for i, x := range as.Rhs {
-		if as.Lhs[i] == w.e || in(x, w.n) || isBlank(as.Lhs[i]) {
+	for _, x := range as.Rhs {
+		if in(x, w.n) {
 			continue
 		}
 		for _, l := range fl.value(x).leaves {
-			if l.src.v != p.v || !comparablePaths(l.src.path, p.path) || w.appends && !l.srcLong {
+			if l.src.v != p.v || !comparablePaths(l.src.path, p.path) {
 				continue
 			}
 			if n := refSteps(l.src.path); n < w.level || n == w.level && l.cell {
