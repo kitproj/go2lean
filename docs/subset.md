@@ -1696,7 +1696,7 @@ func Sum(n int) int {
 These are errors: a recursion through a function value, an interface method, a deferred call, a `go` statement or the `MarshalText` that `json.Marshal` calls; a cycle with a `//lean:trusted` function, a function with no parameters, or an `Error` or `Unwrap` method of an error type; a method that calls a function of its cycle with the name of a method or a field of its type (`T.Eval` and `Eval` that call each other: Lean has no name for that function there, so rename one); and a recursive function that uses `//lean:heap` nodes or package-level variables that change, or that reads an input.
 A function with type parameters can call itself only with the same type parameters (`F(x, n-1)` in `F[T any]`), and not if a constraint has a union; in a cycle of more functions, they have the same type parameters, with the same names and constraints.
 A function literal that calls itself (`var f func(int) int; f = …`) needs the measure in the comment before it (see "Function values").
-A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list.
+A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list, and of one into both children of a tree (`1 + max(Height(t.l), Height(t.r))`): it is the number of nodes.
 
 **With `//lean:heap` nodes or package variables that change (issue #1566).** The measure can read them: it is the value at the call.
 A recursion down a tree can use a field of the node, and one along a list can use its length:
@@ -1715,7 +1715,7 @@ func Double(p *Item) int // calls Double(p.Next)
 - The code can have a cycle of nodes, where such a recursion does not end. The proof excludes it: say in the `//lean:requires` lines what makes the measure smaller, for example with a `//lean:def` function that says that each child has a smaller `Height`.
   Say it of the nodes that `p` reaches, and not of each address: an address with no node reads as the zero value, so a condition on all of them can be false in each heap, and the contract says nothing then. A caller that has to prove the condition shows that it can be true.
   A number of levels, `d` in `Insert(p.L, v, d-1)`, needs no such condition.
-- `length(p)` follows the one field `f` that the recursive calls pass (`F(p.f)`). With two of them (`p.L` and `p.R`), it is an error.
+- For a `//lean:heap` node, `length(p)` follows the one field `f` that the recursive calls pass (`F(p.f)`). With two of them (`p.L` and `p.R`), it is an error, as the nodes can have a cycle.
 
 See `examples/recursion/tree.go`.
 

@@ -45,6 +45,20 @@ structure gchain (T : Type) [Inhabited T] where
   v : T := default
   deriving Inhabited
 
+/-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
+def gchain.chainLength {T : Type} [Inhabited T] : Option (gchain T) → Nat
+  | none => 0
+  | some n => gchain.chainLength n.next + 1
+termination_by p => sizeOf p
+decreasing_by cases n; simp; omega
+
+@[simp, go_simp] theorem gchain.chainLength_none {T : Type} [Inhabited T] : gchain.chainLength (none : Option (gchain T)) = 0 := by
+  rw [gchain.chainLength]
+
+@[simp, go_simp] theorem gchain.chainLength_some {T : Type} [Inhabited T] (n : gchain T) :
+    gchain.chainLength (some n) = gchain.chainLength n.next + 1 := by
+  rw [gchain.chainLength]
+
 /-- `type holder struct` -/
 structure holder where
   a : (Option chain) := none
@@ -86,6 +100,20 @@ structure pair (K V : Type) [Inhabited K] [Inhabited V] where
   k : K := default
   v : V := default
   deriving Inhabited
+
+/-- The number of nodes in the chain from `p`, along `next`: `length(p)` in a contract. -/
+def pair.chainLength {K V : Type} [Inhabited K] [Inhabited V] : Option (pair K V) → Nat
+  | none => 0
+  | some n => pair.chainLength n.next + 1
+termination_by p => sizeOf p
+decreasing_by cases n; simp; omega
+
+@[simp, go_simp] theorem pair.chainLength_none {K V : Type} [Inhabited K] [Inhabited V] : pair.chainLength (none : Option (pair K V)) = 0 := by
+  rw [pair.chainLength]
+
+@[simp, go_simp] theorem pair.chainLength_some {K V : Type} [Inhabited K] [Inhabited V] (n : pair K V) :
+    pair.chainLength (some n) = pair.chainLength n.next + 1 := by
+  rw [pair.chainLength]
 
 /-- `type gInBox struct` -/
 structure gInBox (T : Type) [Inhabited T] where
