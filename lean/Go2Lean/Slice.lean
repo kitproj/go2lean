@@ -54,6 +54,12 @@ def ofList (l : List α) (h : l.length < 2 ^ 63 := by
       | simp) : Slice α :=
   ⟨l.toArray, by simpa using h⟩
 
+/-- The length of a slice literal. It is not a `simp` lemma, as a literal can have thousands
+of elements. `go_heap_cases` uses it. -/
+theorem ofList_data_size (l : List α) (h : l.length < 2 ^ 63) :
+    (ofList l h).data.size = l.length := by
+  simp [ofList]
+
 /-- A literal of `n` equal elements, as `[n]T{}` and `make([]T, n)` of constants
 translate it, has `n` elements. -/
 @[simp, go_simp] theorem ofList_replicate_data_size (n : Nat) (a : α)

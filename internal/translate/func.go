@@ -346,6 +346,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkSortLess()
 	f.checkRecursionPanic()
 	if !docHas(fd.Doc, "//lean:trusted") {
+		f.checkPanicOrder()
 		f.checkPools()
 		f.findRecover()
 		f.checkPanicDefers()
@@ -783,6 +784,12 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		if term, _, ok := f.sysCall(call); ok {
 			if parts := strings.SplitN(term, " ", 2); len(parts) == 2 {
 				tn := f.tmp("d")
+				if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && t.isPointer(sel.X) {
+					// Go keeps the pointer here, and needs the mutex only when the call runs (issue #1862).
+					f.line(ind, fmt.Sprintf("let %s := %s", tn, f.value(sel.X)))
+					f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+atom(f.deref(tn)))
+					return
+				}
 				f.line(ind, fmt.Sprintf("let %s := %s", tn, parts[1]))
 				f.deferred = append(f.deferred, "let _ ← "+parts[0]+" "+tn)
 			}
