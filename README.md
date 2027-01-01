@@ -213,7 +213,7 @@ What go2lean supports in each area of the [table](#what-it-supports-and-what-is-
 
 Supported:
 
-- integers, booleans, strings, structs (also an embedded one with no methods), arrays, slices (with `clear`), maps
+- integers, booleans, strings, structs (also an embedded one with no methods, and an embedded pointer), arrays, slices (with `clear`), maps
 
 - `if`/`switch`/`for`/`range`
 
@@ -245,7 +245,7 @@ Still to do:
 
 - `fallthrough` and a `break` in a `switch` with other code of the case after it ([the list](docs/subset.md#not-yet))
 
-- embedded pointers and embedded types with methods, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
+- embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
 - `defer` of a function literal or of a function value
 
@@ -267,6 +267,8 @@ Still to do:
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
+  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+
 ### Errors
 
 Supported:
@@ -277,7 +279,7 @@ Supported:
 
 - `errors.Is`/`As`/`Join`/`Unwrap`
 
-- local struct and named string error types
+- local struct and named string error types, also with an embedded `error`
 
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
@@ -323,10 +325,6 @@ Still to do:
 
 - `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
 
-- known cases where a proof can be false:
-
-  - a stable sort with a less function that is not an order ([#1743](https://github.com/kitproj/go2lean/issues/1743))
-
 ### Pointers and shared state
 
 Supported:
@@ -359,7 +357,7 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
-- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
+- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other), also with the kids split, joined, inserted and deleted as in a B-tree
 
 - generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory
 
@@ -389,9 +387,7 @@ Still to do:
 
   - the initial value of a package-level variable, when it gives a node or a string memory that has a second name ([#1752](https://github.com/kitproj/go2lean/issues/1752))
 
-  - a `range` over a slice or a map of a node, when the body writes it through another name or in a function that it calls ([#1754](https://github.com/kitproj/go2lean/issues/1754))
-
-  - a conversion between pointers to two node types, in code that the model leaves out ([#1730](https://github.com/kitproj/go2lean/issues/1730))
+  - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
@@ -617,7 +613,7 @@ Still to do:
 
 - `go_verify` that unfolds the constant variables of another package
 
-- a variable bound to a function that changes state ([#781](https://github.com/kitproj/go2lean/issues/781))
+- a package-level variable that holds a function of the package (an error)
 
 - an error variable of another package whose value is another sentinel, which rejects its whole package ([#784](https://github.com/kitproj/go2lean/issues/784))
 
@@ -661,7 +657,7 @@ Still to do:
 
 - `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186))
 
-- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660), [#761](https://github.com/kitproj/go2lean/issues/761), [#812](https://github.com/kitproj/go2lean/issues/812)) and its false differences after an unknown call in a package with state ([#866](https://github.com/kitproj/go2lean/issues/866))
+- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660))
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 

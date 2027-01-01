@@ -311,7 +311,7 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		pkg = t.embedLow.pkg
 	}
 	if types.CheckExpr(t.fset, pkg, scopePos, e, promoted) == nil {
-		namePromoted(pkg, promoted, e)
+		namePromoted(pkg, promoted, e, t.embedLow.named())
 	}
 	if err := types.CheckExpr(t.fset, t.pkg, scopePos, e, info); err != nil {
 		msg := err.Error()

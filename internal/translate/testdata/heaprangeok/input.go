@@ -92,3 +92,43 @@ func Kids(p *Node) {
 		}
 	}
 }
+
+func set(p *Node, v int) {
+	if p != nil && len(p.S) > 1 {
+		p.S[1] = v
+	}
+}
+
+// Defer writes the slice after the loop.
+func Defer(p *Node) int {
+	r := 0
+	for _, x := range p.S {
+		defer set(p, 9)
+		r += x
+	}
+	return r
+}
+
+// Trusted has no loop in the model.
+//
+//lean:trusted
+//lean:ensures true
+func Trusted(p, q *Node) {
+	for _, x := range p.S {
+		q.S[1] = x
+	}
+}
+
+// Deep calls itself in the loop, and writes another field.
+//
+//lean:requires d >= 0
+//lean:decreases d
+func Deep(p *Node, d int) {
+	if p == nil || d == 0 {
+		return
+	}
+	for _, k := range p.Kids {
+		Deep(k, d-1)
+	}
+	p.N++
+}

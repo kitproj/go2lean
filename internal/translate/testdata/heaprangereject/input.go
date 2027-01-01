@@ -106,3 +106,48 @@ func Trusted(p, q *Node) int {
 	}
 	return r
 }
+
+// Shrink gives the node a part of its slice, so the append writes the memory of the loop.
+//
+//lean:ensures true
+func Shrink(p, q *Node) int {
+	r := 0
+	for i, x := range p.S {
+		if i == 0 {
+			q.S = q.S[1:]
+		}
+		q.S = append(q.S, 9)
+		r += x
+	}
+	return r
+}
+
+// Deep calls itself in the loop, and writes the kids of a node.
+//
+//lean:requires d >= 0
+//lean:decreases d
+func Deep(p *Node, d int) {
+	if p == nil || d == 0 {
+		return
+	}
+	for _, k := range p.Kids {
+		Deep(k, d-1)
+	}
+	if len(p.Kids) > 0 {
+		p.Kids[0] = nil
+	}
+}
+
+// Operand has a call in the operand of a deferred call, which runs in the loop.
+//
+//lean:ensures true
+func Operand(p *Node) int {
+	r := 0
+	for _, x := range p.S {
+		defer count(deep(p, 2))
+		r += x
+	}
+	return r
+}
+
+func count(int) {}

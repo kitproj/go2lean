@@ -118,7 +118,7 @@ func R(name string) int {
 	for _, leanDir := range []string{lib, mod, filepath.Join("..", "..")} {
 		wantUnknown := []string{"P(3)", "P(5)", `R("a")`, `R("c")`, "U(1)", `F("y")`, "Env(1)"}
 		r := &Report{}
-		r.compare(leanDir, res, calls, goOut, leanOut, nil, phs, inputs)
+		r.compare(leanDir, res, nil, calls, goOut, leanOut, nil, phs, inputs)
 		var differ, unknown []string
 		for _, m := range r.Mismatches {
 			differ = append(differ, m.Call)

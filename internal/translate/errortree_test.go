@@ -116,7 +116,7 @@ func TestTreeEffect(t *testing.T) {
 		{is + "return e.err == e.v }", "it compares interface values"},
 		{is + "switch e.v { case e.err: return true }; return false }", "it compares interface values"},
 		{as + "return t == e.v }", "it compares interface values"},
-		{"type G struct{ *E }\n\nfunc (e *E) Is(t error) bool { return false }", "an embedded pointer or interface"},
+		{"type G struct{ *E }\n\nfunc (e *E) Is(t error) bool { return false }", "a call of errors.Is can run the method Is of G"},
 	} {
 		src := "package p\n\nimport (\n\t\"errors\"\n\t\"strings\"\n)\n\nvar _ = strings.Contains\n\nvar ErrX = errors.New(\"x\")\n\nvar fixed = 1\n\nvar N int\n\n" +
 			"type E struct {\n\tc    int\n\terr  error\n\terrs []error\n\tv    any\n\tp    *E\n\tf    func() bool\n\tm    map[int]int\n}\n\n" +
