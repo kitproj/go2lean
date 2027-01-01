@@ -45,7 +45,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Maps: `make` (with a size hint, constant or not: Go evaluates it and ignores its value, also a negative one), literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel or a value of a string error type, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
-| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings (also the result of a call), `break` and `continue` (also with a label), `goto`, `return` | In a `switch`, a `break` only at the end of a case, also at the end of an `if` that ends the case. No `fallthrough`. See "Labels and goto" below for the labels that are errors. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
+| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases` (not necessary for a [counting loop](#loops)), `range` over slices, arrays, integers, maps and strings (also the result of a call), `break` and `continue` (also with a label), `goto`, `return` | In a `switch`, a `break` only at the end of a case, also at the end of an `if` that ends the case. No `fallthrough`. See "Labels and goto" below for the labels that are errors. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers, recursion with `//lean:decreases` | A recursive function needs a measure in its doc comment, and some recursion is an error: see "Recursion". |
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. `new(x)` of a value (Go 1.26) is an error, in sequential and concurrent code: use `v := x` and `&v`, or `&T{…}`. |
@@ -1532,6 +1532,22 @@ These are errors:
 - a label in a function literal, and in the code of a `//lean:system` function.
 
 ## Loops
+
+**The measure of a counting loop** (issue #1829).
+A `for` loop needs a `//lean:decreases` line, but go2lean supplies the measure of a loop that counts:
+
+| Loop | Measure |
+|---|---|
+| `for …; i < e; i++` | `e - i` |
+| `for …; i <= e; i++` | `e - i + 1` |
+| `for …; i > e; i--` | `i - e` |
+| `for …; i >= e; i--` | `i - e + 1` |
+
+Here `e` is a constant, a variable, a field, the `len` of one, or a sum or a difference of these.
+Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
+A write of an element (`x[i] = 0`) does not change `len(x)`.
+A variable of the package in `e` is not permitted, because another function can change it.
+The model has a comment at such a loop, and a `//lean:decreases` line before the loop replaces the measure.
 
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. At a `break` it already counts the pass that breaks: with `s++` at the end of the body, `s == iterations()` is false there, because `iterations()` is `s+1`.
 

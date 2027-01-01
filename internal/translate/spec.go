@@ -273,6 +273,18 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			t.errorf(d.pos, "//lean:%s is not permitted on a loop; use invariant or decreases", d.kind)
 		}
 	}
+	if dec == "" && !optionalDec && !f.mayBlock {
+		if text := t.defaultMeasure(s); text != "" {
+			// A bound that a contract cannot read needs the line of the user.
+			before := len(t.errs)
+			d := f.specExpr(directive{kind: "decreases", text: text, pos: s.Pos()}, pos, nil, true)
+			if len(t.errs) == before {
+				dec = d
+				f.line(f.loopInd, "-- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.")
+			}
+			t.errs = t.errs[:before]
+		}
+	}
 	_, label := s.(*ast.LabeledStmt)
 	// A function literal has a context of its own, with no directive.
 	if dec == "" && !optionalDec && (label || !f.mayBlock) {
