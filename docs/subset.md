@@ -2112,7 +2112,7 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
   go2lean rewrites them to the statements that Go defines them by: `for { if !it.Next() { break }; … }`, and `c := ok; if c { c = it.Next() }; return c`.
   For `&&` and `||` with such a call this needs the whole condition of an `if` or a `for`, the only result of a `return`, or the only value of an assignment to a variable.
   The invariant of such a loop must hold where the condition is evaluated, and also after the last call, which ends the loop.
-  The proof knows only the invariant after the loop, and not that the last call gave false.
+  The proof does not know after the loop that the last call gave false. Say what follows from it with `ended()` (see [contracts.md](contracts.md)): `//lean:invariant ended() ==> t.i == len(t.xs)` for `for t.Next() { n++ }`.
 
 ## Math/big
 
