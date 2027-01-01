@@ -1054,14 +1054,15 @@ func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 	if t.isInputFunc(fn) {
 		f.needIO(c)
 	}
+	if it := t.depIfaceCall(c); it != nil && !t.checkDispatched(c, it, fn) {
+		return "sorry"
+	}
 	if !t.checkGenericCall(c, fn) {
 		return "sorry"
 	}
 	s := t.callableLeanName(fn)
-	if it, m := t.ifaceCall(c); it != nil && m == fn {
-		// A method that the interface embeds (issue #342): the dispatcher
-		// is on the interface of x, not on the one that declares the method.
-		s = leanName(it.Name()) + "." + t.methodName(it.Type().(*types.Named), m.Name())
+	if name := t.dispatchName(c, fn); name != "" {
+		s = name
 	}
 	if suffix := t.callInstance(c, fn); suffix != "" {
 		// An instance of a function with union constraints: no type arguments.

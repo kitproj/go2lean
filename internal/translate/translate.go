@@ -272,6 +272,8 @@ type Result struct {
 	capTaint, capHidden, readTaint map[string]bool
 	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
 	anyMaps map[string]bool
+	// dispatched gives the methods of interfaces that the model has, as T.M (iface.go).
+	dispatched map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
@@ -704,6 +706,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	t.rewriteAliases()
 	// A range over slices.All(s) and the like is the loop over s (seqrange.go).
 	t.rewriteSeqRanges()
+	t.rewriteDepFuncs()
 	return t, nil
 }
 
@@ -1287,6 +1290,7 @@ var stdModels = map[string]stdModel{
 	"strconv.Unquote":                  {lean: "Std.strconvUnquote"},
 	"strconv.UnquoteChar":              {lean: "Std.strconvUnquoteChar"},
 	"strconv.CanBackquote":             {lean: "Std.strconvCanBackquote"},
+	"sort.StringSlice.Sort":            {lean: "Std.slicesSort", inout: []int{0}},
 	"sort.Strings":                     {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Sort":                      {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Contains":                  {lean: "Std.slicesContains"},
@@ -1968,7 +1972,7 @@ var leanMadeNames = map[string]bool{
 //     structure and an inductive type (leanMadeNames);
 //   - for an interface, the case nil and the function isNil of its sum type
 //     (interfaceDecl);
-//   - for a struct with one field that points to itself, chainLength,
+//   - for a struct with a field that points to itself, chainLength,
 //     chainLength_none and chainLength_some (structDecl);
 //   - for a struct that is an error, errType_ok, errType_name, errType_error and
 //     errType_unwrap (errTypeInstance).
@@ -1976,7 +1980,7 @@ var leanMadeNames = map[string]bool{
 // It does not depend on the package that translates the type, so a call
 // of a method of another package of the program has the same name.
 func madeName(named *types.Named, name string) bool {
-	switch u := named.Underlying().(type) {
+	switch named.Underlying().(type) {
 	case *types.Interface:
 		return leanMadeNames[name] || leanNumbered(name) || name == "nil" || name == "isNil"
 	case *types.Struct:
@@ -1987,13 +1991,7 @@ func madeName(named *types.Named, name string) bool {
 		case "anyForm":
 			return true
 		case "chainLength", "chainLength_none", "chainLength_some":
-			self := 0
-			for i := 0; i < u.NumFields(); i++ {
-				if p, ok := u.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), named) {
-					self++
-				}
-			}
-			return self == 1
+			return len(selfPointers(named)) > 0
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -2688,7 +2686,7 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
-	res.anyMaps = taintNames(t.anyMapUsers())
+	res.anyMaps, res.dispatched = taintNames(t.anyMapUsers()), t.dispatched
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
 	t.sortTainted()
 	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
@@ -3001,11 +2999,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	// Lean cannot derive DecidableEq for a structure that contains itself,
 	// or for one that contains such a structure.
-	selfPtr := []string{}
-	for i := 0; i < st.NumFields() && heapNamed(obj.Type()) == nil; i++ {
-		if p, ok := st.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), obj.Type()) {
-			selfPtr = append(selfPtr, st.Field(i).Name())
-		}
+	var selfPtr []string
+	if heapNamed(obj.Type()) == nil {
+		selfPtr = selfPointers(obj.Type().(*types.Named))
 	}
 	var derives []string
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
@@ -3046,15 +3042,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
 	b.WriteString(t.rawFieldFuncs(obj, tparams, s))
-	if len(selfPtr) == 1 {
-		// The contract built-in length(p): the number of nodes in the chain.
-		n, f := leanName(s.Name.Name), leanName(selfPtr[0])
-		fmt.Fprintf(&b, "\n/-- The number of nodes in the chain from `p`, along `%s`: `length(p)` in a contract. -/\n", selfPtr[0])
-		fmt.Fprintf(&b, "def %s.chainLength : Option %s → Nat\n  | none => 0\n  | some n => %s.chainLength n.%s + 1\n", n, n, n, f)
-		b.WriteString("termination_by p => sizeOf p\ndecreasing_by cases n; simp; omega\n")
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_none : %s.chainLength none = 0 := by\n  rw [%s.chainLength]\n", n, n, n)
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some (n : %s) :\n    %s.chainLength (some n) = %s.chainLength n.%s + 1 := by\n  rw [%s.chainLength]\n", n, n, n, n, f, n)
-	}
+	b.WriteString(t.chainLength(obj, selfPtr, tparams))
 	return b.String()
 }
 
