@@ -8,9 +8,9 @@ The headline theorems, written on [#1630](https://github.com/kitproj/go2lean/iss
 | For such an `err`, `Cause(Wrap(err, message))` and `Cause(err)` are the same error in the model | **Proved**: `Cause_Wrap`, for a message of at most 2^61 bytes and an `err` with a text of at most 2^62 bytes |
 | Added during the work: `Wrap(err, message)` is nil exactly if `err` is nil. If not, its text is `message`, then `": "`, then the text of `err` | **Proved**: `Wrap.correct` and `Wrap_root`, for the same sizes. `WithMessage_root` and `WithStack_root` are the same for these functions |
 
-**"The same error" is not "the same pointer".** The model has no addresses. Two errors are the same there if they have the same type, the same fields and the same text. So the theorems do not say that `Cause(err) == original` is true in Go, where `==` compares two pointers.
+No machine has the memory for texts of these sizes. The limits are there because the model has a panic for a concatenation of 2^63 bytes or more.
 
-No machine has the memory for texts of that size. The limits are there because the model has a panic for a concatenation of 2^63 bytes or more.
+**"The same error" is not "the same pointer".** The model has no addresses. Two errors are the same there if they have the same type, the same fields and the same text. So the theorems do not say that `Cause(err) == original` is true in Go, where `==` compares two pointers.
 
 `Cause_chain` puts the theorems together on a small program: the error of `New("a")`, with `WithMessage(…, "b")`, `Wrap(…, "c")` and `WithStack(…)` on it, has the text `c: b: a`, and `Cause` gives the error of `New`.
 
