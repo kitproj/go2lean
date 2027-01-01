@@ -282,6 +282,19 @@ func F(n int) int {
 }
 `
 
+// TestLockNewLiteral has a lock with no literal of F, as one of an older go2lean: new ones are notes.
+func TestLockNewLiteral(t *testing.T) {
+	const from = "	//lean:invariant true\n	for i := 0; i < n; i++ {\n	}\n"
+	if !strings.Contains(lockBase, from) {
+		t.Fatal("test bug")
+	}
+	lockModule(t, lockBase)
+	fails, notes := problems(t, strings.Replace(lockBase, from, "	//lean:ensures true\n	h := func() {}\n	h()\n", 1))
+	if len(fails) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "F.h has a contract") {
+		t.Errorf("failures %q, notes %q", fails, notes)
+	}
+}
+
 // TestLockLiterals locks the contracts of function literals (issue #956).
 func TestLockLiterals(t *testing.T) {
 	dir := lockModule(t, lockLits)
@@ -335,7 +348,9 @@ func . F.get
 		{"callee invariant", "//lean:callee invariant total >= 0", "//lean:callee invariant true", "", ""},
 		{"removed requires", "	//lean:requires x >= 0\n", "", "", "F.add differs from the lock, and is at least as strong"},
 		{"more ensures", "//lean:ensures result == n", "//lean:ensures result == n\n		//lean:ensures true", "", "at least as strong"},
-		{"new contract", "	down(n)\n", "	//lean:ensures true\n	h := func() {}\n	h()\n	down(n)\n", "", "F.h has a contract"},
+		{"new contract", "	down(n)\n", "	//lean:ensures true\n	h := func() {}\n	h()\n	down(n)\n", "F.h is a function literal with a contract that contracts.lock does not have", ""},
+		{"a new literal with the old contract", "	//lean:requires x >= 0\n	//lean:ensures total == old(total) + x\n	add := ", "	{\n		total := 0\n		//lean:requires x >= 0\n		//lean:ensures total == old(total) + x\n		add := func(x int) { total += x }\n		add(1)\n	}\n	//lean:requires x >= 0\n	//lean:ensures true\n	add := ", "F.add#2 is a function literal with a contract", ""},
+		{"a contract of a loop body", "	//lean:invariant true\n	//lean:decreases n - i\n	for", "	//lean:ensures true\n	for", "F.loop is a function literal with a contract", ""},
 	} {
 		if !strings.Contains(lockLits, tc.from) {
 			t.Fatalf("%s: test bug: %q is not in the source", tc.name, tc.from)

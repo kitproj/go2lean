@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,7 +33,8 @@ import (
 //
 // A function literal with a contract has an entry too (issue #956). Its name is F.v for the
 // literal of the variable v in F, and F.func for one with no variable. The second one with the
-// same name in F is F.v#2.
+// same name in F is F.v#2. F.loop is the contract before a loop, whose body is such a literal
+// in the model.
 //
 // It keeps the text of the contract lines, not only a hash, so that version 2
 // (#300) can compare the strength of two contracts with no new format.
@@ -62,7 +64,7 @@ type lockEntry struct {
 	body           string     // the hash of the body of a //lean:trusted function
 	pos            string     // where it is: the Go position, or the line of the lock file
 	goPkg          *goPackage // the package of a function in the code (nil in a lock)
-	lit            bool       // a function literal in the code
+	lit            string     // the function around it, for a function literal in the code
 }
 
 // display is F for a function of the root package, and pkg.F otherwise.
@@ -152,8 +154,8 @@ func lockedLines(g *ast.CommentGroup) (out []string) {
 }
 
 // literalContracts gives the contracts of the function literals in fd: the comments directly
-// before a statement that is no loop. The translator rejects one that is at another place, so
-// each one counts here, also if this finds no literal for it.
+// before a statement. The translator rejects one that is at another place, so each one counts
+// here, also if this finds no literal for it.
 func literalContracts(fset *token.FileSet, f *ast.File, fd *ast.FuncDecl) (out []*lockEntry) {
 	if fd.Body == nil {
 		return nil
@@ -163,16 +165,13 @@ func literalContracts(fset *token.FileSet, f *ast.File, fd *ast.FuncDecl) (out [
 		if g.Pos() < fd.Body.Pos() || g.End() > fd.Body.End() {
 			continue
 		}
-		e := &lockEntry{lines: lockedLines(g), pos: displayPath(fset.Position(g.Pos()).String()), lit: true}
+		e := &lockEntry{lines: lockedLines(g), pos: displayPath(fset.Position(g.Pos()).String()), lit: funcName(fd)}
 		if len(e.lines) == 0 {
 			continue
 		}
-		name, loop := "func", false
+		name := "func"
 		if n := nodeAfter(fset, fd.Body, g); n != nil {
-			name, e.sig, loop = literalIn(fset, n)
-		}
-		if loop {
-			continue
+			name, e.sig = literalIn(fset, n)
 		}
 		e.name = funcName(fd) + "." + name
 		if count[name]++; count[name] > 1 {
@@ -203,9 +202,8 @@ func nodeAfter(fset *token.FileSet, body ast.Node, g *ast.CommentGroup) (at ast.
 }
 
 // literalIn gives the name of the variable that the statement n gives a function literal, or
-// "func", and the type of the literal. loop tells that n is a loop, which can have such a
-// comment of its own.
-func literalIn(fset *token.FileSet, n ast.Node) (name, sig string, loop bool) {
+// "func", and the type of the literal. It gives "loop" for a loop.
+func literalIn(fset *token.FileSet, n ast.Node) (name, sig string) {
 	name = "func"
 	for {
 		l, ok := n.(*ast.LabeledStmt)
@@ -217,7 +215,7 @@ func literalIn(fset *token.FileSet, n ast.Node) (name, sig string, loop bool) {
 	var typ ast.Expr // the type of the variable, if it gets the literal later
 	switch s := n.(type) {
 	case *ast.ForStmt, *ast.RangeStmt:
-		return "", "", true
+		return "loop", ""
 	case *ast.AssignStmt:
 		if id, ok := s.Lhs[0].(*ast.Ident); ok && len(s.Lhs) == 1 && isFuncLit(s.Rhs[0]) {
 			name = id.Name
@@ -242,7 +240,7 @@ func literalIn(fset *token.FileSet, n ast.Node) (name, sig string, loop bool) {
 	if sig == "" && typ != nil {
 		sig = printNode(fset, typ)
 	}
-	return name, sig, false
+	return name, sig
 }
 
 func isFuncLit(e ast.Expr) bool {
@@ -302,7 +300,10 @@ func formatLock(entries []*lockEntry) string {
 	var b strings.Builder
 	b.WriteString(lockHeader)
 	for _, e := range entries {
-		fmt.Fprintf(&b, "\nfunc %s %s\n\tsig %s\n", e.pkg, e.name, e.sig)
+		fmt.Fprintf(&b, "\nfunc %s %s\n", e.pkg, e.name)
+		if e.sig != "" {
+			fmt.Fprintf(&b, "\tsig %s\n", e.sig)
+		}
 		for _, l := range e.lines {
 			fmt.Fprintf(&b, "\t%s\n", l)
 		}
@@ -448,7 +449,7 @@ func lockProblems(lock, code []*lockEntry, scanned func(pkg string) bool) (fails
 					// contract is the old one with a weaker precondition and
 					// more promises. No proof is needed.
 					notes = append(notes, fmt.Sprintf("%s differs from the lock, and is at least as strong (%s); go2lean lock records it", who, lineDiff(oldC, curC)))
-				case cur.lit:
+				case cur.lit != "":
 					why = append(why, "the contract of a function literal changed ("+lineDiff(oldC, curC)+"), and go2lean does not compare the strength of two of them: it needs a new lock")
 				default:
 					pending = append(pending, &lockCmp{old: old, cur: cur})
@@ -460,6 +461,14 @@ func lockProblems(lock, code []*lockEntry, scanned func(pkg string) bool) (fails
 		}
 	}
 	for _, e := range code {
+		if e.lit != "" && !locked[e.key()] && slices.ContainsFunc(lock, func(old *lockEntry) bool {
+			return old.pkg == e.pkg && strings.HasPrefix(old.name, e.lit+".")
+		}) {
+			// The name of a literal says nothing: the old contract can be on a new literal, and
+			// this one be the locked one, made weaker.
+			fails = append(fails, fmt.Sprintf("%s: %s is a function literal with a contract that %s does not have, and it has others of %s: it can be one of them with a new name and a weaker contract, so it needs a new lock", e.pos, e.display(), lockFile, e.lit))
+			continue
+		}
 		if !locked[e.key()] {
 			notes = append(notes, fmt.Sprintf("%s: %s has a contract that %s does not have (it only adds a guarantee; go2lean lock adds it)", e.pos, e.display(), lockFile))
 		}
