@@ -267,6 +267,8 @@ Still to do:
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
+  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+
 ### Errors
 
 Supported:
@@ -319,13 +321,9 @@ Still to do:
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
-- a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a `//lean:may_panic` function, because the model calls the function on each pair of elements ([the rules](docs/subset.md#function-values))
+- a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
 - `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
-
-- known cases where a proof can be false:
-
-  - a stable sort with a less function that is not an order ([#1743](https://github.com/kitproj/go2lean/issues/1743))
 
 ### Pointers and shared state
 
@@ -609,7 +607,7 @@ Still to do:
 
 - `go_verify` that unfolds the constant variables of another package
 
-- a variable bound to a function that changes state ([#781](https://github.com/kitproj/go2lean/issues/781))
+- a package-level variable that holds a function of the package (an error)
 
 - an error variable of another package whose value is another sentinel, which rejects its whole package ([#784](https://github.com/kitproj/go2lean/issues/784))
 
