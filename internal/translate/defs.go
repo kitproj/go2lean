@@ -370,22 +370,66 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 	if len(args) != len(ps) {
 		return c.errorf("%s needs %d arguments", d.obj.Name(), len(ps))
 	}
+	// The types of the parameters in this call: a T of a generic function can be an any.
+	in := make([]types.Type, len(ps))
+	for i, p := range ps {
+		in[i] = p.Type()
+	}
+	if inst, ok := c.info.Types[ast.Unparen(e.Fun)].Type.(*types.Signature); ok {
+		n := len(ps) - inst.Params().Len() // the receiver
+		for i := range inst.Params().Len() {
+			in[n+i] = inst.Params().At(i).Type()
+		}
+	}
 	for i, a := range args {
-		if isNil(c.info, a) && t.defList(ps[i].Type()) != "" {
+		if isNil(c.info, a) && t.defList(in[i]) != "" {
 			call += " []" // a nil slice of addresses: the empty list
 			continue
+		}
+		if isNil(c.info, a) {
+			if it := t.ifaceOf(in[i]); it != nil {
+				call += " " + leanName(it.Name()) + ".nil"
+				continue
+			}
+			if isAny(in[i]) {
+				t.usesAny = true
+				call += " GoAny.nil"
+				continue
+			}
+			if isMap(in[i]) || isSliceType(in[i]) {
+				return c.errorf("the argument %d of %s is nil, and the parameter has the type %s: a contract has no nil for it. Give the function a variable, or say x == nil in the contract", i+1, d.obj.Name(), types.TypeString(in[i], t.qualifier))
+			}
 		}
 		v, ok := c.defArg(a)
 		if !ok {
 			return specVal{kind: kOther}
 		}
-		if t.defList(ps[i].Type()) != "" && v.kind != kList {
+		if why := t.defArgConverts(c.info.Types[a].Type, in[i]); why != "" {
+			return c.errorf("the argument %d of %s %s", i+1, d.obj.Name(), why)
+		}
+		if t.defList(in[i]) != "" && v.kind != kList {
 			return c.errorf("the argument %d of %s is a list of addresses: give a call of a //lean:def function that gives one", i+1, d.obj.Name())
 		}
 		if v.kind == kInt {
 			// The variable of a quantifier is a mathematical integer (see
 			// funcApp and mapKey for the same conversion).
-			v.s = "(" + t.leanType(ps[i].Type().Underlying(), a) + ".ofInt " + atom(v.s) + ")"
+			it := in[i]
+			if isAny(it) {
+				it = c.info.Types[a].Type
+			}
+			v.s = "(" + t.leanType(it.Underlying(), a) + ".ofInt " + atom(v.s) + ")"
+		}
+		if from := c.info.Types[a].Type; isAny(in[i]) && !isAny(from) {
+			// Go converts the argument to any.
+			if !c.f.anyKeepsNoMemory(a, from) {
+				return specVal{kind: kOther}
+			}
+			t.usesAny = true
+			to := "GoAny.ofError"
+			if ctor, ok := t.anyCtor(from); ok {
+				to = anyTo(ctor)
+			}
+			v.s = "(" + to + " " + atom(v.s) + ")"
 		}
 		call += " " + atom(v.s)
 	}
@@ -394,12 +438,40 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 	return specVal{s: "(" + call + ")", kind: k}
 }
 
+// defArgConverts tells why a contract cannot give a value of type from to a parameter of
+// type to of a //lean:def function, where Go converts it to an interface, or "". The
+// contract language has the conversions to any of an error and of the types of anyCtor.
+func (t *translator) defArgConverts(from, to types.Type) string {
+	if from == nil || from == types.Typ[types.UntypedNil] || !types.IsInterface(to) || isTypeParam(to) || types.Identical(from, to) {
+		return ""
+	}
+	shown := "is a value of type " + types.TypeString(from, t.qualifier) + ", and the parameter has the type " + typeString(to, t.qualifier)
+	if isAny(to) {
+		if _, ok := t.anyCtor(from); ok || isAny(from) || isError(from) {
+			return ""
+		}
+		return shown + ": a contract can put an integer, a string, a bool, an error, or a struct or a named type that has a form in an any (docs/subset.md) in it. Give the function a parameter of the type itself"
+	}
+	return shown + ": a contract does not convert to that interface. Give the function a parameter of the type itself"
+}
+
 // defArg translates an argument of a //lean:def function: the value of the
 // model (an Int64, a Bool), not the value of the contract language (an
 // Int, a Prop). So it is a variable, a field of one, a constant, nil,
 // old(…) of one, or a call of a definition whose result is not a bool or
 // an integer.
 func (c *specCtx) defArg(a ast.Expr) (specVal, bool) {
+	for {
+		// old(…) of a constant is the constant.
+		call, ok := ast.Unparen(a).(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			break
+		}
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || id.Name != "lean_old" || !c.isConst(call.Args[0]) {
+			break
+		}
+		a = call.Args[0]
+	}
 	tv := c.info.Types[a]
 	if tv.Value != nil {
 		ty := c.f.t.leanType(tv.Type, a)
@@ -445,6 +517,16 @@ func (c *specCtx) defArg(a ast.Expr) (specVal, bool) {
 	v := c.expr(a)
 	c.raw = saved
 	return v, true
+}
+
+// isConst tells if e is a constant, or old(…) of one.
+func (c *specCtx) isConst(e ast.Expr) bool {
+	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok && len(call.Args) == 1 {
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "lean_old" {
+			return c.isConst(call.Args[0])
+		}
+	}
+	return c.info.Types[e].Value != nil
 }
 
 // defFunc gives the //lean:def function that e calls, or nil.
