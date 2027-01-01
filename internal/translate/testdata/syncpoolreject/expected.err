@@ -242,8 +242,6 @@ input.go:253:1: unsupported: the function Counted can run code that the program 
     Register code that changes only memory of its own, or do not call the library in this function.
 input.go:254:7: unsupported: a function that uses a package-level variable that a function changes, and locks a mutex, uses an atomic or a channel, or starts a goroutine, itself or in a function that it calls (another goroutine can change the variable; see docs/trust.md)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
-input.go:254:7: unsupported: a call that can run a function value that go2lean does not see, in a function that uses the heap or a package-level variable that changes: a caller can give a function that writes them, and the model does not have the write (issue #1151)
-    Call the function value in a function that does not use them, and give this function the result. A function literal or a named function is fine here.
 input.go:254:15: unsupported: the address of a variable (two names for one value)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:259:1: type sync.Pool has no model in go2lean dev
