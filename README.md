@@ -252,8 +252,6 @@ Still to do:
 
 - `defer` of a function literal or of a function value
 
-- an operand that can panic to the left of a call that need not return, such as `s[0] + f()`, is an error in a function that can go on after a panic or has `//lean:may_panic`, because Go runs the call first ([the rules](docs/subset.md#recover))
-
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
 - a `//lean:trusted` function that gives an interface of the package or an `any` is an error ([why](docs/subset.md))
@@ -333,6 +331,8 @@ Still to do:
 - what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
+
+- an operand that can panic to the left of a call that need not return, such as `s[0] + f()`, is an error in a function that can go on after a panic or has `//lean:may_panic`, because Go runs the call first ([the rules](docs/subset.md#recover))
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
