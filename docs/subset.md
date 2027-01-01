@@ -2771,6 +2771,7 @@ The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that t
 See `examples/stack` and `spike/heap`.
 
 **Proofs.** `go_verify_heap` is the default proof of a function that uses the heap.
+Two pointers of a contract can be one node, and the proof looks at both cases: after `a.v = 1; b.v = 2` it shows `b.v == 2 && (a == b || a.v == 1)`, and not `a.v == 1`. Say `a != b` in the `//lean:requires` if the function needs two nodes.
 In a proof by hand, `go_mem` puts each verification condition in a form for the next steps: it substitutes the heap at the call and the addresses that two loads of one pointer give, names the facts (`hF`: the postcondition of the call of `F`; `hif`: a branch condition; `hsome`: the address of a pointer; `h1`, `h2`: the heaps after the calls), and closes a path whose small facts contradict each other (a branch whose condition is false).
 `go_spec F.correct` makes the form of the contract that `vcgen` uses at a call of `F`.
 
