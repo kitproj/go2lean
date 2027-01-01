@@ -3133,6 +3133,13 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   They panic if `l` is nil, after Go computes the arguments.
   Go can read `t.l` in `t.l.Print(t.set())` before or after the call, so this is an error if `t.l` is shared memory: give one of them to a variable first.
   Errors: the other methods, a method value, `go l.Print(x)`, `defer l.Print(x)`, a `log.Logger` that is not behind a pointer, `&log.Logger{}`, and a logger in `//lean:always`.
+- **Waits for a time in a concurrent program** (issue #710): `time.Sleep(d)` and `<-time.After(d)` as statements, and `case <-time.After(d):` in a `select`.
+  The model has no real time: each wait can end at any moment after it starts, also before a shorter one that started earlier.
+  So the model has each schedule of Go, and more: a proof covers each duration, and go2lean can report a panic or a race that the durations make unlikely in Go.
+  A wait gives no order: `x = 1` in a goroutine and a read of `x` after a `time.Sleep` is a data race, as in Go.
+  A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
+  go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
+  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `defer time.Sleep(d)`, `time.AfterFunc`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;

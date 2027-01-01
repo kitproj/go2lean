@@ -500,6 +500,23 @@ func TestLogger(t *testing.T) {
 	}
 }
 
+// TestTimers: time.Sleep, and a receive from time.After (#710).
+func TestTimers(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "timers"), Options{LeanDir: needLean(t), Runs: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 12 {
+		t.Fatalf("got %d systems, want 12", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})
