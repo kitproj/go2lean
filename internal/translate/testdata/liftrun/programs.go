@@ -4,6 +4,7 @@ package p
 
 import (
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -1425,6 +1426,145 @@ func C117(a, b int, s []int) (int, []int) { // a method of an embedded field, wh
 	}
 	for x := range w.Pairs() {
 		n += x
+	}
+	return n, nil
+}
+
+// liftText has lines that are empty, and ends with and without a line break.
+func liftText(a, b int) string {
+	parts := []string{"", "\n", "x", "ab\n", "\n\n", "é\xff\n", "\r\n"}
+	return parts[(a%7+7)%7] + parts[(b%7+7)%7] + parts[((a+b)%7+7)%7]
+}
+
+func C118(a, b int, s []int) (int, []int) { // strings.Lines, with continue
+	n := 0
+	var out []int
+	for line := range strings.Lines(liftText(a, b)) {
+		if line == "\n" {
+			n += 100
+			continue
+		}
+		n++
+		out = append(out, len(line))
+	}
+	return n, out
+}
+func C119(a, b int, s []int) (int, []int) { // break, return, a label, and no variable
+	n := 0
+outer:
+	for line := range strings.Lines(liftText(a, b)) {
+		for range strings.Lines(line + "y") {
+			n++
+			if n == a {
+				continue outer
+			}
+			if n == b+3 {
+				break outer
+			}
+		}
+		if len(line) == 3 {
+			return n, []int{len(line)}
+		}
+	}
+	for _ = range strings.Lines(liftText(b, a)) {
+		n *= 2
+	}
+	return n, nil
+}
+func C120(a, b int, s []int) (n int, _ []int) { // a defer in the body: kept
+	for line := range strings.Lines(liftText(a, b)) {
+		defer func() { n = n*3 + len(line) }()
+	}
+	return 1, nil
+}
+func C127(a, b int, s []int) (int, []int) { // a name again in the body
+	n := 0
+	for line := range strings.Lines(liftText(a, b)) {
+		line := line + "!"
+		n = n*3 + len(line)
+	}
+	return n, nil
+}
+func C121(a, b int, s []int) (int, []int) { // slices.Chunk, which panics if b < 1
+	n := 0
+	var out []int
+	for c := range slices.Chunk(s, b) {
+		if len(c) == a {
+			continue
+		}
+		n = n*10 + c[0]
+		out = append(out, len(c), cap(c))
+	}
+	return n, out
+}
+func C122(a, b int, s []int) (int, []int) { // the chunks are memory of s, and append copies
+	for c := range slices.Chunk(s, 2) {
+		c[0] += a
+		c = append(c, b)
+		c[len(c)-1]++
+		c[0]++
+	}
+	return 0, s
+}
+func C123(a, b int, s []int) (int, []int) { // s and n are evaluated once
+	n, size := 0, 2
+	calls := func() int { n += 1000; return size }
+	for c := range slices.Chunk(s, calls()) {
+		s, size = nil, 1
+		c := c[len(c)-1]
+		n += c
+	}
+	return n, s
+}
+func C124(a, b int, s []int) (int, []int) { // chunks of chunks, with return and break
+	n := 0 // a comment after code
+	for c := range slices.Chunk(s, 3) {
+		for d := range slices.Chunk[[]int](c, 2) {
+			if d[0] == a {
+				return n, d
+			}
+			if d[0] == b {
+				break
+			}
+			n += len(d)
+		}
+		for range slices.Chunk(c, 1) {
+			n += 10
+		}
+	}
+	return n, nil
+}
+func C125(a, b int, s []int) (int, []int) { // a large size
+	n := 0
+	for c := range slices.Chunk(s, 1<<63-1) {
+		n += len(c)
+	}
+	for c := range slices.Chunk(s, 'b'-'a') {
+		n += len(c) * 10
+	}
+	return n, nil
+}
+func C126(a, b int, s []int) (int, []int) { // = , a label on Chunk, and len is another function: kept
+	n := 0
+	line := "z"
+	for line = range strings.Lines(liftText(a, b)) {
+		n++
+	}
+	n += len(line)
+outer:
+	for c := range slices.Chunk(s, 2) {
+		for _, x := range c {
+			if x == a {
+				continue outer
+			}
+			n += x
+		}
+	}
+	{
+		len := func(s []int) int { return 1 }
+		for c := range slices.Chunk(s, 2) {
+			n += len(c)
+		}
 	}
 	return n, nil
 }
