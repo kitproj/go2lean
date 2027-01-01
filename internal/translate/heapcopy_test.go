@@ -1,0 +1,95 @@
+package translate
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// TestCopiesValue has left-out code that copies a node as a value, and gives both nodes to a package
+// with a variable (issue #1763). The code is in the package itself, and in one that imports it.
+func TestCopiesValue(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		bad        bool
+	}{
+		{"var copy", "func T() { a := NODE{B: make([]byte, 2)}; c := a; c.Next = &a; SET(&c) }", true},
+		{"var decl copy", "func T() { a := NODE{B: make([]byte, 2)}; var c = a; c.Next = &a; SET(&c) }", true},
+		{"wrap copy", "type W struct{ N NODE }\n\nfunc T() { a := W{}; a.N.B = make([]byte, 2); c := a; c.N.Next = &a.N; SET(&c.N) }", true},
+		{"embed copy", "type W struct{ NODE }\n\nfunc T() { a := &W{}; a.B = make([]byte, 2); c := *a; c.Next = &a.NODE; SET(&c.NODE) }", true},
+		{"embed write", "type W struct{ NODE }\n\nfunc T(b []byte) { a := &W{}; a.B = b; SET(&a.NODE) }", true},
+		{"array elem", "func T() { var a [2]NODE; a[0] = NODE{B: make([]byte, 2)}; a[1] = a[0]; a[1].Next = &a[0]; SET(&a[1]) }", true},
+		{"array copy", "func T() { var a [1]NODE; a[0] = NODE{B: make([]byte, 2)}; c := a; c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"slice elem", "func T() { a := []NODE{{B: make([]byte, 2)}, {}}; a[1] = a[0]; a[1].Next = &a[0]; SET(&a[1]) }", true},
+		{"range value", "func T() { a := []NODE{{B: make([]byte, 2)}}; for i, v := range a { v.Next = &a[i]; SET(&v) } }", true},
+		{"chan", "func T() { a := NODE{B: make([]byte, 2)}; c := make(chan NODE, 1); c <- a; v := <-c; v.Next = &a; SET(&v) }", true},
+		{"param by value", "func f(n NODE) *NODE { return &n }\n\nfunc T() { a := NODE{B: make([]byte, 2)}; c := f(a); c.Next = &a; SET(c) }", true},
+		{"generic ptr", "func P[X any](v X) *X { return &v }\n\nfunc T() { a := NODE{B: make([]byte, 2)}; c := P(a); c.Next = &a; SET(c) }", true},
+		{"append spread", "func T() { a := []NODE{{B: make([]byte, 2)}}; c := append([]NODE(nil), a...); c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"copy()", "func T() { a := []NODE{{B: make([]byte, 2)}}; c := make([]NODE, 1); copy(c, a); c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"slices.Clone", "func T() { a := []NODE{{B: make([]byte, 2)}}; c := slices.Clone(a); c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"return value", "func g() NODE { return gn }\n\nvar gn NODE\n\nfunc T() { gn.B = make([]byte, 2); c := g(); c.Next = &gn; SET(&c) }", true},
+		{"global copy", "var gn NODE\nvar hn NODE\n\nfunc T() { gn.B = make([]byte, 2); hn = gn; hn.Next = &gn; SET(&hn) }", true},
+		{"init global copy", "var gn = NODE{B: make([]byte, 2)}\nvar hn = gn\n\nfunc T() { hn.Next = &gn; SET(&hn) }", true},
+		{"init wrap copy", "type W struct{ N NODE }\n\nvar gn = W{NODE{B: make([]byte, 2)}}\nvar hn = gn\n\nfunc T() { hn.N.Next = &gn.N; SET(&hn.N) }", true},
+		{"any copy", "func T() { a := NODE{B: make([]byte, 2)}; var x any = a; c := x.(NODE); c.Next = &a; SET(&c) }", true},
+		{"lit fields", "func T() { a := NODE{B: make([]byte, 2)}; c := NODE{B: a.B}; c.Next = &a; SET(&c) }", true},
+		{"closure", "func T() { a := NODE{B: make([]byte, 2)}; f := func() NODE { return a }; c := f(); c.Next = &a; SET(&c) }", true},
+		{"swap", "func T() { a, c := NODE{B: make([]byte, 2)}, NODE{}; c, _ = a, 1; c.Next = &a; SET(&c) }", true},
+		{"struct lit wrap", "type W struct{ N NODE }\n\nfunc T() { a := NODE{B: make([]byte, 2)}; w := W{a}; w.N.Next = &a; SET(&w.N) }", true},
+		{"new(x) loop", "func T() { b := make([]byte, 2); var p *NODE; for i := 0; i < 2; i++ { p = &NODE{B: b, Next: p} }; SET(p) }", true},
+		{"init loop closure", "var mk = func() []byte { return buf }\nvar buf = make([]byte, 2)\nvar n1 = &NODE{B: mk()}\nvar n2 = &NODE{B: mk(), Next: n1}\n\nfunc T() { SET(n2) }", true},
+		{"append realloc", "func T() { a := []NODE{{B: make([]byte, 2)}}; p := &a[0]; a = append(a, NODE{}); a[0].Next = p; SET(&a[0]) }", true},
+		{"generic two", "func D[X any](v X) (*X, *X) { w := v; return &v, &w }\n\nfunc T() { p, q := D(NODE{B: make([]byte, 2)}); p.Next = q; SET(p) }", true},
+		{"generic clone", "func Cl[X any](xs []X) []X { return append([]X(nil), xs...) }\n\nfunc T() { a := []NODE{{B: make([]byte, 2)}}; c := Cl(a); c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"generic clone value", "func Cl[X any](xs []X) []X { return append([]X(nil), xs...) }\n\nfunc T() { a := []NODE{{B: make([]byte, 2)}}; f := Cl[NODE]; c := f(a); c[0].Next = &a[0]; SET(&c[0]) }", true},
+		{"generic method", "type St[X any] struct{ xs []X }\n\nfunc (s *St[X]) Dup() { s.xs = append(s.xs, s.xs[0]) }\n\nfunc T() { a := &St[NODE]{xs: []NODE{{B: make([]byte, 2)}}}; a.Dup(); a.xs[1].Next = &a.xs[0]; SET(&a.xs[1]) }", true},
+		{"generic array ptr", "func Cp[X any](p, q *X) { *p = *q }\n\ntype W struct{ N NODE }\n\nfunc T() { a, c := &W{NODE{B: make([]byte, 2)}}, &W{}; Cp(c, a); c.N.Next = &a.N; SET(&c.N) }", true},
+		{"assert twice", "func T() { var x any = NODE{B: make([]byte, 2)}; a := x.(NODE); c := x.(NODE); c.Next = &a; SET(&c) }", true},
+		{"type switch", "func T() { var x any = NODE{B: make([]byte, 2)}; switch a := x.(type) { case NODE: switch c := x.(type) { case NODE: c.Next = &a; SET(&c) } } }", true},
+		{"for var", "func T() { var ps []*NODE; for n := (NODE{B: make([]byte, 2)}); len(ps) < 2; { ps = append(ps, &n) }; ps[0].Next = ps[1]; SET(ps[0]) }", true},
+		{"map value", "func T() { m := map[int]NODE{1: {B: make([]byte, 2)}}; a := m[1]; c := m[1]; c.Next = &a; SET(&c) }", true},
+		{"value method", "type W struct{ N NODE }\n\nfunc (w W) P() *NODE { return &w.N }\n\nfunc T() { w := W{NODE{B: make([]byte, 2)}}; c := w.P(); c.Next = &w.N; SET(c) }", true},
+		{"method expr", "type W struct{ N NODE }\n\nfunc (w W) P() *NODE { return &w.N }\n\nfunc T() { w := W{NODE{B: make([]byte, 2)}}; c := W.P(w); c.Next = &w.N; SET(c) }", true},
+		{"deref wrap", "type W struct{ N NODE }\n\nfunc T() { a := &W{NODE{B: make([]byte, 2)}}; c := *a; c.N.Next = &a.N; SET(&c.N) }", true},
+		{"array of wrap", "type W struct{ N [1]NODE }\n\nfunc T() { a := W{[1]NODE{{B: make([]byte, 2)}}}; c := a.N; c[0].Next = &a.N[0]; SET(&c[0]) }", true},
+		{"slices.Insert", "func T() { a := []NODE{{B: make([]byte, 2)}}; c := slices.Insert(a, 0, NODE{}); c[1].Next = &a[0]; SET(&c[1]) }", true},
+		{"slices.Values", "func T() { a := []NODE{{B: make([]byte, 2)}}; for v := range slices.Values(a) { v.Next = &a[0]; SET(&v) } }", true},
+		{"append any", "func T() { a := NODE{B: make([]byte, 2)}; xs := append([]any(nil), a); c := xs[0].(NODE); c.Next = &a; SET(&c) }", true},
+		{"chan wrap", "type W struct{ N NODE }\n\nfunc T() { a := W{NODE{B: make([]byte, 2)}}; ch := make(chan W, 1); ch <- a; c := <-ch; c.N.Next = &a.N; SET(&c.N) }", true},
+		{"func value", "func T() { a := NODE{B: make([]byte, 2)}; f := func(n NODE) *NODE { return &n }; c := f(a); c.Next = &a; SET(c) }", true},
+		{"conv", "type M NODE\n\nfunc T() { a := M{B: make([]byte, 2)}; c := a; c.Next = (*NODE)(&a); SET((*NODE)(&c)) }", true},
+		{"same fields", "type M struct { B []byte; BB int; N int; Next *NODE }\n\ntype W struct{ m M }\n\nfunc T() { SET(nil); a := W{}; c := a; _ = c }", false},
+		{"ok wrap pointer", "type W struct{ N NODE }\n\nfunc T() { w := &W{}; w.N.B = make([]byte, 2); SET(&w.N) }", false},
+		{"ok wrap of pointer", "type W struct{ p *NODE }\n\nfunc T() { w := W{&NODE{B: make([]byte, 2)}}; v := w; SET(v.p) }", false},
+		{"ok slice of pointers", "func T() { ps := []*NODE{{B: make([]byte, 2)}, {}}; qs := slices.Clone(ps); for _, p := range qs { SET(p) }; ps = append(ps, qs...); ps[0] = ps[1] }", false},
+		{"ok field read", "type W struct{ N NODE; n int }\n\nfunc T() { w := W{n: 1}; if w.n > w.N.N { SET(&w.N) } }", false},
+		{"ok range key", "func T() { a := make([]NODE, 2); for i := range a { SET(&a[i]) }; for i, _ := range a { a[i].N = 1 } }", false},
+		{"ok returned literal", "func mk() NODE { return NODE{B: []byte{1}} }\n\nfunc T() { n := mk(); SET(&n) }", false},
+		{"ok wrap literal", "type W struct{ N NODE }\n\nfunc T() { w := []W{{N: NODE{N: 1}}}; SET(&w[0].N) }", false},
+		{"ok pointer generic", "func Id[X any](x X) X { return x }\n\nfunc T() { SET(Id(&NODE{N: 1})) }", false},
+		{"ok one value", "func T() { a := NODE{B: make([]byte, 2)}; SET(&a) }", false},
+		{"ok two", "func T() { SET(&NODE{B: make([]byte, 2), Next: &NODE{B: []byte{1}}}) }", false},
+	} {
+		code := func(node, set string) string {
+			imports := ""
+			if strings.Contains(tc.code, "slices.") {
+				imports = "import \"slices\"\n"
+			}
+			return imports + "\n" + strings.ReplaceAll(strings.ReplaceAll(tc.code, "NODE", node), "SET", set) + "\n"
+		}
+		for where, files := range map[string]map[string]string{
+			"in k":   {"k/more.go": "package k\n\n" + code("Node", "Set")},
+			"in app": {"app/a.go": "package app\n\nimport \"m/k\"\n" + code("k.Node", "k.Set")},
+		} {
+			t.Run(tc.name+" "+where, func(t *testing.T) {
+				files["go.mod"], files["k/k.go"] = "module m\n\ngo 1.24\n", indirectNode
+				_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})
+				if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1532|1434)\)`).MatchString(err.Error()) {
+					t.Errorf("error = %v, want an error: %v", err, tc.bad)
+				}
+			})
+		}
+	}
+}

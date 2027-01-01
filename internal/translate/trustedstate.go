@@ -368,6 +368,7 @@ func (t *translator) initCode() *ast.FuncDecl {
 					id := &ast.Ident{NamePos: name.Pos(), Name: name.Name}
 					if o := t.info.Defs[name]; o != nil && name.Name != "_" {
 						t.info.Uses[id] = o
+						t.info.Types[id] = types.TypeAndValue{Type: o.Type()}
 					}
 					as.Lhs = append(as.Lhs, id)
 				}
