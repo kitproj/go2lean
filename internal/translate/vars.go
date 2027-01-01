@@ -157,6 +157,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 			out = append(out, vs)
 		}
 	}
+	out = oneVarEach(out)
 	t.sortByInitOrder(out)
 	// In this order, a variable comes after the sentinel that it names.
 	for _, vs := range out {
@@ -166,6 +167,24 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 					t.aliases[obj] = id
 				}
 			}
+		}
+	}
+	return out
+}
+
+// oneVarEach gives a declaration of its own to each variable with a value: Go initialises the
+// variables of var A, B = 1, C one by one, and C can come between them (issue #1780).
+func oneVarEach(specs []*ast.ValueSpec) []*ast.ValueSpec {
+	var out []*ast.ValueSpec
+	for _, vs := range specs {
+		if len(vs.Names) < 2 || len(vs.Values) != len(vs.Names) {
+			out = append(out, vs)
+			continue
+		}
+		for i, n := range vs.Names {
+			one := *vs
+			one.Names, one.Values = []*ast.Ident{n}, []ast.Expr{vs.Values[i]}
+			out = append(out, &one)
 		}
 	}
 	return out

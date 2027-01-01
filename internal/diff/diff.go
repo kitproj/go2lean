@@ -83,9 +83,6 @@ type Report struct {
 	// another result than Go's (issue #866).
 	restart, unknownState []int
 	afterUnknown          bool
-	// lateMismatches are the Mismatches where only one side panics, after a call
-	// of unknownState.
-	lateMismatches []Mismatch
 }
 
 // Run tests the package in dir.
@@ -216,7 +213,7 @@ func Run(dir string, opts Options) (*Report, error) {
 		// that the later calls have a result to compare. The report keeps the
 		// calls that differed: nothing tells if the model wrote the rest of
 		// the state as Go did.
-		restart, lateMismatches := rep.unknownState, rep.lateMismatches
+		restart, first, failed := rep.unknownState, rep.Mismatches, rep.Failed
 		var late []Unknown
 		for _, u := range rep.Unknown {
 			if u.afterState {
@@ -228,10 +225,16 @@ func Run(dir string, opts Options) (*Report, error) {
 			return nil, err
 		}
 		rep.Unknown = append(rep.Unknown, late...)
-		for _, m := range lateMismatches {
-			same := func(n Mismatch) bool { return n.Call == m.Call && outcomeDiffers(n.Go, n.Lean) }
-			if !slices.ContainsFunc(rep.Mismatches, same) {
+		// The differences of the first run are true ones, and the calls that run
+		// again can have another state, which does not show them.
+		for _, m := range first {
+			if !slices.ContainsFunc(rep.Mismatches, func(n Mismatch) bool { return n.Call == m.Call }) {
 				rep.Mismatches = append(rep.Mismatches, m)
+			}
+		}
+		for _, m := range failed {
+			if !slices.Contains(rep.Failed, m) {
+				rep.Failed = append(rep.Failed, m)
 			}
 		}
 	}

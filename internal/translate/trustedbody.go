@@ -318,7 +318,7 @@ func (t *translator) hasTrusted() (found bool) {
 // error does not reach, so there no function is left out.
 func (t *translator) trustedUses(fn types.Object) bool {
 	uses := 0
-	for _, o := range t.info.Uses {
+	for _, o := range t.usesInCode() {
 		if o == fn {
 			uses++
 		}

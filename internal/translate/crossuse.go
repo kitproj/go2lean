@@ -59,7 +59,7 @@ func CrossUses(dir string, opts Options) (uses []CrossUse, err error) {
 		}
 		return ""
 	}
-	for id, obj := range t.info.Uses {
+	for id, obj := range t.usesInCode() {
 		if !t.isDep(obj.Pkg()) || slices.ContainsFunc(checks, func(s *ast.ValueSpec) bool { return s.Pos() <= id.Pos() && id.Pos() < s.End() }) {
 			continue
 		}

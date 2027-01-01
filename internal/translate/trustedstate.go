@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -345,12 +346,70 @@ func (t *translator) varCode() *ast.FuncDecl {
 	return t.litCode(lits)
 }
 
+// initCode gives a function with the initial values of the package-level variables: n = v for
+// var n = v. It has the function literals of varCode too. It is nil if no variable has a value.
+func (t *translator) initCode() *ast.FuncDecl {
+	if t.initValues != nil {
+		return t.initValues
+	}
+	t.initNames = map[*ast.Ident]bool{}
+	var sets []ast.Stmt
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.VAR {
+				continue
+			}
+			for _, s := range g.Specs {
+				vs := s.(*ast.ValueSpec)
+				if len(vs.Values) == 0 || len(vs.Names) == 1 && vs.Names[0].Name == "_" && identOf(vs.Values[0]) != nil {
+					continue // _ = pkg.F runs nothing
+				}
+				as := &ast.AssignStmt{TokPos: vs.Names[0].Pos(), Tok: token.ASSIGN, Rhs: vs.Values}
+				for _, name := range vs.Names {
+					id := &ast.Ident{NamePos: name.Pos(), Name: name.Name}
+					if o := t.info.Defs[name]; o != nil && name.Name != "_" {
+						t.info.Uses[id] = o
+						t.initNames[id] = true
+					}
+					as.Lhs = append(as.Lhs, id)
+				}
+				sets = append(sets, as)
+			}
+		}
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	t.initValues = t.codeOf(sets)
+	return t.initValues
+}
+
+// usesInCode gives the identifiers of the code of the package and what they name: info.Uses
+// without the names that initCode made, which are no use of a variable. Each loop over the uses
+// takes this one, since initCode can run before it.
+func (t *translator) usesInCode() iter.Seq2[*ast.Ident, types.Object] {
+	return func(yield func(*ast.Ident, types.Object) bool) {
+		for id, o := range t.info.Uses {
+			if !t.initNames[id] && !yield(id, o) {
+				return
+			}
+		}
+	}
+}
+
 // litCode gives a function with the function literals lits as its body.
 func (t *translator) litCode(lits []*ast.FuncLit) *ast.FuncDecl {
-	body := &ast.BlockStmt{Lbrace: lits[0].Pos(), Rbrace: lits[len(lits)-1].End()}
+	var list []ast.Stmt
 	for _, lit := range lits {
-		body.List = append(body.List, &ast.ExprStmt{X: lit})
+		list = append(list, &ast.ExprStmt{X: lit})
 	}
+	return t.codeOf(list)
+}
+
+// codeOf gives a function with the statements list as its body.
+func (t *translator) codeOf(list []ast.Stmt) *ast.FuncDecl {
+	body := &ast.BlockStmt{Lbrace: list[0].Pos(), List: list, Rbrace: list[len(list)-1].End()}
 	id := ast.NewIdent("(the values of the variables)")
 	t.info.Defs[id] = types.NewFunc(body.Lbrace, t.pkg, id.Name, types.NewSignatureType(nil, nil, nil, nil, nil, false))
 	return &ast.FuncDecl{Name: id, Type: &ast.FuncType{Func: body.Lbrace, Params: &ast.FieldList{}}, Body: body}
