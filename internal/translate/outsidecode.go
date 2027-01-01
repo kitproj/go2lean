@@ -113,6 +113,10 @@ func (t *translator) assertsToInterface() bool {
 			return // x.(type)
 		}
 		ty := types.Unalias(t.typeOf(e))
+		if isTypeParam(ty) {
+			found = true // the type argument can be such an interface
+			return
+		}
 		i, ok := ty.Underlying().(*types.Interface)
 		if !ok || i.NumMethods() == 0 || isError(ty) {
 			return
@@ -414,7 +418,9 @@ func (b *outsideBody) uses(c *ast.CallExpr) (out []*outsideUse) {
 	}
 	fns := []*types.Func{fn.Origin()}
 	if types.IsInterface(typeOfRecv(fn)) {
+		// The value can be one of the caller, also if the program has a method with that name.
 		fns = t.namedMethods(fn.Name())
+		out = append(out, &outsideUse{runsArg: true, givesArg: true})
 	}
 	for _, f := range fns {
 		u := t.outsideUses[f.Origin()]
@@ -466,6 +472,13 @@ func (b *outsideBody) callRuns(c *ast.CallExpr) bool {
 	return slices.ContainsFunc(us, func(u *outsideUse) bool { return u.runs || u.runsArg && b.anyArg(c) })
 }
 
+// rangeRuns tells if the loop n calls a function that can run a method of the caller: a range over
+// a function value.
+func (b *outsideBody) rangeRuns(n *ast.RangeStmt) bool {
+	_, ok := b.t.typeOf(n.X).Underlying().(*types.Signature)
+	return ok && b.outside(n.X)
+}
+
 // findOutsideUses computes outsideUses for each function that the package declares: a least
 // fixed point over the calls.
 func (t *translator) findOutsideUses() {
@@ -502,6 +515,8 @@ func (b *outsideBody) bodyUse() (runs, gives bool) {
 		switch n := n.(type) {
 		case *ast.CallExpr:
 			runs = runs || b.callRuns(n)
+		case *ast.RangeStmt:
+			runs = runs || b.rangeRuns(n)
 		case *ast.ReturnStmt:
 			gives = gives || slices.ContainsFunc(n.Results, b.outside)
 		}
