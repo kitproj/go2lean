@@ -13,7 +13,7 @@ structure List where
   N : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
-/-- `func Each(xs []int, f func(int))` (input.go:13) -/
+/-- `func Each(xs []int, f func(int))` (input.go:15) -/
 def Each (xs : (Slice Int64)) (f : (Option (Int64 → GoM Unit))) : GoM Unit := do
   let n := xs.len
   let mut i : Int64 := 0
@@ -45,7 +45,7 @@ opaque List.Until.notDecreasing (l : (Option List)) (i : Int64) (f : (Option (In
 @[spec] theorem List.Until.notDecreasing_spec (l : (Option List)) (i : Int64) (f : (Option (Int64 → GoM Bool))) :
     ⦃ False ⦄ List.Until.notDecreasing l i f ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func (l *List) Until(i int, f func(k int) bool) bool` (input.go:23) -/
+/-- `func (l *List) Until(i int, f func(k int) bool) bool` (input.go:25) -/
 def List.Until (l : (Option List)) (i : Int64) (f : (Option (Int64 → GoM Bool))) : GoM Bool := do
   if i ≥ (((← Ptr.get l).Keys).len) then
     return false
@@ -67,7 +67,7 @@ abbrev List.Until.specBelow (bound : Nat) : Prop :=
   ∀ (l : (Option List)) (i : Int64) (f : (Option (Int64 → GoM Bool))), List.Until.measure l i f < bound →
     ⦃ (l ≠ none) ∧ (0 ≤ i.toInt) ⦄ List.Until l i f ⦃ fun _ => True ⦄
 
-/-- `func Loop(n int, f func(int) bool)` (input.go:105) -/
+/-- `func Loop(n int, f func(int) bool)` (input.go:107) -/
 def Loop (n : Int64) (f : (Option (Int64 → GoM Bool))) : GoM Unit := do
   let mut i : Int64 := 0
   while i < n
@@ -85,7 +85,7 @@ abbrev Loop.spec : Prop :=
   ∀ (n : Int64) (f : (Option (Int64 → GoM Bool))),
     ⦃ (∀ (i : Int), GoM.Returns (GoFunc.call1 f (Int64.ofInt i))) ∧ (n.toInt ≤ 100) ⦄ Loop n f ⦃ fun _ => True ⦄
 
-/-- `func (l *List) Both(f func(int) bool)` (input.go:38) -/
+/-- `func (l *List) Both(f func(int) bool)` (input.go:40) -/
 def List.Both (l : (Option List)) (f : (Option (Int64 → GoM Bool))) : GoM Unit := do
   let _ ← List.Until l 0 f
   let _ ← Loop ((← Ptr.get l).N) f
@@ -96,7 +96,7 @@ abbrev List.Both.spec : Prop :=
   ∀ (l : (Option List)) (f : (Option (Int64 → GoM Bool))),
     ⦃ l ≠ none ⦄ List.Both l f ⦃ fun _ => True ⦄
 
-/-- `func Sum_EachFunc(n *int, x int)` (input.go:46), a function literal in Sum -/
+/-- `func Sum_EachFunc(n *int, x int)` (input.go:48), a function literal in Sum -/
 def Sum_EachFunc (n : (Option Int64)) (x : Int64) : GoM (Option Int64) := do
   let mut n_1 := n
   let v := (← Ptr.get n_1) + x
@@ -108,7 +108,7 @@ abbrev Sum_EachFunc.spec : Prop :=
   ∀ (n : (Option Int64)) (x : Int64),
     ⦃ n ≠ none ⦄ Sum_EachFunc n x ⦃ fun n' => n' ≠ none ⦄
 
-/-- `func Sum_EachWith(n *int, xs []int)` (input.go:13), a function literal in Sum -/
+/-- `func Sum_EachWith(n *int, xs []int)` (input.go:15), a function literal in Sum -/
 def Sum_EachWith (n : (Option Int64)) (xs : (Slice Int64)) : GoM (Option Int64) := do
   let mut n_1 := n
   let n_2 := xs.len
@@ -132,7 +132,7 @@ abbrev Sum_EachWith.spec : Prop :=
   ∀ (n : (Option Int64)) (xs : (Slice Int64)),
     ⦃ n ≠ none ⦄ Sum_EachWith n xs ⦃ fun n' => n' ≠ none ⦄
 
-/-- `func Sum(xs []int) int` (input.go:44) -/
+/-- `func Sum(xs []int) int` (input.go:46) -/
 def Sum (xs : (Slice Int64)) : GoM Int64 := do
   let mut n : Int64 := 0
   let r ← Sum_EachWith (some n) xs
@@ -144,7 +144,7 @@ abbrev Sum.spec : Prop :=
   ∀ (xs : (Slice Int64)),
     ⦃ True ⦄ Sum xs ⦃ fun _ => True ⦄
 
-/-- `func Names_EachFunc(x *[]int, k int)` (input.go:55), a function literal in Names -/
+/-- `func Names_EachFunc(x *[]int, k int)` (input.go:57), a function literal in Names -/
 def Names_EachFunc (x : (Option (Slice Int64))) (k : Int64) : GoM (Option (Slice Int64)) := do
   let mut x_1 := x
   let v := k
@@ -157,7 +157,7 @@ abbrev Names_EachFunc.spec : Prop :=
   ∀ (x : (Option (Slice Int64))) (k : Int64),
     ⦃ x ≠ none ⦄ Names_EachFunc x k ⦃ fun x' => x' ≠ none ⦄
 
-/-- `func Names_EachWith(x *[]int, xs []int)` (input.go:13), a function literal in Names -/
+/-- `func Names_EachWith(x *[]int, xs []int)` (input.go:15), a function literal in Names -/
 def Names_EachWith (x : (Option (Slice Int64))) (xs : (Slice Int64)) : GoM (Option (Slice Int64)) := do
   let mut x_1 := x
   let n := xs.len
@@ -181,7 +181,7 @@ abbrev Names_EachWith.spec : Prop :=
   ∀ (x : (Option (Slice Int64))) (xs : (Slice Int64)),
     ⦃ x ≠ none ⦄ Names_EachWith x xs ⦃ fun x' => x' ≠ none ⦄
 
-/-- `func Names(xs []int) []int` (input.go:53) -/
+/-- `func Names(xs []int) []int` (input.go:55) -/
 def Names (xs : (Slice Int64)) : GoM (Slice Int64) := do
   let mut x : (Slice Int64) := default
   let r ← Names_EachWith (some x) xs
@@ -193,7 +193,7 @@ abbrev Names.spec : Prop :=
   ∀ (xs : (Slice Int64)),
     ⦃ True ⦄ Names xs ⦃ fun _ => True ⦄
 
-/-- `func List_Copy_UntilFunc(out *[]int, k int) bool` (input.go:62), a function literal in List_Copy -/
+/-- `func List_Copy_UntilFunc(out *[]int, k int) bool` (input.go:64), a function literal in List_Copy -/
 def List_Copy_UntilFunc (out : (Option (Slice Int64))) (k : Int64) : GoM (Bool × (Option (Slice Int64))) := do
   let mut out_1 := out
   let v := k
@@ -217,7 +217,7 @@ opaque List_Copy_UntilWith.notDecreasing (out : (Option (Slice Int64))) (l : (Op
 @[spec] theorem List_Copy_UntilWith.notDecreasing_spec (out : (Option (Slice Int64))) (l : (Option List)) (i : Int64) :
     ⦃ False ⦄ List_Copy_UntilWith.notDecreasing out l i ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func List_Copy_UntilWith(out *[]int, l *List, i int) bool` (input.go:23), a function literal in List_Copy -/
+/-- `func List_Copy_UntilWith(out *[]int, l *List, i int) bool` (input.go:25), a function literal in List_Copy -/
 def List_Copy_UntilWith (out : (Option (Slice Int64))) (l : (Option List)) (i : Int64) : GoM (Bool × (Option (Slice Int64))) := do
   let mut out_1 := out
   if i ≥ (((← Ptr.get l).Keys).len) then
@@ -244,7 +244,7 @@ abbrev List_Copy_UntilWith.specBelow (bound : Nat) : Prop :=
   ∀ (out : (Option (Slice Int64))) (l : (Option List)) (i : Int64), List_Copy_UntilWith.measure out l i < bound →
     ⦃ ((l ≠ none) ∧ (0 ≤ i.toInt)) ∧ (out ≠ none) ⦄ List_Copy_UntilWith out l i ⦃ fun (result, out') => out' ≠ none ⦄
 
-/-- `func (l *List) Copy() []int` (input.go:60) -/
+/-- `func (l *List) Copy() []int` (input.go:62) -/
 def List.Copy (l : (Option List)) : GoM (Slice Int64) := do
   let mut out : (Slice Int64) := default
   let r ← List_Copy_UntilWith (some out) l 0
@@ -256,7 +256,7 @@ abbrev List.Copy.spec : Prop :=
   ∀ (l : (Option List)),
     ⦃ l ≠ none ⦄ List.Copy l ⦃ fun _ => True ⦄
 
-/-- `func Count_BothFunc(n *int, _ int) bool` (input.go:72), a function literal in Count -/
+/-- `func Count_BothFunc(n *int, _ int) bool` (input.go:74), a function literal in Count -/
 def Count_BothFunc (n : (Option Int64)) (arg1 : Int64) : GoM (Bool × (Option Int64)) := do
   let mut n_1 := n
   let v := (← Ptr.get n_1) + 1
@@ -279,7 +279,7 @@ opaque Count_UntilWith.notDecreasing (n : (Option Int64)) (l : (Option List)) (i
 @[spec] theorem Count_UntilWith.notDecreasing_spec (n : (Option Int64)) (l : (Option List)) (i : Int64) :
     ⦃ False ⦄ Count_UntilWith.notDecreasing n l i ⦃ fun _ => False ⦄ := ⟨fun h => h.elim⟩
 
-/-- `func Count_UntilWith(n *int, l *List, i int) bool` (input.go:23), a function literal in Count -/
+/-- `func Count_UntilWith(n *int, l *List, i int) bool` (input.go:25), a function literal in Count -/
 def Count_UntilWith (n : (Option Int64)) (l : (Option List)) (i : Int64) : GoM (Bool × (Option Int64)) := do
   let mut n_1 := n
   if i ≥ (((← Ptr.get l).Keys).len) then
@@ -306,7 +306,7 @@ abbrev Count_UntilWith.specBelow (bound : Nat) : Prop :=
   ∀ (n : (Option Int64)) (l : (Option List)) (i : Int64), Count_UntilWith.measure n l i < bound →
     ⦃ ((l ≠ none) ∧ (0 ≤ i.toInt)) ∧ (n ≠ none) ⦄ Count_UntilWith n l i ⦃ fun (result, n') => n' ≠ none ⦄
 
-/-- `func Count_LoopWith(n *int, nIn int)` (input.go:105), a function literal in Count -/
+/-- `func Count_LoopWith(n *int, nIn int)` (input.go:107), a function literal in Count -/
 def Count_LoopWith (n : (Option Int64)) (nIn : Int64) : GoM (Option Int64) := do
   let mut n_1 := n
   let mut i : Int64 := 0
@@ -327,7 +327,7 @@ abbrev Count_LoopWith.spec : Prop :=
   ∀ (n : (Option Int64)) (nIn : Int64),
     ⦃ (nIn.toInt ≤ 100) ∧ (n ≠ none) ⦄ Count_LoopWith n nIn ⦃ fun n' => True ∧ (n' ≠ none) ⦄
 
-/-- `func Count_BothWith(n *int, l *List)` (input.go:38), a function literal in Count -/
+/-- `func Count_BothWith(n *int, l *List)` (input.go:40), a function literal in Count -/
 def Count_BothWith (n : (Option Int64)) (l : (Option List)) : GoM (Option Int64) := do
   let mut n_1 := n
   let r ← Count_UntilWith n_1 l 0
@@ -341,7 +341,7 @@ abbrev Count_BothWith.spec : Prop :=
   ∀ (n : (Option Int64)) (l : (Option List)),
     ⦃ (l ≠ none) ∧ (n ≠ none) ⦄ Count_BothWith n l ⦃ fun n' => n' ≠ none ⦄
 
-/-- `func Count(l List) int` (input.go:70) -/
+/-- `func Count(l List) int` (input.go:72) -/
 def Count (l : List) : GoM Int64 := do
   let mut n : Int64 := 0
   let r ← Count_BothWith (some n) (some l)
@@ -353,7 +353,7 @@ abbrev Count.spec : Prop :=
   ∀ (l : List),
     ⦃ l.N.toInt ≤ 100 ⦄ Count l ⦃ fun _ => True ⦄
 
-/-- `func Scale_LoopFunc(last *int, i int) bool` (input.go:84), a function literal in Scale -/
+/-- `func Scale_LoopFunc(last *int, i int) bool` (input.go:86), a function literal in Scale -/
 def Scale_LoopFunc (last : (Option Int64)) (i : Int64) : GoM (Bool × (Option Int64)) := do
   let mut last_1 := last
   last_1 ← Ptr.modify last_1 (fun s0 => pure i)
@@ -364,7 +364,7 @@ abbrev Scale_LoopFunc.spec : Prop :=
   ∀ (last : (Option Int64)) (i : Int64),
     ⦃ last ≠ none ⦄ Scale_LoopFunc last i ⦃ fun (result, last') => ((((last'.getD default).toInt) = i.toInt) ∧ (result = true)) ∧ (last' ≠ none) ⦄
 
-/-- `func Scale_LoopWith(last *int, n int)` (input.go:105), a function literal in Scale -/
+/-- `func Scale_LoopWith(last *int, n int)` (input.go:107), a function literal in Scale -/
 def Scale_LoopWith (last : (Option Int64)) (n : Int64) : GoM (Option Int64) := do
   let mut last_1 := last
   let mut i : Int64 := 0
@@ -385,7 +385,7 @@ abbrev Scale_LoopWith.spec : Prop :=
   ∀ (last : (Option Int64)) (n : Int64),
     ⦃ (n.toInt ≤ 100) ∧ (last ≠ none) ⦄ Scale_LoopWith last n ⦃ fun last' => True ∧ (last' ≠ none) ⦄
 
-/-- `func Scale(n int) int` (input.go:81) -/
+/-- `func Scale(n int) int` (input.go:83) -/
 def Scale (n : Int64) : GoM Int64 := do
   let mut last : Int64 := 0
   let r ← Scale_LoopWith (some last) n
@@ -397,7 +397,7 @@ abbrev Scale.spec : Prop :=
   ∀ (n : Int64),
     ⦃ (0 ≤ n.toInt) ∧ (n.toInt ≤ 100) ⦄ Scale n ⦃ fun _ => True ⦄
 
-/-- `func Twice_LoopFunc(total *int, i int) bool` (input.go:94), a function literal in Twice -/
+/-- `func Twice_LoopFunc(total *int, i int) bool` (input.go:96), a function literal in Twice -/
 def Twice_LoopFunc (total : (Option Int64)) (i : Int64) : GoM (Bool × (Option Int64)) := do
   let mut total_1 := total
   let v := (← Ptr.get total_1) + i
@@ -409,7 +409,7 @@ abbrev Twice_LoopFunc.spec : Prop :=
   ∀ (total : (Option Int64)) (i : Int64),
     ⦃ total ≠ none ⦄ Twice_LoopFunc total i ⦃ fun (result, total') => (result = true) ∧ (total' ≠ none) ⦄
 
-/-- `func Twice_LoopWith(total *int, n int)` (input.go:105), a function literal in Twice -/
+/-- `func Twice_LoopWith(total *int, n int)` (input.go:107), a function literal in Twice -/
 def Twice_LoopWith (total : (Option Int64)) (n : Int64) : GoM (Option Int64) := do
   let mut total_1 := total
   let mut i : Int64 := 0
@@ -430,7 +430,7 @@ abbrev Twice_LoopWith.spec : Prop :=
   ∀ (total : (Option Int64)) (n : Int64),
     ⦃ (n.toInt ≤ 100) ∧ (total ≠ none) ⦄ Twice_LoopWith total n ⦃ fun total' => True ∧ (total' ≠ none) ⦄
 
-/-- `func Twice_LoopFunc2(total *int, i int) bool` (input.go:96), a function literal in Twice -/
+/-- `func Twice_LoopFunc2(total *int, i int) bool` (input.go:98), a function literal in Twice -/
 def Twice_LoopFunc2 (total : (Option Int64)) (i : Int64) : GoM (Bool × (Option Int64)) := do
   let mut total_1 := total
   let v := (← Ptr.get total_1) - i
@@ -442,7 +442,7 @@ abbrev Twice_LoopFunc2.spec : Prop :=
   ∀ (total : (Option Int64)) (i : Int64),
     ⦃ total ≠ none ⦄ Twice_LoopFunc2 total i ⦃ fun (result, total') => (¬ (result = true)) ∧ (total' ≠ none) ⦄
 
-/-- `func Twice_LoopWith2(total *int, n int)` (input.go:105), a function literal in Twice -/
+/-- `func Twice_LoopWith2(total *int, n int)` (input.go:107), a function literal in Twice -/
 def Twice_LoopWith2 (total : (Option Int64)) (n : Int64) : GoM (Option Int64) := do
   let mut total_1 := total
   let mut i : Int64 := 0
@@ -463,7 +463,7 @@ abbrev Twice_LoopWith2.spec : Prop :=
   ∀ (total : (Option Int64)) (n : Int64),
     ⦃ (n.toInt ≤ 100) ∧ (total ≠ none) ⦄ Twice_LoopWith2 total n ⦃ fun total' => True ∧ (total' ≠ none) ⦄
 
-/-- `func Twice(n int) int` (input.go:91) -/
+/-- `func Twice(n int) int` (input.go:93) -/
 def Twice (n : Int64) : GoM Int64 := do
   let mut total : Int64 := 0
   let r ← Twice_LoopWith (some total) n
@@ -477,7 +477,7 @@ abbrev Twice.spec : Prop :=
   ∀ (n : Int64),
     ⦃ n.toInt ≤ 50 ⦄ Twice n ⦃ fun _ => True ⦄
 
-/-- `func Add(xs []int, f func(i int, x int))` (input.go:114) -/
+/-- `func Add(xs []int, f func(i int, x int))` (input.go:116) -/
 def Add (xs : (Slice Int64)) (f : (Option (Int64 → Int64 → GoM Unit))) : GoM Unit := do
   let mut i : Int64 := 0
   while i < xs.len
@@ -494,7 +494,7 @@ abbrev Add.spec : Prop :=
   ∀ (xs : (Slice Int64)) (f : (Option (Int64 → Int64 → GoM Unit))),
     ⦃ True ⦄ Add xs f ⦃ fun _ => True ⦄
 
-/-- `func Callee_AddFunc(xs []int, i *int, _ int, x int)` (input.go:133), a function literal in Callee -/
+/-- `func Callee_AddFunc(xs []int, i *int, _ int, x int)` (input.go:135), a function literal in Callee -/
 def Callee_AddFunc (xs : (Slice Int64)) (i : (Option Int64)) (arg2 : Int64) (x : Int64) : GoM (Option Int64) := do
   let mut i_1 := i
   if x > 0 then
@@ -507,7 +507,7 @@ abbrev Callee_AddFunc.spec : Prop :=
   ∀ (xs : (Slice Int64)) (i : (Option Int64)) (arg2 : Int64) (x : Int64),
     ⦃ (((i.getD default).toInt) < (xs.size : Int)) ∧ (i ≠ none) ⦄ Callee_AddFunc xs i arg2 x ⦃ fun i' => (((i'.getD default).toInt) ≤ (((i.getD default).toInt) + 1)) ∧ (i' ≠ none) ⦄
 
-/-- `func Callee_AddWith(xs []int, i *int, xsIn []int)` (input.go:114), a function literal in Callee -/
+/-- `func Callee_AddWith(xs []int, i *int, xsIn []int)` (input.go:116), a function literal in Callee -/
 def Callee_AddWith (xs : (Slice Int64)) (i : (Option Int64)) (xsIn : (Slice Int64)) : GoM (Option Int64) := do
   let mut i_1 := i
   let mut iIn : Int64 := 0
@@ -528,7 +528,7 @@ abbrev Callee_AddWith.spec : Prop :=
   ∀ (xs : (Slice Int64)) (i : (Option Int64)) (xsIn : (Slice Int64)),
     ⦃ ((((i.getD default).toInt) = 0) ∧ ((xsIn.size : Int) = (xs.size : Int))) ∧ (i ≠ none) ⦄ Callee_AddWith xs i xsIn ⦃ fun i' => (((i'.getD default).toInt) ≤ (xs.size : Int)) ∧ (i' ≠ none) ⦄
 
-/-- `func Callee(xs []int) int` (input.go:126) -/
+/-- `func Callee(xs []int) int` (input.go:128) -/
 def Callee (xs : (Slice Int64)) : GoM Int64 := do
   let mut i : Int64 := 0
   let r ← Callee_AddWith xs (some i) xs
@@ -539,5 +539,99 @@ def Callee (xs : (Slice Int64)) : GoM Int64 := do
 abbrev Callee.spec : Prop :=
   ∀ (xs : (Slice Int64)),
     ⦃ True ⦄ Callee xs ⦃ fun result => result.toInt ≤ (xs.size : Int) ⦄
+
+/-- `func words(xs []string, f func(string) bool)` (input.go:143) -/
+def words (xs : (Slice GoString)) (f : (Option (GoString → GoM Bool))) : GoM Unit := do
+  let mut ret : Option Unit := none
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ret = none → ¬ (i < n))
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let x : GoString := (← xs.get i)
+    i := i + 1
+    if !(← GoFunc.call1 f x) then
+      ret := some ()
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  pure ()
+
+/-- The contract of `words`. -/
+abbrev words.spec : Prop :=
+  ∀ (xs : (Slice GoString)) (f : (Option (GoString → GoM Bool))),
+    ⦃ True ⦄ words xs f ⦃ fun _ => True ⦄
+
+/-- `func Join_wordsFunc(out *strings.Builder, n *int, x string) bool` (input.go:158), a function literal in Join -/
+def Join_wordsFunc (out : (Option Go2Lean.Builder)) (n : (Option Int64)) (x : GoString) : GoM (Bool × (Option Go2Lean.Builder) × (Option Int64)) := do
+  let mut out_1 := out
+  let mut n_1 := n
+  if (← Ptr.get n_1) > 0 then
+    let r ← Std.builderWriteByteP out_1 44
+    out_1 := r.2
+  let r_1 ← Std.builderWriteStringP out_1 x
+  out_1 := r_1.2.2
+  let v := (← Ptr.get n_1) + 1
+  n_1 ← Ptr.modify n_1 (fun s0 => pure v)
+  return (decide ((← Ptr.get n_1) < 100), out_1, n_1)
+
+/-- The contract of `Join_wordsFunc`. -/
+abbrev Join_wordsFunc.spec : Prop :=
+  ∀ (out : (Option Go2Lean.Builder)) (n : (Option Int64)) (x : GoString),
+    ⦃ (out ≠ none) ∧ (n ≠ none) ⦄ Join_wordsFunc out n x ⦃ fun (result, out', n') => (out' ≠ none) ∧ (n' ≠ none) ⦄
+
+/-- `func Join_wordsWith(out *strings.Builder, n *int, xs []string)` (input.go:143), a function literal in Join -/
+def Join_wordsWith (out : (Option Go2Lean.Builder)) (n : (Option Int64)) (xs : (Slice GoString)) : GoM ((Option Go2Lean.Builder) × (Option Int64)) := do
+  let mut out_1 := out
+  let mut n_1 := n
+  let mut ret : Option ((Option Go2Lean.Builder) × (Option Int64)) := none
+  let n_2 := xs.len
+  let mut i : Int64 := 0
+  while i < n_2
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_2.toInt) ∧
+        ((xs.size : Int) = n_2.toInt) ∧
+        (ret = none → ((out_1 ≠ none) ∧ (n_1 ≠ none))) ∧
+        (¬ done → ret = none) ∧
+        (match ret with | none => True | some (out', n') => (out' ≠ none) ∧ (n' ≠ none)) ∧
+        (done → ret = none → ¬ (i < n_2))
+    decreasing (n_2.toInt - i.toInt).toNat
+  do
+    let x : GoString := (← xs.get i)
+    i := i + 1
+    let r ← Join_wordsFunc out_1 n_1 x
+    out_1 := r.2.1
+    n_1 := r.2.2
+    if !r.1 then
+      ret := some (out_1, n_1)
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  return (out_1, n_1)
+
+/-- The contract of `Join_wordsWith`. -/
+abbrev Join_wordsWith.spec : Prop :=
+  ∀ (out : (Option Go2Lean.Builder)) (n : (Option Int64)) (xs : (Slice GoString)),
+    ⦃ (out ≠ none) ∧ (n ≠ none) ⦄ Join_wordsWith out n xs ⦃ fun (out', n') => (out' ≠ none) ∧ (n' ≠ none) ⦄
+
+/-- `func Join(xs []string) string` (input.go:155) -/
+def Join (xs : (Slice GoString)) : GoM GoString := do
+  let mut out : Go2Lean.Builder := {}
+  let mut n : Int64 := 0
+  let r ← Join_wordsWith (some out) (some n) xs
+  out := r.1.getD default
+  n := r.2.getD default
+  return Std.builderString out
+
+/-- The contract of `Join`. -/
+abbrev Join.spec : Prop :=
+  ∀ (xs : (Slice GoString)),
+    ⦃ True ⦄ Join xs ⦃ fun _ => True ⦄
 
 end closurearg

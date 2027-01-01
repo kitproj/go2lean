@@ -1,5 +1,7 @@
 package closurearg
 
+import "strings"
+
 // Issue #1750: a literal that changes a variable around it can be an argument
 // of a function that only calls it. The model has a copy of the function for
 // the literal.
@@ -136,4 +138,30 @@ func Callee(xs []int) int {
 		}
 	})
 	return i
+}
+
+func words(xs []string, f func(string) bool) {
+	for _, x := range xs {
+		if !f(x) {
+			return
+		}
+	}
+}
+
+// Join writes a strings.Builder and a counter in the literal, as gjson's
+// modifiers do.
+//
+//lean:ensures true
+func Join(xs []string) string {
+	var out strings.Builder
+	n := 0
+	words(xs, func(x string) bool {
+		if n > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(x)
+		n++
+		return n < 100
+	})
+	return out.String()
 }
