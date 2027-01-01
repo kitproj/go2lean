@@ -18,7 +18,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	switch ty.(type) {
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
 		if t.containsItself(ty) && !selfElem(ty) {
-			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling)")
+			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids map[string]T }): Lean cannot define it (a field []T, []*T or *[]*T in the struct T translates; with //lean:heap on T, so do other forms with *T)")
 		}
 	}
 	switch ty := ty.(type) {
@@ -783,7 +783,7 @@ func structsNamed(ty types.Type, pkg *types.Package) []*types.Named {
 
 // containsItself tells whether a value of the type ty, a slice, an array, a
 // map or a function, can hold another value of the type: type T struct{ kids
-// []T }. Lean cannot define such a type.
+// []T }. Lean cannot define such a type, but for a field of T (selfslice.go).
 func (t *translator) containsItself(ty types.Type) bool {
 	if self, ok := t.selfTypes[ty]; ok {
 		return self

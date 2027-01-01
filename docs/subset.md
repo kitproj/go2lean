@@ -506,10 +506,11 @@ These are errors: `x := m[k]` and then a write through one of `x` and `m[k]` whi
 `m[k] == nil` translates; for a slice in `m` it is an input for an empty slice, as for a slice in a field (issue #948).
 A map of slices or maps in a variable of the package that a function changes is an error; see "Types that contain themselves" below.
 
-**Types that contain themselves.** A slice, an array, a map or a function type that can hold a value of its own type is an error, because Lean cannot define it:
-`type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
-A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
-So for a tree with any number of children, mark the type.
+**Types that contain themselves.** A field of the struct `T` can be a pointer or a slice of the struct itself: `next *T`, `kids []T`, `kids []*T`, `kids *[]*T`, or a named type of such a slice (`kids edges`, for `type edges []T`).
+Lean permits no `Slice` of a structure in the structure itself, so the model of `T` has the array of the slice, `kids'raw`, and a function `T.kids` that gives the `Slice`. In a contract and in a proof, `t.kids` is the slice, as for other fields.
+Another slice, array, map or function type that can hold a value of its own type is an error, because Lean cannot define it:
+`type L []L`, `type M map[string]M`, `type T struct{ kids map[string]T }`, `type T struct{ kids [][]T }`, `type M map[string]func(M)`.
+In `T` without `//lean:heap` each node has one owner, as with `next *T`. With a second pointer to a node (a parent, or an index of the nodes), or with a map of them, mark `T` with `//lean:heap`: then a pointer is an address, and a node holds no other node.
 A struct with a field of such a type still has a model, without that field: see "A field with no model" below.
 Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
@@ -935,9 +936,9 @@ All other comparisons of addresses of elements are errors.
 
 ## A field with no model
 
-A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself, or a field through which two structs contain each other).
+A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a map of the struct itself, or a field through which two structs contain each other).
 The model of the struct then has the other fields (issue #1789).
-The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges []edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
+The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges map[string]edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
 `gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
 
 The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
