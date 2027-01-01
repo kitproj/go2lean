@@ -98,3 +98,17 @@ func Long(t *Iter, a, b bool) int {
 	}
 	return n
 }
+
+// Not has the calls below !.
+//
+//lean:requires t != nil && t.i == 0 && 0 <= k && k < 9
+//lean:ensures result <= k
+func Not(t *Iter, k int) int {
+	n := 0
+	//lean:invariant t != nil && 0 <= t.i && t.i <= len(t.xs) && 0 <= n && n <= k
+	//lean:decreases k - n
+	for !(n >= k || !t.Next()) {
+		n++
+	}
+	return n
+}

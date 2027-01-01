@@ -190,4 +190,27 @@ abbrev Long.spec : Prop :=
   ∀ (t : (Option Iter)) (a : Bool) (b : Bool),
     ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Long t a b ⦃ fun _ => True ⦄
 
+/-- `func Not(t *Iter, k int) int` (input.go:106) -/
+def Not (t : (Option Iter)) (k : Int64) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut n : Int64 := 0
+  while true
+    invariant done =>
+      (((((t_1 ≠ none) ∧ (0 ≤ ((t_1.getD default).i.toInt))) ∧ (((t_1.getD default).i.toInt) ≤ (((t_1.getD default).xs).size : Int))) ∧ (0 ≤ n.toInt)) ∧ (n.toInt ≤ k.toInt))
+    decreasing (k.toInt - n.toInt).toNat
+  do
+    if n ≥ k then
+      break
+    let r ← Iter.Next t_1
+    t_1 := r.2
+    if !r.1 then
+      break
+    n := n + 1
+  return (n, t_1)
+
+/-- The contract of `Not`. -/
+abbrev Not.spec : Prop :=
+  ∀ (t : (Option Iter)) (k : Int64),
+    ⦃ (((t ≠ none) ∧ (((t.getD default).i.toInt) = 0)) ∧ (0 ≤ k.toInt)) ∧ (k.toInt < 9) ⦄ Not t k ⦃ fun (result, t') => result.toInt ≤ k.toInt ⦄
+
 end condcalls
