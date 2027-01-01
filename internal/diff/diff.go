@@ -229,7 +229,8 @@ func Run(dir string, opts Options) (*Report, error) {
 		}
 		rep.Unknown = append(rep.Unknown, late...)
 		for _, m := range lateMismatches {
-			if !slices.Contains(rep.Mismatches, m) {
+			same := func(n Mismatch) bool { return n.Call == m.Call && outcomeDiffers(n.Go, n.Lean) }
+			if !slices.ContainsFunc(rep.Mismatches, same) {
 				rep.Mismatches = append(rep.Mismatches, m)
 			}
 		}
