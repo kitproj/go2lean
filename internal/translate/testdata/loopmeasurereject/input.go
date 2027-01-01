@@ -210,3 +210,14 @@ func After(n int) {
 		i = 0
 	}
 }
+
+//lean:heap
+type counter struct{ n int }
+
+func (c *counter) more() bool { c.n++; return c.n < 50 }
+
+// The condition changes the bound.
+func CondChanges(c *counter) {
+	for i := 0; i < c.n && c.more(); i++ {
+	}
+}
