@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -279,6 +280,91 @@ func (f Fine) Get() int { return f.n }
 	for _, w := range []string{".: 5 functions: 1 translate, 0 //lean:trusted, 4 blocked", "Queue.Size (", "mk (", "Hidden (", "Table ("} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("no %q in:\n%s", w, &out)
+		}
+	}
+	// -json has each reason, also one that is in a type only.
+	out.Reset()
+	run([]string{"needs", "-all", "-json", "."}, &out, &out)
+	var rep struct {
+		Functions []struct {
+			BlockedFunctions []struct {
+				Name    string
+				Reasons []string
+			}
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.Functions[0].BlockedFunctions {
+		if !slices.Contains(f.Reasons, "channels") {
+			t.Errorf("the reasons of %s are %q, want channels in them", f.Name, f.Reasons)
+		}
+	}
+}
+
+// TestNeedsLeftOut lists a function that calls one that does not translate: it has no blocker
+// of its own, and the model does not have it (issue #1566).
+func TestNeedsLeftOut(t *testing.T) {
+	dir := t.TempDir()
+	src := `package p
+
+func send() { c := make(chan int, 1); c <- 1 }
+
+func Direct() int { send(); return 1 }
+
+func far() int { return Direct() + 1 }
+
+//lean:decreases n
+func Loop(n int) int {
+	if n > 9 {
+		return Loop(n - 1)
+	}
+	return far()
+}
+
+func Value() int { f := far; return f() }
+
+func Fine() int { return fine() }
+
+func fine() int { return 2 }
+
+//lean:trusted
+func Trusted() int { send(); return 1 }
+
+func CallsTrusted() int { return Trusted() }
+`
+	for name, text := range map[string]string{"go.mod": "module m\n\ngo 1.24\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	var out bytes.Buffer
+	run([]string{"needs", "-all", "-json", "."}, &out, &out)
+	var rep struct{ Functions []packageFuncs }
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	left := map[string]int{}
+	for _, f := range rep.Functions[0].LeftOut {
+		left[f.Name] = len(f.CallReasons)
+	}
+	blocked := map[string]bool{}
+	for _, f := range rep.Functions[0].BlockedFuncs {
+		blocked[f.Name] = true
+	}
+	if !blocked["send"] {
+		t.Error("send is not blocked")
+	}
+	for _, name := range []string{"Direct", "far", "Loop", "Value"} {
+		if left[name] == 0 {
+			t.Errorf("%s is not left out, and it uses send", name)
+		}
+	}
+	for _, name := range []string{"Fine", "fine", "Trusted", "CallsTrusted"} {
+		if blocked[name] || left[name] > 0 {
+			t.Errorf("%s is left out", name)
 		}
 	}
 }

@@ -1406,6 +1406,11 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 		}
 		pos := 0
 		var parts []string // the lists before elems
+		// part adds a list with its type: Lean does not know it from the slice, past a ++.
+		// The package can have a List of its own.
+		part := func(list string) {
+			parts = append(parts, fmt.Sprintf("(%s : _root_.List %s)", list, atom(t.leanType(elemType, e))))
+		}
 		unset := func(n int64) {
 			if n < longUnset {
 				for range n {
@@ -1415,9 +1420,10 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			}
 			// Lean cannot read a list of some thousands of elements.
 			if len(elems) > 0 {
-				parts, elems = append(parts, "["+strings.Join(elems, ", ")+"]"), nil
+				part("[" + strings.Join(elems, ", ") + "]")
+				elems = nil
 			}
-			parts = append(parts, fmt.Sprintf("List.replicate %d %s", n, atom(t.zero(elemType, e))))
+			part(fmt.Sprintf("List.replicate %d %s", n, atom(t.zero(elemType, e))))
 		}
 		for _, el := range e.Elts {
 			// A key is a constant index: [16]T{0: a, 4: b}.
@@ -1444,7 +1450,7 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 		list := "[" + strings.Join(elems, ", ") + "]"
 		if len(parts) > 0 {
 			if len(elems) > 0 {
-				parts = append(parts, list)
+				part(list)
 			}
 			list = "(" + strings.Join(parts, " ++ ") + ")"
 		}
