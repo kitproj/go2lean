@@ -40,6 +40,19 @@ func Pass(p *Node) int {
 	return r
 }
 
+// Both writes the element of the pass and an element of another field.
+func Both(p, q *Node) int {
+	r := 0
+	for i, x := range p.S {
+		p.S[i] = 0
+		if len(q.T) > 0 {
+			q.T[0] = x
+		}
+		r += x
+	}
+	return r
+}
+
 // Whole gives the nodes another slice: the loop goes on with the old one.
 func Whole(p, q *Node) int {
 	r := 0

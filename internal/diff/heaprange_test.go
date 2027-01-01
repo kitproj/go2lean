@@ -16,7 +16,7 @@ func TestHeapRange(t *testing.T) {
 	for _, m := range rep.Mismatches {
 		t.Errorf("%s: Go %s, Lean %s", m.Call, m.Go, m.Lean)
 	}
-	if len(rep.Failed)+len(rep.Unknown)+len(rep.Skipped) != 0 || rep.Calls != 800 {
+	if len(rep.Failed)+len(rep.Unknown)+len(rep.Skipped) != 0 || rep.Calls != 900 {
 		t.Errorf("%d calls, failed %v, unknown %v, skipped %v", rep.Calls, rep.Failed, rep.Unknown, rep.Skipped)
 	}
 }

@@ -122,7 +122,40 @@ abbrev Pass.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
 
-/-- `func Whole(p *Node, q *Node) int` (input.go:44) -/
+/-- `func Both(p *Node, q *Node) int` (input.go:44) -/
+def Both (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) : (HeapM Mem) Int64 := do
+  let mut r : Int64 := 0
+  let xs := (← Heap.load p).S
+  let n := xs.len
+  let mut i : Int64 := 0
+  let loop_h ← get
+  while i < n
+    invariant done _h =>
+      (_h.world = loop_h.world) ∧
+        (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let x : Int64 := (← xs.get i)
+    let i_1 : Int64 := i
+    i := i + 1
+    Heap.modify p (fun s0 => (do return { s0 with S := (← s0.S.set i_1 0) }))
+    if (((← Heap.load q).T).len) > 0 then
+      Heap.modify q (fun s0 => (do return { s0 with T := (← s0.T.set 0 x) }))
+    r := r + x
+  return r
+
+/-- The contract of `Both`. -/
+abbrev Both.spec : Prop :=
+  ∀ (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Both p q
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.heapNode.next = h0.heapNode.next) ∧
+        (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
+
+/-- `func Whole(p *Node, q *Node) int` (input.go:57) -/
 def Whole (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) : (HeapM Mem) Int64 := do
   let mut r : Int64 := 0
   let xs := (← Heap.load p).S
@@ -152,7 +185,7 @@ abbrev Whole.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
 
-/-- `func Grow(p *Node, q *Node) int` (input.go:54) -/
+/-- `func Grow(p *Node, q *Node) int` (input.go:67) -/
 def Grow (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) : (HeapM Mem) Int64 := do
   let mut r : Int64 := 0
   let xs := (← Heap.load p).S
@@ -184,7 +217,7 @@ abbrev Grow.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
 
-/-- `func Length(p *Node, q *Node) int` (input.go:64) -/
+/-- `func Length(p *Node, q *Node) int` (input.go:77) -/
 def Length (p : (Option (Ref Node.Tag'))) (q : (Option (Ref Node.Tag'))) : (HeapM Mem) Int64 := do
   let mut r : Int64 := 0
   let xs := (← Heap.load p).S
@@ -214,7 +247,7 @@ abbrev Length.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).N = (h0.heapNode.read r).N ∧ (h.heapNode.read r).T = (h0.heapNode.read r).T ∧ (h.heapNode.read r).M = (h0.heapNode.read r).M ∧ (h.heapNode.read r).Kids = (h0.heapNode.read r).Kids) ⦄
 
-/-- `func Kids(p *Node)` (input.go:74) -/
+/-- `func Kids(p *Node)` (input.go:87) -/
 def Kids (p : (Option (Ref Node.Tag'))) : (HeapM Mem) Unit := do
   let xs := (← Heap.load p).Kids
   let n := xs.len

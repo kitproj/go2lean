@@ -2298,12 +2298,14 @@ The translator knows:
 - pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
 - methods with a pointer receiver,
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
-  The body of a `range` over `p.s` must not write what the loop reads later (issue #1754): an element of the field `s` of a node, through `p` or another pointer, or a call of a function that writes the field `s` of a node.
-  It can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
-  Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at the pass in the model too,
 - `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
+
+**A `range` over a slice or a map of a node (issue #1754).** Go reads each element from the node at its pass, and the model from a copy before the loop.
+So the body of `for _, x := range p.s` must not write what the loop reads later. It is an error to write an element of the field `s` of a node, through `p` or another pointer, or to call a function that writes the field `s` of a node.
+The body can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
+Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at its pass in the model too.
 
 **The body of a trusted function** (issues #891, #892). The contract of a `//lean:trusted` function is an axiom, with the default frame (below) in it: what the function does not change is the same after the call. go2lean does not translate the body. It reads it, and the bodies of the functions of the program that the body can run, to find what they can change:
 
