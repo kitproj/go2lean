@@ -370,6 +370,8 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
+- an assignment of two or more values to `//lean:heap` nodes (`e.prev.next, e.next.prev = e.next, e.prev`, [the rules](docs/subset.md))
+
 - trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other), also with the kids split, joined, inserted and deleted as in a B-tree
 
 - generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory

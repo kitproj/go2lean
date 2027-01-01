@@ -155,6 +155,9 @@ func (s *condSplitter) stmt(st ast.Stmt) []ast.Stmt {
 			return append(s.value(&st.Results[0]), st)
 		}
 	case *ast.AssignStmt:
+		if l := s.tuple(st); l != nil {
+			return l
+		}
 		if len(st.Lhs) == 1 && len(st.Rhs) == 1 && s.lazy(st.Rhs[0]) {
 			if _, ok := ast.Unparen(st.Lhs[0]).(*ast.Ident); ok {
 				return append(s.value(&st.Rhs[0]), st)
