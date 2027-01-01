@@ -42,3 +42,21 @@ func WriteOne() int {
 	l.nodes[0].v = 7
 	return l.nodes[0].v + x
 }
+
+type Bytes struct{ s []int }
+
+type Slot struct{ x any }
+
+// SetAny puts the parameter in an any (issue #1708).
+func (l *Slot) SetAny(s []int) { l.x = Bytes{s} }
+
+// ReadAny reads both names.
+func ReadAny() int {
+	l, s := &Slot{}, []int{1}
+	l.SetAny(s)
+	b, ok := l.x.(Bytes)
+	if !ok || len(b.s) == 0 {
+		return 0
+	}
+	return b.s[0] + s[0]
+}

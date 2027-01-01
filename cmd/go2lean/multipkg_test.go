@@ -145,6 +145,12 @@ func TestMultiPkg(t *testing.T) {
 		t.Fatalf("check ./usesent = %d:\n%s", code, out)
 	}
 
+	// go_verify unfolds the constant variables of another package.
+	out, code = go2lean("check", "-no-lock", "./uselimits")
+	if code != 0 || !strings.Contains(out, "checked 9 contracts, 0 without a proof") {
+		t.Fatalf("check ./uselimits = %d:\n%s", code, out)
+	}
+
 	// An error variable whose value is another sentinel has its identity (issue #784).
 	out, code = go2lean("check", "-no-lock", "./usealias")
 	if code != 0 || !strings.Contains(out, "checked 5 contracts, 0 without a proof") {

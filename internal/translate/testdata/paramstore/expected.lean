@@ -35,6 +35,32 @@ structure List where
   index : (GoMap GoString Int64) := default
   deriving Repr, Inhabited
 
+/-- `type Bytes struct` -/
+structure Bytes where
+  s : (Slice Int64) := default
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type Slot struct` -/
+structure Slot where
+  x : GoAny := GoAny.nil
+  deriving Repr, Inhabited
+
+/-- The form of `Bytes` in an `any`. -/
+@[simp, go_simp] def Bytes.anyForm : AnyForm Bytes where
+  to x := .named "local:paramstore.Bytes" [(AnyForm.slice AnyForm.int).to x.s]
+  of
+    | .named n [f0] => if n = "local:paramstore.Bytes" then do return { s := ← (AnyForm.slice AnyForm.int).of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
+/-- The form of `Slot` in an `any`. -/
+@[simp, go_simp] def Slot.anyForm : AnyForm Slot where
+  to x := .named "local:paramstore.Slot" [AnyForm.any.to x.x]
+  of
+    | .named n [f0] => if n = "local:paramstore.Slot" then do return { x := ← AnyForm.any.of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
 /-- `func (l *List) SetHead(n *Node)` (input.go:18) -/
 def List.SetHead (l : (Option List)) (n : (Option Node)) : GoM (Option List) := do
   let mut l_1 := l
@@ -141,5 +167,33 @@ def WriteOne : GoM Int64 := do
 /-- The contract of `WriteOne`. -/
 abbrev WriteOne.spec : Prop :=
   ⦃ True ⦄ WriteOne ⦃ fun _ => True ⦄
+
+/-- `func (l *Slot) SetAny(s []int)` (input.go:51) -/
+def Slot.SetAny (l : (Option Slot)) (s : (Slice Int64)) : GoM (Option Slot) := do
+  let mut l_1 := l
+  l_1 ← Ptr.modify l_1 (fun s0 => pure { s0 with x := Bytes.anyForm.to ({ s := s } : Bytes) })
+  return l_1
+
+/-- The contract of `SetAny`. -/
+abbrev Slot.SetAny.spec : Prop :=
+  ∀ (l : (Option Slot)) (s : (Slice Int64)),
+    ⦃ True ⦄ Slot.SetAny l s ⦃ fun _ => True ⦄
+
+/-- `func ReadAny() int` (input.go:54) -/
+def ReadAny : GoM Int64 := do
+  let mut l : (Option Slot) := some ({} : Slot)
+  let s : (Slice Int64) := (Slice.ofList [1] : (Slice Int64))
+  let r ← Slot.SetAny l s
+  l := r
+  let r_1 := match (Bytes.anyForm.of ((← Ptr.get l).x)) with | some v => (v, true) | none => ({}, false)
+  let b : Bytes := r_1.1
+  let ok : Bool := r_1.2
+  if (!ok) || (decide (b.s.len = 0)) then
+    return 0
+  return (← b.s.get 0) + (← s.get 0)
+
+/-- The contract of `ReadAny`. -/
+abbrev ReadAny.spec : Prop :=
+  ⦃ True ⦄ ReadAny ⦃ fun _ => True ⦄
 
 end paramstore
