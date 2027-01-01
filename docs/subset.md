@@ -2774,6 +2774,7 @@ The translator rejects (issue #90):
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
 - a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+  (a `time.Time`, a `time.Duration`, a `time.Month` and a `time.Weekday` are fine: the model of each is a plain value, and a `time.Time` has no location in it),
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,

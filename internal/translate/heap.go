@@ -238,7 +238,15 @@ func heapFieldWhy(ty types.Type, top bool) string {
 	}
 	if n, ok := types.Unalias(ty).(*types.Named); ok && n.Obj().Pkg() != nil {
 		switch n.Obj().Pkg().Path() {
-		case "sync", "sync/atomic", "time", "os", "io", "bytes", "strings":
+		case "time":
+			switch n.Obj().Name() {
+			case "Time", "Duration", "Month", "Weekday":
+				// Plain values in the model: a Time is a number of nanoseconds, and
+				// not its *Location, which no code can write through it.
+				return ""
+			}
+			return "a type of the package time that is not Time, Duration, Month or Weekday"
+		case "sync", "sync/atomic", "os", "io", "bytes", "strings":
 			return "a type of the package " + n.Obj().Pkg().Path()
 		}
 	}
