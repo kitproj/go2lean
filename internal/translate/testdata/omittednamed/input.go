@@ -46,6 +46,10 @@ type tree struct {
 	c    []other
 	d    [2]*edges
 	e    func(int) edges
+	f    func(edges) int
+	g    *item[edges]
+	h, i int
+	j, k edges
 	root *node
 	size int
 }
@@ -67,6 +71,14 @@ type item[T any] struct {
 
 //lean:ensures result == x.v
 func Value(x item[int]) int { return x.v }
+
+// No function with a contract reaches idle: it translates too, without kids.
+type idle struct {
+	kids edges
+	n    int
+}
+
+func (i idle) Get() int { return i.n }
 
 // No function with a contract reaches bad, and it has an error: it is left out, as before.
 type bad struct {

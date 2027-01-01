@@ -25,6 +25,12 @@ structure edge where
   -- The model leaves out the field node: the field node of edge names node, and the fields of node lead back to edge: Lean defines a structure from the ones before it, so it has no order for these (issue #1810).
   deriving Repr, Inhabited
 
+/-- `type item struct` -/
+structure item (T : Type) [Inhabited T] where
+  -- The model leaves out the field kids: a field with the type list, which contains itself through a slice, an array, a map or a function: Lean cannot define list.
+  v : T := default
+  deriving Inhabited
+
 /-- `type tree struct` -/
 structure tree where
   -- The model leaves out the field a: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
@@ -32,17 +38,23 @@ structure tree where
   -- The model leaves out the field c: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
   -- The model leaves out the field d: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
   -- The model leaves out the field e: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
+  -- The model leaves out the field f: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
+  -- The model leaves out the field g: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
+  h : Int64 := 0
+  i : Int64 := 0
+  -- The model leaves out the field j: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
+  -- The model leaves out the field k: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
   root : (Option node) := none
   size : Int64 := 0
 
 /-- The zero value of `tree`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
 instance : Inhabited tree := ⟨{}⟩
 
-/-- `type item struct` -/
-structure item (T : Type) [Inhabited T] where
-  -- The model leaves out the field kids: a field with the type list, which contains itself through a slice, an array, a map or a function: Lean cannot define list.
-  v : T := default
-  deriving Inhabited
+/-- `type idle struct` -/
+structure idle where
+  -- The model leaves out the field kids: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
+  n : Int64 := 0
+  deriving Repr, Inhabited
 
 /-- `func Skip(p *parser)` (input.go:17) -/
 def Skip (p : (Option parser)) : GoM (Option parser) := do
@@ -74,7 +86,7 @@ abbrev Label.spec : Prop :=
   ∀ (e : edge),
     ⦃ True ⦄ Label e ⦃ fun result => (result.toNat : Int) = (e.label.toNat : Int) ⦄
 
-/-- `func Make(n int) tree` (input.go:54) -/
+/-- `func Make(n int) tree` (input.go:58) -/
 def Make (n : Int64) : GoM tree := do
   return ({ size := n } : tree)
 
@@ -83,7 +95,7 @@ abbrev Make.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Make n ⦃ fun result => result.size.toInt = n.toInt ⦄
 
-/-- `func Root(t tree) int` (input.go:58) -/
+/-- `func Root(t tree) int` (input.go:62) -/
 def Root (t : tree) : GoM Int64 := do
   return (← Count t.root)
 
@@ -92,7 +104,7 @@ abbrev Root.spec : Prop :=
   ∀ (t : tree),
     ⦃ t.root ≠ none ⦄ Root t ⦃ fun result => result.toInt = ((t.root.getD default).n.toInt) ⦄
 
-/-- `func Value(x item[int]) int` (input.go:69) -/
+/-- `func Value(x item[int]) int` (input.go:73) -/
 def Value (x : (item Int64)) : GoM Int64 := do
   return x.v
 
@@ -100,5 +112,14 @@ def Value (x : (item Int64)) : GoM Int64 := do
 abbrev Value.spec : Prop :=
   ∀ (x : (item Int64)),
     ⦃ True ⦄ Value x ⦃ fun result => result.toInt = x.v.toInt ⦄
+
+/-- `func (i idle) Get() int` (input.go:81) -/
+def idle.Get (i : idle) : GoM Int64 := do
+  return i.n
+
+/-- The contract of `Get`. -/
+abbrev idle.Get.spec : Prop :=
+  ∀ (i : idle),
+    ⦃ True ⦄ idle.Get i ⦃ fun _ => True ⦄
 
 end omittednamed
