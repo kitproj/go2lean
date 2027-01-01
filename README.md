@@ -318,6 +318,8 @@ Supported:
 
 - `sort`/`slices` functions that take a function (with `MaxFunc`, `MinFunc`, `IsSortedFunc`, `EqualFunc`, `CompareFunc`, `CompactFunc`, `BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find`, `sort.Reverse`, `sort.IntSlice`, `sort.StringSlice`, `sort.IsSorted`, `maps.EqualFunc` and `maps.DeleteFunc`)
 
+- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same file and not generic ([the rules](docs/subset.md))
+
 - `range` over `slices.All`, `slices.Backward`, `slices.Values`, `maps.All`, `maps.Keys`, `maps.Values` and `strings.SplitSeq`, `SplitAfterSeq`, `FieldsSeq`, `FieldsFuncSeq`
 
 Still to do:
@@ -330,7 +332,7 @@ Still to do:
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
-- `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another file or package, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
 
 ### Pointers and shared state
 
@@ -390,13 +392,9 @@ Still to do:
 
 - two names for one memory that go2lean still accepts, where a proof can be false:
 
-  - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
-
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
-
-  - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
@@ -648,7 +646,7 @@ Supported:
 
 - `needs` (it lists the same for the translated code, the status of a library call with no model, and the gaps inside a goroutine, a `select` or a deferred literal that it rejects)
 
-- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong)
+- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong), also for a function literal with a contract
 
 - a check of what the body of a `//lean:trusted` function can change, keep, write after it returns and read ([the rules](docs/subset.md))
 
@@ -657,8 +655,6 @@ Supported:
 Still to do:
 
 - the stronger-contract check for methods, named types, pointers, inputs, generics and `//lean:always` ([#352](https://github.com/kitproj/go2lean/issues/352); those still need a new lock)
-
-- the contracts of function literals in `contracts.lock` ([#956](https://github.com/kitproj/go2lean/issues/956))
 
 - `run-diff` and `explore` for a `main` that calls a `//lean:system` function ([#1083](https://github.com/kitproj/go2lean/issues/1083))
 
