@@ -681,7 +681,8 @@ If a package-level variable that changes can reach a `//lean:heap` node, such a 
 Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 So is a copy of a value that has a node with a slice or a map in it, since the two nodes have one memory (issue #1763): `c := a` for a node, a struct or an array with a node, `a[1] = a[0]`, `for _, v := range nodes`, `append` to a slice of nodes, and a call of a generic function with such a slice (`slices.Clone(nodes)`).
-`v, ok := m[k]`, `[1]T(s)` for a slice `s`, and `x.(T)` copy too, also `x.(T)` for a type parameter `T`.
+`v, ok := m[k]`, `[1]T(s)` for a slice `s`, `x.(T)`, and `errors.As` with a pointer to such a value copy too.
+If generic code of the package has an instance with such a value, each of these is an error for a type parameter too (`c := v` for a `v` of type `T`).
 A method with a value receiver gets a copy at each call, so it must not give the address of the receiver away, nor return the receiver.
 A literal, the result of a call, and a pointer to a node are fine.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
