@@ -4,6 +4,8 @@
 //
 //	scripts/needs-survey.sh OUT && go run scripts/pointers-standin.go OUT
 //
+// With -area-core it gives the number of the area "Core language" (#1843): see core below.
+//
 // The stand-in is a pair: a share, and the number of functions that translate. The
 // share alone can go up when functions stop translating for a reason of another
 // area, because they leave both counts.
@@ -69,16 +71,39 @@ var otherPlace = regexp.MustCompile(`which can acquire a mutex or an atomic, or 
 // With -area core the script gives the number of the README area "Core language" (#1843). Each
 // function is in it. There is no list of the errors of that area: an error is one of core
 // language if no other area has it (otherAreas). So an error that nobody thought of makes the
-// share lower, and not higher.
+// share lower, and not higher. An error at a field that the model of a struct leaves out is one
+// of core language too: needs does not give the reason of the field, and the most common one is
+// a type that contains itself.
 var core = flag.Bool("area-core", false, "count for the area Core language, and not for Pointers and shared state")
 
-// coreFirst are errors of core language whose text also has a word of another area.
-var coreFirst = regexp.MustCompile(strings.Join([]string{
-	`^a type that contains itself`, `^structs that contain each other`, `^a generic struct that contains itself`,
-	`^defer of a function literal`, `^defer of a function value`, `^recursive functions`, `needs a //lean:decreases`,
-	`^the value of the assertion`, `^an assertion or a case`, `^a value of type .* as an any`, `^a value of type .* as the interface`,
-	`^builtin cap`, `^assignment to this expression`, `^comparison of two interface`,
-}, "|"))
+// coreFirst are errors of core language whose text also has a word of another area. The script
+// names each one that matches no error of the survey.
+var coreFirst = []*regexp.Regexp{}
+
+var coreUsed = map[string]bool{}
+
+func init() {
+	for _, p := range []string{
+		`^a type that contains itself`, `^structs that contain each other`, `needs a //lean:decreases`, `^recursive functions`,
+		`^the value of an assertion`, `^an assertion or a case`, `^a value of type .* as an any`, `^a value of type .* as the interface`,
+		`^builtin cap`, `^assignment to this expression`, `^comparison of two interface`,
+		`^defer of a function literal`, `^defer of a call of the function value`, `^defer in a function with`, `^return f\(\) in a function with defer`, `^a deferred recover`,
+		`^a loop over a map in a function literal`, `^maps\.Clone on elements`,
+	} {
+		coreFirst = append(coreFirst, regexp.MustCompile(p))
+	}
+}
+
+// isCore tells if the error name is one of core language.
+func isCore(name string, ruled bool) bool {
+	for _, p := range coreFirst {
+		if p.MatchString(name) {
+			coreUsed[p.String()] = true
+			return true
+		}
+	}
+	return !ruled && !otherAreas.MatchString(name)
+}
 
 // otherAreas are the errors of the other areas of the README table, and of code with no model. An
 // error with a rule of shared memory is never one of core language.
@@ -86,8 +111,6 @@ var otherAreas = regexp.MustCompile(strings.Join([]string{
 	// Multi-package programs, and other modules.
 	`of another package|of other packages|^a cross-package|^a variable of another package|the package has no Lean model`,
 	`^a type or a function that the model|^an init function that uses a function|^(github\.com|gopkg\.in|golang\.org)/`,
-	// The reason is at the field, and the function with this error only sees it.
-	`^a place that sees a field that the model`,
 	// Errors.
 	`as an error \(|^an error type with|with an error type|of an error,|^errors\.|user-defined Error`,
 	// Standard library.
@@ -160,6 +183,11 @@ func main() {
 	if *core {
 		n := sum.passes + sum.other
 		fmt.Printf("functions with no error of the area: %d of %d = %.2f%%\n", n, sum.area, share(n, sum.area))
+		for _, p := range coreFirst {
+			if !coreUsed[p.String()] {
+				fmt.Printf("a pattern of coreFirst that matches nothing: %s\n", p)
+			}
+		}
 		return // the baseline is the one of the pointers
 	}
 	if compare(pass) > 0 {
@@ -282,7 +310,7 @@ func module(out, mod string, pass map[string]bool) counts {
 	}
 	mine := func(name string) bool {
 		if *core {
-			return coreFirst.MatchString(name) || !ruled[name] && !otherAreas.MatchString(name)
+			return isCore(name, ruled[name])
 		}
 		return ruled[name] || areaPlace.MatchString(name) && !otherPlace.MatchString(name)
 	}
