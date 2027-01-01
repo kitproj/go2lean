@@ -24,13 +24,12 @@ import (
 // of the condition in the text.
 type condSplitter struct {
 	t *translator
-	f *funcCtx // of the function, for addressed
 }
 
 func (t *translator) splitConds(funcs []*ast.FuncDecl) {
+	s := &condSplitter{t}
 	for _, fd := range funcs {
 		if fd.Body != nil {
-			s := &condSplitter{t, &funcCtx{t: t, fd: fd}}
 			s.block(fd.Body)
 		}
 	}
@@ -61,7 +60,7 @@ func (s *condSplitter) lazy(e ast.Expr) bool {
 }
 
 // uses tells if e uses a variable that a call in x can write: one that can hold memory, a
-// package-level variable, one whose address the function takes, or one of x.
+// package-level variable, or one of x.
 func (s *condSplitter) uses(e, x ast.Expr) bool {
 	vars := func(e ast.Expr, is func(v *types.Var) bool) (found bool) {
 		ast.Inspect(e, func(n ast.Node) bool {
@@ -75,7 +74,7 @@ func (s *condSplitter) uses(e, x ast.Expr) bool {
 		return found
 	}
 	return vars(e, func(v *types.Var) bool {
-		return mayHold(v.Type()) || v.Parent() == s.t.pkg.Scope() || s.f.addressed(v) || vars(x, func(w *types.Var) bool { return v == w })
+		return mayHold(v.Type()) || v.Parent() == s.t.pkg.Scope() || vars(x, func(w *types.Var) bool { return v == w })
 	})
 }
 

@@ -13,6 +13,14 @@ structure Iter where
   i : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- The form of `Iter` in an `any`. -/
+@[simp, go_simp] def Iter.anyForm : AnyForm Iter where
+  to x := .named "local:condcalls.Iter" [(AnyForm.slice AnyForm.int).to x.xs, AnyForm.int.to x.i]
+  of
+    | .named n [f0, f1] => if n = "local:condcalls.Iter" then do return { xs := ← (AnyForm.slice AnyForm.int).of f0, i := ← AnyForm.int.of f1 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
 /-- The package-level variables that the init functions or other functions
 write: their initial values, and then each init function, in the order of
 the source. -/
@@ -427,5 +435,28 @@ def Init (t : (Option Iter)) (b : Bool) : GoM (Int64 × (Option Iter)) := do
 abbrev Init.spec : Prop :=
   ∀ (t : (Option Iter)) (b : Bool),
     ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Init t b ⦃ fun _ => True ⦄
+
+/-- `func Type(t *Iter, b bool, v any) int` (input.go:229) -/
+def «Type» (t : (Option Iter)) (b : Bool) (v : GoAny) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut cond : Bool := b
+  if cond then
+    let r ← Iter.Next t_1
+    t_1 := r.2
+    cond := r.1
+  let ok : Bool := cond
+  let x := v
+  if let some v_1 := (match x with | .int v => some v | _ => none) then
+    let x_1 := v_1
+    if ok then
+      return (x_1, t_1)
+  else
+    pure ()
+  return (0, t_1)
+
+/-- The contract of `Type`. -/
+abbrev «Type».spec : Prop :=
+  ∀ (t : (Option Iter)) (b : Bool) (v : GoAny),
+    ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ «Type» t b v ⦃ fun _ => True ⦄
 
 end condcalls

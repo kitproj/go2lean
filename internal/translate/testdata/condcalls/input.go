@@ -222,3 +222,16 @@ func Init(t *Iter, b bool) int {
 	}
 	return 3
 }
+
+// Type has it before a type switch.
+//
+//lean:requires t != nil && 0 <= t.i && t.i <= len(t.xs)
+func Type(t *Iter, b bool, v any) int {
+	switch ok := b && t.Next(); x := v.(type) {
+	case int:
+		if ok {
+			return x
+		}
+	}
+	return 0
+}
