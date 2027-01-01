@@ -616,7 +616,29 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   `old(total)` is the value at the call. It can also name a local constant of a basic type.
   The proof of a function that calls the literal knows only this contract.
   See `examples/closures`.
-- It stays an error if the literal is passed, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
+- **A literal that is an argument (issue #1750).**
+  In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
+  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  It can only call the parameter, or give it to itself or to another such function.
+  The copy has the `//lean:` lines of the called function, except those that name the parameter.
+  The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
+
+  ```go
+  total := 0
+  //lean:callee requires total == 0 && 0 <= n && n <= 100
+  //lean:callee ensures total == 10*n
+  //lean:callee invariant total == 10*i && i <= n
+  //lean:requires 0 <= total && total <= 1000
+  //lean:ensures total == old(total) + 10 && result
+  Times(n, func(int) bool { total += 10; return true })
+  ```
+
+  They can name the parameters and variables of the called function, and the variables around the literal.
+  If the literal or its contract uses a variable `x`, and the called function has an `x` too, then `x` is the variable around the literal, and the one of the called function is `xIn`.
+  `invariant` and `decreases` go to the loop of the called function, which must have only one.
+  It stays an error for two literals in one call, a call in the head of a loop if the literal uses a variable of that loop, and a called function with a literal, a label, a `defer` or a `go` statement in it.
+- The model of a literal says that the address of each variable that it changes is not nil, in its contract and in the invariants of its loops. You cannot write this, and need not.
+- It stays an error if the literal is passed in another way, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
 - `run-diff` and `refute` do not call the new function by itself. They call the function that has it.
 
 A function value never writes its arguments in the model, so a named function that writes a slice parameter is rejected as a value.
@@ -644,8 +666,10 @@ An error that go2lean does not know (`last = err`) is accepted only if the progr
 A string of the model has no memory.
 So code that is left out of the model must not give a package-level variable that changes a string that `unsafe` makes of a slice: `last = unsafe.String(&b[0], len(b))`, `last = *(*string)(unsafe.Pointer(&b))`.
 This holds also if a helper gives the string back, or if a function with a contract sets the variable.
+A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
@@ -2801,6 +2825,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A method with a pointer receiver is a function with the receiver as its first parameter (`c.inc()`, `go c.run()`), also a method that a struct gets from an embedded struct (not from an embedded pointer).
   Errors: `f(g(x))` where `g` has more than one result, `defer f(x)`, a variadic function, a method with a value receiver, and a function that calls itself (the stack must have a bound).
   A function that a concurrent program calls or starts is a part of the state machine, and has an `F.spec` only if it has a contract.
+  A type that only concurrent programs name has no model in the sequential code, so it can have a field that the sequential subset does not have, such as a channel.
+  If functions or variables that nothing reachable uses name it too, go2lean leaves them out together with the type when the type does not translate.
+  If reachable sequential code or a contract names the type, its unsupported field is an error.
 - A `panic(v)` call is a step that panics, so it is an assertion at one point of the code:
   `if v <= last { panic("out of order") }` in a goroutine, and `S.safe` proves that no schedule gets there.
   The value of the panic is not in the model, but what Go does to compute it is:
