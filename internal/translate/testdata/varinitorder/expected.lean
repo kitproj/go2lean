@@ -34,19 +34,19 @@ def table : (Slice Int64) :=
 @[go_simp] theorem table.size_eq : table.data.size = 3 := rfl
 
 /-- `var one` (no function changes it) -/
-def one : Int64 :=
+@[go_simp] def one : Int64 :=
   1
 
 /-- `var mid` (no function changes it) -/
-def mid : Int64 :=
+@[go_simp] def mid : Int64 :=
   one + (1 : Int64)
 
 /-- `var two` (no function changes it) -/
-def two : Int64 :=
+@[go_simp] def two : Int64 :=
   mid * (10 : Int64)
 
 /-- `var swapB` (no function changes it) -/
-def swapB : GoString :=
+@[go_simp] def swapB : GoString :=
   GoString.ofList [98]
 
 /-- `var swapA` (no function changes it) -/
