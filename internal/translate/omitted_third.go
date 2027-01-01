@@ -22,8 +22,19 @@ var stdKeepsText = map[string]bool{
 	"os.Args": true, "log.Prefix": true, "log.Default": true, "log/slog.Default": true, "expvar.Get": true, "expvar.Do": true,
 	"flag.CommandLine": true, "flag.Lookup": true, "flag.Visit": true, "flag.VisitAll": true, "flag.Args": true, "flag.Arg": true,
 	"net/http.DefaultServeMux": true, "net/http.DefaultClient": true, "net/http.DefaultTransport": true,
+	"time.Local": true, "runtime/pprof.Lookup": true, "runtime/pprof.Profiles": true,
 	"mime.TypeByExtension": true, "mime.ExtensionsByType": true, "database/sql.Drivers": true,
 }
+
+// stdKeepsValue has the functions of the standard library that keep a value where other code finds
+// it. Each function of a package in stdContainers does too.
+var stdKeepsValue = map[string]bool{
+	"flag.Var": true, "flag.TextVar": true, "flag.Func": true, "flag.BoolFunc": true, "log.SetOutput": true, "log/slog.SetDefault": true,
+	"net/http.Handle": true, "net/http.HandleFunc": true, "database/sql.Register": true, "encoding/gob.Register": true, "encoding/gob.RegisterName": true,
+	"runtime/pprof.NewProfile": true, "time.AfterFunc": true,
+}
+
+var stdContainers = []string{"sync", "sync/atomic", "container/list", "container/ring", "container/heap", "runtime", "expvar"}
 
 // textPutIn says where a package of the module, other than this one, puts a string that shares
 // memory in the package p, or gives "".
@@ -209,7 +220,9 @@ func (t *translator) hidesInCall(b *bodyFlow, c *ast.CallExpr, into func(ty type
 	case fn.Pkg() == nil, fn.Pkg() == t.pkg && !types.IsInterface(recvTypeOf(fn)):
 		return // see sharedNode for the functions of the package
 	case t.isStd(fn):
-		if recv != nil && b.ownMemory(recv) || !slices.Contains([]string{"sync", "sync/atomic", "container/list", "container/ring", "container/heap", "runtime", "expvar"}, fn.Pkg().Path()) {
+		// A method, as of a *flag.FlagSet or a *http.ServeMux, keeps it in the receiver.
+		name := fn.Pkg().Path() + "." + fn.Name()
+		if recv != nil && b.ownMemory(recv) || !slices.Contains(stdContainers, fn.Pkg().Path()) && !stdKeepsValue[name] {
 			return // it keeps no argument where other code finds it
 		}
 	}
