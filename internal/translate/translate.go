@@ -731,6 +731,8 @@ type translator struct {
 	// with that error.
 	noErrType map[*types.TypeName][]*types.Func
 	noErrSaid map[token.Pos]bool
+	// errSliceWhy is errSliceProblem for each slice type that it looked at.
+	errSliceWhy map[*types.TypeName]string
 	// sumsFor is the function that findSummaries looks at (keeps.go).
 	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
