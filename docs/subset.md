@@ -228,6 +228,17 @@ The value can be a slice, a map, a pointer, or a struct or an array value with o
 A store is an error if the value can share memory with a place that lives on: a parameter, a field, an element, `*p`, a variable of the package, a local that is read after the store, or the result of a call that can share the memory of an argument (`u.items = t.Items()`).
 This is so in a function that writes memory behind a slice, a map or a pointer (a store into a field of a pointer is such a write); a store into a variable of the package or a channel is an error in any function.
 
+**A node that reaches itself (issue #1877).** In the value model a pointer is the one owner of what it points to, so a node cannot reach itself.
+`b := &T{next: a}; a.next = b` is an error, also if nothing uses `b` later.
+So is each assignment to memory of `a` of a value through which the code can reach `a`: `a.next = f(b)`, `a.next = &T{next: b}`, `a.next = xs[0]`, `*a = *b`.
+A store of a part that is below `a` is fine (`a.next = b.next.next`, where `b.next` is `a`).
+In an assignment of two or more values, each value counts: `a.next, c.next = c, b`, where `b.next` is `a`, makes a cycle too.
+For nodes with a cycle, mark the type with `//lean:heap`.
+
+**Two targets for one memory (issue #1887).** In an assignment of two or more values, one target can keep a slice, a map or a pointer while another target writes its memory: `a.next, c.k = c, 9`, `r, s[0] = s, 7`.
+In Go `a.next.k` is 9. This is an error: use two statements, `c.k = 9` and then `a.next = c`.
+A swap (`a.next, b.next = b.next, a.next`) is fine, as no target writes memory behind the other value.
+
 **Memory that a new local holds (issue #1572).**
 A function can take a slice or a map out of its parameter and write it through a new local:
 `b := &Box{items: l.items}; l.items = nil; b.items[0] = 7`.
