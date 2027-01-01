@@ -332,6 +332,8 @@ Still to do:
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
+- an operand that can panic to the left of a call that need not return, such as `s[0] + f()`, is an error in a function that can go on after a panic or has `//lean:may_panic`, because Go runs the call first ([the rules](docs/subset.md#recover))
+
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
 - `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another package, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
