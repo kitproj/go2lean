@@ -87,6 +87,9 @@ type Options struct {
 	// source reads the package only for what fmt can call in it (depmodel.go):
 	// the code is not prepared for a translation.
 	source bool
+	// looks has what the run knows of the packages that import the checked one
+	// (omitted_importer.go). Each run for a package below it has the same.
+	looks *importerLooks
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -428,6 +431,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	fset := token.NewFileSet()
 	if opts.shared != nil {
 		fset = opts.shared.fset
+		if opts.looks == nil {
+			if opts.shared.looks == nil {
+				opts.shared.looks = &importerLooks{}
+			}
+			opts.looks = opts.shared.looks
+		}
+	}
+	if opts.looks == nil {
+		opts.looks = &importerLooks{}
 	}
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
@@ -471,16 +483,14 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		return nil, err
 	}
 	// Function literals that change the variables around them, and that the
-	// code only calls, become functions (closurelift.go).
-	var lifted map[string]*liftedFunc
-	if l := liftClosures(fset, pkg, info, files, srcs); l != nil {
+	// code only calls, become functions (closurelift.go, closurearg.go).
+	pkg, info, files, _, lifted := liftLits(fset, pkg, info, files, srcs, func(files []*ast.File) (*types.Package, *types.Info, error) {
 		liftedInfo := newInfo()
 		liftedConf := conf
 		liftedConf.DisableUnusedImportCheck = true
-		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && l.sameLifted(fset, liftedPkg, liftedInfo, pkg, info) {
-			pkg, info, files, lifted = liftedPkg, liftedInfo, l.files, l.funcs
-		}
-	}
+		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
+		return liftedPkg, liftedInfo, err
+	})
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -924,23 +934,29 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool            // of retypes
-	forging      map[*types.Func]forged          // forges
-	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
-	lateFuncs    map[*types.Func]bool            // of findLateFuncs
-	findingLate  bool                            // findLateFuncs runs
-	readerGivers map[*types.Func]bool            // of givesReader
-	readerErrors uint8                           // see errorHasReader
-	acquiring    map[*types.Func]bool            // of acquires
-	waiting      map[bool]map[*types.Func]string // of canWaitIf
-	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven
-	syncGiven    map[*types.Func]acquireFrom     // of givesSync
-	wordLoads    uint8                           // of loadsWords: 0 is not known, 1 yes, 2 no
-	zeroVars     map[types.Object]bool           // the variables of valueSources that start with their zero value
-	steppedVars  map[types.Object]bool           // those with u += n
-	textWrites   map[ast.Expr]bool               // of findTextBytes
+	unequalArgs  map[*types.TypeParam]*unequalArg // of unequalArgOf
+	ifaceConvs   map[*types.TypeName][]ifaceConv  // of noCase
+	ifaceParams  map[*types.TypeParam]bool        // the type parameters of findArgConvs
+	boxedParams  map[*types.TypeParam]bool        // the type parameters that code converts to an interface
+	retyping     map[*types.Func]bool             // of retypes
+	forging      map[*types.Func]forged           // forges
+	forgingSigs  map[string]forged                // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool             // of findLateFuncs
+	findingLate  bool                             // findLateFuncs runs
+	readerGivers map[*types.Func]bool             // of givesReader
+	readerErrors uint8                            // see errorHasReader
+	acquiring    map[*types.Func]bool             // of acquires
+	waiting      map[bool]map[*types.Func]string  // of canWaitIf
+	acquireGiven map[*types.Func]acquireFrom      // of acquiresGiven
+	syncGiven    map[*types.Func]acquireFrom      // of givesSync
+	wordLoads    uint8                            // of loadsWords: 0 is not known, 1 yes, 2 no
+	zeroVars     map[types.Object]bool            // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool            // those with u += n
+	textWrites   map[ast.Expr]bool                // of findTextBytes
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
+	initValues   *ast.FuncDecl         // of initCode
+	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam
 	// held has the results of heldOf, and fmtMethodsOf those of fmtMethods.
 	held         map[types.Type]*typeHeld
@@ -968,6 +984,9 @@ type translator struct {
 	// unknown (outsidecode.go).
 	outsideUses  map[*types.Func]*outsideUse
 	outsideCalls map[*ast.CallExpr]bool
+	// unseenCalls has the ones of outsideCalls that are a call of a function value that
+	// go2lean does not see: the result is unknown too (findUnseenCalls).
+	unseenCalls  map[*ast.CallExpr]bool
 	callerValues map[types.Type]bool // the results of callerValue
 	seenBelow    *[]*types.Var
 	litsWrite    *bool // the result of captures, or nil before it ran
@@ -1554,7 +1573,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
+			opts := Options{looks: t.opts.looks, shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
@@ -2879,6 +2898,12 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 	n := typeParamName(tp)
 	out := []string{"[Inhabited " + n + "]"}
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if a := t.unequalArgOf(tp); a != nil && types.Comparable(tp) {
+		t.unsupportedFix(at, "a type parameter of generic code with == that gets a float or an interface",
+			"the type parameter "+tp.Obj().Name()+" gets "+typeString(a.ty, t.qualifier)+", at "+t.filePos(a.at.Pos())+" (also in code that is left out of the model): the model has an equality for the values, and a NaN is not equal to itself, and == of an interface can panic (issue #1778)",
+			"Use the generic code with other types only, or write the function for the float or the interface.")
+		return out
+	}
 	switch {
 	case ok && iface.Empty():
 	case ok && iface.NumMethods() == 0 && iface.IsComparable() &&
@@ -3131,6 +3156,8 @@ func (t *translator) checkUnusedDirectives() {
 				}
 				if strings.HasPrefix(c.Text, "//lean:import") {
 					t.errorf(c.Pos(), "//lean:import is permitted only before the package clause")
+				} else if _, _, ok := calleeLine(c); ok {
+					t.errorf(c.Pos(), "//lean:callee is not directly before a call that go2lean makes a copy of the called function for: a call, not in the head of a loop, of a function of the same file that only calls the function literal that it gets, where the literal changes a variable around it. The line is //lean:callee with requires, ensures, invariant or decreases, and the last two need a function with one loop")
 				} else if strings.HasPrefix(c.Text, "//lean:") {
 					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}

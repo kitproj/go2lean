@@ -265,9 +265,11 @@ Still to do:
 
 - known cases where a proof can be false:
 
+  - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
+
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
-  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+  - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
 ### Errors
 
@@ -303,9 +305,13 @@ Supported:
 
 - closures, with literals that change the variables around them if the function only calls them ([the rules](docs/subset.md))
 
+- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same file and not generic ([the rules](docs/subset.md))
+
 - function values in structs, slices, arrays and maps
 
 - method values
+
+- a call of a function parameter or field in a function that uses the heap or a package variable that changes, with an unknown result ([the rules](docs/subset.md))
 
 - `f == nil` and `f != nil` (nil is `none`, and a call of it panics)
 
@@ -315,9 +321,9 @@ Supported:
 
 Still to do:
 
-- a literal that changes a variable around it and is passed, stored, returned or deferred
+- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another file or package, or does more than call it ([the rules](docs/subset.md))
 
-- a call of a function parameter, field or element in a function that uses the heap or a package variable that changes (an error, [why](docs/subset.md))
+- what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
@@ -345,7 +351,7 @@ Supported:
 
 - a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
 
-- calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
+- calls that write owned arguments in an expression that Go always evaluates, also in a function that uses the heap ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
 
@@ -383,11 +389,9 @@ Still to do:
 
 - two names for one memory that go2lean still accepts, where a proof can be false:
 
-  - a function that the model leaves out and that keeps its argument in a node of another package ([#1532](https://github.com/kitproj/go2lean/issues/1532))
-
   - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
 
-  - the initial value of a package-level variable, when it gives a node or a string memory that has a second name ([#1752](https://github.com/kitproj/go2lean/issues/1752))
+  - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
 

@@ -54,12 +54,12 @@ func (t *translator) sharedTexts() *textMakers {
 		})
 		return changed
 	}
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	for changed := true; changed; {
 		changed = false
 		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) { changed = look(fd, fn) || changed })
 	}
-	look(t.varCode(), nil) // it can call a function that gives one
+	look(t.initCode(), nil) // it can call a function that gives one
 	if m.lost == nil {
 		m.lost = t.namesLost()
 	}
@@ -110,7 +110,7 @@ func (t *translator) namesLost() (at ast.Node) {
 		})
 	}
 	t.eachFunc(look)
-	look(t.varCode(), nil)
+	look(t.initCode(), nil)
 	return at
 }
 
@@ -125,12 +125,16 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 				if o == nil || t.stateRejected[vs] || !t.isStateObj(o) || !holdsText(o.Type()) {
 					continue
 				}
-				at := t.sharedTexts().lost
-				if at == nil {
+				where := ""
+				if at := t.sharedTexts().lost; at != nil {
+					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe, and go2lean does not see that it stays out of the variable"
+				} else if at := t.importerTexts(); at != "" {
+					where = at + " (issue #1532)"
+				} else {
 					return
 				}
 				what := "the package-level variable " + id.Name + ", which can have a string that shares memory with a slice"
-				t.unsupportedFix(vs, what, what+": the code at "+t.filePos(at.Pos())+" makes such a string with unsafe, and go2lean does not see that it stays out of the variable. The model, which leaves that code out, would not see a write to the slice (issue #1535)",
+				t.unsupportedFix(vs, what, what+": "+where+". The model, which leaves that code out, would not see a write to the slice (issue #1535)",
 					"Make a new string: string(b) or strings.Clone(s).")
 				t.stateRejected[vs] = true
 			}
