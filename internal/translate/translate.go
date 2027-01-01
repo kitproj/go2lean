@@ -520,17 +520,23 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		}
 	}
 	// An embedded struct is a field with a name (embed.go), before any analysis.
-	embeds, undoEmbeds := lowerEmbedded(pkg, info, files)
-	if undoEmbeds != nil {
+	// An embedded error or pointer gets wrappers for its methods too, if the new
+	// code has the right types.
+	var embeds *embedLowering
+	for _, methods := range []bool{true, false} {
+		var undoEmbeds func()
+		if embeds, undoEmbeds = lowerEmbedded(pkg, info, files, methods); undoEmbeds == nil {
+			break
+		}
 		loweredInfo := newInfo()
 		loweredConf := conf
 		loweredConf.DisableUnusedImportCheck = true
 		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
 			pkg, info = loweredPkg, loweredInfo
-		} else {
-			undoEmbeds()
-			embeds = nil
+			break
 		}
+		undoEmbeds()
+		embeds = nil
 	}
 	for _, f := range files {
 		dropEndBreaks(f)
@@ -2877,14 +2883,45 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 }
 
 // isOrdered tells if a type is a type parameter with the constraint
-// cmp.Ordered. Its values have <, as the integer types and string have.
+// cmp.Ordered, or another one with the same types (issue #1566): the name of a
+// constraint means nothing in Go. Its values have <, as the integer types and
+// string have.
 func isOrdered(ty types.Type) bool {
 	tp, ok := ty.(*types.TypeParam)
 	if !ok {
 		return false
 	}
-	named, ok := tp.Constraint().(*types.Named)
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "cmp" && named.Obj().Name() == "Ordered"
+	if named, ok := types.Unalias(tp.Constraint()).(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "cmp" && named.Obj().Name() == "Ordered" {
+		return true
+	}
+	kinds := map[types.BasicKind]bool{}
+	return tildeKinds(tp.Constraint(), kinds) && len(kinds) == len(orderedKinds) &&
+		!slices.ContainsFunc(orderedKinds, func(k types.BasicKind) bool { return !kinds[k] })
+}
+
+// orderedKinds are the types of cmp.Ordered, each with a ~.
+var orderedKinds = []types.BasicKind{
+	types.Int, types.Int8, types.Int16, types.Int32, types.Int64,
+	types.Uint, types.Uint8, types.Uint16, types.Uint32, types.Uint64, types.Uintptr,
+	types.Float32, types.Float64, types.String,
+}
+
+// tildeKinds adds the types of a constraint to kinds. It gives false if the constraint is not
+// only a union of ~T for basic types T, or of such constraints.
+func tildeKinds(ty types.Type, kinds map[types.BasicKind]bool) bool {
+	if u, ok := types.Unalias(ty).(*types.Union); ok {
+		for term := range u.Terms() {
+			if b, ok := term.Type().(*types.Basic); ok && term.Tilde() {
+				kinds[b.Kind()] = true
+			} else if !types.IsInterface(term.Type()) || !tildeKinds(term.Type(), kinds) {
+				return false
+			}
+		}
+		return true
+	}
+	// More than one embedded type is an intersection.
+	iface, ok := ty.Underlying().(*types.Interface)
+	return ok && iface.NumMethods() == 0 && iface.NumEmbeddeds() == 1 && tildeKinds(iface.EmbeddedType(0), kinds)
 }
 
 // containsMap tells if a type contains a map.
