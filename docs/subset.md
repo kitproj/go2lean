@@ -45,7 +45,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | Maps: `make` (with a size hint, constant or not: Go evaluates it and ignores its value, also a negative one), literals, `m[k]`, `v, ok := m[k]`, `m[k] = v`, `m[k]++`, `delete`, `len`, `m == nil`, `range` | A map is a value in the model, as a slice is. A write to a nil map panics, as in Go. See "Maps" below. |
 | Strings: literals, `len(s)`, `s[i]` (a byte), `==`, `<` and the other comparisons, `range` over the runes, `+` | See "Strings" below. |
 | `error` values: `nil`, `errors.New`, `fmt.Errorf` (also with `%w`), `err == nil`, `err != nil`, `err == ErrX` for a sentinel or a value of a string error type, `err.Error()`, `errors.Is`, `errors.As`, `errors.Unwrap`, `errors.Join`, error types of the package | Lean models with proved specs (`lean/Go2Lean/Errors.lean`). See "Errors" below. |
-| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases`, `range` over slices, arrays, integers, maps and strings (also the result of a call), `break` and `continue` (also with a label), `goto`, `return` | In a `switch`, a `break` only at the end of a case, also at the end of an `if` that ends the case. No `fallthrough`. See "Labels and goto" below for the labels that are errors. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
+| `if`, `switch` (with and without a tag, with calls in the cases), `for` with `//lean:decreases` (not necessary for a [counting loop](#loops)), `range` over slices, arrays, integers, maps and strings (also the result of a call), `break` and `continue` (also with a label), `goto`, `return` | In a `switch`, a `break` only at the end of a case, also at the end of an `if` that ends the case. No `fallthrough`. See "Labels and goto" below for the labels that are errors. `range` over a function (`iter.Seq`) only for the iterators of the standard library listed under "Range over a function" below. See "Switch" and "Loops" below. |
 | Functions, multiple and named results, methods with value and pointer receivers, recursion with `//lean:decreases` | A recursive function needs a measure in its doc comment, and some recursion is an error: see "Recursion". |
 | Variadic functions, methods, function literals and function types (`func f(xs ...T)`), and their calls: `f(a, b)`, `f()` and `f(s...)` | The `...` parameter is a slice. See "Variadic functions" below. |
 | Pointers to values of the package: `&T{…}`, `new(T)`, `nil`, `*p`, `p.f`, `p == nil`, `p != nil`, writes through pointers | See "Pointers" below. `new(x)` of a value (Go 1.26) is an error, in sequential and concurrent code: use `v := x` and `&v`, or `&T{…}`. |
@@ -626,7 +626,10 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   See `examples/closures`.
 - **A literal that is an argument (issue #1750).**
   In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
-  The called function must be a function or a method of the same file that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
+  The called function must be a function or a method of the same package that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
+  If it is in another file and uses an import that the file of the call does not have, the copy has that import, unless the name means something else there.
+  A `//lean:` line of the function that names an import (`math.MaxInt64`) needs the same import in the file of the call.
+  The two files must have the same Go version (`//go:build go1.21` gives a file its own).
   It can only call the parameter, or give it to itself or to another such function.
   The copy has the `//lean:` lines of the called function, except those that name the parameter.
   The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
@@ -1543,6 +1546,27 @@ These are errors:
 
 ## Loops
 
+**The measure of a counting loop** (issue #1829).
+A `for` loop needs a `//lean:decreases` line, but go2lean supplies the measure of a loop that counts:
+
+| Loop | Measure |
+|---|---|
+| `for …; i < e; i++` | `e - i` |
+| `for …; i <= e; i++` | `e - i + 1` |
+| `for …; i > e; i--` | `i - e` |
+| `for …; i >= e; i--` | `i - e + 1` |
+
+Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
+Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
+A write of an element (`x[i] = 0`) does not change `len(x)`.
+A variable of the package in `e` is not permitted, because another function can change it.
+The model has a comment at such a loop, and a `//lean:decreases` line before the loop replaces the measure.
+If a call in the body gets the slice of the bound and writes it (`for i := 0; i < len(x); i++ { g(x) }`), the proof needs an invariant that says what `len(x)` is, also with a line of your own.
+
+In a package with contracts, this is so only for the code that a contract uses.
+Other code with such a loop is left out of the model, as before, so that a new version of go2lean does not ask you for an invariant there.
+A `//lean:` line in the doc comment of the function, or a `//lean:decreases` line before the loop, puts it into the model.
+
 In `//lean:invariant` of a `range` loop, `iterations()` is the number of iterations that are done. At a `break` it already counts the pass that breaks: with `s++` at the end of the body, `s == iterations()` is false there, because `iterations()` is `s+1`.
 
 An invariant must hold before the loop, after each pass, and at a plain `break`.
@@ -1596,7 +1620,7 @@ The second one is a loop over the index of `s`, where each chunk is `s[i:j:j]`, 
 Like Go, it panics if `n < 1`, so a proof needs `n >= 1`, and it cannot use `iterations()`.
 Neither can have a `defer` in the body, and `slices.Chunk` can have no label on the loop.
 
-**An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same file that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
+**An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same package that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
 The body of the loop is the function literal that the iterator gets, and the rules of a literal that is an argument apply (see "Function values"): the models are `F_AllIterWith`, the copy of the iterator, and `F_AllIterFunc`, the body.
 The `//lean:` lines directly before the loop are about the body, where `result` is false if the loop stops, and the ones with `callee` are about the copy of the iterator:
 
@@ -1618,7 +1642,7 @@ So for a loop with a `break` or a `return`, each call in the iterator must be `i
 The body can have `continue`, `break` and `return`, but no label, `defer` or `recover`.
 In a package with no contract at all, a function that gives an `iter.Seq` is itself an error, because go2lean translates each function then: add a contract to the code that you want to prove.
 A body that changes no local variable around the loop and has no `return` stays a function value, so the iterator has a model for every `yield` (`AllIter`) and not a copy for the loop, and the loop can have no `callee` lines.
-These stay errors: a loop where the program declares a `true` or a `false` of its own (issue #1821), a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, and the others.
+These stay errors: a loop where the program declares a `true` or a `false` of its own (issue #1821), a generic iterator, one of another package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, and the others.
 Go calls the iterator with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`.
 A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body.
 A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
@@ -3236,7 +3260,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The recursion that "Recursion" rejects | #745 |
 | `fallthrough`, and the labels that "Labels and goto" rejects | not in an issue yet |
 | A `break` in a `switch` that has other code of the case after it | not in an issue yet |
-| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value or an iterator of the same file (see "Range over a function") | #45 (PLAN.md 8.54) |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value or an iterator of the same package (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
 | Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, other assertions on an `error` to a nonempty interface than `c, ok := err.(I)` ("An error as an interface"), `any` or an interface of the package in a struct field | #135 |
