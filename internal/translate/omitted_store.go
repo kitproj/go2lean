@@ -58,7 +58,7 @@ func (t *translator) sharedNode(n ast.Node) ast.Node {
 	}
 	b := t.newBodyFlow(fd)
 	var at ast.Node
-	t.nodeContainerUses(n, func(e ast.Expr, _ string) {
+	t.nodeContainerUses(n, false, func(e ast.Expr, _ string) {
 		if at == nil && !b.onlyRead(e) && !b.newCall(e) && !b.newAppend(e) {
 			at = e
 		}
