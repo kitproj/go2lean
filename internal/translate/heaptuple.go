@@ -27,7 +27,8 @@ import (
 //
 // It is not done, and the assignment stays an error (checkHeapAssign), if
 //
-//   - the statement has a call, other than len, cap, min, max, new, make and a conversion;
+//   - the statement has a call, other than len, cap, min, max, new, make and a conversion,
+//     and is not one of callorder.go;
 //   - a target is not a variable, _ or a place in a node;
 //   - a target is an element of a slice or a map of a node, and another one can write a slice
 //     or a map: Go reads the slice before the writes, and p.xs[i] = v reads it after them.
@@ -63,13 +64,15 @@ func (s *condSplitter) tuple(st *ast.AssignStmt) []ast.Stmt {
 			holds++
 		}
 	}
-	if !heap || element && holds > 0 {
+	if element && holds > 0 {
 		return nil
 	}
-	for _, e := range append(append([]ast.Expr(nil), st.Lhs...), st.Rhs...) {
-		if s.runs(e) {
+	if slices.ContainsFunc(append(append([]ast.Expr(nil), st.Lhs...), st.Rhs...), s.runs) {
+		if !s.ordered(st.Lhs, ptrs, st.Rhs) || !heap && !s.twoCalls(st.Rhs) {
 			return nil
 		}
+	} else if !heap {
+		return nil
 	}
 
 	var out []ast.Stmt

@@ -612,6 +612,8 @@ sort.SliceIsSorted	modelled	assumption	SlicesFunc.lean:sortSliceIsSorted	Total e
 sort.SliceStable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
 sort.Sort	havoc	havoc	Funcs.lean:sortSlice	Sorted permutation under a total strict weak ordering, unknown tie order
 sort.Stable	modelled	assumption	Funcs.lean:sortSliceStable	Stable sort under a total strict weak ordering, else an unknown permutation or panic
+sort.StringSlice	modelled	exact	Slice.lean:Slice	Only a fresh local made with make, no aliases
+sort.StringSlice.Sort	modelled	exact	Slices.lean:slicesSort	Direct calls on a fresh local with checked receiver write-back
 sort.Strings	modelled	exact	Slices.lean:slicesSort	Supported element types in the slice value model, subject to the alias checks
 sort.StringsAreSorted	modelled	exact	SlicesOrd.lean:slicesIsSorted	Supported element types in the slice value model, subject to the alias checks
 strconv.AppendBool	modelled	exact	Runes.lean:strconvAppendBool	Append lowercase boolean, len(dst)+5 fits int under slice sharing restrictions
