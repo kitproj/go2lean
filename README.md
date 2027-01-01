@@ -170,7 +170,7 @@ For the Multi-package programs bar: 13 of the same 25 modules have functions tha
 
 Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 4c2ea651), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** the model has 967 of the 4,578 functions with a pointer, a slice or a map: 21.1%, counted with #1826. At commit a6b0ce7 it was 486. One of them is lost, `LruList.Back` of `golang-lru`: go2lean had no error for it, but Lean never built its model ([#1810](https://github.com/kitproj/go2lean/issues/1810)). It was 738 before a struct with a field that has no model kept its other fields ([#1789](https://github.com/kitproj/go2lean/issues/1789)). A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 90.0% (967 of 1,074), above its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,504 of the 4,578, so the share was 83.0% at a6b0ce7, with 481 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
+- **Pointers and shared state:** the model has 992 of the 4,578 functions with a pointer, a slice or a map: 21.7%, counted with #1830. At commit a6b0ce7 it was 486. One of them is lost, `LruList.Back` of `golang-lru`: go2lean had no error for it, but Lean never built its model ([#1810](https://github.com/kitproj/go2lean/issues/1810)). It was 738 before a struct with a field that has no model kept its other fields ([#1789](https://github.com/kitproj/go2lean/issues/1789)). A function is in the model if it has no error, and neither has its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that. The goal is set for another number, the share of the functions that only this area can stop. It is 89.5% (992 of 1,108), above its goal of 80%, and that does not mean that the area is almost done. A function leaves this share when something else stops it too, as for 3,470 of the 4,578, so the share was 83.0% at a6b0ce7, with 506 functions less. The goal has a second part: no function of a6b0ce7 is lost, other than those that we refuse on purpose to fix a wrong translation. Earlier texts here had 33.6% and 17.7% of all functions: they counted functions with a type that go2lean refuses ([#746](https://github.com/kitproj/go2lean/issues/746)), or that call a function that does not translate.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -217,6 +217,8 @@ Supported:
 - integers, booleans, strings, structs (also an embedded one with no methods, and an embedded pointer), arrays, slices (with `clear`), maps
 
 - `if`/`switch`/`for`/`range`
+
+- a loop that counts (`for i := 0; i < len(x); i++`) needs no `//lean:decreases` ([the rules](docs/subset.md#loops))
 
 - labels and `goto` ([the rules](docs/subset.md#labels-and-goto))
 
@@ -282,7 +284,7 @@ Supported:
 
 - `errors.Is`/`As`/`Join`/`Unwrap`
 
-- local struct and named string error types, also with an embedded `error`
+- local struct and named string error types, also with an embedded `error`, or with a field that points to a slice of `uintptr` that nothing writes (the stack of `pkg/errors`)
 
 - `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
 
@@ -306,7 +308,7 @@ Supported:
 
 - closures, with literals that change the variables around them if the function only calls them ([the rules](docs/subset.md))
 
-- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same file and not generic ([the rules](docs/subset.md))
+- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same package and not generic ([the rules](docs/subset.md))
 
 - function values in structs, slices, arrays and maps
 
@@ -318,13 +320,13 @@ Supported:
 
 - `sort`/`slices` functions that take a function (with `MaxFunc`, `MinFunc`, `IsSortedFunc`, `EqualFunc`, `CompareFunc`, `CompactFunc`, `BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find`, `sort.Reverse`, `sort.IntSlice`, `sort.StringSlice`, `sort.IsSorted`, `maps.EqualFunc` and `maps.DeleteFunc`)
 
-- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same file and not generic ([the rules](docs/subset.md))
+- `range` over an iterator that you write (`for x := range l.All()`), with `break`, `continue` and `return` in the loop, if it is in the same package and not generic ([the rules](docs/subset.md))
 
 - `range` over `slices.All`, `slices.Backward`, `slices.Values`, `maps.All`, `maps.Keys`, `maps.Values`, `slices.Chunk` and `strings.Lines`, `SplitSeq`, `SplitAfterSeq`, `FieldsSeq`, `FieldsFuncSeq`
 
 Still to do:
 
-- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another file or package, or does more than call it ([the rules](docs/subset.md))
+- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another package, or does more than call it ([the rules](docs/subset.md))
 
 - what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
@@ -332,7 +334,7 @@ Still to do:
 
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
-- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another file or package, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+- `iter.Seq` as the type of a variable or a parameter, an iterator that is generic or in another package, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
 
 ### Pointers and shared state
 
@@ -354,7 +356,7 @@ Supported:
 
 - a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
 
-- calls that write owned arguments in an expression that Go always evaluates, also in a function that uses the heap ([the rules](docs/subset.md))
+- calls that write owned arguments in an expression, also in the condition of a loop (`for it.Next() { … }`) and beside `&&` and `||`, and in a function that uses the heap ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
 
