@@ -3626,7 +3626,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		const what = "range over a function (iter.Seq, iter.Seq2)"
 		t.unsupportedFix(s.X, what,
 			what+": the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)",
-			"Range over an iterator of the same file that is not generic, only calls yield, and returns at once if yield gives false (docs/subset.md, Range over a function), or write the loop without it.")
+			"Range over an iterator of the same file that is not generic, only calls yield, and returns at once if yield gives false, with no defer in the loop (docs/subset.md, Range over a function), or write the loop without it.")
 		f.insideRange(s, ind)
 		return
 	default:

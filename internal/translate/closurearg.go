@@ -906,13 +906,14 @@ func (x *argExpander) writeCall(w *liftText, a *litArg) {
 func liftLits(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File, srcs map[string][]byte, check func([]*ast.File) (*types.Package, *types.Info, error)) (*types.Package, *types.Info, []*ast.File, map[string][]byte, map[string]*liftedFunc) {
 	// One pass for each level of loops in loops.
 	var iters []string
+	loops := false // a range has changed
 	skip := map[token.Pos]bool{}
 	for {
 		x, made, at := expandIters(fset, pkg, info, files, srcs, skip)
 		if x != nil {
 			if xpkg, xinfo, err := check(x.files); err == nil && x.sameLifted(fset, xpkg, xinfo, pkg, info) {
 				pkg, info, files, srcs = xpkg, xinfo, x.files, withTexts(srcs, x.srcs)
-				iters, skip = append(iters, made...), map[token.Pos]bool{}
+				iters, loops, skip = append(iters, made...), true, map[token.Pos]bool{}
 				continue
 			}
 		}
@@ -927,7 +928,7 @@ func liftLits(fset *token.FileSet, pkg *types.Package, info *types.Info, files [
 	pkg, info, files, lifted, funcs := liftArgs(fset, pkg, info, files, srcs, check)
 	if lifted != nil {
 		changed = lifted
-	} else if iters == nil {
+	} else if !loops {
 		changed = nil
 	}
 	return pkg, info, dropUnused(files, info, iters), changed, funcs
