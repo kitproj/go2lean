@@ -498,6 +498,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The nodes of another package of the module get a copy in this one (copynodes.go).
+	var copies *nodeCopies
+	pkg, info, files, copies = copyNodes(fset, pkg, info, files, &opts, func(path string, files []*ast.File) (*types.Package, *types.Info, error) {
+		copyInfo := newInfo()
+		copyConf := conf
+		copyConf.DisableUnusedImportCheck = true
+		copyPkg, err := checkTypes(&copyConf, path, fset, files, copyInfo, opts.Dir)
+		return copyPkg, copyInfo, err
+	})
 	// The address of a node in a node is a pointer in the node (innernode.go).
 	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
 	if undoInner != nil {
@@ -669,6 +678,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 
 		embedLow: embeds,
 		inner:    inner,
+		copies:   copies,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -731,6 +741,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	copies     *nodeCopies            // the nodes of other packages that have a copy (copynodes.go)
 	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed

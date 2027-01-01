@@ -54,23 +54,7 @@ type innerNodes struct {
 // the change back for the error of the type check. The function is nil if nothing changed.
 func lowerInnerNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File) (*innerNodes, func(error)) {
 	in := &innerNodes{pkg: pkg, info: info, owner: map[*types.Var]*types.TypeName{}, holders: map[*types.TypeName][]int{}, why: map[string]string{}}
-	specs := map[*types.TypeName]*ast.StructType{}
-	for _, f := range files {
-		for _, d := range f.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, s := range g.Specs {
-				if ts, ok := s.(*ast.TypeSpec); ok && (docHas(ts.Doc, "//lean:heap") || ts.Doc == nil && len(g.Specs) == 1 && docHas(g.Doc, "//lean:heap")) {
-					tn, _ := info.Defs[ts.Name].(*types.TypeName)
-					if st, ok := ts.Type.(*ast.StructType); ok && tn != nil {
-						specs[tn] = st
-					}
-				}
-			}
-		}
-	}
+	specs := markedStructs(info, files)
 	nodeOf := func(ty types.Type) *types.TypeName {
 		if n, ok := types.Unalias(ty).(*types.Named); ok && specs[n.Obj()] != nil {
 			return n.Obj()
@@ -160,6 +144,29 @@ func lowerInnerNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, 
 		}
 		in.owner, in.holders = nil, nil
 	}
+}
+
+// markedStructs gives the struct types of the files with //lean:heap, before a translator
+// marks them.
+func markedStructs(info *types.Info, files []*ast.File) map[*types.TypeName]*ast.StructType {
+	out := map[*types.TypeName]*ast.StructType{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, s := range g.Specs {
+				if ts, ok := s.(*ast.TypeSpec); ok && (docHas(ts.Doc, "//lean:heap") || ts.Doc == nil && len(g.Specs) == 1 && docHas(g.Doc, "//lean:heap")) {
+					tn, _ := info.Defs[ts.Name].(*types.TypeName)
+					if st, ok := ts.Type.(*ast.StructType); ok && tn != nil {
+						out[tn] = st
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // innerUses finds the uses of the types with a node in them, and of these nodes.

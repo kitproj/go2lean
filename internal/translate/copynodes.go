@@ -1,0 +1,602 @@
+package translate
+
+import (
+	"bytes"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The nodes of another package of the module (#1850).
+//
+// The model has the nodes of a //lean:heap type in the state of the package that declares it,
+// so an importer cannot have them (depnode.go). copyNodes gives the importer a copy of the
+// declarations in its own package, before the translation:
+//
+//	package cache                          package cache
+//
+//	type Cache struct {                    type Cache struct {
+//		l *internal.List                       l *internal_List
+//	}                                      }
+//	internal.NewList()                     internal_NewList()
+//
+//	                                       type internal_List struct { … }
+//	                                       func internal_NewList() *internal_List { … }
+//	                                       func (l *internal_List) Len() int { … }
+//
+// The copy has the marked types, all their methods, and the functions that use a marked type
+// and that the importer calls, itself or through a copy. The rest of the package stays where it
+// is. The two programs do the same in Go, as long as nothing sees the identity of the types:
+// go2lean has no node as an interface value, and the copy has no reflect, runtime or unsafe.
+//
+// Each name and each expression must mean the same in the new package (same), and a copy that
+// needs anything else of its package is not made (why).
+
+// nodeCopies is what copyNodes did.
+type nodeCopies struct {
+	// types are the types of the new package that are a copy.
+	types map[*types.TypeName]bool
+	// why says for the path of an imported package why go2lean does not copy its nodes.
+	why map[string]string
+}
+
+// reason gives the end of an error for a node of the package p.
+func (c *nodeCopies) reason(p *types.Package) string {
+	if c == nil || c.why[p.Path()] == "" {
+		return ""
+	}
+	return "; go2lean cannot copy the nodes of " + p.Path() + " into this package: " + c.why[p.Path()]
+}
+
+// nodeCopy makes the copy of one package.
+type nodeCopy struct {
+	fset  *token.FileSet
+	from  *types.Package // as its own files declare it
+	info  *types.Info
+	files []*ast.File
+	// funcs has the declaration of each function and method.
+	funcs  map[*types.Func]*ast.FuncDecl
+	marked map[*types.TypeName]*ast.StructType
+	// objs are the types and the functions that the copy has, and decls their declarations.
+	objs map[types.Object]bool
+	why  string
+}
+
+// fail sets the reason.
+func (c *nodeCopy) fail(format string, args ...any) {
+	if c.why == "" {
+		c.why = fmt.Sprintf(format, args...)
+	}
+}
+
+// prefix starts the name of each copied declaration.
+func (c *nodeCopy) prefix() string { return c.from.Name() + "_" }
+
+// writtenTypes calls visit for each named type that the type ty says, and not for those in the
+// declaration of a named type.
+func writtenTypes(ty types.Type, visit func(*types.Named)) {
+	tuple := func(l *types.Tuple) {
+		for v := range l.Variables() {
+			writtenTypes(v.Type(), visit)
+		}
+	}
+	switch ty := types.Unalias(ty).(type) {
+	case *types.Named:
+		visit(ty)
+		for a := range ty.TypeArgs().Types() {
+			writtenTypes(a, visit)
+		}
+	case *types.Map:
+		writtenTypes(ty.Key(), visit)
+		writtenTypes(ty.Elem(), visit)
+	case interface{ Elem() types.Type }: // a pointer, a slice, an array or a channel
+		writtenTypes(ty.Elem(), visit)
+	case *types.Struct:
+		for f := range ty.Fields() {
+			writtenTypes(f.Type(), visit)
+		}
+	case *types.Tuple:
+		tuple(ty)
+	case *types.Signature:
+		tuple(ty.Params())
+		tuple(ty.Results())
+	case *types.Interface:
+		for m := range ty.ExplicitMethods() {
+			writtenTypes(m.Type(), visit)
+		}
+		for e := range ty.EmbeddedTypes() {
+			writtenTypes(e, visit)
+		}
+	case *types.Union:
+		for t := range ty.Terms() {
+			writtenTypes(t.Type(), visit)
+		}
+	}
+}
+
+// uses tells if an expression in root has a type that names a marked type of the package, with
+// the types of info.
+func (c *nodeCopy) uses(root ast.Node, info *types.Info) (found bool) {
+	ast.Inspect(root, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok && !found {
+			ty := info.TypeOf(e)
+			if ty == nil {
+				return true
+			}
+			writtenTypes(ty, func(n *types.Named) {
+				found = found || c.isMarked(n.Obj())
+			})
+		}
+		return !found
+	})
+	return found
+}
+
+// isMarked tells if tn is a marked type of the package, as its files or an importer have it.
+func (c *nodeCopy) isMarked(tn *types.TypeName) bool {
+	if tn.Pkg() == nil || tn.Pkg().Path() != c.from.Path() || tn.Parent() != tn.Pkg().Scope() {
+		return false
+	}
+	own, _ := c.from.Scope().Lookup(tn.Name()).(*types.TypeName)
+	return own != nil && c.marked[own] != nil
+}
+
+// collect finds the declarations to copy for the functions of the package that the importer
+// names.
+func (c *nodeCopy) collect(named []*types.Func) {
+	for _, f := range c.files {
+		if f.GoVersion != "" {
+			c.fail("a file of it has a Go version of its own")
+		}
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				if fn, ok := c.info.Defs[fd.Name].(*types.Func); ok {
+					c.funcs[fn] = fd
+				}
+			}
+		}
+	}
+	for _, name := range c.from.Scope().Names() {
+		tn, ok := c.from.Scope().Lookup(name).(*types.TypeName)
+		if !ok || c.marked[tn] != nil {
+			continue
+		}
+		typesIn(tn.Type(), func(ty types.Type) {
+			writtenTypes(ty, func(n *types.Named) {
+				if c.isMarked(n.Obj()) {
+					c.fail("its type %s has the node %s in it", name, n.Obj().Name())
+				}
+			})
+		})
+	}
+	var todo []*types.Func
+	add := func(fn *types.Func) {
+		if fn = fn.Origin(); !c.objs[fn] {
+			c.objs[fn] = true
+			todo = append(todo, fn)
+		}
+	}
+	for _, tn := range slices.SortedFunc(maps.Keys(c.marked), func(a, b *types.TypeName) int { return int(a.Pos() - b.Pos()) }) {
+		c.objs[tn] = true
+		c.declaration(c.marked[tn], "the type "+tn.Name(), add)
+		for m := range tn.Type().(*types.Named).Methods() {
+			add(m)
+		}
+	}
+	for _, fn := range named {
+		if fd := c.funcs[fn]; fd != nil && c.uses(fd, c.info) {
+			add(fn)
+		}
+	}
+	for len(todo) > 0 {
+		fn := todo[0]
+		todo = todo[1:]
+		fd := c.funcs[fn]
+		if fd == nil || fd.Body == nil {
+			c.fail("the function %s has no body", fn.Name())
+			return
+		}
+		c.declaration(fd, "the function "+fn.Name(), add)
+	}
+}
+
+// declaration looks at the names in the declaration n of what, and calls add for each function
+// that the copy needs.
+func (c *nodeCopy) declaration(n ast.Node, what string, add func(*types.Func)) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		switch o := c.info.Uses[id].(type) {
+		case nil:
+		case *types.PkgName:
+			if p := o.Imported().Path(); p == "reflect" || p == "runtime" || p == "unsafe" {
+				c.fail("%s uses %s", what, p)
+			}
+		case *types.Func:
+			if o.Pkg() == c.from && o.Origin().Parent() == c.from.Scope() {
+				if fd := c.funcs[o.Origin()]; fd == nil || !c.uses(fd, c.info) {
+					c.fail("%s uses the function %s, which has no node", what, o.Name())
+					return true
+				}
+				add(o)
+			}
+		case *types.TypeName:
+			if o.Parent() == c.from.Scope() && c.marked[o] == nil {
+				c.fail("%s uses the type %s, which is not //lean:heap", what, o.Name())
+			}
+		default:
+			if o.Parent() == c.from.Scope() {
+				c.fail("%s uses %s", what, o.Name())
+			}
+		}
+		return true
+	})
+}
+
+// copiedName finds the names in a contract, each with the character before it.
+var copiedName = regexp.MustCompile(`(?:^|[^\pL\pN_])([\pL_][\pL\pN_]*)`)
+
+// file gives the file of the copy for the file f of the package, for an importer with the
+// package name and the names in scope. It is nil if the copy has nothing of f. It changes the
+// names in the syntax tree of f.
+func (c *nodeCopy) file(f *ast.File, name string, scope *types.Scope) *ast.File {
+	var decls []ast.Decl
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if c.objs[c.info.Defs[d.Name]] {
+				decls = append(decls, d)
+			}
+		case *ast.GenDecl:
+			g := *d
+			g.Specs = nil
+			for _, s := range d.Specs {
+				if ts, ok := s.(*ast.TypeSpec); ok && c.objs[c.info.Defs[ts.Name]] {
+					if ts.Doc == nil && len(d.Specs) == 1 {
+						ts.Doc = d.Doc
+					}
+					g.Specs = append(g.Specs, ts)
+				}
+			}
+			if g.Specs != nil {
+				decls = append(decls, &g)
+			}
+		}
+	}
+	if len(decls) == 0 {
+		return nil
+	}
+	var comments []*ast.CommentGroup
+	for _, g := range f.Comments {
+		if !slices.ContainsFunc(decls, func(d ast.Decl) bool {
+			from := d.Pos()
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Doc != nil {
+					from = d.Doc.Pos()
+				}
+			case *ast.GenDecl:
+				if d.Doc != nil {
+					from = d.Doc.Pos()
+				}
+			}
+			return from <= g.Pos() && g.End() <= d.End()
+		}) {
+			continue
+		}
+		comments = append(comments, g)
+		for _, l := range g.List {
+			c.contract(l, scope)
+		}
+	}
+	for _, d := range decls {
+		ast.Inspect(d, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.StructType:
+				c.embedded(c.info.TypeOf(n))
+			case *ast.Ident:
+				o := c.info.Uses[n]
+				if o == nil {
+					o = c.info.Defs[n]
+				}
+				if fn, ok := o.(*types.Func); ok {
+					o = fn.Origin()
+				}
+				if o != nil && c.objs[o] && o.Parent() == c.from.Scope() {
+					n.Name = c.prefix() + n.Name
+				}
+			}
+			return true
+		})
+	}
+	out := *f
+	out.Name = &ast.Ident{NamePos: f.Name.NamePos, Name: name}
+	out.Doc, out.Scope, out.Unresolved = nil, nil, nil
+	out.Comments = comments
+	out.Decls = nil
+	for _, d := range f.Decls {
+		if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.IMPORT {
+			out.Decls = append(out.Decls, g)
+		}
+	}
+	out.Decls = append(out.Decls, decls...)
+	return &out
+}
+
+// embedded fails for a struct that embeds a copied type: the name of the field is that of the
+// type.
+func (c *nodeCopy) embedded(ty types.Type) {
+	st, ok := ty.(*types.Struct)
+	if !ok {
+		return
+	}
+	for f := range st.Fields() {
+		if f.Embedded() {
+			ty := f.Type()
+			if p, ok := ty.Underlying().(*types.Pointer); ok {
+				ty = p.Elem()
+			}
+			if n, ok := types.Unalias(ty).(*types.Named); ok && c.isMarked(n.Obj()) {
+				c.fail("a struct embeds the node %s", n.Obj().Name())
+			}
+		}
+	}
+}
+
+// contract looks at the //lean: line l of a copied declaration. The importer reads its names in
+// its own package.
+func (c *nodeCopy) contract(l *ast.Comment, scope *types.Scope) {
+	kind, text, ok := cutDirective(l)
+	if !ok {
+		return
+	}
+	switch kind {
+	case "requires", "ensures", "invariant", "decreases", "may_panic", "heap":
+	default:
+		c.fail("it has a //lean:%s", kind)
+		return
+	}
+	for _, m := range copiedName.FindAllStringSubmatchIndex(text, -1) {
+		if m[2] > 0 && text[m[2]-1] == '.' {
+			continue
+		}
+		name := text[m[2]:m[3]]
+		if o := scope.Lookup(name); c.from.Scope().Lookup(name) != nil || o != nil && c.fset.Position(o.Pos()).Filename != builtinsFile {
+			c.fail("a contract has the name %s, which a package declares", name)
+		}
+	}
+}
+
+// copyNodes copies the nodes of the other packages of the module that the package uses. check
+// type-checks files, and load reads the files of a package. It gives the package as it was if
+// there is nothing to copy.
+func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File, opts *Options, check func(path string, files []*ast.File) (*types.Package, *types.Info, error)) (*types.Package, *types.Info, []*ast.File, *nodeCopies) {
+	out := &nodeCopies{types: map[*types.TypeName]bool{}, why: map[string]string{}}
+	var names []string // of the copied types
+	for _, p := range pkg.Imports() {
+		if isStdPath(p.Path()) || opts.goPackages == nil || opts.modules[p.Path()] != opts.modules[opts.sourcePkgPath] {
+			continue
+		}
+		c := loadNodes(fset, p.Path(), opts, check)
+		if c == nil {
+			continue
+		}
+		used := false
+		for _, f := range files {
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && docHas(fd.Doc, "//lean:trusted") {
+					continue
+				}
+				used = used || c.uses(d, info)
+			}
+		}
+		if !used {
+			continue
+		}
+		npkg, ninfo, nfiles := c.into(pkg, info, files, check)
+		if c.why != "" {
+			out.why[p.Path()] = c.why
+			continue
+		}
+		pkg, info, files = npkg, ninfo, nfiles
+		for tn := range c.marked {
+			names = append(names, c.prefix()+tn.Name())
+		}
+	}
+	for _, n := range names {
+		if tn, ok := pkg.Scope().Lookup(n).(*types.TypeName); ok {
+			out.types[tn] = true
+		}
+	}
+	return pkg, info, files, out
+}
+
+// loadNodes reads and type-checks the package, if it has a marked type.
+func loadNodes(fset *token.FileSet, path string, opts *Options, check func(path string, files []*ast.File) (*types.Package, *types.Info, error)) *nodeCopy {
+	srcs, err := opts.readPackage(path)
+	if err != nil || !slices.ContainsFunc(slices.Collect(maps.Values(srcs)), func(b []byte) bool { return bytes.Contains(b, []byte("//lean:heap")) }) {
+		return nil
+	}
+	c := &nodeCopy{fset: fset, funcs: map[*types.Func]*ast.FuncDecl{}, objs: map[types.Object]bool{}}
+	for _, n := range slices.Sorted(maps.Keys(srcs)) {
+		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
+		if err != nil {
+			return nil
+		}
+		c.files = append(c.files, f)
+	}
+	if c.from, c.info, err = check(path, c.files); err != nil {
+		return nil
+	}
+	if c.marked = markedStructs(c.info, c.files); len(c.marked) == 0 {
+		return nil
+	}
+	return c
+}
+
+// into gives the package pkg with the copy, or sets why.
+func (c *nodeCopy) into(pkg *types.Package, info *types.Info, files []*ast.File, check func(path string, files []*ast.File) (*types.Package, *types.Info, error)) (*types.Package, *types.Info, []*ast.File) {
+	var named []*types.Func
+	for _, o := range info.Uses {
+		if fn, ok := o.(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == c.from.Path() && fn.Origin().Parent() == fn.Pkg().Scope() {
+			own, _ := c.from.Scope().Lookup(fn.Name()).(*types.Func)
+			if own != nil {
+				named = append(named, own)
+			}
+		}
+	}
+	slices.SortFunc(named, func(a, b *types.Func) int { return int(a.Pos() - b.Pos()) })
+	c.collect(named)
+	if c.why != "" {
+		return nil, nil, nil
+	}
+	out := slices.Clone(files)
+	for _, f := range c.files {
+		if n := c.file(f, pkg.Name(), pkg.Scope()); n != nil {
+			out = append(out, n)
+		}
+	}
+	made, undo := c.rename(info, files)
+	var npkg *types.Package
+	var ninfo *types.Info
+	if c.why == "" {
+		var err error
+		if npkg, ninfo, err = check(pkg.Path(), out); err != nil {
+			c.fail("the code with the copy does not type-check: %v", err)
+		} else {
+			c.same(files, info, ninfo, npkg, made)
+			c.same(out[len(files):], c.info, ninfo, npkg, nil)
+		}
+	}
+	if c.why != "" {
+		undo()
+	}
+	return npkg, ninfo, out
+}
+
+// rename names the copies in the files of the importer. It gives the new names, and the
+// function that takes the change back.
+func (c *nodeCopy) rename(info *types.Info, files []*ast.File) (made map[*ast.Ident]bool, undo func()) {
+	made = map[*ast.Ident]bool{}
+	var old []func()
+	for _, f := range files {
+		var stack []ast.Node
+		var edits []func()
+		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
+			switch n := n.(type) {
+			case *ast.StructType:
+				c.embedded(info.TypeOf(n))
+			case *ast.SelectorExpr:
+				x, _ := n.X.(*ast.Ident)
+				p, _ := info.Uses[x].(*types.PkgName)
+				if p == nil || p.Imported().Path() != c.from.Path() || !c.objs[c.from.Scope().Lookup(n.Sel.Name)] {
+					break
+				}
+				parent := stack[len(stack)-2]
+				id := &ast.Ident{NamePos: n.Pos(), Name: c.prefix() + n.Sel.Name}
+				made[id] = true
+				edits = append(edits, func() { replaceExpr(parent, n, id) })
+				old = append(old, func() { replaceExpr(parent, id, n) })
+			}
+			return true
+		})
+		for _, e := range edits {
+			e()
+		}
+	}
+	return made, func() {
+		for _, f := range old {
+			f()
+		}
+	}
+}
+
+// same fails if a name or an expression in the files means something else in the new package
+// npkg, which has the types of ninfo, than it did with the types of info. made are the names
+// that rename made.
+func (c *nodeCopy) same(files []*ast.File, info, ninfo *types.Info, npkg *types.Package, made map[*ast.Ident]bool) {
+	str := func(ty types.Type) string {
+		return strings.ReplaceAll(types.TypeString(ty, nil), npkg.Path()+"."+c.prefix(), c.from.Path()+".")
+	}
+	sameType := func(a, b types.Type) bool {
+		return a == nil && b == nil || a != nil && b != nil && types.TypeString(a, nil) == str(b)
+	}
+	path := func(o types.Object) string {
+		if o.Pkg() == nil {
+			return ""
+		}
+		return o.Pkg().Path()
+	}
+	inCopy := func(p token.Pos) bool {
+		return slices.ContainsFunc(c.files, func(f *ast.File) bool { return f.FileStart <= p && p <= f.FileEnd })
+	}
+	sameObj := func(a, b types.Object) bool {
+		switch {
+		case a == nil || b == nil:
+			return a == nil && b == nil
+		case a.Parent() == types.Universe || b.Parent() == types.Universe:
+			return a == b
+		case fmt.Sprintf("%T", a) != fmt.Sprintf("%T", b):
+			return false
+		case path(a) == c.from.Path() && inCopy(b.Pos()):
+			name := b.Name()
+			if b.Parent() == npkg.Scope() {
+				name = strings.TrimPrefix(name, c.prefix())
+			}
+			return a.Name() == name && sameType(a.Type(), b.Type()) && (a.Pkg() != c.from || a.Pos() == b.Pos())
+		}
+		if a, ok := a.(*types.PkgName); ok {
+			return a.Imported().Path() == b.(*types.PkgName).Imported().Path()
+		}
+		return a.Name() == b.Name() && path(a) == path(b) && a.Pos() == b.Pos()
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if c.why != "" {
+				return false
+			}
+			fail := func(what string) {
+				c.fail("%s in line %d means something else with the copy", what, c.fset.Position(n.Pos()).Line)
+			}
+			switch n := n.(type) {
+			case *ast.ImportSpec:
+				return false
+			case *ast.Ident:
+				if made[n] {
+					if o := ninfo.Uses[n]; o == nil || o.Parent() != npkg.Scope() || !inCopy(o.Pos()) {
+						fail(n.Name)
+					}
+					return true
+				}
+				if !sameObj(info.Uses[n], ninfo.Uses[n]) {
+					fail(n.Name)
+				}
+			case *ast.SelectorExpr:
+				a, b := info.Selections[n], ninfo.Selections[n]
+				if (a == nil) != (b == nil) || a != nil && (a.Kind() != b.Kind() || a.Indirect() != b.Indirect() || !slices.Equal(a.Index(), b.Index())) {
+					fail(n.Sel.Name)
+				}
+			}
+			if e, ok := n.(ast.Expr); ok {
+				a, b := info.Types[e], ninfo.Types[e]
+				if !sameType(a.Type, b.Type) || (a.Value == nil) != (b.Value == nil) || a.Value != nil && a.Value.ExactString() != b.Value.ExactString() {
+					fail("an expression")
+				}
+			}
+			return true
+		})
+	}
+}
