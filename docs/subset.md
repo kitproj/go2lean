@@ -656,6 +656,15 @@ A conversion of the node to or from another type, and a node in `reflect`, are e
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
 A call that only reads the elements (`bytes.Equal(p.b, q.b)`) and `copy` are accepted, if the elements hold no memory.
 
+**A node with two types (issue #1730).**
+A conversion that gives a `*T` of a marked type `T` from a pointer to another type with the same fields, `(*b)(p)`, is an error at the type `b`, also if the code with the conversion is left out of the model.
+The model has a store for each marked type, so a `*a` and a `*b` are never one node.
+If the first type has no mark, it is an error only if another place can have these fields too: a node of another marked type, or a part of a node or of a package-level variable (`(*b)(&p.in)`, `(*b)(&p.list[0])`).
+If `T` is a marked type of another package of the program, the error is at the `package` clause of the file with the conversion.
+A package that has the other place, and that imports a package with such a conversion, gets the error at its own `package` clause.
+A conversion to a pointer to a type with no mark, `(*alias)(p)`, is permitted there. Do not give a function the node and that pointer: a pointer to a type with no mark is a value in the model, as for two such pointers to one value.
+The same is true for a slice and a node that you make from an element of it, `f(xs, (*b)(&xs[0]))`.
+
 A `panic` gives its value away too (issue #1363): a `//lean:trusted` function can recover it and write its memory.
 So a `panic` with the memory of such a variable is an error (`panic(table)`), also through the same places, and whoever the callers are.
 The code that recovers a function can call it, so a `panic` with a function that uses the variable is an error too (`panic(func() []byte { return table })`), also in a struct, a map or an interface.

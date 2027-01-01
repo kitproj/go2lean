@@ -1011,6 +1011,9 @@ type translator struct {
 	heapEff    map[*types.Func]*heapEffect
 	heapUses   map[*types.Func]map[nodeField]bool // heapUsesOf
 	heapStores []*types.TypeName
+	// nodeConversions are the marked types, also of other packages, to a pointer to which the
+	// package converts a pointer to another type (heapconvert.go).
+	nodeConversions map[*types.TypeName]bool
 	// genericStores are the generic marked types, whose stores are in MemOf. genericHeap has
 	// the functions that run in it, and heapInsts the instances that Mem has (heapgeneric.go).
 	genericStores []*types.TypeName
@@ -2317,6 +2320,7 @@ func (t *translator) run() (*Result, error) {
 	t.findInputs(funcs, nil)
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
+	t.checkNodeConversions()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {

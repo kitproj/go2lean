@@ -51,10 +51,17 @@ type depModel struct {
 	mayBlock map[string]bool
 	// heap gives the functions that run in the state of their package
 	// (HeapM Mem: package-level variables that change, or a marked type).
-	heap  map[string]bool
-	mem   string
-	slots map[packageSlot]string
-	sync  map[string]bool
+	heap map[string]bool
+	mem  string
+	// marked are the names of the types of the package with //lean:heap. The
+	// importer has other objects for them, so heapNamed does not know them.
+	marked map[string]bool
+	// argStructs is translator.argStructs.
+	argStructs map[string]bool
+	// nodeConversions are translator.nodeConversions, by typeKey.
+	nodeConversions map[string]bool
+	slots           map[packageSlot]string
+	sync            map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -526,6 +533,15 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	m.outsideUses = map[string]*outsideUse{}
 	for fn, u := range dt.outsideUses {
 		m.outsideUses[funcKey(fn)] = u
+	}
+	m.marked = map[string]bool{}
+	for _, tn := range dt.markedTypes() {
+		m.marked[tn.Name()] = true
+	}
+	m.argStructs = dt.argStructs()
+	m.nodeConversions = map[string]bool{}
+	for tn := range dt.nodeConversions {
+		m.nodeConversions[typeKey(tn)] = true
 	}
 	m.heap = map[string]bool{}
 	for fn, h := range dt.heapFuncs {
