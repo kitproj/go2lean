@@ -616,7 +616,29 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   `old(total)` is the value at the call. It can also name a local constant of a basic type.
   The proof of a function that calls the literal knows only this contract.
   See `examples/closures`.
-- It stays an error if the literal is passed, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
+- **A literal that is an argument (issue #1750).**
+  In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
+  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  It can only call the parameter, or give it to itself or to another such function.
+  The copy has the `//lean:` lines of the called function, except those that name the parameter.
+  The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
+
+  ```go
+  total := 0
+  //lean:callee requires total == 0 && 0 <= n && n <= 100
+  //lean:callee ensures total == 10*n
+  //lean:callee invariant total == 10*i && i <= n
+  //lean:requires 0 <= total && total <= 1000
+  //lean:ensures total == old(total) + 10 && result
+  Times(n, func(int) bool { total += 10; return true })
+  ```
+
+  They can name the parameters and variables of the called function, and the variables around the literal.
+  If the literal or its contract uses a variable `x`, and the called function has an `x` too, then `x` is the variable around the literal, and the one of the called function is `xIn`.
+  `invariant` and `decreases` go to the loop of the called function, which must have only one.
+  It stays an error for two literals in one call, a call in the head of a loop if the literal uses a variable of that loop, and a called function with a literal, a label, a `defer` or a `go` statement in it.
+- The model of a literal says that the address of each variable that it changes is not nil, in its contract and in the invariants of its loops. You cannot write this, and need not.
+- It stays an error if the literal is passed in another way, stored, returned, deferred (other than one that calls `recover`: see "Recover"), started with `go`, compared, or set two times; if a call can run before the literal is set; if a call is `f(g())` with more than one value; if a name that the literal uses means something else at a call; if the literal or its contract uses a type that the function declares, or a local constant with no text outside the function (a float, a named type, or a type such as `int` that the package declares again); if a contract calls the literal by its name; if a contract names a variable `result` around a literal that has a result; and in a function with `goto` or `//lean:trusted`.
 - `run-diff` and `refute` do not call the new function by itself. They call the function that has it.
 
 A function value never writes its arguments in the model, so a named function that writes a slice parameter is rejected as a value.

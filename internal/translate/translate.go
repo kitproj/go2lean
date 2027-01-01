@@ -483,16 +483,14 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		return nil, err
 	}
 	// Function literals that change the variables around them, and that the
-	// code only calls, become functions (closurelift.go).
-	var lifted map[string]*liftedFunc
-	if l := liftClosures(fset, pkg, info, files, srcs); l != nil {
+	// code only calls, become functions (closurelift.go, closurearg.go).
+	pkg, info, files, _, lifted := liftLits(fset, pkg, info, files, srcs, func(files []*ast.File) (*types.Package, *types.Info, error) {
 		liftedInfo := newInfo()
 		liftedConf := conf
 		liftedConf.DisableUnusedImportCheck = true
-		if liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, l.files, liftedInfo, opts.Dir); err == nil && l.sameLifted(fset, liftedPkg, liftedInfo, pkg, info) {
-			pkg, info, files, lifted = liftedPkg, liftedInfo, l.files, l.funcs
-		}
-	}
+		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
+		return liftedPkg, liftedInfo, err
+	})
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -3158,6 +3156,8 @@ func (t *translator) checkUnusedDirectives() {
 				}
 				if strings.HasPrefix(c.Text, "//lean:import") {
 					t.errorf(c.Pos(), "//lean:import is permitted only before the package clause")
+				} else if _, _, ok := calleeLine(c); ok {
+					t.errorf(c.Pos(), "//lean:callee is not directly before a call that go2lean makes a copy of the called function for: a call, not in the head of a loop, of a function of the same file that only calls the function literal that it gets, where the literal changes a variable around it. The line is //lean:callee with requires, ensures, invariant or decreases, and the last two need a function with one loop")
 				} else if strings.HasPrefix(c.Text, "//lean:") {
 					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}
