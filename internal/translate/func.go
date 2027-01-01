@@ -327,6 +327,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.binderText = strings.Join(append(append([]string{}, tbinders...), binders...), " ")
 	f.resultTypeText = resultType
 
+	t.checkDepNodes(fd)
 	t.checkHeapUses(fd)
 	t.checkHeapInstances(fd)
 	t.checkStateUses(fd)
