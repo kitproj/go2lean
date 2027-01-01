@@ -233,15 +233,15 @@ func (t *translator) keptNames(res *Result, named []*types.TypeName) map[string]
 	for _, f := range res.Funcs {
 		kept[funcKey(f.Obj)] = true
 	}
-	for fn := range t.leanDefs {
-		kept[funcKey(fn)] = true
-	}
 	return kept
 }
 
 // whyNames gives the reasons that declarations are left out, by name.
 func (t *translator) whyNames() map[string]string {
 	why := map[string]string{}
+	for fn := range t.leanDefs {
+		why[funcKey(fn)] = "it is a //lean:def function, a definition for contracts: the code cannot use it (issue #1435)"
+	}
 	for obj, w := range t.scope.why {
 		if f, ok := obj.(*types.Func); ok {
 			why[funcKey(f)] = w
