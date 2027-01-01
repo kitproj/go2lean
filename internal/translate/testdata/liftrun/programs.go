@@ -1568,3 +1568,11 @@ outer:
 	}
 	return n, nil
 }
+func liftBoth(s []int, n int) ([]int, int) { return s, n }
+func C128(a, b int, s []int) (int, []int) { // one call gives both arguments: kept
+	n := 0
+	for c := range slices.Chunk(liftBoth(s, 2)) {
+		n += c[0]
+	}
+	return n, nil
+}

@@ -17,8 +17,7 @@ import (
 // part that can be empty is the last one, and Lines does not give it.
 //
 //	for c := range slices.Chunk(s, n) { … }
-//	var chunkOf = s
-//	var chunkLen int = n
+//	var chunkOf, chunkLen = s, n
 //	if chunkLen < 1 { panic("cannot be less than 1") }
 //	for chunkAt := 0; chunkAt < len(chunkOf); {
 //		chunkEnd := len(chunkOf)
@@ -51,8 +50,8 @@ func (x *argExpander) stdLoop(l *lifter, r *ast.RangeStmt) *stdLoop {
 		return nil // the loop sets a variable of the code around it
 	}
 	fn, _ := callArgs(x.info, c)
-	if fn == nil || fn.Pkg() == nil {
-		return nil
+	if fn == nil || fn.Pkg() == nil || len(c.Args) != fn.Type().(*types.Signature).Params().Len() {
+		return nil // or the arguments are the results of one call
 	}
 	s := &stdLoop{loop: r, call: c}
 	switch fn.FullName() {
@@ -138,10 +137,18 @@ func (x *argExpander) writeStdLoop(w *liftText, s *stdLoop, pos, from token.Pos,
 	of, size := x.fresh("chunkOf", taken), x.fresh("chunkLen", taken)
 	at, end := x.fresh("chunkAt", taken), x.fresh("chunkEnd", taken)
 	w.copy(pos, from)
-	w.write("var "+of+" = ", from)
+	// One statement: Go does not say if it reads t.s before or after a call in the
+	// other argument, and the checks of the order see it as in the call.
+	w.write("var "+of+", "+size+" = ", from)
 	w.copy(s.call.Args[0].Pos(), s.call.Args[0].End())
-	w.write("\nvar "+size+" int = ", from)
-	w.copy(s.call.Args[1].Pos(), s.call.Args[1].End())
+	n, end1 := s.call.Args[1], ""
+	w.write(", ", from)
+	if x.info.Types[n].Value != nil {
+		w.write("int(", from) // a constant such as 'a' has another type here
+		end1 = ")"
+	}
+	w.copy(n.Pos(), n.End())
+	w.write(end1, from)
 	w.write("\nif "+size+" < 1 {\npanic(\"cannot be less than 1\")\n}\n", r.Pos())
 	w.copy(from, r.Pos())
 	w.writeAbove("//lean:invariant 0 <= "+at+" && "+at+" <= len("+of+")\n", r.Pos())
