@@ -29,3 +29,22 @@ func Loop() int {
 	}
 	return s
 }
+
+//lean:ensures result == 0
+func Zero() int { return limits.Zero }
+
+//lean:ensures true
+func At(i int) byte {
+	if 0 <= i && i < len(limits.Text) {
+		return limits.Text[i]
+	}
+	return 0
+}
+
+//lean:ensures true
+func AtField(i int) byte {
+	if 0 <= i && i < len(limits.Long.S) {
+		return limits.Long.S[i]
+	}
+	return 0
+}

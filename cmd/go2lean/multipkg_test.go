@@ -147,7 +147,7 @@ func TestMultiPkg(t *testing.T) {
 
 	// go_verify unfolds the constant variables of another package.
 	out, code = go2lean("check", "-no-lock", "./uselimits")
-	if code != 0 || !strings.Contains(out, "checked 6 contracts, 0 without a proof") {
+	if code != 0 || !strings.Contains(out, "checked 9 contracts, 0 without a proof") {
 		t.Fatalf("check ./uselimits = %d:\n%s", code, out)
 	}
 
