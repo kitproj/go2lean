@@ -370,6 +370,8 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
+- two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
+
 - an assignment of two or more values to `//lean:heap` nodes (`e.prev.next, e.next.prev = e.next, e.prev`, [the rules](docs/subset.md))
 
 - trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other), also with the kids split, joined, inserted and deleted as in a B-tree

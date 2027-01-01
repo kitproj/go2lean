@@ -15,7 +15,7 @@ func mk(v int) *Node { return &Node{v: v} }
 // Calls: Go does not say if it reads a pointer before a call.
 //
 //lean:may_panic
-func Calls(a, b *Node) { a.next, b.next = mk(1), mk(2) }
+func Calls(a, b *Node) { a.next.next, b.next = mk(1), mk(2) }
 
 // Header: Go writes the second element in the slice that was there before.
 //
