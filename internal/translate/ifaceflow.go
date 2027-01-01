@@ -159,15 +159,6 @@ var passesArgs = map[string]bool{
 // interface (boxedParams): as(&d), where as gives its parameter to errors.As.
 func (t *translator) findArgConvs() {
 	pairs := t.typeArgPairs()
-	// The type parameter of a method is not the one of its type.
-	t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
-		sig := fn.Type().(*types.Signature)
-		if n := recvNamed(sig); n != nil {
-			for i := range sig.RecvTypeParams().Len() {
-				pairs = append(pairs, typeArgPair{sig.RecvTypeParams().At(i), "", n.Origin().TypeParams().At(i), fd.Name})
-			}
-		}
-	})
 	// in tells if the type parameter of a is in own, or in the set dep of another package.
 	in := func(a typeArgPair, own map[*types.TypeParam]bool, dep func(*depModel) map[string]bool) bool {
 		p := a.tp.Obj().Pkg()
