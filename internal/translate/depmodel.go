@@ -65,6 +65,8 @@ type depModel struct {
 	nodeConversions map[string]bool
 	// copies are the packages whose nodes the model of this one has a copy of (copynodes.go).
 	copies []string
+	// world is what checkNodeCopies has to know of the package, or nil if go2lean cannot read it.
+	world *nodeWorld
 	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
 	// are not known.
 	ifaceParams, boxedParams map[string]bool
@@ -496,6 +498,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return fail(err)
 	}
+	m.world = dt.nodeWorldOf()
 	if opts.source {
 		// No model has code of another module (missing.go), but fmt can call
 		// its String and Error methods.

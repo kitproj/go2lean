@@ -81,6 +81,8 @@ type Node struct {
 			want: "its type plain has the node Node in it"},
 		"a conversion in a copy": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return (*Node)(n).V }",
 			want: "converts a pointer to a node"},
+		"a function value": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "//lean:may_panic\nfunc F(v int) int { f := lib.New; return f(v).Get() }", want: "-"},
 		"a Go version": {lib: "//go:build go1.21\n\npackage lib\n\n" + node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
 			want: "a file of it has a Go version of its own"},
 	}
@@ -107,11 +109,72 @@ type Node struct {
 				}
 			}
 			_, err := Dir(filepath.Join(dir, "use"), Options{})
-			if test.want == "" {
+			if test.want == "-" { // an error of the copy, as for a function of the package itself
+				if err == nil {
+					t.Error("no error")
+				}
+			} else if test.want == "" {
 				if err != nil {
 					t.Error(err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), "go2lean cannot copy the nodes of m/lib into this package: ") || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("want %q, got %v", test.want, err)
+			}
+		})
+	}
+}
+
+// A //lean:trusted function can call code that has no model. If a package of it can have a node
+// of the copy, or writes one, the proof would not see the write. Each program here has a caller
+// in Go for which use.F or use.G is not 0.
+func TestCopyNodesTrusted(t *testing.T) {
+	t.Parallel()
+	const lib = "package lib\n\n//lean:heap\ntype Node struct {\n\tV    int\n\tNext *Node\n}\n\nfunc New(v int) *Node { return &Node{V: v} }\n\n//lean:may_panic\nfunc (n *Node) Set(v int) { n.V = v }\n"
+	const touch = "package other\n\nimport \"m/lib\"\n\nvar Saved *lib.Node\n\nfunc Touch() {\n\tif Saved != nil {\n\t\tSaved.V++\n\t}\n}\n"
+	const call = "//lean:trusted\n//lean:ensures true\nfunc T() { other.Touch() }\n\n"
+	const f = "//lean:requires n != nil\n//lean:may_panic\n//lean:ensures result == 0\nfunc F(n *lib.Node) int { x := n.V; T(); return n.V - x }\n"
+	const cache = "package mid\n\nimport \"m/lib\"\n\ntype Cache struct{ n *lib.Node }\n\n//lean:may_panic\nfunc New(v int) *Cache { return &Cache{lib.New(v)} }\n\n//lean:requires c != nil\n//lean:may_panic\nfunc (c *Cache) Get() int { return c.n.V }\n\nfunc (c *Cache) Node() *lib.Node { return c.n }\n"
+	const g = "//lean:requires c != nil\n//lean:may_panic\n//lean:ensures result == 0\nfunc G(c *mid.Cache) int { x := c.Get(); T(%s); return c.Get() - x }\n"
+	const variable, uses = "package-level variable", "uses these nodes too"
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"nothing trusted": {map[string]string{"use": "package use\n\nimport \"m/lib\"\n\n" + strings.Replace(f, "T(); ", "", 1)}, ""},
+		"trusted with no node": {map[string]string{
+			"other": "package other\n\nvar N int\n\nfunc Touch() { N++ }\n",
+			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, ""},
+		"in the importer": {map[string]string{"other": touch,
+			"use": "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, variable + " Saved of m/other"},
+		"in another package": {map[string]string{"other": touch,
+			"far": "package far\n\nimport \"m/other\"\n\n" + call,
+			"use": "package use\n\nimport (\n\t\"m/far\"\n\t\"m/lib\"\n)\n\n" + strings.Replace(f, "T()", "far.T()", 1)}, variable + " Saved of m/other"},
+		"a method of the node": {map[string]string{
+			"other": "package other\n\nimport \"m/lib\"\n\nvar saved []*lib.Node\n\nfunc Keep(n *lib.Node) { saved = append(saved, n) }\n\nfunc Touch() {\n\tfor _, n := range saved {\n\t\tn.Set(9)\n\t}\n}\n",
+			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, variable + " saved of m/other"},
+		"a struct with the node": {map[string]string{"mid": cache,
+			"other": "package other\n\nimport \"m/mid\"\n\nvar saved *mid.Cache\n\nfunc Keep(c *mid.Cache) { saved = c }\n\nfunc Touch() {\n\tif saved != nil {\n\t\tsaved.Node().V++\n\t}\n}\n",
+			"use":   "package use\n\nimport (\n\t\"m/mid\"\n\t\"m/other\"\n)\n\n" + call + strings.Replace(g, "%s", "", 1)}, variable + " saved of m/other"},
+		"a variable that hides it": {map[string]string{
+			"other": "package other\n\nvar Saved any\n\nfunc Touch() {\n\tif s, ok := Saved.(interface{ Set(int) }); ok {\n\t\ts.Set(9)\n\t}\n}\n",
+			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, variable + " Saved of m/other"},
+		"a hook": {map[string]string{
+			"other": "package other\n\nvar Hook func()\n\nfunc Touch() {\n\tif Hook != nil {\n\t\tHook()\n\t}\n}\n",
+			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, variable + " Hook of m/other"},
+		"a write of a field (#1876)": {map[string]string{"mid": cache,
+			"use": "package use\n\nimport \"m/mid\"\n\n//lean:trusted\n//lean:ensures true\nfunc T(c *mid.Cache) { c.Node().V++ }\n\n" + strings.Replace(g, "%s", "c", 1)}, uses},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "lib/lib.go": lib}
+			for pkg, text := range test.files {
+				files[pkg+"/"+pkg+".go"] = text
+			}
+			_, err := Dir(filepath.Join(writeFiles(t, files), "use"), Options{})
+			if test.want == "" && err != nil {
+				t.Error(err)
+			}
+			if test.want != "" && (err == nil || !strings.Contains(err.Error(), "a //lean:trusted function in a program where ") || !strings.Contains(err.Error(), test.want)) {
 				t.Errorf("want %q, got %v", test.want, err)
 			}
 		})

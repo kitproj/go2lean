@@ -2938,6 +2938,10 @@ A package can call the methods of a struct of another package that has such a no
 But only one package of those in its model can have a copy of the nodes of a package.
 With two, a caller could give both the same node, and the model would have two, so that is an error.
 
+A `//lean:trusted` function can call code that has no model.
+So if a program with a copy has one, no other package of it can use these nodes, or have a package-level variable that can have one in it (also an `any`, an interface or a function).
+Packages here are those that the checked one imports, directly or not, also those that only a trusted body names, and not the standard library.
+
 `run-diff` and `refute` do not make such a node, so they skip a function that gets or returns one.
 A function that makes it itself runs: Go uses the real package, and the model the copy.
 

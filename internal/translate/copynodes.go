@@ -240,21 +240,32 @@ func (c *nodeCopy) collect(named []*types.Func) {
 
 // variables fails if a package-level variable of p can have a node in it.
 func (c *nodeCopy) variables(p *types.Package, what string) {
+	if name := nodeVariable(p, c.isMarked); name != "" {
+		c.fail("%s%s can have a node in it", what, name)
+	}
+}
+
+// nodeVariable gives a package-level variable of p that can have a node in it: a pointer to a
+// type that is marked, or an any, an interface, a function or an unsafe.Pointer, which can hide
+// one. It is "" if there is none.
+func nodeVariable(p *types.Package, marked func(*types.TypeName) bool) string {
 	for _, name := range p.Scope().Names() {
 		v, ok := p.Scope().Lookup(name).(*types.Var)
 		if !ok {
 			continue
 		}
+		found := false
 		typesIn(v.Type(), func(ty types.Type) {
 			_, isFunc := ty.Underlying().(*types.Signature)
 			b, isBasic := ty.Underlying().(*types.Basic)
-			hidden := isFunc || types.IsInterface(ty) && !isError(ty) || isBasic && b.Kind() == types.UnsafePointer
-			writtenTypes(ty, func(n *types.Named) { hidden = hidden || c.isMarked(n.Obj()) })
-			if hidden {
-				c.fail("%s%s can have a node in it", what, name)
-			}
+			found = found || isFunc || types.IsInterface(ty) && !isError(ty) || isBasic && b.Kind() == types.UnsafePointer
+			writtenTypes(ty, func(n *types.Named) { found = found || marked(n.Obj()) })
 		})
+		if found {
+			return name
+		}
 	}
+	return ""
 }
 
 // conversions fails for a conversion of a pointer to a node, or to one: then the node has
@@ -681,15 +692,56 @@ func (c *nodeCopy) same(files []*ast.File, info, ninfo *types.Info, npkg *types.
 	}
 }
 
-// checkNodeCopies rejects the package if its state has two copies of the nodes of a package: a
-// caller can give the two the same node, and the model has two.
+// nodeWorld is what checkNodeCopies has to know of a package of the program.
+type nodeWorld struct {
+	pkg *types.Package // as its own files declare it, with all its variables
+	// trusted: it has a //lean:trusted function, or one with no body.
+	trusted bool
+	// types are the types of other packages that its code names, or that an expression in it
+	// has, by typeKey.
+	types map[string]bool
+}
+
+// nodeWorldOf gives the nodeWorld of the package of t.
+func (t *translator) nodeWorldOf() *nodeWorld {
+	w := &nodeWorld{pkg: t.pkg, types: map[string]bool{}}
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && t.fset.Position(f.Pos()).Filename != builtinsFile {
+				w.trusted = w.trusted || fd.Body == nil || docHas(fd.Doc, "//lean:trusted")
+			}
+		}
+	}
+	for _, tv := range t.info.Types {
+		if tv.Type != nil {
+			writtenTypes(tv.Type, func(n *types.Named) {
+				if p := n.Obj().Pkg(); p != nil && p != t.pkg && !isStdPath(p.Path()) {
+					w.types[typeKey(n.Obj())] = true
+				}
+			})
+		}
+	}
+	return w
+}
+
+// checkNodeCopies rejects the package if other code can write the nodes of a copy in its model,
+// or in the model of a package that it imports:
+//
+//   - a second package with a copy: a caller can give the two the same node;
+//   - a package that only a trusted function calls, and that has the node in a variable, or
+//     writes it. The model has nothing of that package.
+//
+// The package with the copy and the one of the nodes have no variable with a node (collect).
 func (t *translator) checkNodeCopies() {
-	owners := map[string]string{}
+	owners := map[string]string{} // the package with the copy, for each package of nodes
+	reject := func(what, msg, fix string) {
+		t.unsupportedFix(t.files[0].Name, what, msg+" (issue #1850)", fix)
+	}
 	add := func(owner string, from []string) {
 		for _, path := range from {
 			if o := owners[path]; o != "" && o != owner {
-				t.unsupportedFix(t.files[0].Name, "two copies of the nodes of another package",
-					"two copies of the //lean:heap nodes of "+path+": the packages "+o+" and "+owner+" each have a copy of them in the model, and in Go they can share a node (issue #1850)",
+				reject("two copies of the nodes of another package",
+					"two copies of the //lean:heap nodes of "+path+": the packages "+o+" and "+owner+" each have a copy of them in the model, and in Go they can share a node",
 					"Use the nodes in one of the packages only.")
 			}
 			owners[path] = owner
@@ -698,5 +750,49 @@ func (t *translator) checkNodeCopies() {
 	add(t.pkg.Path(), t.copies.from)
 	for _, pkg := range t.programImports() {
 		add(pkg.Path(), t.depModelOfPkg(pkg).copies)
+	}
+	if len(owners) == 0 {
+		return
+	}
+	worlds := map[string]*nodeWorld{t.pkg.Path(): t.nodeWorldOf()}
+	trusted := worlds[t.pkg.Path()].trusted
+	nodes := map[string]map[string]bool{} // the names of the marked types, by package
+	for _, pkg := range t.programImports() {
+		m := t.depModelOfPkg(pkg)
+		worlds[pkg.Path()] = m.world
+		trusted = trusted || m.world == nil || m.world.trusted
+		nodes[pkg.Path()] = m.marked
+	}
+	if !trusted {
+		return // only code of the model runs, and values of the caller, whose effect is unknown
+	}
+	for _, from := range slices.Sorted(maps.Keys(owners)) {
+		marked := func(tn *types.TypeName) bool {
+			return tn.Pkg() != nil && tn.Pkg().Path() == from && nodes[from][tn.Name()]
+		}
+		for _, path := range slices.Sorted(maps.Keys(worlds)) {
+			if path == from || path == owners[from] {
+				continue
+			}
+			w, why := worlds[path], ""
+			if len(nodes[from]) == 0 {
+				why = "go2lean does not know the nodes of " + from
+			} else if w == nil {
+				why = "go2lean cannot read the package " + path
+			} else if name := nodeVariable(w.pkg, marked); name != "" {
+				why = "the package-level variable " + name + " of " + path + " can have such a node in it"
+			} else {
+				for name := range nodes[from] {
+					if w.types[from+"."+name] {
+						why = "the package " + path + " uses these nodes too"
+					}
+				}
+			}
+			if why != "" {
+				reject("a //lean:trusted function in a program with a copy of the nodes of another package",
+					"a //lean:trusted function in a program where "+owners[from]+" has a copy of the //lean:heap nodes of "+from+": "+why+", so the function can write a node and the model does not see it",
+					"Remove the //lean:trusted function, or use the nodes in one package only.")
+			}
+		}
 	}
 }
