@@ -855,6 +855,8 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   A directory or a package with such a name is another thing, because its namespace would hide the library:
   `Exec`, `Strconv`, `Io` or `List` in the path of a package gets a trailing `_` in the namespace (`foo/Exec` is `foo.Exec_`).
   A proof that names such a function writes the prime (`get'.spec`); contracts name the Go name as before.
+  `true` and `false` are in the list too, as Go lets a program declare them (issue #1831).
+  A field with the name `Err`, `get`, `set`, `modify`, `max`, `min` or `done` keeps its name.
   A parameter or a local with the name of a binder that the translator makes in a write through a pointer or a slice element (`s0`, `s1`, ...) gets a suffix (`s0_1`), as any other name that is used twice.
   `TestLeanReservedNames` finds each name that the models of this repository write without a qualifier and that Lean reads as a name of the library, and fails if it is not in the list.
 - **Methods** have the name `T.M` and the receiver as the first parameter.
@@ -949,7 +951,10 @@ Each place where Go can see the field that is left out is an error:
 - the struct as a type argument, and a value of a generic type that has the struct as one, as a field of type `box[S]`: code that does not use this field is no error;
 - a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
 - a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
-- a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.
+- a package-level variable of the struct that changes, and a `//lean:heap` node with one in it.
+
+A `//lean:system` program can use the struct.
+Its model has the fields from the Go types and does not use this structure, and it has an error of its own at each place that reads, writes, copies or compares the field (issue #1853).
 
 The same is true for each type that has such a struct in it, and for an interface with an implementation that has one.
 
@@ -1404,6 +1409,7 @@ A loop must end: a `range` over a slice, an array, a string, a map or an integer
 A recursion is not pure: a method that calls itself, directly, through another function or through an interface method, or through fmt (a `String` that prints its receiver, `fmt.Sprintf("%v", c)` in `c.String()`, or a field, an element or a wrapped value of its own type, which can be a cycle).
 In Go such a recursion that does not end is a fatal stack overflow, which fmt does not recover, and the model of the print call returns.
 The one recursion that is pure: an `Error` method that does not assign its receiver and that prints, or calls `Error` of, an `error` field of it (`fmt.Sprintf("key %q: %v", e.Key, e.Err)`, `e.Err.Error()`), through `Error` methods alone.
+For a print, the format is a constant with one verb for each argument, and the verb of the error is `%v`, `%s`, `%q` (or `%w` in `fmt.Errorf`) with no `#`: with `%d` or `%#v`, fmt prints the fields of the error, and calls a `Format` or a `GoString` in them (issue #1836).
 Each such call goes to an error inside the one before, and the errors of the model are finite trees: a pointer as an error is only `&T{…}`, so code in the subset cannot make an error that wraps itself.
 (Code outside the subset can, and an error that wraps itself is not a value of the model.)
 A finite tree can still be deep: an error wrapped a few million times (or nested `errors.Join`) overflows the stack when it is printed, in Go, and that fatal error is not detected; see below.
@@ -2113,7 +2119,7 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
   go2lean rewrites them to the statements that Go defines them by: `for { if !it.Next() { break }; … }`, and `c := ok; if c { c = it.Next() }; return c`.
   For `&&` and `||` with such a call this needs the whole condition of an `if` or a `for`, the only result of a `return`, or the only value of an assignment to a variable.
   The invariant of such a loop must hold where the condition is evaluated, and also after the last call, which ends the loop.
-  The proof knows only the invariant after the loop, and not that the last call gave false.
+  The proof does not know after the loop that the last call gave false. Say what follows from it with `ended()` (see [contracts.md](contracts.md)): `//lean:invariant ended() ==> t.i == len(t.xs)` for `for t.Next() { n++ }`.
 
 ## Math/big
 
