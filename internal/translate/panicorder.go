@@ -104,17 +104,20 @@ var stopFuncs = map[string]bool{
 	"flag.Parse": true, "log.Fatal": true, "log.Fatalf": true, "log.Fatalln": true,
 }
 
-// hasStop tells whether n itself has code that need not return: an exit, a loop that the
-// length of its range does not bound, a goto, a wait, or a call of a function value, which
+// hasStop tells whether n itself has code that need not return: an exit, a loop that is
+// not a range of a value or a number and does not count to a fixed bound, a goto, a wait, or a call of a function value, which
 // can be each function. It does not look into the functions that n calls: see stopTaint.
 func (t *translator) hasStop(n ast.Node) bool {
+	fd, _ := n.(*ast.FuncDecl)
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
 		if n != nil && slices.ContainsFunc(t.capUsesIn(n), t.opaqueStop) {
 			found = true
 		}
 		switch n := n.(type) {
-		case *ast.ForStmt, *ast.SelectStmt, *ast.SendStmt:
+		case *ast.ForStmt:
+			found = found || fd == nil || !t.countingLoop(n) || !t.fixedBound(fd, n.Cond)
+		case *ast.SelectStmt, *ast.SendStmt:
 			found = true
 		case *ast.RangeStmt:
 			switch t.typeOf(n.X).Underlying().(type) {
@@ -135,6 +138,47 @@ func (t *translator) hasStop(n ast.Node) bool {
 		return !found
 	})
 	return found
+}
+
+// fixedBound tells whether the bound of cond, the condition i < b or i > b of a countingLoop in
+// fd, has one value while the loop runs. countingLoop is a rule for a function that writes no
+// memory. So b has only constants, local integers, and lengths of local slices, strings and
+// arrays, and fd assigns none of these variables and takes no address of one.
+func (t *translator) fixedBound(fd *ast.FuncDecl, cond ast.Expr) bool {
+	fixed := func(e ast.Expr) types.Type {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		v, ok := t.info.Uses[id].(*types.Var)
+		if !ok || v.Parent() == nil || v.Parent() == t.pkg.Scope() || t.assignsVar(fd.Body, v) {
+			return nil
+		}
+		return v.Type().Underlying()
+	}
+	var bound func(e ast.Expr) bool
+	bound = func(e ast.Expr) bool {
+		if t.info.Types[e].Value != nil {
+			return true
+		}
+		switch e := ast.Unparen(e).(type) {
+		case *ast.Ident:
+			_, ok := fixed(e).(*types.Basic)
+			return ok
+		case *ast.BinaryExpr:
+			return bound(e.X) && bound(e.Y)
+		case *ast.CallExpr:
+			if !isBuiltinCall(t.info, e, "len") || len(e.Args) != 1 {
+				return false
+			}
+			switch fixed(e.Args[0]).(type) {
+			case *types.Basic, *types.Slice, *types.Array:
+				return true
+			}
+		}
+		return false
+	}
+	return bound(ast.Unparen(cond).(*ast.BinaryExpr).Y)
 }
 
 // opaqueStop tells whether u is a function of the package whose body the model does not have
