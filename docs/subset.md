@@ -3058,9 +3058,12 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `s + t`, `fmt.Sprintf`, `Sprint` and `Sprintln`, `fmt.Errorf`, `errors.New`, `strings.Join`, `Replace`, `ReplaceAll`, `ToLower`, `ToUpper` and the `Trim` functions but `TrimFunc`, `strconv.Itoa`, `Quote` and `FormatBool`, and `Join`, `Base`, `Dir`, `Ext` and `Clean` of `path` and `path/filepath`.
     The model does not know the text. A built error is not nil, and each other comparison with a built text or error (`==`, `errors.Is`), and `strings.HasPrefix`, `HasSuffix`, `Contains` and `EqualFold`, takes each of the two answers.
     So a proof covers each text, and a search can report a panic that Go does not have (`if fmt.Sprint(1) != "1" { panic(…) }`).
-    In a program with one of these, a map with strings in its keys, `==` of structs or arrays with strings in them, and a comparison of strings in `//lean:always` are errors.
+    In a program with one of these, `==` of structs or arrays with strings in them and a comparison of strings in `//lean:always` are errors.
+    A map with strings in its keys is also an error, except for a string key when only errors or the answers to string predicates are unknown.
+    For example, `fmt.Errorf("missing %q", name)` allows a `map[string]int`, but `fmt.Errorf("missing %q", strings.ToLower(name))` builds a string too.
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
-    The argument of `panic` does not count as text that the program builds.
+    The argument of `panic` alone does not count as text that the program builds.
+    When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
     An argument of a function of `fmt` is an integer, a boolean, a string, an `error`, or an array, a slice, a map or a struct of these, with no methods.
     `run-diff` does not compare the variables with text in them.
   - **A map of pointers to structs** (`map[string]*node`, issue #928).

@@ -849,7 +849,7 @@ type translator struct {
 	sysStrings         map[string]int        // the number of each string constant
 	sysNilPtr          bool                  // the concurrent program has a map of pointers to structs, so a pointer can be nil (sysmapptr.go)
 	sysText            bool                  // the concurrent program builds text (sysunknown.go), or has a server, whose errors are unknown
-	sysBuilt           bool                  // it builds text itself
+	sysBuiltString     bool                  // the program can build an unknown string
 	errs               []*Error
 	cur                ast.Node                   // the declaration that is translated now, for internal errors
 	scope              *scope                     // which declarations must be translated
