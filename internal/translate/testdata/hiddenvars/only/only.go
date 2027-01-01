@@ -1,4 +1,4 @@
-// Package only has no model, because of Last. Nothing changes names.
+// Package only has a variable that changes and that no state has. Nothing changes names.
 package only
 
 var Last error
