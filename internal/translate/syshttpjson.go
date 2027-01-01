@@ -80,6 +80,7 @@ func (t *translator) jsonMarshal(c *ast.CallExpr) bool {
 // a pointer to one, or why the model cannot follow it.
 func (t *translator) jsonReads(ty types.Type) (methods []*ast.FuncDecl, why string) {
 	seen := map[types.Type]bool{}
+	locked := false // in the fields of a node that has its lock
 	var value func(ty types.Type, direct bool) string
 	node := func(ty types.Type) string {
 		if !sysPtr(ty) {
@@ -98,6 +99,14 @@ func (t *translator) jsonReads(ty types.Type) (methods []*ast.FuncDecl, why stri
 		if m == nil {
 			return "a method " + jsonHooksOf(el)[0] + " that is not in the form of the documentation"
 		}
+		if locked {
+			// A request would wait for this lock while it has the other one. Two
+			// requests can then be a part of one deadlock, and the model has one
+			// (syshttpreads.go, issue #1772).
+			return "a method MarshalJSON that takes a lock inside the lock of another node"
+		}
+		locked = true
+		defer func() { locked = false }()
 		if !slices.Contains(methods, m) {
 			methods = append(methods, m)
 		}
@@ -357,8 +366,8 @@ func (h *httpHandlerReads) marshal(st ast.Stmt) ast.Expr {
 	return ast.Unparen(c.Args[0])
 }
 
-// marshal translates b, err := json.Marshal(e). The goroutine of the reads does
-// what it reads.
+// marshal matches b, err := json.Marshal(e). The goroutine of the reads does what
+// it reads.
 func (h *sysHTTPHandler) marshal(s *ast.AssignStmt) bool {
 	if h.reads.marshal(s) == nil {
 		return false

@@ -924,21 +924,22 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
-	retyping     map[*types.Func]bool            // of retypes
-	forging      map[*types.Func]forged          // forges
-	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
-	lateFuncs    map[*types.Func]bool            // of findLateFuncs
-	findingLate  bool                            // findLateFuncs runs
-	readerGivers map[*types.Func]bool            // of givesReader
-	readerErrors uint8                           // see errorHasReader
-	acquiring    map[*types.Func]bool            // of acquires
-	waiting      map[bool]map[*types.Func]string // of canWaitIf
-	acquireGiven map[*types.Func]acquireFrom     // of acquiresGiven
-	syncGiven    map[*types.Func]acquireFrom     // of givesSync
-	wordLoads    uint8                           // of loadsWords: 0 is not known, 1 yes, 2 no
-	zeroVars     map[types.Object]bool           // the variables of valueSources that start with their zero value
-	steppedVars  map[types.Object]bool           // those with u += n
-	textWrites   map[ast.Expr]bool               // of findTextBytes
+	unequalArgs  map[*types.TypeParam]*unequalArg // of unequalArgOf
+	retyping     map[*types.Func]bool             // of retypes
+	forging      map[*types.Func]forged           // forges
+	forgingSigs  map[string]forged                // the types of the functions of forging that have a place
+	lateFuncs    map[*types.Func]bool             // of findLateFuncs
+	findingLate  bool                             // findLateFuncs runs
+	readerGivers map[*types.Func]bool             // of givesReader
+	readerErrors uint8                            // see errorHasReader
+	acquiring    map[*types.Func]bool             // of acquires
+	waiting      map[bool]map[*types.Func]string  // of canWaitIf
+	acquireGiven map[*types.Func]acquireFrom      // of acquiresGiven
+	syncGiven    map[*types.Func]acquireFrom      // of givesSync
+	wordLoads    uint8                            // of loadsWords: 0 is not known, 1 yes, 2 no
+	zeroVars     map[types.Object]bool            // the variables of valueSources that start with their zero value
+	steppedVars  map[types.Object]bool            // those with u += n
+	textWrites   map[ast.Expr]bool                // of findTextBytes
 	textBytes    map[*types.Func]bool
 	texts        *textMakers           // of sharedTexts, or nil before it ran
 	textParams   map[*types.Var]memUse // of textParam
@@ -2879,6 +2880,12 @@ func (t *translator) constraintInstances(tp *types.TypeParam, at ast.Node) []str
 	n := typeParamName(tp)
 	out := []string{"[Inhabited " + n + "]"}
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if a := t.unequalArgOf(tp); a != nil && types.Comparable(tp) {
+		t.unsupportedFix(at, "a type parameter of generic code with == that gets a float or an interface",
+			"the type parameter "+tp.Obj().Name()+" gets "+typeString(a.ty, t.qualifier)+", at "+t.filePos(a.at.Pos())+" (also in code that is left out of the model): the model has an equality for the values, and a NaN is not equal to itself, and == of an interface can panic (issue #1778)",
+			"Use the generic code with other types only, or write the function for the float or the interface.")
+		return out
+	}
 	switch {
 	case ok && iface.Empty():
 	case ok && iface.NumMethods() == 0 && iface.IsComparable() &&

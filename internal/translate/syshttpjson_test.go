@@ -42,6 +42,7 @@ func Run() {
 }`
 	const (
 		form    = `func (n *node) MarshalJSON() ([]byte, error) { type alias node; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }`
+		locks   = `type inner struct { X int; mu sync.RWMutex }; func (n *inner) MarshalJSON() ([]byte, error) { type alias inner; n.mu.RLock(); defer n.mu.RUnlock(); return json.Marshal((*alias)(n)) }`
 		handler = `b, err := json.Marshal(n); if err != nil { return }; fmt.Fprintf(w, "%s", b)`
 	)
 	build := func(field, method, program, handler string) error {
@@ -53,6 +54,12 @@ func Run() {
 		`func (n *node) String() string { return "x" }`} {
 		if err := build("in", method, "", handler); err != nil {
 			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	// A lock of the node or of the nodes in its map, and not both.
+	for field, method := range map[string]string{"map[string]*inner": locks, "struct{ A, B map[string]*inner }": locks, "map[string]*plain": form + "\ntype plain struct { X int }"} {
+		if err := build(field, method, "", handler); err != nil {
+			t.Fatalf("%s: %v", field, err)
 		}
 	}
 	change := func(old, new string) string {
@@ -99,6 +106,9 @@ func Run() {
 		{name: "number with a fraction", field: "float64"},
 		{name: "type of the library", field: "json.RawMessage"},
 		{name: "map of the same nodes", field: "map[string]*node"},
+		{name: "lock in a lock", field: "map[string]*inner", method: form + "\n" + locks},
+		{name: "lock in a lock, in a field", field: "struct{ M map[string]*inner }", method: form + "\n" + locks},
+		{name: "lock in a lock, through a node with none", field: "map[string]*mid", method: form + "\ntype mid struct { X int; M map[string]*inner }\n" + locks},
 		{name: "slice of maps of nodes", field: "[]map[string]*inner", method: `type inner struct { X int }`},
 		{name: "embedded field", field: "in; in"},
 		{name: "embedded field with a name", field: "in; inner", method: `type inner struct { X int }`},

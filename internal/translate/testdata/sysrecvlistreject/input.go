@@ -272,3 +272,28 @@ func Map() {
 	}
 	<-done
 }
+
+func one(c chan int) []chan int { return []chan int{c} }
+
+func first(cs []chan int, x *int, done chan<- int) {
+	*x = 1
+	<-cs[0]
+	done <- 1
+}
+
+// An append to a list that the search does not know.
+//
+//lean:system
+func AppendToResult() {
+	x := 0
+	done := make(chan int)
+	a, b := make(chan int, 2), make(chan int, 2)
+	a <- 1
+	a <- 2
+	go first(append(one(a), b), &x, done)
+	v := <-a
+	if v == 2 {
+		x = 2
+	}
+	<-done
+}

@@ -2,6 +2,9 @@ package leanmatrix
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +14,7 @@ import (
 	"github.com/kitproj/go2lean/internal/translate"
 )
 
-// An error on the first checked write should reach the retry, which can
-// succeed or fail. Returning from the handler must skip later writes.
-// Inspect the reachable source positions without opening a real listener.
+// The model accepts both outcomes of each write, and has no step of the handler.
 func TestHTTPHandlerWrites(t *testing.T) {
 	const src = `package handlers
 import (
@@ -51,34 +52,10 @@ func Run() {
 	s := &web.Server{Handler: m}
 	_ = s.ListenAndServe()
 }`
-	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 1000
-  unless edges.isSome do throw (IO.userError "too many states")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	for _, name := range []string{"err", "retry", "succeeded", "failed", "firstOK", "unreachable"} {
-		before, _, ok := strings.Cut(src, "_, "+name+" :=")
-		if !ok {
-			t.Fatal(name)
-		}
-		line := strings.Count(before, "\n") + 1
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", line, name != "unreachable", name)
-	}
-	checkHTTPSystemLean(t, lean.String())
+	checkNoSteps(t, src)
 }
 
-// The code after a flush is reached, and a flush neither panics nor ends the
-// handler. A write after it still has both outcomes.
+// A flush neither panics nor ends the handler, and needs no step.
 func TestHTTPHandlerFlush(t *testing.T) {
 	const src = `package handlers
 import (
@@ -112,34 +89,10 @@ func Run() {
 	s := &web.Server{Handler: m}
 	_ = s.ListenAndServe()
 }`
-	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 1000
-  unless edges.isSome do throw (IO.userError "too many states")
-  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a flush reached a bad state")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	for _, name := range []string{"err", "failed", "again", "lost", "kept"} {
-		before, _, ok := strings.Cut(src, "_, "+name+" :=")
-		if !ok {
-			t.Fatal(name)
-		}
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" do throw (IO.userError \"%s is not reached\")\n", strings.Count(before, "\n")+1, name)
-	}
-	checkHTTPSystemLean(t, lean.String())
+	checkNoSteps(t, src)
 }
 
-// The handler of / in Kit. The error of the write is a new one, so both of
-// its outcomes follow a failed os.Stat, and the old one does not come back.
+// The handler of / in Kit, which uses the variable of one error for another.
 func TestHTTPHandlerReusedError(t *testing.T) {
 	const src = `package handlers
 import (
@@ -178,38 +131,11 @@ func Run() {
 	s := &http.Server{Handler: m}
 	_ = s.ListenAndServe()
 }`
-	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 1000
-  unless edges.isSome do throw (IO.userError "too many states")
-  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a handler reached a bad state")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	for _, c := range []struct {
-		name string
-		want bool
-	}{{"served", true}, {"stale", false}, {"failed", true}, {"wrote", true}, {"old", false}} {
-		before, _, ok := strings.Cut(src, "_, "+c.name+" :=")
-		if !ok {
-			t.Fatal(c.name)
-		}
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, c.want, c.name)
-	}
-	checkHTTPSystemLean(t, lean.String())
+	checkNoSteps(t, src)
 }
 
-// The control flow of the streaming handlers of Kit. A break in a select ends
-// the select, and one in a loop ends the loop. The error of an iteration does
-// not reach the next one. The server can still shut down.
+// The control flow of the streaming handlers of Kit, also a handler that never
+// ends. The server can still shut down.
 func TestHTTPHandlerLoops(t *testing.T) {
 	const src = `package handlers
 import (
@@ -290,39 +216,10 @@ func Run() {
 	}()
 	_ = s.ListenAndServe()
 }`
-	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 4000
-  if states.size > 400 then throw (IO.userError s!"{states.size} states: a local of an iteration stays")
-  unless edges.isSome do throw (IO.userError "too many states")
-  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a handler reached a bad state")
-  unless states.any (mainDone sys) do throw (IO.userError "the server cannot end")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	line := func(at string) int {
-		before, _, ok := strings.Cut(src, at)
-		if !ok {
-			t.Fatal(at)
-		}
-		return strings.Count(before, "\n") + 1
-	}
-	for _, name := range []string{"inner", "gone", "tick", "after", "again", "ended", "kept", "nested", "never"} {
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", line("_, "+name+" :="), name != "never", name)
-	}
-	checkHTTPSystemLean(t, lean.String())
+	checkNoSteps(t, src)
 }
 
-// The handler of /logs/{task} in Kit, with a constant path. The scan can end
-// at once, and its error is a new one after each loop.
+// The handler of /logs/{task} in Kit, with a constant path.
 func TestHTTPHandlerReadsFile(t *testing.T) {
 	const src = `package handlers
 import (
@@ -418,33 +315,7 @@ func Run() {
 	s := &http.Server{Handler: m}
 	_ = s.ListenAndServe()
 }`
-	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lean strings.Builder
-	lean.WriteString(res.Gen)
-	lean.WriteString(`
-open Go2Lean.Conc
-#eval show IO Unit from do
-  let sys := handlers.Run.system
-  let (states, edges) := graph sys 1000
-  unless edges.isSome do throw (IO.userError "too many states")
-  if states.any (fun st => st.panicked || cellRaced sys st) then throw (IO.userError "a handler reached a bad state")
-  let reached := fun (line : String) => states.any fun st => st.procs.any fun p =>
-    (sys.funcs.getD p.fid default).pos.getD p.pc "" == line
-`)
-	for _, c := range []struct {
-		name string
-		want bool
-	}{{"missing", true}, {"inside", true}, {"first", true}, {"reopened", true}, {"scanned", true}, {"failed", true}, {"stale", false}, {"sought", true}, {"skipped", false}} {
-		before, _, ok := strings.Cut(src, "_, "+c.name+" :=")
-		if !ok {
-			t.Fatal(c.name)
-		}
-		fmt.Fprintf(&lean, "  unless reached \"handler.go:%d\" == %t do throw (IO.userError \"wrong reachability for %s\")\n", strings.Count(before, "\n")+1, c.want, c.name)
-	}
-	checkHTTPSystemLean(t, lean.String())
+	checkNoSteps(t, src)
 }
 
 func TestHTTPBindBeforeBaseContext(t *testing.T) {
@@ -479,6 +350,51 @@ open Go2Lean.Conc
   unless edges.isSome do throw (IO.userError "too many states")
   unless states.any (fun st => mainDone sys st && !st.panicked) do
     throw (IO.userError "bind failure must return before BaseContext")
+`)
+}
+
+// checkNoSteps checks that the model of the program has no instruction of the body
+// of a handler, and that the server can end.
+func checkNoSteps(t *testing.T, src string) {
+	t.Helper()
+	res, err := translate.Sources(map[string][]byte{"handler.go": []byte(src)}, translate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "handler.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handlers := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || len(c.Args) != 2 {
+			return true
+		}
+		lit, ok := c.Args[1].(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		handlers++
+		for line := fset.Position(lit.Body.Lbrace).Line + 1; line < fset.Position(lit.Body.Rbrace).Line; line++ {
+			if strings.Contains(res.Gen, fmt.Sprintf(`"handler.go:%d"`, line)) {
+				t.Errorf("the model has an instruction of line %d of a handler", line)
+			}
+		}
+		return true
+	})
+	if handlers == 0 {
+		t.Fatal("no handler")
+	}
+	checkHTTPSystemLean(t, res.Gen+`
+open Go2Lean.Conc
+#eval show IO Unit from do
+  let sys := handlers.Run.system
+  let (states, edges) := graph sys 400
+  unless edges.isSome do throw (IO.userError "too many states")
+  if states.any (fun st => st.panicked || raced sys st) then throw (IO.userError "a bad state")
+  unless states.any (mainDone sys) do throw (IO.userError "the server cannot end")
 `)
 }
 
