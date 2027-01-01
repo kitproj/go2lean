@@ -148,6 +148,9 @@ type funcCtx struct {
 	// recOwn is the measure of a recursive function at its call, as the
 	// Lean term F.measure args.
 	recOwn string
+	// recHeap is the Lean name of the heap at the call of a recursive function
+	// in HeapM.
+	recHeap string
 	// curLoop is the loop whose contracts are read now.
 	curLoop ast.Node
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -443,7 +446,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for _, bd := range append(tbinders, binders...) {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
+	if f.recHeap != "" {
+		// The heap at the call is an argument, for the measure (recText ends the term).
+		fmt.Fprintf(&b, " : %s %s := fun %s => (do\n", f.monad(), atom(resultType), f.recHeap)
+	} else {
+		fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
+	}
 	if f.usesOldHeap {
 		// The heap at the call, for old(…) in a loop invariant.
 		b.WriteString("  let old_h ← get\n")

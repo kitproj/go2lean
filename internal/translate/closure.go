@@ -41,6 +41,9 @@ type elemSub struct {
 // funcLit translates a function literal to a Lean function.
 func (f *funcCtx) funcLit(lit *ast.FuncLit, sub *elemSub) val {
 	t := f.t
+	if f.fd == nil && !t.varLitOK(lit) {
+		return val{s: "sorry"}
+	}
 	sig, ok := t.info.Types[lit].Type.(*types.Signature)
 	if !ok {
 		return val{s: t.unsupported(lit, "this function literal")}
@@ -431,6 +434,8 @@ func (f *funcCtx) methodValue(e *ast.SelectorExpr, sel *types.Selection) string 
 	switch {
 	case fn.Pkg() != t.pkg:
 		return t.unsupported(e, "a method of another package as a value")
+	case f.fd == nil:
+		return f.varFunc(e, "the method "+fn.Name())
 	case types.IsInterface(recv):
 		return t.unsupported(e, "a method of an interface as a value")
 	case len(sel.Index()) > 1:
@@ -626,6 +631,8 @@ func (f *funcCtx) funcRef(id *ast.Ident, fn *types.Func) string {
 	switch {
 	case fn.Pkg() != t.pkg || sig.Recv() != nil:
 		return t.unsupported(id, "a method or a function of another package as a value")
+	case f.fd == nil:
+		return f.varFunc(id, "the function "+fn.Name())
 	case t.recovers(fn) && !t.trustedFunc(fn):
 		return t.unsupported(id, "the function "+fn.Name()+" as a value: it calls recover, and the model does not know which calls of a function value a defer makes")
 	case sig.TypeParams().Len() > 0:
@@ -649,6 +656,30 @@ func (f *funcCtx) funcRef(id *ast.Ident, fn *types.Func) string {
 		return "(fun (_ : Unit) => " + name + ")"
 	}
 	return name
+}
+
+// varLitOK reports a use of the heap in the function literal lit, in the value of a
+// package-level variable: the literal does not run in the heap (issue #1132).
+// checkHeapUses does it for the literals of a function.
+func (t *translator) varLitOK(lit *ast.FuncLit) (ok bool) {
+	ok = true
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if ok && t.heapDirect(n) {
+			t.heapNeeds(n, "a read or a write of the heap in a function literal")
+			ok = false
+		}
+		return ok
+	})
+	return ok
+}
+
+// varFunc is the error of a function or a method of the package, what, in the
+// value of a package-level variable (issues #781, #917 and #1377). The model has
+// the variables before the functions. Another order is not enough: the function
+// can use the state of the package, and the checks of trusted code do not follow
+// a call of the variable.
+func (f *funcCtx) varFunc(e ast.Expr, what string) string {
+	return f.t.unsupported(e, what+" in the value of a package-level variable: the model has these variables before the functions (call the function by its name, or use a function literal that calls no function of the package)")
 }
 
 // unicodeFunc gives the model of a function of the package unicode that is
