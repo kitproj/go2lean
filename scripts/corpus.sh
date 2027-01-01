@@ -66,6 +66,11 @@ if [ "${1:-}" = "--one" ]; then
 	mkdir -p "$scratch"
 	cp -R "$src/." "$scratch/"
 	chmod -R u+w "$scratch"
+	if [ ! -f "$scratch/go.mod" ]; then
+		# A module from before Go modules. Go gives a dependency with no go line
+		# the language of Go 1.16.
+		printf 'module %s\n\ngo 1.16\n' "${mod%@*}" > "$scratch/go.mod"
+	fi
 
 	comment_only "$dir/contracts.patch"
 	(cd "$scratch" && git apply "$dir/contracts.patch")
