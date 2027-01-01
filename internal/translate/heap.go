@@ -1390,8 +1390,9 @@ func (t *translator) frameText(fn *types.Func, eff *heapEffect, io bool, now, ol
 // allocates are the same as at the start of the loop (the heap entry, which
 // the model gets before the loop), and so is the world if the function
 // reads no input, and each package-level variable that the loop does not
-// write. The state of the packages that it imports is the same if the loop calls no
-// function of it. If nothing of the heap changes, it is _h = entry.
+// write. The state of the imported packages is the same if the loop calls no
+// function of another package that uses it. If nothing of the heap changes, it
+// is _h = entry.
 func (f *funcCtx) loopFrame(entry string, parts ...ast.Node) []string {
 	t := f.t
 	eff := newHeapEffect()
