@@ -170,7 +170,8 @@ func liftClosures(fset *token.FileSet, pkg *types.Package, info *types.Info, fil
 // parameters of each lifted function have the types that the captured
 // variables and the parameters of the literal had, and each name that the
 // rewrite copied is still the name of the same thing: a name can mean another
-// type, constant or function outside the function.
+// type, constant or function outside the function. A true, a false or a nil that the rewrite
+// wrote must be the predeclared one.
 func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info *types.Info, oldPkg *types.Package, oldInfo *types.Info) bool {
 	for name, l := range res.funcs {
 		fn, ok := pkg.Scope().Lookup(name).(*types.Func)
@@ -213,7 +214,13 @@ func (res *liftResult) sameLifted(fset *token.FileSet, pkg *types.Package, info 
 			}
 			at := oldPos(id.Pos())
 			if !at.IsValid() {
-				return true
+				// The rewrite wrote the name: a true is the one of the language, and not one that the
+				// program declares (issue #1821).
+				switch id.Name {
+				case "true", "false", "nil":
+					same = info.Uses[id] == types.Universe.Lookup(id.Name)
+				}
+				return same
 			}
 			same = sameObject(info.Defs[id], pkg, defs[at], oldPkg, oldPos) &&
 				sameObject(info.Uses[id], pkg, uses[at], oldPkg, oldPos)
@@ -241,6 +248,9 @@ func sameObject(o types.Object, pkg *types.Package, old types.Object, oldPkg *ty
 	if a, ok := o.(*types.PkgName); ok {
 		b, ok := old.(*types.PkgName)
 		return ok && a.Imported() == b.Imported()
+	}
+	if old.Pkg() != oldPkg && o.Pkg() != old.Pkg() {
+		return false // import . of another package, in another file
 	}
 	// A declaration that the rewrite copied is the same declaration. One that
 	// it wrote is a parameter of the new function.
@@ -836,7 +846,7 @@ func (l *lifter) docOf(c *liftedLit) *ast.CommentGroup {
 		var last *ast.CommentGroup
 		for _, g := range l.file.Comments {
 			if g.End() <= n.Pos() && hasDirective(g) && within(l.fd.Body, g.Pos()) &&
-				l.fset.Position(g.End()).Line == l.fset.Position(n.Pos()).Line-1 {
+				directlyBefore(l.fset, g.End(), n.Pos()) {
 				last = g
 			}
 		}
@@ -845,6 +855,13 @@ func (l *lifter) docOf(c *liftedLit) *ast.CommentGroup {
 		}
 	}
 	return nil
+}
+
+// directlyBefore tells if the place at is on the line after end. A file can have
+// parts of other files (closurearg.go).
+func directlyBefore(fset *token.FileSet, end, at token.Pos) bool {
+	a, b := fset.Position(end), fset.Position(at)
+	return a.Filename == b.Filename && a.Line == b.Line-1
 }
 
 // owns tells if the object is declared in the literal.
@@ -1493,8 +1510,11 @@ func (l *lifter) sigTypes(c *liftedLit) []string {
 // liftText is the new text of a file, with the place in the old file of each
 // part, so that the errors and the comments of loops have their lines.
 type liftText struct {
-	src  []byte
-	tf   *token.File
+	src []byte
+	tf  *token.File
+	// from finds the file and the text of a part from another file of the
+	// package. It is nil if there is none.
+	from func(token.Pos) (*token.File, []byte)
 	out  strings.Builder
 	segs []liftSeg
 }
@@ -1506,8 +1526,17 @@ type liftSeg struct {
 	above  bool // the part is on the line before pos
 }
 
+// text gives the file of pos, and its text.
+func (w *liftText) text(pos token.Pos) (*token.File, []byte) {
+	if w.from != nil && (int(pos) < w.tf.Base() || int(pos) > w.tf.Base()+w.tf.Size()) {
+		return w.from(pos)
+	}
+	return w.tf, w.src
+}
+
 func (w *liftText) copy(from, to token.Pos) {
-	if s := string(w.src[w.tf.Offset(from):w.tf.Offset(to)]); s != "" {
+	tf, src := w.text(from)
+	if s := string(src[tf.Offset(from):tf.Offset(to)]); s != "" {
 		w.write(s, from)
 		w.segs[len(w.segs)-1].copied = len(s)
 	}
@@ -1539,7 +1568,8 @@ func (w *liftText) mapLines(tf *token.File) {
 		if s.offset >= tf.Size() {
 			continue
 		}
-		p := w.tf.Position(s.pos)
+		from, src := w.text(s.pos)
+		p := from.Position(s.pos)
 		if s.above {
 			p.Line, p.Column = max(p.Line-1, 1), 1
 		}
@@ -1548,9 +1578,9 @@ func (w *liftText) mapLines(tf *token.File) {
 		// copied part: each of them starts where a position does not follow the
 		// one before it.
 		for i := 1; i < s.copied; i++ {
-			next := w.tf.Position(s.pos + token.Pos(i))
+			next := from.Position(s.pos + token.Pos(i))
 			follows := next.Line == p.Line && next.Column == p.Column+1
-			if w.src[w.tf.Offset(s.pos)+i-1] == '\n' {
+			if src[from.Offset(s.pos)+i-1] == '\n' {
 				follows = next.Line == p.Line+1 && next.Column == 1
 			}
 			if !follows || next.Filename != p.Filename {
