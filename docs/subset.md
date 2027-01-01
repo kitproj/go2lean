@@ -2806,6 +2806,7 @@ The translator rejects (issue #90):
 Go first reads the pointers and the indexes of the targets and the values, and then writes from left to right. A write that panics leaves the writes before it.
 go2lean rewrites the statement to this: `p := e.prev; p_1 := e.next; v := e.next; v_1 := e.prev; p.next = v; p_1.prev = v_1`.
 So the rules of a single assignment hold for each value: two nodes cannot change their slices or maps (`a.xs, b.xs = b.xs, a.xs`).
+A new slice or map whose elements read a node is an error here (`n.v, n.xs = 1, []int{m.v, 2}`): its value goes to a variable first, and a node takes only a new one. Write it as an assignment of its own, before the others.
 
 **A function value of the caller (issue #1566).** A function that uses the state can call a function value that go2lean does not see: `t.less(k, n.Key)`, or `visit(n)` for a parameter `visit`.
 The function can read and write all of the state, so the result and all of the state are unknown after the call, as after a method of a caller's `error` (see "Where the state is unknown"): the model is `Heap.outsideResult Mem.unknown (…)`.
