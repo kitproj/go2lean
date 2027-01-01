@@ -48,7 +48,7 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 	}
 	var out []*ast.ValueSpec
 	t.pkgVarNames = map[types.Object]string{}
-	t.sentinels = map[types.Object]bool{}
+	t.sentinels, t.aliases = map[types.Object]bool{}, map[types.Object]string{}
 	t.initSpecs = nil
 	changing := map[types.Object]bool{}
 	for o := range t.initWritten {
@@ -158,6 +158,16 @@ func (t *translator) pkgVars(decls []*ast.GenDecl, funcs []*ast.FuncDecl, inits 
 		}
 	}
 	t.sortByInitOrder(out)
+	// In this order, a variable comes after the sentinel that it names.
+	for _, vs := range out {
+		for i, n := range vs.Names {
+			if obj := t.info.Defs[n]; obj != nil && len(vs.Values) == len(vs.Names) && isError(obj.Type()) {
+				if id, ok := t.sentinelAlias(vs.Values[i]); ok {
+					t.aliases[obj] = id
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -331,6 +341,9 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			b.WriteString("set_option maxRecDepth 20000 in\n")
 		}
 		fmt.Fprintf(&b, "/-- `var %s` (no function changes it) -/\n", n.Name)
+		if t.aliases[obj] != "" {
+			b.WriteString("@[go_simp] ") // as the sentinel that it names
+		}
 		fmt.Fprintf(&b, "def %s : %s :=\n  %s\n", leanName(n.Name), t.leanType(obj.Type(), n), strip(f.valueAs(value, obj.Type())))
 		if a, ok := obj.Type().Underlying().(*types.Array); ok {
 			// The proofs use the size of a table, for example for an index.
