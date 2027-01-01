@@ -394,8 +394,6 @@ Still to do:
 
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
-  - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
-
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency
