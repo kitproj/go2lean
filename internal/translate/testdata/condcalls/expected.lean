@@ -267,4 +267,34 @@ abbrev Inside.spec : Prop :=
   ∀ (t : (Option Iter)) (ks : (Slice Int64)),
     ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Inside t ks ⦃ fun _ => True ⦄
 
+/-- `func Nested(t *Iter, b bool) int` (input.go:155) -/
+def Nested (t : (Option Iter)) (b : Bool) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut ret : Option (Int64 × (Option Iter)) := none
+  let mut n : Int64 := 0
+  while n < 4
+    invariant done =>
+      (ret = none → (((((t_1 ≠ none) ∧ (0 ≤ ((t_1.getD default).i.toInt))) ∧ (((t_1.getD default).i.toInt) ≤ (((t_1.getD default).xs).size : Int))) ∧ (0 ≤ n.toInt)) ∧ (n.toInt ≤ 4))) ∧
+        (¬ done → ret = none) ∧
+        (match ret with | none => True | some (result, t') => (0 ≤ result.toInt) ∧ (result.toInt ≤ 4)) ∧
+        (done → ret = none → ¬ (n < 4))
+    decreasing (4 - n.toInt).toNat
+  do
+    if b then
+      let r ← Iter.Next t_1
+      t_1 := r.2
+      if r.1 then
+        ret := some (n, t_1)
+        break
+    n := n + 1
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  return (n, t_1)
+
+/-- The contract of `Nested`. -/
+abbrev Nested.spec : Prop :=
+  ∀ (t : (Option Iter)) (b : Bool),
+    ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Nested t b ⦃ fun (result, t') => (0 ≤ result.toInt) ∧ (result.toInt ≤ 4) ⦄
+
 end condcalls

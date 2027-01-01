@@ -147,3 +147,20 @@ func Inside(t *Iter, ks []int) int {
 	}
 	return n
 }
+
+// Nested has such a condition in the body of a loop.
+//
+//lean:requires t != nil && 0 <= t.i && t.i <= len(t.xs)
+//lean:ensures 0 <= result && result <= 4
+func Nested(t *Iter, b bool) int {
+	n := 0
+	//lean:invariant t != nil && 0 <= t.i && t.i <= len(t.xs) && 0 <= n && n <= 4
+	//lean:decreases 4 - n
+	for n < 4 {
+		if b && t.Next() {
+			return n
+		}
+		n++
+	}
+	return n
+}
