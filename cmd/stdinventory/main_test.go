@@ -432,6 +432,10 @@ func F(other os.FileInfo) {
 	x = other
 	x.ModTime()
 	os.FileInfo.ModTime(other)
+	d, _ := os.Stat("missing")
+	defer d.ModTime()
+	l, _ := os.Lstat("file")
+	l.ModTime()
 }`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
@@ -442,7 +446,7 @@ func F(other os.FileInfo) {
 	if err := calls(dir, map[string]*row{"io/fs.FileInfo.ModTime": r}, true); err != nil {
 		t.Fatal(err)
 	}
-	if r.Survey != 4 || r.SurveyRestricted != 3 {
+	if r.Survey != 6 || r.SurveyRestricted != 5 {
 		t.Fatalf("unexpected counts %+v", r)
 	}
 }

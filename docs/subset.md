@@ -1814,7 +1814,9 @@ These models are in `lean/Go2Lean/Sys.lean`.
     They are the values that Go gives for a file that does not exist (an error, no bytes), so a program that reads a name that no file has gives the same result in Go and in the model.
     Use `fi.ModTime()` on a fresh local from `fi, err := os.Stat(path)` after checking for success.
     A failed lookup gives a nil interface and the method panics.
+    The proof rule requires a successful lookup even with `//lean:may_panic`.
     The result is the modification time in that snapshot, with the [UTC assumption](#time) of the time model.
+    A direct `defer fi.ModTime()` or defer of another `FileInfo` method is rejected because a nil receiver panics at registration (#1838).
     All uses of `fi` must be direct calls of `Name`, `Size`, `IsDir` or `ModTime` outside function literals.
     The flags and the permissions of `os.OpenFile`, `os.Mkdir`, `os.MkdirAll` and `os.WriteFile` must be constants (they are not in the model).
     `f.Close()`, `f.Sync()`, `os.Remove`, `os.WriteFile` and the other functions that give only an error give an opaque error that the program can test (`if err != nil`).

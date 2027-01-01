@@ -88,6 +88,12 @@ func observation(stack []ast.Node, id *ast.Ident) bool {
 	if !ok || call.Fun != sel || len(call.Args) != 0 {
 		return false
 	}
+	// A deferred interface call can panic at registration (#1838).
+	if len(stack) >= 3 {
+		if d, ok := stack[len(stack)-3].(*ast.DeferStmt); ok && d.Call == call {
+			return false
+		}
+	}
 	switch sel.Sel.Name {
 	case "Name", "Size", "IsDir", "ModTime":
 		return true

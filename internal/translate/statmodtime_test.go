@@ -36,3 +36,17 @@ func TestStatModTime(t *testing.T) {
 		}
 	}
 }
+
+// In Go, registering a deferred nil interface call panics even when an
+// os.Exit would prevent the deferred action from running (#1838).
+func TestDeferredFileInfo(t *testing.T) {
+	for _, method := range []string{"Name", "Size", "IsDir", "ModTime"} {
+		src := `package p
+import "os"
+func F(){f,_:=os.Stat(""); defer f.` + method + `(); os.Exit(7)}`
+		_, err := Sources(map[string][]byte{"p.go": []byte(src)}, Options{})
+		if err == nil || !strings.Contains(err.Error(), "defer of a FileInfo method") {
+			t.Errorf("%s: expected registration rejection, got %v", method, err)
+		}
+	}
+}
