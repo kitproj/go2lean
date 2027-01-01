@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.27%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 10% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,7 +164,7 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,942 of 6,133 calls to the standard library (64.27%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 For the Multi-package programs bar: in the same 25 modules, 783 functions use another package of their own module, and 81 of them translate (10.3%). 75 of the 81 are in one module, `gods`. Another 197 don't translate, although everything that they name from the other package has a model. Until 1 January 2027 this bar was an estimate of 45%. We lowered it because no count of functions supports that: 45.2% is the share of the 2,960 uses of another package whose declaration has a model (1,339), and such a use can be only the name of a type, in a function that doesn't translate. The count doesn't cover `refute` and `run-diff` across packages. Only the progress number and the way we measure it changed: the target is still 80%, and go2lean translates no less than before.
 
@@ -513,6 +513,8 @@ Supported:
 - `os` (including `Chdir`, `Chmod`, `RemoveAll` and `MkdirTemp` with an opaque error)
 
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
+
+- `json.Number.Int64` and `Float64` on direct values, with an opaque floating-point result
 
 - [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
 
