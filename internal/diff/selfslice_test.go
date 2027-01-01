@@ -8,7 +8,7 @@ import (
 // Structs that contain themselves through a slice give the results of Go (issue #1566).
 func TestSelfSlice(t *testing.T) {
 	t.Parallel()
-	const cases, funcs = 60, 10
+	const cases, funcs = 60, 11
 	r, err := Run(filepath.Join("testdata", "selfslice"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
 	if err != nil {
 		t.Fatal(err)

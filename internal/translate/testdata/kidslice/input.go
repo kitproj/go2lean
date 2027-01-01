@@ -116,3 +116,35 @@ type Small[x any] struct {
 
 //lean:ensures result == len(s.kids)
 func (s Small[x]) Len() int { return len(s.kids) }
+
+// Copies moves elements with copy, with no node that reaches itself.
+//
+//lean:may_panic
+func Copies(a int8) (int, int) {
+	n := &Node{kids: []*Node{&Node{k: int(a)}, &Node{k: 2, kids: []*Node{&Node{k: 7}}}, &Node{k: 3}}}
+	copy(n.kids, n.kids[1:])
+	m := &Node{kids: []*Node{&Node{k: 1, kids: []*Node{&Node{k: int(a)}}}, &Node{k: 5}}}
+	copy(m.kids, m.kids[0].kids)
+	return n.kids[0].k + n.kids[1].k, m.kids[0].k + m.kids[1].k
+}
+
+// Grow appends a copy of the struct to its own field.
+//
+//lean:may_panic
+func Grow(s string) (int, int) {
+	v := Val{name: s, sub: []Val{{name: "b"}, {name: "cc"}}}
+	t := v
+	v.sub = append(v.sub, t)
+	return len(v.sub[2].sub), len(v.sub[2].name)
+}
+
+// Siblings copies and appends a part of the value to another part, which is not above it.
+//
+//lean:may_panic
+func Siblings(a int8) (int, int, int) {
+	n := &Node{kids: []*Node{&Node{k: 1, kids: []*Node{nil}}, &Node{k: int(a)}}}
+	copy(n.kids[0].kids, []*Node{n.kids[1]})
+	v := Val{name: "a", sub: []Val{{name: "b"}, {name: "ccc"}}}
+	v.sub = append(v.sub, v.sub[1])
+	return n.kids[0].kids[0].k, len(v.sub), len(v.sub[2].name)
+}

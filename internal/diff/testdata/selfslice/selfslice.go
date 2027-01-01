@@ -145,9 +145,20 @@ func Names(a int) int {
 func Copies(a int8) (int, int) {
 	n := &Node{kids: []*Node{&Node{k: int(a)}, &Node{k: 2, kids: []*Node{&Node{k: 7}}}, &Node{k: 3}}}
 	copy(n.kids, n.kids[1:])
-	n.kids = n.kids[:2]
-	copy(n.kids, n.kids[0].kids)
-	return n.kids[0].k, n.kids[1].k
+	m := &Node{kids: []*Node{&Node{k: 1, kids: []*Node{&Node{k: int(a)}}}, &Node{k: 5}}}
+	copy(m.kids, m.kids[0].kids)
+	return n.kids[0].k + n.kids[1].k, m.kids[0].k + m.kids[1].k
+}
+
+// Siblings copies and appends a part of the value to another part, which is not above it.
+//
+//lean:may_panic
+func Siblings(a int8) (int, int, int) {
+	n := &Node{kids: []*Node{&Node{k: 1, kids: []*Node{nil}}, &Node{k: int(a)}}}
+	copy(n.kids[0].kids, []*Node{n.kids[1]})
+	v := Val{name: "a", sub: []Val{{name: "b"}, {name: "ccc"}}}
+	v.sub = append(v.sub, v.sub[1])
+	return n.kids[0].kids[0].k, len(v.sub), len(v.sub[2].name)
 }
 
 // Grow appends a copy of the struct to its own field.
