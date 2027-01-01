@@ -15,7 +15,7 @@ func mk(v int) *Node { return &Node{v: v} }
 // Calls: Go does not say if it reads a pointer before a call.
 //
 //lean:may_panic
-func Calls(a, b *Node) { a.next, b.next = mk(1), mk(2) }
+func Calls(a, b *Node) { a.next.next, b.next = mk(1), mk(2) }
 
 // Header: Go writes the second element in the slice that was there before.
 //
@@ -74,4 +74,15 @@ func Length(n *Node, k int) { n.v, n.xs = 1, make([]int, k) }
 func Literal(n *Node, f func() int) int {
 	f, n.v = func() int { return n.v }, 2
 	return f()
+}
+
+// Index: Go does not say if it reads m.v before a call.
+//
+//lean:may_panic
+func Index(n, m *Node) { n.xs[m.v], n.v = one(m), one(m) }
+
+//lean:may_panic
+func one(m *Node) int {
+	m.v++
+	return 1
 }

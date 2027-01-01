@@ -46,7 +46,11 @@ func TestFreeFormat(t *testing.T) {
 		return "func (e *E) Format(s fmt.State, verb rune) {\n" + body + "\n}\n"
 	}
 	gen := func(src string) error {
-		_, err := Sources(map[string][]byte{"p.go": []byte(freeFormatHeader + src)}, Options{})
+		header := freeFormatHeader
+		if strings.Contains(src, "slog.") {
+			header = strings.Replace(header, "import (\n", "import (\n\t\"log/slog\"\n", 1)
+		}
+		_, err := Sources(map[string][]byte{"p.go": []byte(header + src)}, Options{})
 		return err
 	}
 	for name, src := range map[string]string{
@@ -67,6 +71,9 @@ case 'x': e.Format(s, 'v') }`),
 		"pc": format(`fn := runtime.FuncForPC(e.pc); if fn == nil { return }; f, l := fn.FileLine(e.pc)
 io.WriteString(s, path.Base(f)); io.WriteString(s, strconv.Itoa(l)); io.WriteString(s, fn.Name())`),
 		"own-error": format(`io.WriteString(s, e.Error())`),
+		// The print calls Format with the verb of its format, 'd'.
+		"print-verb": `type N struct{ e int }
+func (n N) Format(s fmt.State, verb rune) { switch verb { case 'v': fmt.Fprintf(s, "%d", n) } }`,
 	} {
 		t.Run("good "+name, func(t *testing.T) {
 			if err := gen(src); err != nil {
@@ -90,43 +97,50 @@ io.WriteString(s, path.Base(f)); io.WriteString(s, strconv.Itoa(l)); io.WriteStr
 		"self-verb":        format(`switch verb { case 'v': e.Format(s, 'v') }`),
 		"self-cycle":       format(`switch verb { case 'v': e.Format(s, 's'); case 's': e.Format(s, 'v') }`),
 		"self-default":     format(`switch verb { case 'v': ; default: e.Format(s, verb) }`),
-		"self-unknown":     format(`switch verb { case 'v': e.Format(s, verb+1) }`),
-		"self-assigned":    format(`verb = 'v'; switch verb { case 'v': e.Format(s, 's') }`),
-		"self-negative":    format(`switch verb { case -1: e.Format(s, -1) }`),
-		"self-print":       format(`fmt.Fprintf(s, "%v", e)`),
-		"self-sprint":      format(`io.WriteString(s, fmt.Sprint(e))`),
-		"self-any":         format(`fmt.Fprint(s, e.Any)`),
-		"self-field":       format(`fmt.Fprint(s, e.next)`),
-		"self-decimal":     format(`fmt.Fprintf(s, "%d", e.err)`),
-		"self-sharp":       format(`fmt.Fprintf(s, "%#v", e.err)`),
-		"self-helper":      format(`h(e, s, verb)`) + `func h(e *E, s fmt.State, verb rune) { e.Format(s, verb) }`,
-		"self-assign":      format(`e = &E{err: e}; fmt.Fprint(s, e.err)`),
-		"cause-assign":     format(`e = &E{err: e}; fmt.Fprint(s, e.Cause())`),
-		"cause-other":      format(`x := &E{err: e}; fmt.Fprint(s, x.Cause())`),
-		"cause-body":       format(`fmt.Fprint(s, e.Me())`) + `func (e *E) Me() error { return e }`,
-		"keep":             `var kept fmt.State` + "\n" + format(`kept = s`),
-		"keep-local":       format(`x := s; io.WriteString(x, "a")`),
-		"keep-struct":      format(`_ = struct{ s fmt.State }{s}`),
-		"keep-any":         format(`fmt.Fprint(s, s)`),
-		"assert":           format(`_, _ = s.(io.StringWriter)`),
-		"convert":          format(`_ = io.Writer(s)`),
-		"method-value":     format(`f := s.Write; f(nil)`),
-		"literal":          format(`func() { io.WriteString(s, "a") }()`),
-		"go":               format(`go io.WriteString(s, "a")`),
-		"defer":            format(`defer io.WriteString(s, "a")`),
-		"writer":           format(`h(s)`) + `func h(w io.Writer) { io.WriteString(w, "a") }`,
-		"other-state":      format(`h(nil)`) + `func h(s fmt.State) { io.WriteString(s, "a") }`,
-		"stdout":           format(`fmt.Println("a")`),
-		"other-writer":     format(`io.WriteString(w, "a")`) + `var w io.Writer`,
-		"func-zero":        format(`var f runtime.Func; _ = (&f).Name()`),
-		"func-param":       format(`h(nil)`) + `func h(f *runtime.Func) { _ = f.Name() }`,
-		"func-assign":      format(`f := runtime.FuncForPC(1); f = nil; _ = f.Name()`),
-		"embedded":         `type T struct{ fmt.Formatter }`,
-		"own-interface":    `type T struct{ I }; type I interface{ Format(s fmt.State, verb rune) }`,
-		"other-type":       `type Z int; func (Z) Format(s fmt.State, verb rune) { count++ }`,
-		"go-string":        `type Z int; func (Z) GoString() string { return "" }`,
-		"string":           `type Z int; func (Z) String() string { count++; return "" }`,
-		"string-state":     `type Z int; func (Z) String() string { h(nil); return "" }; func h(s fmt.State) { s.Write(nil) }`,
+		"self-fallthrough": format(`switch verb { case 'v': fallthrough; case 's': e.Format(s, 'v') }`),
+		"helper-verb":      format(`h(s, verb)`) + `func h(s fmt.State, verb rune) { switch verb { case 'x': for { } } }`,
+		"std-value": `type N struct{ v slog.Value }
+func (n N) Format(s fmt.State, verb rune) { switch verb { case 'v': fmt.Fprintf(s, "%s", n.v); case 's': } }`,
+		"cause-promoted": `type O struct{ e error }; func (o O) Cause() error { return o.e }
+type N struct{ O }; func (n N) Error() string { return "" }
+func (n N) Format(s fmt.State, verb rune) { fmt.Fprint(s, n.Cause()) }`,
+		"self-unknown":  format(`switch verb { case 'v': e.Format(s, verb+1) }`),
+		"self-assigned": format(`verb = 'v'; switch verb { case 'v': e.Format(s, 's') }`),
+		"self-negative": format(`switch verb { case -1: e.Format(s, -1) }`),
+		"self-print":    format(`fmt.Fprintf(s, "%v", e)`),
+		"self-sprint":   format(`io.WriteString(s, fmt.Sprint(e))`),
+		"self-any":      format(`fmt.Fprint(s, e.Any)`),
+		"self-field":    format(`fmt.Fprint(s, e.next)`),
+		"self-decimal":  format(`fmt.Fprintf(s, "%d", e.err)`),
+		"self-sharp":    format(`fmt.Fprintf(s, "%#v", e.err)`),
+		"self-helper":   format(`h(e, s, verb)`) + `func h(e *E, s fmt.State, verb rune) { e.Format(s, verb) }`,
+		"self-assign":   format(`e = &E{err: e}; fmt.Fprint(s, e.err)`),
+		"cause-assign":  format(`e = &E{err: e}; fmt.Fprint(s, e.Cause())`),
+		"cause-other":   format(`x := &E{err: e}; fmt.Fprint(s, x.Cause())`),
+		"cause-body":    format(`fmt.Fprint(s, e.Me())`) + `func (e *E) Me() error { return e }`,
+		"keep":          `var kept fmt.State` + "\n" + format(`kept = s`),
+		"keep-local":    format(`x := s; io.WriteString(x, "a")`),
+		"keep-struct":   format(`_ = struct{ s fmt.State }{s}`),
+		"keep-any":      format(`fmt.Fprint(s, s)`),
+		"assert":        format(`_, _ = s.(io.StringWriter)`),
+		"convert":       format(`_ = io.Writer(s)`),
+		"method-value":  format(`f := s.Write; f(nil)`),
+		"literal":       format(`func() { io.WriteString(s, "a") }()`),
+		"go":            format(`go io.WriteString(s, "a")`),
+		"defer":         format(`defer io.WriteString(s, "a")`),
+		"writer":        format(`h(s)`) + `func h(w io.Writer) { io.WriteString(w, "a") }`,
+		"other-state":   format(`h(nil)`) + `func h(s fmt.State) { io.WriteString(s, "a") }`,
+		"stdout":        format(`fmt.Println("a")`),
+		"other-writer":  format(`io.WriteString(w, "a")`) + `var w io.Writer`,
+		"func-zero":     format(`var f runtime.Func; _ = (&f).Name()`),
+		"func-param":    format(`h(nil)`) + `func h(f *runtime.Func) { _ = f.Name() }`,
+		"func-assign":   format(`f := runtime.FuncForPC(1); f = nil; _ = f.Name()`),
+		"embedded":      `type T struct{ fmt.Formatter }`,
+		"own-interface": `type T struct{ I }; type I interface{ Format(s fmt.State, verb rune) }`,
+		"other-type":    `type Z int; func (Z) Format(s fmt.State, verb rune) { count++ }`,
+		"go-string":     `type Z int; func (Z) GoString() string { return "" }`,
+		"string":        `type Z int; func (Z) String() string { count++; return "" }`,
+		"string-state":  `type Z int; func (Z) String() string { h(nil); return "" }; func h(s fmt.State) { s.Write(nil) }`,
 	} {
 		t.Run("bad "+name, func(t *testing.T) {
 			err := gen(src)

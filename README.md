@@ -157,7 +157,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██░░░░░░░░` 22% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.38%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.40%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -165,11 +165,11 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,949 of 6,133 calls to the standard library (64.38%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,950 of 6,133 calls to the standard library (64.40%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
+For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 132 of them translate (16.8%, counted on 1 January 2027). 82 of the 132 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 173 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-For the Pointers and shared state bar: 1,004 of the 4,578 functions with a pointer, a slice or a map are in the model (21.9%, in the same 25 modules, counted on 1 January 2027 at commit 9e233db6). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,606 of those something else is missing too.
+For the Pointers and shared state bar: 1,008 of the 4,578 functions with a pointer, a slice or a map are in the model (22.0%, in the same 25 modules, counted on 1 January 2027 with #1868). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,606 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
 - **The next step is 2,000 functions.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone.
@@ -238,7 +238,7 @@ Supported:
 
 - a deferred function that calls `recover` ([the rules](docs/subset.md#recover))
 
-- recursion with `//lean:decreases`, also on `//lean:heap` nodes and with package variables that change
+- recursion with `//lean:decreases`, also into both children of a tree (`length(t)`), on `//lean:heap` nodes and with package variables that change
 
 - a function with no body (assembly) that is `//lean:trusted`, or that `//lean:trusted` functions call, also with a struct that holds slices (`//lean:same_pointers`, [the rules](docs/contracts.md))
 
@@ -322,6 +322,8 @@ Supported:
 
 - method values
 
+- a function of another package of the program as a value (`treemap.NewWith(utils.IntComparator)`), if it is not variadic and not generic ([the rules](docs/subset.md))
+
 - a call of a function parameter or field in a function that uses the heap or a package variable that changes, with an unknown result ([the rules](docs/subset.md))
 
 - `f == nil` and `f != nil` (nil is `none`, and a call of it panics)
@@ -379,6 +381,8 @@ Supported:
 - maps of slices and maps of maps
 
 - heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
+
+- two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
 
 - an assignment of two or more values to `//lean:heap` nodes (`e.prev.next, e.next.prev = e.next, e.prev`, [the rules](docs/subset.md))
 
@@ -533,6 +537,8 @@ Supported:
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
 
 - `json.Number.Int64` and `Float64` on direct values, with an opaque floating-point result
+
+- `sort.StringSlice.Sort` on a fresh local slice with no shared backing store
 
 - `FileInfo.ModTime` on a fresh, read-only local from `os.Stat`
 

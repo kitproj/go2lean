@@ -1300,11 +1300,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		}
 		pt, ok := c.info.Types[e.Args[0]].Type.Underlying().(*types.Pointer)
 		if !ok {
-			return c.errorf("length needs a pointer to a struct with one field that points to the same struct")
+			return c.errorf("length needs a pointer to a struct with a field that points to the same struct")
 		}
 		named, ok := pt.Elem().(*types.Named)
 		if !ok {
 			return c.errorf("length needs a pointer to a struct type")
+		}
+		if len(selfPointers(named)) == 0 {
+			return c.errorf("length needs a struct with a field that points to the same struct, and %s has none", named.Obj().Name())
 		}
 		x := c.expr(e.Args[0])
 		return specVal{s: "(" + leanName(named.Obj().Name()) + ".chainLength " + atom(x.s) + " : Int)", kind: kInt}
