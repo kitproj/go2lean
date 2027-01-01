@@ -272,6 +272,8 @@ type Result struct {
 	capTaint, capHidden, readTaint map[string]bool
 	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
 	anyMaps map[string]bool
+	// dispatched gives the methods of interfaces that the model has, as T.M (iface.go).
+	dispatched map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
@@ -2683,7 +2685,7 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
-	res.anyMaps = taintNames(t.anyMapUsers())
+	res.anyMaps, res.dispatched = taintNames(t.anyMapUsers()), t.dispatched
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
 	t.sortTainted()
 	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
