@@ -10,7 +10,7 @@ Hello. We are the authors of [go2lean](https://github.com/kitproj/go2lean), whic
 
 **What is proved**, with the Lean kernel:
 
-- For an error with no `Cause` method, and any number of calls of `Wrap`, `WithMessage` and `WithStack` on it, `Cause` does not panic, ends, and gives the error back.
+- For an error with no `Cause` method, and any number of calls of `Wrap`, `WithMessage` and `WithStack` on it, `Cause` does not panic, ends, and gives the error back: one with the same type, fields and text. (The proof does not say that it is the same pointer.)
 - `Wrap(err, message)` is nil exactly if `err` is nil, and its text is the message, `": "`, and the text of `err` (for texts of less than 2^61 bytes).
 
 **What is not proved:** anything about `Cause` for an error type of another package with a `Cause` method (one that gives itself makes the loop endless); what the `Format` methods print; what is in the stack; the text of `Errorf`, `Wrapf` and `WithMessagef`; `Is` and `As`; anything about time or memory.

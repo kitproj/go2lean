@@ -1,11 +1,14 @@
 # github.com/pkg/errors v0.9.1
 
-The headline theorems:
+The headline theorems, written on [#1630](https://github.com/kitproj/go2lean/issues/1630#issuecomment-8253082850) before the proofs, are about an error that is made like this: take nil, or an error with no `Cause` method, and call `Wrap`, `WithMessage` and `WithStack` on it any number of times, in any order.
 
 | Theorem | Status |
 |---|---|
-| `Cause` gives the original error. Take nil, or an error with no `Cause` method, and call `Wrap`, `WithMessage` and `WithStack` on it any number of times, in any order. `Cause` of the result never panics, always ends, and gives the error that you started with | **Proved**: `Cause_root`, with `Wrap_root`, `WithMessage_root` and `WithStack_root` |
-| `Wrap(err, message)` is nil exactly if `err` is nil. If not, its text is `message`, then `": "`, then the text of `err`, and `Cause` gives the same for it as for `err` | **Proved**: `Wrap.correct`, `Wrap_root` and `Cause_Wrap`, for a message of at most 2^61 bytes and an `err` with a text of at most 2^62 bytes |
+| `Cause` of such an error never panics and always ends | **Proved**: `Cause_root`. It also says what the result is: the error that you started with |
+| For such an `err`, `Cause(Wrap(err, message))` and `Cause(err)` are the same error in the model | **Proved**: `Cause_Wrap`, for a message of at most 2^61 bytes and an `err` with a text of at most 2^62 bytes |
+| Added during the work: `Wrap(err, message)` is nil exactly if `err` is nil. If not, its text is `message`, then `": "`, then the text of `err` | **Proved**: `Wrap.correct` and `Wrap_root`, for the same sizes. `WithMessage_root` and `WithStack_root` are the same for these functions |
+
+**"The same error" is not "the same pointer".** The model has no addresses. Two errors are the same there if they have the same type, the same fields and the same text. So the theorems do not say that `Cause(err) == original` is true in Go, where `==` compares two pointers.
 
 No machine has the memory for texts of that size. The limits are there because the model has a panic for a concatenation of 2^63 bytes or more.
 
