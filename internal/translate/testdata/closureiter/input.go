@@ -115,3 +115,40 @@ func Nested(a, b int) (int, int) {
 	}
 	return n, -1
 }
+
+// Each calls f for each element.
+func (l *List) Each(f func(x int) bool) {
+	for _, x := range l.xs {
+		if !f(x) {
+			return
+		}
+	}
+}
+
+// Two has a contract of a literal in a literal, after another call: the second
+// pass has to know the lines that the first one moved.
+//
+//lean:requires l != nil
+func (l *List) Two() (int, []int) {
+	n := 0
+	//lean:callee requires l != nil
+	l.Each(func(x int) bool { n += x; return true })
+	var all []int
+	//lean:requires l != nil
+	//lean:callee requires l != nil
+	l.Each(func(x int) bool {
+		i := 0
+		//lean:requires 0 <= i && i <= len(all) && len(all) <= 1<<60
+		//lean:callee requires l != nil && i == 0
+		l.Each(func(y int) bool {
+			if i == len(all) {
+				all = append(all, 0)
+			}
+			all[i] += x * y
+			i++
+			return true
+		})
+		return true
+	})
+	return n, all
+}

@@ -1544,6 +1544,20 @@ func (w *liftText) mapLines(tf *token.File) {
 			p.Line, p.Column = max(p.Line-1, 1), 1
 		}
 		tf.AddLineColumnInfo(s.offset, p.Filename, p.Line, p.Column)
+		// The text can be the result of another pass, with parts of its own in the
+		// copied part: each of them starts where a position does not follow the
+		// one before it.
+		for i := 1; i < s.copied; i++ {
+			next := w.tf.Position(s.pos + token.Pos(i))
+			follows := next.Line == p.Line && next.Column == p.Column+1
+			if w.src[w.tf.Offset(s.pos)+i-1] == '\n' {
+				follows = next.Line == p.Line+1 && next.Column == 1
+			}
+			if !follows || next.Filename != p.Filename {
+				tf.AddLineColumnInfo(s.offset+i, next.Filename, next.Line, next.Column)
+			}
+			p = next
+		}
 	}
 }
 

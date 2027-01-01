@@ -53,7 +53,7 @@ abbrev List_Sum_AllIterFunc.spec : Prop :=
   ∀ (n : (Option Int64)) (x : Int64),
     ⦃ n ≠ none ⦄ List_Sum_AllIterFunc n x ⦃ fun (result, n') => n' ≠ none ⦄
 
-/-- `func List_Sum_AllIterWith(n *int, l *List)` (input.go:53), a function literal in List_Sum -/
+/-- `func List_Sum_AllIterWith(n *int, l *List)` (input.go:11), a function literal in List_Sum -/
 def List_Sum_AllIterWith (n : (Option Int64)) (l : (Option List)) : GoM (Option Int64) := do
   let mut n_1 := n
   let mut ret : Option (Option Int64) := none
@@ -99,7 +99,7 @@ abbrev List.Sum.spec : Prop :=
   ∀ (l : (Option List)),
     ⦃ l ≠ none ⦄ List.Sum l ⦃ fun _ => True ⦄
 
-/-- `func List_Find_WalkFunc(y int, skipped *int, WalkReturned *bool, WalkResult0 *int, WalkResult1 *bool, i int, x int) bool` (input.go:73), a function literal in List_Find -/
+/-- `func List_Find_WalkFunc(y int, skipped *int, WalkReturned *bool, WalkResult0 *int, WalkResult1 *bool, i int, x int) bool` (input.go:59), a function literal in List_Find -/
 def List_Find_WalkFunc (y : Int64) (skipped : (Option Int64)) (WalkReturned : (Option Bool)) (WalkResult0 : (Option Int64)) (WalkResult1 : (Option Bool)) (i : Int64) (x : Int64) : GoM (Bool × (Option Int64) × (Option Bool) × (Option Int64) × (Option Bool)) := do
   let mut skipped_1 := skipped
   let mut WalkReturned_1 := WalkReturned
@@ -125,7 +125,7 @@ abbrev List_Find_WalkFunc.spec : Prop :=
   ∀ (y : Int64) (skipped : (Option Int64)) (WalkReturned : (Option Bool)) (WalkResult0 : (Option Int64)) (WalkResult1 : (Option Bool)) (i : Int64) (x : Int64),
     ⦃ (skipped ≠ none) ∧ (WalkReturned ≠ none) ∧ (WalkResult0 ≠ none) ∧ (WalkResult1 ≠ none) ⦄ List_Find_WalkFunc y skipped WalkReturned WalkResult0 WalkResult1 i x ⦃ fun (result, skipped', WalkReturned', WalkResult0', WalkResult1') => (skipped' ≠ none) ∧ (WalkReturned' ≠ none) ∧ (WalkResult0' ≠ none) ∧ (WalkResult1' ≠ none) ⦄
 
-/-- `func List_Find_WalkWith(y int, skipped *int, WalkReturned *bool, WalkResult0 *int, WalkResult1 *bool, l *List)` (input.go:90), a function literal in List_Find -/
+/-- `func List_Find_WalkWith(y int, skipped *int, WalkReturned *bool, WalkResult0 *int, WalkResult1 *bool, l *List)` (input.go:35), a function literal in List_Find -/
 def List_Find_WalkWith (y : Int64) (skipped : (Option Int64)) (WalkReturned : (Option Bool)) (WalkResult0 : (Option Int64)) (WalkResult1 : (Option Bool)) (l : (Option List)) : GoM ((Option Int64) × (Option Bool) × (Option Int64) × (Option Bool)) := do
   let mut skipped_1 := skipped
   let mut WalkReturned_1 := WalkReturned
@@ -166,7 +166,7 @@ abbrev List_Find_WalkWith.spec : Prop :=
   ∀ (y : Int64) (skipped : (Option Int64)) (WalkReturned : (Option Bool)) (WalkResult0 : (Option Int64)) (WalkResult1 : (Option Bool)) (l : (Option List)),
     ⦃ (l ≠ none) ∧ (skipped ≠ none) ∧ (WalkReturned ≠ none) ∧ (WalkResult0 ≠ none) ∧ (WalkResult1 ≠ none) ⦄ List_Find_WalkWith y skipped WalkReturned WalkResult0 WalkResult1 l ⦃ fun (skipped', WalkReturned', WalkResult0', WalkResult1') => (skipped' ≠ none) ∧ (WalkReturned' ≠ none) ∧ (WalkResult0' ≠ none) ∧ (WalkResult1' ≠ none) ⦄
 
-/-- `func (l *List) Find(y int) (int, bool)` (input.go:67) -/
+/-- `func (l *List) Find(y int) (int, bool)` (input.go:56) -/
 def List.Find (l : (Option List)) (y : Int64) : GoM (Int64 × Bool) := do
   let mut skipped : Int64 := 0
   let mut WalkReturned : Bool := false
@@ -186,7 +186,7 @@ abbrev List.Find.spec : Prop :=
   ∀ (l : (Option List)) (y : Int64),
     ⦃ l ≠ none ⦄ List.Find l y ⦃ fun _ => True ⦄
 
-/-- `func Count_UpToIterFunc(total *int, _ int) bool` (input.go:112), a function literal in Count -/
+/-- `func Count_UpToIterFunc(total *int, _ int) bool` (input.go:85), a function literal in Count -/
 def Count_UpToIterFunc (total : (Option Int64)) (arg1 : Int64) : GoM (Bool × (Option Int64)) := do
   let mut total_1 := total
   let v := (← Ptr.get total_1) + 1
@@ -198,7 +198,7 @@ abbrev Count_UpToIterFunc.spec : Prop :=
   ∀ (total : (Option Int64)) (arg1 : Int64),
     ⦃ ((0 ≤ ((total.getD default).toInt)) ∧ (((total.getD default).toInt) ≤ 1000)) ∧ (total ≠ none) ⦄ Count_UpToIterFunc total arg1 ⦃ fun (result, total') => ((((total'.getD default).toInt) = (((total.getD default).toInt) + 1)) ∧ (result = true)) ∧ (total' ≠ none) ⦄
 
-/-- `func Count_UpToIterWith(total *int, n int)` (input.go:119), a function literal in Count -/
+/-- `func Count_UpToIterWith(total *int, n int)` (input.go:22), a function literal in Count -/
 def Count_UpToIterWith (total : (Option Int64)) (n : Int64) : GoM (Option Int64) := do
   let mut total_1 := total
   let mut ret : Option (Option Int64) := none
@@ -227,7 +227,7 @@ abbrev Count_UpToIterWith.spec : Prop :=
   ∀ (total : (Option Int64)) (n : Int64),
     ⦃ (((((total.getD default).toInt) = 0) ∧ (0 ≤ n.toInt)) ∧ (n.toInt ≤ 100)) ∧ (total ≠ none) ⦄ Count_UpToIterWith total n ⦃ fun total' => (((total'.getD default).toInt) = n.toInt) ∧ (total' ≠ none) ⦄
 
-/-- `func Count(n int) int` (input.go:108) -/
+/-- `func Count(n int) int` (input.go:78) -/
 def Count (n : Int64) : GoM Int64 := do
   let mut total : Int64 := 0
   let r ← Count_UpToIterWith (some total) n
@@ -239,7 +239,7 @@ abbrev Count.spec : Prop :=
   ∀ (n : Int64),
     ⦃ (0 ≤ n.toInt) ∧ (n.toInt ≤ 100) ⦄ Count n ⦃ fun result => result.toInt = n.toInt ⦄
 
-/-- `func UpToIter(n int, yield func(int) bool)` (input.go:137) -/
+/-- `func UpToIter(n int, yield func(int) bool)` (input.go:22) -/
 def UpToIter (n : Int64) (yield : (Option (Int64 → GoM Bool))) : GoM Unit := do
   let mut ret : Option Unit := none
   let mut i : Int64 := 0
@@ -264,7 +264,7 @@ abbrev UpToIter.spec : Prop :=
   ∀ (n : Int64) (yield : (Option (Int64 → GoM Bool))),
     ⦃ True ⦄ UpToIter n yield ⦃ fun _ => True ⦄
 
-/-- `func Pure(n int) int` (input.go:136) -/
+/-- `func Pure(n int) int` (input.go:94) -/
 def Pure (n : Int64) : GoM Int64 := do
   let _ ← UpToIter 3 (some (fun (arg0 : Int64) => do
       return true))
@@ -275,7 +275,7 @@ abbrev Pure.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Pure n ⦃ fun result => result.toInt = n.toInt ⦄
 
-/-- `func Nested_UpToIter2Func(n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int, UpToReturned2 *bool, UpToResult *bool, y int) bool` (input.go:127), a function literal in Nested -/
+/-- `func Nested_UpToIter2Func(n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int, UpToReturned2 *bool, UpToResult *bool, y int) bool` (input.go:106), a function literal in Nested -/
 def Nested_UpToIter2Func (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (y : Int64) : GoM (Bool × (Option Int64) × (Option Bool) × (Option Int64) × (Option Int64) × (Option Bool) × (Option Bool)) := do
   let mut n_1 := n
   let mut UpToReturned_1 := UpToReturned
@@ -303,8 +303,8 @@ abbrev Nested_UpToIter2Func.spec : Prop :=
   ∀ (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (y : Int64),
     ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ∧ (UpToReturned2 ≠ none) ∧ (UpToResult ≠ none) ⦄ Nested_UpToIter2Func n UpToReturned UpToResult0 UpToResult1 x UpToReturned2 UpToResult y ⦃ fun (result, n', UpToReturned', UpToResult0', UpToResult1', UpToReturned2', UpToResult') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ∧ (UpToReturned2' ≠ none) ∧ (UpToResult' ≠ none) ⦄
 
-/-- `func Nested_UpToIter2With(n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int, UpToReturned2 *bool, UpToResult *bool, nIn int)` (input.go:142), a function literal in Nested -/
-def Nested_UpToIter2With (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (nIn : Int64) : GoM ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64) × (Option Bool) × (Option Bool)) := do
+/-- `func Nested_UpToIter2With(n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int, UpToReturned2 *bool, UpToResult *bool, nIn2 int)` (input.go:22), a function literal in Nested -/
+def Nested_UpToIter2With (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (nIn2 : Int64) : GoM ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64) × (Option Bool) × (Option Bool)) := do
   let mut n_1 := n
   let mut UpToReturned_1 := UpToReturned
   let mut UpToResult0_1 := UpToResult0
@@ -313,13 +313,13 @@ def Nested_UpToIter2With (n : (Option Int64)) (UpToReturned : (Option Bool)) (Up
   let mut UpToResult_1 := UpToResult
   let mut ret : Option ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64) × (Option Bool) × (Option Bool)) := none
   let mut i : Int64 := 0
-  while i < nIn
+  while i < nIn2
     invariant done =>
       (ret = none → ((n_1 ≠ none) ∧ (UpToReturned_1 ≠ none) ∧ (UpToResult0_1 ≠ none) ∧ (UpToResult1_1 ≠ none) ∧ (UpToReturned2_1 ≠ none) ∧ (UpToResult_1 ≠ none) ∧ (0 ≤ i.toInt))) ∧
         (¬ done → ret = none) ∧
         (match ret with | none => True | some (n', UpToReturned', UpToResult0', UpToResult1', UpToReturned2', UpToResult') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ∧ (UpToReturned2' ≠ none) ∧ (UpToResult' ≠ none)) ∧
-        (done → ret = none → ¬ (i < nIn))
-    decreasing (nIn.toInt - i.toInt).toNat
+        (done → ret = none → ¬ (i < nIn2))
+    decreasing (nIn2.toInt - i.toInt).toNat
   do
     let r ← Nested_UpToIter2Func n_1 UpToReturned_1 UpToResult0_1 UpToResult1_1 x UpToReturned2_1 UpToResult_1 i
     n_1 := r.2.1
@@ -339,11 +339,11 @@ def Nested_UpToIter2With (n : (Option Int64)) (UpToReturned : (Option Bool)) (Up
 
 /-- The contract of `Nested_UpToIter2With`. -/
 abbrev Nested_UpToIter2With.spec : Prop :=
-  ∀ (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (nIn : Int64),
-    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ∧ (UpToReturned2 ≠ none) ∧ (UpToResult ≠ none) ⦄ Nested_UpToIter2With n UpToReturned UpToResult0 UpToResult1 x UpToReturned2 UpToResult nIn ⦃ fun (n', UpToReturned', UpToResult0', UpToResult1', UpToReturned2', UpToResult') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ∧ (UpToReturned2' ≠ none) ∧ (UpToResult' ≠ none) ⦄
+  ∀ (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) (UpToReturned2 : (Option Bool)) (UpToResult : (Option Bool)) (nIn2 : Int64),
+    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ∧ (UpToReturned2 ≠ none) ∧ (UpToResult ≠ none) ⦄ Nested_UpToIter2With n UpToReturned UpToResult0 UpToResult1 x UpToReturned2 UpToResult nIn2 ⦃ fun (n', UpToReturned', UpToResult0', UpToResult1', UpToReturned2', UpToResult') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ∧ (UpToReturned2' ≠ none) ∧ (UpToResult' ≠ none) ⦄
 
-/-- `func Nested_UpToIterFunc2(b int, n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int) bool` (input.go:124), a function literal in Nested -/
-def Nested_UpToIterFunc2 (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) : GoM (Bool × (Option Int64) × (Option Bool) × (Option Int64) × (Option Int64)) := do
+/-- `func Nested_UpToIterFunc(b int, n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, x int) bool` (input.go:105), a function literal in Nested -/
+def Nested_UpToIterFunc (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64) : GoM (Bool × (Option Int64) × (Option Bool) × (Option Int64) × (Option Int64)) := do
   let mut n_1 := n
   let mut UpToReturned_1 := UpToReturned
   let mut UpToResult0_1 := UpToResult0
@@ -361,28 +361,28 @@ def Nested_UpToIterFunc2 (b : Int64) (n : (Option Int64)) (UpToReturned : (Optio
     return (UpToResult, n_1, UpToReturned_1, UpToResult0_1, UpToResult1_1)
   return (true, n_1, UpToReturned_1, UpToResult0_1, UpToResult1_1)
 
-/-- The contract of `Nested_UpToIterFunc2`. -/
-abbrev Nested_UpToIterFunc2.spec : Prop :=
+/-- The contract of `Nested_UpToIterFunc`. -/
+abbrev Nested_UpToIterFunc.spec : Prop :=
   ∀ (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (x : Int64),
-    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ⦄ Nested_UpToIterFunc2 b n UpToReturned UpToResult0 UpToResult1 x ⦃ fun (result, n', UpToReturned', UpToResult0', UpToResult1') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ⦄
+    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ⦄ Nested_UpToIterFunc b n UpToReturned UpToResult0 UpToResult1 x ⦃ fun (result, n', UpToReturned', UpToResult0', UpToResult1') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ⦄
 
-/-- `func Nested_UpToIterWith2(b int, n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, nIn2 int)` (input.go:137), a function literal in Nested -/
-def Nested_UpToIterWith2 (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (nIn2 : Int64) : GoM ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64)) := do
+/-- `func Nested_UpToIterWith(b int, n *int, UpToReturned *bool, UpToResult0 *int, UpToResult1 *int, nIn int)` (input.go:22), a function literal in Nested -/
+def Nested_UpToIterWith (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (nIn : Int64) : GoM ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64)) := do
   let mut n_1 := n
   let mut UpToReturned_1 := UpToReturned
   let mut UpToResult0_1 := UpToResult0
   let mut UpToResult1_1 := UpToResult1
   let mut ret : Option ((Option Int64) × (Option Bool) × (Option Int64) × (Option Int64)) := none
   let mut i : Int64 := 0
-  while i < nIn2
+  while i < nIn
     invariant done =>
       (ret = none → ((n_1 ≠ none) ∧ (UpToReturned_1 ≠ none) ∧ (UpToResult0_1 ≠ none) ∧ (UpToResult1_1 ≠ none) ∧ (0 ≤ i.toInt))) ∧
         (¬ done → ret = none) ∧
         (match ret with | none => True | some (n', UpToReturned', UpToResult0', UpToResult1') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none)) ∧
-        (done → ret = none → ¬ (i < nIn2))
-    decreasing (nIn2.toInt - i.toInt).toNat
+        (done → ret = none → ¬ (i < nIn))
+    decreasing (nIn.toInt - i.toInt).toNat
   do
-    let r ← Nested_UpToIterFunc2 b n_1 UpToReturned_1 UpToResult0_1 UpToResult1_1 i
+    let r ← Nested_UpToIterFunc b n_1 UpToReturned_1 UpToResult0_1 UpToResult1_1 i
     n_1 := r.2.1
     UpToReturned_1 := r.2.2.1
     UpToResult0_1 := r.2.2.2.1
@@ -396,18 +396,18 @@ def Nested_UpToIterWith2 (b : Int64) (n : (Option Int64)) (UpToReturned : (Optio
   | none => pure ()
   return (n_1, UpToReturned_1, UpToResult0_1, UpToResult1_1)
 
-/-- The contract of `Nested_UpToIterWith2`. -/
-abbrev Nested_UpToIterWith2.spec : Prop :=
-  ∀ (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (nIn2 : Int64),
-    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ⦄ Nested_UpToIterWith2 b n UpToReturned UpToResult0 UpToResult1 nIn2 ⦃ fun (n', UpToReturned', UpToResult0', UpToResult1') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ⦄
+/-- The contract of `Nested_UpToIterWith`. -/
+abbrev Nested_UpToIterWith.spec : Prop :=
+  ∀ (b : Int64) (n : (Option Int64)) (UpToReturned : (Option Bool)) (UpToResult0 : (Option Int64)) (UpToResult1 : (Option Int64)) (nIn : Int64),
+    ⦃ (n ≠ none) ∧ (UpToReturned ≠ none) ∧ (UpToResult0 ≠ none) ∧ (UpToResult1 ≠ none) ⦄ Nested_UpToIterWith b n UpToReturned UpToResult0 UpToResult1 nIn ⦃ fun (n', UpToReturned', UpToResult0', UpToResult1') => (n' ≠ none) ∧ (UpToReturned' ≠ none) ∧ (UpToResult0' ≠ none) ∧ (UpToResult1' ≠ none) ⦄
 
-/-- `func Nested(a int, b int) (int, int)` (input.go:147) -/
+/-- `func Nested(a int, b int) (int, int)` (input.go:103) -/
 def Nested (a : Int64) (b : Int64) : GoM (Int64 × Int64) := do
   let mut n : Int64 := 0
   let mut UpToReturned : Bool := false
   let mut UpToResult0 : Int64 := 0
   let mut UpToResult1 : Int64 := 0
-  let r ← Nested_UpToIterWith2 b (some n) (some UpToReturned) (some UpToResult0) (some UpToResult1) a
+  let r ← Nested_UpToIterWith b (some n) (some UpToReturned) (some UpToResult0) (some UpToResult1) a
   n := r.1.getD default
   UpToReturned := r.2.1.getD default
   UpToResult0 := r.2.2.1.getD default
@@ -420,5 +420,198 @@ def Nested (a : Int64) (b : Int64) : GoM (Int64 × Int64) := do
 abbrev Nested.spec : Prop :=
   ∀ (a : Int64) (b : Int64),
     ⦃ b.toInt ≤ 100 ⦄ Nested a b ⦃ fun _ => True ⦄
+
+/-- `func (l *List) Each(f func(x int) bool)` (input.go:120) -/
+def List.Each (l : (Option List)) (f : (Option (Int64 → GoM Bool))) : GoM Unit := do
+  let mut ret : Option Unit := none
+  let xs := (← Ptr.get l).xs
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ret = none → ¬ (i < n))
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let x : Int64 := (← xs.get i)
+    i := i + 1
+    if !(← GoFunc.call1 f x) then
+      ret := some ()
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  pure ()
+
+/-- The contract of `Each`. -/
+abbrev List.Each.spec : Prop :=
+  ∀ (l : (Option List)) (f : (Option (Int64 → GoM Bool))),
+    ⦃ True ⦄ List.Each l f ⦃ fun _ => True ⦄
+
+/-- `func List_Two_EachFunc(n *int, x int) bool` (input.go:135), a function literal in List_Two -/
+def List_Two_EachFunc (n : (Option Int64)) (x : Int64) : GoM (Bool × (Option Int64)) := do
+  let mut n_1 := n
+  let v := (← Ptr.get n_1) + x
+  n_1 ← Ptr.modify n_1 (fun s0 => pure v)
+  return (true, n_1)
+
+/-- The contract of `List_Two_EachFunc`. -/
+abbrev List_Two_EachFunc.spec : Prop :=
+  ∀ (n : (Option Int64)) (x : Int64),
+    ⦃ n ≠ none ⦄ List_Two_EachFunc n x ⦃ fun (result, n') => n' ≠ none ⦄
+
+/-- `func List_Two_EachWith(n *int, l *List)` (input.go:120), a function literal in List_Two -/
+def List_Two_EachWith (n : (Option Int64)) (l : (Option List)) : GoM (Option Int64) := do
+  let mut n_1 := n
+  let mut ret : Option (Option Int64) := none
+  let xs := (← Ptr.get l).xs
+  let n_2 := xs.len
+  let mut i : Int64 := 0
+  while i < n_2
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n_2.toInt) ∧
+        ((xs.size : Int) = n_2.toInt) ∧
+        (ret = none → (n_1 ≠ none)) ∧
+        (¬ done → ret = none) ∧
+        (match ret with | none => True | some n' => n' ≠ none) ∧
+        (done → ret = none → ¬ (i < n_2))
+    decreasing (n_2.toInt - i.toInt).toNat
+  do
+    let x : Int64 := (← xs.get i)
+    i := i + 1
+    let r ← List_Two_EachFunc n_1 x
+    n_1 := r.2
+    if !r.1 then
+      ret := some n_1
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  return n_1
+
+/-- The contract of `List_Two_EachWith`. -/
+abbrev List_Two_EachWith.spec : Prop :=
+  ∀ (n : (Option Int64)) (l : (Option List)),
+    ⦃ (l ≠ none) ∧ (n ≠ none) ⦄ List_Two_EachWith n l ⦃ fun n' => n' ≠ none ⦄
+
+/-- `func List_Two_EachFunc3(all *[]int, x int, i *int, y int) bool` (input.go:143), a function literal in List_Two -/
+def List_Two_EachFunc3 (all : (Option (Slice Int64))) (x : Int64) (i : (Option Int64)) (y : Int64) : GoM (Bool × (Option (Slice Int64)) × (Option Int64)) := do
+  let mut all_1 := all
+  let mut i_1 := i
+  if (← Ptr.get i_1) = ((← Ptr.get all_1).len) then
+    let v := 0
+    let v_1 := (← (← Ptr.get all_1).push v)
+    all_1 ← Ptr.modify all_1 (fun s0 => pure v_1)
+  let v_2 := (← (← Ptr.get all_1).get (← Ptr.get i_1)) + (x * y)
+  let i_2 := (← Ptr.get i_1)
+  all_1 ← Ptr.modify all_1 (fun s0 => s0.set i_2 v_2)
+  let v_3 := (← Ptr.get i_1) + 1
+  i_1 ← Ptr.modify i_1 (fun s0 => pure v_3)
+  return (true, all_1, i_1)
+
+/-- The contract of `List_Two_EachFunc3`. -/
+abbrev List_Two_EachFunc3.spec : Prop :=
+  ∀ (all : (Option (Slice Int64))) (x : Int64) (i : (Option Int64)) (y : Int64),
+    ⦃ (((0 ≤ ((i.getD default).toInt)) ∧ (((i.getD default).toInt) ≤ ((all.getD default).size : Int))) ∧ (((all.getD default).size : Int) ≤ 1152921504606846976)) ∧ (all ≠ none) ∧ (i ≠ none) ⦄ List_Two_EachFunc3 all x i y ⦃ fun (result, all', i') => (all' ≠ none) ∧ (i' ≠ none) ⦄
+
+/-- `func List_Two_EachWith3(all *[]int, x int, i *int, l *List)` (input.go:120), a function literal in List_Two -/
+def List_Two_EachWith3 (all : (Option (Slice Int64))) (x : Int64) (i : (Option Int64)) (l : (Option List)) : GoM ((Option (Slice Int64)) × (Option Int64)) := do
+  let mut all_1 := all
+  let mut i_1 := i
+  let mut ret : Option ((Option (Slice Int64)) × (Option Int64)) := none
+  let xs := (← Ptr.get l).xs
+  let n := xs.len
+  let mut i_2 : Int64 := 0
+  while i_2 < n
+    invariant done =>
+      (0 ≤ i_2.toInt ∧ i_2.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (ret = none → ((all_1 ≠ none) ∧ (i_1 ≠ none))) ∧
+        (¬ done → ret = none) ∧
+        (match ret with | none => True | some (all', i') => (all' ≠ none) ∧ (i' ≠ none)) ∧
+        (done → ret = none → ¬ (i_2 < n))
+    decreasing (n.toInt - i_2.toInt).toNat
+  do
+    let xIn : Int64 := (← xs.get i_2)
+    i_2 := i_2 + 1
+    let r ← List_Two_EachFunc3 all_1 x i_1 xIn
+    all_1 := r.2.1
+    i_1 := r.2.2
+    if !r.1 then
+      ret := some (all_1, i_1)
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  return (all_1, i_1)
+
+/-- The contract of `List_Two_EachWith3`. -/
+abbrev List_Two_EachWith3.spec : Prop :=
+  ∀ (all : (Option (Slice Int64))) (x : Int64) (i : (Option Int64)) (l : (Option List)),
+    ⦃ ((l ≠ none) ∧ (((i.getD default).toInt) = 0)) ∧ (all ≠ none) ∧ (i ≠ none) ⦄ List_Two_EachWith3 all x i l ⦃ fun (all', i') => (all' ≠ none) ∧ (i' ≠ none) ⦄
+
+/-- `func List_Two_EachFunc2(l *List, all *[]int, x int) bool` (input.go:139), a function literal in List_Two -/
+def List_Two_EachFunc2 (l : (Option List)) (all : (Option (Slice Int64))) (x : Int64) : GoM (Bool × (Option (Slice Int64))) := do
+  let mut all_1 := all
+  let mut i : Int64 := 0
+  let r ← List_Two_EachWith3 all_1 x (some i) l
+  all_1 := r.1
+  i := r.2.getD default
+  return (true, all_1)
+
+/-- The contract of `List_Two_EachFunc2`. -/
+abbrev List_Two_EachFunc2.spec : Prop :=
+  ∀ (l : (Option List)) (all : (Option (Slice Int64))) (x : Int64),
+    ⦃ (l ≠ none) ∧ (all ≠ none) ⦄ List_Two_EachFunc2 l all x ⦃ fun (result, all') => all' ≠ none ⦄
+
+/-- `func List_Two_EachWith2(l *List, all *[]int, lIn *List)` (input.go:120), a function literal in List_Two -/
+def List_Two_EachWith2 (l : (Option List)) (all : (Option (Slice Int64))) (lIn : (Option List)) : GoM (Option (Slice Int64)) := do
+  let mut all_1 := all
+  let mut ret : Option (Option (Slice Int64)) := none
+  let xs := (← Ptr.get lIn).xs
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (ret = none → (all_1 ≠ none)) ∧
+        (¬ done → ret = none) ∧
+        (match ret with | none => True | some all' => all' ≠ none) ∧
+        (done → ret = none → ¬ (i < n))
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let x : Int64 := (← xs.get i)
+    i := i + 1
+    let r ← List_Two_EachFunc2 l all_1 x
+    all_1 := r.2
+    if !r.1 then
+      ret := some all_1
+      break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  return all_1
+
+/-- The contract of `List_Two_EachWith2`. -/
+abbrev List_Two_EachWith2.spec : Prop :=
+  ∀ (l : (Option List)) (all : (Option (Slice Int64))) (lIn : (Option List)),
+    ⦃ (l ≠ none) ∧ (all ≠ none) ⦄ List_Two_EachWith2 l all lIn ⦃ fun all' => all' ≠ none ⦄
+
+/-- `func (l *List) Two() (int, []int)` (input.go:132) -/
+def List.Two (l : (Option List)) : GoM (Int64 × (Slice Int64)) := do
+  let mut n : Int64 := 0
+  let r ← List_Two_EachWith (some n) l
+  n := r.getD default
+  let mut all : (Slice Int64) := default
+  let r_1 ← List_Two_EachWith2 l (some all) l
+  all := r_1.getD default
+  return (n, all)
+
+/-- The contract of `Two`. -/
+abbrev List.Two.spec : Prop :=
+  ∀ (l : (Option List)),
+    ⦃ l ≠ none ⦄ List.Two l ⦃ fun _ => True ⦄
 
 end closureiter
