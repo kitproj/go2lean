@@ -43,14 +43,14 @@ import (
 // field, or it is zero, and the model does not name it.
 //
 // A struct keeps being left out as a whole, as before, if the field is embedded, blank, or
-// has a type of sync, sync/atomic, context or a channel in it, if the struct is a //lean:heap
-// node, or if it implements error or an interface of the package: the model has a case for
+// has a type of sync, sync/atomic, context, a channel, a //lean:heap node or unsafe.Pointer in
+// it, if the struct is such a node, or if it implements error or an interface of the package: the model has a case for
 // each implementation, and == and a type switch see the whole value.
 
 // omitField tells if the model of the struct tn can leave out its field f, whose type does
 // not translate.
 func (t *translator) omitField(tn *types.TypeName, f *types.Var) bool {
-	if f.Embedded() || f.Name() == "_" || heapNamed(tn.Type()) != nil || t.opts.Lib || guardsType(f.Type(), map[types.Type]bool{}) {
+	if f.Embedded() || f.Name() == "_" || heapNamed(tn.Type()) != nil || t.opts.Lib || t.depNode(f.Type()) != nil || guardsType(f.Type(), map[types.Type]bool{}) {
 		return false
 	}
 	implements := func(i *types.Interface) bool {
@@ -69,13 +69,21 @@ func (t *translator) omitField(tn *types.TypeName, f *types.Var) bool {
 	return true
 }
 
-// guardsType tells if ty has a type in it that the checks of concurrent code look for.
+// guardsType tells if ty has a type in it that other rules look for, and that must not become
+// an omitted field which they do not see: the types of concurrent code, a //lean:heap node,
+// whose writes are in the state of a package, and unsafe.Pointer.
 func guardsType(ty types.Type, seen map[types.Type]bool) bool {
 	ty = types.Unalias(ty)
 	if seen[ty] {
 		return false
 	}
 	seen[ty] = true
+	if b, ok := ty.Underlying().(*types.Basic); ok {
+		return b.Kind() == types.UnsafePointer
+	}
+	if heapNamed(ty) != nil {
+		return true
+	}
 	if n, ok := ty.(*types.Named); ok {
 		if p := n.Obj().Pkg(); p != nil && (p.Path() == "sync" || p.Path() == "sync/atomic" || p.Path() == "context") {
 			return true
