@@ -2,6 +2,7 @@ package translate
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -281,6 +282,9 @@ func New() interface{ Write([]byte) (int, error) } { return &w{} }
 		{hid, "last = strings.Clone(dep.D.Get(b))", false},
 		{hid, "last = string(b[:dep.Sizer.Size(b)])", false},
 		{hid, "last = dep.Any.(interface{ String() string }).String()", false},
+		{hid, "for _, m := range reflect.ValueOf(dep.Any).Methods() { last = m.Call([]reflect.Value{reflect.ValueOf(b)})[0].String() }", true},
+		{hid, "for m := range reflect.TypeOf(dep.Any).Methods() { last = m.Func.Call([]reflect.Value{reflect.ValueOf(dep.Any), reflect.ValueOf(b)})[0].String() }", true},
+		{out, "var s string; for _, m := range reflect.ValueOf(dep.T{}).Methods() { m.Call([]reflect.Value{reflect.ValueOf(&s), reflect.ValueOf(b)}) }; last = s", true},
 		{out, "var s string; var i interface{ Get(*string, []byte) } = dep.T{}; i.Get(&s, b); last = s", true},
 		{out, "var i interface{ Each([]byte, func(string)) } = dep.T{}; i.Each(b, func(s string) { last = s })", true},
 		{out, "x := dep.New(); x.Write(b); last = x.(interface{ String() string }).String()", true},
@@ -291,6 +295,9 @@ func New() interface{ Write([]byte) (int, error) } { return &w{} }
 		{outAsm, "var s string; var i interface{ Get(*string, []byte) } = dep.T{}; i.Get(&s, b); last = s", true},
 		{outAsm, "var i interface{ Size([]byte) int } = dep.T{}; last = string(b[:i.Size(b)])", false},
 	} {
+		if _, ok := reflect.TypeFor[reflect.Value]().MethodByName("Methods"); !ok && strings.Contains(tc.set, ".Methods()") {
+			continue // an older Go
+		}
 		src := "package p\n\n"
 		for _, path := range []string{"dep", "mid", "far"} {
 			if strings.Contains(tc.set, path+".") {

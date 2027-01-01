@@ -178,7 +178,7 @@ func passesText(fn *types.Func) bool {
 
 // methodByName tells if fn is a function of package reflect that gives a method of a value or a type.
 func methodByName(fn *types.Func) bool {
-	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && (fn.Name() == "Method" || fn.Name() == "MethodByName")
+	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Method", "MethodByName", "Methods"}, fn.Name())
 }
 
 // checkOmittedText rejects each package-level variable that changes and that can get a string
