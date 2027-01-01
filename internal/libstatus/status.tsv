@@ -478,11 +478,13 @@ path/filepath.Abs	modelled	assumption	FilepathAbs.lean:filepathAbs	Unix only, ab
 path/filepath.Base	modelled	exact	Path.lean:pathBase	Unix only, last nonempty slash component with dot and root defaults
 path/filepath.Clean	modelled	exact	Path.lean:pathClean	Unix only, lexical slash cleanup with rooted parent handling
 path/filepath.Dir	modelled	exact	Path.lean:pathDir	Unix only, cleaned directory from final slash split
+path/filepath.ErrBadPattern	modelled	exact	FilepathMatch.lean:errBadPattern	Standard sentinel identity and text
 path/filepath.Ext	modelled	exact	Path.lean:pathExt	Unix only, last dot suffix in final component
 path/filepath.FromSlash	modelled	exact	Path.lean:filepathSlash	Unix only, slash is already the native separator
 path/filepath.Glob	havoc	havoc	Host.lean:filepathGlob	Fresh names and error, no relation between them
 path/filepath.IsAbs	modelled	exact	Path.lean:pathIsAbs	Unix only, leading slash test
 path/filepath.Join	modelled	exact	Path.lean:filepathJoin	Unix only, own dispatch apart from path.Join, panics on strings.Join length overflow
+path/filepath.Match	modelled	exact	FilepathMatch.lean:filepathMatch	Unix only, validates each reached chunk and retries stars by byte
 path/filepath.Split	modelled	exact	Path.lean:pathSplit	Unix only, splits after last slash, retaining directory separator
 path/filepath.ToSlash	modelled	exact	Path.lean:filepathSlash	Unix only, native separator is already slash
 reflect.Indirect	modelled	exact	Reflect.lean:Value	Immediate local field selection or validity observation of a known concrete pointer; no retained arbitrary result (#791)
