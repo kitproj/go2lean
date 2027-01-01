@@ -48,6 +48,8 @@ func (l *List) Each(f func(int)) { total++; f(l.n) }
 
 func Total() int { return total }
 
+func Inc() { total++ }
+
 //lean:may_panic
 func Write(xs []int, m map[string]int) { xs[0] = 9; m["a"] = total; total++ }
 

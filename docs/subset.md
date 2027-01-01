@@ -2368,10 +2368,13 @@ The rules, so that the model is the same as Go:
   A comparison (`rander == nil`), a method call (`rander.Read(p)`), a copy, an argument of another function and an assignment of a reader that the model has no value for (`strings.NewReader`) are errors: the model has no identity and no nil of readers, and a custom reader can have effects.
   A read of the variable is a read of an `io.Reader` that the program supplies (`SetRand(r)` can store a reader whose `Read` panics, #593), so a function that reads it can panic or end the program and must have `//lean:may_panic` (the opaque reader results of #595; the proof is by `go_verify_heap`, #627).
   Without it the default proof of the function fails (the check reports it).
-- **Another package.** A direct sequential call to a non-generic function in another package of the module can use that package’s variables and marked stores through `Heap.liftPackage` (#598).
+- **Another package.** A direct sequential call of a function or a method of another package of the module can use that package’s variables and marked stores through `Heap.liftPackage` (#598, #1566): `s.l.Add(v)`, where `l` is a `*list.List` with `//lean:heap` nodes.
   The caller’s `Mem` has one slot for each reachable store or variable, even when multiple imports reach it, and one world for all calls.
-  Arguments and results must be scalars, arrays or structs containing only supported values.
-  Direct access to imported variables, stateful methods and generic calls, function values and literals, and deferred or concurrent heap calls are rejected.
+  The arguments and results follow the rules of a call with no state: a slice, a map or a pointer that the function writes comes back, and two names for one memory are an error.
+  Two copies of a struct with the same nodes are fine (`b := *a; b.SetFirst(7)`, and then `a.First()` is 7): the nodes are in the store of their package.
+  The importer cannot have a node itself (issue #1785, see "The translator rejects" under `//lean:heap`), so a contract here cannot name one: put what the callers need in the contract of the method.
+  The default frame of a function says nothing about the state of another package, and neither does the axiom of a `//lean:trusted` one. A loop that calls no function of another package keeps that state in its invariant.
+  Direct access to imported variables, generic functions and methods, a method as a value, a call in a function literal, and deferred or concurrent heap calls are rejected.
   For packages that own or import this state, initialization cannot call functions or refer to imported state.
   This includes initialization behind a blank import.
 - **The writes.** `&v`, a call that writes `v` through an argument (`fill(names)`, `sort.Strings(names)`), `clear(v)`, a `range` that assigns to `v`, and a `range` over `v` whose body writes `v` are errors.

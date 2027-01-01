@@ -154,4 +154,45 @@ abbrev Args.spec : Prop :=
         (h.world = h0.world) ∧
         (h.mine = h0.mine); fun _ => True ⦄
 
+/-- `func Own(l *lib.List, n int) int` (use.go:65) -/
+def Own (l : (Option _root_.lib.List)) (n : Int64) : (HeapM Mem) Int64 := do
+  let _ ← Heap.liftPackage _root_.use.Mem.packageView1' (_root_.lib.List.SetFirst l 1)
+  let mut i : Int64 := 0
+  let loop_h ← get
+  while i < n
+    invariant done _h =>
+      (_h.world = loop_h.world) ∧
+        (_h.imported1 = loop_h.imported1) ∧
+        (_h.imported2 = loop_h.imported2) ∧
+        (done → ¬ (i < n))
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let v := ((← get).mine) + 1
+    modify fun mem => { mem with mine := v }
+    i := i + 1
+  return (← Heap.liftPackage _root_.use.Mem.packageView1' (_root_.lib.List.First l))
+
+/-- The contract of `Own`. -/
+abbrev Own.spec : Prop :=
+  ∀ (l : (Option _root_.lib.List)) (n : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Own l n
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world); fun _ => True ⦄
+
+/-- `func Trusted() int` (use.go:80), trusted: go2lean did not translate its body. -/
+opaque Trusted : (HeapM Mem) Int64 :=
+  placeholder "Trusted" fun _ => default
+
+/-- The contract of `Trusted`. -/
+abbrev Trusted.spec : Prop :=
+  ∀ (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Trusted
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
+        (h.mine = h0.mine) ⦄
+
+/-- The contract of `Trusted` is trusted (//lean:trusted). -/
+axiom Trusted.trusted : Trusted.spec
+go_spec Trusted.trusted
+
 end use

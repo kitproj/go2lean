@@ -58,3 +58,23 @@ func Args(xs []int, p *[3]int, m map[string]int) int {
 	lib.Write(p[:], m)
 	return xs[1] + p[0] + m["a"]
 }
+
+// Own writes the state of this package at each pass, and not that of lib.
+//
+//lean:may_panic
+func Own(l *lib.List, n int) int {
+	l.SetFirst(1)
+	i := 0
+	//lean:decreases n - i
+	for i < n {
+		mine++
+		i++
+	}
+	return l.First()
+}
+
+// Trusted writes the state of lib: its axiom must not say that it stays the same.
+//
+//lean:trusted
+//lean:ensures true
+func Trusted() int { lib.Inc(); return lib.Total() }
