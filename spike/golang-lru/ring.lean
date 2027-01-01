@@ -1,10 +1,10 @@
-import one.one_gen
+import simplelru.simplelru_gen
 open Go2Lean Std.WP
-namespace one
+namespace simplelru
 variable {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V]
 
-abbrev ERef (K V : Type) := Ref (Entry.Tag' K V)
-abbrev EStore (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] := Store (Entry.Tag' K V) (Entry K V)
+abbrev ERef (K V : Type) := Ref (internal_Entry.Tag' K V)
+abbrev EStore (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] := Store (internal_Entry.Tag' K V) (internal_Entry K V)
 
 /-- `b` is the node after `a`, in both directions. -/
 def Lk (s : EStore K V) (a b : ERef K V) : Prop :=
@@ -170,19 +170,19 @@ theorem Ring.push {s t : EStore K V} {r e b : ERef K V} {ns : List (ERef K V)}
       Except.ok (some ⟨(inst.store h).next⟩, HasStore.setStore h ((inst.store h).alloc v).2) := rfl
 
 /-- The stores that `HasStore.store` and `setStore` mean here. -/
-@[simp] theorem modE (f : Entry K V → Entry K V) (r : ERef K V) (h : MemOf K V) :
+@[simp] theorem modE (f : internal_Entry K V → internal_Entry K V) (r : ERef K V) (h : MemOf K V) :
     (Heap.modify (some r) (fun s => pure (f s)) : HeapM (MemOf K V) Unit) h =
-      Except.ok ((), { h with heapEntry := h.heapEntry.write r (f (h.heapEntry.read r)) }) := rfl
+      Except.ok ((), { h with heapinternal_Entry := h.heapinternal_Entry.write r (f (h.heapinternal_Entry.read r)) }) := rfl
 
-@[simp] theorem modL (f : LruList K V → LruList K V) (r : Ref (LruList.Tag' K V)) (h : MemOf K V) :
+@[simp] theorem modL (f : internal_LruList K V → internal_LruList K V) (r : Ref (internal_LruList.Tag' K V)) (h : MemOf K V) :
     (Heap.modify (some r) (fun s => pure (f s)) : HeapM (MemOf K V) Unit) h =
-      Except.ok ((), { h with heapLruList := h.heapLruList.write r (f (h.heapLruList.read r)) }) := rfl
+      Except.ok ((), { h with heapinternal_LruList := h.heapinternal_LruList.write r (f (h.heapinternal_LruList.read r)) }) := rfl
 
 @[simp] theorem loadE (r : ERef K V) (h : MemOf K V) :
-    (Heap.load (some r) : HeapM (MemOf K V) (Entry K V)) h = Except.ok (h.heapEntry.read r, h) := rfl
+    (Heap.load (some r) : HeapM (MemOf K V) (internal_Entry K V)) h = Except.ok (h.heapinternal_Entry.read r, h) := rfl
 
-@[simp] theorem loadL (r : Ref (LruList.Tag' K V)) (h : MemOf K V) :
-    (Heap.load (some r) : HeapM (MemOf K V) (LruList K V)) h = Except.ok (h.heapLruList.read r, h) := rfl
+@[simp] theorem loadL (r : Ref (internal_LruList.Tag' K V)) (h : MemOf K V) :
+    (Heap.load (some r) : HeapM (MemOf K V) (internal_LruList K V)) h = Except.ok (h.heapinternal_LruList.read r, h) := rfl
 
 /-- `s` and `t` differ only in the links of the nodes. -/
 def SameData (s t : EStore K V) : Prop :=
@@ -228,17 +228,17 @@ theorem Ring.last {s : EStore K V} {r : ERef K V} {ns : List (ERef K V)} (h : Ri
     rw [e, chain_mid] at h
     simpa using h.2.1.2
 
-/-- `LruList.move` to the front. -/
-theorem move_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} {xs ys : List (ERef K V)}
-    (hr : Ring h.heapEntry r (xs ++ e :: ys)) (hnd : (r :: (xs ++ e :: ys)).Nodup) :
-    ∃ t, LruList.move (some l) (some e) (some r) h = Except.ok ((), { h with heapEntry := t }) ∧
-      Ring t r (e :: (xs ++ ys)) ∧ SameData h.heapEntry t := by
+/-- `internal_LruList.move` to the front. -/
+theorem move_ok (h : MemOf K V) (l : Ref (internal_LruList.Tag' K V)) {e r : ERef K V} {xs ys : List (ERef K V)}
+    (hr : Ring h.heapinternal_Entry r (xs ++ e :: ys)) (hnd : (r :: (xs ++ e :: ys)).Nodup) :
+    ∃ t, internal_LruList.move (some l) (some e) (some r) h = Except.ok ((), { h with heapinternal_Entry := t }) ∧
+      Ring t r (e :: (xs ++ ys)) ∧ SameData h.heapinternal_Entry t := by
   obtain ⟨a, b, ha, hb, hae, hbe⟩ := hr.nbrs hnd
   have hre : r ≠ e := by rintro rfl; grind
   have hnd' : (r :: (xs ++ ys)).Nodup := by grind
   have he : e ∉ r :: (xs ++ ys) := by grind
   -- the store after `e` is out
-  let t1 := h.heapEntry.write a { h.heapEntry.read a with next := some b }
+  let t1 := h.heapinternal_Entry.write a { h.heapinternal_Entry.read a with next := some b }
   let t2 := t1.write b { t1.read b with prev := some a }
   have r2 : Ring t2 r (xs ++ ys) := by
     refine hr.out hnd ha hb ?_ ?_ ?_ ?_ <;> simp only [t2, t1, Store.read_write] <;> grind
@@ -259,22 +259,22 @@ theorem move_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} {x
     have q3 : (t3.read r).next = some c := by simp only [t3, Store.read_write]; grind
     have q4 : (t4.read e).prev = some r := by simp only [t4, t3, Store.read_write]; grind
     have q5 : (t5.read e).next = some c := by simp only [t5, t4, Store.read_write]; grind
-    unfold LruList.move
+    unfold internal_LruList.move
     have hne : ¬ (some e = some r) := by simpa using hre.symm
     simp only [hne, ite_false, bind_ap, loadE, modE, ha, hb, q1, q2, q3, q4, q5, pure_ap, t1, t2, t3, t4, t5, t6] at *
   · refine r2.push hnd' he hc ?_ ?_ ?_ ?_ ?_ ?_ <;> simp only [t6, t5, t4, t3, Store.read_write] <;> grind
   · refine ⟨rfl, fun x => ?_⟩
     simp only [t6, t5, t4, t3, t2, t1, Store.read_write]; grind
 
-/-- `LruList.insert` of a node `e` that is not in the ring, after the sentinel. -/
-theorem insert_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} {ns : List (ERef K V)}
-    (hr : Ring h.heapEntry r ns) (hnd : (r :: ns).Nodup) (he : e ∉ r :: ns) :
-    ∃ t, LruList.insert (some l) (some e) (some r) h = Except.ok (some e, { h with
-        heapEntry := t
-        heapLruList := h.heapLruList.write l { h.heapLruList.read l with len := (h.heapLruList.read l).len + 1 } }) ∧
-      Ring t r (e :: ns) ∧ t.next = h.heapEntry.next ∧
-      (∀ x, (t.read x).Key = (h.heapEntry.read x).Key ∧ (t.read x).Value = (h.heapEntry.read x).Value) ∧
-      (t.read e).list = some l ∧ ∀ x, x ≠ e → (t.read x).list = (h.heapEntry.read x).list := by
+/-- `internal_LruList.insert` of a node `e` that is not in the ring, after the sentinel. -/
+theorem insert_ok (h : MemOf K V) (l : Ref (internal_LruList.Tag' K V)) {e r : ERef K V} {ns : List (ERef K V)}
+    (hr : Ring h.heapinternal_Entry r ns) (hnd : (r :: ns).Nodup) (he : e ∉ r :: ns) :
+    ∃ t, internal_LruList.insert (some l) (some e) (some r) h = Except.ok (some e, { h with
+        heapinternal_Entry := t
+        heapinternal_LruList := h.heapinternal_LruList.write l { h.heapinternal_LruList.read l with len := (h.heapinternal_LruList.read l).len + 1 } }) ∧
+      Ring t r (e :: ns) ∧ t.next = h.heapinternal_Entry.next ∧
+      (∀ x, (t.read x).Key = (h.heapinternal_Entry.read x).Key ∧ (t.read x).Value = (h.heapinternal_Entry.read x).Value) ∧
+      (t.read e).list = some l ∧ ∀ x, x ≠ e → (t.read x).list = (h.heapinternal_Entry.read x).list := by
   have hre : r ≠ e := by rintro rfl; grind
   have hc := hr.first
   generalize hcc : ns.headD r = c at hc
@@ -283,7 +283,7 @@ theorem insert_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} 
     cases ns with
     | nil => simp at hcc; exact hre hcc
     | cons z zs => simp at hcc; grind
-  let t3 := h.heapEntry.write e { h.heapEntry.read e with prev := some r }
+  let t3 := h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with prev := some r }
   let t4 := t3.write e { t3.read e with next := some c }
   let t5 := t4.write r { t4.read r with next := some e }
   let t6 := t5.write c { t5.read c with prev := some e }
@@ -292,24 +292,24 @@ theorem insert_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} 
   · have q3 : (t3.read r).next = some c := by simp only [t3, Store.read_write]; grind
     have q4 : (t4.read e).prev = some r := by simp only [t4, t3, Store.read_write]; grind
     have q5 : (t5.read e).next = some c := by simp only [t5, t4, Store.read_write]; grind
-    unfold LruList.insert
+    unfold internal_LruList.insert
     simp only [bind_ap, loadE, modE, loadL, modL, q3, q4, q5, pure_ap, t3, t4, t5, t6, t7] at *
   · refine hr.push hnd he hc ?_ ?_ ?_ ?_ ?_ ?_ <;> simp only [t7, t6, t5, t4, t3, Store.read_write] <;> grind
   · simp only [t7, t6, t5, t4, t3, Store.read_write]; grind
   · simp only [t7, Store.read_write]; grind
   · simp only [t7, t6, t5, t4, t3, Store.read_write]; grind
 
-/-- `LruList.Remove` of a node of the ring. -/
-theorem remove_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} {xs ys : List (ERef K V)}
-    (hr : Ring h.heapEntry r (xs ++ e :: ys)) (hnd : (r :: (xs ++ e :: ys)).Nodup) :
-    ∃ t, LruList.Remove (some l) (some e) h = Except.ok ((h.heapEntry.read e).Value, { h with
-        heapEntry := t
-        heapLruList := h.heapLruList.write l { h.heapLruList.read l with len := (h.heapLruList.read l).len - 1 } }) ∧
-      Ring t r (xs ++ ys) ∧ t.next = h.heapEntry.next ∧
-      (∀ x, (t.read x).Key = (h.heapEntry.read x).Key ∧ (t.read x).Value = (h.heapEntry.read x).Value) ∧
-      ∀ x, x ≠ e → (t.read x).list = (h.heapEntry.read x).list := by
+/-- `internal_LruList.Remove` of a node of the ring. -/
+theorem remove_ok (h : MemOf K V) (l : Ref (internal_LruList.Tag' K V)) {e r : ERef K V} {xs ys : List (ERef K V)}
+    (hr : Ring h.heapinternal_Entry r (xs ++ e :: ys)) (hnd : (r :: (xs ++ e :: ys)).Nodup) :
+    ∃ t, internal_LruList.Remove (some l) (some e) h = Except.ok ((h.heapinternal_Entry.read e).Value, { h with
+        heapinternal_Entry := t
+        heapinternal_LruList := h.heapinternal_LruList.write l { h.heapinternal_LruList.read l with len := (h.heapinternal_LruList.read l).len - 1 } }) ∧
+      Ring t r (xs ++ ys) ∧ t.next = h.heapinternal_Entry.next ∧
+      (∀ x, (t.read x).Key = (h.heapinternal_Entry.read x).Key ∧ (t.read x).Value = (h.heapinternal_Entry.read x).Value) ∧
+      ∀ x, x ≠ e → (t.read x).list = (h.heapinternal_Entry.read x).list := by
   obtain ⟨a, b, ha, hb, hae, hbe⟩ := hr.nbrs hnd
-  let t1 := h.heapEntry.write a { h.heapEntry.read a with next := some b }
+  let t1 := h.heapinternal_Entry.write a { h.heapinternal_Entry.read a with next := some b }
   let t2 := t1.write b { t1.read b with prev := some a }
   let t3 := t2.write e { t2.read e with next := none }
   let t4 := t3.write e { t3.read e with prev := none }
@@ -317,9 +317,9 @@ theorem remove_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} 
   refine ⟨t5, ?_, ?_, rfl, fun x => ?_, fun x hx => ?_⟩
   · have q1 : (t1.read e).next = some b := by simp only [t1, Store.read_write]; grind
     have q2 : (t1.read e).prev = some a := by simp only [t1, Store.read_write]; grind
-    have q3 : (t5.read e).Value = (h.heapEntry.read e).Value := by
+    have q3 : (t5.read e).Value = (h.heapinternal_Entry.read e).Value := by
       simp only [t5, t4, t3, t2, t1, Store.read_write]; grind
-    unfold LruList.Remove
+    unfold internal_LruList.Remove
     simp only [bind_ap, loadE, modE, loadL, modL, ha, hb, q1, q2, q3, pure_ap, t1, t2, t3, t4, t5] at *
   · refine hr.out hnd ha hb ?_ ?_ ?_ ?_ <;> simp only [t5, t4, t3, t2, t1, Store.read_write] <;> grind
   · simp only [t5, t4, t3, t2, t1, Store.read_write]; grind
@@ -328,17 +328,17 @@ theorem remove_ok (h : MemOf K V) (l : Ref (LruList.Tag' K V)) {e r : ERef K V} 
 /-! ## The cache -/
 
 /-- The cache `c` holds the nodes `ns`, the newest first. -/
-structure Inv (h : MemOf K V) (c : LRU K V) (l : Ref (LruList.Tag' K V)) (r : ERef K V)
+structure Inv (h : MemOf K V) (c : LRU K V) (l : Ref (internal_LruList.Tag' K V)) (r : ERef K V)
     (ns : List (ERef K V)) : Prop where
   list : c.evictList = some l
-  root : (h.heapLruList.read l).root = some r
-  len : (h.heapLruList.read l).len.toInt = ns.length
-  ring : Ring h.heapEntry r ns
+  root : (h.heapinternal_LruList.read l).root = some r
+  len : (h.heapinternal_LruList.read l).len.toInt = ns.length
+  ring : Ring h.heapinternal_Entry r ns
   nodup : (r :: ns).Nodup
-  valid : ∀ x ∈ r :: ns, h.heapEntry.valid x
-  own : ∀ x ∈ ns, (h.heapEntry.read x).list = some l
-  keys : (ns.map fun x => (h.heapEntry.read x).Key).Nodup
-  items : ∀ k x, c.items.get? k = some x ↔ ∃ n ∈ ns, (h.heapEntry.read n).Key = k ∧ x = some n
+  valid : ∀ x ∈ r :: ns, h.heapinternal_Entry.valid x
+  own : ∀ x ∈ ns, (h.heapinternal_Entry.read x).list = some l
+  keys : (ns.map fun x => (h.heapinternal_Entry.read x).Key).Nodup
+  items : ∀ k x, c.items.get? k = some x ↔ ∃ n ∈ ns, (h.heapinternal_Entry.read n).Key = k ∧ x = some n
   live : c.items.live = true
   count : c.items.size = ns.length
   pos : 0 < c.size.toInt
@@ -348,19 +348,19 @@ structure Inv (h : MemOf K V) (c : LRU K V) (l : Ref (LruList.Tag' K V)) (r : ER
 
 /-- The pairs of the cache, the newest first. -/
 def view (h : MemOf K V) (ns : List (ERef K V)) : List (K × V) :=
-  ns.map fun x => ((h.heapEntry.read x).Key, (h.heapEntry.read x).Value)
+  ns.map fun x => ((h.heapinternal_Entry.read x).Key, (h.heapinternal_Entry.read x).Value)
 
 theorem Inv.find {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) {k : K} {x}
     (hk : c.items.get? k = some x) : ∃ e xs ys, x = some e ∧ ns = xs ++ e :: ys ∧
-      (h.heapEntry.read e).Key = k := by
+      (h.heapinternal_Entry.read e).Key = k := by
   obtain ⟨e, he, hke, rfl⟩ := (I.items k x).mp hk
   obtain ⟨xs, ys, rfl⟩ := List.append_of_mem he
   exact ⟨e, xs, ys, rfl, rfl, hke⟩
 
 /-- The pairs of the other nodes are those with another key. -/
 theorem view_others {h : MemOf K V} {e} {xs ys : List (ERef K V)}
-    (hk : ((xs ++ e :: ys).map fun x => (h.heapEntry.read x).Key).Nodup) :
-    view h (xs ++ ys) = (view h (xs ++ e :: ys)).filter fun p => p.1 ≠ (h.heapEntry.read e).Key := by
+    (hk : ((xs ++ e :: ys).map fun x => (h.heapinternal_Entry.read x).Key).Nodup) :
+    view h (xs ++ ys) = (view h (xs ++ e :: ys)).filter fun p => p.1 ≠ (h.heapinternal_Entry.read e).Key := by
   simp only [List.map_append, List.map_cons] at hk
   rw [List.nodup_append] at hk
   obtain ⟨h1, h2, h3⟩ := hk
@@ -378,15 +378,15 @@ theorem view_others {h : MemOf K V} {e} {xs ys : List (ERef K V)}
 
 theorem moveToFront_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs ys}
     (I : Inv h c l r (xs ++ e :: ys)) :
-    ∃ t, LruList.MoveToFront (some l) (some e) h = Except.ok ((), { h with heapEntry := t }) ∧
-      Inv { h with heapEntry := t } c l r (e :: (xs ++ ys)) ∧ SameData h.heapEntry t := by
+    ∃ t, internal_LruList.MoveToFront (some l) (some e) h = Except.ok ((), { h with heapinternal_Entry := t }) ∧
+      Inv { h with heapinternal_Entry := t } c l r (e :: (xs ++ ys)) ∧ SameData h.heapinternal_Entry t := by
   have ho := I.own e (by simp)
   have hf := I.ring.first
-  unfold LruList.MoveToFront
+  unfold internal_LruList.MoveToFront
   have perm : (e :: (xs ++ ys)).Perm (xs ++ e :: ys) := List.perm_middle.symm
   by_cases hx : xs = []
   · subst hx
-    refine ⟨h.heapEntry, ?_, by simpa using I, rfl, fun x => ⟨rfl, rfl, rfl⟩⟩
+    refine ⟨h.heapinternal_Entry, ?_, by simpa using I, rfl, fun x => ⟨rfl, rfl, rfl⟩⟩
     simp at hf
     simp [loadE, loadL, ho, I.root, hf]
   · obtain ⟨t, h1, h2, h3⟩ := move_ok h l I.ring I.nodup
@@ -407,7 +407,7 @@ theorem moveToFront_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs ys
                 simpa [Store.valid, h3.1] using this
               own := fun x hx => by rw [(h3.2 x).2.2]; exact I.own x ((hm x).mp hx)
               keys := by
-                have := (perm.map fun x => (h.heapEntry.read x).Key).nodup_iff.mpr I.keys
+                have := (perm.map fun x => (h.heapinternal_Entry.read x).Key).nodup_iff.mpr I.keys
                 simpa only [(h3.2 _).1] using this
               items := fun k x => by rw [I.items]; simp only [(h3.2 _).1, hm]
               live := I.live, count := by rw [I.count, perm.length_eq], pos := I.pos, small := I.small
@@ -421,9 +421,9 @@ def specGet (k : K) (ps : List (K × V)) : (V × Bool) × List (K × V) :=
   | none => ((default, false), ps)
 
 theorem find_view {h : MemOf K V} {e} {xs ys : List (ERef K V)}
-    (hk : ((xs ++ e :: ys).map fun x => (h.heapEntry.read x).Key).Nodup) :
-    (view h (xs ++ e :: ys)).find? (·.1 = (h.heapEntry.read e).Key) =
-      some ((h.heapEntry.read e).Key, (h.heapEntry.read e).Value) := by
+    (hk : ((xs ++ e :: ys).map fun x => (h.heapinternal_Entry.read x).Key).Nodup) :
+    (view h (xs ++ e :: ys)).find? (·.1 = (h.heapinternal_Entry.read e).Key) =
+      some ((h.heapinternal_Entry.read e).Key, (h.heapinternal_Entry.read e).Value) := by
   simp only [List.map_append, List.map_cons] at hk
   rw [List.nodup_append] at hk
   simp only [view, List.map_append, List.map_cons, List.find?_append]
@@ -465,17 +465,17 @@ def specAdd (size : Int) (k : K) (v : V) (ps : List (K × V)) : Bool × List (K 
   | none => if size < ps.length + 1 then (true, ((k, v) :: ps).dropLast) else (false, (k, v) :: ps)
 
 /-- `removeElement` of a node of the cache. The size can be one too small here, as in `Add`. -/
-structure Inv' (h : MemOf K V) (c : LRU K V) (l : Ref (LruList.Tag' K V)) (r : ERef K V)
+structure Inv' (h : MemOf K V) (c : LRU K V) (l : Ref (internal_LruList.Tag' K V)) (r : ERef K V)
     (ns : List (ERef K V)) : Prop where
   list : c.evictList = some l
-  root : (h.heapLruList.read l).root = some r
-  len : (h.heapLruList.read l).len.toInt = ns.length
-  ring : Ring h.heapEntry r ns
+  root : (h.heapinternal_LruList.read l).root = some r
+  len : (h.heapinternal_LruList.read l).len.toInt = ns.length
+  ring : Ring h.heapinternal_Entry r ns
   nodup : (r :: ns).Nodup
-  valid : ∀ x ∈ r :: ns, h.heapEntry.valid x
-  own : ∀ x ∈ ns, (h.heapEntry.read x).list = some l
-  keys : (ns.map fun x => (h.heapEntry.read x).Key).Nodup
-  items : ∀ k x, c.items.get? k = some x ↔ ∃ n ∈ ns, (h.heapEntry.read n).Key = k ∧ x = some n
+  valid : ∀ x ∈ r :: ns, h.heapinternal_Entry.valid x
+  own : ∀ x ∈ ns, (h.heapinternal_Entry.read x).list = some l
+  keys : (ns.map fun x => (h.heapinternal_Entry.read x).Key).Nodup
+  items : ∀ k x, c.items.get? k = some x ↔ ∃ n ∈ ns, (h.heapinternal_Entry.read n).Key = k ∧ x = some n
   live : c.items.live = true
   count : c.items.size = ns.length
   pos : 0 < c.size.toInt
@@ -487,8 +487,8 @@ theorem removeElement_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs 
     (I : Inv' h c l r (xs ++ e :: ys)) :
     ∃ h' c', LRU.removeElement (some c) (some e) h = Except.ok (some c', h') ∧
       Inv h' c' l r (xs ++ ys) ∧ c'.size = c.size ∧
-      ∀ x, (h'.heapEntry.read x).Key = (h.heapEntry.read x).Key ∧
-        (h'.heapEntry.read x).Value = (h.heapEntry.read x).Value := by
+      ∀ x, (h'.heapinternal_Entry.read x).Key = (h.heapinternal_Entry.read x).Key ∧
+        (h'.heapinternal_Entry.read x).Value = (h.heapinternal_Entry.read x).Value := by
   obtain ⟨t, h1, h2, h3, h4, h5⟩ := remove_ok h l I.ring I.nodup
   have hlen := I.len
   have hb := I.bound
@@ -498,15 +498,15 @@ theorem removeElement_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs 
   have hne : ∀ x ∈ xs ++ ys, x ≠ e := by
     intro x hx; rintro rfl; have := I.nodup; grind
   have hmem : ∀ x ∈ xs ++ ys, x ∈ xs ++ e :: ys := by grind
-  have hget := (I.items (h.heapEntry.read e).Key (some e)).mpr ⟨e, by simp, rfl, rfl⟩
-  have hkne : ∀ x ∈ xs ++ ys, (h.heapEntry.read x).Key ≠ (h.heapEntry.read e).Key := by
+  have hget := (I.items (h.heapinternal_Entry.read e).Key (some e)).mpr ⟨e, by simp, rfl, rfl⟩
+  have hkne : ∀ x ∈ xs ++ ys, (h.heapinternal_Entry.read x).Key ≠ (h.heapinternal_Entry.read e).Key := by
     intro x hx hh
-    have := (I.items (h.heapEntry.read e).Key (some x)).mpr ⟨x, hmem x hx, hh, rfl⟩
+    have := (I.items (h.heapinternal_Entry.read e).Key (some x)).mpr ⟨x, hmem x hx, hh, rfl⟩
     rw [hget] at this; exact hne x hx (Option.some.inj (Option.some.inj this)).symm
   refine ⟨{ h with
-      heapEntry := t
-      heapLruList := h.heapLruList.write l { h.heapLruList.read l with len := (h.heapLruList.read l).len - 1 } },
-    { c with items := c.items.erase (h.heapEntry.read e).Key }, ?_, ?_, rfl, h4⟩
+      heapinternal_Entry := t
+      heapinternal_LruList := h.heapinternal_LruList.write l { h.heapinternal_LruList.read l with len := (h.heapinternal_LruList.read l).len - 1 } },
+    { c with items := c.items.erase (h.heapinternal_Entry.read e).Key }, ?_, ?_, rfl, h4⟩
   · unfold LRU.removeElement
     simp [Ptr.get, Ptr.modify, I.list, h1, (h4 _).1, I.cb]
   · exact { list := I.list, root := by simpa using I.root
@@ -524,7 +524,7 @@ theorem removeElement_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs 
               exact I.keys.sublist (by simp)
             items := fun k x => by
               simp only [GoMap.get?_erase, (h4 _).1]
-              by_cases hk : k = (h.heapEntry.read e).Key
+              by_cases hk : k = (h.heapinternal_Entry.read e).Key
               · simp only [hk, ite_true]
                 constructor
                 · intro hh; exact absurd hh (by simp)
@@ -550,16 +550,16 @@ theorem removeElement_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs 
 /-- `PushFront` of a key that is not in the cache, with its entry in the map. -/
 theorem pushFront_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (k : K) (v : V)
     (hk : c.items.get? k = none) :
-    ∃ h' e m, LruList.PushFront (some l) k v h = Except.ok (some e, h') ∧
+    ∃ h' e m, internal_LruList.PushFront (some l) k v h = Except.ok (some e, h') ∧
       c.items.insert k (some e) = Except.ok m ∧
       Inv' h' { c with items := m } l r (e :: ns) ∧ view h' (e :: ns) = (k, v) :: view h ns := by
-  let e : ERef K V := ⟨h.heapEntry.next⟩
-  let h1 : MemOf K V := { h with heapEntry := (h.heapEntry.alloc { Value := v, Key := k }).2 }
+  let e : ERef K V := ⟨h.heapinternal_Entry.next⟩
+  let h1 : MemOf K V := { h with heapinternal_Entry := (h.heapinternal_Entry.alloc { Value := v, Key := k }).2 }
   have hfresh : e ∉ r :: ns := fun hm => by have := I.valid e hm; simp [Store.valid, e] at this
-  have hold : ∀ x ∈ r :: ns, h1.heapEntry.read x = h.heapEntry.read x := fun x hx =>
+  have hold : ∀ x ∈ r :: ns, h1.heapinternal_Entry.read x = h.heapinternal_Entry.read x := fun x hx =>
     Store.read_alloc_valid _ _ _ (I.valid x hx)
-  have hnew : h1.heapEntry.read e = { Value := v, Key := k } := by simp [h1, e]
-  have hring : Ring h1.heapEntry r ns := by
+  have hnew : h1.heapinternal_Entry.read e = { Value := v, Key := k } := by simp [h1, e]
+  have hring : Ring h1.heapinternal_Entry r ns := by
     refine chain_frame _ _ _ ?_ ?_ I.ring
     · intro x hx; have := List.dropLast_sublist _ |>.subset hx
       rw [hold x (by simp at this ⊢; grind)]
@@ -573,21 +573,22 @@ theorem pushFront_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns)
     unfold GoMap.insert
     rw [ite_eq_right (by simp [I.live]), ite_eq_left (Or.inr (by rw [I.count]; omega))]; rfl
   have hcan : GoMap.canPut c.items k := ⟨I.live, Or.inr (by rw [I.count]; omega)⟩
-  have hkeys : ∀ x ∈ ns, (h.heapEntry.read x).Key ≠ k := by
+  have hkeys : ∀ x ∈ ns, (h.heapinternal_Entry.read x).Key ≠ k := by
     intro x hx hh
     have := (I.items k (some x)).mpr ⟨x, hx, hh, rfl⟩
     rw [hk] at this; exact absurd this (by simp)
-  have hrd : ∀ x ∈ ns, (t.read x).Key = (h.heapEntry.read x).Key ∧
-      (t.read x).Value = (h.heapEntry.read x).Value := by
+  have hrd : ∀ x ∈ ns, (t.read x).Key = (h.heapinternal_Entry.read x).Key ∧
+      (t.read x).Value = (h.heapinternal_Entry.read x).Value := by
     intro x hx; have := hold x (by simp [hx]); rw [(a4 x).1, (a4 x).2, this]; exact ⟨rfl, rfl⟩
   have hrn : (t.read e).Key = k ∧ (t.read e).Value = v := by
     rw [(a4 e).1, (a4 e).2, hnew]; exact ⟨rfl, rfl⟩
   refine ⟨{ h with
-      heapEntry := t
-      heapLruList := h.heapLruList.write l { h.heapLruList.read l with len := (h.heapLruList.read l).len + 1 } },
+      heapinternal_Entry := t
+      heapinternal_LruList := h.heapinternal_LruList.write l { h.heapinternal_LruList.read l with len := (h.heapinternal_LruList.read l).len + 1 } },
     e, _, ?_, hins, ?_, ?_⟩
-  · unfold LruList.PushFront LruList.lazyInit LruList.insertValue
-    simp [I.root]
+  · unfold internal_LruList.PushFront internal_LruList.lazyInit internal_LruList.insertValue
+    have hn : (h.heapinternal_Entry.read r).next ≠ none := by rw [I.ring.first]; simp
+    simp [I.root, hn]
     have a := a1
     simp only [h1, I.root] at a
     exact a
@@ -646,13 +647,13 @@ theorem pushFront_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns)
 
 /-- A write of the value of the first node. -/
 theorem setValue_ok {h : MemOf K V} {c : LRU K V} {l r ns} {e : ERef K V} (I : Inv h c l r (e :: ns)) (v : V) :
-    Inv { h with heapEntry := h.heapEntry.write e { h.heapEntry.read e with Value := v } } c l r (e :: ns) ∧
-      view { h with heapEntry := h.heapEntry.write e { h.heapEntry.read e with Value := v } } (e :: ns) =
-        ((h.heapEntry.read e).Key, v) :: view h ns := by
-  have hs : ∀ x, ((h.heapEntry.write e { h.heapEntry.read e with Value := v }).read x).next = (h.heapEntry.read x).next ∧
-      ((h.heapEntry.write e { h.heapEntry.read e with Value := v }).read x).prev = (h.heapEntry.read x).prev ∧
-      ((h.heapEntry.write e { h.heapEntry.read e with Value := v }).read x).Key = (h.heapEntry.read x).Key ∧
-      ((h.heapEntry.write e { h.heapEntry.read e with Value := v }).read x).list = (h.heapEntry.read x).list := by
+    Inv { h with heapinternal_Entry := h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v } } c l r (e :: ns) ∧
+      view { h with heapinternal_Entry := h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v } } (e :: ns) =
+        ((h.heapinternal_Entry.read e).Key, v) :: view h ns := by
+  have hs : ∀ x, ((h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v }).read x).next = (h.heapinternal_Entry.read x).next ∧
+      ((h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v }).read x).prev = (h.heapinternal_Entry.read x).prev ∧
+      ((h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v }).read x).Key = (h.heapinternal_Entry.read x).Key ∧
+      ((h.heapinternal_Entry.write e { h.heapinternal_Entry.read e with Value := v }).read x).list = (h.heapinternal_Entry.read x).list := by
     intro x; simp only [Store.read_write]; grind
   constructor
   · exact { list := I.list, root := I.root, len := I.len
@@ -669,14 +670,14 @@ theorem setValue_ok {h : MemOf K V} {c : LRU K V} {l r ns} {e : ERef K V} (I : I
     simp [this]
 
 theorem back_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv' h c l r ns) (hne : ns ≠ []) :
-    LruList.Back (some l) h = Except.ok (some (ns.getLast hne), h) := by
+    internal_LruList.Back (some l) h = Except.ok (some (ns.getLast hne), h) := by
   have h1 := I.ring.last
   rw [show ns.getLastD r = ns.getLast hne by
     rw [List.getLastD_eq_getLast?, List.getLast?_eq_some_getLast hne]; rfl] at h1
-  have h3 : ¬ (h.heapLruList.read l).len = 0 := by
+  have h3 : ¬ (h.heapinternal_LruList.read l).len = 0 := by
     intro hh; have := I.len; rw [hh] at this; simp at this
     exact hne (List.eq_nil_of_length_eq_zero (by omega))
-  unfold LruList.Back
+  unfold internal_LruList.Back
   simp [h3, I.root, h1]
 
 /-- **`Add` is the one of an LRU cache**: it does not panic, and the cache after it is that of
@@ -717,15 +718,15 @@ theorem Add_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (k : 
       rw [hla] at hback
       refine ⟨h2, c2, ini, ?_, by simpa using b2, by rw [b3], ?_⟩ <;>
         simp only [specAdd, hn, hvl, hbig, ite_true]
-      · unfold LRU.Add LRU.removeOldest LruList.Length
-        have : c.size < (h1.heapLruList.read l).len := by
+      · unfold LRU.Add LRU.removeOldest internal_LruList.Length
+        have : c.size < (h1.heapinternal_LruList.read l).len := by
           simp only [Int64.lt_iff_toInt_lt, hl]; simpa using hbig
         simp [Ptr.get, Ptr.modify, GoMap.has, GoMap.find, hk, I.list, a1, a2, this, hback, b1]
       · rw [← hv, hini]; simp [view, (b4 _).1, (b4 _).2]
     · refine ⟨h1, _, _, ?_, { list := J.list, root := J.root, len := J.len, ring := J.ring, nodup := J.nodup, valid := J.valid, own := J.own, keys := J.keys, items := J.items, live := J.live, count := J.count, pos := J.pos, small := J.small, bound := by simp; omega, cb := J.cb }, rfl, ?_⟩ <;>
         simp only [specAdd, hn, hvl, hbig, ite_false]
-      · unfold LRU.Add LruList.Length
-        have : ¬ c.size < (h1.heapLruList.read l).len := by
+      · unfold LRU.Add internal_LruList.Length
+        have : ¬ c.size < (h1.heapinternal_LruList.read l).len := by
           simp only [Int64.lt_iff_toInt_lt, hl]; simpa using hbig
         simp [Ptr.get, Ptr.modify, GoMap.has, GoMap.find, hk, I.list, a1, a2, this]
       · exact hv
@@ -735,9 +736,9 @@ theorem NewLRU_ok (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : siz
     ∃ h' c l r, NewLRU size none h = Except.ok ((some c, none), h') ∧ Inv h' c l r [] ∧
       c.size = size := by
   have hs : ¬ size ≤ 0 := by simp only [Int64.le_iff_toInt_le]; simp; omega
-  let l : Ref (LruList.Tag' K V) := ⟨h.heapLruList.next⟩
-  let r : ERef K V := ⟨h.heapEntry.next⟩
-  unfold NewLRU NewList LruList.Init
+  let l : Ref (internal_LruList.Tag' K V) := ⟨h.heapinternal_LruList.next⟩
+  let r : ERef K V := ⟨h.heapinternal_Entry.next⟩
+  unfold NewLRU internal_NewList internal_LruList.Init
   simp only [hs, ite_false]
   simp
   refine ⟨_, _, ⟨rfl, rfl⟩, ⟨l, r, ?_⟩, rfl⟩
@@ -751,7 +752,7 @@ theorem NewLRU_ok (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : siz
 theorem Len_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
     ∃ n, LRU.Len (some c) h = Except.ok (n, h) ∧ n.toInt = (view h ns).length ∧ n.toInt ≤ c.size.toInt := by
   refine ⟨_, ?_, by rw [I.len]; simp [view], by rw [I.len]; exact I.bound⟩
-  unfold LRU.Len LruList.Length
+  unfold LRU.Len internal_LruList.Length
   simp [Ptr.get, I.list]
 
 /-- The calls of this experiment. -/
@@ -804,4 +805,4 @@ theorem lru_ok (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : size.t
 #print axioms Len_ok
 #print axioms Get_ok
 #print axioms Add_ok
-end one
+end simplelru

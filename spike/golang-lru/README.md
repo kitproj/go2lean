@@ -1,17 +1,13 @@
-# An experiment: the proof for `hashicorp/golang-lru`
+# The proof for `hashicorp/golang-lru`, in progress
 
-**This proves nothing about the library.** `ring.lean` has proofs about the model of a *changed copy* of `internal/list.go` and `simplelru/lru.go` of v2.0.7. It shows that the theorems of [#1847](https://github.com/kitproj/go2lean/issues/1847) can be proved, before go2lean learns to translate the library as it is.
+`ring.lean` has a theorem about the model of the real `internal/list.go` and `simplelru/lru.go` of v2.0.7. `marks.patch` has the lines that the two files need. Each of them is a comment: two `//lean:heap`, a `//lean:may_panic` for each function other than `Purge`, and a `//lean:decreases` for two loops.
 
-The copy has these changes:
+**This is not a corpus entry yet, and no CI checks it.** It needs [#1870](https://github.com/kitproj/go2lean/pull/1870), which is not reviewed.
 
-- one package, `one`, for the two packages;
-- the sentinel of the list is a node behind a pointer (`root *Entry[K, V]`, made in `Init`), and not a part of the list (`root Entry[K, V]`);
-- no field `ExpiresAt`, and no `PushFrontExpirable`;
-- no `Purge`, `Keys` and `Values`;
-- `//lean:heap` on `Entry` and `LruList`.
+The theorem, `lru_ok`: from `NewLRU(size, nil)`, with `0 < size < 2^62`, each sequence of `Add` and `Get` ends with no panic. The cache then has the pairs that `specRun` gives, which is an LRU cache on a list, and `Len()` is at most `size`. `Get_ok` and `Add_ok` say what each call returns. They use the three standard axioms, and no `sorry`.
 
-The copy itself is not here, because it is code of the library (MPL-2.0). The list above says how to make it.
+Not proved yet, of the theorems of [#1847](https://github.com/kitproj/go2lean/issues/1847): `Remove`, `RemoveOldest`, `GetOldest`, `Peek`, `Contains`, `Resize`, `Keys` and `Values`.
 
-The last theorem, `lru_ok`: from `NewLRU(size, nil)`, with `0 < size < 2^62`, each sequence of `Add` and `Get` ends with no panic. The cache then has the pairs that `specRun` gives, which is an LRU cache on a list, and `Len()` is at most `size`. It uses the three standard axioms, and no `sorry`.
+Not in the model: `Purge`, which deletes entries in a `range` over the same map, and the interface `LRUCache`.
 
-Not proved: `Remove`, `RemoveOldest`, `GetOldest`, `Peek`, `Contains` and `Resize`.
+To check it, apply the patch to the two files in a copy of the module, run `go2lean gen ./simplelru` of #1870, put `ring.lean` in `simplelru/`, and check it with `lake env lean simplelru/ring.lean`.

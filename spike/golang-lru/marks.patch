@@ -1,0 +1,56 @@
+--- a/internal/list.go
++++ b/internal/list.go
+@@ -9,0 +10,2 @@
++//
++//lean:heap
+@@ -43,0 +46,2 @@
++//
++//lean:heap
+--- a/simplelru/lru.go
++++ b/simplelru/lru.go
+@@ -23,0 +24,2 @@
++//
++//lean:may_panic
+@@ -49,0 +52,2 @@
++//
++//lean:may_panic
+@@ -70,0 +75,2 @@
++//
++//lean:may_panic
+@@ -80,0 +87,2 @@
++//
++//lean:may_panic
+@@ -87,0 +96,2 @@
++//
++//lean:may_panic
+@@ -97,0 +108,2 @@
++//
++//lean:may_panic
+@@ -106,0 +119,2 @@
++//
++//lean:may_panic
+@@ -115,0 +130,2 @@
++//
++//lean:may_panic
+@@ -123,0 +140,2 @@
++//
++//lean:may_panic
+@@ -126,0 +145 @@
++	//lean:decreases len(keys) - i
+@@ -134,0 +154,2 @@
++//
++//lean:may_panic
+@@ -137,0 +159 @@
++	//lean:decreases len(values) - i
+@@ -145,0 +168,2 @@
++//
++//lean:may_panic
+@@ -150,0 +175,2 @@
++//
++//lean:may_panic
+@@ -163,0 +190,2 @@
++//
++//lean:may_panic
+@@ -170,0 +199,2 @@
++//
++//lean:may_panic
