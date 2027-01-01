@@ -53,7 +53,7 @@ Library code with no model: 13, at 23 places
        no issue: search https://github.com/kitproj/go2lean/issues?q=time.Timer or open https://github.com/kitproj/go2lean/issues/new?title=Model+for+time.Timer
        at: inside.go:20:2
 
-Unsupported constructs: 54, at 94 places
+Unsupported constructs: 52, at 92 places
 
    12  channels
        at: inside.go:19:1, inside.go:21:2, inside.go:29:14, inside.go:31:7, inside.go:58:1 and 7 more
@@ -155,12 +155,6 @@ Unsupported constructs: 54, at 94 places
 
     1  a call of strings.ToTitle in a concurrent program
        at: system.go:103:12
-
-    1  a call of time.After in a concurrent program
-       at: inside.go:108:10
-
-    1  a call of time.Sleep in a concurrent program
-       at: inside.go:98:3
 
     1  a call of time.Unix in a concurrent program
        at: system.go:33:2

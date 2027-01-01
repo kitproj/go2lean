@@ -34,6 +34,7 @@ type depModel struct {
 	// those that can reach assembly with a //lean:reads line.
 	capTaint, capHidden, readTaint map[string]bool
 	anyMaps                        map[string]bool // see Result.anyMaps
+	dispatched                     map[string]bool // see Result.dispatched
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
@@ -63,6 +64,10 @@ type depModel struct {
 	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
+	// copies are the packages whose nodes the model of this one has a copy of (copynodes.go).
+	copies []string
+	// world is what checkNodeCopies has to know of the package, or nil if go2lean cannot read it.
+	world *nodeWorld
 	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
 	// are not known.
 	ifaceParams, boxedParams map[string]bool
@@ -494,6 +499,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	if err != nil {
 		return fail(err)
 	}
+	m.world = dt.nodeWorldOf()
 	if opts.source {
 		// No model has code of another module (missing.go), but fmt can call
 		// its String and Error methods.
@@ -564,6 +570,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		m.marked[tn.Name()] = true
 	}
 	m.argStructs = dt.argStructs()
+	m.copies = dt.copies.from
 	m.nodeConversions = map[string]bool{}
 	for tn := range dt.nodeConversions {
 		m.nodeConversions[typeKey(tn)] = true
@@ -590,7 +597,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
-	m.anyMaps, m.omitted = res.anyMaps, dt.omitted
+	m.anyMaps, m.omitted, m.dispatched = res.anyMaps, dt.omitted, res.dispatched
 	m.stopTaint, m.orderTaint = res.stopTaint, res.orderTaint
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
