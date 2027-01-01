@@ -8,23 +8,23 @@ set_option linter.unusedVariables false
 namespace main
 
 /-- `var base` (no function changes it) -/
-def base : Int64 :=
+@[go_simp] def base : Int64 :=
   10
 
 /-- `var derived` (no function changes it) -/
-def derived : Int64 :=
+@[go_simp] def derived : Int64 :=
   base + (1 : Int64)
 
 /-- `var first` (no function changes it) -/
-def first : Int64 :=
+@[go_simp] def first : Int64 :=
   5
 
 /-- `var second` (no function changes it) -/
-def second : Int64 :=
+@[go_simp] def second : Int64 :=
   first + (1 : Int64)
 
 /-- `var third` (no function changes it) -/
-def third : Int64 :=
+@[go_simp] def third : Int64 :=
   second * (2 : Int64)
 
 /-- `var table` (no function changes it) -/

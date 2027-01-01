@@ -341,8 +341,10 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			b.WriteString("set_option maxRecDepth 20000 in\n")
 		}
 		fmt.Fprintf(&b, "/-- `var %s` (no function changes it) -/\n", n.Name)
-		if t.aliases[obj] != "" {
-			b.WriteString("@[go_simp] ") // as the sentinel that it names
+		if t.aliases[obj] != "" || unfoldsVar(obj.Type()) {
+			// A proof can need the value, here or in another package: a sentinel,
+			// as the one that it names, and a number, a string or a bool.
+			b.WriteString("@[go_simp] ")
 		}
 		fmt.Fprintf(&b, "def %s : %s :=\n  %s\n", leanName(n.Name), t.leanType(obj.Type(), n), strip(f.valueAs(value, obj.Type())))
 		if a, ok := obj.Type().Underlying().(*types.Array); ok {
@@ -507,4 +509,21 @@ func plainData(t *translator, ty types.Type, depth int) bool {
 		return true
 	}
 	return false
+}
+
+// unfoldsVar tells if the proofs unfold a constant variable of type ty by themselves: one of
+// a basic type, or a struct with only fields of basic types. The value of another type can be
+// a long table.
+func unfoldsVar(ty types.Type) bool {
+	basic := func(ty types.Type) bool { _, ok := ty.Underlying().(*types.Basic); return ok }
+	st, ok := ty.Underlying().(*types.Struct)
+	if !ok {
+		return basic(ty)
+	}
+	for f := range st.Fields() {
+		if !basic(f.Type()) {
+			return false
+		}
+	}
+	return true
 }
