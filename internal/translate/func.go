@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kitproj/go2lean/internal/stringslicesort"
 )
 
 // funcCtx is the state of the translation of one function.
@@ -844,10 +846,16 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		t.unsupported(s, "defer of a method of a type that has no name")
 		return
 	}
+	if it := t.depIfaceCall(call); it != nil && !t.checkDispatched(call, it, fn) {
+		return
+	}
 	if !t.checkGenericCall(call, fn) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if name := t.dispatchName(call, fn); name != "" {
+		term = name
+	}
 	if suffix := t.callInstance(call, fn); suffix != "" {
 		term += "_" + suffix // an instance of a function with union constraints
 	}
@@ -870,7 +878,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 	}
 	// Go needs the receiver at the defer statement, after the arguments, and not when the
 	// call runs (issue #1840): the method of an interface, and the value behind a pointer.
-	if it, _ := t.ifaceCall(call); it != nil {
+	if it, _ := t.ifaceCall(call); it != nil || t.depIfaceCall(call) != nil {
 		f.line(ind, "if "+args[0]+".isNil then")
 		f.line(ind+1, `throw (.panic "invalid memory address or nil pointer dereference")`)
 	} else if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Signature().Recv() != nil &&
@@ -1725,6 +1733,10 @@ func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
 	kw := "let"
 	if f.mut[obj] {
 		kw = "let mut"
+	}
+	if f.fd != nil && stringslicesort.Local(f.fd, obj, f.t.info) {
+		f.line(ind, fmt.Sprintf("%s %s : Slice GoString := %s", kw, n, strip(value)))
+		return
 	}
 	// Only a checked FuncForPC local can hold this read-only handle.
 	if f.runtimeFuncObject(obj) {

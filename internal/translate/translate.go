@@ -272,6 +272,8 @@ type Result struct {
 	capTaint, capHidden, readTaint map[string]bool
 	// anyMaps gives the functions that can reach an operation on a map[any]V (anymap.go).
 	anyMaps map[string]bool
+	// dispatched gives the methods of interfaces that the model has, as T.M (iface.go).
+	dispatched map[string]bool
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
@@ -704,6 +706,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	t.rewriteAliases()
 	// A range over slices.All(s) and the like is the loop over s (seqrange.go).
 	t.rewriteSeqRanges()
+	t.rewriteDepFuncs()
 	return t, nil
 }
 
@@ -1291,6 +1294,7 @@ var stdModels = map[string]stdModel{
 	"strconv.Unquote":                  {lean: "Std.strconvUnquote"},
 	"strconv.UnquoteChar":              {lean: "Std.strconvUnquoteChar"},
 	"strconv.CanBackquote":             {lean: "Std.strconvCanBackquote"},
+	"sort.StringSlice.Sort":            {lean: "Std.slicesSort", inout: []int{0}},
 	"sort.Strings":                     {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Sort":                      {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Contains":                  {lean: "Std.slicesContains"},
@@ -2692,7 +2696,7 @@ func (t *translator) run() (*Result, error) {
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()
 	t.capTainted()
-	res.anyMaps = taintNames(t.anyMapUsers())
+	res.anyMaps, res.dispatched = taintNames(t.anyMapUsers()), t.dispatched
 	res.capTaint, res.capHidden, res.readTaint = taintNames(t.capTaint), taintNames(t.capHidden), taintNames(t.readTaint)
 	t.sortTainted()
 	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
