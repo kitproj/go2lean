@@ -280,12 +280,12 @@ func openPlace(ty types.Type) bool {
 }
 
 // stdPutsText tells if the method fn of the standard library can put a string, or a value with one,
-// in its receiver. Those that write it to a file or a log do not.
+// in its receiver. Those that write it to a file or a log do not, and ReadFrom reads only bytes.
 func stdPutsText(fn *types.Func) bool {
 	if fn.Pkg() == nil || !isStdPath(fn.Pkg().Path()) || fn.Pkg().Path() == "regexp" {
 		return false
 	}
-	for _, name := range []string{"Write", "Print", "Fatal", "Panic", "Output", "Log", "Debug", "Info", "Warn", "Error"} {
+	for _, name := range []string{"Write", "Read", "Print", "Fatal", "Panic", "Output", "Log", "Debug", "Info", "Warn", "Error"} {
 		if strings.HasPrefix(fn.Name(), name) {
 			return false
 		}
