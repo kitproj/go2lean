@@ -793,11 +793,38 @@ func (f *funcCtx) call(c *ast.CallExpr) val {
 	return v
 }
 
+// multiArgWhat is the reason of a call that multiArg finds.
+const multiArgWhat = "f(g()) with a multi-value g"
+
+// multiArg tells if c is f(g()) where g has more than one result, which Go
+// gives to f as its arguments: c has one argument, and the model would give f
+// one tuple (issue #817), or read an argument that is not there (issue #815).
+// A print function with no format and no writer is not one: nothing reads its
+// text, so its model takes the results as one opaque argument.
+func (t *translator) multiArg(c *ast.CallExpr) bool {
+	if len(c.Args) != 1 {
+		return false
+	}
+	if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); !ok || tup.Len() < 2 {
+		return false
+	}
+	if fn := t.callee(c); fn != nil && fn.Pkg() != nil && (fn.Pkg().Path() == "fmt" || fn.Pkg().Path() == "log") {
+		switch fn.Name() {
+		case "Print", "Println", "Fatal", "Fatalln", "Panic", "Panicln":
+			return false
+		}
+	}
+	return true
+}
+
 // callValue is call without the unknown state after a call of outsideCalls.
 func (f *funcCtx) callValue(c *ast.CallExpr) val {
 	t := f.t
 	if tv := t.info.Types[c.Fun]; tv.IsType() {
 		return val{s: f.conversion(c, tv.Type)}
+	}
+	if t.multiArg(c) {
+		return val{s: t.unsupported(c, multiArgWhat)}
 	}
 	if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
 		if b, ok := t.info.Uses[id].(*types.Builtin); ok {
@@ -975,6 +1002,9 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 
 // callTerm translates a call of a function in the package to a GoM term.
 func (f *funcCtx) callTerm(c *ast.CallExpr) string {
+	if f.t.multiArg(c) {
+		return f.t.unsupported(c, multiArgWhat) // x, y := f(g()) does not pass callValue
+	}
 	if !f.t.outsideCalls[c] {
 		return f.seenTerm(c)
 	}
@@ -1093,11 +1123,6 @@ func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 		}
 		s += " " + atom(recv)
 	}
-	if len(c.Args) == 1 {
-		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
-			return t.unsupported(c, "f(g()) with a multi-value g")
-		}
-	}
 	term := f.liftInstance(c, fn, f.liftPackage(c, fn, s+f.callArgs(c, fn.Type().(*types.Signature), nil)))
 	return f.dropPacked(term, c, fn)
 }
@@ -1132,6 +1157,7 @@ func (f *funcCtx) dropPacked(term string, c *ast.CallExpr, fn *types.Func) strin
 // with s...: then that slice is the parameter. subst, if not nil, gives the
 // type of a parameter in an instance of a generic function.
 func (f *funcCtx) callArgs(c *ast.CallExpr, sig *types.Signature, subst func(types.Type) types.Type) string {
+	f.t.checkPromotedCall(c)
 	t := f.t
 	params := sig.Params()
 	ptype := func(i int) types.Type {
@@ -1207,11 +1233,6 @@ func (f *funcCtx) stdCall(s string, m stdModel, c *ast.CallExpr) string {
 		return t.unsupported(c, "this call")
 	}
 	params := sig.Params()
-	if len(c.Args) == 1 {
-		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
-			return t.unsupported(c, "f(g()) with a multi-value g")
-		}
-	}
 	n := len(c.Args)
 	if m.variadic {
 		n = params.Len() - 1

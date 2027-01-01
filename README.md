@@ -213,7 +213,7 @@ What go2lean supports in each area of the [table](#what-it-supports-and-what-is-
 
 Supported:
 
-- integers, booleans, strings, structs (also an embedded one with no methods), arrays, slices (with `clear`), maps
+- integers, booleans, strings, structs (also an embedded one with no methods, and an embedded pointer), arrays, slices (with `clear`), maps
 
 - `if`/`switch`/`for`/`range`
 
@@ -245,7 +245,7 @@ Still to do:
 
 - `fallthrough` and a `break` in a `switch` with other code of the case after it ([the list](docs/subset.md#not-yet))
 
-- embedded pointers and embedded types with methods, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
+- embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
 - `defer` of a function literal or of a function value
 
@@ -279,7 +279,7 @@ Supported:
 
 - `errors.Is`/`As`/`Join`/`Unwrap`
 
-- local struct and named string error types
+- local struct and named string error types, also with an embedded `error`
 
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
@@ -396,6 +396,8 @@ Still to do:
 ### Concurrency
 
 Supported:
+
+- direct calls of a local closure (`f := func() { … }`, then `f()`) with shared captures
 
 - goroutines, `go func() { … }()`, channels, `select`, `switch`, calls of functions and methods, also in an expression
 
@@ -595,7 +597,7 @@ Supported:
 
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 
-- the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), and its other constant package-level variables in the model (a proof that needs their values is by hand)
+- the sentinels of another package (`errors.Is(err, a.ErrX)`, `err == a.ErrX`), also through a variable whose value is another sentinel (`var ErrEOF = io.EOF`), and its other constant package-level variables in the model (a proof that needs their values is by hand)
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
@@ -616,8 +618,6 @@ Still to do:
 - `go_verify` that unfolds the constant variables of another package
 
 - a package-level variable that holds a function of the package (an error)
-
-- an error variable of another package whose value is another sentinel, which rejects its whole package ([#784](https://github.com/kitproj/go2lean/issues/784))
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
 
