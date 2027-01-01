@@ -20,6 +20,9 @@
 //     and the constants that it uses, and of these functions is one of the area
 //     (areaPlace), so nothing else stops it.
 //
+// A function that is called only through an interface (Less, for sort.Sort) is missed, so
+// some functions that pass are not in the model: 2 of 738 on 1 January 2027.
+//
 // The share is passes / (passes + stopped). A function with a place of another
 // area (a library call with no model, an interface, a type of another module, a loop
 // with no //lean:decreases) is in neither: it says nothing about pointers. So it
