@@ -2779,6 +2779,7 @@ The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that t
 See `examples/stack` and `spike/heap`.
 
 **Proofs.** `go_verify_heap` is the default proof of a function that uses the heap.
+Two pointers of a contract can be one node, and the proof looks at both cases: after `a.v = 1; b.v = 2` it shows `b.v == 2 && (a == b || a.v == 1)`, and not `a.v == 1`. Say `a != b` in the `//lean:requires` if the function needs two nodes.
 In a proof by hand, `go_mem` puts each verification condition in a form for the next steps: it substitutes the heap at the call and the addresses that two loads of one pointer give, names the facts (`hF`: the postcondition of the call of `F`; `hif`: a branch condition; `hsome`: the address of a pointer; `h1`, `h2`: the heaps after the calls), and closes a path whose small facts contradict each other (a branch whose condition is false).
 `go_spec F.correct` makes the form of the contract that `vcgen` uses at a call of `F`.
 
@@ -2806,6 +2807,7 @@ The translator rejects (issue #90):
 Go first reads the pointers and the indexes of the targets and the values, and then writes from left to right. A write that panics leaves the writes before it.
 go2lean rewrites the statement to this: `p := e.prev; p_1 := e.next; v := e.next; v_1 := e.prev; p.next = v; p_1.prev = v_1`.
 So the rules of a single assignment hold for each value: two nodes cannot change their slices or maps (`a.xs, b.xs = b.xs, a.xs`).
+A new slice or map whose elements read a node is an error here (`n.v, n.xs = 1, []int{m.v, 2}`): its value goes to a variable first, and a node takes only a new one. Write it as an assignment of its own, before the others.
 
 **A function value of the caller (issue #1566).** A function that uses the state can call a function value that go2lean does not see: `t.less(k, n.Key)`, or `visit(n)` for a parameter `visit`.
 The function can read and write all of the state, so the result and all of the state are unknown after the call, as after a method of a caller's `error` (see "Where the state is unknown"): the model is `Heap.outsideResult Mem.unknown (…)`.

@@ -370,7 +370,7 @@ Supported:
 
 - maps of slices and maps of maps
 
-- heap for `//lean:heap` types with frames and `old()`
+- heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
 
 - an assignment of two or more values to `//lean:heap` nodes (`e.prev.next, e.next.prev = e.next, e.prev`, [the rules](docs/subset.md))
 
