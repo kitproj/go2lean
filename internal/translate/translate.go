@@ -1972,7 +1972,7 @@ var leanMadeNames = map[string]bool{
 //     structure and an inductive type (leanMadeNames);
 //   - for an interface, the case nil and the function isNil of its sum type
 //     (interfaceDecl);
-//   - for a struct with one field that points to itself, chainLength,
+//   - for a struct with a field that points to itself, chainLength,
 //     chainLength_none and chainLength_some (structDecl);
 //   - for a struct that is an error, errType_ok, errType_name, errType_error and
 //     errType_unwrap (errTypeInstance).
@@ -1980,7 +1980,7 @@ var leanMadeNames = map[string]bool{
 // It does not depend on the package that translates the type, so a call
 // of a method of another package of the program has the same name.
 func madeName(named *types.Named, name string) bool {
-	switch u := named.Underlying().(type) {
+	switch named.Underlying().(type) {
 	case *types.Interface:
 		return leanMadeNames[name] || leanNumbered(name) || name == "nil" || name == "isNil"
 	case *types.Struct:
@@ -1991,13 +1991,7 @@ func madeName(named *types.Named, name string) bool {
 		case "anyForm":
 			return true
 		case "chainLength", "chainLength_none", "chainLength_some":
-			self := 0
-			for i := 0; i < u.NumFields(); i++ {
-				if p, ok := u.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), named) {
-					self++
-				}
-			}
-			return self == 1
+			return len(selfPointers(named)) > 0
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -2998,11 +2992,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	// Lean cannot derive DecidableEq for a structure that contains itself,
 	// or for one that contains such a structure.
-	selfPtr := []string{}
-	for i := 0; i < st.NumFields() && heapNamed(obj.Type()) == nil; i++ {
-		if p, ok := st.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), obj.Type()) {
-			selfPtr = append(selfPtr, st.Field(i).Name())
-		}
+	var selfPtr []string
+	if heapNamed(obj.Type()) == nil {
+		selfPtr = selfPointers(obj.Type().(*types.Named))
 	}
 	var derives []string
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
@@ -3042,15 +3034,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		}
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
-	if len(selfPtr) == 1 {
-		// The contract built-in length(p): the number of nodes in the chain.
-		n, f := leanName(s.Name.Name), leanName(selfPtr[0])
-		fmt.Fprintf(&b, "\n/-- The number of nodes in the chain from `p`, along `%s`: `length(p)` in a contract. -/\n", selfPtr[0])
-		fmt.Fprintf(&b, "def %s.chainLength : Option %s → Nat\n  | none => 0\n  | some n => %s.chainLength n.%s + 1\n", n, n, n, f)
-		b.WriteString("termination_by p => sizeOf p\ndecreasing_by cases n; simp; omega\n")
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_none : %s.chainLength none = 0 := by\n  rw [%s.chainLength]\n", n, n, n)
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some (n : %s) :\n    %s.chainLength (some n) = %s.chainLength n.%s + 1 := by\n  rw [%s.chainLength]\n", n, n, n, n, f, n)
-	}
+	b.WriteString(t.chainLength(obj, selfPtr, tparams))
 	return b.String()
 }
 
