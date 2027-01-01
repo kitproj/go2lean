@@ -517,9 +517,9 @@ func (t *translator) givesTextTo(path string, holds func(types.Type) bool) bool 
 			}
 			// A result can be a place for the string: *h.P() = s, h.L()[0] = s.
 			if c := calledIn(stack, id); c != nil {
-				found = t.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, openPlace)
+				found = t.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, true)
 			} else {
-				found = openPlace(o.Signature().Results())
+				found = openPlace(o.Signature().Results(), true)
 			}
 		}
 	})

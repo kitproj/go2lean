@@ -140,7 +140,7 @@ func (t *translator) stdTextPut(o types.Object) string {
 				}
 				switch x := x.(type) {
 				case *types.Var:
-					found = it.opensPlace(stack, id, openPlace)
+					found = it.opensPlace(stack, id, false)
 				case *types.Func:
 					c := calledIn(stack, id)
 					// A call with constants only puts no such string.
@@ -148,7 +148,7 @@ func (t *translator) stdTextPut(o types.Object) string {
 						params := x.Signature().Params()
 						return it.info.Types[a].Value == nil && (holds(it.typeOf(a)) || holds(params.At(min(slices.Index(c.Args, a), params.Len()-1)).Type()))
 					}) ||
-						holds(x.Signature().Results()) && it.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, openPlace)
+						holds(x.Signature().Results()) && it.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, false)
 				}
 			})
 			return found
@@ -231,7 +231,8 @@ func callDepth(stack []ast.Node, c *ast.CallExpr) int {
 // openPlace tells if code that has a value of type ty can write a string, or a value with one, in
 // memory that other code has: in a slice, a map, a channel, behind a pointer, or through a function.
 // Nobody can write a field of the library that is not exported, such as the name in an *os.File.
-func openPlace(ty types.Type) bool {
+// If iface is true, an interface counts too, as its value can have such a place, but not an error.
+func openPlace(ty types.Type, iface bool) bool {
 	seen := map[types.Type]bool{}
 	var open func(ty types.Type, mem bool) bool
 	open = func(ty types.Type, mem bool) bool {
@@ -270,13 +271,46 @@ func openPlace(ty types.Type) bool {
 				}
 			}
 		case *types.Signature:
-			return holdsText(u.Params())
+			return holdsText(u.Params()) || open(u.Results(), mem)
 		case *types.Interface:
-			return mem // a place for a value with any method
+			return mem || iface && !isError(ty) // mem: a place for a value with any method
+		case *types.Tuple:
+			return slices.ContainsFunc(slices.Collect(u.Variables()), func(v *types.Var) bool { return open(v.Type(), mem) })
 		}
 		return false
 	}
 	return open(ty, false)
+}
+
+// typesOf gives the types of a tuple, or ty.
+func typesOf(ty types.Type) []types.Type {
+	tup, ok := ty.(*types.Tuple)
+	if !ok {
+		return []types.Type{ty}
+	}
+	var out []types.Type
+	for v := range tup.Variables() {
+		out = append(out, v.Type())
+	}
+	return out
+}
+
+// assertsError tells if the package gets the value in an error, with a type assertion, a switch on
+// the type or a function of package errors: it can then write a field of it.
+func (t *translator) assertsError() bool {
+	return slices.ContainsFunc(t.files, func(f *ast.File) (found bool) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.TypeAssertExpr:
+				found = found || types.IsInterface(t.typeOf(n.X))
+			case *ast.Ident:
+				fn, ok := t.info.Uses[n].(*types.Func)
+				found = found || ok && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && strings.HasPrefix(fn.Name(), "As")
+			}
+			return !found
+		})
+		return found
+	})
 }
 
 // stdPutsText tells if the method fn of the standard library can put a string, or a value with one,
@@ -290,7 +324,12 @@ func stdPutsText(fn *types.Func) bool {
 			return false
 		}
 	}
-	return slices.ContainsFunc(slices.Collect(fn.Signature().Params().Variables()), func(v *types.Var) bool {
+	return takesText(fn)
+}
+
+// takesText tells if a parameter of fn can have a string.
+func takesText(fn *types.Func) bool {
+	return fn != nil && slices.ContainsFunc(slices.Collect(fn.Signature().Params().Variables()), func(v *types.Var) bool {
 		n := namedOf(v.Type())
 		if n != nil && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time" {
 			return false // SetDeadline
@@ -301,8 +340,11 @@ func stdPutsText(fn *types.Func) bool {
 
 // opensPlace tells if the code around e, an expression with the nodes of stack around it, can write
 // a place in the value of e: it writes one, or gives the value or its address to other code or to a
-// variable, and open tells that a value of its type has such a place.
-func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Type) bool) bool {
+// variable, and openPlace tells that a value of its type has such a place.
+func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, iface bool) bool {
+	open := func(ty types.Type) bool {
+		return openPlace(ty, iface) || iface && ty != nil && slices.ContainsFunc(typesOf(ty), isError) && t.assertsError()
+	}
 	cur := e
 	for i := len(stack) - 1; i >= 0; i-- {
 		switch p := stack[i].(type) {
@@ -315,7 +357,8 @@ func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Ty
 				if s := t.info.Selections[p]; s == nil || s.Kind() != types.FieldVal {
 					// A method of this module is a use of its own.
 					fn, _ := t.info.Uses[p.Sel].(*types.Func)
-					if fn == nil || !stdPutsText(fn) {
+					hidden := iface && types.IsInterface(t.typeOf(cur)) && takesText(fn) // a method of any type
+					if fn == nil || !hidden && !stdPutsText(fn) {
 						return false
 					}
 					c := calledIn(stack[:i+1], p.Sel)
@@ -333,13 +376,24 @@ func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Ty
 				return false
 			}
 			cur = p
+		case *ast.TypeAssertExpr:
+			if p.Type == nil {
+				return true // a switch on the type
+			}
+			cur = p
 		case *ast.AssignStmt:
-			return slices.ContainsFunc(p.Lhs, func(l ast.Expr) bool { return l == cur }) || open(t.typeOf(cur))
+			if slices.Contains(p.Lhs, cur) {
+				return holdsText(t.typeOf(cur))
+			}
+			return open(t.typeOf(cur))
 		case *ast.SendStmt:
 			return open(t.typeOf(cur))
 		case *ast.UnaryExpr:
 			return p.Op == token.AND || open(t.typeOf(p))
 		case *ast.RangeStmt:
+			if _, ok := t.typeOf(cur).Underlying().(*types.Signature); ok {
+				return true
+			}
 			return p.X != cur || open(elemOf(t.typeOf(cur)))
 		case *ast.CallExpr:
 			if p.Fun == cur {
@@ -351,10 +405,10 @@ func (t *translator) opensPlace(stack []ast.Node, e ast.Expr, open func(types.Ty
 				}
 			}
 			return open(t.typeOf(cur))
-		case *ast.ReturnStmt, *ast.ValueSpec, *ast.CompositeLit, *ast.KeyValueExpr:
-			return open(t.typeOf(cur))
-		default:
+		case *ast.BinaryExpr, *ast.ExprStmt, *ast.IfStmt, *ast.ForStmt, *ast.SwitchStmt, *ast.CaseClause, *ast.IncDecStmt, *ast.GoStmt, *ast.DeferStmt:
 			return false
+		default:
+			return open(t.typeOf(cur))
 		}
 	}
 	return false
