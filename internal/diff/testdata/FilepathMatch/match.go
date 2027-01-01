@@ -1,6 +1,9 @@
-package filepathmatch
+package FilepathMatch
 
-import "path/filepath"
+import (
+	"errors"
+	"path/filepath"
+)
 
 func Match(pattern, name string) (bool, bool, string) {
 	ok, err := filepath.Match(pattern, name)
@@ -15,4 +18,14 @@ func BadPattern(s string) bool {
 		return !ok
 	}
 	return false
+}
+
+// The generated namespace also contains FilepathMatch.errBadPattern.
+var errBadPattern = errors.New("fake")
+
+func Message(local bool) string {
+	if local {
+		return errBadPattern.Error()
+	}
+	return filepath.ErrBadPattern.Error()
 }

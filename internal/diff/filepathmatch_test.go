@@ -12,11 +12,11 @@ func TestFilepathMatch(t *testing.T) {
 		t.Skip("Unix paths only")
 	}
 	const cases = 40
-	r, err := Run(filepath.Join("testdata", "filepathmatch"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	r, err := Run(filepath.Join("testdata", "FilepathMatch"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Calls != 2*cases || len(r.Skipped) != 0 || len(r.Unknown) != 0 || len(r.Mismatches) != 0 {
+	if r.Calls != 3*cases || len(r.Skipped) != 0 || len(r.Unknown) != 0 || len(r.Mismatches) != 0 {
 		t.Fatalf("%d calls, skipped %v, unknown %v, mismatches %v", r.Calls, r.Skipped, r.Unknown, r.Mismatches)
 	}
 }

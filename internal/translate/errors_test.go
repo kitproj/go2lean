@@ -94,7 +94,7 @@ func TestStdSentinels(t *testing.T) {
 		if m[1] != g.Error() {
 			t.Errorf("%s: Lean text %q, Go text %q", key, m[1], g.Error())
 		}
-		name := ss.lean[strings.Index(ss.lean, ".")+1:]
+		name := ss.lean[strings.LastIndex(ss.lean, ".")+1:]
 		if !strings.Contains(src, "def "+name+" ") && !strings.Contains(src, "def "+name+"\n") {
 			t.Errorf("%s: no Lean definition %s", key, ss.lean)
 		}
