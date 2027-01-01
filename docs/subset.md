@@ -1499,7 +1499,7 @@ A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of
 A recursion down a tree can use a field of the node, and one along a list can use its length:
 
 ```go
-//lean:requires lower()
+//lean:requires p.isTree()
 //lean:decreases p.Height
 func (p *Node) Find(v int) (*Node, bool)
 
@@ -1510,6 +1510,7 @@ func Double(p *Item) int // calls Double(p.Next)
 - The measure of a call is that of the state just before the call, and it must be less than that of the function at its own call.
   So a write before the call counts (`calls--` with the measure `calls`).
 - The code can have a cycle of nodes, where such a recursion does not end. The proof excludes it: say in the `//lean:requires` lines what makes the measure smaller, for example with a `//lean:def` function that says that each child has a smaller `Height`.
+  Say it of the nodes that `p` reaches, and not of each address: an address with no node reads as the zero value, so a condition on all of them can be false in each heap, and the contract says nothing then. A caller that has to prove the condition shows that it can be true.
   A number of levels, `d` in `Insert(p.L, v, d-1)`, needs no such condition.
 - `length(p)` follows the one field `f` that the recursive calls pass (`F(p.f)`). With two of them (`p.L` and `p.R`), it is an error.
 

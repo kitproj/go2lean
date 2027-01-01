@@ -62,9 +62,12 @@ instance : HasStore Mem Branch := ⟨Mem.heapBranch, fun h s => { h with heapBra
 @[simp, go_simp, heap_simp] theorem Mem.setStore_Branch (h : Mem) (s : Store Branch) :
     HasStore.setStore h s = { h with heapBranch := s } := rfl
 
-/-- `func lower() bool` (tree.go:15), a definition for contracts (`//lean:def`). -/
-def lower (h : Mem) : Prop :=
-  ∀ r, (Heap.at! h (h.heapBranch.read r).L).Height.toInt.toNat < (h.heapBranch.read r).Height.toInt.toNat ∧ (Heap.at! h (h.heapBranch.read r).R).Height.toInt.toNat < (h.heapBranch.read r).Height.toInt.toNat
+/-- `func (p *Branch) isTree() bool` (tree.go:19), a definition for contracts (`//lean:def`). -/
+def Branch.isTree (h : Mem) (p : (Option (Ref Branch))) : Prop :=
+  ∃ S : Ref Branch → Prop, (∀ r, p = some r → S r) ∧
+    ∀ r, S r → 0 < (h.heapBranch.read r).Height.toInt ∧
+      ∀ c, (h.heapBranch.read r).L = some c ∨ (h.heapBranch.read r).R = some c →
+        S c ∧ (h.heapBranch.read c).Height.toInt < (h.heapBranch.read r).Height.toInt
 
 /-- The `//lean:decreases` measure of `Gcd`. -/
 @[go_simp] abbrev Gcd.measure (a : Int64) (b : Int64) : Nat := b.toInt.toNat
@@ -372,7 +375,7 @@ opaque Branch.Find.notDecreasing (p : (Option (Ref Branch))) (v : Int64) : (Heap
 @[spec] theorem Branch.Find.notDecreasing_spec (p : (Option (Ref Branch))) (v : Int64) :
     ⦃ fun _ => False ⦄ Branch.Find.notDecreasing p v ⦃ fun _ _ => False ⦄ := ⟨fun _ h => h.elim⟩
 
-/-- `func (p *Branch) Find(v int) (result *Branch, ok bool)` (tree.go:23) -/
+/-- `func (p *Branch) Find(v int) (result *Branch, ok bool)` (tree.go:27) -/
 def Branch.Find (p : (Option (Ref Branch))) (v : Int64) : (HeapM Mem) ((Option (Ref Branch)) × Bool) := fun rec_h => (do
   let mut result : (Option (Ref Branch)) := none
   let mut ok : Bool := false
@@ -390,7 +393,7 @@ decreasing_by all_goals exact rec_lt
 /-- The contract of `Find`. -/
 abbrev Branch.Find.spec : Prop :=
   ∀ (p : (Option (Ref Branch))) (v : Int64) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ (lower h) ⦄ Branch.Find p v
+    ⦃ fun h => h = h0 ∧ (Branch.isTree h p) ⦄ Branch.Find p v
     ⦃ fun (result, ok) h => (((ok = true) ↔ (result ≠ none)) ∧ ((ok = true) → (((Heap.at! h result).Val.toInt) = v.toInt))) ∧
         (h.world = h0.world) ∧
         (h.heapBranch = h0.heapBranch) ∧
@@ -399,10 +402,26 @@ abbrev Branch.Find.spec : Prop :=
 /-- The contract of `Find` for the calls with a measure less than `bound`: a proof goes by induction on it. -/
 abbrev Branch.Find.specBelow (bound : Nat) : Prop :=
   ∀ (p : (Option (Ref Branch))) (v : Int64) (h0 : Mem), Branch.Find.measure p v h0 < bound →
-    ⦃ fun h => h = h0 ∧ (lower h) ⦄ Branch.Find p v
+    ⦃ fun h => h = h0 ∧ (Branch.isTree h p) ⦄ Branch.Find p v
     ⦃ fun (result, ok) h => (((ok = true) ↔ (result ≠ none)) ∧ ((ok = true) → (((Heap.at! h result).Val.toInt) = v.toInt))) ∧
         (h.world = h0.world) ∧
         (h.heapBranch = h0.heapBranch) ∧
+        (h.calls = h0.calls) ⦄
+
+/-- `func FindNew(a int, b int, v int) bool` (tree.go:43) -/
+def FindNew (a : Int64) (b : Int64) (v : Int64) : (HeapM Mem) Bool := do
+  let l : (Option (Ref Branch)) := (← Heap.new ({ Val := b, Height := 1 } : Branch))
+  let p : (Option (Ref Branch)) := (← Heap.new ({ Val := a, Height := 2, L := l } : Branch))
+  let r ← Branch.Find p v
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `FindNew`. -/
+abbrev FindNew.spec : Prop :=
+  ∀ (a : Int64) (b : Int64) (v : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ FindNew a b v
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ∧
         (h.calls = h0.calls) ⦄
 
 /-- The `//lean:decreases` measure of `Insert`. -/
@@ -416,7 +435,7 @@ opaque Insert.notDecreasing (p : (Option (Ref Branch))) (v : Int64) (d : Int64) 
 @[spec] theorem Insert.notDecreasing_spec (p : (Option (Ref Branch))) (v : Int64) (d : Int64) :
     ⦃ fun _ => False ⦄ Insert.notDecreasing p v d ⦃ fun _ _ => False ⦄ := ⟨fun _ h => h.elim⟩
 
-/-- `func Insert(p *Branch, v int, d int) *Branch` (tree.go:42) -/
+/-- `func Insert(p *Branch, v int, d int) *Branch` (tree.go:56) -/
 def Insert (p : (Option (Ref Branch))) (v : Int64) (d : Int64) : (HeapM Mem) (Option (Ref Branch)) := fun rec_h => (do
   if p.isNone then
     return (← Heap.new ({ Val := v, Height := 1 } : Branch))
@@ -473,7 +492,7 @@ opaque Pong.notDecreasing (n : Int64) : (HeapM Mem) Bool :=
 
 mutual
 
-/-- `func Ping(n int) bool` (tree.go:65) -/
+/-- `func Ping(n int) bool` (tree.go:79) -/
 def Ping (n : Int64) : (HeapM Mem) Bool := fun rec_h => (do
   let v := ((← get).calls) + 1
   modify fun mem => { mem with calls := v }
@@ -484,7 +503,7 @@ def Ping (n : Int64) : (HeapM Mem) Bool := fun rec_h => (do
 termination_by rec_h => Ping.measure n rec_h
 decreasing_by all_goals exact rec_lt
 
-/-- `func Pong(n int) bool` (tree.go:78) -/
+/-- `func Pong(n int) bool` (tree.go:92) -/
 def Pong (n : Int64) : (HeapM Mem) Bool := fun rec_h => (do
   let v := ((← get).calls) + 1
   modify fun mem => { mem with calls := v }

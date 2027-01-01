@@ -162,6 +162,26 @@ theorem Collatz.correct : Collatz.spec := fun n steps =>
   (Collatz.correct_below (Collatz.measure n steps + 1)) n steps (Nat.lt_succ_self _)
 go_spec Collatz.correct
 
+/-- A child of a node of a tree is a tree, and it is lower. -/
+theorem Branch.isTree_child (h : Mem) (r : Ref Branch) (c : Option (Ref Branch))
+    (ht : Branch.isTree h (some r))
+    (hc : c = (h.heapBranch.read r).L ∨ c = (h.heapBranch.read r).R) :
+    Branch.isTree h c ∧
+      (Heap.at! h c).Height.toInt.toNat < (h.heapBranch.read r).Height.toInt.toNat := by
+  obtain ⟨S, hr, hS⟩ := ht
+  have hr := hS r (hr r rfl)
+  cases c with
+  | none =>
+    refine ⟨⟨S, by simp, hS⟩, ?_⟩
+    have : (default : Branch).Height.toInt = 0 := rfl
+    simp only [Heap.at!]
+    omega
+  | some c =>
+    have hc := hr.2 c (by rcases hc with h | h <;> simp [h])
+    refine ⟨⟨S, by simpa using hc.1, hS⟩, ?_⟩
+    simp only [Heap.at!_some, Mem.store_Branch]
+    omega
+
 theorem Branch.Find.correct_below (bound : Nat) : Branch.Find.specBelow bound := by
   induction bound with
   | zero =>
@@ -171,11 +191,43 @@ theorem Branch.Find.correct_below (bound : Nat) : Branch.Find.specBelow bound :=
     refine Heap.recStart (fun h => Branch.Find.eq_def p v h) ?_
     try dsimp only
     simp only [Heap.recur_eq]
-    go_verify_heap [ih, lower]
+    apply Go2Lean.Heap.triple_at
+    intro go_pre
+    vcgen [ih]
+    all_goals go_zeta
+    all_goals go_mem
+    -- The measure and the precondition of the two recursive calls.
+    all_goals try first
+      | exact (Branch.isTree_child h0 _ _ go_pre (.inl rfl)).1
+      | exact (Branch.isTree_child h0 _ _ go_pre (.inr rfl)).1
+      | exact (Branch.isTree_child h0 _ _ go_pre (.inl rfl)).2
+      | exact (Branch.isTree_child h0 _ _ go_pre (.inr rfl)).2
+    all_goals go_vcs
 
 theorem Branch.Find.correct : Branch.Find.spec := fun p v h0 =>
   (Branch.Find.correct_below (Branch.Find.measure p v h0 + 1)) p v h0 (Nat.lt_succ_self _)
 go_spec Branch.Find.correct
+
+theorem FindNew.correct : FindNew.spec := by
+  intro a b v
+  intro h0
+  apply Go2Lean.Heap.triple_at
+  intro go_pre
+  vcgen [FindNew]
+  all_goals go_zeta
+  all_goals go_mem
+  -- The set of the two new nodes.
+  case vc1 =>
+    refine ⟨fun r => r.addr = h0.heapBranch.next ∨ r.addr = h0.heapBranch.next + 1, ?_, ?_⟩
+    · intro r h
+      simp at h
+      simp [← h]
+    · intro r h
+      have h2 : (2 : Int64).toInt = 2 := rfl
+      have h1 : (1 : Int64).toInt = 1 := rfl
+      rcases h with h | h <;> simp_all
+  all_goals go_vcs
+go_spec FindNew.correct
 
 theorem Insert.correct_below (bound : Nat) : Insert.specBelow bound := by
   induction bound with

@@ -239,7 +239,7 @@ Still to do:
 
 - a `//lean:may_block` function in a function literal, a `defer` or a `go` statement, behind an interface, or with recursion ([the rules](docs/subset.md#loops-that-need-not-end))
 
-- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input ([#745](https://github.com/kitproj/go2lean/issues/745))
+- recursion through a function value or an interface method, of generic functions with other type arguments, and in functions that read an input, unless they use the heap or package variables that change ([#745](https://github.com/kitproj/go2lean/issues/745))
 
 - in a contract, `s == nil` for a slice that is a parameter, a field or an element (in the code it is an input, with [exceptions](docs/subset.md))
 

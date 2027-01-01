@@ -28,6 +28,28 @@ func TwoFields(p *Node) int {
 	return TwoFields(p.L) + TwoFields(p.R)
 }
 
+//lean:heap
+type A struct {
+	v    int
+	next *B
+}
+
+//lean:heap
+type B struct {
+	v    int
+	next *A
+}
+
+// TwoTypes follows a list with nodes of two types, which are in two stores.
+//
+//lean:decreases length(p)
+func TwoTypes(p *A, q *B) int {
+	if p == nil || q == nil {
+		return 0
+	}
+	return TwoTypes(q.next, p.next)
+}
+
 // Value uses itself as a function value.
 //
 //lean:decreases n

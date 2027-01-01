@@ -8,15 +8,19 @@ type Branch struct {
 	L, R        *Branch
 }
 
-// lower tells that each child is lower than its parent, so the recursion ends: a cycle has no
-// such heights.
+// isTree tells that p is nil or the root of a tree: there is a set of nodes with p in it, each
+// with a height, and with children that are in the set and lower. So a recursion down the tree
+// ends. A cycle has no such heights.
 //
-//lean:def ∀ r, (Heap.at! h (h.heapBranch.read r).L).Height.toInt.toNat < (h.heapBranch.read r).Height.toInt.toNat ∧ (Heap.at! h (h.heapBranch.read r).R).Height.toInt.toNat < (h.heapBranch.read r).Height.toInt.toNat
-func lower() bool { return true }
+//lean:def ∃ S : Ref Branch → Prop, (∀ r, p = some r → S r) ∧
+//lean:def   ∀ r, S r → 0 < (h.heapBranch.read r).Height.toInt ∧
+//lean:def     ∀ c, (h.heapBranch.read r).L = some c ∨ (h.heapBranch.read r).R = some c →
+//lean:def       S c ∧ (h.heapBranch.read c).Height.toInt < (h.heapBranch.read r).Height.toInt
+func (p *Branch) isTree() bool { return true }
 
 // Find looks for v. The default frame of the contract says that it writes no node.
 //
-//lean:requires lower()
+//lean:requires p.isTree()
 //lean:ensures ok == (result != nil)
 //lean:ensures ok ==> result.Val == v
 //lean:decreases p.Height
@@ -31,6 +35,16 @@ func (p *Branch) Find(v int) (result *Branch, ok bool) {
 		return p.L.Find(v)
 	}
 	return p.R.Find(v)
+}
+
+// FindNew makes a tree with one child, and looks for v. Its proof has to show isTree.
+//
+//lean:ensures true
+func FindNew(a, b, v int) bool {
+	l := &Branch{Val: b, Height: 1}
+	p := &Branch{Val: a, Height: 2, L: l}
+	_, ok := p.Find(v)
+	return ok
 }
 
 // Insert adds v below p, at most d levels down.

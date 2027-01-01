@@ -1002,7 +1002,8 @@ func (f *funcCtx) recField(obj types.Object) string {
 			args = append([]ast.Expr{sel.X}, args...)
 		}
 		for _, a := range args {
-			if x := t.fieldOf(a, obj); x != "" && isHeapPtr(t.typeOf(a)) {
+			// p.f goes to a node of the same store as p.
+			if x := t.fieldOf(a, obj); x != "" && types.Identical(t.typeOf(a), obj.Type()) {
 				found[x] = true
 			}
 		}
