@@ -321,3 +321,17 @@ type RecArg struct{ t Tag[List] }
 type pkgImporter map[string]*types.Package
 
 func (m pkgImporter) Import(path string) (*types.Package, error) { return m[path], nil }
+
+// TestErrVarLate runs a package with package-level variables whose value is an error type of
+// the package (issue #1767).
+func TestErrVarLate(t *testing.T) {
+	t.Parallel()
+	const cases = 8
+	r, err := Run(filepath.Join("testdata", "errvarlate"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Calls < 5*cases || len(r.Mismatches)+len(r.Failed)+len(r.Unknown) != 0 {
+		t.Errorf("errvarlate: expected all calls to agree: %+v", r)
+	}
+}

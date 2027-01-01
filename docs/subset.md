@@ -1138,6 +1138,8 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   The call must be the condition of an `if` (or `!` of it), the only expression of a `case` of a `switch` with no tag (or `!` of it: Go then makes the call only if no earlier case matches), the value of an assignment, a statement, or the value of a `return`, because it writes `v`.
 - **`errors.Unwrap(err)`** and **`errors.Join(errs...)`**. `errors.Join` gives nil if each error is nil.
 - **Error types of the package.** The type must be a local struct with an `Error() string` method on either receiver form, or a local named string with that method on a value receiver.
+  A package-level variable can have a value of such a type (`var ErrV error = VE{1}`), if the `Error` and `Unwrap` methods, with the functions that they call, do not use it, and if no function changes the variable (issue #1767).
+  An `init` function cannot make such an error.
   Struct fields must be integers, `bool`, `string` or `error`.
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
@@ -1823,6 +1825,7 @@ So these calls are in-out calls, and the rules of "Shared memory" and "Pointers"
   A program that calls both `Grow` and `UnreadByte` or `UnreadRune` is accepted (the whole-program check of #487 is gone); a `*bytes.Buffer` passed as an interface (`Grow(n int)` or `UnreadByte() error`) is not dispatched by the translator: the interface has no implementation among the types of the package, so the Lean term does not typecheck (a separate gap, not a false proof).
   `strings.Builder.Grow` has no read history and stays a pure model.
 - **Forms.** `var b strings.Builder`, `b := &bytes.Buffer{}`, `new(bytes.Buffer)`, `bytes.NewBufferString(s)`, a `*strings.Builder` or `*bytes.Buffer` parameter (a function that writes it returns it, as for any pointer), and a field of a struct (`s.buf.WriteString(x)`, also behind a pointer).
+  The address of a variable or a field (`add(&b, s)`, `add(&d.out, s)`) can go to a function that only calls `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Len`, `Reset`, `Truncate` or `Grow` on it, or gives it to another such function: these methods keep no pointer to the buffer.
   A call that writes must be a statement, or the value of an assignment (`n, err := b.WriteString(s)`, `_, _ = …`): not a part of an expression.
 - **Results.** The error of each write method is always nil in Go, and `n` is the number of bytes. The model panics when the length gets to 2^63 (as `append` does), so each spec has the bound as a precondition. `Grow(n)` panics for a negative `n` and for 1 TiB or more (Go panics or runs out of memory).
 - **Output to a buffer.** `fmt.Fprint(&b, …)`, `Fprintln` and `Fprintf` with a `*strings.Builder` or `*bytes.Buffer` (or `&b` of a variable) write the text of `fmt.Sprintf` (`sprintfText format args`), so a proof knows the old bytes and that the new bytes come after them, and the new bytes where the model knows the text.
@@ -2859,7 +2862,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     Its count must be discarded, and so must the first result of `os.Stat` and of `Seek`.
     The error can be put in a variable that the handler declares, also in one that it declared before (`_, err = …`), and tested against nil, also in `if err := …; err != nil`.
     Its message can be passed to `http.Error` under a non-nil guard, until the variable is assigned again.
-    The model runs the handler's branches and returns, with zero or more requests.
+    The model has the reads of shared memory of a handler, and no other step of it: all else has an effect on the response only.
     A proof cannot inspect the wire response, request fields or route selection.
     A handler can also read memory that it captures: `x := e`, where `e` is a variable of the function around it or a field of a captured struct, and its type is `string`, `bool` or an integer type with no name.
     It can do so between `mu.Lock()` and `mu.Unlock()` (or `RLock` and `RUnlock`) of a captured lock, with only such reads in between.
@@ -2888,6 +2891,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
     Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
     It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A node that locks in its `MarshalJSON` cannot have a map of nodes that lock too: two requests that each wait for a second lock can be in one deadlock with the program (issue #1772).
     A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
     Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
