@@ -917,11 +917,11 @@ func (f *funcCtx) heapAssign(l ast.Expr, value string, ind int) bool {
 				f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
 				i = tn
 			}
-			kind := byte('i')
 			if isMap(t.typeOf(x.X)) {
-				kind = 'm'
+				steps = append(steps, step{kind: 'm', index: atom(i)})
+			} else {
+				steps = append(steps, step{kind: 'i', index: f.toIndex(x.Index, atom(i))})
 			}
-			steps = append(steps, step{kind: kind, index: atom(i)})
 		}
 	}
 	if strings.Contains(value, "(←") {
@@ -1006,7 +1006,11 @@ func (f *funcCtx) heapMeasure(obj types.Object, tn *types.Named, at ast.Node) (s
 				return true
 			}
 			if l, ok := ast.Unparen(as.Lhs[0]).(*ast.Ident); ok && t.info.Uses[l] == obj {
-				if x := t.fieldOf(as.Rhs[0], obj); x != "" {
+				r := as.Rhs[0]
+				if id, ok := r.(*ast.Ident); ok && t.kept[t.info.Uses[id]] != nil {
+					r = t.kept[t.info.Uses[id]] // prev, p.next, p = p, prev, p.next
+				}
+				if x := t.fieldOf(r, obj); x != "" {
 					field = x
 				}
 			}

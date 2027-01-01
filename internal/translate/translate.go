@@ -907,6 +907,8 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// kept gives the value of each variable that condSplitter.tuple makes.
+	kept map[types.Object]ast.Expr
 	// omitted has the fields that the model of a struct leaves out, with the reasons, by the
 	// name of the struct (omitted_field.go).
 	omitted map[string]map[string]string
