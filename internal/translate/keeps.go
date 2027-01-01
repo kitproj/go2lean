@@ -168,6 +168,9 @@ func (t *translator) stdKeeps(fn *types.Func) (keeps, ok bool) {
 	if fn == nil || fn.Pkg() == nil || fn.Pkg() == t.pkg || t.isDep(fn.Pkg()) {
 		return true, false
 	}
+	if t.bufferWrite(fn) {
+		return false, true
+	}
 	m, ok := t.stdModel(fn)
 	if !ok {
 		return true, true
@@ -177,6 +180,29 @@ func (t *translator) stdKeeps(fn *types.Func) (keeps, ok bool) {
 	}
 	sig := fn.Type().(*types.Signature)
 	return sig.Recv() != nil || len(m.inout) > 0, true
+}
+
+// bufferWrites are the methods of strings.Builder and bytes.Buffer that keep no
+// argument, and no pointer to the receiver outside it: they copy the bytes that
+// they get into the memory of the receiver.
+// [Go 1.24.11, strings/builder.go:81–110](https://github.com/golang/go/blob/go1.24.11/src/strings/builder.go#L81-L110)
+// [Go 1.24.11, bytes/buffer.go:91–312](https://github.com/golang/go/blob/go1.24.11/src/bytes/buffer.go#L91-L312)
+//
+// Bytes, Next and AvailableBuffer give the memory of the receiver, and WriteTo
+// gives it to code that go2lean does not know, so they are not here.
+var bufferWrites = map[string]bool{
+	"Write": true, "WriteString": true, "WriteByte": true, "WriteRune": true,
+	"Len": true, "Reset": true, "Truncate": true, "Grow": true,
+}
+
+// bufferWrite tells if fn is a method of bufferWrites.
+func (t *translator) bufferWrite(fn *types.Func) bool {
+	recv := fn.Type().(*types.Signature).Recv()
+	if recv == nil || !bufferWrites[fn.Name()] {
+		return false
+	}
+	path, name, _ := sysNamed(recv.Type())
+	return path == "strings" && name == "Builder" || path == "bytes" && name == "Buffer"
 }
 
 // keeps tells whether the function fn can keep the memory of its parameter

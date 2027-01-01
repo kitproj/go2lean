@@ -337,6 +337,8 @@ Supported:
 
 - the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
 
+- the address of a `strings.Builder` or a `bytes.Buffer` given to a function that writes it (`add(&out, s)`)
+
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
 - a delete or an insert in a slice whose elements hold memory (`copy(s[i:], s[i+1:]); s[len(s)-1] = nil`, `copy(s[i+1:], s[i:]); s[i] = x`)
