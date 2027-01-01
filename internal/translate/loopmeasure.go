@@ -30,7 +30,7 @@ func (t *translator) defaultMeasure(n ast.Node) string {
 	}
 	// Each part of a && b holds in the body, so one of them is enough.
 	for _, c := range conjuncts(fs.Cond) {
-		if text := t.countMeasure(c, step, rest); text != "" {
+		if text := t.countMeasure(fs.Cond, c, step, rest); text != "" {
 			return text
 		}
 	}
@@ -77,9 +77,9 @@ func countsIn(cond ast.Expr, step *ast.IncDecStmt) bool {
 	})
 }
 
-// countMeasure gives the measure of a loop whose condition has the part c, whose passes end with
-// step, and whose other statements are body.
-func (t *translator) countMeasure(c ast.Expr, step *ast.IncDecStmt, body []ast.Stmt) string {
+// countMeasure gives the measure of a loop whose condition whole has the part c, and whose
+// passes have step and the statements body.
+func (t *translator) countMeasure(whole, c ast.Expr, step *ast.IncDecStmt, body []ast.Stmt) string {
 	cond, ok := ast.Unparen(c).(*ast.BinaryExpr)
 	if !ok {
 		return ""
@@ -90,7 +90,7 @@ func (t *translator) countMeasure(c ast.Expr, step *ast.IncDecStmt, body []ast.S
 		return ""
 	}
 	reads := map[types.Object]bool{t.info.Uses[i]: true}
-	if !t.simpleBound(cond.Y, reads) || t.changesIn(&ast.BlockStmt{List: body}, reads) {
+	if !t.simpleBound(cond.Y, reads) || t.changesIn(&ast.BlockStmt{List: body}, reads) || t.readsNode(cond.Y) && t.changesIn(whole, reads) {
 		return ""
 	}
 	text := types.ExprString(cond.Y)
@@ -110,6 +110,21 @@ func (t *translator) countMeasure(c ast.Expr, step *ast.IncDecStmt, body []ast.S
 		return i.Name + " - " + e + " + 1"
 	}
 	return ""
+}
+
+// readsNode tells if e reads a field through a pointer to a //lean:heap node. Only then can a call
+// in the condition change the bound: splitConds has moved each other condition with a call that
+// writes an argument into the body.
+func (t *translator) readsNode(e ast.Expr) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if x, ok := n.(ast.Expr); ok {
+			ty := t.info.TypeOf(x)
+			found = found || ty != nil && isHeapPtr(ty)
+		}
+		return !found
+	})
+	return found
 }
 
 // simpleBound tells if e is a constant, a variable, a field, len of one that is not a map (a
