@@ -177,3 +177,44 @@ func NobodyReceivesDeadlock() {
 	<-done
 	<-done
 }
+
+func named(g graph, done chan int) {
+	bump := func() {
+		p := g.nodes["a"]
+		p.mu.Lock()
+		p.n += g.size
+		p.mu.Unlock()
+	}
+	bump()
+	bump()
+	done <- 1
+}
+
+// A named literal (#1474) uses the parameter.
+//
+//lean:system
+func NamedOK() {
+	a := &node{}
+	done := make(chan int)
+	go named(graph{size: 3, nodes: map[string]*node{"a": a}}, done)
+	<-done
+	want(a.n == 6)
+}
+
+func namedUnlocked(g graph, done chan int) {
+	set := func() {
+		p := g.nodes["a"]
+		p.n = 1
+	}
+	set()
+	done <- 1
+}
+
+//lean:system
+func NamedRace() {
+	a := &node{}
+	done := make(chan int)
+	go namedUnlocked(graph{nodes: map[string]*node{"a": a}}, done)
+	a.n = 2
+	<-done
+}
