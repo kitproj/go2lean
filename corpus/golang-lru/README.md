@@ -17,6 +17,8 @@ The headline theorems, written in [#1847](https://github.com/kitproj/go2lean/iss
 - **A cache with a callback.** The theorems are for `onEvict == nil`. go2lean knows nothing of the state after it calls a function that it does not know.
 - **More than one goroutine.**
 - **A size of 2^62 or more.** No cache has so many entries, but the theorem needs the limit.
+- **`Resize` to 0 or to a negative size.** The library accepts it, and the cache is then not one with a bound: `Resize(-1)` of a cache with 2 entries returns 3.
+- **Two caches at once.** The theorems are about the calls of one cache. They do not say that a call of another cache between them changes nothing.
 - **Keys with a float or an interface in them.** In the model, each key is equal to itself, and a comparison never panics. In Go a NaN is not equal to itself, and `==` of two interfaces can panic.
 - Time and memory. [docs/trust.md](../../docs/trust.md) says what else is trusted.
 
