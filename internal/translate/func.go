@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kitproj/go2lean/internal/stringslicesort"
 )
 
 // funcCtx is the state of the translation of one function.
@@ -1725,6 +1727,10 @@ func (f *funcCtx) let(obj types.Object, at ast.Node, value string, ind int) {
 	kw := "let"
 	if f.mut[obj] {
 		kw = "let mut"
+	}
+	if f.fd != nil && stringslicesort.Local(f.fd, obj, f.t.info) {
+		f.line(ind, fmt.Sprintf("%s %s : Slice GoString := %s", kw, n, strip(value)))
+		return
 	}
 	// Only a checked FuncForPC local can hold this read-only handle.
 	if f.runtimeFuncObject(obj) {

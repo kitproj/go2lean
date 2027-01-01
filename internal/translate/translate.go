@@ -1287,6 +1287,7 @@ var stdModels = map[string]stdModel{
 	"strconv.Unquote":                  {lean: "Std.strconvUnquote"},
 	"strconv.UnquoteChar":              {lean: "Std.strconvUnquoteChar"},
 	"strconv.CanBackquote":             {lean: "Std.strconvCanBackquote"},
+	"sort.StringSlice.Sort":            {lean: "Std.slicesSort", inout: []int{0}},
 	"sort.Strings":                     {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Sort":                      {lean: "Std.slicesSort", inout: []int{0}},
 	"slices.Contains":                  {lean: "Std.slicesContains"},
