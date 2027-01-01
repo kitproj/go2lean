@@ -129,11 +129,11 @@ func Run(dir string, opts Options) (*Report, error) {
 	// model, such as math.Erf(0.5)) is evaluated once and not at its call:
 	// its placeholders would not belong to the call (see opaque.go). The
 	// option comes before the model, so that the definitions of this
-	// package keep their stand-ins at each call too (#660). The packages
-	// that it imports are built by Lake with closed terms (#761), and a
-	// function that uses none of its parameters is still computed once
-	// (ignoresParams in opaque.go).
-	model, err := noClosedTerms(strings.TrimSuffix(strings.TrimSpace(gen), end))
+	// package keep their stand-ins at each call too (#660), and the models
+	// of the packages that it imports are in the harness for the same
+	// reason (#761). A function that uses none of its parameters is still
+	// computed once (ignoresParams in opaque.go).
+	model, deps, err := harnessModel(opts.LeanDir, strings.TrimSuffix(strings.TrimSpace(gen), end))
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func Run(dir string, opts Options) (*Report, error) {
 	}
 
 	phs, inputs := placeholdersByCall(leanStderr, len(calls))
-	rep.compare(opts.LeanDir, res, calls, goOut, leanOut, goFails, phs, inputs)
+	rep.compare(opts.LeanDir, res, deps, calls, goOut, leanOut, goFails, phs, inputs)
 	return rep, nil
 }
 
@@ -255,7 +255,7 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 				ok = false
 			}
 		}
-		if !ok || fn.Trusted {
+		if !ok || fn.Trusted || printsNoErrorText(fn) {
 			skipped = append(skipped, fn.Name)
 			if why := skipReason(fn); why != "" {
 				reasons[fn.Name] = why

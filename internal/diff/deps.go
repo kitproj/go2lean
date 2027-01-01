@@ -3,6 +3,7 @@ package diff
 import (
 	"fmt"
 	"go/types"
+	"regexp"
 	"strings"
 
 	"github.com/kitproj/go2lean/internal/translate"
@@ -25,11 +26,74 @@ var testDeps map[string]string
 // named since setTestPkg, in the order of their numbers (goDepAlias).
 var testImports []string
 
+// testErrTypes are the Lean names of the structs of the package that have an
+// instance of ErrType in its model. An error type that the translator refuses,
+// such as one whose Error method has a //lean:requires line, has none (issue
+// #719).
+var testErrTypes map[string]bool
+
+var errTypeRE = regexp.MustCompile(`(?m)^instance : ErrType (\S+) where`)
+
+// noErrorText tells if the Lean side cannot print a value of type t, because it
+// has a value of an error type of the package with no ErrType instance.
+func noErrorText(t types.Type) bool { return noErrorTextIn(t, map[types.Type]bool{}) }
+
+func noErrorTextIn(t types.Type, seen map[types.Type]bool) bool {
+	t = types.Unalias(t)
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	if n, ok := t.(*types.Named); ok && printsError(n) {
+		_, isStruct := n.Underlying().(*types.Struct)
+		return isStruct && n.Obj().Pkg() == testPkg && n.TypeArgs().Len() == 0 && !testErrTypes[translate.LeanName(n.Obj().Name())]
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if noErrorTextIn(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	case *types.Slice:
+		return noErrorTextIn(u.Elem(), seen)
+	case *types.Array:
+		return noErrorTextIn(u.Elem(), seen)
+	case *types.Pointer:
+		return noErrorTextIn(u.Elem(), seen)
+	case *types.Map:
+		return noErrorTextIn(u.Key(), seen) || noErrorTextIn(u.Elem(), seen)
+	}
+	return false
+}
+
+// printsNoErrorText tells if the test of fn prints a value that noErrorText
+// finds: a result, or a parameter that fn writes.
+func printsNoErrorText(fn translate.Func) bool {
+	sig := fn.Obj.Type().(*types.Signature)
+	for i := 0; i < sig.Results().Len(); i++ {
+		if noErrorText(sig.Results().At(i).Type()) {
+			return true
+		}
+	}
+	params := allParams(sig)
+	for _, i := range fn.InOut {
+		if i < len(params) && noErrorText(params[i].Type()) {
+			return true
+		}
+	}
+	return false
+}
+
 // setTestPkg sets testPkg, testDeps and testImports for the translation res.
 func setTestPkg(res *translate.Result) {
 	testPkg = res.Package
 	testDeps = map[string]string{}
 	testImports = nil
+	testErrTypes = map[string]bool{}
+	for _, m := range errTypeRE.FindAllStringSubmatch(res.Gen, -1) {
+		testErrTypes[m[1]] = true
+	}
 	for _, d := range res.Deps {
 		testDeps[d.Path] = d.Namespace
 	}
@@ -88,7 +152,7 @@ func leanNames(t types.Type) bool {
 }
 
 // leanPrints tells if the Lean side can print a value of type t.
-func leanPrints(t types.Type) bool { return supported(t) && leanNames(t) }
+func leanPrints(t types.Type) bool { return supported(t) && leanNames(t) && !noErrorText(t) }
 
 // leanShowInstances gives the GoShow instances of the structs of other
 // packages that the structs of res and the functions fns (the ones that the

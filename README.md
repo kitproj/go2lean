@@ -661,7 +661,7 @@ Still to do:
 
 - `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186))
 
-- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660), [#761](https://github.com/kitproj/go2lean/issues/761), [#812](https://github.com/kitproj/go2lean/issues/812)) and its false differences after an unknown call in a package with state ([#866](https://github.com/kitproj/go2lean/issues/866))
+- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660)) and its false differences after an unknown call in a package with state ([#866](https://github.com/kitproj/go2lean/issues/866))
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 
