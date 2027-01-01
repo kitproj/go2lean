@@ -3622,7 +3622,11 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		// Go 1.23 calls the function with the body as yield (issue #68).
 		// The body would be a Lean function that changes the variables
 		// around it, and a function value of the model cannot.
-		t.unsupported(s.X, "range over a function (iter.Seq, iter.Seq2): the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)")
+		// expandIters (closureiter.go) rewrote the loops that it can.
+		const what = "range over a function (iter.Seq, iter.Seq2)"
+		t.unsupportedFix(s.X, what,
+			what+": the body of the loop is a yield function that changes the variables around it, and a function value of the model cannot (PLAN.md 8.54)",
+			"Range over an iterator of the same file that is not generic, only calls yield, and returns at once if yield gives false (docs/subset.md, Range over a function), or write the loop without it.")
 		f.insideRange(s, ind)
 		return
 	default:

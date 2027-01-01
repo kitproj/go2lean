@@ -166,8 +166,9 @@ func TestLiftedProgramsRun(t *testing.T) {
 		tables.WriteString("}\n")
 	}
 	// Those keep the literal: a hidden name, a literal that is stored, compared
-	// or deferred, an argument of a function that does one of these, and so on.
-	if want := "C03 C23 C44 C45 C47 C48 C51 C53 C54 C55 C56 C60 C62 C64 C68 C69 C72 C84 C85 C86 C87 C88 C89 C90 C91 C92 C93 C94 C95 C96 C97"; strings.Join(kept, " ") != want {
+	// or deferred, an argument of a function that does one of these, a range over
+	// an iterator that go2lean does not rewrite, and so on.
+	if want := "C03 C23 C44 C45 C47 C48 C51 C53 C54 C55 C56 C60 C62 C64 C68 C69 C72 C84 C85 C86 C87 C88 C89 C90 C91 C92 C93 C94 C95 C96 C97 C104 C108 C109 C110"; strings.Join(kept, " ") != want {
 		t.Errorf("the programs that keep all their literals: %s, want %s", strings.Join(kept, " "), want)
 	}
 	dir := t.TempDir()

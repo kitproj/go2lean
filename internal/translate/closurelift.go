@@ -1502,7 +1502,8 @@ type liftText struct {
 type liftSeg struct {
 	offset int // in the new text
 	pos    token.Pos
-	copied int // the length of the part, if it is the text at pos
+	copied int  // the length of the part, if it is the text at pos
+	above  bool // the part is on the line before pos
 }
 
 func (w *liftText) copy(from, to token.Pos) {
@@ -1520,6 +1521,13 @@ func (w *liftText) write(s string, at token.Pos) {
 	}
 }
 
+// writeAbove adds text for the line before the place at, as a comment that
+// belongs to the statement there.
+func (w *liftText) writeAbove(s string, at token.Pos) {
+	w.write(s, at)
+	w.segs[len(w.segs)-1].above = true
+}
+
 // blank adds the line breaks of a part that is left out.
 func (w *liftText) blank(from, to token.Pos) {
 	w.write(strings.Repeat("\n", strings.Count(string(w.src[w.tf.Offset(from):w.tf.Offset(to)]), "\n")), from)
@@ -1532,6 +1540,9 @@ func (w *liftText) mapLines(tf *token.File) {
 			continue
 		}
 		p := w.tf.Position(s.pos)
+		if s.above {
+			p.Line, p.Column = max(p.Line-1, 1), 1
+		}
 		tf.AddLineColumnInfo(s.offset, p.Filename, p.Line, p.Column)
 	}
 }
