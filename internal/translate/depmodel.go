@@ -33,6 +33,7 @@ type depModel struct {
 	// those where the model can lose its error (reslice.go). readTaint gives
 	// those that can reach assembly with a //lean:reads line.
 	capTaint, capHidden, readTaint map[string]bool
+	anyMaps                        map[string]bool // see Result.anyMaps
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function (sortpanic.go).
 	sortTaint map[string]bool
@@ -294,6 +295,10 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// givesText has each function that gives a string with shared memory (translator.givesShared),
+	// or is nil if this is not known.
+	givesText map[string]bool
+	losesText bool // sharedTexts lost a string
 	// lateFuncs has each function (translator.findLateFuncs), and "" for anyLate.
 	lateFuncs map[string]bool
 	// givesReader has each function (translator.givesReader).
@@ -320,6 +325,10 @@ type depFacts struct {
 	registers      bool              // translator.registers
 	gets           *libraryGets      // translator.findLibraryGets
 	captures       bool              // translator.captures
+	// heapAny is translator.ownHeapAny. guardsAny: the package or one that it imports has
+	// such a node, so it has the errors of anyKeepsNoMemory.
+	heapAny   string
+	guardsAny bool
 }
 
 // factsKey is a key of Options.depFacts: an import path, and whether the
@@ -349,6 +358,12 @@ func (t *translator) findFacts() (d *depFacts) {
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
+	d.heapAny, d.guardsAny = t.ownHeapAny(), t.heapAny() != ""
+	d.givesText = map[string]bool{}
+	d.losesText = t.sharedTexts().lost != nil
+	for fn := range t.sharedTexts().gives {
+		d.givesText[funcKey(fn)] = true
+	}
 	d.jsonPure = t.jsonPurities()
 	d.anyAcquires = t.anyAcquires()
 	d.loadsWords = t.loadsWords()
@@ -534,6 +549,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.recTaint
+	m.anyMaps = res.anyMaps
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {

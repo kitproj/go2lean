@@ -667,7 +667,26 @@ func (c *specCtx) readsArrayLen(e ast.Expr, is func(a ast.Expr) bool) bool {
 	return found
 }
 
+// anyMapRead tells if e reads a map[any]V in the contract: len(m), m[k], has(m, k) or
+// m == nil. The model of the map has no value for these if a key is not plain (anymap.go).
+func (c *specCtx) anyMapRead(e ast.Expr) bool {
+	is := func(e ast.Expr) bool { return c.f.t.isAnyMap(c.info.Types[e].Type) }
+	switch e := e.(type) {
+	case *ast.IndexExpr:
+		return is(e.X)
+	case *ast.BinaryExpr:
+		return (e.Op == token.EQL || e.Op == token.NEQ) && (is(e.X) || is(e.Y))
+	case *ast.CallExpr:
+		fun := identOf(ast.Unparen(e.Fun))
+		return fun != nil && len(e.Args) > 0 && is(e.Args[0]) && (fun.Name == "len" || fun.Name == "lean_has")
+	}
+	return false
+}
+
 func (c *specCtx) expr(e ast.Expr) specVal {
+	if c.anyMapRead(e) {
+		return c.errorf("a contract cannot read a map with an any key (issue #340): write a function with //lean:def, whose Lean text can say m ≠ .other, k.plain = true and m.look k (lean/Go2Lean/AnyMap.lean)")
+	}
 	tv := c.info.Types[e]
 	if tv.Value != nil && (c.constLen || !c.readsArrayLen(e, nil)) {
 		switch tv.Value.Kind() {
@@ -790,6 +809,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		if isHeapPtr(c.info.Types[e.X].Type) {
 			// A read of a node: the value at the address in the heap of
 			// the contract, or the zero value if it is nil (Heap.at!).
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {
@@ -806,6 +828,9 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 		return c.typed(base+"."+modelField(sel.Recv(), e.Sel.Name), sel.Type())
 	case *ast.StarExpr:
 		if isHeapPtr(c.info.Types[e.X].Type) {
+			if why := c.f.t.noNodeRead(c.f.t.funcObj(c.f.fd), c.info.Types[e.X].Type); why != "" {
+				return c.errorf("%s", why)
+			}
 			x := c.expr(e.X)
 			h, ok := c.heap()
 			if !ok {
@@ -1197,11 +1222,11 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			// measure of a loop that walks it.
 			id, _ := ast.Unparen(e.Args[0]).(*ast.Ident)
 			if id == nil || c.d.kind != "decreases" {
-				return c.errorf("length(p) of a //lean:heap pointer is permitted only in the //lean:decreases of a loop that walks a list, p = p.next (issue #90)")
+				return c.errorf("length(p) of a //lean:heap pointer is permitted only in the //lean:decreases of a loop that walks a list, p = p.next, or of a function that calls itself with p.next (issue #90)")
 			}
 			s, ok := c.f.heapMeasure(c.info.Uses[id], tn, e)
 			if !ok || !c.f.heap {
-				return c.errorf("length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, with p a variable of the function")
+				return c.errorf("length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, or a function that calls itself with p.f for one field f, with p a variable of the function")
 			}
 			return specVal{s: s, kind: kInt}
 		}
@@ -1249,6 +1274,18 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			return c.errorf("panicking() needs a function that calls recover")
 		}
 		return specVal{s: "(" + c.f.panicking + " = true)", kind: kProp}
+	case "lean_ended":
+		// The binder of the invariant (invariantHead). An invariant that a jump
+		// uses is also a part of the invariant of another loop, whose binder it
+		// would name there.
+		loop, ok := c.f.curLoop.(ast.Stmt)
+		_, label := loop.(*ast.LabeledStmt)
+		if !ok || c.d.kind != "invariant" {
+			c.errorf("ended() is permitted only in an invariant of a loop")
+		} else if label || c.f.t.jumps.leavesOrTarget(loop) {
+			c.errorf("ended() is not permitted in a loop that a goto, or a break or continue of an outer loop, leaves or goes to")
+		}
+		return specVal{s: "(done = true)", kind: kProp}
 	case "lean_iterations":
 		if c.f.rangeCounter == "" {
 			return c.errorf("iterations() is permitted only in an invariant of a range loop")
@@ -1375,6 +1412,7 @@ func hasIntType(binders string) bool {
 //	decimal(s)             →  lean_decimal(s)
 //	returns(f(x))          →  lean_returns(f(x))
 //	panicking()            →  lean_panicking()
+//	ended()                →  lean_ended()
 func rewriteContract(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	// A quantifier at the top level extends to the end of s.
@@ -1525,7 +1563,7 @@ func rewriteArgs(s string) (string, error) {
 }
 
 // contractFuncs are the functions that only contracts have.
-var contractFuncs = []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns", "panicking"}
+var contractFuncs = []string{"old", "perm", "length", "has", "iterations", "entry", "decimal", "returns", "panicking", "ended"}
 
 // quantifierAt tells if s has "forall " or "exists " at i, as a word.
 func quantifierAt(s string, i int) (string, bool) {

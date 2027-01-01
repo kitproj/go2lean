@@ -30,8 +30,20 @@ func (sf *sysFunc) sharedEntryRange(s *ast.RangeStmt) (first string, read func()
 	if _, ok := m.Elem().Underlying().(*types.Slice); !ok {
 		return "", nil
 	}
-	if _, ok := ast.Unparen(ix.Index).(*ast.Ident); !ok && info.Types[ix.Index].Value == nil {
-		return "", nil
+	if info.Types[ix.Index].Value == nil {
+		switch k := ast.Unparen(ix.Index).(type) {
+		case *ast.Ident:
+		case *ast.SelectorExpr:
+			// In d.Children[node.Name] the field read belongs to the
+			// lookup, even if the loop later changes node.Name. Leave
+			// promoted fields and receivers with effects out of this case.
+			sel := info.Selections[k]
+			if _, ok := ast.Unparen(k.X).(*ast.Ident); !ok || sel == nil || sel.Kind() != types.FieldVal || len(sel.Index()) != 1 {
+				return "", nil
+			}
+		default:
+			return "", nil
+		}
 	}
 	addr, ok := sf.addr(field)
 	if !ok || sf.replacesEntry(m) {

@@ -183,9 +183,12 @@ type bodyFlow struct {
 	waited     []ast.Node           // the start of each goroutine that the body waits for
 	fresh      map[*types.Var]uint8 // see isFresh
 	escapes    map[*ast.FuncLit]int // see litRuns
+	varRuns    map[*types.Var]int   // see litRuns
+	settledAt  int                  // len(late) when settle computed them
 	asReader   bool                 // a bytes.Reader has the memory of its slice (readerUse)
 	readers    uint8                // see reachesReader
 	lateNames  uint8                // see namesLate
+	hooks      map[ast.Expr]bool    // the values that hook adds
 	// given are the parameters with a function of the translated code, which writes nothing
 	// (bodyWrites), and follows the variables that gives looks at.
 	given   []*types.Var
@@ -201,7 +204,8 @@ type bodyFlow struct {
 	past      *pastReads                  // of findPast, or nil before it ran
 	// recovered: the body recovered the memory, so a panic gives it only to code that
 	// recovers it as the body did (writesRecovered).
-	recovered bool
+	recovered  bool
+	followText bool // text follows an argument into the functions of the package (textParam)
 	// onCall gets each call that memory finds with the memory in the argument e.
 	onCall func(c *ast.CallExpr, e ast.Expr)
 }
@@ -234,7 +238,7 @@ func (t *translator) newBodyFlow(fd *ast.FuncDecl) *bodyFlow {
 	for i := 0; i < res.Len(); i++ {
 		b.results[res.At(i)] = true
 	}
-	b.fresh, b.escapes, b.follows = map[*types.Var]uint8{}, map[*ast.FuncLit]int{}, map[*types.Var]bool{}
+	b.fresh, b.follows = map[*types.Var]uint8{}, map[*types.Var]bool{}
 	b.findLate()
 	return b
 }
@@ -868,6 +872,9 @@ func (b *bodyFlow) use(e ast.Expr, st flowState, flow flowTo) (use memUse) {
 		use |= lost
 	}()
 	for {
+		if b.hooks[e] {
+			return use | usedWrite | usedLater // the library can call a method of it later
+		}
 		up := b.parent[e]
 		// The place itself: a part of it, its address, or a write of it.
 		switch p := up.(type) {
@@ -1640,7 +1647,7 @@ func (b *bodyFlow) calleeUse(c *ast.CallExpr, e ast.Expr, j int, st flowState, f
 		}
 		return use &^ bothKinds, use & bothKinds
 	}
-	if b.runsLate(fn) {
+	if b.runsLate(fn) || j == 0 && b.lateMethod(fn) {
 		return usedWrite | usedLater, 0
 	}
 	if use = b.callsBack(c, e, st, flow); use&usedKeep != 0 {

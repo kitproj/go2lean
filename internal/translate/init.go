@@ -37,6 +37,12 @@ import (
 // function that reads a table holds for each run of Go, also when an init
 // function fails. The differential test checks that the values are the same
 // as in Go.
+//
+// An init function that goes over a map reads the order of the map, an input
+// (issue #1578), so it runs in GoIO, and initVars runs them all in one world
+// (GoIO.runInit): Go runs each init function one time, so each loop has a tick of
+// its own. The world is not known, and it is another one for each package, so a
+// proof cannot equate an order here with one of another package or of a function.
 
 // lostInit looks at the declaration d, an init function or a variable with an initial
 // value, that the model leaves out. Go runs its code, and the functions that it names, before
@@ -99,6 +105,7 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 	}
 	var b strings.Builder
 	var names []string
+	order := false
 	for i, fd := range inits {
 		obj := t.info.Defs[fd.Name]
 		name := t.initName(fmt.Sprintf("init_%d", i+1))
@@ -120,6 +127,7 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 		b.WriteString("\n")
 		b.WriteString(text)
 		names = append(names, name)
+		order = order || t.initReadsOrder(fd)
 	}
 	if len(objs) == 0 {
 		return b.String()
@@ -155,7 +163,11 @@ func (t *translator) initSection(inits []*ast.FuncDecl) string {
 	} else {
 		fmt.Fprintf(&b, "\n/-- The package-level variables that the init functions write: their\ninitial values, and then each init function, in the order of the source. -/\n")
 	}
-	fmt.Fprintf(&b, "def %s : GoM %s := do\n", all, atom(resultType))
+	run := ""
+	if order {
+		run = "GoIO.runInit " + strconv.Quote(t.pkg.Path()) + " "
+	}
+	fmt.Fprintf(&b, "def %s : GoM %s := %sdo\n", all, atom(resultType), run)
 	k := 0
 	for _, vs := range t.initSpecs {
 		for i, n := range vs.Names {
@@ -221,6 +233,8 @@ func (t *translator) initFunc(fd *ast.FuncDecl, name string, objs []types.Object
 		mut:        map[types.Object]bool{},
 		paramNames: map[types.Object]string{},
 	}
+	f.io = t.initReadsOrder(fd)
+	f.orderOnly = f.io
 	for n := range t.funcNames {
 		f.usedNames[leanName(n)] = true
 	}
@@ -278,7 +292,7 @@ func (t *translator) initFunc(fd *ast.FuncDecl, name string, objs []types.Object
 	for _, bd := range binders {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : GoM %s := do\n", atom(resultType))
+	fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
 	b.WriteString(f.b.String())
 	return b.String()
 }

@@ -125,6 +125,9 @@ type funcCtx struct {
 	mayBlock, canBlock bool
 	// io: the function reads an input and runs in GoIO (see inputs.go).
 	io bool
+	// orderOnly: an init function in GoIO, which reads the order of a map and no
+	// other input (initReadsOrder).
+	orderOnly bool
 	// heap: the function uses the heap of the marked types and runs in
 	// HeapM (see heap.go). It can read inputs too: the heap has the world.
 	heap bool
@@ -145,6 +148,9 @@ type funcCtx struct {
 	// recOwn is the measure of a recursive function at its call, as the
 	// Lean term F.measure args.
 	recOwn string
+	// recHeap is the Lean name of the heap at the call of a recursive function
+	// in HeapM.
+	recHeap string
 	// curLoop is the loop whose contracts are read now.
 	curLoop ast.Node
 	// rangeCounter is the Lean name of the iteration counter of the range
@@ -322,6 +328,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.resultTypeText = resultType
 
 	t.checkHeapUses(fd)
+	t.checkHeapInstances(fd)
 	t.checkStateUses(fd)
 	t.checkHeapOrder(fd)
 	t.checkHeapInout(fd)
@@ -367,6 +374,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 		f.checkAcquires()
 		f.checkHooks()
 	}
+	f.checkHeapAny()
 	f.checkRegistered()
 	f.checkParamWrites(fd.Body, allPs)
 	f.t.stateCopies(f.fd.Body)
@@ -438,7 +446,12 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	for _, bd := range append(tbinders, binders...) {
 		b.WriteString(" " + bd)
 	}
-	fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
+	if f.recHeap != "" {
+		// The heap at the call is an argument, for the measure (recText ends the term).
+		fmt.Fprintf(&b, " : %s %s := fun %s => (do\n", f.monad(), atom(resultType), f.recHeap)
+	} else {
+		fmt.Fprintf(&b, " : %s %s := do\n", f.monad(), atom(resultType))
+	}
 	if f.usesOldHeap {
 		// The heap at the call, for old(…) in a loop invariant.
 		b.WriteString("  let old_h ← get\n")
@@ -809,6 +822,9 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	term := t.funcLeanName(fn)
+	if suffix := t.callInstance(call, fn); suffix != "" {
+		term += "_" + suffix // an instance of a function with union constraints
+	}
 	if t.deferOfPackageVar(call, fn) {
 		t.unsupportedShared(call, "a method with a pointer receiver on a value (it takes the address of the value)", RuleHeap)
 		return
@@ -831,7 +847,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		f.line(ind, fmt.Sprintf("let %s := %s", tn, v))
 		term += " " + tn
 	}
-	f.deferred = append(f.deferred, "let _ ← "+term)
+	f.deferred = append(f.deferred, "let _ ← "+f.liftInstance(call, fn, term))
 }
 
 // deferArgs gives the Lean values of the receiver and the arguments of a
@@ -898,7 +914,7 @@ func (f *funcCtx) runDeferred(ind int) {
 // (see inputs.go), else GoM.
 func (f *funcCtx) monad() string {
 	if f.heap {
-		return "(HeapM " + f.t.memName() + ")"
+		return "(HeapM " + f.t.memIn(f.t.funcObj(f.fd)) + ")"
 	}
 	if f.io {
 		return "GoIO"
@@ -1029,8 +1045,8 @@ func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, pos
 	if eff == nil {
 		eff = newHeapEffect()
 	}
-	frame := t.frameText(eff, f.io, h, h0)
-	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memName()))
+	frame := t.frameText(t.funcObj(f.fd), eff, f.io, h, h0)
+	all := append(append(append([]string{}, tbinders...), binders...), fmt.Sprintf("(%s : %s)", h0, t.memIn(t.funcObj(f.fd))))
 	fmt.Fprintf(&b, "  ∀ %s,\n", strings.Join(all, " "))
 	fmt.Fprintf(&b, "    ⦃ fun %s => %s = %s ∧ %s ⦄ %s\n", h, h, h0, atom(pre), call)
 	fmt.Fprintf(&b, "    ⦃ fun %s %s => %s", resPat, h, atom(post))
@@ -1365,6 +1381,14 @@ func (f *funcCtx) stmt(s ast.Stmt, ind int) {
 func (f *funcCtx) deleteStmt(call *ast.CallExpr, ind int) {
 	m, k := call.Args[0], call.Args[1]
 	f.bindIndexes(m, ind)
+	if ty := f.t.typeOf(m); f.t.isAnyMap(ty) {
+		if f.t.inMapEntry(m) {
+			f.t.anyMapNotHere(call, "delete in an entry of a map")
+			return
+		}
+		f.assign(m, "(← "+atom(f.value(m))+".erase "+f.anyMapKey(k, ty.Underlying().(*types.Map))+")", ind)
+		return
+	}
 	if !f.t.inMapEntry(m) {
 		f.assign(m, "("+atom(f.value(m))+".erase "+atom(f.value(k))+")", ind)
 		return
@@ -1737,6 +1761,23 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 				}
 			}
 			r := f.tmp("r")
+			assignPair := func(r string) {
+				for i, l := range s.Lhs {
+					v := r + proj(i, 2)
+					switch {
+					case isBlank(l):
+					case isNew(l) != nil:
+						f.let(isNew(l), l, v, ind)
+					default:
+						f.assign(l, v, ind)
+					}
+				}
+			}
+			if t.isAnyMap(t.info.Types[ix.X].Type) {
+				f.line(ind, fmt.Sprintf("let %s ← %s", r, f.anyMapFind(ix, "find?")))
+				assignPair(r)
+				return
+			}
 			m, k := atom(f.value(ix.X)), atom(f.value(ix.Index))
 			mt := t.info.Types[ix.X].Type.Underlying().(*types.Map)
 			find := fmt.Sprintf("%s.find %s", m, k)
@@ -1744,16 +1785,7 @@ func (f *funcCtx) assignStmt(s *ast.AssignStmt, ind int) {
 				find = strings.TrimSuffix(strings.TrimPrefix(t.mapFind(m, k, mt, ix), "("), ")")
 			}
 			f.line(ind, fmt.Sprintf("let %s := (%s, %s.has %s)", r, find, m, k))
-			for i, l := range s.Lhs {
-				v := r + proj(i, 2)
-				switch {
-				case isBlank(l):
-				case isNew(l) != nil:
-					f.let(isNew(l), l, v, ind)
-				default:
-					f.assign(l, v, ind)
-				}
-			}
+			assignPair(r)
 			return
 		}
 	}
@@ -1964,7 +1996,12 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 			return root, append(steps, step{kind: 'i', index: tn}), ok
 		}
 		root, steps, ok := f.path(x.X, ind)
-		i := f.value(x.Index)
+		var i string
+		if ty := t.info.Types[x.X].Type; t.isAnyMap(ty) {
+			i = f.anyMapKey(x.Index, ty.Underlying().(*types.Map))
+		} else {
+			i = f.value(x.Index)
+		}
 		if strings.Contains(i, "(←") {
 			tn := f.tmp("i")
 			f.line(ind, fmt.Sprintf("let %s := %s", tn, strip(i)))
@@ -2147,6 +2184,10 @@ func (t *translator) update(cur string, steps []step, value string, depth int) s
 
 // assign translates an assignment to a variable, or to a part of one.
 func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
+	if f.t.inAnyMapEntry(l) {
+		f.t.anyMapNotHere(l, "a write in an entry")
+		return
+	}
 	if f.stateAssign(l, value, ind) {
 		return // a package-level variable that changes (issue #134)
 	}
@@ -3031,6 +3072,7 @@ func (f *funcCtx) forStmt(s *ast.ForStmt, ind int) {
 			case *ast.BinaryExpr:
 				impure = impure || f.t.inputCompare(n)
 			}
+			impure = impure || n != nil && f.t.anyMapOp(n)
 			return !impure
 		})
 		if impure {
@@ -3550,8 +3592,14 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 		f.line(ind, fmt.Sprintf("let %s : %s := %s", n, t.leanType(xt, s), strip(f.value(s.X))))
 	case *types.Map:
 		// for k, v := range m: the entries in an order that the proof does
-		// not know (GoMap.order), so the proof holds for each order.
-		src = f.rangePairs(s, "orderSlice", ind)
+		// not know, new for each run of the loop, so it is an input (see
+		// inputs.go) and the proof holds for each order.
+		if where := f.noOrder(); where != "" {
+			t.unsupported(s.X, "a loop over a map "+where+": "+mapOrderReason)
+			f.insideRange(s, ind)
+			return
+		}
+		src = f.rangePairs(s, "rangeSlice", ind)
 		if src == "" {
 			return
 		}
@@ -3666,7 +3714,7 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 }
 
 // rangePairs starts a range loop over a map or a string: it gives the name
-// of a slice of pairs (fn is GoMap.orderSlice or GoString.runeSlice). The
+// of a slice of pairs (fn is GoMap.rangeSlice or GoString.runeSlice). The
 // range expression is a variable that the body does not change, a call
 // (issue #68), or another expression, which Go evaluates one time, before
 // the loop. A string
@@ -3675,9 +3723,13 @@ func (f *funcCtx) rangeStmt(s *ast.RangeStmt, ind int) {
 // (checkRanges).
 func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 	t := f.t
+	let := "let %s := %s.%s"
+	if fn == "rangeSlice" {
+		let = "let %s ← %s.%s"
+	}
 	if rangeCallOf(t, s.X) != nil {
 		src := f.tmp("xs")
-		f.line(ind, fmt.Sprintf("let %s := %s.%s", src, atom(f.value(s.X)), fn))
+		f.line(ind, fmt.Sprintf(let, src, atom(f.value(s.X)), fn))
 		return src
 	}
 	id, ok := ast.Unparen(s.X).(*ast.Ident)
@@ -3688,7 +3740,7 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 		// of a map in the body is an error (checkRanges); a write of the
 		// place itself (e.Data = nil) is not, as Go goes on with the old map.
 		src := f.tmp("xs")
-		f.line(ind, fmt.Sprintf("let %s := %s.%s", src, atom(f.value(s.X)), fn))
+		f.line(ind, fmt.Sprintf(let, src, atom(f.value(s.X)), fn))
 		return src
 	}
 	obj := t.info.Uses[id]
@@ -3720,7 +3772,7 @@ func (f *funcCtx) rangePairs(s *ast.RangeStmt, fn string, ind int) string {
 		return true
 	})
 	src := f.tmp("xs")
-	f.line(ind, fmt.Sprintf("let %s := %s.%s", src, f.ident(id), fn))
+	f.line(ind, fmt.Sprintf(let, src, f.ident(id), fn))
 	return src
 }
 

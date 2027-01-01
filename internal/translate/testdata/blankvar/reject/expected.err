@@ -10,10 +10,10 @@ reject.go:28:5: unsupported: the initial value of a variable that is left out of
     Write the variable in an init function that go2lean can translate, or in its declaration.
 reject.go:30:9: unsupported: conversion from []int to [1]int
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-reject.go:32:5: unsupported: a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-reject.go:32:9: unsupported: a map with an interface key (any, error or another interface), or a key that holds one (issue #340): Go compares the dynamic types and values, and panics for a key that cannot be hashed, and the model of a map needs an equality of the keys that the sum types of go2lean do not have
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+reject.go:32:5: unsupported: the first value of _ reaches an operation on a map with an any key (issue #340): the model does not know the result for each key, and no proof shows there that the keys are plain
+    Fill the map in a function that the program calls later
+reject.go:32:9: unsupported: a literal with entries, in the first value of a package-level variable or in a loop condition, of a map with an any key (issue #340): the model has only a literal, m[k], v, ok := m[k], m[k] = v, delete, len, a comparison with nil and range
+    Use a map with a key of one type, or do this in a function with //lean:trusted
 reject.go:36:5: unsupported: package-level variables that a function changes, or with no value or a call in the value
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/61
 reject.go:36:5: unsupported: the initial value of a variable that is left out of the model, and that can write the variable N, which a function with a contract uses: Go runs this code first, and the model has the value from before it (issue #1321)

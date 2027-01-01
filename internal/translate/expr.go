@@ -37,6 +37,9 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 	if _, isTP := types.Unalias(to).(*types.TypeParam); !isTP && types.IsInterface(to) && reflectNamed(to) != "Type" && !isNil(f.t.info, e) && holdsReflect(f.t.info.Types[e].Type, map[types.Type]bool{}) {
 		return f.t.unsupported(e, "a value of type "+types.TypeString(f.t.info.Types[e].Type, f.t.qualifier)+" as the interface "+types.TypeString(to, f.t.qualifier)+" (the sum type of an interface has no case for a reflect.Type or a reflect.Value)")
 	}
+	if types.IsInterface(to) && !isError(to) && f.t.errCondIn(f.t.info.Types[e].Type) != nil {
+		return f.t.unsupported(e, "a value of type "+types.TypeString(f.t.info.Types[e].Type, f.t.qualifier)+" as the interface "+types.TypeString(to, f.t.qualifier)+", with a //lean:requires on its Error or Unwrap method (go2lean checks the condition only where a value becomes an error)")
+	}
 	if isAny(to) {
 		return f.toAny(e)
 	}
@@ -260,6 +263,9 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		switch xt.(type) {
 		case *types.Slice, *types.Array:
 		case *types.Map:
+			if t.isAnyMap(xt) {
+				return val{s: "(← " + f.anyMapFind(e, "find") + ")"}
+			}
 			// m[k] is the value of k, or the zero value: it does not panic.
 			return val{s: t.mapFind(atom(f.value(e.X)), atom(f.value(e.Index)), xt.(*types.Map), e)}
 		default:
@@ -468,6 +474,15 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			other := e.X
 			if isNil(t.info, e.X) {
 				other = e.Y
+			}
+			if t.isAnyMap(t.info.Types[other].Type) {
+				if f.pure {
+					return val{s: t.anyMapNotHere(e, "a comparison in a loop condition")}
+				}
+				if e.Op == token.EQL {
+					return val{s: "(← " + atom(f.value(other)) + ".isNil)"}
+				}
+				return val{s: "(!(← " + atom(f.value(other)) + ".isNil))"}
 			}
 			if e.Op == token.EQL {
 				return val{s: "(" + atom(f.value(other)) + ".live = false)", prop: true}
@@ -773,7 +788,7 @@ func shiftIf(op token.Token, xs, n, lt string, w int, signed bool) string {
 func (f *funcCtx) call(c *ast.CallExpr) val {
 	v := f.callValue(c)
 	if f.t.outsideCalls[c] && !f.outsideDone[c] {
-		v.s = "(← Heap.outside " + f.t.memName() + ".unknown (do return " + v.s + "))"
+		v.s = "(← Heap.outside " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return " + v.s + "))"
 	}
 	return v
 }
@@ -806,6 +821,12 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 					lo, hi := f.partBounds(se, atom(f.value(se.X)))
 					return val{s: fmt.Sprintf("(%s - %s)", hi, lo)}
 				}
+				if t.isAnyMap(at) {
+					if f.pure {
+						return val{s: t.anyMapNotHere(c, "len in a loop condition")}
+					}
+					return val{s: "(← " + atom(f.value(c.Args[0])) + ".len)"}
+				}
 				switch at.Underlying().(type) {
 				case *types.Slice, *types.Array, *types.Map:
 					return val{s: atom(f.value(c.Args[0])) + ".len"}
@@ -826,13 +847,17 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 			case "make":
 				mt := t.info.Types[c.Args[0]].Type
 				if isMap(mt) {
+					mk := "GoMap.make"
+					if t.isAnyMap(mt) {
+						mk = "AnyMap.make"
+					}
 					// A size hint has no effect on the map. Go evaluates
 					// it and ignores its value, also a negative one (no
 					// panic), so the model evaluates it for its effects.
 					if len(c.Args) == 2 && t.info.Types[c.Args[1]].Value == nil {
-						return val{s: fmt.Sprintf("((fun _ => (GoMap.make : %s)) %s)", t.leanType(mt, c), atom(f.value(c.Args[1])))}
+						return val{s: fmt.Sprintf("((fun _ => (%s : %s)) %s)", mk, t.leanType(mt, c), atom(f.value(c.Args[1])))}
 					}
-					return val{s: "(GoMap.make : " + t.leanType(mt, c) + ")"}
+					return val{s: "(" + mk + " : " + t.leanType(mt, c) + ")"}
 				}
 				st, ok := mt.Underlying().(*types.Slice)
 				if !ok {
@@ -957,7 +982,7 @@ func (f *funcCtx) callTerm(c *ast.CallExpr) string {
 		f.outsideDone = map[*ast.CallExpr]bool{}
 	}
 	f.outsideDone[c] = true
-	return "Heap.outside " + f.t.memName() + ".unknown (do return (← " + f.seenTerm(c) + "))"
+	return "Heap.outside " + f.t.memBase(f.t.funcObj(f.fd)) + ".unknown (do return (← " + f.seenTerm(c) + "))"
 }
 
 // seenTerm is callTerm without the unknown state after a call of outsideCalls.
@@ -1073,7 +1098,7 @@ func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 			return t.unsupported(c, "f(g()) with a multi-value g")
 		}
 	}
-	term := f.liftPackage(c, fn, s+f.callArgs(c, fn.Type().(*types.Signature), nil))
+	term := f.liftInstance(c, fn, f.liftPackage(c, fn, s+f.callArgs(c, fn.Type().(*types.Signature), nil)))
 	return f.dropPacked(term, c, fn)
 }
 
@@ -1384,6 +1409,9 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			}
 		}
 		return fmt.Sprintf("(Slice.ofList [%s] : %s)", strings.Join(elems, ", "), t.leanType(ty, e))
+	}
+	if t.isAnyMap(ty) {
+		return f.anyMapLit(e, ty)
 	}
 	if isMap(ty) {
 		var pairs []string

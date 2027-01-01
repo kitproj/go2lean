@@ -501,6 +501,54 @@ def Heap.havoc {σ : Type} [HasWorld σ] (unknown : Nat → σ → σ) : HeapM �
   Heap.havoc unknown
   return r
 
+/-! ## Recursive functions in `HeapM` (#1566)
+
+The measure of a recursive function can read the heap, so the function takes the heap at
+its call as an argument, and Lean compares the measures in the two heaps. -/
+
+/-- A recursive call: `call` with the heap `h` now, if the measure in `h` is less than
+`own`, the measure of the function that makes the call. If not, the model does not know
+what the call does (`bad`, an opaque function with the precondition `False`). -/
+def Heap.recur {σ α : Type} (measure : σ → Nat) (own : Nat)
+    (call : (h : σ) → measure h < own → GoM (α × σ)) (bad : HeapM σ α) : HeapM σ α :=
+  fun h => if rec_lt : measure h < own then call h rec_lt else bad h
+
+/-- `Heap.recur` with a call that is not under the comparison: a proof uses this one
+(`Heap.recur_eq`), and the definition of the function needs the other. -/
+def Heap.recurTo {σ α : Type} (measure : σ → Nat) (own : Nat) (call bad : HeapM σ α) :
+    HeapM σ α :=
+  Heap.recur measure own (fun h _ => call h) bad
+
+theorem Heap.recur_eq {σ α : Type} (measure : σ → Nat) (own : Nat) (call bad : HeapM σ α) :
+    Heap.recur measure own (fun h _ => call h) bad = Heap.recurTo measure own call bad := rfl
+
+/-- A proof must show that the measure gets smaller. What the call needs can use that. -/
+@[spec] theorem Heap.recurTo_spec {σ α : Type} (measure : σ → Nat) (own : Nat)
+    (call bad : HeapM σ α) (post : α → σ → Prop) (eposts : GoError → Prop) :
+    Triple (Heap.recurTo measure own call bad)
+      (fun h => measure h < own ∧ (measure h < own → wp call post eposts h)) post eposts := by
+  constructor
+  intro h ⟨hm, hp⟩
+  have e : Heap.recurTo measure own call bad h = call h := by
+    simp [Heap.recurTo, Heap.recur, hm]
+  simp only [StateT.wp_apply_eq, StateT.run] at *
+  rw [e]
+  exact hp hm
+
+/-- The start of the proof of a recursive function: `G h0` is its body, where `h0` is the
+heap at the call. -/
+theorem Heap.recStart {σ α : Type} {f : HeapM σ α} {G : σ → HeapM σ α} {P : σ → Prop}
+    {post : α → σ → Prop} {eposts : GoError → Prop} {h0 : σ} (hf : ∀ h, f h = G h h)
+    (t : Triple (G h0) (fun h => h = h0 ∧ P h) post eposts) :
+    Triple f (fun h => h = h0 ∧ P h) post eposts := by
+  constructor
+  intro h hp
+  have ht := t.1 h hp
+  obtain ⟨rfl, _⟩ := hp
+  simp only [StateT.wp_apply_eq, StateT.run] at *
+  rw [hf]
+  exact ht
+
 /-! ## Calls between packages with separate Mem types (#90, #134)
 
 The caller owns one store for each reachable marked type, one copy of each
@@ -1028,6 +1076,8 @@ def nameHyps (g : MVarId) : MetaM MVarId := do
         g.withContext do g.rename fv (← freshHypName (Name.mkSimple ("h" ++ nm)))
       else if d.userName != `h0 && !(← isProp t) && !t.isFVar then
         -- A heap after a step (a call, a loop): h1, h2, … in order.
+        -- A type parameter `T : Type` is in the context too: it has no world.
+        unless ← isDefEq (← inferType t) (mkSort Level.one) do return g
         let some _ ← observing? (synthInstance (← mkAppM ``HasWorld #[t])) | return g
         -- A heap that no fact and no goal uses takes no name.
         if d.userName.hasMacroScopes then

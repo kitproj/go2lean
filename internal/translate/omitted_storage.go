@@ -47,11 +47,13 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 					vars[o] = vs
 					if t.isStateObj(o) && t.reachesNode(o.Type()) {
 						nodeVars = append(nodeVars, id)
+						t.checkNodeAnyVar(id, vs)
 					}
 				}
 			}
 		}
 	}
+	t.checkOmittedText(decls)
 	for _, d := range t.scope.decls {
 		fd, isFunc := d.node.(*ast.FuncDecl)
 		omitted := isFunc && (!stateScanned[fd] || trusted[d.obj]) && (fd.Recv != nil || fd.Name.Name != "init")

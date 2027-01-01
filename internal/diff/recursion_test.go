@@ -301,16 +301,59 @@ func TestRecursionState(t *testing.T) {
 	}
 }
 
+// Recursive functions on //lean:heap nodes and on package variables that change (#1566). A
+// call is unknown only where the measure does not get smaller.
+func TestRecursionHeap(t *testing.T) {
+	t.Parallel()
+	const cases = 60
+	r, err := Run(filepath.Join("testdata", "recursionheap"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Failed)+len(r.Mismatches) != 0 {
+		t.Fatalf("unexpected results: %+v", r)
+	}
+	if r.Calls != 12*cases || !slices.Equal(r.Skipped, []string{"sum"}) {
+		t.Errorf("%d calls, skipped %v", r.Calls, r.Skipped)
+	}
+	unknown := map[string]int{}
+	for _, u := range r.Unknown {
+		name, _, _ := strings.Cut(u.Call, "(")
+		unknown[name+" "+strings.Join(u.Placeholders, ",")]++
+	}
+	// In a random tree the heights are random, and round goes round a cycle.
+	for _, name := range []string{"Cycle round.notDecreasing", "Node.find Node.find.notDecreasing", "walk walk.notDecreasing"} {
+		if n := unknown[name]; n == 0 || n == cases {
+			t.Errorf("%d unknown calls of %s, want some of %d", n, name, cases)
+		}
+		delete(unknown, name)
+	}
+	if len(unknown) != 0 {
+		t.Errorf("unexpected unknown calls %v", unknown)
+	}
+}
+
 // The default proof of a recursive function whose measure gets smaller
 // builds, and that of one whose measure does not fails: the measure is an
 // obligation of the proof (issue #797).
 func TestRecursionProof(t *testing.T) {
 	t.Parallel()
+	for pkg, want := range map[string][]string{
+		"recursionproof":     {"BadA", "BadBelow", "BadLiteral", "BadSame", "BadUp"},
+		"recursionheapproof": {"BadCycle", "BadPost", "BadSame", "BadUp"}, // in HeapM (#1566)
+	} {
+		t.Run(pkg, func(t *testing.T) { recursionProof(t, pkg, want) })
+	}
+}
+
+// recursionProof checks that the default proofs of the functions want of the package fail, and
+// that all the others build.
+func recursionProof(t *testing.T, pkg string, want []string) {
 	lean, err := filepath.Abs(needLean(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := translate.Dir(filepath.Join("testdata", "recursionproof"), translate.Options{})
+	res, err := translate.Dir(filepath.Join("testdata", pkg), translate.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +378,7 @@ func TestRecursionProof(t *testing.T) {
 		failed[name] = true
 	}
 	got := slices.Sorted(maps.Keys(failed))
-	if want := []string{"BadA", "BadBelow", "BadLiteral", "BadSame", "BadUp"}; !slices.Equal(got, want) {
+	if !slices.Equal(got, want) {
 		t.Errorf("the proofs of %v fail, want %v\n%s", got, want, out)
 	}
 }
