@@ -19,3 +19,7 @@ func Value(f func(omits.S) int, s omits.S) int { return f(s) }
 func Method(s omits.S) bool { return s.Writes() }
 
 func Field(h omits.Holder) omits.S { return h.B.Get() }
+
+func Kids(k omits.Kid) int { return len(k.Kids) }
+
+func Named(k omits.Kids) int { return len(k) }
