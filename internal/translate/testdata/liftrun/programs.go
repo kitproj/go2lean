@@ -1335,3 +1335,96 @@ func C111(a, b int, s []int) (int, []int) { // a return and a break in a loop in
 	}
 	return n, s
 }
+
+// liftHides has a parameter with the name of the parameter of its literal.
+func liftHides(yield int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		if !yield(1) {
+			return
+		}
+	}
+}
+func liftIgnores(n int) iter.Seq[int] { // it asks, and goes on
+	return func(yield func(int) bool) {
+		for i := 0; i < n && i < 9; i++ {
+			if !yield(i) {
+			}
+		}
+	}
+}
+
+type liftEmbeds struct{ *liftList }
+
+func C112(a, b int, s []int) (int, []int) { // yield hides a parameter: kept
+	n := 0
+	for x := range liftHides(a) {
+		n += x
+	}
+	return n, nil
+}
+func C113(a, b int, s []int) (int, []int) { // a jump to a loop around it: kept
+	n := 0
+outer:
+	for i := range 4 {
+		for x := range liftCount(a) {
+			n += x
+			if x == i {
+				continue outer
+			}
+			if n > 20 {
+				break outer
+			}
+		}
+		n += 100
+	}
+	return n, nil
+}
+func liftRecover(n int, r *int) { // recover in the body: kept
+	for range liftTicks(1) {
+		if recover() != nil {
+			*r = n
+		}
+	}
+}
+func C114(a, b int, s []int) (r int, _ []int) { // the deferred function has the loop
+	defer liftRecover(7, &r)
+	return a / b, nil
+}
+func C115(a, b int, s []int) (int, []int) { // the iterator goes on after break, and Go panics: kept
+	n := 0
+	for x := range liftIgnores(a) {
+		n += x
+		if x == 1 {
+			break
+		}
+	}
+	return n, nil
+}
+func C116(a, b int, s []int) (int, []int) { // as C115, with calls of itself: kept
+	n := 0
+	l := &liftList{s, 1, &liftList{nil, a, &liftList{s, b, nil}}}
+	for x := range l.Tree {
+		n += x
+		if x == a {
+			break
+		}
+	}
+	return n, nil
+}
+func C117(a, b int, s []int) (int, []int) { // a method of an embedded field, which can be nil: kept
+	n := 0
+	w := liftEmbeds{&liftList{s, 1, &liftList{nil, a, nil}}}
+	for x := range w.Down {
+		n = n*3 + x
+	}
+	for i, x := range w.Pairs() {
+		n += i * x
+	}
+	if a == 2 {
+		w.liftList = nil
+	}
+	for x := range w.Pairs() {
+		n += x
+	}
+	return n, nil
+}
