@@ -2380,6 +2380,7 @@ func (t *translator) run() (*Result, error) {
 	allFuncs := funcs
 	funcs = t.order(seq)
 	t.findInOut(funcs)
+	t.splitConds(funcs)
 	t.findHandOut(funcs)
 	for _, g := range varDecls {
 		t.checkHandOut(g)
