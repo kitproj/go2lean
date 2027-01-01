@@ -63,3 +63,22 @@ func (l *List) Grow(ch chan int) {
 //lean:ensures l.size == old(l.size) + 1
 //lean:may_panic
 func (l *list) grow() { l.size++ }
+
+// A value with the fields of a marked type, as a type argument, is in no node.
+//
+//lean:heap
+type lone struct{ f, g uint16 }
+
+type Lone struct{ f, g uint16 }
+
+func id[T any](v T) T { return v }
+
+//lean:ensures true
+func h(p *lone) uint16 {
+	if p == nil {
+		return 0
+	}
+	return p.f
+}
+
+func (l *Lone) H() uint16 { return h((*lone)(l)) + id(*l).g }

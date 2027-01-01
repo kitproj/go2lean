@@ -62,18 +62,18 @@ func (t *translator) checkNodeConversions() {
 			if !ok || len(c.Args) != 1 || !t.info.Types[ast.Unparen(c.Fun)].IsType() {
 				return true
 			}
-			tn := t.madeNode(t.typeOf(c.Args[0]), t.typeOf(c))
-			if tn == nil || found[tn] {
-				return true
+			for _, tn := range t.madeNodes(t.typeOf(c.Args[0]), t.typeOf(c)) {
+				if found[tn] {
+					continue
+				}
+				found[tn] = true // one error for each type
+				var at ast.Node = file.Name
+				if s := specs[tn]; s != nil {
+					at = s
+				}
+				what := "a conversion of a pointer to a pointer to the //lean:heap type " + tn.Name()
+				t.unsupportedFix(at, what, what+", at "+t.filePos(c.Pos())+detail, fix)
 			}
-			found[tn] = true // one error for each type
-			var at ast.Node = file.Name
-			if s := specs[tn]; s != nil {
-				at = s
-			}
-			what := "a conversion of a pointer to a pointer to the //lean:heap type " + tn.Name()
-			t.unsupportedFix(at, what,
-				what+", at "+t.filePos(c.Pos())+detail, fix)
 			return true
 		})
 	}
@@ -89,10 +89,10 @@ func (t *translator) checkNodeConversions() {
 	}
 }
 
-// madeNode gives the marked type b of a conversion to a *b from a pointer to another type, if
-// the pointer can be one to a node of another store, or nil. A type parameter has the pointers
-// of its constraint.
-func (t *translator) madeNode(from, to types.Type) *types.TypeName {
+// madeNodes gives the marked types b of a conversion to a *b from a pointer to another type, if
+// the pointer can be one to a node of another store. A type parameter has the pointers of its
+// constraint, so a conversion to one can have more than one b.
+func (t *translator) madeNodes(from, to types.Type) (out []*types.TypeName) {
 	for _, b := range pointedTo(to) {
 		n := t.nodeType(b)
 		if n == nil {
@@ -107,11 +107,11 @@ func (t *translator) madeNode(from, to types.Type) *types.TypeName {
 			}
 			t.nodeConversions[n.Origin().Obj()] = true
 			if t.otherStore(n) {
-				return n.Origin().Obj()
+				out = append(out, n.Origin().Obj())
 			}
 		}
 	}
-	return nil
+	return out
 }
 
 // otherStore tells if a place of the state other than a whole node of n can have the fields
@@ -147,9 +147,7 @@ func (t *translator) otherStore(n *types.Named) bool {
 		case o.TypeParams().Len() > 0:
 			// Two instances differ in a field that has the type parameter.
 			for p := range o.TypeParams().TypeParams() {
-				used := false
-				typesIn(o.Underlying(), func(ty types.Type) { used = used || types.Unalias(ty) == types.Type(p) })
-				if !used {
+				if !mentions(o.Underlying(), p) {
 					return true
 				}
 			}
@@ -158,10 +156,13 @@ func (t *translator) otherStore(n *types.Named) bool {
 			parts(st.Field(i).Type())
 		}
 	}
-	// A field of a type parameter has the type of the argument.
-	for _, inst := range t.info.Instances {
-		for ty := range inst.TypeArgs.Types() {
-			parts(ty)
+	// A field of a type parameter has the type of an argument. The argument can come from a
+	// generic function, so each one of the package counts.
+	if slices.ContainsFunc(t.allMarkedTypes(), func(tn *types.TypeName) bool { return tn.Type().(*types.Named).TypeParams().Len() > 0 }) {
+		for _, inst := range t.info.Instances {
+			for ty := range inst.TypeArgs.Types() {
+				parts(ty)
+			}
 		}
 	}
 	for _, pkg := range append([]*types.Package{t.pkg}, t.programImports()...) {
@@ -172,6 +173,38 @@ func (t *translator) otherStore(n *types.Named) bool {
 		}
 	}
 	return part
+}
+
+// mentions tells if ty is written with the type parameter p, also as a type argument: then two
+// instances with other arguments are other types, also if no field holds a value of type p.
+func mentions(ty types.Type, p *types.TypeParam) bool {
+	switch u := types.Unalias(ty).(type) {
+	case *types.TypeParam:
+		return u == p
+	case *types.Named:
+		for a := range u.TypeArgs().Types() {
+			if mentions(a, p) {
+				return true
+			}
+		}
+	case *types.Pointer:
+		return mentions(u.Elem(), p)
+	case *types.Slice:
+		return mentions(u.Elem(), p)
+	case *types.Array:
+		return mentions(u.Elem(), p)
+	case *types.Chan:
+		return mentions(u.Elem(), p)
+	case *types.Map:
+		return mentions(u.Key(), p) || mentions(u.Elem(), p)
+	case *types.Struct:
+		for f := range u.Fields() {
+			if mentions(f.Type(), p) {
+				return true
+			}
+		}
+	}
+	return false // a function or an interface type: not known, so the same
 }
 
 // nodeType gives the type if it is a marked type of the program: heapNamed knows only those
@@ -214,6 +247,11 @@ func sameNames(a, b types.Type) bool {
 	}
 	for i := range x.NumFields() {
 		if x.Field(i).Name() != y.Field(i).Name() {
+			return false
+		}
+		// A type with no type parameter in it is the same in each instance.
+		a, b := x.Field(i).Type(), y.Field(i).Type()
+		if seen := map[types.Type]bool{}; !hasTypeParam(a, seen) && !hasTypeParam(b, seen) && !types.Identical(a, b) {
 			return false
 		}
 	}

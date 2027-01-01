@@ -28,6 +28,18 @@ structure list where
   free : (Slice Int64) := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type lone struct` (`//lean:heap`: its values are in the heap) -/
+structure lone where
+  f : UInt16 := 0
+  g : UInt16 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- `type Lone struct` -/
+structure Lone where
+  f : UInt16 := 0
+  g : UInt16 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -37,6 +49,7 @@ structure Mem where
   heapa : Store a := default
   heapb : Store b := default
   heaplist : Store list := default
+  heaplone : Store lone := default
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -59,6 +72,11 @@ instance : HasStore Mem list := ⟨Mem.heaplist, fun h s => { h with heaplist :=
 @[simp, go_simp, heap_simp] theorem Mem.setStore_list (h : Mem) (s : Store list) :
     HasStore.setStore h s = { h with heaplist := s } := rfl
 
+instance : HasStore Mem lone := ⟨Mem.heaplone, fun h s => { h with heaplone := s }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem Mem.store_lone (h : Mem) : HasStore.store (α := lone) h = h.heaplone := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setStore_lone (h : Mem) (s : Store lone) :
+    HasStore.setStore h s = { h with heaplone := s } := rfl
+
 /-- `func f(p *a, q *b) (r int)` (input.go:17) -/
 def f (p : (Option (Ref a))) (q : (Option (Ref b))) : (HeapM Mem) Int64 := do
   let mut r : Int64 := 0
@@ -69,12 +87,13 @@ def f (p : (Option (Ref a))) (q : (Option (Ref b))) : (HeapM Mem) Int64 := do
 /-- The contract of `f`. -/
 abbrev f.spec : Prop :=
   ∀ (p : (Option (Ref a))) (q : (Option (Ref b))) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ ((p ≠ none) ∧ (q ≠ none)) ⦄ f p q
-    ⦃ fun r h => (r.toInt = 1) ∧
-        (h.world = h0.world) ∧
-        (h.heapa.next = h0.heapa.next) ∧
-        (h.heapb.next = h0.heapb.next) ∧
-        (h.heaplist = h0.heaplist) ⦄
+    ⦃ fun h_1 => h_1 = h0 ∧ ((p ≠ none) ∧ (q ≠ none)) ⦄ f p q
+    ⦃ fun r h_1 => (r.toInt = 1) ∧
+        (h_1.world = h0.world) ∧
+        (h_1.heapa.next = h0.heapa.next) ∧
+        (h_1.heapb.next = h0.heapb.next) ∧
+        (h_1.heaplist = h0.heaplist) ∧
+        (h_1.heaplone = h0.heaplone) ⦄
 
 /-- `func (l *list) grow()` (input.go:65) -/
 def list.grow (l : (Option (Ref list))) : (HeapM Mem) Unit := do
@@ -85,12 +104,39 @@ def list.grow (l : (Option (Ref list))) : (HeapM Mem) Unit := do
 /-- The contract of `grow`. -/
 abbrev list.grow.spec : Prop :=
   ∀ (l : (Option (Ref list))) (h0 : Mem),
-    ⦃ fun h => h = h0 ∧ (l ≠ none) ⦄ list.grow l
-    ⦃ fun _ h => (((Heap.at! h l).size.toInt) = (((Heap.at! h0 l).size.toInt) + 1)) ∧
-        (h.world = h0.world) ∧
-        (h.heapa = h0.heapa) ∧
-        (h.heapb = h0.heapb) ∧
-        (h.heaplist.next = h0.heaplist.next) ∧
-        (∀ r, (h.heaplist.read r).free = (h0.heaplist.read r).free); fun _ => True ⦄
+    ⦃ fun h_1 => h_1 = h0 ∧ (l ≠ none) ⦄ list.grow l
+    ⦃ fun _ h_1 => (((Heap.at! h_1 l).size.toInt) = (((Heap.at! h0 l).size.toInt) + 1)) ∧
+        (h_1.world = h0.world) ∧
+        (h_1.heapa = h0.heapa) ∧
+        (h_1.heapb = h0.heapb) ∧
+        (h_1.heaplist.next = h0.heaplist.next) ∧
+        (∀ r, (h_1.heaplist.read r).free = (h0.heaplist.read r).free) ∧
+        (h_1.heaplone = h0.heaplone); fun _ => True ⦄
+
+/-- `func id[T any](v T) T` (input.go:74) -/
+def id {T : Type} [Inhabited T] (v : T) : GoM T := do
+  return v
+
+/-- The contract of `id`. -/
+abbrev id.spec : Prop :=
+  ∀ {T : Type} [Inhabited T] (v : T),
+    ⦃ True ⦄ id (T := T) v ⦃ fun _ => True ⦄
+
+/-- `func h(p *lone) uint16` (input.go:77) -/
+def h (p : (Option (Ref lone))) : (HeapM Mem) UInt16 := do
+  if p.isNone then
+    return 0
+  return (← Heap.load p).f
+
+/-- The contract of `h`. -/
+abbrev h.spec : Prop :=
+  ∀ (p : (Option (Ref lone))) (h0 : Mem),
+    ⦃ fun h_1 => h_1 = h0 ∧ True ⦄ h p
+    ⦃ fun _ h_1 => True ∧
+        (h_1.world = h0.world) ∧
+        (h_1.heapa = h0.heapa) ∧
+        (h_1.heapb = h0.heapb) ∧
+        (h_1.heaplist = h0.heaplist) ∧
+        (h_1.heaplone = h0.heaplone) ⦄
 
 end heapconvertok

@@ -141,3 +141,28 @@ type setting struct{ level uint32 }
 func (s *setting) Get() uint32 { return s.level }
 
 func Var() *setting { return (*setting)(&current) }
+
+//lean:heap
+type m1 struct{ t int8 }
+
+//lean:heap
+type m2 struct{ t int8 }
+
+//lean:heap
+type m3 struct{ t int8 }
+
+// toEither has two marked types, and setBoth uses only the second one.
+func toEither[P interface{ *m2 | *m3 }](p *m1) P { return P(p) }
+
+//lean:requires p != nil && q != nil
+//lean:ensures r == 1
+func setBoth(p *m1, q *m3) (r int8) {
+	p.t = 1
+	q.t = 2
+	return p.t
+}
+
+func K() int8 {
+	p := &m1{}
+	return setBoth(p, toEither[*m3](p))
+}

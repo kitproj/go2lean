@@ -49,3 +49,58 @@ func (l *List) F(ch chan int) {
 	<-ch
 	f((*node[int])(l), nil, nil, nil)
 }
+
+type wrap[T any] struct{ n int }
+
+// No field holds a T, and two instances have other fields all the same.
+//
+//lean:heap
+type held[T any] struct {
+	w    wrap[T]
+	next *held[T]
+}
+
+type Held held[int]
+
+// other has the names of fixed, and a field of another type in each instance.
+//
+//lean:heap
+type other[T any] struct {
+	s string
+	t T
+}
+
+//lean:heap
+type fixed struct {
+	s int
+	t int
+}
+
+type Fixed fixed
+
+func length[T any](p *held[T]) int {
+	if p == nil {
+		return 0
+	}
+	return p.w.n
+}
+
+func text[T any](p *other[T]) string {
+	if p == nil {
+		return ""
+	}
+	return p.s
+}
+
+//lean:ensures true
+func g(p *held[int], q *fixed, o *other[int]) int {
+	if q != nil {
+		q.s = len(text(o))
+	}
+	return length(p)
+}
+
+func (h *Held) G(q *Fixed, ch chan int) int {
+	<-ch
+	return g((*held[int])(h), (*fixed)(q), nil)
+}
