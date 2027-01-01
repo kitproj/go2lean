@@ -90,6 +90,9 @@ type Options struct {
 	// looks has what the run knows of the packages that import the checked one
 	// (omitted_importer.go). Each run for a package below it has the same.
 	looks *importerLooks
+	// noCopies: the nodes of other packages get no copy (copynodes.go), as the run only looks at
+	// what the package does with the real ones.
+	noCopies bool
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -503,6 +506,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The nodes of another package of the module get a copy in this one (copynodes.go).
+	var copies *nodeCopies
+	pkg, info, files, copies = copyNodes(fset, pkg, info, files, &opts, func(path string, files []*ast.File) (*types.Package, *types.Info, error) {
+		copyInfo := newInfo()
+		copyConf := conf
+		copyConf.DisableUnusedImportCheck = true
+		copyPkg, err := checkTypes(&copyConf, path, fset, files, copyInfo, opts.Dir)
+		return copyPkg, copyInfo, err
+	})
 	// The address of a node in a node is a pointer in the node (innernode.go).
 	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
 	if undoInner != nil {
@@ -674,6 +686,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 
 		embedLow: embeds,
 		inner:    inner,
+		copies:   copies,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -737,6 +750,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	copies     *nodeCopies            // the nodes of other packages that have a copy (copynodes.go)
 	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
@@ -806,7 +820,7 @@ type translator struct {
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
 	fmtDecls   map[types.Object]*ast.FuncDecl
-	fmtPure    map[*types.Func]*purity
+	fmtPure    map[purityKey]*purity
 	// fmtNoIface makes a call of a method of an interface, and a print of a
 	// value that can hold an interface, impure: set when the purity is for
 	// another package, which can see types that this one does not
@@ -815,8 +829,18 @@ type translator struct {
 	// fmtStack is the functions whose purity is being decided, outermost
 	// first, and fmtShrink tells if the call that is being checked is an
 	// Error call on an error field of the receiver (fmtpure.go).
-	fmtStack  []*types.Func
+	fmtStack  []purityKey
 	fmtShrink bool
+	// fmtFree is on for a print whose text the model does not know, which can
+	// run a Format method (fmtfree.go). fmtFreePure is fmtPure for it, fmtVerb the
+	// verb of the print, and fmtFrame the function that is being decided.
+	// fmtStd tells that a walk of fmtReach went through a value of the standard
+	// library, which prints with verbs of its own.
+	fmtFree     bool
+	fmtFreePure map[purityKey]*purity
+	fmtVerb     int64
+	fmtFrame    *fmtFrame
+	fmtStd      bool
 	// genText is the Lean text of the declarations, for needs (needs.go).
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
@@ -2412,6 +2436,7 @@ func (t *translator) run() (*Result, error) {
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.checkNodeConversions()
+	t.checkNodeCopies()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {

@@ -293,6 +293,8 @@ Supported:
 
 - `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
 
+- `fmt.Sprintf(format, args...)`, with a text that a proof does not know, also if an argument has a [`Format` method](docs/subset.md#errors) of the package that ends and only writes its text
+
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
 - a package-level error of `errors.New`, or of `fmt.Errorf` with constants
@@ -403,7 +405,7 @@ Still to do:
 
 - heap in closures (other than a read in the literal of `sort.Search`)
 
-- pointer keys outside the heap, heap in goroutines, heap types from other packages, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
+- pointer keys outside the heap, heap in goroutines, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
 
 - direct access to another package’s variables, a generic function or a `defer` in a call that uses the state of another package, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
 
@@ -443,6 +445,8 @@ Supported:
 
 - integers that wrap as in Go
 
+- `time.Sleep`, and `<-time.After(d)` also in a `select` with no `default`, where each wait can end at any time ([the rules](docs/subset.md#concurrency))
+
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
 
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
@@ -455,7 +459,7 @@ Still to do:
 
   - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
-  - timers such as `time.After` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
+  - timers such as `time.AfterFunc`, `time.NewTimer` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
   - the other functions of `context` (`WithValue`, `Cause`) and general error values beyond `context` and the checked HTTP lifecycle
 
@@ -628,6 +632,8 @@ Supported:
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
 
 - a call of a function or a method that uses the variables or the `//lean:heap` nodes of its own package, such as `s.l.Add(v)` for a list of another package ([the rules](docs/subset.md))
+
+- the `//lean:heap` nodes of another package of the module, if their code uses nothing else of that package: the importer gets a copy of them ([the rules](docs/subset.md#the-nodes-of-another-package))
 
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 
