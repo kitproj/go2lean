@@ -1,3 +1,5 @@
+input.go:7:6: unsupported: the type parameter K gets float64, at input.go:62:39 (also in code that is left out of the model): the model has an equality for the values, and a NaN is not equal to itself, and == of an interface can panic (issue #1778)
+    Use the generic code with other types only, or write the function for the float or the interface.
 input.go:28:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays, maps and functions
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:30:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays, maps and functions
