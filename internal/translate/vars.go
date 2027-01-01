@@ -313,7 +313,7 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			}
 			fmt.Fprintf(&b, "/-- `var %s` (no function changes it) -/\n%sdef %s : %s := %s\n", n.Name, attr, leanName(n.Name), t.leanType(obj.Type(), n), zero)
 			if a, ok := obj.Type().Underlying().(*types.Array); ok && zero != "{}" {
-				fmt.Fprintf(&b, "\n@[go_simp] theorem %s.size_eq : %s.data.size = %d := rfl\n", leanName(n.Name), leanName(n.Name), a.Len())
+				b.WriteString(sizeTheorem(leanName(n.Name), a.Len(), zero))
 			}
 			continue
 		}
@@ -369,16 +369,27 @@ func (t *translator) pkgVarDecl(vs *ast.ValueSpec) string {
 			// as the one that it names, and a number, a short string or a bool.
 			b.WriteString("@[go_simp] ")
 		}
-		fmt.Fprintf(&b, "def %s : %s :=\n  %s\n", leanName(n.Name), t.leanType(obj.Type(), n), strip(f.valueAs(value, obj.Type())))
+		lit := strip(f.valueAs(value, obj.Type()))
+		fmt.Fprintf(&b, "def %s : %s :=\n  %s\n", leanName(n.Name), t.leanType(obj.Type(), n), lit)
 		if a, ok := obj.Type().Underlying().(*types.Array); ok {
 			// The proofs use the size of a table, for example for an index.
 			if a.Len() > 32 {
 				b.WriteString("\nset_option maxRecDepth 20000 in")
 			}
-			fmt.Fprintf(&b, "\n@[go_simp] theorem %s.size_eq : %s.data.size = %d := rfl\n", leanName(n.Name), leanName(n.Name), a.Len())
+			b.WriteString(sizeTheorem(leanName(n.Name), a.Len(), lit))
 		}
 	}
 	return b.String()
+}
+
+// sizeTheorem gives the theorem of the length n of the array variable name with the value lit.
+func sizeTheorem(name string, n int64, lit string) string {
+	proof := "rfl"
+	if n >= longUnset && strings.Contains(lit, "List.replicate ") {
+		// rfl counts the elements (issue #338).
+		proof = "by\n  rewrite [" + name + ", Slice.ofList_data_size]; literal_length"
+	}
+	return fmt.Sprintf("\n@[go_simp] theorem %s.size_eq : %s.data.size = %d := %s\n", name, name, n, proof)
 }
 
 // httpHeaderKeyInit recognizes a closed string initializer whose evaluation

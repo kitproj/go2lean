@@ -1191,7 +1191,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
-  The `Error` and `Unwrap` methods, with the functions that they call, must not make an error of the type itself (`func (e E) Unwrap() error { return e }`), also not through another type whose methods make one (issue #1679).
+  The `Error` and `Unwrap` methods, with the functions that they call, must not make or assert an error of the type itself (`func (e E) Unwrap() error { return e }`, `w, ok := e.err.(E)`), also not through another type whose methods make one (issue #1679).
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
   The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
@@ -1553,6 +1553,13 @@ Each yields the elements of one value in a fixed order, with no effect and no pa
 Use `iterations()` to count completed iterations in an invariant.
 The backward form is available in ordinary functions.
 The translator makes this rewrite on the syntax tree before any check (`internal/translate/seqrange.go`); `run-diff` compares it with Go (`internal/diff` test `TestSeqRanges`).
+`for line := range strings.Lines(s)` and `for c := range slices.Chunk(s, n)` become a loop in the Go source, before any check (`internal/translate/stdloop.go`).
+The first one is the loop over `strings.SplitAfter(s, "\n")` that stops at an empty part, which can only be the last one.
+So an invariant of it can say `n <= iterations()`, but not `n == iterations()`: at the end, `iterations()` can count the empty part too.
+The second one is a loop over the index of `s`, where each chunk is `s[i:j:j]`, so the rules for a part of a slice apply (see "Shared memory").
+Like Go, it panics if `n < 1`, so a proof needs `n >= 1`, and it cannot use `iterations()`.
+Neither can have a `defer` in the body, and `slices.Chunk` can have no label on the loop.
+
 **An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same file that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
 The body of the loop is the function literal that the iterator gets, and the rules of a literal that is an argument apply (see "Function values"): the models are `F_AllIterWith`, the copy of the iterator, and `F_AllIterFunc`, the body.
 The `//lean:` lines directly before the loop are about the body, where `result` is false if the loop stops, and the ones with `callee` are about the copy of the iterator:
@@ -1573,8 +1580,9 @@ The iterator can only call `yield`, or give it to a function that does the same,
 Go panics if an iterator calls `yield` again after the loop stopped.
 So for a loop with a `break` or a `return`, each call in the iterator must be `if !yield(x) { return }`, or its last statement.
 The body can have `continue`, `break` and `return`, but no label, `defer` or `recover`.
+In a package with no contract at all, a function that gives an `iter.Seq` is itself an error, because go2lean translates each function then: add a contract to the code that you want to prove.
 A body that changes no local variable around the loop and has no `return` stays a function value, so the iterator has a model for every `yield` (`AllIter`) and not a copy for the loop, and the loop can have no `callee` lines.
-These stay errors: a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
+These stay errors: a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, and the others.
 Go calls the iterator with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`.
 A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body.
 A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
@@ -2380,10 +2388,13 @@ The rules, so that the model is the same as Go:
   A comparison (`rander == nil`), a method call (`rander.Read(p)`), a copy, an argument of another function and an assignment of a reader that the model has no value for (`strings.NewReader`) are errors: the model has no identity and no nil of readers, and a custom reader can have effects.
   A read of the variable is a read of an `io.Reader` that the program supplies (`SetRand(r)` can store a reader whose `Read` panics, #593), so a function that reads it can panic or end the program and must have `//lean:may_panic` (the opaque reader results of #595; the proof is by `go_verify_heap`, #627).
   Without it the default proof of the function fails (the check reports it).
-- **Another package.** A direct sequential call to a non-generic function in another package of the module can use that package’s variables and marked stores through `Heap.liftPackage` (#598).
+- **Another package.** A direct sequential call of a function or a method of another package of the module can use that package’s variables and marked stores through `Heap.liftPackage` (#598, #1566): `s.l.Add(v)`, where `l` is a `*list.List` with `//lean:heap` nodes.
   The caller’s `Mem` has one slot for each reachable store or variable, even when multiple imports reach it, and one world for all calls.
-  Arguments and results must be scalars, arrays or structs containing only supported values.
-  Direct access to imported variables, stateful methods and generic calls, function values and literals, and deferred or concurrent heap calls are rejected.
+  The arguments and results follow the rules of a call with no state: a slice, a map or a pointer that the function writes comes back, and two names for one memory are an error.
+  Two copies of a struct with the same nodes are fine (`b := *a; b.SetFirst(7)`, and then `a.First()` is 7): the nodes are in the store of their package.
+  The importer cannot have a node itself (issue #1785, see "The translator rejects" under `//lean:heap`), so a contract here cannot name one: put what the callers need in the contract of the method.
+  The default frame of a function says nothing about the state of another package, and neither does the axiom of a `//lean:trusted` one. A loop that calls no function of another package keeps that state in its invariant.
+  Direct access to imported variables, generic functions and methods, a method as a value, a call in a function literal, and deferred or concurrent heap calls are rejected.
   For packages that own or import this state, initialization cannot call functions or refer to imported state.
   This includes initialization behind a blank import.
 - **The writes.** `&v`, a call that writes `v` through an argument (`fill(names)`, `sort.Strings(names)`), `clear(v)`, a `range` that assigns to `v`, and a `range` over `v` whose body writes `v` are errors.
@@ -3037,9 +3048,12 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `s + t`, `fmt.Sprintf`, `Sprint` and `Sprintln`, `fmt.Errorf`, `errors.New`, `strings.Join`, `Replace`, `ReplaceAll`, `ToLower`, `ToUpper` and the `Trim` functions but `TrimFunc`, `strconv.Itoa`, `Quote` and `FormatBool`, and `Join`, `Base`, `Dir`, `Ext` and `Clean` of `path` and `path/filepath`.
     The model does not know the text. A built error is not nil, and each other comparison with a built text or error (`==`, `errors.Is`), and `strings.HasPrefix`, `HasSuffix`, `Contains` and `EqualFold`, takes each of the two answers.
     So a proof covers each text, and a search can report a panic that Go does not have (`if fmt.Sprint(1) != "1" { panic(…) }`).
-    In a program with one of these, a map with strings in its keys, `==` of structs or arrays with strings in them, and a comparison of strings in `//lean:always` are errors.
+    In a program with one of these, `==` of structs or arrays with strings in them and a comparison of strings in `//lean:always` are errors.
+    A map with strings in its keys is also an error, except for a string key when only errors or the answers to string predicates are unknown.
+    For example, `fmt.Errorf("missing %q", name)` allows a `map[string]int`, but `fmt.Errorf("missing %q", strings.ToLower(name))` builds a string too.
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
-    The argument of `panic` does not count as text that the program builds.
+    The argument of `panic` alone does not count as text that the program builds.
+    When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
     An argument of a function of `fmt` is an integer, a boolean, a string, an `error`, or an array, a slice, a map or a struct of these, with no methods.
     `run-diff` does not compare the variables with text in them.
   - **A map of pointers to structs** (`map[string]*node`, issue #928).
