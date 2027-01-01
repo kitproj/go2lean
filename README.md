@@ -166,10 +166,10 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 31 December 2026, at commit 8ef55cac), and we show the count here and not in the bar:
+Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
-- **Pointers and shared state:** 73.6%. Of the 1,972 functions that only this area can stop, 1,452 translate. Of all 4,578 functions with a pointer, a slice or a map, 31.7% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. One such fix so far, [#1557](https://github.com/kitproj/go2lean/pull/1557), refuses 71 of them. 5 more are lost for other reasons, and 110 others are new.
-- **Multi-package programs:** 45.2% (counted later, with [#1733](https://github.com/kitproj/go2lean/pull/1733)). Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
+- **Pointers and shared state:** 74.7%. Of the 2,059 functions that only this area can stop, 1,538 translate. Of all 4,578 functions with a pointer, a slice or a map, 33.6% translate. The share can rise while less translates, because a function that something else stops leaves the count. So the goal has two parts: a share of 80%, and no fewer functions than the 1,418 that translated at commit a6b0ce7, other than those that we refuse on purpose to fix a wrong translation. Two such fixes so far refuse 72 of them, and 71 of those are from [#1557](https://github.com/kitproj/go2lean/pull/1557). One more is lost for another reason, and 193 others are new.
+- **Multi-package programs:** 45.2%. Of the 2,960 uses of a declaration from another package of the same module, 1,339 have a model, most of them in one module, `tablewriter`. That is lower than our estimate. The count doesn't cover `refute` and `run-diff` across packages, and the estimate does.
 
 A function that translates, or a use that has a model, is not a proof. [CONTRIBUTING.md](CONTRIBUTING.md) names the scripts that count.
 
@@ -379,7 +379,7 @@ Still to do:
 
   - a function that the model leaves out and that keeps its argument in a node of another package ([#1532](https://github.com/kitproj/go2lean/issues/1532))
 
-  - a string with the memory of its argument in a variable of the package ([#1535](https://github.com/kitproj/go2lean/issues/1535))
+  - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
