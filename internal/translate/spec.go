@@ -314,6 +314,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		}
 		return t.errorf(d.pos, "//lean:%s: %s", d.kind, msg)
 	}
+	if x, n := t.exprNode(e, info); n != nil {
+		return t.errorf(d.pos, "//lean:%s: %s has a node of the //lean:heap type %s.%s of another package: the nodes are in the state of that package (issue #1785)", d.kind, types.ExprString(x), n.Obj().Pkg().Name(), n.Obj().Name())
+	}
 	derefArrayIndexes(e, info)
 	if !t.checkStdUses(info.Uses, d.pos) {
 		return "sorry"

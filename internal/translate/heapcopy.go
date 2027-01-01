@@ -38,6 +38,11 @@ func (t *translator) copiesValue(b *bodyFlow, n ast.Node) bool {
 	case *ast.RangeStmt:
 		id, _ := n.Value.(*ast.Ident)
 		return n.Value != nil && (id == nil || id.Name != "_") && t.valueNode(elemOf(t.typeOf(n.X)))
+	case *ast.FuncDecl:
+		return n.Type != nil && t.keepsResult(b, t.funcObj(n).Signature())
+	case *ast.FuncLit:
+		sig, ok := t.typeOf(n).Underlying().(*types.Signature)
+		return ok && t.keepsResult(b, sig)
 	case *ast.ForStmt:
 		// Each iteration has a copy of the variable of the loop.
 		as, ok := n.Init.(*ast.AssignStmt)
@@ -113,7 +118,7 @@ func (b *bodyFlow) endsAtReturn(v *types.Var) bool {
 	}
 	return !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
 		for n := b.parent[id]; n != nil; n = b.parent[n] {
-			if _, ok := n.(*ast.FuncLit); ok {
+			if lit, ok := n.(*ast.FuncLit); ok && (v.Pos() < lit.Pos() || v.Pos() >= lit.End()) {
 				return true
 			}
 		}
@@ -137,6 +142,14 @@ func (b *bodyFlow) endsAtReturn(v *types.Var) bool {
 				return false
 			}
 		}
+	})
+}
+
+// keepsResult tells if other code can have the variable of a named result with a node in it after
+// the return, which gives the caller a copy.
+func (t *translator) keepsResult(b *bodyFlow, sig *types.Signature) bool {
+	return slices.ContainsFunc(slices.Collect(sig.Results().Variables()), func(r *types.Var) bool {
+		return r.Name() != "" && r.Name() != "_" && t.valueNode(r.Type()) && !b.endsAtReturn(r)
 	})
 }
 

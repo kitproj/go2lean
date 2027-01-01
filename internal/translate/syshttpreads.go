@@ -10,20 +10,22 @@ import (
 
 // Shared memory that the handlers of a server only read (#928).
 //
-// httpListen runs the handlers one after the other in its own goroutine, and
-// that hides what Go does with shared memory: requests run at the same time,
-// and go on after ListenAndServe has returned. So a handler that reads captured
-// memory has a goroutine of its own in the model, from the registration of the
-// server on (httpRequests). It does one of the reads, at any time, and ends.
-// The handler itself does not know the values.
+// In Go, requests run at the same time as the program, and go on after
+// ListenAndServe has returned. So a server whose handlers read captured memory
+// has a goroutine in the model, from the registration of the server on
+// (httpRequests). It does one of the reads of one of the handlers, at any time,
+// and ends. The checks of the handler do not know the values.
 //
-// One read is enough for any number of requests with any number of reads:
+// One read is enough for any number of requests to any of the handlers, with any
+// number of reads:
 //   - A request writes no shared memory, and what it reads goes nowhere but to
 //     its response. So the other goroutines cannot see that a read happened.
 //   - A race is between two accesses, and one is a write, which no request
 //     has. So one read and the write show it.
-//   - A request that holds a lock delays the others, and always lets go, as a
-//     section has only reads. A delay gives no new state of their memory: they
+//   - A request that holds a lock delays the others, and always lets go, as it
+//     only reads while it holds one: it never waits for a second lock (section,
+//     jsonReads). Two requests that do could be in one deadlock of the program
+//     (issue #1772). A delay gives no new state of their memory: they
 //     could have been late without it. This needs that no goroutine can tell
 //     a delay. TryLock could, and a system does not have it. Shutdown could
 //     too, as it waits for the requests, but its model can always wait for a
@@ -400,6 +402,16 @@ func (sf *sysFunc) httpRequests(chains [][]*httpRun, index map[*ast.FuncDecl]int
 	sf.setLabel(end)
 }
 
+// either goes on here or at the label other. It is choice with no variable.
+func (sf *sysFunc) either(at ast.Node, other int) {
+	v, ok, here := sf.tmp(), sf.tmp(), sf.newLabel()
+	sf.fixups = append(sf.fixups, fixup{at: sf.emit(at, ""), render: func(target func(int) int) string {
+		recv := fmt.Sprintf(".recv (.lit 0) %d %d", v, ok)
+		return fmt.Sprintf(".select [%s %d, %s %d] none", recv, target(here), recv, target(other))
+	}})
+	sf.setLabel(here)
+}
+
 // anyNode gives the variable of n := m[k] the pointer of any entry of m. It
 // stays nil if there is none.
 func (sf *sysFunc) anyNode(a *ast.AssignStmt, ix *ast.IndexExpr) {
@@ -435,11 +447,25 @@ func (sf *sysFunc) entryOf(base, width int, v string, a ast.Node) {
 	sf.emit(a, fmt.Sprintf(".assign %d (.lit 0)", i))
 }
 
-// startRequests starts the goroutines of the reads.
+// startRequests starts the goroutine of the reads, for any one of the handlers.
+// One goroutine for each of them would have no other race, and its states
+// multiply with those of the others.
 func (sf *sysFunc) startRequests(s *sysHTTPServer, at ast.Node) {
+	var reqs []*ast.FuncLit
 	for _, lit := range s.handlers {
 		if req := sf.t.sysHTTP.requests[lit]; req != nil {
-			sf.spawn(req, at)
+			reqs = append(reqs, req)
 		}
 	}
+	end := sf.newLabel()
+	for i, req := range reqs {
+		next := sf.newLabel()
+		if i < len(reqs)-1 {
+			sf.either(at, next)
+		}
+		sf.spawn(req, at)
+		sf.jmp(at, end)
+		sf.setLabel(next)
+	}
+	sf.setLabel(end)
 }

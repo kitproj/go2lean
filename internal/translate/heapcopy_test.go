@@ -80,6 +80,12 @@ func TestCopiesValue(t *testing.T) {
 		{"returned with defer", "func mk() (r NODE) { var n NODE; n.B = make([]byte, 1); defer func() { n.Next = &r; SET(&n) }(); return n }\n\nfunc T() { _ = mk() }", true},
 		{"returned with slice", "func mk() ([1]NODE, []NODE) { var n [1]NODE; n[0].B = make([]byte, 1); return n, n[:] }\n\nfunc T() { n, p := mk(); n[0].Next = &p[0]; SET(&n[0]) }", true},
 		{"returned twice to a call", "func mk() (NODE, NODE) { var n NODE; n.B = make([]byte, 1); return n, n }\n\nfunc two(n, m NODE) { n.Next = &m; SET(&n) }\n\nfunc T() { two(mk()) }", true},
+		{"named result with address, bare return", "func mk() (r NODE) { r.B = make([]byte, 1); SET(&r); return }\n\nfunc T() { n := mk(); n.Next = &n; SET(&n) }", true},
+		{"named result with address, return of a literal", "func mk() (r NODE) { SET(&r); return NODE{B: make([]byte, 1)} }\n\nfunc T() { n := mk(); SET(&n) }", true},
+		{"named result of a literal with address", "func T() { mk := func() (r NODE) { SET(&r); return NODE{B: make([]byte, 1)} }; n := mk(); SET(&n) }", true},
+		{"named result in a deferred literal", "func mk() (r NODE) { defer func() { SET(&r) }(); return NODE{B: make([]byte, 1)} }\n\nfunc T() { n := mk(); SET(&n) }", true},
+		{"ok named result of a literal", "func T() { mk := func() (r NODE) { r.B = make([]byte, 1); return r }; n := mk(); SET(&n) }", false},
+		{"ok named result, bare return", "func mk() (r NODE) { r.B = make([]byte, 1); return }\n\nfunc T() { n := mk(); SET(&n) }", false},
 	} {
 		code := func(node, set string) string {
 			imports := ""

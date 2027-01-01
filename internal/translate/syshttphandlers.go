@@ -1,24 +1,25 @@
 package translate
 
 import (
-	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // A request handled by a private ServeMux. Only the server supplies w. No
 // other Go code can see the headers, the output or a local of the handler,
 // even if the server calls it again before it returns. The server accounts
-// for requests still in progress at shutdown. Here we check each body and
-// translate its control flow, with both outcomes of each observed write.
+// for requests still in progress at shutdown. Here we check each body: with
+// its reads of shared memory (syshttpreads.go) out of the way, no step of it
+// is one that the program can see. So the model does not have them, and this
+// makes no instructions.
 //
 // A handler can block (a write or a flush to a client that does not read, a
 // wait for the request) or loop forever. Only Shutdown waits for a handler, and
 // its model has a server that stays busy. Everything else can run at any
-// point of the handler. So a wait is no step here, and does not say that the
-// handler goes on.
+// point of the handler.
 //
 // In particular, do not use this for an arbitrary ResponseWriter: its
 // methods can run code of the program, change shared memory or panic.
@@ -27,12 +28,9 @@ type sysHTTPHandler struct {
 	reads  *httpHandlerReads
 	writer *types.Var
 	req    *types.Var
-	done   int
 	// The error of a write or of a use of a file, in a variable of the
-	// handler, can only be tested against nil. The local of the model is a boolean
-	// (1 for a non-nil error), not an error value that the program can
-	// compare with other errors. An assignment changes it.
-	errs map[types.Object]int
+	// handler, can only be tested against nil.
+	errs map[types.Object]bool
 	// The strings of the request, in variables of the handler that nothing
 	// assigns again. The model does not know the text.
 	texts map[types.Object]bool
@@ -40,55 +38,33 @@ type sysHTTPHandler struct {
 	values map[types.Object]bool
 	// The results of json.Marshal, in variables that nothing assigns again.
 	bytes map[types.Object]bool
-	// The ok of n, ok := m[k], a boolean in the model.
-	found map[types.Object]int
+	// The ok of n, ok := m[k].
+	found map[types.Object]bool
 	// The files that the handler opened and the scanners on them, in
 	// variables that nothing assigns again. No other code has them.
 	files, scanners map[types.Object]bool
-	// The labels of break and continue, for the loops and selects around
-	// the statement. A select has no continue (0).
-	around []loopLabels
+	// The loops (true) and the selects (false) around the statement.
+	around []bool
 }
 
-func (sf *sysFunc) httpHandler(lit *ast.FuncLit) {
+// checkHandler reports what the model cannot have in a handler.
+func (sf *sysFunc) checkHandler(lit *ast.FuncLit) {
 	sig := sf.t.info.Types[lit].Type.(*types.Signature)
 	reads, _ := sf.t.httpHandlerReads(lit)
 	h := sysHTTPHandler{
-		sysFunc: sf,
-		reads:   reads,
-		found:   map[types.Object]int{},
-		writer:  sig.Params().At(0),
-		req:     sig.Params().At(1),
-		done:    sf.newLabel(),
-		errs:    map[types.Object]int{},
-		texts:   map[types.Object]bool{},
-		values:  map[types.Object]bool{},
-		bytes:   map[types.Object]bool{},
-		files:   map[types.Object]bool{}, scanners: map[types.Object]bool{},
+		sysFunc:  sf,
+		reads:    reads,
+		writer:   sig.Params().At(0),
+		req:      sig.Params().At(1),
+		found:    map[types.Object]bool{},
+		errs:     map[types.Object]bool{},
+		texts:    map[types.Object]bool{},
+		values:   map[types.Object]bool{},
+		bytes:    map[types.Object]bool{},
+		files:    map[types.Object]bool{},
+		scanners: map[types.Object]bool{},
 	}
-	first := sf.tmp()
 	h.body(lit.Body.List, nil)
-	sf.setLabel(h.done)
-	h.clear(lit, first)
-}
-
-// clear sets the locals from first on to 0. They are dead: they belong to a
-// request or to an iteration that has ended. Their old values would only make
-// states that differ in nothing else.
-func (h *sysHTTPHandler) clear(at ast.Node, first int) {
-	for i, end := first, h.tmp(); i < end; i++ {
-		h.emit(at, fmt.Sprintf(".assign %d (.lit 0)", i))
-	}
-}
-
-// either goes on here or at the label other. It is choice with no variable.
-func (h *sysFunc) either(at ast.Node, other int) {
-	v, ok, here := h.tmp(), h.tmp(), h.newLabel()
-	h.fixups = append(h.fixups, fixup{at: h.emit(at, ""), render: func(target func(int) int) string {
-		recv := fmt.Sprintf(".recv (.lit 0) %d %d", v, ok)
-		return fmt.Sprintf(".select [%s %d, %s %d] none", recv, target(here), recv, target(other))
-	}})
-	h.setLabel(here)
 }
 
 func (h *sysHTTPHandler) variable(e ast.Expr) types.Object {
@@ -284,8 +260,8 @@ func (h *sysHTTPHandler) wait(st ast.Stmt) bool {
 	return ok && h.variable(h.method(ctx, "Context")) == h.req
 }
 
-// sel translates a select on waits, also with a default. Any case can be the
-// one that runs.
+// sel checks a select on waits, also with a default. Any case can be the one that
+// runs.
 func (h *sysHTTPHandler) sel(s *ast.SelectStmt, nonnil types.Object) bool {
 	if len(s.Body.List) == 0 {
 		return false
@@ -295,24 +271,15 @@ func (h *sysHTTPHandler) sel(s *ast.SelectStmt, nonnil types.Object) bool {
 			return false
 		}
 	}
-	end := h.newLabel()
-	h.around = append(h.around, loopLabels{brk: end})
-	for i, cl := range s.Body.List {
-		next := h.newLabel()
-		if i < len(s.Body.List)-1 {
-			h.either(cl, next)
-		}
+	h.around = append(h.around, false)
+	for _, cl := range s.Body.List {
 		h.body(cl.(*ast.CommClause).Body, nonnil)
-		h.jmp(cl, end)
-		h.setLabel(next)
 	}
 	h.around = h.around[:len(h.around)-1]
-	h.setLabel(end)
 	return true
 }
 
-// loop translates for { … } and for s.Scan() { … }. A scan can find a line or
-// the end each time.
+// loop checks for { … } and for s.Scan() { … }.
 func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
 	if s.Init != nil || s.Post != nil {
 		return false
@@ -325,24 +292,9 @@ func (h *sysHTTPHandler) loop(s *ast.ForStmt, nonnil types.Object) bool {
 	if nonnil != nil && h.assigns(s, nonnil) {
 		nonnil = nil // from the second iteration on, it can be nil
 	}
-	top, cont, end := h.newLabel(), h.newLabel(), h.newLabel()
-	h.setLabel(top)
-	first := h.tmp()
-	// A receive on the closed channel 0 never waits. It is a visible step,
-	// so that the model does not run a loop with no other one to the end of
-	// its fuel (Conc.runLocal).
-	h.emit(s, fmt.Sprintf(".recv (.lit 0) %d %d", h.tmp(), h.tmp()))
-	if s.Cond != nil {
-		h.either(s.Cond, end)
-	}
-	h.around = append(h.around, loopLabels{brk: end, cont: cont})
+	h.around = append(h.around, true)
 	h.body(s.Body.List, nonnil)
 	h.around = h.around[:len(h.around)-1]
-	h.setLabel(cont)
-	h.clear(s, first)
-	h.jmp(s, top)
-	h.setLabel(end)
-	h.clear(s, first)
 	return true
 }
 
@@ -412,17 +364,7 @@ func (h *sysHTTPHandler) jump(s *ast.BranchStmt) bool {
 	if s.Label != nil {
 		return false
 	}
-	for i := len(h.around) - 1; i >= 0; i-- {
-		to := h.around[i].brk
-		if s.Tok == token.CONTINUE {
-			to = h.around[i].cont
-		}
-		if to != 0 && (s.Tok == token.BREAK || s.Tok == token.CONTINUE) {
-			h.jmp(s, to)
-			return true
-		}
-	}
-	return false
+	return s.Tok == token.BREAK && len(h.around) > 0 || s.Tok == token.CONTINUE && slices.Contains(h.around, true)
 }
 
 // assign matches _, err := e, _, err = e and err := s.Err(), for the calls
@@ -455,17 +397,12 @@ func (h *sysHTTPHandler) setErr(s *ast.AssignStmt, lhs ast.Expr, c *ast.CallExpr
 		return true
 	}
 	if obj := h.t.info.Defs[err]; obj != nil {
-		h.errs[obj] = h.choiceVar(c)
+		h.errs[obj] = true
 		return true
 	}
 	// Only a variable that the handler itself declared: no assignment to a
 	// captured variable. See body for the guards that this ends.
-	v, ok := h.errs[h.t.info.Uses[err]]
-	if !ok {
-		return false
-	}
-	h.emit(s, fmt.Sprintf(".assign %d %s", v, h.choice(c)))
-	return true
+	return h.errs[h.t.info.Uses[err]]
 }
 
 // assigns tells if code in st, at any depth, assigns the variable obj.
@@ -493,19 +430,13 @@ func (h *sysHTTPHandler) keys(r *httpRun) bool {
 	return true
 }
 
-// foundTest gives the condition ok or !ok for the ok of a lookup, or "".
-func (h *sysHTTPHandler) foundTest(e ast.Expr) string {
+// foundTest says that e is ok or !ok for the ok of a lookup.
+func (h *sysHTTPHandler) foundTest(e ast.Expr) bool {
 	e = ast.Unparen(e)
 	if not, isNot := e.(*ast.UnaryExpr); isNot && not.Op == token.NOT {
-		if cond := h.foundTest(not.X); cond != "" {
-			return "(.not " + cond + ")"
-		}
-		return ""
+		return h.foundTest(not.X)
 	}
-	if v, ok := h.found[h.variable(e)]; ok {
-		return fmt.Sprintf("(.var %d)", v)
-	}
-	return ""
+	return h.found[h.variable(e)]
 }
 
 func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
@@ -513,8 +444,8 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 	if s.Else != nil && other == nil {
 		return false
 	}
-	if cond := h.foundTest(s.Cond); cond != "" && s.Init == nil {
-		h.arms(s, cond, other, nil, nil)
+	if h.foundTest(s.Cond) && s.Init == nil {
+		h.arms(s, other, nil, nil)
 		return true
 	}
 	test, ok := ast.Unparen(s.Cond).(*ast.BinaryExpr)
@@ -527,38 +458,27 @@ func (h *sysHTTPHandler) branch(s *ast.IfStmt) bool {
 		}
 	}
 	err := h.variable(test.X)
-	v, ok := h.errs[err]
-	if !ok || test.Op != token.EQL && test.Op != token.NEQ {
+	if !h.errs[err] || test.Op != token.EQL && test.Op != token.NEQ {
 		return false
 	}
-	cond := fmt.Sprintf("(.var %d)", v)
 	var yes, no types.Object = err, nil
 	if test.Op == token.EQL {
-		cond = "(.not " + cond + ")"
 		yes, no = no, yes
 	}
-	h.arms(s, cond, other, yes, no)
+	h.arms(s, other, yes, no)
 	return true
 }
 
-// arms translates the blocks of an if. yes and no are the errors that are not
-// nil in each.
-func (h *sysHTTPHandler) arms(s *ast.IfStmt, cond string, other *ast.BlockStmt, yes, no types.Object) {
-	otherwise := h.newLabel()
-	h.jz(s.Cond, cond, otherwise)
+// arms checks the blocks of an if. yes and no are the errors that are not nil in
+// each.
+func (h *sysHTTPHandler) arms(s *ast.IfStmt, other *ast.BlockStmt, yes, no types.Object) {
 	h.body(s.Body.List, yes)
-	if other == nil {
-		h.setLabel(otherwise)
-		return
+	if other != nil {
+		h.body(other.List, no)
 	}
-	end := h.newLabel()
-	h.jmp(s, end)
-	h.setLabel(otherwise)
-	h.body(other.List, no)
-	h.setLabel(end)
 }
 
-// body translates the statements of a block. nonnil is an error variable that a
+// body checks the statements of a block. nonnil is an error variable that a
 // test around the block showed not to be nil, until a statement assigns it again.
 func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 	read := 0
@@ -581,7 +501,7 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 			for _, st := range r.list {
 				if a, _ := st.(*ast.AssignStmt); r.finds[a] != nil && len(a.Lhs) == 2 {
 					if ok := h.t.info.Defs[a.Lhs[1].(*ast.Ident)]; ok != nil {
-						h.found[ok] = h.choiceVar(a)
+						h.found[ok] = true
 					}
 				}
 			}
@@ -589,10 +509,7 @@ func (h *sysHTTPHandler) body(list []ast.Stmt, nonnil types.Object) {
 			continue
 		}
 		switch s := st.(type) {
-		case *ast.EmptyStmt:
-			continue
-		case *ast.ReturnStmt:
-			h.jmp(s, h.done)
+		case *ast.EmptyStmt, *ast.ReturnStmt:
 			continue
 		case *ast.ExprStmt:
 			if c, ok := ast.Unparen(s.X).(*ast.CallExpr); ok && (h.output(c, nonnil) || h.write(c) || h.flush(c) || h.serveFile(c) || h.close(c) || h.streamCall(c)) || h.wait(s) {

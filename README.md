@@ -265,6 +265,8 @@ Still to do:
 
 - known cases where a proof can be false:
 
+  - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
+
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
   - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
@@ -307,6 +309,8 @@ Supported:
 
 - method values
 
+- a call of a function parameter or field in a function that uses the heap or a package variable that changes, with an unknown result ([the rules](docs/subset.md))
+
 - `f == nil` and `f != nil` (nil is `none`, and a call of it panics)
 
 - `sort`/`slices` functions that take a function (with `MaxFunc`, `MinFunc`, `IsSortedFunc`, `EqualFunc`, `CompareFunc`, `CompactFunc`, `BinarySearchFunc`, `sort.SliceIsSorted`, `sort.Find`, `sort.Reverse`, `sort.IntSlice`, `sort.StringSlice`, `sort.IsSorted`, `maps.EqualFunc` and `maps.DeleteFunc`)
@@ -317,7 +321,7 @@ Still to do:
 
 - a literal that changes a variable around it and is passed, stored, returned or deferred
 
-- a call of a function parameter, field or element in a function that uses the heap or a package variable that changes (an error, [why](docs/subset.md))
+- what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
@@ -336,6 +340,8 @@ Supported:
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
 - the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
+
+- the address of a `strings.Builder` or a `bytes.Buffer` given to a function that writes it (`add(&out, s)`)
 
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
 
