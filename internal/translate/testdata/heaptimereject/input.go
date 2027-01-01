@@ -36,4 +36,3 @@ func Addr(a *E) *time.Time { return &a.At }
 func Parse(a *E, b []byte) error { return a.At.UnmarshalText(b) }
 
 func Loc(a *E) *time.Location { return a.At.Location() }
-
