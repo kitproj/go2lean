@@ -45,6 +45,12 @@ func Delete(n int) int {
 //lean:ensures result == value(m, k)
 func Get(m map[any]int, k any) int { return m[k] }
 
+// Port reads a fixed key of a map of the caller.
+//
+//lean:requires known(m, "port")
+//lean:ensures result == value(m, "port")
+func Port(m map[any]int) int { return m["port"] }
+
 //lean:def m ≠ .other ∧ k.plain = true
 func known(m map[any]int, k any) bool { return false }
 

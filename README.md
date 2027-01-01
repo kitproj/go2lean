@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██████░░░░` 60% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.14%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.17%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `████░░░░░░` 45% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,7 +164,7 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,934 of 6,133 calls to the standard library (64.14%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 Nothing measures the other bars. For two of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
@@ -267,6 +267,8 @@ Still to do:
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
+  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+
 ### Errors
 
 Supported:
@@ -319,13 +321,9 @@ Still to do:
 
 - for a caller outside the translated code, nothing checks that the function that it gives writes no memory and depends only on its arguments ([the condition](docs/trust.md)), and a method of an `error` or a library interface that such a caller gives can write a slice or a pointer that the function also got, keep the memory of its argument, or give it back in an error, without the model knowing it ([#1161](https://github.com/kitproj/go2lean/issues/1161))
 
-- a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a `//lean:may_panic` function, because the model calls the function on each pair of elements ([the rules](docs/subset.md#function-values))
+- a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a function with `//lean:on_panic` or a deferred `recover`, because the model does not know the slice after a panic in the sort ([the rules](docs/subset.md#function-values))
 
 - `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
-
-- known cases where a proof can be false:
-
-  - a stable sort with a less function that is not an order ([#1743](https://github.com/kitproj/go2lean/issues/1743))
 
 ### Pointers and shared state
 
@@ -385,11 +383,7 @@ Still to do:
 
   - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
 
-  - a `range` over a slice or a map of a node, when the body writes it through another name or in a function that it calls ([#1754](https://github.com/kitproj/go2lean/issues/1754))
-
-  - a copy of a node as a value in a struct, an array, a `range` or `slices.Clone`, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
-
-  - a conversion between pointers to two node types, in code that the model leaves out ([#1730](https://github.com/kitproj/go2lean/issues/1730))
+  - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
@@ -507,6 +501,8 @@ Supported:
 
 - `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.NumCPU`, `runtime.Version` and `syscall.Getenv` as inputs
 
+- [`runtime.Callers`](docs/subset.md) with unknown return addresses, a bounded count and writes to the reported prefix
+
 - `io.ReadFull` (also into a part of a named array, including reads from the `crypto/rand.Reader` input)
 
 - `net.Interfaces` as an input with read-only fields
@@ -587,7 +583,7 @@ Supported:
 
 - `gen`, `check` and `refute` of one package translate the packages that it imports
 
-- `refute` and `run-diff` make and print the exported structs and named types of the packages that it imports directly, [with some exceptions](docs/subset.md)
+- `refute` and `run-diff` make and print the exported structs and named types of the other packages of the program, also instances of generic structs, [with some exceptions](docs/subset.md)
 
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
 
@@ -605,8 +601,6 @@ Supported:
 
 Still to do:
 
-- `refute` and `run-diff` of a generic struct of another package, and of a struct that holds a type of a package that is not imported directly
-
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
 - an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
@@ -615,7 +609,7 @@ Still to do:
 
 - `go_verify` that unfolds the constant variables of another package
 
-- a variable bound to a function that changes state ([#781](https://github.com/kitproj/go2lean/issues/781))
+- a package-level variable that holds a function of the package (an error)
 
 - an error variable of another package whose value is another sentinel, which rejects its whole package ([#784](https://github.com/kitproj/go2lean/issues/784))
 

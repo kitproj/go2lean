@@ -42,7 +42,6 @@ github.com/pelletier/go-toml/v2	Unmarshal	GA	sync.Pool	2
 github.com/pelletier/go-toml/v2	Unmarshal	GA	sync.Pool.Get	1
 github.com/pelletier/go-toml/v2	Unmarshal	GA	sync.Pool.Put	1
 github.com/pelletier/go-toml/v2	Unmarshal	GA	time.FixedZone	1
-github.com/pkg/errors	Wrap	MVP	runtime.Callers	1
 github.com/sirupsen/logrus	Logger.Log	MVP	context.Context	1
 github.com/sirupsen/logrus	Logger.Log	MVP	encoding/json.Encoder	1
 github.com/sirupsen/logrus	Logger.Log	MVP	encoding/json.Encoder.Encode	1
@@ -50,7 +49,6 @@ github.com/sirupsen/logrus	Logger.Log	MVP	encoding/json.Encoder.SetEscapeHTML	1
 github.com/sirupsen/logrus	Logger.Log	MVP	encoding/json.Encoder.SetIndent	1
 github.com/sirupsen/logrus	Logger.Log	MVP	encoding/json.NewEncoder	1
 github.com/sirupsen/logrus	Logger.Log	MVP	fmt.Stringer	1
-github.com/sirupsen/logrus	Logger.Log	MVP	runtime.Callers	2
 github.com/sirupsen/logrus	Logger.Log	MVP	runtime.CallersFrames	1
 github.com/sirupsen/logrus	Logger.Log	MVP	runtime.Frame	9
 github.com/sirupsen/logrus	Logger.Log	MVP	runtime.Frames	1
