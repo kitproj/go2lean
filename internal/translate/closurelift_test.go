@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // liftSource gives the text of a file after liftLits, or "" if it lifts
@@ -230,3 +231,59 @@ func main() {
 }
 
 `
+
+// A literal that does not lift stays, and the others lift: the rewrite ends
+// (issue #1818). The ones that stay are at the first level, in a literal, and
+// in the same function as one that lifts.
+func TestLiftEnds(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+
+type L struct{ xs []int }
+
+func (l *L) Each(f func(x int)) {
+	for _, x := range l.xs {
+		f(x)
+	}
+}
+
+func Stays(l *L) int {
+	type K int
+	var k K
+	l.Each(func(x int) { k++ })
+	n := 0
+	l.Each(func(x int) { n += x })
+	return int(k) + n
+}
+
+func Lifts(l *L) int {
+	n := 0
+	l.Each(func(x int) { n++ })
+	return n
+}
+
+func Inner(l *L) int {
+	n := 0
+	l.Each(func(x int) {
+		type K int
+		var k K
+		l.Each(func(y int) { k++ })
+		l.Each(func(y int) { n += y })
+		n += int(k)
+	})
+	return n
+}
+`
+	done := make(chan string, 1)
+	go func() { done <- liftSource(t, "f.go", []byte(src)) }()
+	select {
+	case text := <-done:
+		for _, want := range []string{"func Lifts_EachWith(", "func Stays_EachWith", "l.Each(func(x int) { k++ })"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("no %s in\n%s", want, text)
+			}
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the rewrite does not end")
+	}
+}
