@@ -51,7 +51,7 @@ func DeferPrintf() { defer fmt.Printf(format()) }
 // Calls of the package, of the library and of the builtin functions.
 func Call() int { return add(two()) }
 
-func Setenv() error { return os.Setenv(texts()) }
+func Rename() error { return os.Rename(texts()) }
 
 func Is() bool { return errors.Is(errs()) }
 
