@@ -86,6 +86,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf`, `log.Print`, `log.Println`, `log.Printf`, `w.Write(p)`, `io.Copy(w, r)`, `flag.Parse` | Output (`flag.Parse` can also exit: `//lean:may_panic`), as a statement (also `_, _ = …`). The model writes nothing and the proof does not depend on the text. `w.Write(p)`, `io.Copy(w, r)`, `fmt.Fprint`, `fmt.Fprintln` and `fmt.Fprintf` to an opaque writer have results and may panic (`//lean:may_panic`): see "Output is an effect" below. For the others the results (the count and the error) are not available. See "Input, output, exit and mutexes" below. |
 | `os.Exit`, `log.Fatal`, `log.Fatalf`, `log.Fatalln` | The program ends (`GoError.exit`). The contract needs `//lean:may_panic`. |
 | `os.Getenv`, `flag.String`, `flag.Int`, `flag.Bool`, `time.Now`, `os.Stdin`, `os.Stdout`, `os.Stderr` | Inputs that the model does not know (opaque values; `time.Now` has a new value at each call, see "The world of the inputs"). |
+| `runtime.FuncForPC(pc)`, `f.Name()`, `f.FileLine(pc)` | A fresh optional handle with opaque metadata, for direct observations only. |
 | `runtime.Callers(skip, pc)` | Writes an unknown prefix of return addresses to a writable slice and returns the number written. |
 | `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
 | `os.Args`, `os.LookupEnv`, `syscall.Getenv`, `runtime.NumCPU`, `runtime.Version`, `os.Setenv`, `os.Unsetenv`, `os.Environ`, `flag.Args`, `flag.Arg`, `flag.NArg`, `flag.Duration`, `flag.StringVar`, `flag.IntVar`, `flag.BoolVar`, `flag.DurationVar` | The environment, the flags, the number of processors and the version of Go, as inputs (opaque values, the same for the whole run). A proof does not know that `runtime.NumCPU()` is positive. `flag.StringVar(&x, …)` and the others change the variable `x`. |
@@ -508,9 +509,10 @@ A map of slices or maps in a variable of the package that a function changes is 
 `type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
 A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
 So for a tree with any number of children, mark the type.
-Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) are an error at each field of the cycle, also with more structs in it: Lean defines a structure from the ones before it.
+A struct with a field of such a type still has a model, without that field: see "A field with no model" below.
+Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
-A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` is an error (issue #1816).
+A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` has no model of that field (issue #1816).
 Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
 In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
 A proof uses it as any other address.
@@ -928,6 +930,36 @@ This holds for `==` and `!=`, for slices with elements of an integer, boolean or
 `a` or `b` can be a `//lean:reads` field.
 It is an error in the same places as `s == nil`, and in each contract.
 All other comparisons of addresses of elements are errors.
+
+## A field with no model
+
+A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself, or a field through which two structs contain each other).
+The model of the struct then has the other fields (issue #1789).
+The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges []edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
+`gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
+
+The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
+A contract can name the other fields.
+
+Each place where Go can see the field that is left out is an error:
+
+- the field by its name, a literal with no keys, and a contract that names it;
+- `==` and `!=` of two values of the struct, a `switch` on one, and a map with such a key. Also in a contract;
+- a value of the struct as an interface (`any`, `error`, an argument of `fmt`), also behind a pointer, a slice or a map, and a type assertion to the struct;
+- the struct as a type argument, and a value of a generic type that has the struct as one, as a field of type `box[S]`: code that does not use this field is no error;
+- a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
+- a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
+- a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.
+
+The same is true for each type that has such a struct in it, and for an interface with an implementation that has one.
+
+The model leaves out the whole struct, as for a type with no model, in these cases:
+
+- the field is embedded, or its name is `_`;
+- the type of the field has a type of `sync`, `sync/atomic` or `context`, a channel, a `//lean:heap` node or an `unsafe.Pointer` in it;
+- the struct is a `//lean:heap` node, an error type, or implements an interface of the package.
+
+`run-diff` skips a function that gets or gives such a struct, and `refute` gives the reason as an error.
 
 ## Any and type assertions
 
@@ -1741,8 +1773,16 @@ These models are in `lean/Go2Lean/Sys.lean`.
   Use a qualified call, including with a renamed import.
   An unqualified call through a dot import, a call in a function literal and a destination with unsupported aliases are rejected.
   `runtime.CallersFrames` is outside this model.
+- **Function metadata.**
+  A qualified `runtime.FuncForPC(pc)` takes a fresh input and may return nil.
+  Use its result immediately or bind it to a fresh local with `:=`.
+  Compare it only with nil or call `Name` or `FileLine` directly.
+  A nil receiver gives the empty name and panics on `FileLine`.
+  Check for nil before calling `FileLine`, since its proof rule requires a non-nil handle even with `//lean:may_panic`.
+  Each non-nil result has its own unknown name and mapping from PCs to file and line pairs.
+  There is no pointer identity, transfer to another variable, return of the handle, or support for `Entry` or lookup in a function literal.
 - **The world of the inputs** (issue #138).
-  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.Callers`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
+  `time.Now`, `time.Since`, `time.Until`, `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `runtime.Callers`, `runtime.FuncForPC`, `f.Close()`, `f.Sync()`, `r.Read(p)` of an `io.Reader` or an `*os.File`, `io.ReadAll` of an `io.Reader`, and `WriteTo(w)` and `io.Copy(w, …)` of a `bytes.Buffer`, `strings.Reader` or `bytes.Reader` (the possible panic, count and error of the writer) are inputs:
   Go can give two values for two calls with the same arguments.
   Their models run in `GoIO`, which is `StateT World GoM`: the world counts the inputs that the program has read, each call takes a new tick, and its value is an `opaque` function of the tick and the arguments.
   So no proof can equate two calls. A function that calls an input, or a function of the program that does, runs in `GoIO` too; its contract is `⦃ fun _ => P ⦄ F args ⦃ fun result _ => Q ⦄`, which holds for each world at the call, and a loop invariant takes the world (`invariant done _w =>`), which no contract names.

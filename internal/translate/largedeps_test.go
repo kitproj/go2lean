@@ -340,9 +340,9 @@ func TestWideTypes(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// Lean cannot define structs that refer to each other (issue #1810).
-	if _, err := Sources(map[string][]byte{"p.go": []byte(cycles.String())}, Options{}); err == nil || !strings.Contains(err.Error(), "the fields of T19 lead back to T0") {
-		t.Errorf("cycles: %v, want the error of structs that refer to each other", err)
+	// The model leaves out the fields of structs that refer to each other (issue #1810).
+	if _, err := Sources(map[string][]byte{"p.go": []byte(cycles.String())}, Options{}); err != nil {
+		t.Errorf("cycles: %v", err)
 	}
 	// Types that hold each other as values.
 	pkg := types.NewPackage("p", "p")
