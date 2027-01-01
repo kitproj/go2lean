@@ -88,12 +88,12 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `os.Getenv`, `flag.String`, `flag.Int`, `flag.Bool`, `time.Now`, `os.Stdin`, `os.Stdout`, `os.Stderr` | Inputs that the model does not know (opaque values; `time.Now` has a new value at each call, see "The world of the inputs"). |
 | `runtime.FuncForPC(pc)`, `f.Name()`, `f.FileLine(pc)` | A fresh optional handle with opaque metadata, for direct observations only. |
 | `runtime.Callers(skip, pc)` | Writes an unknown prefix of return addresses to a writable slice and returns the number written. |
-| `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
+| `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`, `fi.ModTime()` on a fresh local), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
 | `os.Args`, `os.LookupEnv`, `syscall.Getenv`, `runtime.NumCPU`, `runtime.Version`, `os.Setenv`, `os.Unsetenv`, `os.Environ`, `flag.Args`, `flag.Arg`, `flag.NArg`, `flag.Duration`, `flag.StringVar`, `flag.IntVar`, `flag.BoolVar`, `flag.DurationVar` | The environment, the flags, the number of processors and the version of Go, as inputs (opaque values, the same for the whole run). A proof does not know that `runtime.NumCPU()` is positive. `flag.StringVar(&x, …)` and the others change the variable `x`. |
 | `flag.NewFlagSet`, `FlagSet.IntVar`, `BoolVar`, `StringVar`, bounded `Var`, `Parse`, `FlagSet.Name`, `Parsed`, `NFlag`, `NArg`, `Arg`, `Args`, `Lookup` nil tests and metadata | A read-only snapshot, and the registration and `Parse` of a local `ContinueOnError` set in one idiom. See “Local flag sets” below. |
 | `log.New`, `log.Default`, `log.SetFlags`, `log.SetPrefix`, `log.SetOutput`; the methods of a `*log.Logger`: `Print`, `Printf`, `Println`, `Fatal`, `Fatalf`, `Fatalln`, `Panic`, `Panicf`, `Panicln`, `SetFlags`, `SetPrefix`, `SetOutput`; `log.Panic`, `log.Panicf`, `log.Panicln` | Each output call of a logger is a fresh outcome in `GoIO`: the writer can panic in `Write`, even before `Fatal*` exits or `Panic*` panics, so the contract needs `//lean:may_panic` (issues #462, #606). The text is not in the model. |
 | `once.Do(f)` of a `sync.Once` variable or field | `f` runs the first time. See below. |
-| `sync.Mutex` and `sync.RWMutex`: `Lock`, `Unlock`, `RLock`, `RUnlock` (also with `defer`), as a field, a package-level variable, or a pointer; `io.Writer`, `io.Reader`, `*os.File` and `time.Time` as types | In code that is not `//lean:system`, a mutex has no state, and `Unlock` and `RUnlock` do nothing. A `Lock` or an `RLock` of a mutex in a struct that another goroutine can reach makes that struct unknown: see "Mutexes" below. |
+| `sync.Mutex` and `sync.RWMutex`: `Lock`, `Unlock`, `RLock`, `RUnlock` (also with `defer`), as a field, a package-level variable, or a pointer; `io.Writer`, `io.Reader`, `*os.File` and `time.Time` as types | In code that is not `//lean:system`, a mutex has no state, and `Unlock` and `RUnlock` do nothing. A `Lock` or an `RLock` of a mutex in a struct that another goroutine can reach makes that struct unknown: see "Mutexes" below. `defer m.Unlock()` with a `*sync.Mutex` keeps the pointer, and panics only when the call runs if it is nil (issue #1862). |
 | `sync/atomic`: `Load`, `Store`, `Add`, `Swap`, `CompareAndSwap` of `atomic.Int32`, `Int64`, `Uint32`, `Uint64` and `Bool`, and the functions of `sync/atomic` with `&x` (`atomic.AddInt64(&x, d)` and the like); `sync.Map`: `Load`, `Store`, `LoadOrStore`, `LoadAndDelete`, `Delete`; `sync.Pool`: `Get` and `Put` of a pointer to an array of numbers | In code that is not `//lean:system`, one goroutine: an atomic operation on a local variable is a plain operation; behind a pointer or in a slice, another goroutine can change the value, and the model does not know it, and a `Load` (or an `Add`, a `Swap`, a `CompareAndSwap`) makes the struct that holds the atomic unknown. See "Atomics and sync.Map" below. |
 | `math/big.Int` through a `*big.Int`: `big.NewInt`, `Set`, `SetInt64`, `Abs`, `Add`, `Sub`, `Mul`, `Div`, `DivMod`, `Sign`, `Cmp`, `IsInt64`, `Int64`, `String`, and `%d` of a `*big.Int` in `fmt.Sprintf`; `unicode/utf16.DecodeRune` | `big.Int` is an owned integer of arbitrary size. See "Math/big" below. `utf16.DecodeRune` is exact on all pairs of runes, also for negative values and values outside the code space (`lean/Go2Lean/Utf16.lean`). |
 | `net`: `net.ParseIP`, `net.ParseCIDR`, `net.IPv4Mask`, `IP.String`, `IP.To4`, `IPMask.String`, `(*IPNet).String`, the fields `IP` and `Mask` of an `*IPNet`, `len` and `ip[i]` of an `IP` | A `net.IP` and a `net.IPMask` are the bytes (`Slice UInt8`), and a nil and an empty one are the same value. The program only reads them: no composite literal, `make`, conversion (except `string(ip)`), slice expression, `copy` or `append` into one, write to an element or to a field of an `IPNet`, `&ip`, `*net.IP`, nor a `[]byte` that Go would share with one. `ip == nil` only for the result of `ParseIP` or `To4`, or a local variable that has only such values. The error of `ParseCIDR` is tested with `nil` or read with `Error()`: its identity is not observable. Not modelled: `Equal`, `Contains`, `Mask`, `IPv4`, `CIDRMask`, `fmt` of an `IP`. |
@@ -115,11 +115,11 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `hex.EncodeToString`, `hex.DecodeString`, `hex.Encode`, `hex.Decode`, `hex.EncodedLen`, `hex.DecodedLen`, `hex.ErrLength` | Lean models with proved specs (`lean/Go2Lean/Hex.lean`): two lower case digits for each byte, and the bytes of the pairs before the first error (`InvalidByteError`, or `ErrLength` for a last digit with no pair). The text decodes to the bytes (`Hex.decodeList_encodeList`). `Encode(dst, src)` and `Decode(dst, src)` write `dst`, as in-out calls, and panic if `dst` is too short, as in Go. `errors.Is(err, hex.ErrLength)` works; `hex.InvalidByteError` as a type is an error. |
 | `filepath.Join`, `filepath.Base`, `filepath.Clean`, `filepath.Dir`, `filepath.IsAbs`, `filepath.Split`, `filepath.Ext`, `filepath.ToSlash`, `filepath.FromSlash`, `filepath.Abs` | `Join` is `Std.filepathJoin` (#498), apart from `path.Join`; prove it does not panic under the bound in the `path.Join` row. The other operations use the `path` models and the path itself for `ToSlash` and `FromSlash`: the separator is `/` on the platforms of go2lean. With `GOOS=windows` or `GOOS=plan9`, a function of `path/filepath` in the code or in a contract is an error (#904). `filepath.Abs` of an absolute path is `Path.clean`; of a relative path it reads the working directory like `os.Getwd`, as an input (GoIO, a new opaque value per call, so two calls are never proved equal). Symbolic links are not resolved, as in Go. |
 | `//lean:trusted` | The body is not translated; the contract is an axiom that the axiom check lists. The text after the directive (`//lean:trusted the reason`) is a reason that go2lean does not read (issue #890). The function can take an interface of the package or an `any`, but it is an error if its signature gives one: as a result, through a pointer, a slice or a map that go2lean sees it write, or as an argument of a function that it gets, also inside a slice, a map, a struct or a function (issue #867). go2lean reads the body only to see what it can change (see "The body of a trusted function" below). The model of the interface has a case only for the values that translated code can make, so a proof about another value (a pointer, a generic struct) would be wrong. It is an error also if the body gives only values that have a case: go2lean does not check the body. So these are errors too: a trusted function that nothing uses, or that only another trusted function calls (move its body into that function), and a variadic `Log(f string, a ...any)` that writes `a[0]`. Give the struct, and convert it in code that go2lean translates. An `error` is fine. A trusted generic function that gives a value of its type parameter (`Get[T any]() T`), and a generic function that uses it, cannot have a type argument with such an interface in it, also from another package, and also if the function only gives back a value that it got. If it takes one (`Each[F any](f F)`), the type argument cannot be a function that takes such an interface, as the body can call it. |
-| `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. It does not permit a slice expression past the length (see the slice expressions above). With a reason after it (`//lean:may_panic the reason`) it is the same directive for each check: a recursion (#797), `time.Unix` (its model panics out of its range) and an `Error` method that can panic are errors (issue #890). |
+| `//lean:may_panic` | The contract permits a panic: the postcondition is true when the function returns. A caller that must not panic cannot use it. It does not permit a slice expression past the length (see the slice expressions above). With a reason after it (`//lean:may_panic the reason`) it is the same directive for each check: a recursion (#797), `time.Unix` (its model panics out of its range) and an `Error` method that can panic are errors (issue #890). So is an operand that can panic to the left of a call that need not return (issue #1855, see [Recover](#recover)). |
 | `//lean:on_panic e` | The contract permits a panic, and `e` is true if the function panics. The limits of `//lean:may_panic` apply. See [Recover](#recover). |
 | Concurrent programs: a `//lean:system` function and the functions, methods and function literals that it starts with `go`; buffered and unbuffered channels (`make`, `<-`, `close`, `range`, `v, ok := <-ch`), `select`, `switch` with a value or with conditions (not a type switch), calls of functions and methods of the package with results, `panic`, `sync.WaitGroup`, `sync.Mutex`, `sync.RWMutex`, and `defer` of their methods; shared memory (`&x`, `*p`, structs, `sync/atomic`) with a data race check | A state machine. See "Concurrency" below. |
 | `//lean:may_block` | A `for` loop of the function can have no `//lean:decreases`, and the contract is for the runs that return. See "Loops that need not end" below. |
-| `defer f(args)` | The arguments are evaluated at the `defer`; the call runs before each `return`, the last one first. In a nested block (`if c { defer f(x) }`) a variable of the model has the call, or nothing if the `defer` did not run. In a loop, a variable has the list of the calls, and the loop invariant says that none of them panics (`DefersOk`); with `//lean:may_panic` it says nothing about them. In a function with `//lean:heap` or shared memory the invariant has no such part, so write the proof of the contract by hand or use `//lean:may_panic`. In a loop that a `goto` makes, the rules are those of a loop. A `defer` of a mutex or wait group method in a loop, and a `defer` anywhere in a function literal that stays a literal are errors: put the code in a function of its own (issue #928). So is a call of a function of the program with a parameter or a receiver that can hold a slice, a map or a pointer, if the function writes any such memory after the `defer` (an element, a field behind a pointer, an `append`, a variable whose address it takes, also a named result that a `return` with values writes, or a call that writes an argument or a package-level variable, or that calls a function value): in Go the deferred call sees the write (issue #971). Each write counts, because two names can have one memory. A deferred method with a pointer receiver on a package-level variable (`defer g.M()`) is always an error, as the plain call is. A deferred call runs on a panic only if it calls `recover`: see [Recover](#recover). |
+| `defer f(args)` | The arguments are evaluated at the `defer`; the call runs before each `return`, the last one first. A method of a nil interface, and a method with a value receiver of a nil pointer, panic at the `defer`, after the arguments, as in Go (issue #1840). A method of an interface of the standard library other than `io.Writer` and `io.Reader`, such as `fs.FileInfo`, is an error there. In a nested block (`if c { defer f(x) }`) a variable of the model has the call, or nothing if the `defer` did not run. In a loop, a variable has the list of the calls, and the loop invariant says that none of them panics (`DefersOk`); with `//lean:may_panic` it says nothing about them. In a function with `//lean:heap` or shared memory the invariant has no such part, so write the proof of the contract by hand or use `//lean:may_panic`. In a loop that a `goto` makes, the rules are those of a loop. A `defer` of a mutex or wait group method in a loop, and a `defer` anywhere in a function literal that stays a literal are errors: put the code in a function of its own (issue #928). So is a call of a function of the program with a parameter or a receiver that can hold a slice, a map or a pointer, if the function writes any such memory after the `defer` (an element, a field behind a pointer, an `append`, a variable whose address it takes, also a named result that a `return` with values writes, or a call that writes an argument or a package-level variable, or that calls a function value): in Go the deferred call sees the write (issue #971). Each write counts, because two names can have one memory. A deferred method with a pointer receiver on a package-level variable (`defer g.M()`) is always an error, as the plain call is. A deferred call runs on a panic only if it calls `recover`: see [Recover](#recover). |
 
 ## JSON text marshaling
 
@@ -1496,6 +1496,7 @@ These are errors:
 - in the function with the `defer`: a `defer` that is not its first statement (other than the returns above), a second `defer`, a deferred function of another package or with `//lean:trusted`, an argument that is not `&err` of a named result or a value with no memory, an argument that reads a named result (it is still zero there), an assignment to a named result that can hold a slice, a map or a pointer, or that has an array whose length the model does not know after a panic (an array of arrays), the heap, a package-level variable that changes, `sync`, and a call of a function of another package;
 - in the function with the `defer`, in one with `//lean:on_panic`, and in a function that these use: another `defer`, except of `Unlock`, `RUnlock` or `Done` of a type of `sync` or of a function that calls `recover`. Go runs the deferred call after a panic too, where it can end the program (`os.Exit`), and the model does not run it;
 - in the function with the `defer`, and in one with `//lean:on_panic`: what `//lean:may_panic` does not permit, because the model can panic there where Go returns: a recursion (#797) and `time.Unix`. Also a sort with a less function (#668), because the model does not know the slice after a panic in the sort. A slice expression can have an upper bound, and the proof shows that it is at most the length: `go_verify_panic` gives it a path of its own.
+- in the function with the `defer`, in one with `//lean:on_panic` or `//lean:may_panic`, and in a function that these use: an operand that can panic to the left of a call that need not return, such as `p.n + f()`, `f(s[0], g())`, `x, y = p.n, f()`, and `p.next.n = f()` with a `//lean:heap` node (#1855). Go runs the call first, and the model goes from left to right, so the model can panic where Go ends the program or does not end. Put the operand or the call in a statement of its own. With `//lean:may_block` and only `//lean:may_panic`, it is permitted: the contract does not say that the function ends. A call need not return if it reaches `os.Exit`, `log.Fatal`, `flag.Parse`, a `for` loop other than a `range` of a value or a number, a recursion, a function of `sync`, a channel operation, a function value, or a `//lean:trusted` function with a `requires` or a `may_panic` line.
 
 ## Type switches on a type parameter
 
@@ -1566,6 +1567,7 @@ A `for` loop needs a `//lean:decreases` line, but go2lean supplies the measure o
 | `for …; i > e; i--` | `i - e` |
 | `for …; i >= e; i--` | `i - e + 1` |
 
+The condition can also have more parts (`i < e && x[i] != 0`), and `i++` can be a statement of the body, if the loop has no post statement and its body has no `continue` and no `goto`.
 Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
 Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
 A write of an element (`x[i] = 0`) does not change `len(x)`.
@@ -1854,6 +1856,12 @@ These models are in `lean/Go2Lean/Sys.lean`.
     `os.Open`, `os.Create` and `os.OpenFile` give a `*os.File` (never nil in the model: in Go it is nil if the error is not) and an error.
     The error, the bytes of `os.ReadFile(name)` and `io.ReadAll(r)`, and the result of `os.Stat` are `opaque` values that a proof cannot use: the specs say only that the call does not panic.
     They are the values that Go gives for a file that does not exist (an error, no bytes), so a program that reads a name that no file has gives the same result in Go and in the model.
+    Use `fi.ModTime()` on a fresh local from `fi, err := os.Stat(path)` after checking for success.
+    A failed lookup gives a nil interface and the method panics.
+    The proof rule requires a successful lookup even with `//lean:may_panic`.
+    The result is the modification time in that snapshot, with the [UTC assumption](#time) of the time model.
+    A direct `defer fi.ModTime()` or defer of another `FileInfo` method is rejected because a nil receiver panics at registration (#1838).
+    All uses of `fi` must be direct calls of `Name`, `Size`, `IsDir` or `ModTime` outside function literals.
     The flags and the permissions of `os.OpenFile`, `os.Mkdir`, `os.MkdirAll` and `os.WriteFile` must be constants (they are not in the model).
     `f.Close()`, `f.Sync()`, `os.Remove`, `os.WriteFile` and the other functions that give only an error give an opaque error that the program can test (`if err != nil`).
     A call of `f.Write`, `f.WriteString` and `io.WriteString` is a statement (see "Output") because Go gives a count and an error that the model does not have.
@@ -2775,6 +2783,7 @@ The default proof (`go_verify_heap [F, defs…]`) unfolds the definitions that t
 See `examples/stack` and `spike/heap`.
 
 **Proofs.** `go_verify_heap` is the default proof of a function that uses the heap.
+Two pointers of a contract can be one node, and the proof looks at both cases: after `a.v = 1; b.v = 2` it shows `b.v == 2 && (a == b || a.v == 1)`, and not `a.v == 1`. Say `a != b` in the `//lean:requires` if the function needs two nodes.
 In a proof by hand, `go_mem` puts each verification condition in a form for the next steps: it substitutes the heap at the call and the addresses that two loads of one pointer give, names the facts (`hF`: the postcondition of the call of `F`; `hif`: a branch condition; `hsome`: the address of a pointer; `h1`, `h2`: the heaps after the calls), and closes a path whose small facts contradict each other (a branch whose condition is false).
 `go_spec F.correct` makes the form of the contract that `vcgen` uses at a call of `F`.
 
@@ -2784,7 +2793,7 @@ The translator rejects (issue #90):
 - a value with a node of a marked type of another package in it, in the code of a sequential function, a signature or a contract (issue #1785): the nodes are in the state of that package, and the model of the importer does not see its writes.
   A struct of that package with a node in a field (`type List struct{ Head *Node; Len int }`) is fine as long as nothing reads the field (`l.Len`, not `l.Head.V`).
   Put the code that reads the node in the package of the type,
-- a field of a marked type that is a value of a marked type, an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`),
+- a field of a marked type that is a value of a marked type (other than a node that the code only uses by its address and its fields, see ["A node in a node"](#a-node-in-a-node) below), an `error`, an interface other than `any` (see "An any in a node" below), a function, a channel, a pointer to a type that is not marked, or a library type with a state (such as `sync.Mutex`); a `time.Time`, a `time.Duration`, a `time.Month` and a `time.Weekday` are fine, as the model of each is a plain value, and a `time.Time` has no location in it,
 - a value of a marked type (`var n Node`, a parameter `Node`), and `*p` of a node with a slice, a map or a pointer,
 - a pointer to a marked type as an interface value (also as `any` and `error`),
 - a use of the heap in a function literal (with one exception, below), and a function that uses the heap as a function value,
@@ -2793,9 +2802,16 @@ The translator rejects (issue #90):
   A literal, a named function, and a local variable or a result that only holds these are fine (`each(xs, func(x int) int { … })`).
   For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
-- an assignment of two or more values where a target is in the heap, and a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
+- a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
+- an assignment of two or more values where a target is in the heap (`e.prev.next, e.next.prev = e.next, e.prev` is fine, see below), if it has a call other than `len`, `cap`, `min`, `max`, `new` and `make`, if another target is not a variable, `_` or a place in a node, if it writes an element of a slice or a map of a node and also a slice or a map (`n.xs, n.xs[1] = nil, 5`), and in the init or post statement of a `for`,
 - in a contract: `length(p)` (only in the `//lean:decreases` of a loop or of a function that calls itself), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
+
+**Two or more values in one assignment (issue #1566).** `a.v, b.v = b.v, a.v`, `x.r, y.l = y.l, x` and `prev, cur.next, cur = cur, prev, cur.next` translate.
+Go first reads the pointers and the indexes of the targets and the values, and then writes from left to right. A write that panics leaves the writes before it.
+go2lean rewrites the statement to this: `p := e.prev; p_1 := e.next; v := e.next; v_1 := e.prev; p.next = v; p_1.prev = v_1`.
+So the rules of a single assignment hold for each value: two nodes cannot change their slices or maps (`a.xs, b.xs = b.xs, a.xs`).
+A new slice or map whose elements read a node is an error here (`n.v, n.xs = 1, []int{m.v, 2}`): its value goes to a variable first, and a node takes only a new one. Write it as an assignment of its own, before the others.
 
 **A function value of the caller (issue #1566).** A function that uses the state can call a function value that go2lean does not see: `t.less(k, n.Key)`, or `visit(n)` for a parameter `visit`.
 The function can read and write all of the state, so the result and all of the state are unknown after the call, as after a method of a caller's `error` (see "Where the state is unknown"): the model is `Heap.outsideResult Mem.unknown (…)`.
@@ -2852,6 +2868,36 @@ The rules:
 
 A package can use its own generic nodes only.
 A call from another package is an error (#598).
+
+### A node in a node
+
+A linked list often has a node as its root, as `container/list` has:
+
+```go
+//lean:heap
+type List struct {
+	root node // the code uses &l.root, l.root.next and l.root.prev
+	len  int
+}
+```
+
+go2lean makes `root` a pointer before the translation: `&l.root` becomes `l.root`, and `new(List)` and `&List{…}` also make a new node for `root` (issue #1850).
+In Go `&l.root` is one address for the whole life of `l`, and so is the pointer, as nothing sets it again.
+
+This needs each use of `List` and of `root` to be one that go2lean knows:
+
+- `&l.root`, `l.root.f`, and `l.root.M()`;
+- `*List`, `new(List)`, and `&List{…}` with the names of the fields and no value for `root`.
+
+With any other use in the package, the field is an error that names the line: a copy or a write of `l.root` or of `*l`, a variable or a slice of `List`, a literal in `[]*List{{…}}`, `List` as a type argument, an embedded node, a node in a node in a node, and an import of `unsafe` or `reflect`.
+
+A contract reads `l.root.f` and `&l.root`.
+The model does not know that `&l.root` is not nil, or that two lists have two roots, so a contract that needs it says it: `//lean:requires &l.root != nil && &l.root != &m.root`.
+Each is true in Go.
+A contract cannot compare the nodes themselves (`l.root == m.root`).
+
+`run-diff` and `refute` do not make such a list, so they skip a function that gets one.
+A function that makes it itself runs.
 
 ### An any in a node
 
@@ -3115,6 +3161,15 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   It rules out user-defined writers under the same standard stream assumptions.
   The model omits the text and assumes that writes to the standard streams return normally.
   It omits the logger’s internal mutex, so it can report a race that the logger orders in Go.
+- **A `*log.Logger` in a concurrent program** (issue #928).
+  `log.New(w, prefix, flags)` gives a logger for `w` that is `os.Stdout`, `os.Stderr` or `io.Discard`, written so in the call.
+  Another writer is an error: its `Write` can wait or change shared memory, and the model would not have that.
+  A logger can be a variable, a parameter, a result, a field, an element of a slice or a map, and a value of a channel.
+  `==` is exact: each `log.New` gives another logger.
+  `l.Print`, `l.Printf` and `l.Println` are statements with the rules of `log.Print` above.
+  They panic if `l` is nil, after Go computes the arguments.
+  Go can read `t.l` in `t.l.Print(t.set())` before or after the call, so this is an error if `t.l` is shared memory: give one of them to a variable first.
+  Errors: the other methods, a method value, `go l.Print(x)`, `defer l.Print(x)`, a `log.Logger` that is not behind a pointer, `&log.Logger{}`, and a logger in `//lean:always`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;
