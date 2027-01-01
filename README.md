@@ -293,6 +293,8 @@ Supported:
 
 - `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
 
+- `fmt.Sprintf(format, args...)`, with a text that a proof does not know, also if an argument has a [`Format` method](docs/subset.md#errors) of the package that ends and only writes its text
+
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
 - a package-level error of `errors.New`, or of `fmt.Errorf` with constants
