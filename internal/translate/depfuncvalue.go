@@ -41,8 +41,6 @@ func (t *translator) rewriteDepFuncs() {
 				t.depFuncValues(n.Elts)
 			case *ast.KeyValueExpr:
 				n.Value = t.depFuncValue(n.Value)
-			case *ast.SendStmt:
-				n.Value = t.depFuncValue(n.Value)
 			}
 			return true
 		})
@@ -60,7 +58,7 @@ func (t *translator) depFuncValues(es []ast.Expr) {
 // call, so they keep their error.
 func (t *translator) depFuncValue(e ast.Expr) ast.Expr {
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok || t.info.Selections[sel] != nil {
+	if !ok {
 		return e
 	}
 	fn, ok := t.info.Uses[sel.Sel].(*types.Func)

@@ -578,6 +578,7 @@ A function type `func(A, B) C` is `Option (A → B → GoM C)`:
 A function with no parameters takes a `Unit`.
 A function literal `func(x int) int { … }` is a Lean `fun`, with the same translation of its body as a function has (`return`, loops with `//lean:decreases`, and the other statements).
 A named function of the package can be used as a value, if it does not write a slice or pointer parameter and is not generic.
+So can a function of another package of the program (`treemap.NewWith(utils.IntComparator)`), if it is also not variadic: go2lean reads it as the literal that calls it, `func(x1, x2 any) int { return utils.IntComparator(x1, x2) }`, so the errors speak of a function literal.
 A function value can be a parameter, a result, a local variable and a field of a struct (see "Function values in structs" below).
 A package-level variable can hold a function literal that uses no `//lean:heap` node and calls no function of the package. It cannot hold a function or a method of the package (`var h = each`, also in a slice, a map or a struct): the model has these variables before the functions, and the checks of `//lean:trusted` code do not follow a call of the variable (issue #1377).
 It cannot be an element of a slice, a map, an array or a pointer.
