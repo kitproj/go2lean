@@ -1,0 +1,147 @@
+// Package omittedfieldreject has each place where Go can see a field that the model of its
+// struct leaves out (issue #1789): each is an error.
+package omittedfieldreject
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+)
+
+type S struct {
+	N int
+	w io.Writer
+}
+
+type In struct{ V S }
+
+// By name.
+
+func Read(s S) bool           { return s.w == nil }
+func ReadIn(x In) bool        { return x.V.w == nil }
+func Write(s *S)              { s.w = nil }
+func Address(s *S) *io.Writer { return &s.w }
+func Key() S                  { return S{w: nil} }
+func NoKeys() S               { return S{1, nil} }
+
+// Comparisons.
+
+func Equal(s, t S) bool    { return s == t }
+func EqualIn(s, t In) bool { return s != t }
+func Switch(s, t S) bool {
+	switch s {
+	case t:
+		return true
+	}
+	return false
+}
+func MapKey(m map[S]int) int   { return len(m) }
+func Comparable(s, t S) bool   { return same(s, t) }
+func Contains(l []S, s S) bool { return slices.Contains(l, s) }
+
+func same[T comparable](x, y T) bool { return x == y }
+
+// Interfaces.
+
+func ToAny(s S) any               { return s }
+func PointerToAny(s *S) any       { return s }
+func SliceToAny(s []S) any        { return s }
+func MapToAny(s map[int]In) any   { return s }
+func Assigned(s S) any            { var x any; x = s; return x }
+func Declared(s S) any            { var x any = s; return x }
+func Elem(s S) []any              { return []any{1, s} }
+func Appended(l []any, s S) []any { return append(l, s) }
+func Argument(s S) int            { return takes(s) }
+func Converted(s S) any           { return any(s) }
+func Two(s S) (any, error)        { return two(s) }
+func Panics(s S)                  { panic(s) }
+func Assert(x any) int            { s, _ := x.(S); return s.N }
+func TypeSwitch(x any) int {
+	switch x.(type) {
+	case *S:
+		return 1
+	}
+	return 0
+}
+func Print(s S) string { return fmt.Sprint(s) }
+
+func takes(x any) int    { return 0 }
+func two(s S) (S, error) { return s, errors.New("e") }
+
+// Code that the model has only as a function of its arguments.
+
+func Value(f func(S) int, s S) int { return f(s) }
+func Result(f func() S) int        { return f().N }
+func Sort(l []S)                   { sort.Slice(l, func(i, j int) bool { return l[i].N < l[j].N }) }
+
+type Sizer interface{ Size(s S) int }
+
+func Method(z Sizer, s S) int { return z.Size(s) }
+
+// A type argument: in the generic code the type is only T.
+
+func Twice(f func(S) bool, s S) bool { return twice(f, s, S{N: s.N}) }
+
+func Box(s S) int { return G[S]{s}.N() }
+
+func twice[T any](f func(T) bool, x, y T) bool { return f(x) == f(y) }
+
+type G[T any] struct{ V T }
+
+func (g G[T]) N() int { return 1 }
+
+// An interface of the package, with an implementation that has such a struct in it.
+
+type Shape interface{ Area() int }
+
+type Holds struct{ V S }
+
+func (h Holds) Area() int { return h.V.N }
+
+func ShapeValue(f func(Shape) bool, a Shape) bool { return f(a) }
+
+func ShapeEqual(a, b Shape) bool { return a == b }
+
+func ShapeAny(a Shape) any { return a }
+
+// State.
+
+var last S
+
+func SetLast(n int) { last = S{N: n} }
+
+func Last() int { return last.N }
+
+var start S
+
+func init() { start.N = 1 }
+
+func Start() int { return start.N }
+
+// A struct that keeps being left out.
+
+type Embeds struct {
+	io.Writer
+	N int
+}
+
+type Blank struct {
+	_ io.Writer
+	N int
+}
+
+type Err struct {
+	N int
+	w io.Writer
+}
+
+func (e *Err) Error() string { return "e" }
+
+type Waits struct {
+	N int
+	c chan int
+}
+
+func Use(a Embeds, b Blank, c *Err, d Waits) int { return a.N + b.N + c.N + d.N }

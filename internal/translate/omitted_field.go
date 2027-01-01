@@ -28,7 +28,8 @@ import (
 //   - a conversion of a value of such a type to an interface (3), and an assertion or a case
 //     of a type switch to such a type (4): fmt, errors.As, reflect and == of two interfaces
 //     can see the field;
-//   - such a type as a type argument for a constraint other than any (5);
+//   - such a type as a type argument (5): in the generic code the type is only T, and it can
+//     compare two values, or give them to a function value;
 //   - a value of such a type as an argument, a receiver or a result of code that the model
 //     has only as a function of its arguments, or does not have: a //lean:trusted function, a
 //     function value, a method of an interface, a function of the standard library or of
@@ -48,9 +49,9 @@ import (
 // each implementation, and == and a type switch see the whole value.
 
 // omitField tells if the model of the struct tn can leave out its field f, whose type does
-// not translate.
+// not translate. structDecl handles an embedded and a blank field before.
 func (t *translator) omitField(tn *types.TypeName, f *types.Var) bool {
-	if f.Embedded() || f.Name() == "_" || heapNamed(tn.Type()) != nil || t.opts.Lib || t.depNode(f.Type()) != nil || guardsType(f.Type(), map[types.Type]bool{}) {
+	if heapNamed(tn.Type()) != nil || t.opts.Lib || t.depNode(f.Type()) != nil || guardsType(f.Type(), map[types.Type]bool{}) {
 		return false
 	}
 	implements := func(i *types.Interface) bool {
@@ -181,6 +182,17 @@ func (t *translator) omittedIn(ty types.Type, seen map[types.Type]bool) bool {
 			}
 		}
 	case *types.Interface:
+		// A value of an interface of the package can be one of its implementations, and the
+		// model has a case for each.
+		if n, ok := ty.(*types.Named); ok && u.NumMethods() > 0 && u.IsMethodSet() {
+			if it := t.ifaceOf(n); it != nil {
+				for _, im := range t.implsOf(it) {
+					if in(im.Type()) {
+						return true
+					}
+				}
+			}
+		}
 		for m := range u.Methods() {
 			if in(m.Type()) {
 				return true
@@ -231,7 +243,7 @@ func (t *translator) omittedUses(n ast.Node, info *types.Info, sig *types.Signat
 	// convert is for a value e that Go converts to the type to.
 	convert := func(e ast.Expr, to types.Type) {
 		from := info.TypeOf(e)
-		if to == nil || from == nil || !types.IsInterface(to) || isTypeParam(to) {
+		if to == nil || from == nil || !types.IsInterface(to) || isTypeParam(to) || types.Identical(from, to) {
 			return
 		}
 		if tu, ok := from.(*types.Tuple); ok {
@@ -284,7 +296,7 @@ func (t *translator) omittedUses(n ast.Node, info *types.Info, sig *types.Signat
 				}
 			case *ast.Ident:
 				if inst, ok := info.Instances[n]; ok {
-					t.omittedArgs(n, info.Uses[n], inst.TypeArgs, add)
+					t.omittedArgs(n, inst.TypeArgs, add)
 				}
 			case *ast.BinaryExpr:
 				if n.Op == token.EQL || n.Op == token.NEQ {
@@ -441,26 +453,11 @@ func (t *translator) omittedLit(n *ast.CompositeLit, info *types.Info, add func(
 	}
 }
 
-// omittedArgs adds the type arguments with an omitted field for a constraint other than any:
-// the body can compare such values, or call a method that sees the field.
-func (t *translator) omittedArgs(at ast.Node, obj types.Object, args *types.TypeList, add func(ast.Node, string)) {
-	var params *types.TypeParamList
-	switch obj := obj.(type) {
-	case *types.Func:
-		params = obj.Origin().Type().(*types.Signature).TypeParams()
-	case *types.TypeName:
-		if n, ok := types.Unalias(obj.Type()).(*types.Named); ok {
-			params = n.Origin().TypeParams()
-		}
-	}
-	for i := range args.Len() {
-		if !t.hasOmitted(args.At(i)) {
-			continue
-		}
-		if params == nil || i >= params.Len() {
-			add(at, "a type argument with an omitted field ("+types.TypeString(args.At(i), t.qualifier)+")")
-		} else if c, ok := params.At(i).Constraint().Underlying().(*types.Interface); !ok || !c.Empty() {
-			add(at, "the type argument "+types.TypeString(args.At(i), t.qualifier)+" for a constraint that is not any")
+// omittedArgs adds the type arguments with an omitted field.
+func (t *translator) omittedArgs(at ast.Node, args *types.TypeList, add func(ast.Node, string)) {
+	for a := range args.Types() {
+		if t.hasOmitted(a) {
+			add(at, "the type argument "+types.TypeString(a, t.qualifier)+", with an omitted field")
 		}
 	}
 }
