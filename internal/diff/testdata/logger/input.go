@@ -144,3 +144,18 @@ func FieldOK() {
 	s.logger.Println(s.n)
 	<-done
 }
+
+func (s *server) get() *log.Logger { return s.logger }
+
+func (s *server) clear() int {
+	s.logger = nil
+	return 1
+}
+
+// GetThenClear: Go calls get before clear, so the logger is not nil.
+//
+//lean:system
+func GetThenClear() {
+	s := &server{logger: log.New(io.Discard, "", 0)}
+	s.get().Print(s.clear())
+}

@@ -83,3 +83,30 @@ func Values() {
 	var x any = l
 	_ = x
 }
+
+type holder struct {
+	l *log.Logger
+	n int
+}
+
+func (h *holder) clear() int {
+	h.l = nil
+	return 1
+}
+
+func (h *holder) fill() int {
+	h.l = log.New(io.Discard, "", 0)
+	return 1
+}
+
+// Order has calls whose arguments change the logger: Go can read it before or
+// after them.
+//
+//lean:system
+func Order() {
+	h := &holder{l: log.New(io.Discard, "", 0)}
+	h.l.Print(h.clear())
+	h.l.Printf("%d", h.fill())
+	m := map[int]*holder{1: h}
+	m[1].l.Println(h.clear())
+}
