@@ -158,10 +158,21 @@ func hiddenPromotion(sel *types.Selection, pkg *types.Package) string {
 		return ""
 	}
 	if sel.Kind() != types.FieldVal {
-		if isStdPath(sel.Obj().Pkg().Path()) {
-			return ""
+		if sel.Kind() == types.MethodExpr && !isStdPath(sel.Obj().Pkg().Path()) {
+			return "a method expression of the promoted method " + sel.Obj().Name()
 		}
-		return "the method " + sel.Obj().Name() + ", promoted from an embedded field that this package cannot name"
+		ty := sel.Recv()
+		for _, i := range sel.Index()[:len(sel.Index())-1] {
+			if p, ok := ty.Underlying().(*types.Pointer); ok {
+				ty = p.Elem()
+			}
+			f := ty.Underlying().(*types.Struct).Field(i)
+			if !f.Exported() && f.Pkg() != pkg && !isStdPath(f.Pkg().Path()) {
+				return "the method " + sel.Obj().Name() + ", promoted from an embedded field that this package cannot name"
+			}
+			ty = f.Type()
+		}
+		return ""
 	}
 	return "the field " + sel.Obj().Name() + ", promoted from an embedded field that this package cannot name"
 }

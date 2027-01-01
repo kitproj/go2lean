@@ -16,6 +16,7 @@ func TestEmbedImported(t *testing.T) {
 		"//lean:requires t.S != nil\nfunc A(t dep.T) int { return t.Val() }":      "dep.S.Val (← Ptr.get t.S)",
 		"//lean:requires t != nil\nfunc A(t *dep.T) int { t.Set(1); return t.N }": "dep.S.Set",
 		"func A(t *dep.H) int { return t.Get() }":                                 hidden,
+		"func A(t dep.T) int { return dep.T.Val(t) }":                             "a method expression of the promoted method Val",
 		"func A(t *dep.H) { t.Set(1) }":                                           hidden,
 		"func A(t *dep.H) { defer t.Get() }":                                      hidden,
 		"func A(t *dep.H) int { return t.Get() + 1 }":                             hidden,
@@ -28,7 +29,7 @@ func TestEmbedImported(t *testing.T) {
 		} else {
 			got = res.Gen
 		}
-		if !strings.Contains(got, want) || (err != nil) != (want == hidden) {
+		if !strings.Contains(got, want) || (err != nil) != !strings.HasPrefix(want, "dep.") {
 			t.Errorf("%s: want %q, got %s", code, want, got)
 		}
 	}
