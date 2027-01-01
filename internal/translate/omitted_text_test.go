@@ -12,6 +12,7 @@ import (
 func TestOmittedText(t *testing.T) {
 	const (
 		b2s  = "func b2s(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\n"
+		asm  = "func text(b []byte) string\n\n"
 		put  = "//lean:ensures true\nfunc put(s string) { last = s }\n\n"
 		errs = "type E struct{ s string }\n\nfunc (e E) Error() string { return e.s }\n\nvar bad error\n\n//lean:ensures true\nfunc Bad() bool { bad = nil; return true }\n\n"
 		ptr  = "type E struct{ p unsafe.Pointer }\n\nfunc (e E) Error() string { return \"\" }\n\nvar bad error\n\n//lean:ensures true\nfunc Bad() bool { bad = nil; return true }\n\n"
@@ -56,6 +57,25 @@ func TestOmittedText(t *testing.T) {
 		{"func conv[T any](b []byte) T { return *(*T)(unsafe.Pointer(&b)) }\n\nfunc Set(b []byte) { last = conv[string](b) }", true},
 		{"func Text(b []byte) (s string) { defer func() { last = s }(); return unsafe.String(&b[0], 1) }", true},
 		{"func init() { b := []byte{1}; last = unsafe.String(&b[0], 1); keep = b }\n\nvar keep []byte\n\n//lean:ensures true\nfunc Drop() { keep = nil }", true},
+
+		// A function with no body can be in assembly (issue #1790).
+		{asm + "func Set(b []byte) { last = text(b) }", true},
+		{asm + "func more(b []byte) string { return text(b) }\n\nfunc Set(b []byte) { last = more(b) }", true},
+		{asm + "func Set(b []byte) { f := text; last = f(b) }", true},
+		{"func text(b []byte) state\n\nfunc Set(b []byte) { last = text(b).s }", true},
+		{"func (x *state) fill(b []byte)\n\nfunc Set(b []byte) { var x state; x.fill(b); last = x.s }", true},
+		{"func fill(s *string, b []byte)\n\nfunc Set(b []byte) { f := fill; var s string; f(&s, b); last = s }", true},
+		{"func fill(s unsafe.Pointer, b []byte)\n\nfunc Set(b []byte) { var s string; fill(unsafe.Pointer(&s), b); last = s }", true},
+		{"//lean:trusted\n//lean:requires s != nil\nfunc fill(s *string, b []byte)\n\nfunc Set(b []byte) { var s string; fill(&s, b); last = s }", true},
+		{asm + "var impl = text\n\nfunc Set(b []byte) { last = impl(b) }", true},
+		{"func fill(s *string, b []byte)\n\nvar impl = fill\n\nfunc Set(b []byte) { var s string; impl(&s, b); last = s }", true},
+		{"func fill(s *string, b []byte)\n\nvar tab = []func(*string, []byte){fill}\n\nfunc Set(b []byte) { var s string; tab[0](&s, b); last = s }", true},
+		{"type c struct{}\n\nfunc (c) fill(s *string, b []byte)\n\ntype filler interface{ fill(*string, []byte) }\n\nfunc Set(x filler, b []byte) { var s string; x.fill(&s, b); last = s }", true},
+		{"func size(b []byte) int\n\nvar impl = size\n\nfunc Set(b []byte) { last = string(b[:impl(b)]) }", false},
+		{asm + "func Set(b []byte) { last = strings.Clone(text(b)); println(len(text(b))) }", false},
+		{"func size(b []byte) int\n\nfunc Set(b []byte) { last = string(b[:size(b)]) }", false},
+		{"func sum(x *[8]byte, b []byte)\n\nfunc Set(b []byte) { var x [8]byte; sum(&x, b); last = string(x[:]) }", false},
+		{"func move(p, q unsafe.Pointer)\n\nfunc Set(b []byte) { x := make([]byte, 4); move(unsafe.Pointer(&x[0]), unsafe.Pointer(&b[0])); last = string(x) }", false},
 
 		{"func Set(b []byte) { last = string(b); println(unsafe.String(&b[0], len(b))) }", false},
 		{"func Set(b []byte) { last = strings.Clone(unsafe.String(&b[0], len(b))) }", false},
@@ -168,6 +188,9 @@ func Size(b []byte) int { return len(b) }
 
 func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 `
+	const asm = "package dep\n\nfunc Text(b []byte) string\n\nfunc Size(b []byte) int\n"
+	const asmVar = "package dep\n\nfunc text(b []byte) string\n\nvar Text = text\n"
+	const asmOut = "package dep\n\nfunc Out(p *string, b []byte)\n\nfunc Size(b []byte) int\n"
 	const mid = "package mid\n\nimport \"m/dep\"\n\ntype M struct{ *dep.B }\n\nvar keep string\n\nfunc Text(b []byte) string { x := &dep.B{}; x.Set(b); return x.Get() }\n"
 	const far = "package far\n\nimport \"m/dep\"\n\nfunc Pan(b []byte) { dep.Pan(b) }\n"
 	for _, tc := range []struct {
@@ -194,6 +217,12 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		{lost, "} // a function literal of a variable\n\nvar Lit = func(b []byte) { dep.Put(b); last = dep.Cur", true},
 		{lost, "println(dep.Size(b)); last = string(b)", false},
 		{lost, "last = string(b)", false},
+		{asm, "last = dep.Text(b)", true},
+		{asm, "last = string(b[:dep.Size(b)])", false},
+		{asmVar, "last = dep.Text(b)", true},
+		{asmVar, "last = string(b)", false},
+		{asmOut, "var s string; dep.Out(&s, b); last = s", true},
+		{asmOut, "last = string(b[:dep.Size(b)])", false},
 	} {
 		src := "package p\n\n"
 		for _, path := range []string{"dep", "mid", "far"} {
@@ -205,6 +234,9 @@ func Pan(b []byte) { panic(unsafe.String(&b[0], len(b))) }
 		files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "dep/d.go": tc.dep, "p/p.go": src}
 		if tc.dep == lost {
 			files["mid/m.go"], files["far/f.go"] = mid, far
+		}
+		if tc.dep == asm || tc.dep == asmOut || tc.dep == asmVar {
+			files["dep/d.s"] = "// Go accepts a function with no body in a package with an assembly file.\n"
 		}
 		_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
 		if tc.bad != (err != nil && strings.Contains(err.Error(), "issue #1535")) || !tc.bad && err != nil {
