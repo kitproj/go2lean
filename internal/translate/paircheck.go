@@ -275,7 +275,7 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 				if !fl.laterPass(r.b) {
 					continue
 				}
-			case fl.storesAbove(w.at, r):
+			case fl.storesAbove(w, r):
 				// a.next = b, and b.next is a: a cycle, also if nothing uses b later.
 			case !f.liveAfter(u, w.at):
 				continue
@@ -291,19 +291,23 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 	}
 }
 
-// storesAbove tells if the statement at is an assignment of a value through which Go can reach
+// storesAbove tells if the write w is an assignment of a value through which Go can reach
 // the place r.b: the value is a copy of it, or of a place above it. r.b holds the memory that
 // the assignment writes, so the memory then holds itself, and no variable has to be read later
 // for Go to see it (issue #1877). A value below r.b (a.next = b.next.next, where b.next is a)
 // is a part of that memory, and the store takes out what is between. If the pair is not exact,
 // the place can be anywhere below r.b, so such a value counts too.
-func (fl *pairFlow) storesAbove(at ast.Node, r sharePair) bool {
-	as, ok := at.(*ast.AssignStmt)
+func (fl *pairFlow) storesAbove(w writeAt, r sharePair) bool {
+	as, ok := w.at.(*ast.AssignStmt)
 	if !ok {
 		return false
 	}
+	values := as.Rhs
+	if i := slices.Index(as.Lhs, w.e); i >= 0 && len(as.Lhs) == len(as.Rhs) {
+		values = as.Rhs[i : i+1] // the other values go to other places
+	}
 	p := r.b
-	for _, x := range as.Rhs {
+	for _, x := range values {
 		for _, l := range fl.value(x).leaves {
 			if l.src.v == p.v && (len(l.src.path) <= len(p.path) || !r.exact) && comparablePaths(l.src.path, p.path) {
 				return true
