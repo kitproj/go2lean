@@ -250,7 +250,7 @@ Still to do:
 
 - embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
-- `defer` of a function literal or of a function value
+- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader` ([#1840](https://github.com/kitproj/go2lean/issues/1840))
 
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
