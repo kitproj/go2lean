@@ -55,3 +55,11 @@ func Cond(r *R) int {
 	}
 	return total
 }
+
+var arr [3]int
+
+//lean:may_panic
+func Array(xs []int) int {
+	arr[0] = 1
+	return 1 + copy(arr[:], xs)
+}
