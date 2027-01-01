@@ -28,18 +28,6 @@ structure edge where
 /-- `type edges []edge` -/
 abbrev edges := (Slice edge)
 
-/-- `type list[T any] []item[T]` -/
-abbrev list (T : Type) [Inhabited T] := (Slice (item T))
-
-/-- `type item struct` -/
-structure item (T : Type) [Inhabited T] where
-  kids'raw : Array (item T) := #[]
-  v : T := default
-  deriving Inhabited
-
-/-- The field `kids` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
-@[simp, go_simp] def item.kids {T : Type} [Inhabited T] (x : item T) : Slice (item T) := Slice.ofArray x.kids'raw
-
 /-- `type tree struct` -/
 structure tree where
   -- The model leaves out the field a: a field with the type edges, which contains itself through a slice, an array, a map or a function: Lean cannot define edges.
@@ -58,6 +46,18 @@ structure tree where
 
 /-- The zero value of `tree`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
 instance : Inhabited tree := ⟨{}⟩
+
+/-- `type item struct` -/
+structure item (T : Type) [Inhabited T] where
+  kids'raw : Array (item T) := #[]
+  v : T := default
+  deriving Inhabited
+
+/-- The field `kids` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
+@[simp, go_simp] def item.kids {T : Type} [Inhabited T] (x : item T) : Slice (item T) := Slice.ofArray x.kids'raw
+
+/-- `type list[T any] []item[T]` -/
+abbrev list (T : Type) [Inhabited T] := (Slice (item T))
 
 /-- `type idle struct` -/
 structure idle where

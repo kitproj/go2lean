@@ -2871,6 +2871,9 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 		}
 		seen[s] = true
 		ast.Inspect(s.Type, func(n ast.Node) bool {
+			if t.omittedField(s, n) {
+				return false // the structure does not name the type of the field
+			}
 			if p, ok := n.(*ast.StarExpr); ok {
 				// Ref T.Tag' does not name the structure T.
 				if tn := heapPtrElem(t.info.TypeOf(p)); tn != nil && heapTagged(tn.Obj()) {

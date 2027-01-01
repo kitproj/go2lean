@@ -62,9 +62,6 @@ structure odd where
 /-- The field `mk` of `odd`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
 @[simp, go_simp] def odd.mk' (x : odd) : Slice odd := Slice.ofArray x.mk'raw
 
-/-- `type items []item` -/
-abbrev items := (Slice item)
-
 /-- `type item struct` -/
 structure item where
   subs'raw : Array item := #[]
@@ -73,6 +70,9 @@ structure item where
 
 /-- The field `subs` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
 @[simp, go_simp] def item.subs (x : item) : Slice item := Slice.ofArray x.subs'raw
+
+/-- `type items []item` -/
+abbrev items := (Slice item)
 
 /-- `func (n *Node) Add(k int)` (input.go:12) -/
 def Node.Add (n : (Option Node)) (k : Int64) : GoM (Option Node) := do
