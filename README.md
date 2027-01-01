@@ -283,6 +283,8 @@ Supported:
 
 - local struct and named string error types, also with an embedded `error`
 
+- `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
+
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
 - a package-level error of `errors.New`, or of `fmt.Errorf` with constants
