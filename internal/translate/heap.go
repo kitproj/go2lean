@@ -618,7 +618,9 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	}
 	walk(fd.Body, false)
 	t.checkNodeContainers(fd.Body)
-	t.checkNodeRanges(fd.Body)
+	if !docHas(fd.Doc, "//lean:trusted") { // the model has no loop of a trusted body
+		t.checkNodeRanges(fd.Body)
+	}
 	t.checkUnseenCode(fd)
 	t.checkOutsideCalls(fd)
 	t.checkUnseenMemory(fd)
@@ -643,11 +645,14 @@ func (t *translator) nodeContainer(e ast.Expr) bool {
 // range, or `p.s = append(p.s, …)`. A copy of it would share the memory of
 // the node, and the model would copy it.
 func (t *translator) checkNodeContainers(body ast.Node) {
-	t.nodeContainerUses(body, func(at ast.Expr, what string) { t.heapNeeds(at, what) })
+	t.nodeContainerUses(body, true, func(at ast.Expr, what string) { t.heapNeeds(at, what) })
 }
 
-// nodeContainerUses calls report for each use that checkNodeContainers rejects.
-func (t *translator) nodeContainerUses(body ast.Node, report func(at ast.Expr, what string)) {
+// nodeContainerUses calls report for each use that checkNodeContainers rejects. translated
+// tells that go2lean translates the body. Only then are the uses of a part of the slice
+// permitted (p.s = p.s[:k], copy, the elements of an append): a body that it does not
+// translate could make the slice longer again, and read elements that the model has not.
+func (t *translator) nodeContainerUses(body ast.Node, translated bool, report func(at ast.Expr, what string)) {
 	ok := map[ast.Expr]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -659,6 +664,18 @@ func (t *translator) nodeContainerUses(body ast.Node, report func(at ast.Expr, w
 					switch b.Name() {
 					case "len", "cap", "delete":
 						ok[ast.Unparen(n.Args[0])] = true
+					case "append":
+						// The append copies the elements of p.s, or of a part of it.
+						if translated && n.Ellipsis.IsValid() && len(n.Args) == 2 {
+							ok[t.slicedNode(n.Args[1])] = true
+						}
+					case "copy":
+						if !translated {
+							break
+						}
+						for _, a := range n.Args {
+							ok[t.slicedNode(a)] = true
+						}
 					}
 				}
 			}
@@ -666,12 +683,16 @@ func (t *translator) nodeContainerUses(body ast.Node, report func(at ast.Expr, w
 			// p.s = append(p.s, v): the node gets the new slice; nothing
 			// else has the old one.
 			if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
-				if c, isC := ast.Unparen(n.Rhs[0]).(*ast.CallExpr); isC && len(c.Args) > 0 && !c.Ellipsis.IsValid() {
+				if c, isC := ast.Unparen(n.Rhs[0]).(*ast.CallExpr); isC && len(c.Args) > 0 && (translated || !c.Ellipsis.IsValid()) {
 					if id, isID := ast.Unparen(c.Fun).(*ast.Ident); isID {
 						if b, isB := t.info.Uses[id].(*types.Builtin); isB && b.Name() == "append" && sameExpr(n.Lhs[0], c.Args[0]) {
 							ok[ast.Unparen(c.Args[0])] = true
 						}
 					}
+				}
+				// p.s = p.s[a:b]: the node keeps a part of its own slice.
+				if se, isSlice := ast.Unparen(n.Rhs[0]).(*ast.SliceExpr); isSlice && translated && sameExpr(n.Lhs[0], se.X) {
+					ok[t.slicedNode(se)] = true
 				}
 			}
 			for _, l := range n.Lhs {
@@ -708,7 +729,7 @@ func (t *translator) nodeContainerUses(body ast.Node, report func(at ast.Expr, w
 			return true
 		}
 		for i, l := range as.Lhs {
-			if t.nodeContainer(l) && !t.freshContainer(as.Rhs[i], l) {
+			if t.nodeContainer(l) && !t.freshContainer(as.Rhs[i], l) && !(translated && t.freshPart(as.Rhs[i], l)) {
 				report(as.Rhs[i], "a slice or a map that is not new, written to a //lean:heap node (it would share memory with the node)")
 			}
 		}
@@ -741,6 +762,31 @@ func (t *translator) freshContainer(e, place ast.Expr) bool {
 	return false
 }
 
+// freshPart tells if the value of a slice of a node, in code that go2lean translates, is a part
+// of the same slice (p.s = p.s[:k]), or an append to new memory, where the elements hold none.
+func (t *translator) freshPart(e, place ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SliceExpr:
+		return place != nil && !x.Slice3 && sameExpr(x.X, place)
+	case *ast.CallExpr:
+		if !isBuiltinCall(t.info, x, "append") || len(x.Args) == 0 {
+			return false
+		}
+		s, ok := t.typeOf(x).Underlying().(*types.Slice)
+		return ok && newSlice(t, x.Args[0]) && !mayShare(s.Elem())
+	}
+	return false
+}
+
+// slicedNode gives x if e is a part x[a:b] of a slice, and else e: what has the memory of e.
+func (t *translator) slicedNode(e ast.Expr) ast.Expr {
+	e = ast.Unparen(e)
+	if se, ok := e.(*ast.SliceExpr); ok && !se.Slice3 {
+		return ast.Unparen(se.X)
+	}
+	return e
+}
+
 // sameExpr tells if two expressions are the same text: a variable and its
 // fields.
 func sameExpr(a, b ast.Expr) bool {
@@ -765,7 +811,7 @@ func (t *translator) checkHeapLit(lit *ast.CompositeLit) {
 		}
 		switch t.typeOf(v).Underlying().(type) {
 		case *types.Slice, *types.Map:
-			if !t.freshContainer(v, nil) {
+			if !t.freshContainer(v, nil) && !t.freshPart(v, nil) {
 				t.heapNeeds(v, "a slice or a map that is not new, in a //lean:heap node (it would share memory with the node)")
 			}
 		}

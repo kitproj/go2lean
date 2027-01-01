@@ -16,3 +16,9 @@ input.go:91:4: unsupported: a write in the body of a range loop over p.Kids, to 
     Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).
 input.go:104:3: unsupported: a write in the body of a range loop over p.S, in the call of trusted, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
     Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).
+input.go:117:4: unsupported: a write in the body of a range loop over p.S, that gives a node a part of its slice, so that an append writes the old one, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
+    Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).
+input.go:134:3: unsupported: a write in the body of a range loop over p.Kids, in the call of Deep, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
+    Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).
+input.go:147:15: unsupported: a write in the body of a range loop over p.S, in the call of deep, that can change what the loop reads: in Go the loop reads the elements from the node at each pass, and the model reads them from a copy before the loop (issue #1754)
+    Write after the loop, or use a loop over the indexes that reads the element itself (for i := range p.s { x := p.s[i] … }).

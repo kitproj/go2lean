@@ -359,7 +359,7 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`
 
-- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other)
+- trees and graphs of `//lean:heap` nodes (`kids []*T`, `edges []edge`, two types that point to each other), also with the kids split, joined, inserted and deleted as in a B-tree
 
 - generic `//lean:heap` nodes (`node[T]`), also from functions with a concrete type (`List[int]`) if the type holds no memory
 
@@ -659,7 +659,7 @@ Still to do:
 
 - `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186))
 
-- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660), [#761](https://github.com/kitproj/go2lean/issues/761), [#812](https://github.com/kitproj/go2lean/issues/812)) and its false differences after an unknown call in a package with state ([#866](https://github.com/kitproj/go2lean/issues/866))
+- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660))
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 

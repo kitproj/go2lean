@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // checkNodeRanges rejects a write in the body of a range loop over a slice or a map of a node,
@@ -19,8 +20,11 @@ import (
 // the type counts, whatever pointer it goes through, and each call that can do one (heapEff).
 //
 // Two writes are permitted. p.s = v gives the node another slice or map: the loop goes on with
-// the old one, in Go too, and v is new memory or p.s with more elements. p.s[i] = v, with i the
-// index of the pass, writes an element that Go has read.
+// the old one, in Go too, and v is new memory or p.s with more elements. It is not permitted if
+// v is a part of p.s: an append to a shorter slice writes the elements of the old one.
+// p.s[i] = v, with i the index of the pass, writes an element that Go has read.
+//
+// A deferred call runs after the loop, so only its operands count.
 //
 // checkStateUses has the rule for a package-level variable.
 func (t *translator) checkNodeRanges(body ast.Node) {
@@ -85,10 +89,28 @@ func (t *translator) nodeRangeWrites(r *ast.RangeStmt, tn *types.TypeName, field
 			report(l, "to "+types.ExprString(l))
 		}
 	})
-	ast.Inspect(r.Body, func(n ast.Node) bool {
+	var visit func(n ast.Node) bool
+	visit = func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false // as in heapEffectOf
+		case *ast.DeferStmt:
+			if sel, ok := ast.Unparen(n.Call.Fun).(*ast.SelectorExpr); ok {
+				ast.Inspect(sel.X, visit)
+			}
+			for _, a := range n.Call.Args {
+				ast.Inspect(a, visit)
+			}
+			return false
+		case *ast.AssignStmt:
+			if !slices.ContainsFunc(n.Lhs, func(l ast.Expr) bool { return targets(l) && whole(l) }) {
+				break
+			}
+			for _, v := range n.Rhs {
+				if _, ok := ast.Unparen(v).(*ast.SliceExpr); ok {
+					report(n, "that gives a node a part of its slice, so that an append writes the old one")
+				}
+			}
 		case *ast.CallExpr:
 			if t.callWrites(n, hits) {
 				report(n, "in the call of "+types.ExprString(n.Fun))
@@ -96,7 +118,8 @@ func (t *translator) nodeRangeWrites(r *ast.RangeStmt, tn *types.TypeName, field
 			}
 		}
 		return true
-	})
+	}
+	ast.Inspect(r.Body, visit)
 }
 
 // callWrites tells if the call c itself has an effect that hits, without the calls in its

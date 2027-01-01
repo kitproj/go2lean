@@ -2335,9 +2335,17 @@ func (f *funcCtx) appendStmt(s *ast.AssignStmt, ind int) bool {
 			return true
 		}
 		cur := f.value(s.Lhs[0])
+		elem := f.t.typeOf(call).Underlying().(*types.Slice).Elem()
 		for _, x := range call.Args[1:] {
 			v := f.tmp("v")
-			f.line(ind, fmt.Sprintf("let %s := %s", v, strip(f.value(x))))
+			val := ""
+			if isNil(f.t.info, x) {
+				v, val = v+" : "+f.t.leanType(elem, x), f.valueAs(x, elem) // Lean needs the type
+			} else {
+				val = f.value(x)
+			}
+			f.line(ind, fmt.Sprintf("let %s := %s", v, strip(val)))
+			v, _, _ = strings.Cut(v, " : ")
 			cur = fmt.Sprintf("(← %s.push %s)", atom(cur), v)
 		}
 		f.assign(s.Lhs[0], cur, ind)

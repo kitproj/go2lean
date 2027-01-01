@@ -116,7 +116,7 @@ func (u *nodeUses) visit(fn *types.Func) {
 // look records what the body b does. It calls visit for the functions that it can run.
 func (u *nodeUses) look(b *bodyFlow, visit func(*types.Func)) {
 	if u.t.funcObj(b.fd) != u.fn { // else checkNodeContainers gives the error
-		u.t.nodeContainerUses(b.fd.Body, func(ast.Expr, string) { u.shares = true })
+		u.t.nodeContainerUses(b.fd.Body, false, func(ast.Expr, string) { u.shares = true })
 	}
 	u.lookAt(b, b.fd, visit)
 }
