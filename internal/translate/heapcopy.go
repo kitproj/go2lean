@@ -30,16 +30,28 @@ func (t *translator) copiesValue(b *bodyFlow, n ast.Node) bool {
 			// append can move the elements to new memory, and the first one still has them.
 			return ok && (o.Name() == "append" || o.Name() == "copy") && len(c.Args) > 0 && t.valueNode(elemOf(t.typeOf(c.Args[0])))
 		}
+	case *ast.CallExpr:
+		// [1]T(s) copies the elements of the slice s.
+		if !t.info.Types[n.Fun].IsType() || len(n.Args) != 1 {
+			return false
+		}
+		_, isArray := t.typeOf(n).Underlying().(*types.Array)
+		_, isSlice := t.typeOf(n.Args[0]).Underlying().(*types.Slice)
+		return isArray && isSlice && t.valueNode(t.typeOf(n))
 	case *ast.TypeAssertExpr:
-		return n.Type != nil && t.valueNode(t.typeOf(n.Type)) // the interface still has the value
+		return n.Type != nil && t.nodeInArgs(t.typeOf(n.Type)) // the interface still has the value
 	case *ast.CaseClause:
 		v, ok := t.info.Implicits[n].(*types.Var)
-		return ok && t.valueNode(v.Type())
+		return ok && t.nodeInArgs(v.Type())
 	case *ast.RangeStmt:
 		id, _ := n.Value.(*ast.Ident)
 		return n.Value != nil && (id == nil || id.Name != "_") && t.valueNode(elemOf(t.typeOf(n.X)))
 	case *ast.FuncDecl:
-		return n.Type != nil && t.keepsResult(b, t.funcObj(n).Signature())
+		sig := t.funcObj(n).Signature()
+		// Each call of a method with a value receiver has a copy, also a call through a pointer or
+		// an interface, or by the library.
+		r := sig.Recv()
+		return t.keepsResult(b, sig) || r != nil && t.valueNode(r.Type()) && !b.endsAtReturn(r)
 	case *ast.FuncLit:
 		sig, ok := t.typeOf(n).Underlying().(*types.Signature)
 		return ok && t.keepsResult(b, sig)
@@ -57,7 +69,11 @@ func (t *translator) copiesValue(b *bodyFlow, n ast.Node) bool {
 // copiesPlace tells if the code around the place e copies its value, and the value has a node
 // with memory in it.
 func (t *translator) copiesPlace(b *bodyFlow, e ast.Expr) bool {
-	if tv, ok := t.info.Types[e]; ok && !tv.IsValue() || !t.valueNode(t.typeOf(e)) {
+	ty := t.typeOf(e)
+	if tup, ok := ty.(*types.Tuple); ok && tup.Len() > 0 {
+		ty = tup.At(0).Type() // v, ok := m[k]
+	}
+	if tv, ok := t.info.Types[e]; ok && !tv.IsValue() || !t.valueNode(ty) {
 		return false
 	}
 	is := func(x ast.Expr) bool { return ast.Unparen(x) == e }
@@ -65,7 +81,7 @@ func (t *translator) copiesPlace(b *bodyFlow, e ast.Expr) bool {
 		v := t.info.Uses[id].(*types.Var)
 		ret, isReturn := b.outer(e).(*ast.ReturnStmt)
 		inReturn := func(id *ast.Ident) bool { return ret.Pos() <= id.Pos() && id.Pos() < ret.End() }
-		if b.isZero(v) || isReturn && b.endsAtReturn(v) &&
+		if b.isZero(v) || isReturn && v != t.funcObj(b.fd).Signature().Recv() && b.endsAtReturn(v) &&
 			!slices.ContainsFunc(b.uses[v], func(o *ast.Ident) bool { return o != id && inReturn(o) }) {
 			return false
 		}
@@ -100,7 +116,7 @@ func (t *translator) copiesPlace(b *bodyFlow, e ast.Expr) bool {
 		if slices.ContainsFunc(p.Lhs, is) {
 			return false
 		}
-		if i := slices.IndexFunc(p.Rhs, is); i >= 0 && len(p.Lhs) == len(p.Rhs) {
+		if i := slices.IndexFunc(p.Rhs, is); i >= 0 {
 			id, ok := p.Lhs[i].(*ast.Ident)
 			return !ok || id.Name != "_"
 		}
@@ -153,11 +169,48 @@ func (t *translator) keepsResult(b *bodyFlow, sig *types.Signature) bool {
 	})
 }
 
+// nodeInArgs is valueNode, also for a type that has a type parameter in it, if the package has an
+// instance of generic code with a node as a value.
+func (t *translator) nodeInArgs(ty types.Type) bool {
+	if t.valueNode(ty) {
+		return true
+	}
+	generic := false
+	typesIn(ty, func(ty types.Type) { generic = generic || isTypeParam(ty) })
+	if !generic {
+		return false
+	}
+	for _, in := range t.info.Instances {
+		if slices.ContainsFunc(slices.Collect(in.TypeArgs.Types()), t.holdsValueNode) {
+			return true
+		}
+	}
+	return false
+}
+
+// argHasNode tells if the type argument ty can have a node as a value in it.
+func (t *translator) argHasNode(ty types.Type) bool { return t.holdsValueNode(ty) || t.nodeInArgs(ty) }
+
 // movesNodes tells if the function fn, which id names, gets a value with a node in it in a type
-// parameter: the code of fn can copy the value, and does not name the type.
+// parameter: the code of fn can copy the value, and does not name the type. For a function of
+// another package of the program, a type argument with such a value is enough: it can have the
+// value in an any. nodeInArgs looks at the functions of this package.
 func (t *translator) movesNodes(id *ast.Ident, fn *types.Func) bool {
 	sig, _ := fn.Type().(*types.Signature)
+	other := fn.Pkg() != nil && fn.Pkg() != t.pkg && !t.isStd(fn)
+	if r := sig.Recv(); r != nil && other {
+		ty := r.Type()
+		if p, ok := types.Unalias(ty).(*types.Pointer); ok {
+			ty = p.Elem()
+		}
+		if n, ok := types.Unalias(ty).(*types.Named); ok && slices.ContainsFunc(slices.Collect(n.TypeArgs().Types()), t.argHasNode) {
+			return true
+		}
+	}
 	if in, ok := t.info.Instances[id]; ok {
+		if other && slices.ContainsFunc(slices.Collect(in.TypeArgs.Types()), t.argHasNode) {
+			return true
+		}
 		sig, _ = in.Type.(*types.Signature)
 	} else if fn.Origin() == fn {
 		return false // not generic

@@ -548,6 +548,22 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		undoEmbeds()
 		embeds = nil
 	}
+	// An assertion of an error to an interface of the package (errassert.go).
+	var asserts *errAsserts
+	if !opts.source {
+		var undo func()
+		if asserts, undo = lowerErrAsserts(pkg, info, files); undo != nil {
+			loweredInfo := newInfo()
+			loweredConf := conf
+			loweredConf.DisableUnusedImportCheck = true
+			if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+				pkg, info = loweredPkg, loweredInfo
+			} else {
+				undo()
+				asserts = nil
+			}
+		}
+	}
 	for _, f := range files {
 		dropEndBreaks(f)
 		derefArrayIndexes(f, info)
@@ -633,6 +649,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		unions:  unions,
 
 		embedLow: embeds,
+		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
 	}
@@ -693,6 +710,7 @@ type translator struct {
 	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
+	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
@@ -2520,6 +2538,13 @@ func (t *translator) run() (*Result, error) {
 			continue
 		}
 		if t.scope.dropped[fobj] {
+			continue
+		}
+		if a := t.asserts.of(fd); a != nil {
+			var text string
+			if t.attempt(fobj, fd, func() { text = t.errAssertDecl(a, fd) }) {
+				b.WriteString(text)
+			}
 			continue
 		}
 		var text strings.Builder
