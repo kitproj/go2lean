@@ -26,7 +26,7 @@ func Return(s *Stack, k int) (int, int, int) { return s.Push(), k + 1, s.Push() 
 //lean:requires s != nil && s.n < 900
 func Again(s *Stack, xs []int) int {
 	x := 1
-	y, x := set(xs, x), set(xs, x+1)
+	x, y := set(xs, x), set(xs, x+1)
 	x, y = set(xs, y%7), set(xs, x)
 	_, z := s.Push(), s.Push()
 	return x + y + z

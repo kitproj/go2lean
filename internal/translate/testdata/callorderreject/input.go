@@ -60,10 +60,7 @@ func Global(s *Stack, xs []int) (int, int, int) { return s.Push(), add(), set(xs
 //lean:may_panic
 func Captured(s *Stack, xs []int) (int, int) {
 	x := 0
-	f := func() int {
-		x++
-		return s.Push()
-	}
+	f := func() { x++ }
 	f()
 	return s.Push(), set(xs, x)
 }
@@ -92,3 +89,25 @@ func FuncValue(s *Stack, f func() int) (int, int, int) { return s.Push(), f(), s
 
 //lean:may_panic
 func Nested(s *Stack, xs []int) (int, int) { return s.Push(), set(xs, s.Push()) }
+
+type holder struct{ s Stack }
+
+//lean:may_panic
+func Receiver(s *Stack, h *holder) (int, int) { return s.Push(), h.s.Push() }
+
+func flag(b bool, xs []int) int {
+	if b && len(xs) > 0 {
+		xs[0] = 1
+	}
+	return 1
+}
+
+// Compare: == of two interface values can panic.
+//
+//lean:may_panic
+func Compare(s *Stack, xs []int, v, w any) (int, int) { return s.Push(), flag(v == w, xs) }
+
+type embeds struct{ *Stack }
+
+//lean:may_panic
+func Embedded(s *Stack, e embeds) (int, int) { return s.Push(), e.Push() }

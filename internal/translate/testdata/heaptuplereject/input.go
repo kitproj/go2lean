@@ -75,3 +75,14 @@ func Literal(n *Node, f func() int) int {
 	f, n.v = func() int { return n.v }, 2
 	return f()
 }
+
+// Index: Go does not say if it reads m.v before a call.
+//
+//lean:may_panic
+func Index(n, m *Node) { n.xs[m.v], n.v = one(m), one(m) }
+
+//lean:may_panic
+func one(m *Node) int {
+	m.v++
+	return 1
+}

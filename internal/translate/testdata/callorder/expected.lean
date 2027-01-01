@@ -106,10 +106,10 @@ def Again (s : (Option Stack)) (xs : (Slice Int64)) : GoM (Int64 × (Option Stac
   let mut x : Int64 := 1
   let r ← set' xs_1 x
   xs_1 := r.2
-  let mut y : Int64 := r.1
+  let v : Int64 := r.1
   let r_1 ← set' xs_1 (x + (1 : Int64))
   xs_1 := r_1.2
-  let v : Int64 := r_1.1
+  let mut y : Int64 := r_1.1
   x := v
   let r_2 ← set' xs_1 (y % (7 : Int64))
   xs_1 := r_2.2
