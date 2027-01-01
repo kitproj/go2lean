@@ -12,7 +12,7 @@ import (
 // TestCopyNodes checks the copy of the nodes of another package (issue #1850). Run with
 // -update to write the expected files.
 func TestCopyNodes(t *testing.T) {
-	for _, pkg := range []string{"q", "p"} {
+	for _, pkg := range []string{"q", "p", "r"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "copynodes", pkg)
 			var gen string
