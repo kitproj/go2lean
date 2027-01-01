@@ -55,3 +55,23 @@ func Post(a *Node) {
 	for i := 0; i < 5; i, a.v = i+1, a.v+i {
 	}
 }
+
+// Key: the key is the value of k before the statement, so the map goes to a variable first,
+// and it is then not new for the node. Length: so is a slice with a length that can panic.
+//
+//lean:may_panic
+func Key(n *Node, k string) string {
+	k, n.m = "b", map[string]int{k: 1}
+	return k
+}
+
+//lean:may_panic
+func Length(n *Node, k int) { n.v, n.xs = 1, make([]int, k) }
+
+// Literal: a function literal runs later.
+//
+//lean:may_panic
+func Literal(n *Node, f func() int) int {
+	f, n.v = func() int { return n.v }, 2
+	return f()
+}

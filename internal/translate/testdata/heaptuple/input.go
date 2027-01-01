@@ -62,3 +62,11 @@ func Elements(n *Node, i, j int, k uint8) {
 func New(n *Node) {
 	n.xs, n.m, n.next, n.v = []int{1, 2}, make(map[string]int), nil, 0
 }
+
+// Before has values that read what an earlier target writes.
+//
+//lean:may_panic
+func Before(n *Node) {
+	n.v, n.next = 5, &Node{v: n.v}
+	n.xs, n.v = nil, len(n.xs)
+}

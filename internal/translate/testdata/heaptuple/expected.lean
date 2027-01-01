@@ -166,4 +166,21 @@ abbrev New.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).prev = (h0.heapNode.read r).prev ∧ (h.heapNode.read r).a = (h0.heapNode.read r).a) ⦄
 
+/-- `func Before(n *Node)` (input.go:69) -/
+def Before (n : (Option (Ref Node))) : (HeapM Mem) Unit := do
+  let v : (Option (Ref Node)) := (← Heap.new ({ v := (← Heap.load n).v } : Node))
+  Heap.modify n (fun s0 => pure { s0 with v := 5 })
+  Heap.modify n (fun s0 => pure { s0 with next := v })
+  let v_1 : Int64 := ((← Heap.load n).xs).len
+  Heap.modify n (fun s0 => pure { s0 with xs := (default : (Slice Int64)) })
+  Heap.modify n (fun s0 => pure { s0 with v := v_1 })
+  pure ()
+
+/-- The contract of `Before`. -/
+abbrev Before.spec : Prop :=
+  ∀ (n : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Before n
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world); fun _ => True ⦄
+
 end heaptuple

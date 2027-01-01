@@ -158,13 +158,11 @@ func (s *condSplitter) fixed(e ast.Expr, written map[types.Object]bool) bool {
 	case *ast.Ident:
 		return !written[info.Uses[e]]
 	case *ast.UnaryExpr:
-		_, lit := ast.Unparen(e.X).(*ast.CompositeLit)
-		return e.Op == token.AND && lit && s.fixed(e.X, written)
+		return e.Op == token.AND && s.fixed(e.X, written)
 	case *ast.CompositeLit:
-		_, isMap := s.t.typeOf(e).Underlying().(*types.Map)
 		for _, x := range e.Elts {
 			if kv, ok := x.(*ast.KeyValueExpr); ok {
-				if isMap && !s.fixed(kv.Key, written) {
+				if !s.fixed(kv.Key, written) { // a field of a struct is not in written
 					return false
 				}
 				x = kv.Value
