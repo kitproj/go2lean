@@ -34,13 +34,13 @@ structure List (K V : Type) [Inhabited K] [DecidableEq K] [Inhabited V] where
 structure point where
   x : Int64 := 0
   y : Int64 := 0
-  deriving Repr, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `type span struct` (`//lean:heap`: its values are in the heap) -/
 structure span where
   «from» : (Option (Ref point)) := none
   to : (Option (Ref point)) := none
-  deriving Repr, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `type pair struct` -/
 structure pair where
