@@ -400,8 +400,6 @@ Still to do:
 
   - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
-  - a string that shares memory and comes from another package through an interface ([#1794](https://github.com/kitproj/go2lean/issues/1794))
-
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency

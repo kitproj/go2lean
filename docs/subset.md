@@ -670,6 +670,7 @@ This holds also if a helper gives the string back, or if a function with a contr
 A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method`, `MethodByName` and `Methods` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
