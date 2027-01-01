@@ -2021,6 +2021,8 @@ type step struct {
 	kind  byte // 'f' field, 'i' index, 'm' map key, 'd' dereference
 	name  string
 	index string
+	owner types.Type // of a field: the struct, or a pointer to it
+	at    ast.Node
 }
 
 // path splits an assignment target into its root variable and the steps
@@ -2047,7 +2049,7 @@ func (f *funcCtx) path(l ast.Expr, ind int) (*ast.Ident, []step, bool) {
 		if t.isPointer(x.X) {
 			steps = append(steps, step{kind: 'd'})
 		}
-		return root, append(steps, step{kind: 'f', name: leanField(x.Sel.Name)}), ok
+		return root, append(steps, step{kind: 'f', name: x.Sel.Name, owner: t.typeOf(x.X), at: x}), ok
 	case *ast.IndexExpr:
 		if se := f.t.partOf(x.X); se != nil {
 			// a[lo:hi][k] = v: an alias b := a[lo:hi] (issue #86) is the
@@ -2223,9 +2225,10 @@ func (t *translator) update(cur string, steps []step, value string, depth int) s
 	switch st.kind {
 	case 'f':
 		if len(steps) == 1 {
-			return fmt.Sprintf("pure { %s with %s := %s }", cur, st.name, strip(value))
+			return fmt.Sprintf("pure { %s with %s }", cur, t.fieldInit(st.owner, st.name, strip(value), st.at))
 		}
-		return fmt.Sprintf("(do return { %s with %s := (← %s) })", cur, st.name, t.update(cur+"."+st.name, steps[1:], value, depth+1))
+		part := "(← " + t.update(cur+"."+leanField(st.name), steps[1:], value, depth+1) + ")"
+		return fmt.Sprintf("(do return { %s with %s })", cur, t.fieldInit(st.owner, st.name, part, st.at))
 	case 'm':
 		// Go does not permit m[k].f = v: an entry is not addressable. It
 		// permits a write through a slice or a pointer in an entry,
@@ -2284,9 +2287,9 @@ func (f *funcCtx) assign(l ast.Expr, value string, ind int) {
 		for i := len(steps) - 1; i >= 0; i-- {
 			obj := base
 			for _, s := range steps[:i] {
-				obj += "." + s.name
+				obj += "." + leanField(s.name)
 			}
-			v = fmt.Sprintf("{ %s with %s := %s }", obj, steps[i].name, v)
+			v = fmt.Sprintf("{ %s with %s }", obj, f.t.fieldInit(steps[i].owner, steps[i].name, v, l))
 		}
 		f.line(ind, fmt.Sprintf("%s := %s", base, v))
 		return

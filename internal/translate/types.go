@@ -17,7 +17,7 @@ func (t *translator) leanType(ty types.Type, at ast.Node) string {
 	}
 	switch ty.(type) {
 	case *types.Slice, *types.Array, *types.Map, *types.Signature:
-		if t.containsItself(ty) {
+		if t.containsItself(ty) && !selfElem(ty) {
 			return t.unsupported(at, "a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling)")
 		}
 	}
@@ -512,13 +512,13 @@ func leanName(s string) string {
 }
 
 // structDeclNames are the names that Lean declares in the namespace of every
-// structure (T.rec, T.recOn, T.casesOn, T.noConfusion, ...), and anyForm, which
+// structure (T.mk, T.rec, T.recOn, T.casesOn, T.noConfusion, ...), and anyForm, which
 // go2lean makes for an any (dyn.go): a field of one of
 // them is a clash, so leanField writes it with a prime.
 var structDeclNames = map[string]bool{
 	"rec": true, "recOn": true, "casesOn": true, "noConfusion": true,
 	"noConfusionType": true, "below": true, "brecOn": true, "ibelow": true,
-	"binductionOn": true, "anyForm": true,
+	"binductionOn": true, "anyForm": true, "mk": true,
 }
 
 // plainFields are the names of LeanReservedNames that a field keeps, as they are common. In a
