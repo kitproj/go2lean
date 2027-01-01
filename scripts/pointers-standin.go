@@ -39,6 +39,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -64,6 +65,42 @@ var areaPlace = regexp.MustCompile(`package-level variable|^a call of a function
 // otherPlace are errors that name a package-level variable and are of another area: a
 // function that can wait is one for concurrency, and the variable is only the reason.
 var otherPlace = regexp.MustCompile(`which can acquire a mutex or an atomic, or wait for another goroutine`)
+
+// With -area core the script gives the number of the README area "Core language" (#1843). Each
+// function is in it. There is no list of the errors of that area: an error is one of core
+// language if no other area has it (otherAreas). So an error that nobody thought of makes the
+// share lower, and not higher.
+var core = flag.Bool("area-core", false, "count for the area Core language, and not for Pointers and shared state")
+
+// coreFirst are errors of core language whose text also has a word of another area.
+var coreFirst = regexp.MustCompile(strings.Join([]string{
+	`^a type that contains itself`, `^structs that contain each other`, `^a generic struct that contains itself`,
+	`^defer of a function literal`, `^defer of a function value`, `^recursive functions`, `needs a //lean:decreases`,
+	`^the value of the assertion`, `^an assertion or a case`, `^a value of type .* as an any`, `^a value of type .* as the interface`,
+	`^builtin cap`, `^assignment to this expression`, `^comparison of two interface`,
+}, "|"))
+
+// otherAreas are the errors of the other areas of the README table, and of code with no model. An
+// error with a rule of shared memory is never one of core language.
+var otherAreas = regexp.MustCompile(strings.Join([]string{
+	// Multi-package programs, and other modules.
+	`of another package|of other packages|^a cross-package|^a variable of another package|the package has no Lean model`,
+	`^a type or a function that the model|^an init function that uses a function|^(github\.com|gopkg\.in|golang\.org)/`,
+	// The reason is at the field, and the function with this error only sees it.
+	`^a place that sees a field that the model`,
+	// Errors.
+	`as an error \(|^an error type with|with an error type|of an error,|^errors\.|user-defined Error`,
+	// Standard library.
+	`^(net|runtime|os|io|bufio|bytes|strings|time|encoding|fmt|log|sort|slices|maps|math|regexp|text|html|flag|path|unicode|strconv|crypto|hash|mime|testing|database|go|archive|compress|container|embed|expvar|image|index|plugin|syscall|iter|unique|cmp|context|sync|reflect)(/\w+)*\.`,
+	`^encoding/|^an argument of .* of type|user-defined (String|Format|GoString)|^a (strings\.Builder|bufio)|as an io\.|reflect\.|can run code that the program registers|standard library|^(the )?zero value of \*?(os|io|regexp|net|time|context|sync)\b|cgo|go:linkname|unsafe`,
+	// Concurrency.
+	`mutex|atomic|goroutine|channel|^select`,
+	// Functions as values.
+	`function literal|function value|^a method value|as a value: |^a method .* as a value|iter\.Seq`,
+	// Pointers and shared state.
+	`package-level variable|shares? |shared|second name|two names|pointer identity|address of a variable|//lean:heap|writes an argument|writes a slice|writes such memory|the caller gets back|keeps|^a write|^a change of|^append|^this append`,
+	`pointer receiver on a value|^conversion from \*|^comparison of (two )?(a )?pointer|that is not new|the order of a map|^a pointer to|^nil of a pointer|slice parameter|^a slice or pointer argument|^a slice argument|^builtin copy|^return f\(\)`,
+}, "|"))
 
 type need struct {
 	Name      string         `json:"name"`
@@ -99,8 +136,9 @@ const baselineFile = "scripts/pointers-standin.tsv"
 type counts struct{ total, lifted, area, passes, stopped, mixed, other int }
 
 func main() {
-	if len(os.Args) != 2 {
-		log.Fatal("usage: go run scripts/pointers-standin.go OUT_DIR (of scripts/needs-survey.sh)")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		log.Fatal("usage: go run scripts/pointers-standin.go [-area-core] OUT_DIR (of scripts/needs-survey.sh)")
 	}
 	script, err := os.ReadFile("scripts/needs-survey.sh")
 	if err != nil {
@@ -110,7 +148,7 @@ func main() {
 	pass := map[string]bool{}
 	fmt.Printf("%-34s %6s %6s %7s %8s %7s\n", "module", "funcs", "area", "passes", "stopped", "share")
 	for _, m := range regexp.MustCompile(`(?m)^(?:modules=')?([\w./-]+\.[\w./-]+@v[\w.-]+)'?$`).FindAllStringSubmatch(string(script), -1) {
-		c := module(os.Args[1], m[1], pass)
+		c := module(flag.Arg(0), m[1], pass)
 		show(strings.SplitN(m[1], "/", 2)[1], c)
 		sum = counts{sum.total + c.total, sum.lifted + c.lifted, sum.area + c.area, sum.passes + c.passes, sum.stopped + c.stopped, sum.mixed + c.mixed, sum.other + c.other}
 	}
@@ -119,6 +157,11 @@ func main() {
 	fmt.Printf("functions that translate: %d of %d = %.2f%%\n", sum.passes, sum.area, share(sum.passes, sum.area))
 	fmt.Printf("function literals counted with their function: %d\n", sum.lifted)
 	fmt.Printf("stopped by the area and by something else: %d; only by something else: %d\n", sum.mixed, sum.other)
+	if *core {
+		n := sum.passes + sum.other
+		fmt.Printf("functions with no error of the area: %d of %d = %.2f%%\n", n, sum.area, share(n, sum.area))
+		return // the baseline is the one of the pointers
+	}
 	if compare(pass) > 0 {
 		os.Exit(1)
 	}
@@ -238,6 +281,9 @@ func module(out, mod string, pass map[string]bool) counts {
 		ruled[u.Name] = ruled[u.Name] || len(u.Rules) > 0
 	}
 	mine := func(name string) bool {
+		if *core {
+			return coreFirst.MatchString(name) || !ruled[name] && !otherAreas.MatchString(name)
+		}
 		return ruled[name] || areaPlace.MatchString(name) && !otherPlace.MatchString(name)
 	}
 	for _, p := range rep.Functions {
@@ -268,7 +314,8 @@ func module(out, mod string, pass map[string]bool) counts {
 		}
 	}
 	for _, o := range rep.Other {
-		at(o.Position, func(f *fn) { f.rest = true })
+		// Almost all are a missing //lean:decreases.
+		at(o.Position, func(f *fn) { f.area, f.rest = f.area || *core, f.rest || !*core })
 	}
 	for file, fns := range files {
 		for _, f := range fns {
@@ -314,7 +361,7 @@ func functions(root, dir string) map[string][]*fn {
 			if !ok || fd.Body == nil {
 				continue
 			}
-			out[key] = append(out[key], &fn{from: fset.Position(fd.Pos()), to: fset.Position(fd.End()), inArea: inArea(fd), name: funcName(fd, seen)})
+			out[key] = append(out[key], &fn{from: fset.Position(fd.Pos()), to: fset.Position(fd.End()), inArea: *core || inArea(fd), name: funcName(fd, seen)})
 		}
 	}
 	return out
