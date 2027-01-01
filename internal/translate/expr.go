@@ -918,7 +918,7 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 							return val{s: fmt.Sprintf("(← %s.pushAll %s)", cur, atom(f.spreadValue(c.Args[1])))}
 						}
 						for _, x := range c.Args[1:] {
-							cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
+							cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.appended(c, x)))
 						}
 						return val{s: cur}
 					}
@@ -933,7 +933,7 @@ func (f *funcCtx) callValue(c *ast.CallExpr) val {
 				}
 				cur := f.value(c.Args[0])
 				for _, x := range c.Args[1:] {
-					cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.value(x)))
+					cur = fmt.Sprintf("(← %s.push %s)", atom(cur), atom(f.appended(c, x)))
 				}
 				return val{s: cur}
 			case "copy":

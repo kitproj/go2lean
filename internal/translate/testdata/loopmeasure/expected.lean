@@ -255,4 +255,113 @@ abbrev Uses.spec : Prop :=
   ∀ (x : (Slice Int64)),
     ⦃ True ⦄ Uses x ⦃ fun _ => True ⦄
 
+/-- `func And(a string) int` (input.go:144) -/
+def And (a : GoString) : GoM Int64 := do
+  let mut diff : Int64 := 0
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while (i < a.len) ∧ (diff = 0)
+    invariant done =>
+      (0 ≤ i.toInt) ∧
+        (done → ¬ ((i < a.len) ∧ (diff = 0)))
+    decreasing ((a.size : Int) - i.toInt).toNat
+  do
+    diff := (conv (← a.get i) : Int64)
+    i := i + 1
+  return diff
+
+/-- The contract of `And`. -/
+abbrev And.spec : Prop :=
+  ∀ (a : GoString),
+    ⦃ True ⦄ And a ⦃ fun _ => True ⦄
+
+/-- `func While(x []int) int` (input.go:156) -/
+def While (x : (Slice Int64)) : GoM Int64 := do
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while true
+    invariant done =>
+      (0 ≤ i.toInt)
+    decreasing ((x.size : Int) - i.toInt).toNat
+  do
+    if ¬ (← if (i < x.len) then (do return decide ((← x.get i) ≠ 0)) else pure false) then
+      break
+    if (← x.get i) = 7 then
+      break
+    i := i + 1
+  return i
+
+/-- The contract of `While`. -/
+abbrev While.spec : Prop :=
+  ∀ (x : (Slice Int64)),
+    ⦃ True ⦄ While x ⦃ fun _ => True ⦄
+
+/-- `func Last(x []int, ok bool) int` (input.go:171) -/
+def Last (x : (Slice Int64)) (ok : Bool) : GoM Int64 := do
+  let mut ok_1 := ok
+  let mut i : Int64 := x.len - (1 : Int64)
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while ok_1 && (decide (i ≥ 0))
+    invariant done =>
+      (i.toInt < (x.size : Int)) ∧
+        (done → ¬ (ok_1 && (decide (i ≥ 0))))
+    decreasing ((i.toInt - 0) + 1).toNat
+  do
+    ok_1 := decide ((← x.get i) > 0)
+    i := i - 1
+  return i
+
+/-- The contract of `Last`. -/
+abbrev Last.spec : Prop :=
+  ∀ (x : (Slice Int64)) (ok : Bool),
+    ⦃ True ⦄ Last x ok ⦃ fun _ => True ⦄
+
+/-- `func TwoCounters(x []int) uint8` (input.go:184) -/
+def TwoCounters (x : (Slice Int64)) : GoM UInt8 := do
+  let mut i : Int64 := 0
+  let mut n : UInt8 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while i < x.len
+    invariant done =>
+      (done → ¬ (i < x.len))
+    decreasing ((x.size : Int) - i.toInt).toNat
+  do
+    n := n + 1
+    i := i + 1
+  return n
+
+/-- The contract of `TwoCounters`. -/
+abbrev TwoCounters.spec : Prop :=
+  ∀ (x : (Slice Int64)),
+    ⦃ True ⦄ TwoCounters x ⦃ fun _ => True ⦄
+
+/-- `func (b *buf) has(i int) bool` (input.go:193) -/
+def buf.has (b : (Option buf)) (i : Int64) : GoM Bool := do
+  return b.isSome && (decide (i > 2))
+
+/-- The contract of `has`. -/
+abbrev buf.has.spec : Prop :=
+  ∀ (b : (Option buf)) (i : Int64),
+    ⦃ True ⦄ buf.has b i ⦃ fun _ => True ⦄
+
+/-- `func Reads(b *buf) int` (input.go:199) -/
+def Reads (b : (Option buf)) : GoM Int64 := do
+  let mut i : Int64 := 0
+  -- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.
+  while true
+    invariant done =>
+      True
+    decreasing (((b.getD default).n.toInt) - i.toInt).toNat
+  do
+    if ¬ (← if (i < ((← Ptr.get b).n)) then (do return (← buf.has b i)) else pure false) then
+      break
+    pure ()
+    i := i + 1
+  return 7
+
+/-- The contract of `Reads`. -/
+abbrev Reads.spec : Prop :=
+  ∀ (b : (Option buf)),
+    ⦃ b ≠ none ⦄ Reads b ⦃ fun result => result.toInt = 7 ⦄
+
 end loopmeasure

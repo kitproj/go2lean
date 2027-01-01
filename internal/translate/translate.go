@@ -917,6 +917,8 @@ type translator struct {
 	// sentinels are the package-level variables with an errors.New value
 	// (see errors.go).
 	sentinels map[types.Object]bool
+	// kept gives the value of each variable that condSplitter.tuple makes.
+	kept map[types.Object]ast.Expr
 	// omitted has the fields that the model of a struct leaves out, with the reasons, by the
 	// name of the struct (omitted_field.go).
 	omitted map[string]map[string]string
@@ -2608,9 +2610,6 @@ func (t *translator) run() (*Result, error) {
 		written(fobj)
 	}
 	late.checkLeft()
-	for fd := range sysOnly {
-		t.checkOmittedSys(fd)
-	}
 	for _, e := range sysEntries {
 		b.WriteString("\n")
 		b.WriteString(t.systemDecl(e, allFuncs))
