@@ -790,6 +790,7 @@ type translator struct {
 	sysRuns []SystemRun // the systems, for the differential test
 	// The function literals of the systems, the functions of the package,
 	// and the variables that are shared memory (sysshared.go).
+	sysNamed           map[types.Object]*ast.FuncLit
 	sysLits            map[*ast.FuncLit]*ast.FuncDecl
 	sysLitOf           map[*ast.FuncDecl]*ast.FuncLit
 	flagDefaultRisk    *bool          // cached result of the program scan for PrintDefaults

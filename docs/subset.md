@@ -2872,6 +2872,12 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     The model assumes the standard streams stay valid and that code does not change the files through an alias.
     Assigning or taking the address of `http.ErrServerClosed` is also an error.
     For other system-level setup the same trust assumptions apply as elsewhere in the standard library model.
+- A local `f := func() { … }` can be called by `f()` in the function or literal that declares it.
+  Calling it from another literal can fail even in the same goroutine.
+  Every use must be a direct call statement, with no arguments or results.
+  Each call uses the current values of captured variables and the same cells for shared memory.
+  A return ends just that call.
+  Reassigning the closure, giving it another name, passing it as an argument, starting it with `go` or deferring it is an error.
 - `go func() { … }()` starts a function literal. The literal can use the variables of the function around it. A variable that no code assigns after its declaration is given to the literal as a value, so it costs no state; a loop variable is one of these (Go 1.22 makes a new one for each iteration).
 - **Integers** wrap at the size of their type (`int` and `uint` have 64 bits), as in Go. The operators are `+`, `-` and `*`, and the comparisons. The arithmetic of a `//lean:always` condition is exact, and does not wrap.
 - **Assignments.** `_ = e` computes `e`: `_ = <-ch` waits, and `_ = x` is a read of `x`.
@@ -3026,7 +3032,7 @@ The Lean kernel then checks the certificate (`Conc.checkCert`): the first state 
 `Conc.cert_safe` and `Conc.cert_terminates` prove that this check is sufficient.
 The code that computes the certificate is not trusted: if it is wrong, the kernel check fails.
 
-Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement; no channel of channels or of structs with a lock in them, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
+Limits: the number of reachable states must be finite and small (the mutex example has 250 states, and its proofs take about 3 seconds; two-phase commit has 662 states, and its three proofs take about half a minute; 2,000 states take about a minute and 7 GB of memory for each proof); of the package `context` only `WithCancel`, and no `time.After`; a function literal only in a `go` statement or a directly called local binding as above; no channel of channels or of structs with a lock in them, and no `var p *sync.WaitGroup`, `var p *sync.Mutex`, `var p *sync.RWMutex` or `var p *T` for a struct `T` with no value (a nil channel, `var ch chan int`, is in the model: a send or a receive on it waits forever, and a `close` of it panics).
 For shared memory: a struct is not copied (`d := c`, a struct parameter, a value receiver) and is not a result of a function; a field is not a string, a slice, a map or a pointer to a struct; a loop variable is not shared (no `&i`, and no function literal that uses it if the body assigns it: copy it first); a channel, a pointer or a struct pointer that a function literal uses is not assigned after its declaration; a memory cell is never freed, so a loop that declares a shared variable in each pass must end; no variables of the package (issue #134); no `sync.Map`.
 Liveness is proved only through termination: a program that runs forever (a server loop) cannot have `//lean:terminates`, and there are no fairness assumptions.
 

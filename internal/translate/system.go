@@ -395,6 +395,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 		}
 	}
 	add(entry)
+	t.sysNamed = t.sysClosures(order, add)
 	t.sysByObj = byObj
 	t.sysRecursion(order, byObj)
 	t.sysAnalyze(order)
@@ -1011,6 +1012,11 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 			}
 		}
 	case *ast.AssignStmt:
+		if len(s.Lhs) == 1 {
+			if id, ok := s.Lhs[0].(*ast.Ident); ok && t.sysNamed[t.info.Defs[id]] != nil {
+				return
+			}
+		}
 		sf.assignStmt(s)
 	case *ast.IncDecStmt:
 		op := ".add"
@@ -1949,6 +1955,15 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 	if !ok {
 		sf.errorf(at, "this statement")
 		return
+	}
+	if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok {
+		if lit := t.sysNamed[t.info.Uses[id]]; lit != nil {
+			// As for go func, pass cell addresses and immutable values. An
+			// ordinary call keeps the current goroutine and returns to the caller.
+			args := sf.captureArgs(lit, at)
+			sf.emit(at, fmt.Sprintf(".call %d [%s] []", sf.index[t.sysLit(lit)], strings.Join(args, ", ")))
+			return
+		}
 	}
 	if sf.callee(c) != nil {
 		sf.call(c, nil, at)

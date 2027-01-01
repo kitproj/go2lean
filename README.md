@@ -395,6 +395,8 @@ Still to do:
 
 Supported:
 
+- direct calls of a local closure (`f := func() { … }`, then `f()`) with shared captures
+
 - goroutines, `go func() { … }()`, channels, `select`, `switch`, calls of functions and methods, also in an expression
 
 - `WaitGroup`, `Mutex`, `RWMutex`, `context.WithCancel`
