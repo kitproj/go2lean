@@ -2780,12 +2780,18 @@ func (t *translator) order(funcs []*ast.FuncDecl) []*ast.FuncDecl {
 }
 
 // errMethodsIn gives the Error and Unwrap methods of the error types of the package that an
-// expression in the body of fd has.
+// expression in the body of fd has. The type of its own receiver is not one: the instance of the
+// type comes after both methods in any order.
 func (t *translator) errMethodsIn(fd *ast.FuncDecl) (out []*ast.FuncDecl) {
 	if fd.Body == nil {
 		return nil
 	}
 	seen := map[*types.TypeName]bool{}
+	if recv := t.funcObj(fd).Signature().Recv(); recv != nil && (fd.Name.Name == "Error" || fd.Name.Name == "Unwrap") {
+		if tn := t.errTypeOf(recv.Type()); tn != nil {
+			seen[tn] = true
+		}
+	}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		e, ok := n.(ast.Expr)
 		if !ok {

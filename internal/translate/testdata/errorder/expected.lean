@@ -106,15 +106,6 @@ instance : ErrType Leaf where
 @[simp, go_simp] theorem Leaf.errType_unwrap (x : Leaf) :
     ErrType.unwrap x = none := rfl
 
-/-- `func (e *Middle) Unwrap() error` (input.go:19) -/
-def Middle.Unwrap (e : (Option Middle)) : GoM (Option Go2Lean.Err) := do
-  return toErr ({ n := (← Ptr.get e).n } : Leaf)
-
-/-- The contract of `Unwrap`. -/
-abbrev Middle.Unwrap.spec : Prop :=
-  ∀ (e : (Option Middle)),
-    ⦃ e ≠ none ⦄ Middle.Unwrap e ⦃ fun _ => True ⦄
-
 /-- `func (e *Middle) Error() string` (input.go:16) -/
 def Middle.Error (e : (Option Middle)) : GoM GoString := do
   return (← text ({ n := (← Ptr.get e).n } : Leaf))
@@ -123,6 +114,15 @@ def Middle.Error (e : (Option Middle)) : GoM GoString := do
 abbrev Middle.Error.spec : Prop :=
   ∀ (e : (Option Middle)),
     ⦃ e ≠ none ⦄ Middle.Error e ⦃ fun _ => True ⦄
+
+/-- `func (e *Middle) Unwrap() error` (input.go:19) -/
+def Middle.Unwrap (e : (Option Middle)) : GoM (Option Go2Lean.Err) := do
+  return toErr ({ n := (← Ptr.get e).n } : Leaf)
+
+/-- The contract of `Unwrap`. -/
+abbrev Middle.Unwrap.spec : Prop :=
+  ∀ (e : (Option Middle)),
+    ⦃ e ≠ none ⦄ Middle.Unwrap e ⦃ fun _ => True ⦄
 
 /-- `Middle` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType Middle where

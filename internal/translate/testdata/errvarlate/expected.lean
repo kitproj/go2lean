@@ -113,15 +113,6 @@ abbrev name.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ name n ⦃ fun _ => True ⦄
 
-/-- `func (p *PE) Unwrap() error` (input.go:22) -/
-def PE.Unwrap (p : (Option PE)) : GoM (Option Go2Lean.Err) := do
-  return (← Ptr.get p).In
-
-/-- The contract of `Unwrap`. -/
-abbrev PE.Unwrap.spec : Prop :=
-  ∀ (p : (Option PE)),
-    ⦃ True ⦄ PE.Unwrap p ⦃ fun _ => True ⦄
-
 /-- `func (p *PE) Error() string` (input.go:20) -/
 def PE.Error (p : (Option PE)) : GoM GoString := do
   return (← name ((← Ptr.get p).N))
@@ -130,6 +121,15 @@ def PE.Error (p : (Option PE)) : GoM GoString := do
 abbrev PE.Error.spec : Prop :=
   ∀ (p : (Option PE)),
     ⦃ True ⦄ PE.Error p ⦃ fun _ => True ⦄
+
+/-- `func (p *PE) Unwrap() error` (input.go:22) -/
+def PE.Unwrap (p : (Option PE)) : GoM (Option Go2Lean.Err) := do
+  return (← Ptr.get p).In
+
+/-- The contract of `Unwrap`. -/
+abbrev PE.Unwrap.spec : Prop :=
+  ∀ (p : (Option PE)),
+    ⦃ True ⦄ PE.Unwrap p ⦃ fun _ => True ⦄
 
 /-- `PE` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
 instance : ErrType PE where
