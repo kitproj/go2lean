@@ -408,12 +408,10 @@ func (t *translator) hookMethods() []hookMethod {
 		}
 	}
 	for _, p := range t.programImports() {
-		uses := t.depModelOfPkg(p).stateUses
+		// The facts and not the model: depInOut comes here too, and it must not translate p.
+		uses := t.depFactsOf(p).argUses
 		for _, key := range slices.Sorted(maps.Keys(uses)) {
-			recv, name, ok := strings.Cut(key, ".")
-			if !ok {
-				continue
-			}
+			recv, name, _ := strings.Cut(key, ".")
 			var ps *types.Tuple // nil if it is not known
 			if tn, ok := p.Scope().Lookup(recv).(*types.TypeName); ok {
 				if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, p, name); m != nil {
@@ -423,7 +421,7 @@ func (t *translator) hookMethods() []hookMethod {
 			if !hook(name, ps) {
 				continue
 			}
-			for i, use := range uses[key].args {
+			for i, use := range uses[key] {
 				h := hookMethod{name: p.Name() + "." + key, use: func() memUse { return use }}
 				if ps != nil {
 					h.param = ps.At(i).Type()

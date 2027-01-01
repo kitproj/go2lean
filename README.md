@@ -283,6 +283,8 @@ Supported:
 
 - local struct and named string error types, also with an embedded `error`
 
+- `c, ok := err.(causer)` for an interface that an error type of the package implements ([the rules](docs/subset.md#any-and-type-assertions))
+
 - constant errors of a named string type (`const ErrShort Error = "…"`), also of another package of the module
 
 - a package-level error of `errors.New`, or of `fmt.Errorf` with constants
@@ -396,6 +398,12 @@ Still to do:
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
+
+  - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
+
+  - a string that shares memory and comes from another package through an interface ([#1794](https://github.com/kitproj/go2lean/issues/1794))
+
+  - a string that an assembly function makes of a slice ([#1790](https://github.com/kitproj/go2lean/issues/1790))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 

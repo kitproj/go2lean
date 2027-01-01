@@ -3,6 +3,7 @@ package translate
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"sort"
 	"strings"
 )
@@ -29,8 +30,9 @@ type FuncStatus struct {
 	// body for it, and the contract is an axiom.
 	Trusted bool
 	// Blockers are the errors inside the function (its contract and its
-	// body), with no cascade, in the order of the positions. The function
-	// does not translate if there is one.
+	// body), with no cascade, in the order of the positions, and then the
+	// errors of the types and the variables of the package that it uses
+	// (issue #746). The function does not translate if there is one.
 	Blockers []*Error
 }
 
@@ -88,6 +90,7 @@ func NeedsPackage(dir string, opts Options) (res *NeedsResult, err error) {
 // of the cascade errors of errs, which are sorted.
 func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 	var out []FuncStatus
+	used := t.declErrors(errs)
 	for _, f := range t.files {
 		start := t.fset.Position(f.Pos())
 		if start.Filename == builtinsFile {
@@ -127,10 +130,81 @@ func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 				}
 				fs.Blockers = append(fs.Blockers, e)
 			}
+			fs.Blockers = append(fs.Blockers, used(fd)...)
 			out = append(out, fs)
 		}
 	}
 	return out
+}
+
+// declErrors gives a function that finds the errors of the types, the variables and the
+// constants of the package that a declaration uses, also through another one: the function
+// Size of a Queue does not translate if the type Queue does not.
+func (t *translator) declErrors(errs []*Error) func(ast.Node) []*Error {
+	specs := map[types.Object]ast.Spec{}
+	own := map[ast.Spec][]*Error{}
+	for _, f := range t.files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, s := range g.Specs {
+				switch s := s.(type) {
+				case *ast.TypeSpec:
+					specs[t.info.Defs[s.Name]] = s
+				case *ast.ValueSpec:
+					for _, id := range s.Names {
+						specs[t.info.Defs[id]] = s
+					}
+				default:
+					continue
+				}
+				lo, hi := t.fset.Position(s.Pos()), t.fset.Position(s.End())
+				for _, e := range errs {
+					if e.Pos.Filename == lo.Filename && e.Pos.Offset >= lo.Offset && e.Pos.Offset <= hi.Offset {
+						own[s] = append(own[s], e)
+					}
+				}
+			}
+		}
+	}
+	return func(n ast.Node) (out []*Error) {
+		if len(own) == 0 {
+			return nil
+		}
+		seen, met := map[ast.Spec]bool{}, map[types.Type]bool{}
+		var look func(n ast.Node)
+		use := func(o types.Object) {
+			if s := specs[o]; s != nil && !seen[s] {
+				seen[s] = true
+				out = append(out, own[s]...)
+				look(s)
+			}
+		}
+		look = func(n ast.Node) {
+			ast.Inspect(n, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					use(t.info.Uses[id])
+				}
+				if e, ok := n.(ast.Expr); ok {
+					// The type of x in x := make() has no name here.
+					if ty := t.info.Types[e].Type; ty != nil && !met[ty] {
+						met[ty] = true
+						typesIn(ty, func(ty types.Type) {
+							if n, ok := types.Unalias(ty).(*types.Named); ok {
+								use(n.Origin().Obj())
+							}
+						})
+					}
+				}
+				return true
+			})
+		}
+		look(n)
+		sortErrors(out)
+		return out
+	}
 }
 
 // declRecvName gives the type name of a receiver: T for T, *T and T[P].
