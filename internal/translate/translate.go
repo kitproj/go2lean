@@ -913,6 +913,7 @@ type translator struct {
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
 	methodsNamed map[string][]*types.Func
+	ifaceConvs   map[*types.TypeName][]ifaceConv // of noCase
 	retyping     map[*types.Func]bool            // of retypes
 	forging      map[*types.Func]forged          // forges
 	forgingSigs  map[string]forged               // the types of the functions of forging that have a place
