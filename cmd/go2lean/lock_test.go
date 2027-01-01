@@ -236,3 +236,122 @@ func TestReadLockErrors(t *testing.T) {
 		}
 	}
 }
+
+const lockLits = `package m
+
+func each(n int, f func(int)) {
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		f(i)
+	}
+}
+
+// F has no contract of its own, and its literals have.
+func F(n int) int {
+	total := 0
+	//lean:requires x >= 0
+	//lean:ensures total == old(total) + x
+	add := func(x int) { total += x }
+	var down func(int)
+	//lean:requires k >= 0
+	//lean:ensures true
+	//lean:decreases k
+	down = func(k int) {
+		if k > 0 {
+			down(k - 1)
+		}
+	}
+	var (
+		//lean:ensures result == n
+		get = func() int { return n }
+	)
+	//lean:callee requires total >= 0
+	//lean:callee ensures total >= 0
+	//lean:callee invariant total >= 0
+	//lean:ensures total == 1
+	each(n, func(int) { total = 1 })
+	//lean:ensures total == 2
+	each(n, func(int) { total = 2 })
+	//lean:invariant true
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		add(i)
+	}
+	down(n)
+	return get()
+}
+`
+
+// TestLockLiterals locks the contracts of function literals (issue #956).
+func TestLockLiterals(t *testing.T) {
+	dir := lockModule(t, lockLits)
+	b, err := os.ReadFile(filepath.Join(dir, lockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, got, _ := strings.Cut(string(b), "lock 1\n")
+	const want = `
+func . F.add
+	sig func(x int)
+	requires x >= 0
+	ensures total == old(total) + x
+
+func . F.down
+	sig func(k int)
+	requires k >= 0
+	ensures true
+
+func . F.func
+	sig func(int)
+	callee requires total >= 0
+	callee ensures total >= 0
+	ensures total == 1
+
+func . F.func#2
+	sig func(int)
+	ensures total == 2
+
+func . F.get
+	sig func() int
+	ensures result == n
+`
+	if got != want {
+		t.Errorf("lock file:\n%s\nwant:\n%s", got, want)
+	}
+	for _, tc := range []struct{ name, from, to, fail, note string }{
+		{"unchanged", "x >= 0", "x >= 0", "", ""},
+		{"spaces", "//lean:requires x >= 0", "//lean:requires  x  >= 0", "", ""},
+		{"weaker ensures", "total == old(total) + x", "true", "F.add differs from the lock: the contract of a function literal changed", ""},
+		{"removed ensures", "	//lean:ensures total == old(total) + x\n", "", "F.add differs from the lock: the contract of a function literal changed", ""},
+		{"more requires", "//lean:requires k >= 0", "//lean:requires k >= 0\n	//lean:requires k < 5", "F.down differs", ""},
+		{"may_panic", "//lean:requires k >= 0", "//lean:requires k >= 0\n	//lean:may_panic", "F.down differs from the lock: it is now //lean:may_panic", ""},
+		{"removed contract", "		//lean:ensures result == n\n", "", "the contract of F.get is removed", ""},
+		{"removed literal", "	//lean:ensures total == 2\n	each(n, func(int) { total = 2 })\n", "", "the contract of F.func#2 is removed", ""},
+		{"parameter type", "add := func(x int) {", "add := func(x int64) {", "the signature changed", ""},
+		{"callee ensures", "//lean:callee ensures total >= 0", "//lean:callee ensures true", "the line //lean:callee ensures total >= 0 is gone", ""},
+		{"callee requires", "//lean:callee requires total >= 0", "//lean:callee requires total > 0", "the line //lean:callee requires total > 0 is new", ""},
+		{"callee requires removed", "	//lean:callee requires total >= 0\n", "", "", ""},
+		{"callee ensures added", "//lean:callee ensures total >= 0", "//lean:callee ensures total >= 0\n	//lean:callee ensures n == n", "", ""},
+		{"callee invariant", "//lean:callee invariant total >= 0", "//lean:callee invariant true", "", ""},
+		{"removed requires", "	//lean:requires x >= 0\n", "", "", "F.add differs from the lock, and is at least as strong"},
+		{"more ensures", "//lean:ensures result == n", "//lean:ensures result == n\n		//lean:ensures true", "", "at least as strong"},
+		{"new contract", "	down(n)\n", "	//lean:ensures true\n	h := func() {}\n	h()\n	down(n)\n", "", "F.h has a contract"},
+	} {
+		if !strings.Contains(lockLits, tc.from) {
+			t.Fatalf("%s: test bug: %q is not in the source", tc.name, tc.from)
+		}
+		fails, notes, pending := problemsPending(t, strings.Replace(lockLits, tc.from, tc.to, 1))
+		for _, c := range []struct {
+			kind, want string
+			got        []string
+		}{{"failures", tc.fail, fails}, {"notes", tc.note, notes}} {
+			joined := strings.Join(c.got, "\n")
+			if c.want == "" && joined != "" || !strings.Contains(joined, c.want) {
+				t.Errorf("%s: %s: got %q, want %q", tc.name, c.kind, joined, c.want)
+			}
+		}
+		if len(pending) != 0 {
+			t.Errorf("%s: a function literal is left to Lean", tc.name)
+		}
+	}
+}
