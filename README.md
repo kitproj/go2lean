@@ -426,6 +426,8 @@ Supported:
 
 - integers that wrap as in Go
 
+- a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
+
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
