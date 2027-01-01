@@ -142,3 +142,32 @@ func SlicePlainCall() {
 	xs[0] = 2
 	<-done
 }
+
+// The parameter of a named literal, and a plain call of a function with a named
+// literal that uses the parameter.
+//
+//lean:system
+func Named() {
+	m := map[string]int{"a": 1}
+	set := func(m map[string]int) { m["a"] = 2 }
+	set(m)
+	namedUse(m)
+}
+
+func namedUse(m map[string]int) {
+	get := func() { _ = m["a"] }
+	get()
+}
+
+func namedChange(m map[string]int, done chan int) {
+	set := func() { m["a"] = 2 }
+	set()
+	done <- 1
+}
+
+//lean:system
+func NamedCalleeChanges() {
+	done := make(chan int)
+	go namedChange(map[string]int{"a": 1}, done)
+	<-done
+}

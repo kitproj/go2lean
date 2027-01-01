@@ -30,3 +30,13 @@ input.go:128:3: unsupported: the slice or map parameter m in a function literal 
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:134:2: unsupported: the slice or map parameter xs in a function literal (copy it with slices.Clone or maps.Clone first) in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:152:2: unsupported: the variable set of the type func(m map[string]int) in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:152:9: unsupported: this expression in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:153:2: unsupported: a call other than go, close, panic, delete, a function of the package, a CancelFunc and the methods of sync.WaitGroup, sync.Mutex, sync.RWMutex and the atomic types in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:159:2: unsupported: the slice or map parameter m in a function literal (copy it with slices.Clone or maps.Clone first) in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:163:18: unsupported: a change of the parameter m, which is a slice or a map or has one in it (copy it with slices.Clone or maps.Clone first) in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

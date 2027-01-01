@@ -994,6 +994,11 @@ func (sf *sysFunc) atomicCall(c *ast.CallExpr) (string, bool) {
 // program is locals and cells of its state machine (see the top of this
 // file), and it can have fields that the model of sequential code does not
 // have (a channel, a sync.WaitGroup).
+//
+// A type that only a concurrent program and unreachable code name stays, as that
+// code can use it. But nothing that go2lean has to translate needs it, so it is
+// unreachable for the sequential code: if it has no model, it is left out with
+// the code that names it (scope.skippable).
 func (t *translator) seqStructs(structs []*ast.TypeSpec, files []*ast.File, members map[*ast.FuncDecl]bool) []*ast.TypeSpec {
 	if len(members) == 0 {
 		return structs
@@ -1013,7 +1018,22 @@ func (t *translator) seqStructs(structs []*ast.TypeSpec, files []*ast.File, memb
 			return true
 		})
 	}
-	inSys, inSeq := map[types.Object]bool{}, map[types.Object]bool{}
+	inSys, inSeq, needed := map[types.Object]bool{}, map[types.Object]bool{}, map[types.Object]bool{}
+	seq := func(n ast.Node, obj types.Object) {
+		uses(n, inSeq)
+		if t.scope.skippable(obj) {
+			return
+		}
+		uses(n, needed)
+		// A contract can name a type too.
+		if fd, ok := n.(*ast.FuncDecl); ok {
+			for _, name := range contractNames(fd, obj) {
+				if o := t.pkg.Scope().Lookup(name); o != nil && decl[o] != nil {
+					inSeq[o], needed[o] = true, true
+				}
+			}
+		}
+	}
 	for _, f := range files {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
@@ -1021,11 +1041,16 @@ func (t *translator) seqStructs(structs []*ast.TypeSpec, files []*ast.File, memb
 				if members[d] {
 					uses(d, inSys)
 				} else {
-					uses(d, inSeq)
+					seq(d, t.info.Defs[d.Name])
 				}
 			case *ast.GenDecl:
-				if d.Tok != token.TYPE {
-					uses(d, inSeq)
+				if d.Tok != token.VAR && d.Tok != token.CONST {
+					break
+				}
+				for _, sp := range d.Specs {
+					for _, id := range sp.(*ast.ValueSpec).Names {
+						seq(sp, t.info.Defs[id])
+					}
 				}
 			}
 		}
@@ -1051,6 +1076,12 @@ func (t *translator) seqStructs(structs []*ast.TypeSpec, files []*ast.File, memb
 	}
 	spread(inSys, func(o types.Object) bool { return inSys[o] })
 	spread(inSeq, func(o types.Object) bool { return inSeq[o] || !inSys[o] })
+	spread(needed, func(o types.Object) bool { return needed[o] || !inSys[o] && !t.scope.skippable(o) })
+	for obj := range decl {
+		if inSys[obj] && !needed[obj] {
+			delete(t.scope.reach, obj)
+		}
+	}
 	var out []*ast.TypeSpec
 	for _, ts := range structs {
 		if obj := t.info.Defs[ts.Name]; inSys[obj] && !inSeq[obj] {

@@ -34,6 +34,10 @@ func (t *translator) interfaceDecl(s *ast.TypeSpec) string {
 			return ""
 		}
 	}
+	if c := t.noCase(obj); c != nil {
+		t.rejectNoCase(s, obj, c)
+		return ""
+	}
 	name := leanName(s.Name.Name)
 	var b strings.Builder
 	fmt.Fprintf(&b, "/-- `type %s interface`: the struct types of the package that implement it, or nil. -/\n", s.Name.Name)

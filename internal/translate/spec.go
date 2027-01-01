@@ -170,16 +170,36 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		t.errorf(f.fd.Pos(), "//lean:may_panic and //lean:on_panic on one function: //lean:on_panic permits a panic too, and says what is true then")
 	}
 	// A captured variable that a lifted function literal gets by its address
-	// (closurelift.go) is never nil: each call shows it.
-	if l := t.lifted[f.fd.Name.Name]; l != nil && f.sig.Recv() == nil {
-		for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
-			if slices.Contains(l.ptrs, p.Name()) {
-				requires = append(requires, f.paramNames[p]+" ≠ none")
-			}
+	// (closurelift.go) is never nil: each call shows it. The user cannot say so,
+	// because the variable is not a pointer in the code. A caller gets the
+	// pointer back, and gives it to the next call.
+	for _, p := range f.liftedPtrs() {
+		requires = append(requires, f.paramNames[p]+" ≠ none")
+		if final := f.paramNames[p] + "'"; slices.Contains(f.finalNames, final) {
+			ensures = append(ensures, final+" ≠ none")
 		}
 	}
 
 	return requires, ensures
+}
+
+// liftedPtrs gives the parameters of a lifted function literal that are the
+// addresses of captured variables.
+func (f *funcCtx) liftedPtrs() []*types.Var {
+	if f.fd == nil || f.fd.Recv != nil {
+		return nil
+	}
+	l := f.t.lifted[f.fd.Name.Name]
+	if l == nil {
+		return nil
+	}
+	var out []*types.Var
+	for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
+		if slices.Contains(l.ptrs, p.Name()) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // sliceNil translates s == nil, or s != nil if not, for a slice in a contract
@@ -232,6 +252,13 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			}
 		}
 	}
+	// The loop can set the variable that has the pointer, from the result of a
+	// call (see contracts).
+	for _, p := range f.liftedPtrs() {
+		if n := f.names[p]; n != "" && n != f.paramNames[p] {
+			invs = append(invs, n+" ≠ none")
+		}
+	}
 	g := t.commentBefore(t.loopLabel(s))
 	for _, d := range t.directives(g) {
 		switch d.kind {
@@ -259,17 +286,23 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 	return invs, dec
 }
 
-// commentBefore finds the comment group that ends on the line before n.
+// commentBefore finds the comment group that ends on the line before n. The
+// copies of a function (closurearg.go) have the lines of the function, so it is
+// the last one before n in the text.
 func (t *translator) commentBefore(n ast.Node) *ast.CommentGroup {
 	p := t.fset.Position(n.Pos())
 	for _, file := range t.files {
 		if t.fset.Position(file.Pos()).Filename != p.Filename {
 			continue
 		}
+		var last *ast.CommentGroup
 		for _, g := range file.Comments {
-			if t.fset.Position(g.End()).Line == p.Line-1 {
-				return g
+			if g.End() <= n.Pos() && t.fset.Position(g.End()).Line == p.Line-1 {
+				last = g
 			}
+		}
+		if last != nil {
+			return last
 		}
 	}
 	return nil

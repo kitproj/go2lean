@@ -269,7 +269,7 @@ Still to do:
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
-  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+  - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
 ### Errors
 
@@ -305,6 +305,8 @@ Supported:
 
 - closures, with literals that change the variables around them if the function only calls them ([the rules](docs/subset.md))
 
+- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same file and not generic ([the rules](docs/subset.md))
+
 - function values in structs, slices, arrays and maps
 
 - method values
@@ -319,7 +321,7 @@ Supported:
 
 Still to do:
 
-- a literal that changes a variable around it and is passed, stored, returned or deferred
+- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another file or package, or does more than call it ([the rules](docs/subset.md))
 
 - what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 
@@ -349,7 +351,7 @@ Supported:
 
 - a range over a part of a slice in a function that writes another slice (`for _, x := range s[1:] { out = append(out, x) }`)
 
-- calls that write owned arguments in an expression that Go always evaluates ([the rules](docs/subset.md))
+- calls that write owned arguments in an expression that Go always evaluates, also in a function that uses the heap ([the rules](docs/subset.md))
 
 - a slice that a struct keeps and only reads (`//lean:reads` on the field, [the rules](docs/subset.md#a-field-that-is-only-read))
 
@@ -392,6 +394,10 @@ Still to do:
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a copy of a node as a value, in code that the model leaves out ([#1763](https://github.com/kitproj/go2lean/issues/1763))
+
+  - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
+
+  - a string that shares memory and comes from another package through an interface ([#1794](https://github.com/kitproj/go2lean/issues/1794))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
