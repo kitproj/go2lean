@@ -96,7 +96,7 @@ func TestThirdPackage(t *testing.T) {
 		{"node: a deferred literal with a pointer to an any", thirdNodes, "func put(x, y *k.Node) { var a, b any; defer func() { h.A, h.B = a, b }(); a, b = x, y }\n\nfunc T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; put(x, y); h.Do(); k.Set(x); return k.Two(x, y) }", "var A, B any\n\nfunc Do() { reflect.ValueOf(A).Elem().Set(reflect.ValueOf(B).Elem()) }", "", true},
 		{"node: a go literal", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; c := make(chan int); var a, b any = x, y; go func() { h.A, h.B = a, b; c <- 1 }(); <-c; h.Do(); k.Set(x); return k.Two(x, y) }", "var A, B any\n\nfunc Do() { reflect.ValueOf(A).Elem().Set(reflect.ValueOf(B).Elem()) }", "", true},
 		{"node: a literal called in place", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; var a, b any = x, y; func() { h.A, h.B = a, b }(); h.Do(); k.Set(x); return k.Two(x, y) }", "var A, B any\n\nfunc Do() { reflect.ValueOf(A).Elem().Set(reflect.ValueOf(B).Elem()) }", "", true},
-		{"node: ok repanic with a node", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; func() { defer func() { if r := recover(); r != nil { _ = y.B; panic(r) } }() }(); h.Do(); k.Set(x); return k.Two(x, y) }", "func Do() { _ = reflect.TypeOf(1) }", "", false},
+		{"node: ok repanic with a node", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; func() { defer func() { if r := recover(); r != nil { println(y != nil); panic(r) } }() }(); h.Do(); k.Set(x); return k.Two(x, y) }", "func Do() { _ = reflect.TypeOf(1) }", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{"go.mod": "module m\n\ngo 1.24\n"}
