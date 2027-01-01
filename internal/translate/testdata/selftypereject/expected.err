@@ -20,5 +20,7 @@ input.go:27:38: unsupported: a map key that may require pointer identity (the va
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:27:38: unsupported: a map with a key of a type with an omitted field (map[*key]int) (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:28:40: unsupported: the field m of first, which the model leaves out (a field with the type second, which contains itself through a slice, an array, a map or a function: Lean cannot define second) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
 input.go:29:40: unsupported: the field kids of ptrs, which the model leaves out (a type that contains itself through a slice, an array, a map or a function (type T struct{ kids []T }): Lean cannot define it (with //lean:heap on T, a field []*T translates; or use a field *T, as first child and next sibling)) (issue #1789)
     The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
