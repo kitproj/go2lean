@@ -671,6 +671,7 @@ If go2lean loses such a string, for example in a field behind a pointer, each va
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
+If code that is left out takes a string from a third package (`last = h.Get()`), the packages of the module that import that one must not put such a string in it (issue #1775).
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
 Else make a new string: `string(b)`, `strings.Clone(s)`.
 
@@ -691,6 +692,8 @@ The same rule holds for each package of the module that imports the one with the
 after `k.Set(&k.Node{B: b})`, a call `k.F(b)` gives the package the same memory twice, and no contract of `k` holds for it.
 The error is in the package with the variable and names the place in the other one.
 A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
+A node must not go to a place whose type does not name it, such as `h.V = n` for a variable `V any` of a third package, a map or a channel of `any`, or a function that gives the node as an `any` (issue #1775).
+This holds only if a package that does not import the one with the node uses `reflect` or `unsafe`, as it can then copy the node.
 go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
 
 **A node with two types (issue #1730).**

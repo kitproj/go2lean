@@ -71,14 +71,22 @@ func (t *translator) sharedTexts() *textMakers {
 // dep.Cur. It is nil if there is none. A recover can get one from each package below this one, as
 // a panic goes through the functions of the packages between.
 func (t *translator) namesLost() (at ast.Node) {
+	return t.namesText(func(p *types.Package) bool {
+		d := t.depFactsOf(p)
+		return d.givesText == nil || d.losesText || t.textPutIn(p) != ""
+	}, func(o types.Object) bool { return t.stdTextPut(o) != "" })
+}
+
+// namesText is namesLost for the packages that lost tells, and for the objects of stdKeepsText that
+// std tells.
+func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Object) bool) (at ast.Node) {
 	loses := map[*types.Package]bool{}
 	from := func(p *types.Package) bool {
 		if p == nil || p == t.pkg || !t.isDep(p) && !t.otherModule(p) {
 			return false
 		}
 		if _, ok := loses[p]; !ok {
-			d := t.depFactsOf(p)
-			loses[p] = d.givesText == nil || d.losesText
+			loses[p] = lost(p)
 		}
 		return loses[p]
 	}
@@ -90,6 +98,10 @@ func (t *translator) namesLost() (at ast.Node) {
 			id, ok := n.(*ast.Ident)
 			if !ok || at != nil {
 				return at == nil
+			}
+			if o := t.info.Uses[id]; o != nil && o.Pkg() != nil && o.Parent() == o.Pkg().Scope() && stdKeepsText[o.Pkg().Path()+"."+o.Name()] && std(o) {
+				at = id
+				return false
 			}
 			switch o := t.info.Uses[id].(type) {
 			case *types.Builtin:
