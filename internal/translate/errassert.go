@@ -383,7 +383,9 @@ func (e errImpl) expr(at token.Pos) ast.Expr {
 	return id
 }
 
-// errImpls gives the error types of the package that implement the interface.
+// errImpls gives the error types of the package that implement the interface, of
+// those that the model has a form for: a struct, a pointer to one and a named
+// string. The model stops for another one.
 func errImpls(pkg *types.Package, iface *types.Interface) (out []errImpl) {
 	for _, n := range pkg.Scope().Names() {
 		tn, ok := pkg.Scope().Lookup(n).(*types.TypeName)
@@ -393,7 +395,11 @@ func errImpls(pkg *types.Package, iface *types.Interface) (out []errImpl) {
 		if named, ok := tn.Type().(*types.Named); !ok || named.TypeParams().Len() > 0 {
 			continue
 		}
+		_, isStruct := tn.Type().Underlying().(*types.Struct)
 		for _, ptr := range []bool{false, true} {
+			if !isStruct && (ptr || !isString(tn.Type())) {
+				continue
+			}
 			ty := tn.Type()
 			if ptr {
 				ty = types.NewPointer(ty)

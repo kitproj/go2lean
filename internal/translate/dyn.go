@@ -366,7 +366,11 @@ func (f *funcCtx) probeOf(at ast.Node, x string, subject, target types.Type, noE
 			return probe{s: fmt.Sprintf("(match %s with | some e => %s %v e | none => none)", x, ref.typedCall("Err.asType"), ref.ptr),
 				wrap: ref.ptr, ok: true}
 		}
-		t.unsupported(at, "an assertion or a case of type "+types.TypeString(target, t.qualifier)+" on an error (go2lean has the error types of the package, and pointers to them, and c, ok := err.(I) for an interface I that an error type of the package implements, where the function only calls methods of c)")
+		forms := "go2lean has the error types of the package, and pointers to them"
+		if types.IsInterface(target) && !isError(target) {
+			forms += ", and c, ok := err.(I) for an interface I that an error type of the package implements, where the function only calls methods of c"
+		}
+		t.unsupported(at, "an assertion or a case of type "+types.TypeString(target, t.qualifier)+" on an error ("+forms+")")
 	}
 	return probe{}
 }

@@ -35,6 +35,14 @@ func (v val) Error() string { return "val" }
 //lean:ensures result == m
 func (v val) Add(n, m int) int { return m }
 
+// text implements adder as text; go2lean has no model of a *text as an error.
+type text string
+
+func (t text) Error() string { return string(t) }
+
+//lean:ensures result == n
+func (t text) Add(n, m int) int { return n }
+
 // other implements neither.
 type other struct{ n int }
 
@@ -61,6 +69,15 @@ func ValAdd() int {
 //lean:ensures result == 2
 func ValPtrAdd() int {
 	var err error = &val{5}
+	if a, ok := err.(adder); ok {
+		return a.Add(1, 2)
+	}
+	return 0
+}
+
+//lean:ensures result == 1
+func TextAdd() int {
+	var err error = text("x")
 	if a, ok := err.(adder); ok {
 		return a.Add(1, 2)
 	}
