@@ -290,7 +290,13 @@ func stdPutsText(fn *types.Func) bool {
 			return false
 		}
 	}
-	return slices.ContainsFunc(slices.Collect(fn.Signature().Params().Variables()), func(v *types.Var) bool { return holdsText(v.Type()) || hidesType(v.Type()) })
+	return slices.ContainsFunc(slices.Collect(fn.Signature().Params().Variables()), func(v *types.Var) bool {
+		n := namedOf(v.Type())
+		if n != nil && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time" {
+			return false // SetDeadline
+		}
+		return holdsText(v.Type()) || hidesType(v.Type())
+	})
 }
 
 // opensPlace tells if the code around e, an expression with the nodes of stack around it, can write

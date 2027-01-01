@@ -183,7 +183,7 @@ func TestThirdPackage(t *testing.T) {
 			add("h", tc.h)
 			add("x", tc.x)
 			_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})
-if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1775|1532|1434|1535|723)\)`).MatchString(err.Error()) {
+			if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1775|1532|1434|1535|723)\)`).MatchString(err.Error()) {
 				t.Errorf("error = %v, want an error: %v", err, tc.bad)
 			}
 		})
