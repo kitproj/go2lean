@@ -81,8 +81,20 @@ type Node struct {
 			want: "its type plain has the node Node in it"},
 		"a conversion in a copy": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return (*Node)(n).V }",
 			want: "converts a pointer to a node"},
-		"a function value": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+		// The copy of a function with a node is one of the importer, so a value of it is an error, as
+		// in the package itself. It is not for rewriteDepFuncs (#1868).
+		"a function value": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
 			use: "//lean:may_panic\nfunc F(v int) int { f := lib.New; return f(v).Get() }", want: "-"},
+		"a function value that writes a node": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "//lean:may_panic\n//lean:ensures r == 0\nfunc F(n *lib.Node) (r int) { f := lib.Put; x := n.V; f(n); return n.V - x }", want: "-"},
+		"a function value as an argument": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "//lean:may_panic\nfunc ap(f func(*lib.Node), n *lib.Node) { f(n) }\n\n//lean:may_panic\n//lean:ensures r == 0\nfunc F(n *lib.Node) (r int) { x := n.V; ap(lib.Put, n); return n.V - x }", want: "-"},
+		"a function value in a field": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "type T struct{ f func(*lib.Node) int }\n\n//lean:may_panic\nfunc F(v int) int { t := T{lib.Get}; return t.f(lib.New(v)) }", want: "-"},
+		"a function value that is returned": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "//lean:may_panic\nfunc F() func(*lib.Node) { return lib.Put }", want: "-"},
+		"a method value": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc Get(n *Node) int { return n.V }\n\nfunc Put(n *Node) { n.V = 9 }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "//lean:may_panic\nfunc F(n *lib.Node) int { f := n.Get; n.V = 1; return f() }", want: "-"},
 		"a Go version": {lib: "//go:build go1.21\n\npackage lib\n\n" + node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
 			want: "a file of it has a Go version of its own"},
 	}

@@ -34,6 +34,7 @@ type depModel struct {
 	// those that can reach assembly with a //lean:reads line.
 	capTaint, capHidden, readTaint map[string]bool
 	anyMaps                        map[string]bool // see Result.anyMaps
+	dispatched                     map[string]bool // see Result.dispatched
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
@@ -596,7 +597,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
-	m.anyMaps, m.omitted = res.anyMaps, dt.omitted
+	m.anyMaps, m.omitted, m.dispatched = res.anyMaps, dt.omitted, res.dispatched
 	m.stopTaint, m.orderTaint = res.stopTaint, res.orderTaint
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}

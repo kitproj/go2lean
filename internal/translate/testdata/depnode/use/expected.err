@@ -58,9 +58,11 @@ use.go:82:22: unsupported: a node of the //lean:heap type lib.Node of another pa
     Put the code that reads or writes the node in the package of the type, and call it with values that are not nodes.
 use.go:82:22: unsupported: a node of the //lean:heap type lib.Node of another package: the nodes are in the state of that package, and the model of this one does not see its writes (issue #1785); go2lean cannot copy the nodes of example.com/depnode/lib into this package: the package-level variable root can have a node in it
     Put the code that reads or writes the node in the package of the type, and call it with values that are not nodes.
-use.go:82:28: unsupported: this selector
-    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-use.go:82:32: unsupported: a function that uses the heap as a function value
+use.go:82:28: unsupported: a call of a function that uses the heap in a function literal
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+use.go:82:28: unsupported: a node of the //lean:heap type lib.Node of another package: the nodes are in the state of that package, and the model of this one does not see its writes (issue #1785); go2lean cannot copy the nodes of example.com/depnode/lib into this package: the package-level variable root can have a node in it
+    Put the code that reads or writes the node in the package of the type, and call it with values that are not nodes.
+use.go:82:28: unsupported: a cross-package heap call outside a sequential function body
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/598
 use.go:85:40: unsupported: a node of the //lean:heap type lib.Node of another package: the nodes are in the state of that package, and the model of this one does not see its writes (issue #1785); go2lean cannot copy the nodes of example.com/depnode/lib into this package: the package-level variable root can have a node in it
     Put the code that reads or writes the node in the package of the type, and call it with values that are not nodes.
