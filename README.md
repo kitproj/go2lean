@@ -388,7 +388,7 @@ Still to do:
 
 - pointer keys outside the heap, heap in goroutines, heap types from other packages, inputs with a cycle, an array or a map of pointers, or a slice that nodes share
 
-- direct access to another package’s variables, reference-bearing arguments or results in cross-package heap calls, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
+- direct access to another package’s variables, a generic function or a `defer` in a call that uses the state of another package, an array of a package written through `a[:]`, `copy`, and a mutex ([#90](https://github.com/kitproj/go2lean/issues/90), [#134](https://github.com/kitproj/go2lean/issues/134))
 
 - two names for one memory that go2lean still accepts, where a proof can be false:
 
@@ -603,6 +603,8 @@ Supported:
 - `refute` and `run-diff` make and print the exported structs and named types of the other packages of the program, also instances of generic structs, [with some exceptions](docs/subset.md)
 
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
+
+- a call of a function or a method that uses the variables or the `//lean:heap` nodes of its own package, such as `s.l.Add(v)` for a list of another package ([the rules](docs/subset.md))
 
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 
