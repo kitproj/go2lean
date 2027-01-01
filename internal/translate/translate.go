@@ -223,7 +223,10 @@ type Result struct {
 	Package *types.Package
 	Structs []*types.TypeName // the struct types, in the order of the model
 	Deps    []Dep             // the other packages of the program that it calls
-	Systems []string          // the //lean:system functions: S.system is the state machine
+	// Program are the packages of the program that the package imports, also through
+	// another one, with their names in Lean.
+	Program []Dep
+	Systems []string // the //lean:system functions: S.system is the state machine
 	// SystemRuns has, for each of Systems, what the differential test needs
 	// to run it in Go.
 	SystemRuns []SystemRun
@@ -2569,6 +2572,9 @@ func (t *translator) run() (*Result, error) {
 		imports += "import " + m + "\n"
 	}
 	res.Deps = deps
+	for _, p := range t.programImports() {
+		res.Program = append(res.Program, Dep{Path: p.Path(), Names: t.depNames(p)})
+	}
 	res.State = len(t.stateFields()) > 0 || len(t.packageViews) > 0
 	res.MemName = t.memName()
 	res.kept, res.why = t.keptNames(res, namedOK), t.whyNames()

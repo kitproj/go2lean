@@ -589,7 +589,7 @@ Supported:
 
 - `gen`, `check` and `refute` of one package translate the packages that it imports
 
-- `refute` and `run-diff` make and print the exported structs and named types of the packages that it imports directly, [with some exceptions](docs/subset.md)
+- `refute` and `run-diff` make and print the exported structs and named types of the other packages of the program, also instances of generic structs, [with some exceptions](docs/subset.md)
 
 - instances of the generic structs, and of the [generic named types](docs/subset.md#named-types) of slices, maps and functions, of another package, with their methods
 
@@ -606,8 +606,6 @@ Supported:
 - a value whose `String` or `Error` method has an effect, in a call of another package that can [neither print nor keep it](docs/subset.md)
 
 Still to do:
-
-- `refute` and `run-diff` of a generic struct of another package, and of a struct that holds a type of a package that is not imported directly
 
 - the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
 
