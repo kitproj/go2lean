@@ -20,6 +20,7 @@ import (
 type textMakers struct {
 	gives map[*types.Func]bool
 	lost  ast.Node
+	got   bool // lost gets the string from another package (namesLost)
 }
 
 // sharedTexts follows each string that the package makes with unsafe.
@@ -68,6 +69,7 @@ func (t *translator) sharedTexts() *textMakers {
 	look(t.initCode(), nil) // it can call a function that gives one
 	if m.lost == nil {
 		m.lost = t.namesLost()
+		m.got = m.lost != nil
 	}
 	return m
 }
@@ -207,6 +209,9 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 				where := ""
 				if at := t.sharedTexts().lost; at != nil {
 					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe or in assembly, and go2lean does not see that it stays out of the variable"
+					if t.sharedTexts().got {
+						where = "the code at " + t.filePos(at.Pos()) + " can get such a string from another package, which makes it or got it from a third one, and go2lean does not see that it stays out of the variable"
+					}
 				} else if at := t.importerTexts(); at != "" {
 					where = at + " (issue #1532)"
 				} else {
