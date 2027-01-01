@@ -140,3 +140,22 @@ func CopyOfStruct(x int) bool {
 	y, c.k = *c, 9
 	return y.k == 3
 }
+
+func fresh(k int) (*T, int) { return &T{k: k}, k + 1 }
+
+func insert(t *T, k int) (*T, bool) { return &T{k: k, next: t}, true }
+
+// CallFresh has a call that gives new memory for one target, and a value for another.
+func CallFresh(x int) bool {
+	a, c := &T{}, &T{k: 3}
+	a.next, c.k = fresh(x)
+	return a.next.k == x && c.k == x+1
+}
+
+// CallInsert writes the field that the call reads.
+func CallInsert(x int) bool {
+	a := &T{next: &T{k: 1}}
+	var ok bool
+	a.next, ok = insert(a.next, x)
+	return ok && a.next.k == x && a.next.next.k == 1
+}

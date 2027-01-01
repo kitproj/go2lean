@@ -15,6 +15,20 @@ structure T where
   k : Int64 := 0
   deriving Repr, Inhabited
 
+/-- The number of nodes from `p`, along `next` and `l` and `r`: `length(p)` in a contract. -/
+def T.chainLength : Option T → Nat
+  | none => 0
+  | some x' => T.chainLength x'.next + T.chainLength x'.l + T.chainLength x'.r + 1
+termination_by p => sizeOf p
+decreasing_by all_goals (cases x'; simp; omega)
+
+@[simp, go_simp] theorem T.chainLength_none : T.chainLength none = 0 := by
+  rw [T.chainLength]
+
+@[simp, go_simp] theorem T.chainLength_some (x' : T) :
+    T.chainLength (some x') = T.chainLength x'.next + T.chainLength x'.l + T.chainLength x'.r + 1 := by
+  rw [T.chainLength]
+
 /-- `func Push(x int) bool` (input.go:11) -/
 def Push (x : Int64) : GoM Bool := do
   let a : (Option T) := some ({ k := 1 } : T)
@@ -282,5 +296,51 @@ def CopyOfStruct (x : Int64) : GoM Bool := do
 abbrev CopyOfStruct.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ CopyOfStruct x ⦃ fun _ => True ⦄
+
+/-- `func fresh(k int) (*T, int)` (input.go:144) -/
+def fresh (k : Int64) : GoM ((Option T) × Int64) := do
+  return ((some ({ k := k } : T)), (k + (1 : Int64)))
+
+/-- The contract of `fresh`. -/
+abbrev fresh.spec : Prop :=
+  ∀ (k : Int64),
+    ⦃ True ⦄ fresh k ⦃ fun _ => True ⦄
+
+/-- `func insert(t *T, k int) (*T, bool)` (input.go:146) -/
+def insert (t : (Option T)) (k : Int64) : GoM ((Option T) × Bool) := do
+  return ((some ({ k := k, next := t } : T)), true)
+
+/-- The contract of `insert`. -/
+abbrev insert.spec : Prop :=
+  ∀ (t : (Option T)) (k : Int64),
+    ⦃ True ⦄ insert t k ⦃ fun _ => True ⦄
+
+/-- `func CallFresh(x int) bool` (input.go:149) -/
+def CallFresh (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({} : T)
+  let mut c : (Option T) := some ({ k := 3 } : T)
+  let r ← fresh x
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := r.1 })
+  c ← Ptr.modify c (fun s0 => pure { s0 with k := r.2 })
+  return (← if (((← Ptr.get ((← Ptr.get a).next)).k) = x) then (do return decide (((← Ptr.get c).k) = (x + (1 : Int64)))) else pure false)
+
+/-- The contract of `CallFresh`. -/
+abbrev CallFresh.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ CallFresh x ⦃ fun _ => True ⦄
+
+/-- `func CallInsert(x int) bool` (input.go:156) -/
+def CallInsert (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({ next := (some ({ k := 1 } : T)) } : T)
+  let mut ok : Bool := false
+  let r ← insert ((← Ptr.get a).next) x
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := r.1 })
+  ok := r.2
+  return (← if (← if ok then (do return decide (((← Ptr.get ((← Ptr.get a).next)).k) = x)) else pure false) then (do return decide (((← Ptr.get ((← Ptr.get ((← Ptr.get a).next)).next)).k) = 1)) else pure false)
+
+/-- The contract of `CallInsert`. -/
+abbrev CallInsert.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ CallInsert x ⦃ fun _ => True ⦄
 
 end cycleok

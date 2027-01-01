@@ -38,3 +38,17 @@ input.go:136:5: unsupported: a write to memory of s[…], which the same stateme
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:143:10: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:162:10: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:168:2: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:175:2: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:182:5: unsupported: a write to memory of s, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:188:10: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:196:5: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:203:2: unsupported: a write to memory of c, which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

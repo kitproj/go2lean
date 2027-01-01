@@ -143,3 +143,63 @@ func K28(x int) bool {
 	a.next, c.k, ok = c, 9, true
 	return ok && a.next.k == 3
 }
+
+func two(t *T) (*T, int) { return t, 9 }
+
+func twoRev(t *T) (int, *T) { return 9, t }
+
+func three(t *T) (int, *T, bool) { return 9, &T{next: t}, true }
+
+func twoSlice(s []int) ([]int, int) { return s[1:], 7 }
+
+func pair(x, y *T) (*T, *T) { return x, y }
+
+func (t *T) both() (*T, int) { return t, 9 }
+
+// One call gives the values of both targets.
+func Call() int {
+	a, c := &T{}, &T{k: 3}
+	a.next, c.k = two(c)
+	return a.next.k
+}
+
+func CallRev() int {
+	a, c := &T{}, &T{k: 3}
+	c.k, a.next = twoRev(c)
+	return a.next.k
+}
+
+func CallThree() (int, bool) {
+	a, c := &T{}, &T{k: 3}
+	var ok bool
+	c.k, a.next, ok = three(c)
+	return a.next.next.k, ok
+}
+
+func CallSlice() int {
+	s := []int{1, 2}
+	var q []int
+	q, s[1] = twoSlice(s)
+	return q[0]
+}
+
+func CallMethod() int {
+	a, c := &T{}, &T{k: 3}
+	a.next, c.k = c.both()
+	return a.next.k
+}
+
+// A cycle from one call.
+func CallPair() bool {
+	c := &T{k: 3}
+	var b *T
+	b, c.next = pair(c, c)
+	return b.next == nil
+}
+
+func CallCross() int {
+	a, c := &T{k: 1}, &T{k: 3}
+	var b *T
+	c.next, b = pair(a, c)
+	return b.next.k
+}

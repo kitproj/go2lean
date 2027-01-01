@@ -9,7 +9,7 @@ import (
 // #1877).
 func TestCycleOK(t *testing.T) {
 	t.Parallel()
-	const cases, funcs = 60, 20
+	const cases, funcs = 60, 22
 	r, err := Run(filepath.Join("testdata", "cycleok"), Options{LeanDir: needLean(t), Cases: cases, Seed: 1})
 	if err != nil {
 		t.Fatal(err)
