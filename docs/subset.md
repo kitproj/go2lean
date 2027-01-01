@@ -457,6 +457,11 @@ The library functions follow these rules:
 - `==` of generic code on a type parameter with the constraint `comparable` compares the same way.
   So a type argument for such a parameter is an error if it is or has a pointer (other than to a `//lean:heap` type), an interface, an error, a `time.Time` or a float (issue #1122):
   `Eq(&S{1}, &S{1})`, `Set[*T]`. A contract of the generic code itself is about the other types: go2lean does not see a caller outside the model that gives such a type.
+- `x.Sort()` writes the sorted strings back to `x` for a fresh local `x := make(sort.StringSlice, n)`.
+  The other allowed uses are indexing, `len` and ranging over `x`.
+  After local alias simplification, the translator rejects remaining aliases, element addresses, captures, method values and deferred calls.
+  The call must be a statement outside any range loop.
+
 - `sort.Ints`, `sort.Strings`, `slices.Sort`, `slices.Reverse`, `maps.Copy` and `maps.DeleteFunc` write their first argument, as a function of the package that writes a slice parameter: the argument is in-out.
 - `clear(s)` of a slice, a part of a slice (`clear(s[1:3])`) or an array (`clear(a[:])`, also a part of one behind a pointer that owns it) writes its argument, as `copy` does: each element gets the zero value of Go. `clear` of a map, of a package-level array, and of memory with a second name are errors.
 - A declared function can return `a[:]` when `a` is a local array or a by-value array parameter, with no shared memory in its elements.
@@ -2122,6 +2127,9 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
   A `case`, a function literal and a recursive function are errors too.
   In a function that uses the heap or a variable of the package that changes (`return r.NewRoute().Name(s)`, #1566), so is a call that writes a place in a node or in such a variable (`1 + copy(n.S, xs)`), and a read of a field or a variable in a statement with a call that writes it (`n.N + r.inc(n)`).
   Give the result to a variable in a statement of its own.
+- **Two or more calls in one statement (#1566).** `x, y := g.Add(a), g.Add(b)`, `a.next, b.next = mk(1), mk(2)` and `return s.Pop(), s.Pop()` translate: Go makes the calls from left to right, and go2lean rewrites the statement to one call for each.
+  Each value must be a call of a function or a method, or a simple expression, and so must each argument: a constant, `&x`, or a local variable whose address nothing takes and that no function literal uses, with operators that cannot panic.
+  Go does not say when it reads something else beside a call (`s.Push(), s.n`, `s.Push(), set(xs, s.n)`, `10/k`), so this is an error. Read it in a statement of its own.
 - **In-out calls in a condition (#1566).** `for it.Next() { … }`, `for n < 5 && it.Next() { … }`, `if a || it.Next() { … } else { … }`, `return ok && it.Next()` and `ok = ok && it.Next()` translate.
   go2lean rewrites them to the statements that Go defines them by: `for { if !it.Next() { break }; … }`, and `c := ok; if c { c = it.Next() }; return c`.
   For `&&` and `||` with such a call this needs the whole condition of an `if` or a `for`, the only result of a `return`, or the only value of an assignment to a variable.
@@ -2799,7 +2807,7 @@ The translator rejects (issue #90):
   For another one, call it in a function that does not use the heap, and pass the result,
 - a new node in the declared value of a package-level variable (a function can write a node to a variable: see "Package-level variables that change"),
 - a write through a pointer read from the heap with a value that calls a function that uses the heap (Go reads the pointer first),
-- an assignment of two or more values where a target is in the heap (`e.prev.next, e.next.prev = e.next, e.prev` is fine, see below), if it has a call other than `len`, `cap`, `min`, `max`, `new` and `make`, if another target is not a variable, `_` or a place in a node, if it writes an element of a slice or a map of a node and also a slice or a map (`n.xs, n.xs[1] = nil, 5`), and in the init or post statement of a `for`,
+- an assignment of two or more values where a target is in the heap (`e.prev.next, e.next.prev = e.next, e.prev` is fine, see below), if it has a call other than `len`, `cap`, `min`, `max`, `new` and `make` that is not one of "Two or more calls in one statement" above, if another target is not a variable, `_` or a place in a node, if it writes an element of a slice or a map of a node and also a slice or a map (`n.xs, n.xs[1] = nil, 5`), and in the init or post statement of a `for`,
 - in a contract: `length(p)` (only in the `//lean:decreases` of a loop or of a function that calls itself), a read of a node in a function that does not use the heap, and a `return` in a loop of a function whose contract reads the heap (the invariant would need the contract for each heap; return after the loop),
 - for `//lean:def`: another directive on the function, no Lean body, not one result, a `...` parameter, a parameter named `h` or `h0`, a call in code, and an argument that is not one of the forms above.
 
