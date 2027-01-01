@@ -2599,6 +2599,9 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
   A call of `Error()` of an `error` can run each `Error`, `String`, `GoString` and `Format` of the program, as the error of the library can print a value in it (the `Addr` of a `*net.OpError`, issue #1721).
   The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
+- **A node of another package** (issue #1876).
+  The state of that package is unknown after a body that has a value with such a node (`c.Node().V++`), that goes through one in an embedded field, or that gives the library, or code of another package that can give it to the library, a value that reaches one, also through a field that is not exported.
+  A pointer to a struct with a node in it reaches the node, in the package of the node too: `json.Unmarshal(b, c)` can write `c.L.V` (issue #1895).
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
