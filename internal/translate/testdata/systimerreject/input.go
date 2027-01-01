@@ -58,5 +58,4 @@ func Timers() {
 	time.AfterFunc(time.Second, func() {})
 	<-time.Tick(time.Second)
 	go time.Sleep(time.Second)
-	defer time.Sleep(time.Second)
 }

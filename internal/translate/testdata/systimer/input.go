@@ -9,6 +9,7 @@ import (
 const period = 2 * time.Second
 
 func sleeper(d time.Duration, done chan int) {
+	defer time.Sleep(2 * d)
 	time.Sleep(d)
 	done <- 1
 }

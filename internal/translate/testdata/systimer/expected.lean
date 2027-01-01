@@ -7,10 +7,10 @@ set_option linter.unusedVariables false
 
 namespace systimer
 
-/-- The concurrent program that `Run` starts (input.go:17): a state machine. -/
+/-- The concurrent program that `Run` starts (input.go:18): a state machine. -/
 def Run.system : Conc.Sys := { main := 0, funcs := [
   { name := "Run", nlocals := 13,
-    pos := ["input.go:17", "input.go:17", "input.go:18", "input.go:19", "input.go:20", "input.go:22", "input.go:20", "input.go:24", "input.go:20", "input.go:26", "input.go:27", "input.go:28"],
+    pos := ["input.go:18", "input.go:18", "input.go:19", "input.go:20", "input.go:21", "input.go:23", "input.go:21", "input.go:25", "input.go:21", "input.go:27", "input.go:28", "input.go:29"],
     code := [
       .makeChan 0 0,
       .close (.var 0),
@@ -24,17 +24,19 @@ def Run.system : Conc.Sys := { main := 0, funcs := [
       .recv (.lit 0) 9 10,
       .recv (.lit 0) 11 12,
       .ret []] },
-  { name := "sleeper", nlocals := 4,
-    pos := ["input.go:12", "input.go:13", "input.go:14"],
+  { name := "sleeper", nlocals := 7,
+    pos := ["input.go:12", "input.go:13", "input.go:14", "input.go:15", "input.go:15"],
     code := [
-      .recv (.lit 0) 2 3,
+      .assign 2 (.wrap 64 true (.mul (.lit 2) (.var 0))),
+      .recv (.lit 0) 5 6,
       .send (.var 1) (.lit 1),
+      .recv (.lit 0) 3 4,
       .ret []] }] }
 
-/-- The concurrent program that `Restart` starts (input.go:43): a state machine. -/
+/-- The concurrent program that `Restart` starts (input.go:44): a state machine. -/
 def Restart.system : Conc.Sys := { main := 0, funcs := [
   { name := "Restart", nlocals := 6,
-    pos := ["input.go:43", "input.go:43", "input.go:44", "input.go:44", "input.go:45", "input.go:46", "input.go:47", "input.go:48", "input.go:49"],
+    pos := ["input.go:44", "input.go:44", "input.go:45", "input.go:45", "input.go:46", "input.go:47", "input.go:48", "input.go:49", "input.go:50"],
     code := [
       .makeChan 0 0,
       .close (.var 0),
@@ -46,7 +48,7 @@ def Restart.system : Conc.Sys := { main := 0, funcs := [
       .recv (.var 3) 4 5,
       .ret []] },
   { name := "restart", nlocals := 6,
-    pos := ["input.go:34", "input.go:34", "input.go:33", "input.go:35", "input.go:36", "input.go:33", "input.go:33", "input.go:32", "input.go:40"],
+    pos := ["input.go:35", "input.go:35", "input.go:34", "input.go:36", "input.go:37", "input.go:34", "input.go:34", "input.go:33", "input.go:41"],
     code := [
       .jz (.not (.not (.eq (.var 0) (.lit 0)))) 2,
       .panic,

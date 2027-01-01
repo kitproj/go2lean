@@ -205,3 +205,41 @@ func BackgroundOK() {
 	go work(short, done)
 	<-done
 }
+
+// DeferOK waits at the return, with the duration of the defer statement, and
+// before the older Unlock.
+//
+//lean:system
+func DeferOK() {
+	var mu sync.Mutex
+	n := 0
+	done := make(chan int)
+	go func() {
+		mu.Lock()
+		defer mu.Unlock()
+		d := short
+		defer time.Sleep(d)
+		n++
+		d = -1
+		_ = d
+		done <- 1
+	}()
+	<-done
+	mu.Lock()
+	n++
+	mu.Unlock()
+}
+
+// DeferRace reads the duration at the defer statement, and not at the return.
+//
+//lean:system
+func DeferRace() {
+	c := &config{d: short}
+	done := make(chan int)
+	go func() {
+		c.d = 2 * short
+		done <- 1
+	}()
+	defer time.Sleep(c.d)
+	<-done
+}
