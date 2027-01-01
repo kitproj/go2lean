@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -34,6 +35,9 @@ type FuncStatus struct {
 	// errors of the types and the variables of the package that it uses
 	// (issue #746). The function does not translate if there is one.
 	Blockers []*Error
+	// Calls are the functions of the package that the body names, as in Name. The model leaves
+	// out a function that uses one that does not translate. A trusted function has none.
+	Calls []string
 }
 
 // Needs translates the Go package in dir, as Dir does, and gives all the
@@ -131,6 +135,18 @@ func (t *translator) funcStatuses(errs []*Error) []FuncStatus {
 				fs.Blockers = append(fs.Blockers, e)
 			}
 			fs.Blockers = append(fs.Blockers, used(fd)...)
+			if !fs.Trusted {
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						if fn, ok := t.info.Uses[id].(*types.Func); ok && fn.Pkg() == t.pkg {
+							if key := funcKey(fn.Origin()); !slices.Contains(fs.Calls, key) {
+								fs.Calls = append(fs.Calls, key)
+							}
+						}
+					}
+					return true
+				})
+			}
 			out = append(out, fs)
 		}
 	}

@@ -14,10 +14,14 @@
 //
 //   - in the area: a function with a pointer, a slice or a map in its receiver,
 //     parameters or results, or a body with &x, new, make, or such a type;
-//   - passes: it is in the area and has no blocker;
-//   - stopped: it is in the area, and each error of its body and of the types, the
-//     variables and the constants that it uses is one of the area (areaPlace), so
-//     nothing else stops it.
+//   - passes: it is in the area, and the model has it: it has no error, and neither has
+//     a function of the package that it calls, also through others;
+//   - stopped: it is in the area, and each error of its body, of the types, the variables
+//     and the constants that it uses, and of these functions is one of the area
+//     (areaPlace), so nothing else stops it.
+//
+// A function that is called only through an interface (Less, for sort.Sort) is missed, so
+// some functions that pass are not in the model: 2 of 738 on 1 January 2027.
 //
 // The share is passes / (passes + stopped). A function with a place of another
 // area (a library call with no model, an interface, a type of another module, a loop
@@ -67,6 +71,12 @@ type need struct {
 	Positions []string       `json:"positions"`
 }
 
+// blocked is a function with an error, or one that calls such a function.
+type blocked struct {
+	Position             string
+	Reasons, CallReasons []string
+}
+
 type report struct {
 	Unsupported []need `json:"unsupported"`
 	Models      []need `json:"models"`
@@ -77,10 +87,8 @@ type report struct {
 	Functions    []struct {
 		Dir              string
 		Total            int
-		BlockedFunctions []struct {
-			Position string
-			Reasons  []string
-		}
+		BlockedFunctions []blocked
+		LeftOut          []blocked
 	}
 }
 
@@ -233,14 +241,17 @@ func module(out, mod string, pass map[string]bool) counts {
 		return ruled[name] || areaPlace.MatchString(name) && !otherPlace.MatchString(name)
 	}
 	for _, p := range rep.Functions {
-		for _, bf := range p.BlockedFunctions {
-			if len(bf.Reasons) == 0 {
+		if p.LeftOut == nil {
+			log.Fatalf("%s: no leftOut: the output is of an older go2lean", name)
+		}
+		for _, bf := range append(p.BlockedFunctions, p.LeftOut...) {
+			if len(bf.Reasons)+len(bf.CallReasons) == 0 {
 				log.Fatalf("%s: a blocked function with no reasons: the output is of an older go2lean", name)
 			}
 			// Also an error of a type that the function uses: no place of the function has it.
 			at(bf.Position, func(f *fn) {
 				f.blocked = true
-				for _, r := range bf.Reasons {
+				for _, r := range append(bf.Reasons, bf.CallReasons...) {
 					f.area, f.rest = f.area || mine(r), f.rest || !mine(r)
 				}
 			})
