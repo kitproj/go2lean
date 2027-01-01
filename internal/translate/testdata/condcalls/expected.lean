@@ -13,6 +13,35 @@ structure Iter where
   i : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- The form of `Iter` in an `any`. -/
+@[simp, go_simp] def Iter.anyForm : AnyForm Iter where
+  to x := .named "local:condcalls.Iter" [(AnyForm.slice AnyForm.int).to x.xs, AnyForm.int.to x.i]
+  of
+    | .named n [f0, f1] => if n = "local:condcalls.Iter" then do return { xs := ← (AnyForm.slice AnyForm.int).of f0, i := ← AnyForm.int.of f1 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
+/-- The package-level variables that the init functions or other functions
+write: their initial values, and then each init function, in the order of
+the source. -/
+def initVars : GoM Int64 := do
+  let v0 : Int64 := 0
+  pure v0
+
+/-- The state of the package (issues #90, #134): the world of the inputs,
+one store for each type marked `//lean:heap`, and the package-level
+variables that a function changes, with their values after the init
+functions. -/
+structure Mem where
+  world : World := {}
+  total : Int64 := (GoM.valueD initVars (GoM.initFailed "condcalls"))
+  deriving Inhabited
+
+instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
+@[simp, go_simp, heap_simp] theorem Mem.world_eq (h : Mem) : HasWorld.world h = h.world := rfl
+@[simp, go_simp, heap_simp] theorem Mem.setWorld_eq (h : Mem) (w : World) :
+    HasWorld.setWorld h w = { h with world := w } := rfl
+
 /-- `func (t *Iter) Next() bool` (input.go:14) -/
 def Iter.Next (t : (Option Iter)) : GoM (Bool × (Option Iter)) := do
   let mut t_1 := t
@@ -296,5 +325,138 @@ def Nested (t : (Option Iter)) (b : Bool) : GoM (Int64 × (Option Iter)) := do
 abbrev Nested.spec : Prop :=
   ∀ (t : (Option Iter)) (b : Bool),
     ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Nested t b ⦃ fun (result, t') => (0 ≤ result.toInt) ∧ (result.toInt ≤ 4) ⦄
+
+/-- `func Count(t *Iter) int` (input.go:172) -/
+def Count (t : (Option Iter)) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut n : Int64 := 0
+  while true
+    invariant done =>
+      (((((t_1 ≠ none) ∧ (0 ≤ ((t_1.getD default).i.toInt))) ∧ (((t_1.getD default).i.toInt) ≤ (((t_1.getD default).xs).size : Int))) ∧ (n.toInt = ((t_1.getD default).i.toInt))) ∧ ((((t_1.getD default).xs).size : Int) < 1000)) ∧
+        ((done = true) → (((t_1.getD default).i.toInt) = (((t_1.getD default).xs).size : Int)))
+    decreasing ((((t_1.getD default).xs).size : Int) - ((t_1.getD default).i.toInt)).toNat
+  do
+    let r ← Iter.Next t_1
+    t_1 := r.2
+    if !r.1 then
+      break
+    n := n + 1
+  return (n, t_1)
+
+/-- The contract of `Count`. -/
+abbrev Count.spec : Prop :=
+  ∀ (t : (Option Iter)),
+    ⦃ ((t ≠ none) ∧ (((t.getD default).i.toInt) = 0)) ∧ ((((t.getD default).xs).size : Int) < 1000) ⦄ Count t ⦃ fun (result, t') => result.toInt = (((t'.getD default).xs).size : Int) ⦄
+
+/-- `func (t *Iter) Add() bool` (input.go:188) -/
+def Iter.Add (t : (Option Iter)) : (HeapM Mem) (Bool × (Option Iter)) := do
+  let mut t_1 := t
+  let v := ((← Ptr.get t_1).i) + 1
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with i := v })
+  let v_1 := ((← get).total) + 1
+  modify fun mem => { mem with total := v_1 }
+  return (decide (((← Ptr.get t_1).i) < 5), t_1)
+
+/-- The contract of `Add`. -/
+abbrev Iter.Add.spec : Prop :=
+  ∀ (t : (Option Iter)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (t ≠ none) ⦄ Iter.Add t
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func State(t *Iter) bool` (input.go:197) -/
+def State (t : (Option Iter)) : (HeapM Mem) (Bool × (Option Iter)) := do
+  let mut t_1 := t
+  let r ← Iter.Add t_1
+  t_1 := r.2
+  let mut cond : Bool := r.1
+  if cond then
+    cond := decide (((← get).total) > 3)
+  if !cond then
+    cond := decide (((← get).total) = 1)
+  return (cond, t_1)
+
+/-- The contract of `State`. -/
+abbrev State.spec : Prop :=
+  ∀ (t : (Option Iter)) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ (t ≠ none) ⦄ State t
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
+
+/-- `func grow(p *int) bool` (input.go:200) -/
+def grow (p : (Option Int64)) : GoM (Bool × (Option Int64)) := do
+  let mut p_1 := p
+  let v := (← Ptr.get p_1) + 1
+  p_1 ← Ptr.modify p_1 (fun s0 => pure v)
+  return (decide ((← Ptr.get p_1) < 9), p_1)
+
+/-- The contract of `grow`. -/
+abbrev grow.spec : Prop :=
+  ∀ (p : (Option Int64)),
+    ⦃ p ≠ none ⦄ grow p ⦃ fun _ => True ⦄
+
+/-- `func Address(k int) int` (input.go:206) -/
+def Address (k : Int64) : GoM Int64 := do
+  let mut x : Int64 := k
+  let r ← grow (some x)
+  x := r.2.getD default
+  if r.1 then
+    if x > 3 then
+      return x
+  return -x
+
+/-- The contract of `Address`. -/
+abbrev Address.spec : Prop :=
+  ∀ (k : Int64),
+    ⦃ True ⦄ Address k ⦃ fun _ => True ⦄
+
+/-- `func Init(t *Iter, b bool) int` (input.go:218) -/
+def Init (t : (Option Iter)) (b : Bool) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut cond : Bool := b
+  if cond then
+    let r ← Iter.Next t_1
+    t_1 := r.2
+    cond := r.1
+  let ok : Bool := cond
+  if ok then
+    return (1, t_1)
+  let mut cond_1 : Bool := b
+  if !cond_1 then
+    let r_1 ← Iter.Next t_1
+    t_1 := r_1.2
+    cond_1 := r_1.1
+  let ok_1 : Bool := cond_1
+  if ok_1 then
+    return (2, t_1)
+  return (3, t_1)
+
+/-- The contract of `Init`. -/
+abbrev Init.spec : Prop :=
+  ∀ (t : (Option Iter)) (b : Bool),
+    ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ Init t b ⦃ fun _ => True ⦄
+
+/-- `func Type(t *Iter, b bool, v any) int` (input.go:232) -/
+def «Type» (t : (Option Iter)) (b : Bool) (v : GoAny) : GoM (Int64 × (Option Iter)) := do
+  let mut t_1 := t
+  let mut cond : Bool := b
+  if cond then
+    let r ← Iter.Next t_1
+    t_1 := r.2
+    cond := r.1
+  let ok : Bool := cond
+  let x := v
+  if let some v_1 := (match x with | .int v => some v | _ => none) then
+    let x_1 := v_1
+    if ok then
+      return (x_1, t_1)
+  else
+    pure ()
+  return (0, t_1)
+
+/-- The contract of `Type`. -/
+abbrev «Type».spec : Prop :=
+  ∀ (t : (Option Iter)) (b : Bool) (v : GoAny),
+    ⦃ ((t ≠ none) ∧ (0 ≤ ((t.getD default).i.toInt))) ∧ (((t.getD default).i.toInt) ≤ (((t.getD default).xs).size : Int)) ⦄ «Type» t b v ⦃ fun _ => True ⦄
 
 end condcalls
