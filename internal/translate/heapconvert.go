@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // checkNodeConversions rejects a marked type if code of the package converts a pointer to
@@ -164,6 +165,14 @@ func (t *translator) otherStore(n *types.Named) bool {
 				parts(ty)
 			}
 		}
+		// The code of a package that this one imports can make the instance. Its types are
+		// other objects here, so the names of the fields decide.
+		names, _ := fieldNames(n.Underlying())
+		for _, pkg := range t.programImports() {
+			if t.depModelOfPkg(pkg).argStructs[names] {
+				return true
+			}
+		}
 	}
 	for _, pkg := range append([]*types.Package{t.pkg}, t.programImports()...) {
 		for _, name := range pkg.Scope().Names() {
@@ -173,6 +182,34 @@ func (t *translator) otherStore(n *types.Named) bool {
 		}
 	}
 	return part
+}
+
+// argStructs gives the names of the fields of each struct in a type argument of the package.
+func (t *translator) argStructs() map[string]bool {
+	out := map[string]bool{}
+	for _, inst := range t.info.Instances {
+		for ty := range inst.TypeArgs.Types() {
+			typesIn(ty, func(ty types.Type) {
+				if names, ok := fieldNames(ty.Underlying()); ok && !isTypeParam(ty) {
+					out[names] = true
+				}
+			})
+		}
+	}
+	return out
+}
+
+// fieldNames gives the names of the fields of a struct, in order, as one string.
+func fieldNames(ty types.Type) (string, bool) {
+	st, ok := ty.(*types.Struct)
+	if !ok {
+		return "", false
+	}
+	var names []string
+	for f := range st.Fields() {
+		names = append(names, f.Name())
+	}
+	return strings.Join(names, ","), true
 }
 
 // mentions tells if ty is written with the type parameter p, also as a type argument: then two
@@ -251,7 +288,7 @@ func sameNames(a, b types.Type) bool {
 		}
 		// A type with no type parameter in it is the same in each instance.
 		a, b := x.Field(i).Type(), y.Field(i).Type()
-		if seen := map[types.Type]bool{}; !hasTypeParam(a, seen) && !hasTypeParam(b, seen) && !types.Identical(a, b) {
+		if seen := map[types.Type]bool{}; !hasTypeParam(a, seen) && !hasTypeParam(b, seen) && !types.IdenticalIgnoreTags(a, b) {
 			return false
 		}
 	}

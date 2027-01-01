@@ -55,6 +55,8 @@ type depModel struct {
 	// marked are the names of the types of the package with //lean:heap. The
 	// importer has other objects for them, so heapNamed does not know them.
 	marked map[string]bool
+	// argStructs is translator.argStructs.
+	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
 	slots           map[packageSlot]string
@@ -535,6 +537,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for _, tn := range dt.markedTypes() {
 		m.marked[tn.Name()] = true
 	}
+	m.argStructs = dt.argStructs()
 	m.nodeConversions = map[string]bool{}
 	for tn := range dt.nodeConversions {
 		m.nodeConversions[typeKey(tn)] = true
