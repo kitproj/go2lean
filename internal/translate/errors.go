@@ -184,6 +184,15 @@ func (t *translator) sentinel(e ast.Expr) (lean, id string, ok bool) {
 	return t.sentinelIn(t.info, e)
 }
 
+// sentinelAlias gives the identity of the sentinel that e, the value of an error
+// variable, names: var ErrEOF = io.EOF. The variable has the value of the sentinel, so it
+// has its identity: errors.Is and == do not tell them apart. The sentinels of the
+// package that e can name must be in t.sentinels or t.aliases already.
+func (t *translator) sentinelAlias(e ast.Expr) (id string, ok bool) {
+	_, id, ok = t.sentinel(e)
+	return id, ok
+}
+
 // sentinelIn is sentinel with the types of info (a contract has its own).
 func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, ok bool) {
 	var obj types.Object
@@ -200,6 +209,9 @@ func (t *translator) sentinelIn(info *types.Info, e ast.Expr) (lean, id string, 
 		return "", "", false
 	}
 	if obj.Pkg() == t.pkg {
+		if id := t.aliases[obj]; id != "" {
+			return t.qualified(obj.Name()), id, true
+		}
 		if !t.sentinels[obj] {
 			return "", "", false
 		}
@@ -965,7 +977,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 		if isU && u.Op == token.AND {
 			if lit, isLit := ast.Unparen(u.X).(*ast.CompositeLit); isLit {
 				if t.errCond(ref.tn) {
-					return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
+					return "(← toErrIf " + ref.lean + ".errType_ok " + atom(ref.conversion("toErrPtr")) + " " + atom(f.compositeLit(lit)) + ")"
 				}
 				return "(" + ref.conversion("toErrPtr") + " " + atom(f.compositeLit(lit)) + ")"
 			}
@@ -974,7 +986,7 @@ func (f *funcCtx) toError(e ast.Expr, from types.Type) string {
 			"a nil pointer in an error is not a nil error)", issueErrors)
 	}
 	if t.errCond(ref.tn) {
-		return "(← toErrIf " + ref.lean + ".errType_ok " + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
+		return "(← toErrIf " + ref.lean + ".errType_ok " + atom(ref.conversion("toErr")) + " " + atom(f.value(e)) + ")"
 	}
 	return "(" + ref.conversion("toErr") + " " + atom(f.value(e)) + ")"
 }

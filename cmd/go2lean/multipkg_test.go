@@ -145,6 +145,16 @@ func TestMultiPkg(t *testing.T) {
 		t.Fatalf("check ./usesent = %d:\n%s", code, out)
 	}
 
+	// An error variable whose value is another sentinel has its identity (issue #784).
+	out, code = go2lean("check", "-no-lock", "./usealias")
+	if code != 0 || !strings.Contains(out, "checked 5 contracts, 0 without a proof") {
+		t.Fatalf("check ./usealias = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "./usealias")
+	if code != 0 || !strings.Contains(out, " calls, 0 with different results") || strings.Contains(out, "skipped") {
+		t.Errorf("run-diff ./usealias = %d:\n%s", code, out)
+	}
+
 	// Across packages too, a sentinel of a package in a directory io is
 	// not io.EOF (issue #776).
 	out, code = go2lean("check", "-no-lock", "./useio")
@@ -227,6 +237,39 @@ func TestMultiPkg(t *testing.T) {
 		if p == "typeskip" && (strings.Count(out, "the Go test cannot write a value of the type typebox.") != 2 ||
 			strings.Count(out, "the Lean side has no name for a type in typebox.Tag[") != 2) {
 			t.Errorf("run-diff ./typeskip: want two functions skipped with each reason:\n%s", out)
+		}
+	}
+
+	// The results that the packages of an import do not know are unknown at each
+	// call (issues #761, #812). The harness has the text of their models, so they
+	// need no build.
+	if out, code := go2lean("gen", "./opaqueuse"); code != 0 {
+		t.Fatalf("gen ./opaqueuse = %d:\n%s", code, out)
+	}
+	out, code = go2lean("run-diff", "-cases", "8", "-coverage", "./opaqueuse")
+	for _, w := range []string{
+		"./opaqueuse: 48 calls, 0 with different results, 40 with a result that the model does not know",
+		"model unknown (erfValue): 24 calls",
+		"model unknown (unstableSortTieOrder): 16 calls",
+	} {
+		if code != 0 || !strings.Contains(out, w) {
+			t.Errorf("run-diff ./opaqueuse = %d: no %q in:\n%s", code, w, out)
+		}
+	}
+	for _, w := range []string{`Std\.mathErf +24 +0 +24 +0`, `Std\.sortSlice +16 +0 +16 +0`} {
+		if !regexp.MustCompile(w).MatchString(out) {
+			t.Errorf("run-diff -coverage ./opaqueuse: no %q in:\n%s", w, out)
+		}
+	}
+
+	// An error type that the model leaves out does not stop the run (issue #719).
+	out, code = go2lean("run-diff", "-cases", "8", "./errgone")
+	if code != 0 || !strings.Contains(out, "./errgone: 24 calls, 0 with different results") {
+		t.Errorf("run-diff ./errgone = %d:\n%s", code, out)
+	}
+	for _, f := range []string{"Make", "MakeIn", "Write"} {
+		if !strings.Contains(out, "skipped "+f+":") {
+			t.Errorf("run-diff ./errgone: %s is not skipped:\n%s", f, out)
 		}
 	}
 }
