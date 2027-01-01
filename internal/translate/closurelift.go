@@ -81,6 +81,8 @@ type lifter struct {
 	byVar  map[*types.Var]*liftedLit
 	byLit  map[*ast.FuncLit]*liftedLit
 	ptr    map[*types.Var]bool // the variables that go by their address
+	// keepSync: a call of a method of sync does not make a literal needed.
+	keepSync bool
 }
 
 // liftedFunc says where a lifted function comes from.
@@ -1425,7 +1427,12 @@ func (l *lifter) needed(c *liftedLit) bool {
 					}
 				}
 				if fn != nil && fn.Pkg() != l.pkg && fn.Type().(*types.Signature).Recv() != nil && len(args) > 0 {
-					// A method of another package with a pointer receiver.
+					// A method of another package with a pointer receiver. The model
+					// of a literal that is a value can lock a mutex around it, so
+					// this alone is no reason for a copy of a function (closurearg.go).
+					if l.keepSync && fn.Pkg().Path() == "sync" {
+						return true
+					}
 					if _, ok := fn.Type().(*types.Signature).Recv().Type().Underlying().(*types.Pointer); ok {
 						if v := directRoot(info, args[0]); v != nil && l.ptr[v] {
 							mark(args[0])

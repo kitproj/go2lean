@@ -242,6 +242,7 @@ func (x *argExpander) litArg(l *lifter, c *ast.CallExpr) *litArg {
 	l.lits = []*liftedLit{k}
 	l.keep(func(*liftedLit) bool { return true })
 	l.captures()
+	l.keepSync = true
 	needed := len(k.caps) > 0 && l.needed(k)
 	l.lits = nil
 	l.keep(func(*liftedLit) bool { return true })
