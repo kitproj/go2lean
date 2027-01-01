@@ -287,6 +287,9 @@ func heapInputWhy1(n *types.Named, visiting map[*types.TypeName]bool) string {
 		if f.Embedded() {
 			return fmt.Sprintf("the type %s has an embedded field", n.Obj().Name())
 		}
+		if translate.IsInnerNode(f) {
+			return fmt.Sprintf("the field %s of %s is a node in a node, which the test cannot make or print", f.Name(), n.Obj().Name())
+		}
 		if u := translate.HeapPtrElem(f.Type()); u != nil {
 			if why := heapInputWhy1(u, visiting); why != "" {
 				return why

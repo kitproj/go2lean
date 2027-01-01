@@ -37,6 +37,9 @@ type depModel struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
+	// stopTaint gives the functions that can reach code that need not return, and
+	// orderTaint those that can reach an operand that panics before it (panicorder.go).
+	stopTaint, orderTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -588,6 +591,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
 	m.anyMaps, m.omitted = res.anyMaps, dt.omitted
+	m.stopTaint, m.orderTaint = res.stopTaint, res.orderTaint
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
