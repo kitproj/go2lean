@@ -1216,7 +1216,7 @@ Other named types are an error (see "Output to a buffer").
 The model does not run them, so a call of `fmt.Errorf`, `Sprintf`, `Sprint`, `Sprintln`, `Printf`, `Print`, `Println`, `Fprint*`, `Append*` or of the `log` print functions is rejected if an argument can be printed by such a method of a type of the package or of a package that is not the standard library: a type whose method set has it (a value or a pointer receiver, as Go sees it, also a promoted one), an exported field, element, key or target of a struct, slice, array, map or pointer argument, also an exported field of a struct that is embedded with an unexported name (issue #816), and, for an interface (`error`, `any`, a named interface), any type that implements it, of the package or of a package that it imports, directly or not: a named type, exported or not, a type that is local to a function, and a struct with no name that gets its methods from an embedded field (issues #819, #843, #844).
 A package counts also if only the bodies of an imported package use it (issue #845).
 If go2lean cannot read or type-check a package that the program imports, it does not know these types, and rejects the argument.
-For a call with several results as the arguments (`fmt.Println(f())`), each result that fmt prints is checked as an argument (issue #808).
+For a call with several results as the arguments (`fmt.Println(f())`), each result that fmt prints is checked as an argument (issue #808). `Print`, `Println`, `Fatal`, `Fatalln`, `Panic` and `Panicln` of `fmt` and `log` are the only functions that can take several results in this way: `f(g())` is an error for every other function if `g` has more than one result.
 A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 A value given to code of another package of the program (an argument for an interface, a type parameter or a function, a receiver) is checked at the call, and a type argument, and a pointer to it, where the code writes it, also in a signature or a type declaration (issue #876; so `dep.Box[A]` in the signature of a `//lean:trusted` function is rejected if fmt can reach such a method from `A`, also if `dep` never prints it), because that code does not see each type of its callers: it is rejected if fmt can reach such a method from a type that the other package does not see, also through a field of it (issues #667, #822).
@@ -2350,7 +2350,8 @@ The translator knows:
 - a read or a write through `nil` panics, as in Go,
 - pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
 - methods with a pointer receiver,
-- a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
+- a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`, or an append to one of these),
+- a part of a slice of a node, where nothing else gets its memory: the elements of an append (`append([]*T(nil), p.s[i:]...)`, `q.s = append(q.s, p.s...)`), `copy` from it and to it with no call in an operand (`copy(p.s[i+1:], p.s[i:])`), and a part of the slice for the node itself (`p.s = p.s[:k]`),
 - `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`),
 - a function that calls itself, with a measure that can read the nodes (see "Recursion").
 
@@ -2359,6 +2360,7 @@ The translator knows:
 **A `range` over a slice or a map of a node (issue #1754).** Go reads each element from the node at its pass, and the model from a copy before the loop.
 So the body of `for _, x := range p.s` must not write what the loop reads later. It is an error to write an element of the field `s` of a node, through `p` or another pointer, or to call a function that writes the field `s` of a node.
 The body can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
+It cannot give a node a part of its slice (`q.s = q.s[1:]`): an append to that would write the elements that the loop reads. A deferred call runs after the loop, so it can write them.
 Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at its pass in the model too.
 
 **The body of a trusted function** (issues #891, #892). The contract of a `//lean:trusted` function is an axiom, with the default frame (below) in it: what the function does not change is the same after the call. go2lean does not translate the body. It reads it, and the bodies of the functions of the program that the body can run, to find what they can change:
