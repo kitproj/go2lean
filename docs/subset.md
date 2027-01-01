@@ -619,7 +619,7 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   See `examples/closures`.
 - **A literal that is an argument (issue #1750).**
   In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
-  The called function must be a function or a method of the same file that is not generic, not variadic and not `//lean:trusted`.
+  The called function must be a function or a method of the same file that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
   It can only call the parameter, or give it to itself or to another such function.
   The copy has the `//lean:` lines of the called function, except those that name the parameter.
   The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:
@@ -1541,7 +1541,28 @@ Each yields the elements of one value in a fixed order, with no effect and no pa
 Use `iterations()` to count completed iterations in an invariant.
 The backward form is available in ordinary functions.
 The translator makes this rewrite on the syntax tree before any check (`internal/translate/seqrange.go`); `run-diff` compares it with Go (`internal/diff` test `TestSeqRanges`).
-Any other range over a function is an error: an iterator that you write, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
+**An iterator that you write (issue #1750)** works in `for x := range l.All()`, if `All` is a function or a method of the same file that is only `return func(yield func(T) bool) { … }`, and in `for x := range l.Walk`, if `Walk` is the iterator itself.
+The body of the loop is the function literal that the iterator gets, and the rules of a literal that is an argument apply (see "Function values"): the models are `F_AllIterWith`, the copy of the iterator, and `F_AllIterFunc`, the body.
+The `//lean:` lines directly before the loop are about the body, where `result` is false if the loop stops, and the ones with `callee` are about the copy of the iterator:
+
+```go
+total := 0
+//lean:callee requires total == 0 && 0 <= n && n <= 100
+//lean:callee ensures total == n
+//lean:callee invariant total == i && i <= n
+//lean:requires 0 <= total && total <= 1000
+//lean:ensures total == old(total) + 1 && result
+for range UpTo(n) {
+	total++
+}
+```
+
+The iterator can only call `yield`, or give it to a function that does the same, and it has no `defer`, `go` or function literal.
+Go panics if an iterator calls `yield` again after the loop stopped.
+So for a loop with a `break` or a `return`, each call in the iterator must be `if !yield(x) { return }`, or its last statement.
+The body can have `continue`, `break` and `return`, but no label, `defer` or `recover`.
+A body that changes no local variable around the loop and has no `return` stays a function value, so the iterator has a model for every `yield` (`AllIter`) and not a copy for the loop, and the loop can have no `callee` lines.
+These stay errors: a generic iterator, one of another file or package, `for x = range` with a variable of the code around it, a `return` in a function with named results, a variable or parameter of type `iter.Seq`, `slices.Chunk`, `strings.Lines`, and the others.
 Go calls the iterator with the body of the loop as `yield`; the body is a function that changes the variables around it (`n += v`) and that returns false at a `break`.
 A function value of the model has the values of the variables that it uses when it is made, and cannot change them (see "Function values"), so the model has no sound form for the body.
 A model would need functions that are generic in their monad, or a state that the yield function passes on; PLAN.md 8.54 has the choices.
@@ -3140,7 +3161,7 @@ Liveness is proved only through termination: a program that runs forever (a serv
 | The recursion that "Recursion" rejects | #745 |
 | `fallthrough`, and the labels that "Labels and goto" rejects | not in an issue yet |
 | A `break` in a `switch` that has other code of the case after it | not in an issue yet |
-| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value (see "Range over a function") | #45 (PLAN.md 8.54) |
+| `range` over a function (`iter.Seq`, `iter.Seq2`) that is not a standard library iterator over a value or an iterator of the same file (see "Range over a function") | #45 (PLAN.md 8.54) |
 | Package-level variables that a function changes and that a function with a mutex, an atomic, a channel or a goroutine uses; a variable that changes in a function literal; the forms that "Package-level variables that change" rejects | #134 |
 | `s == nil` in a contract for a slice that is a parameter, a field or an element, the value of an assertion to an interface of another package | #135 |
 | Generic named types and named types of pointers and channels, pointers, slices, maps and floats in an `any` and assertions to them, other assertions on an `error` to a nonempty interface than `c, ok := err.(I)` ("An error as an interface"), `any` or an interface of the package in a struct field | #135 |
