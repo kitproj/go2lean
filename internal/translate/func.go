@@ -790,6 +790,14 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 		return
 	}
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg && len(t.inoutArgs(call)) == 0 {
+		// A nil interface panics when registering the call, before a
+		// later panic or os.Exit can skip the deferred action (#1838).
+		if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+			if path, name, _ := sysNamed(recv.Type()); path == "io/fs" && name == "FileInfo" {
+				t.unsupported(s, "defer of a FileInfo method (a nil receiver panics at registration, issue #1838)")
+				return
+			}
+		}
 		// A deferred call of a model of Sys.lean or Os.lean (defer f.Close()):
 		// the arguments are evaluated here.
 		if term, _, ok := f.sysCall(call); ok {
