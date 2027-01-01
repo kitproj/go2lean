@@ -69,4 +69,5 @@ func New(n *Node) {
 func Before(n *Node) {
 	n.v, n.next = 5, &Node{v: n.v}
 	n.xs, n.v = nil, len(n.xs)
+	n.a[1], n.xs = n.v, nil // an array is in the node
 }

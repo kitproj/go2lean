@@ -174,6 +174,9 @@ def Before (n : (Option (Ref Node))) : (HeapM Mem) Unit := do
   let v_1 : Int64 := ((← Heap.load n).xs).len
   Heap.modify n (fun s0 => pure { s0 with xs := (default : (Slice Int64)) })
   Heap.modify n (fun s0 => pure { s0 with v := v_1 })
+  let v_2 : Int64 := (← Heap.load n).v
+  Heap.modify n (fun s0 => (do return { s0 with a := (← s0.a.set 1 v_2) }))
+  Heap.modify n (fun s0 => pure { s0 with xs := (default : (Slice Int64)) })
   pure ()
 
 /-- The contract of `Before`. -/
