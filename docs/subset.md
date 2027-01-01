@@ -509,6 +509,7 @@ A pointer to the struct itself (`next *T`) translates, but a slice or a map of t
 So for a tree with any number of children, mark the type.
 Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) are an error at each field of the cycle, also with more structs in it: Lean defines a structure from the ones before it.
 Mark them with `//lean:heap`, or remove a field of the cycle.
+A generic struct can point to itself only with its own type parameters: `next *T[int]` in `T[X]` is an error (issue #1816).
 Two marked types can also point to each other, and a marked type can reach itself through a struct (`edges []edge`, where `edge` has a field `*T`).
 In the model the addresses of such a type have a tag of their own, `Ref T.Tag'` in place of `Ref T`.
 A proof uses it as any other address.

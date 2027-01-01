@@ -82,3 +82,35 @@ type argued struct{ p *viaArg }
 func Via(a viaSlice, b viaArray, c viaKey, d viaElem, e viaParam, f viaResult, g viaNamed, h viaArg) int {
 	return 1
 }
+
+// A generic struct that names itself with other type arguments (issue #1816).
+type other[X any] struct {
+	next *other[int]
+	v    X
+}
+
+func (x other[X]) Val() X { return x.v }
+
+type swap[K, V any] struct {
+	next *swap[V, K]
+	k    K
+	v    V
+}
+
+func (x swap[K, V]) Val() V { return x.v }
+
+type half[K, V any] struct {
+	next *half[K, int]
+	k    K
+	v    V
+}
+
+func (x half[K, V]) Val() V { return x.v }
+
+// The address of a marked struct names it, if it has no tag of its own.
+//
+//lean:heap
+type marked[X any] struct {
+	next *marked[int]
+	v    X
+}

@@ -56,3 +56,28 @@ type inBox struct {
 }
 
 func (x inBox) Val() int { return x.v }
+
+// pair names itself with its own type parameters, and so does gInBox.
+type pair[K, V any] struct {
+	next *pair[K, V]
+	k    K
+	v    V
+}
+
+func (x pair[K, V]) Val() V { return x.v }
+
+type gInBox[T any] struct {
+	b box[*gInBox[T]]
+	v T
+}
+
+func (x gInBox[T]) Val() T { return x.v }
+
+// tagged has a tag for its addresses, so an address of another instance does not name it.
+//
+//lean:heap
+type tagged[X any] struct {
+	next *tagged[int]
+	kids []*tagged[X]
+	v    X
+}

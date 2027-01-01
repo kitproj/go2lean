@@ -50,3 +50,11 @@ input.go:79:6: unsupported: the field b of viaArg names argued, and the fields o
     Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
 input.go:80:6: unsupported: the field p of argued names viaArg, and the fields of viaArg lead back to argued: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)
     Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.
+input.go:87:6: unsupported: the field next of other names other[int], the struct itself with other type arguments: Lean cannot define it (issue #1816)
+    Use the type parameters of the struct in their order, or remove the field.
+input.go:94:6: unsupported: the field next of swap names swap[V, K], the struct itself with other type arguments: Lean cannot define it (issue #1816)
+    Use the type parameters of the struct in their order, or remove the field.
+input.go:102:6: unsupported: the field next of half names half[K, int], the struct itself with other type arguments: Lean cannot define it (issue #1816)
+    Use the type parameters of the struct in their order, or remove the field.
+input.go:113:6: unsupported: the field next of marked names marked[int], the struct itself with other type arguments: Lean cannot define it (issue #1816)
+    Use the type parameters of the struct in their order, or remove the field.

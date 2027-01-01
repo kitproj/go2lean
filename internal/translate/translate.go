@@ -2919,6 +2919,12 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 				"Mark the structs with //lean:heap and use pointers to them, or remove a field of the cycle.")
 			continue
 		}
+		if other := otherInstance(obj, f.Type()); other != nil {
+			t.unsupportedFix(s, "a generic struct that contains itself with other type arguments",
+				fmt.Sprintf("the field %s of %s names %s, the struct itself with other type arguments: Lean cannot define it (issue #1816)", f.Name(), s.Name.Name, types.TypeString(other, t.qualifier)),
+				"Use the type parameters of the struct in their order, or remove the field.")
+			continue
+		}
 		ty := t.leanType(f.Type(), s)
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, t.zero(f.Type(), s))
 	}
