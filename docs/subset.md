@@ -457,6 +457,11 @@ The library functions follow these rules:
 - `==` of generic code on a type parameter with the constraint `comparable` compares the same way.
   So a type argument for such a parameter is an error if it is or has a pointer (other than to a `//lean:heap` type), an interface, an error, a `time.Time` or a float (issue #1122):
   `Eq(&S{1}, &S{1})`, `Set[*T]`. A contract of the generic code itself is about the other types: go2lean does not see a caller outside the model that gives such a type.
+- `x.Sort()` writes the sorted strings back to `x` for a fresh local `x := make(sort.StringSlice, n)`.
+  The other allowed uses are indexing, `len` and ranging over `x`.
+  After local alias simplification, the translator rejects remaining aliases, element addresses, captures, method values and deferred calls.
+  The call must be a statement outside any range loop.
+
 - `sort.Ints`, `sort.Strings`, `slices.Sort`, `slices.Reverse`, `maps.Copy` and `maps.DeleteFunc` write their first argument, as a function of the package that writes a slice parameter: the argument is in-out.
 - `clear(s)` of a slice, a part of a slice (`clear(s[1:3])`) or an array (`clear(a[:])`, also a part of one behind a pointer that owns it) writes its argument, as `copy` does: each element gets the zero value of Go. `clear` of a map, of a package-level array, and of memory with a second name are errors.
 - A declared function can return `a[:]` when `a` is a local array or a by-value array parameter, with no shared memory in its elements.
