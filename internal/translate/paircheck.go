@@ -237,6 +237,11 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 		fl.besideError(w, p)
 		return
 	}
+	if name := fl.keptBeside(p, w); name != "" {
+		c.seen[pos] = true
+		t.unsupportedShared(w.n, "a write to memory of "+name+", which the same statement stores in another target: in Go that target sees the write, and the model stores the value from before it (use two statements)", RuleHeap)
+		return
+	}
 	for _, r := range s.sortedOf(p.v) {
 		for _, r := range []sharePair{r, r.flip()} {
 			if r.a.v != p.v || !comparablePaths(r.a.path, p.path) {
@@ -291,23 +296,22 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 	}
 }
 
-// storesAbove tells if the write w is an assignment of a value through which Go can reach
+// storesAbove tells if the statement of the write w assigns a value through which Go can reach
 // the place r.b: the value is a copy of it, or of a place above it. r.b holds the memory that
 // the assignment writes, so the memory then holds itself, and no variable has to be read later
 // for Go to see it (issue #1877). A value below r.b (a.next = b.next.next, where b.next is a)
 // is a part of that memory, and the store takes out what is between. If the pair is not exact,
 // the place can be anywhere below r.b, so such a value counts too.
+//
+// Each value of the statement counts, and not only the one that goes to the target of w: a
+// cycle can go over two targets (a.next, c.next = c, b, where b.next is a).
 func (fl *pairFlow) storesAbove(w writeAt, r sharePair) bool {
 	as, ok := w.at.(*ast.AssignStmt)
 	if !ok {
 		return false
 	}
-	values := as.Rhs
-	if i := slices.Index(as.Lhs, w.e); i >= 0 && len(as.Lhs) == len(as.Rhs) {
-		values = as.Rhs[i : i+1] // the other values go to other places
-	}
 	p := r.b
-	for _, x := range values {
+	for _, x := range as.Rhs {
 		for _, l := range fl.value(x).leaves {
 			if l.src.v == p.v && (len(l.src.path) <= len(p.path) || !r.exact) && comparablePaths(l.src.path, p.path) {
 				return true
@@ -315,6 +319,32 @@ func (fl *pairFlow) storesAbove(w writeAt, r sharePair) bool {
 		}
 	}
 	return false
+}
+
+// keptBeside gives the name of a value that the statement of the write w stores in another
+// target, and that holds the memory that w writes at the place p: a.next, c.k = c, 9. In Go the
+// target sees the write. The model stores the value from before it (issue #1887). The value of
+// the target of w itself does not count, nor does the one with w in it: the other checks have
+// those. "" is none.
+func (fl *pairFlow) keptBeside(p sharePlace, w writeAt) string {
+	as, ok := w.at.(*ast.AssignStmt)
+	if !ok || len(as.Rhs) < 2 {
+		return ""
+	}
+	for i, x := range as.Rhs {
+		if as.Lhs[i] == w.e || in(x, w.n) || isBlank(as.Lhs[i]) {
+			continue
+		}
+		for _, l := range fl.value(x).leaves {
+			if l.src.v != p.v || !comparablePaths(l.src.path, p.path) || w.appends && !l.srcLong {
+				continue
+			}
+			if n := refSteps(l.src.path); n < w.level || n == w.level && l.cell {
+				return fl.name(l.src)
+			}
+		}
+	}
+	return ""
 }
 
 func (fl *pairFlow) besideError(w writeAt, p sharePlace) {

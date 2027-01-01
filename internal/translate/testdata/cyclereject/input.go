@@ -220,3 +220,68 @@ func TwoNodes(x int) bool {
 	a.next = &T{l: c, r: b}
 	return a.next.r.next.next == nil
 }
+
+// A cycle over two or three targets of one statement.
+
+func Over1(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	a.next, c.next = c, b
+	return a.next.next == nil
+}
+
+func Over2(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	c.next, a.next = b, c
+	return a.next.next == nil
+}
+
+func Over3(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	a.next, c.next = id(c), b
+	return a.next.next == nil
+}
+
+func Over4(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	*a, c.next = T{next: c}, b
+	return a.next.next == nil
+}
+
+func Over5(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	a.next, *c = c, *b
+	return a.next.next == nil
+}
+
+func Over6(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	b := &T{next: a}
+	a.next, *c = c, T{next: b}
+	return a.next.next == nil
+}
+
+func Over7(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	w := W{t: a}
+	a.next, c.next = c, w.t
+	return a.next.next == nil
+}
+
+func Over8(x int) bool {
+	a, c := &T{k: 1}, &T{k: 3}
+	xs := []*T{a, c}
+	xs[0].next, xs[1].next = c, a
+	return xs[0].next.next == nil
+}
+
+func Over9(x int) bool {
+	a, c, d := &T{k: 1}, &T{k: 3}, &T{}
+	b := &T{next: a}
+	a.next, c.next, d.next = c, d, b
+	return a.next.next.next == nil
+}

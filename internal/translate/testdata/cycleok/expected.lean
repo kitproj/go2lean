@@ -127,4 +127,160 @@ abbrev Append.spec : Prop :=
   ∀ (x : Int64),
     ⦃ True ⦄ Append x ⦃ fun _ => True ⦄
 
+/-- `func Swap(x int) bool` (input.go:74) -/
+def Swap (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({ next := (some ({ k := 1 } : T)) } : T)
+  let mut b : (Option T) := some ({ next := (some ({ k := 2 } : T)) } : T)
+  let t := (← Ptr.get b).next
+  let t_1 := (← Ptr.get a).next
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t })
+  b ← Ptr.modify b (fun s0 => pure { s0 with next := t_1 })
+  return (← if (((← Ptr.get ((← Ptr.get a).next)).k) = 2) then (do return decide (((← Ptr.get ((← Ptr.get b).next)).k) = 1)) else pure false)
+
+/-- The contract of `Swap`. -/
+abbrev Swap.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Swap x ⦃ fun _ => True ⦄
+
+/-- `func SwapElements(x int) bool` (input.go:80) -/
+def SwapElements (x : Int64) : GoM Bool := do
+  let mut xs : (Slice (Option T)) := (Slice.ofList [some ({ k := 1 } : T), some ({ k := 2 } : T)] : (Slice (Option T)))
+  xs ← xs.swap 0 1
+  return decide (((← Ptr.get (← xs.get 0)).k) = 2)
+
+/-- The contract of `SwapElements`. -/
+abbrev SwapElements.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ SwapElements x ⦃ fun _ => True ⦄
+
+/-- `func SwapSlices(x int) bool` (input.go:86) -/
+def SwapSlices (x : Int64) : GoM Bool := do
+  let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64))] : (Slice (Slice Int64)))
+  s ← s.swap 0 1
+  return decide ((← (← s.get 0).get 0) = 2)
+
+/-- The contract of `SwapSlices`. -/
+abbrev SwapSlices.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ SwapSlices x ⦃ fun _ => True ⦄
+
+/-- `func Both(x int) bool` (input.go:92) -/
+def Both (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({} : T)
+  let t := (some ({ k := 2 } : T))
+  let t_1 : Int64 := 5
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t })
+  a ← Ptr.modify a (fun s0 => pure { s0 with k := t_1 })
+  return (← if (((← Ptr.get ((← Ptr.get a).next)).k) = 2) then (do return decide (((← Ptr.get a).k) = 5)) else pure false)
+
+/-- The contract of `Both`. -/
+abbrev Both.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Both x ⦃ fun _ => True ⦄
+
+/-- `func TwoTargets(x int) bool` (input.go:98) -/
+def TwoTargets (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({} : T)
+  let mut b : (Option T) := some ({} : T)
+  let c : (Option T) := some ({ k := 3 } : T)
+  let t := c
+  let t_1 : Int64 := 9
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t })
+  b ← Ptr.modify b (fun s0 => pure { s0 with k := t_1 })
+  return (← if (((← Ptr.get ((← Ptr.get a).next)).k) = 3) then (do return decide (((← Ptr.get b).k) = 9)) else pure false)
+
+/-- The contract of `TwoTargets`. -/
+abbrev TwoTargets.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ TwoTargets x ⦃ fun _ => True ⦄
+
+/-- `func Pop(x int) bool` (input.go:104) -/
+def Pop (x : Int64) : GoM Bool := do
+  let mut s : (Slice (Option T)) := (Slice.ofList [some ({ k := 1 } : T), some ({ k := 2 } : T)] : (Slice (Option T)))
+  let mut y : (Option T) := none
+  let t := (← s.get 1)
+  let t_1 := (← s.slice 0 1)
+  y := t
+  s := t_1
+  return decide ((((← Ptr.get y).k) = 2) ∧ (s.len = 1))
+
+/-- The contract of `Pop`. -/
+abbrev Pop.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Pop x ⦃ fun _ => True ⦄
+
+/-- `func SetNil(x int) bool` (input.go:111) -/
+def SetNil (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({ next := (some ({ k := 4 } : T)) } : T)
+  let mut y : (Option T) := none
+  let t := (← Ptr.get a).next
+  let t_1 := (none : (Option T))
+  y := t
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t_1 })
+  return (← if (((← Ptr.get y).k) = 4) then (do return ((← Ptr.get a).next).isNone) else pure false)
+
+/-- The contract of `SetNil`. -/
+abbrev SetNil.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ SetNil x ⦃ fun _ => True ⦄
+
+/-- `func Prepend(x int) bool` (input.go:118) -/
+def Prepend (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({ next := (some ({ k := 4 } : T)) } : T)
+  let t := (some ({ next := (← Ptr.get a).next } : T))
+  let t_1 : Int64 := 2
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t })
+  a ← Ptr.modify a (fun s0 => pure { s0 with k := t_1 })
+  return decide (((← Ptr.get ((← Ptr.get ((← Ptr.get a).next)).next)).k) = 4)
+
+/-- The contract of `Prepend`. -/
+abbrev Prepend.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Prepend x ⦃ fun _ => True ⦄
+
+/-- `func Move(x int) bool` (input.go:124) -/
+def Move (x : Int64) : GoM Bool := do
+  let mut a : (Option T) := some ({ next := (some ({ k := 4 } : T)) } : T)
+  let mut b : (Option T) := some ({} : T)
+  let t := (← Ptr.get a).next
+  let t_1 := (none : (Option T))
+  b ← Ptr.modify b (fun s0 => pure { s0 with next := t })
+  a ← Ptr.modify a (fun s0 => pure { s0 with next := t_1 })
+  return decide (((← Ptr.get ((← Ptr.get b).next)).k) = 4)
+
+/-- The contract of `Move`. -/
+abbrev Move.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ Move x ⦃ fun _ => True ⦄
+
+/-- `func OtherElement(x int) bool` (input.go:130) -/
+def OtherElement (x : Int64) : GoM Bool := do
+  let mut s : (Slice (Slice Int64)) := (Slice.ofList [(Slice.ofList [1] : (Slice Int64)), (Slice.ofList [2] : (Slice Int64))] : (Slice (Slice Int64)))
+  let mut r : (Slice Int64) := default
+  let t := (← s.get 0)
+  let t_1 : Int64 := 7
+  r := t
+  s ← Slice.modify s 1 (fun s0 => s0.set 0 t_1)
+  return decide ((← r.get 0) = 1)
+
+/-- The contract of `OtherElement`. -/
+abbrev OtherElement.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ OtherElement x ⦃ fun _ => True ⦄
+
+/-- `func CopyOfStruct(x int) bool` (input.go:137) -/
+def CopyOfStruct (x : Int64) : GoM Bool := do
+  let mut c : (Option T) := some ({ k := 3 } : T)
+  let mut y : T := ({} : T)
+  let t := (← Ptr.get c)
+  let t_1 : Int64 := 9
+  y := t
+  c ← Ptr.modify c (fun s0 => pure { s0 with k := t_1 })
+  return decide (y.k = 3)
+
+/-- The contract of `CopyOfStruct`. -/
+abbrev CopyOfStruct.spec : Prop :=
+  ∀ (x : Int64),
+    ⦃ True ⦄ CopyOfStruct x ⦃ fun _ => True ⦄
+
 end cycleok
