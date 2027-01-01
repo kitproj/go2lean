@@ -1,0 +1,8 @@
+# The results of scripts/kit-search.go: make kit-search fails if one changes.
+# "race states" are the states of the search for a data race, with the steps
+# that a default case of a select hides (Conc.raceSuccessors).
+asis: 90331 states, 90331 race states, data race false, WaitGroup misuse true, deadlock false, panic true, ends true
+add: 56573 states, 56573 race states, data race false, WaitGroup misuse false, deadlock false, panic true, ends true
+quiet: 47856 states, 47856 race states, data race false, WaitGroup misuse false, deadlock false, panic false, ends true
+nolock: 47053 states, 47053 race states, data race true, WaitGroup misuse false, deadlock false, panic false, ends true
+nomarshal: 45842 states, 45842 race states, data race true, WaitGroup misuse false, deadlock false, panic false, ends true

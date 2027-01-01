@@ -57,6 +57,9 @@ type packageFuncs struct {
 	Trusted      int           `json:"trusted"`
 	Blocked      int           `json:"blocked"`
 	BlockedFuncs []blockedFunc `json:"blockedFunctions"`
+	// LeftOut are functions of Translate that the model does not have: they have no blocker
+	// of their own, and call a function of the package that has one, also through others.
+	LeftOut []blockedFunc `json:"leftOut"`
 }
 
 // blockedFunc is a function that does not translate, with its first reason.
@@ -70,6 +73,9 @@ type blockedFunc struct {
 	// Reasons are the reasons of all the blockers, each one time. A blocker can be in a type
 	// that the function uses, so no position in the function has it.
 	Reasons []string `json:"reasons"`
+	// CallReasons are the reasons of the functions of the package that it calls, also
+	// through others.
+	CallReasons []string `json:"callReasons,omitempty"`
 }
 
 // reached is a library declaration whose model the translated code uses.
@@ -254,31 +260,64 @@ func shorten(s string) string {
 
 // funcShare counts the functions of a package by what stops them.
 func funcShare(dir string, funcs []translate.FuncStatus) packageFuncs {
-	pf := packageFuncs{Dir: dir, Total: len(funcs), BlockedFuncs: []blockedFunc{}}
-	for _, f := range funcs {
-		switch {
-		case len(f.Blockers) > 0:
-			var reasons []string
-			for _, b := range f.Blockers {
-				r := b.Name
-				if r == "" {
-					r, _, _ = strings.Cut(b.Msg, "\n")
-				}
-				if !slices.Contains(reasons, r) {
-					reasons = append(reasons, r)
+	pf := packageFuncs{Dir: dir, Total: len(funcs), BlockedFuncs: []blockedFunc{}, LeftOut: []blockedFunc{}}
+	byName := map[string]*translate.FuncStatus{}
+	for i := range funcs {
+		byName[funcs[i].Name] = &funcs[i]
+	}
+	for i := range funcs {
+		f := &funcs[i]
+		b := blockedFunc{Name: f.Name, Position: fmt.Sprintf("%s:%d:%d", f.Pos.Filename, f.Pos.Line, f.Pos.Column),
+			Count: len(f.Blockers), Reasons: reasonsOf(f)}
+		via := ""
+		seen := map[*translate.FuncStatus]bool{f: true}
+		for todo := f.Calls; len(todo) > 0; todo = todo[1:] {
+			g := byName[todo[0]]
+			if g == nil || seen[g] {
+				continue
+			}
+			seen[g] = true
+			if via == "" && len(g.Blockers) > 0 {
+				via = g.Name
+			}
+			for _, r := range reasonsOf(g) {
+				if !slices.Contains(b.CallReasons, r) {
+					b.CallReasons = append(b.CallReasons, r)
 				}
 			}
+			todo = append(todo, g.Calls...)
+		}
+		switch {
+		case len(f.Blockers) > 0:
 			pf.Blocked++
-			pf.BlockedFuncs = append(pf.BlockedFuncs, blockedFunc{Name: f.Name,
-				Position: fmt.Sprintf("%s:%d:%d", f.Pos.Filename, f.Pos.Line, f.Pos.Column),
-				Reason:   reasons[0], Count: len(f.Blockers), Reasons: reasons})
+			b.Reason = b.Reasons[0]
+			pf.BlockedFuncs = append(pf.BlockedFuncs, b)
 		case f.Trusted:
 			pf.Trusted++
 		default:
 			pf.Translate++
+			if via != "" {
+				b.Reason = "it uses " + via + ", which does not translate"
+				pf.LeftOut = append(pf.LeftOut, b)
+			}
 		}
 	}
 	return pf
+}
+
+// reasonsOf gives the reasons of the blockers of f, each one time.
+func reasonsOf(f *translate.FuncStatus) []string {
+	reasons := []string{}
+	for _, b := range f.Blockers {
+		r := b.Name
+		if r == "" {
+			r, _, _ = strings.Cut(b.Msg, "\n")
+		}
+		if !slices.Contains(reasons, r) {
+			reasons = append(reasons, r)
+		}
+	}
+	return reasons
 }
 
 // causeNeed gives the need that counts the error cause, or nil if the error
