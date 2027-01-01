@@ -348,7 +348,8 @@ And the call `v = F(v, …)` is an append to `v` for the checks of copies (see "
 - a move: the first name is not used after the copy.
   `b := a` where `a` is not used after it, `s.items = items` where `items` is a local that is not used after it, `return S{items: items}`, `out := append(base, v)` where `base` is a local that is not used after it, and `s.items = s.items[:n]` (the field takes a part of its own value).
   Only one name is left, so it is the one owner, as in the model.
-  A full slice of a local array is a move too in `return buf[:]` and in a struct literal for a new local, `r := reader{b: buf[:]}`, if nothing names `buf` after that, in a write either;
+  A full slice of a local array is a move too in `return buf[:]` and in a struct literal for a new local, `r := reader{b: buf[:]}`, if nothing names `buf` after that, in a write either.
+  A part of a local array, `st := buf[:n]`, is a move to a new local if nothing names `buf` after that and the bounds do not name it. An array that `runtime.Callers` filled can be moved too.
 - a copy that is not written: neither name is written while both are used. `b := a; return a[0] + b[len(b)-1]` is the same in Go and in the model, because no write can be seen through the other name. The first name can be a parameter that the function does not use again (`rest := src`).
 
 A use counts if it can run after the copy: a later use in the text, a use in a later pass of a loop around the copy, and a use in a function literal.
@@ -979,7 +980,7 @@ These are errors:
 - another use of `c`: an argument, a result, a method value, a second assignment, or a use in a function literal, a `go` or a `defer` statement,
 - `err.(causer)` with no `ok`, and a case `causer` of a type switch,
 - an interface that is not declared in the package or the function, one that embeds another, and a local one that uses a local type,
-- an interface that has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`,
+- an interface that has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary` (but `interface{ Error() string }` is accepted: each error implements it),
 - a call of a method that writes its receiver or a parameter, reads an input, uses the heap, or makes the same call again,
 - a package that declares its own `error`, `bool`, `nil`, `true`, `false` or `panic`.
 
@@ -1173,7 +1174,12 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
 - **Error types of the package.** The type must be a local struct with an `Error() string` method on either receiver form, or a local named string with that method on a value receiver.
   A package-level variable can have a value of such a type (`var ErrV error = VE{1}`), if the `Error` and `Unwrap` methods, with the functions that they call, do not use it, and if no function changes the variable (issue #1767).
   An `init` function cannot make such an error.
-  Struct fields must be integers, `bool`, `string` or `error`.
+  Struct fields must be integers, `bool`, `string`, `error`, or a pointer to an unexported slice type of `uintptr`, `uint` or `uint64` (`type stack []uintptr` and a field `*stack`, issue #1630).
+  The model has the slice behind such a pointer as a value, so nothing may write it. go2lean checks that in the whole package, also in code with no proof:
+  - the field is not exported, and `stack` is only used in `*stack` (a field, a receiver, a result of an unexported function) and for a local variable of a function that go2lean proves;
+  - that variable starts with `make`, a literal or a part of a local array, and the function returns its address, with `return &st`;
+  - code with a `*stack` reads an element or the length, ranges over it, calls a method of it, compares it with `nil`, or gives it on as a `*stack`. It does not write it, and does not give it to a call, an interface or a type parameter.
+
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.

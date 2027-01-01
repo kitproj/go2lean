@@ -700,26 +700,28 @@ type translator struct {
 	// methods (errcond.go).
 	errConds   map[*types.TypeName]bool
 	errCondWhy map[*types.TypeName]string
-	errPre     map[*types.Func]*errPre
-	imp        types.Importer         // reads the packages that the package imports, directly or not
-	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
-	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
-	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
-	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
-	fullSlices map[types.Object]bool  // the slices with no room past their length (fullslice.go)
-	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
-	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
-	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
-	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
-	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
-	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
-	urlLimit   *string                // the result of urlLimitIn, once computed
-	setGODEBUG *string                // the result of changesGODEBUG, once computed
-	pages      map[types.Object]bool  // the embedded files that HTTP handlers write (syshttppage.go)
-	httpJSON   *httpJSON              // the calls of json.Marshal in HTTP handlers (syshttpjson.go)
-	json       *jsonInfo              // the calls of encoding/json that the model has (json.go)
-	flagMut    *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
-	csv        *csvInfo               // the idioms of encoding/csv (csv.go)
+	// errSliceWhy is errSliceProblem for each slice type that it looked at.
+	errSliceWhy map[*types.TypeName]string
+	errPre      map[*types.Func]*errPre
+	imp         types.Importer         // reads the packages that the package imports, directly or not
+	nilFacts    *nilFacts              // the slices that s == nil has a model for (slicenil.go)
+	comp        map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
+	lifted      map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	jumps       *jumpInfo              // the loops made from labels and goto (jumps.go)
+	fullSlices  map[types.Object]bool  // the slices with no room past their length (fullslice.go)
+	readFields  map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
+	pools       *poolInfo              // the tables from a sync.Pool (pool.go)
+	unions      *unionSwitches         // the type switches on a type parameter (unionswitch.go)
+	asserts     *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	embedLow    *embedLowering         // the embedded structs that have a name now (embed.go)
+	stdBuild    map[string]stdBuild    // the result of stdBuilds, once computed
+	urlLimit    *string                // the result of urlLimitIn, once computed
+	setGODEBUG  *string                // the result of changesGODEBUG, once computed
+	pages       map[types.Object]bool  // the embedded files that HTTP handlers write (syshttppage.go)
+	httpJSON    *httpJSON              // the calls of json.Marshal in HTTP handlers (syshttpjson.go)
+	json        *jsonInfo              // the calls of encoding/json that the model has (json.go)
+	flagMut     *flagMutInfo           // the registrations and Parse of local flag sets that the model has (flagset.go)
+	csv         *csvInfo               // the idioms of encoding/csv (csv.go)
 	// sumsFor is the function that findSummaries looks at (keeps.go).
 	sumsFor *ast.FuncDecl
 	// unionNeeds has the instances of unionNeedsOf, once computed.
