@@ -22,8 +22,10 @@ import (
 //     its response. So the other goroutines cannot see that a read happened.
 //   - A race is between two accesses, and one is a write, which no request
 //     has. So one read and the write show it.
-//   - A request that holds a lock delays the others, and always lets go, as a
-//     section has only reads. A delay gives no new state of their memory: they
+//   - A request that holds a lock delays the others, and always lets go, as it
+//     only reads while it holds one: it never waits for a second lock (section,
+//     jsonReads). Two requests that do could be in one deadlock of the program
+//     (issue #1772). A delay gives no new state of their memory: they
 //     could have been late without it. This needs that no goroutine can tell
 //     a delay. TryLock could, and a system does not have it. Shutdown could
 //     too, as it waits for the requests, but its model can always wait for a

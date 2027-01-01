@@ -2856,6 +2856,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     The type of a field, also one of another package of the module, can have a method `MarshalJSON` of the value (`func (p Ports) MarshalJSON()`) that only computes with its copy.
     Such a method has assignments to local variables, `if`, `range` with `:=` over a slice, an array, a map or a string, `return`, calls of functions and methods of its package that are the same, `json.Marshal` of a type with no such method, functions that build text (`fmt.Sprintf` with strings, numbers and booleans, `strings.Join`), and `x = append(x, …)` for a local `var x T`.
     It has no value of a type with a method `Error`, as the handler can call this method of the error that it gets.
+    A node that locks in its `MarshalJSON` cannot have a map of nodes that lock too: two requests that each wait for a second lock can be in one deadlock with the program (issue #1772).
     A method `MarshalJSON` has exactly the signature of `json.Marshaler`: `encoding/json` ignores another one.
     Another method that `encoding/json` can call (`MarshalText`, `IsZero`), an embedded field and an interface are errors.
     A write that can happen at the same time is a race, from the registration of the server to the end of the program: also after `ListenAndServe` or `Shutdown` has returned, where Go can have no request left.
