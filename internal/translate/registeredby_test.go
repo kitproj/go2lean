@@ -39,6 +39,23 @@ type T struct{ N int }
 //lean:ensures len(b) == 1 && b[0] == 5
 func F(b []byte) { b[0] = 5; log.Print("a") }
 `
+	regRand = `package a
+
+import (
+	"crypto/rand"
+	"io"
+)
+
+//lean:may_panic
+//lean:ensures len(b) == 4
+func F() (b []byte) {
+	b = make([]byte, 4)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		return make([]byte, 4)
+	}
+	return b
+}
+`
 )
 
 // TestImporterRegisters has packages that import a and register code (issue #1432). want is a part
@@ -541,6 +558,63 @@ type r struct{}
 
 func (r) Read(b []byte) (int, error) { panic("x") }
 func main()                          { rand.Reader = r{}; a.F() }
+`,
+		}},
+		{"a range over rand.Reader", regRand, "can panic, and the model", map[string]string{
+			"m": `package main
+
+import (
+	"crypto/rand"
+	"example.com/p/a"
+	"io"
+)
+
+type r struct{}
+
+func (r) Read(b []byte) (int, error) { panic("x") }
+func main() {
+	for _, rand.Reader = range []io.Reader{r{}} {
+	}
+	a.F()
+}
+`,
+		}},
+		{"the address of rand.Reader", regRand, "can panic, and the model", map[string]string{
+			"h": `package h
+
+import (
+	"crypto/rand"
+	"io"
+)
+
+func P() *io.Reader { return &(rand.Reader) }
+`,
+			"m": `package main
+
+import (
+	"example.com/p/a"
+	"example.com/p/h"
+)
+
+type r struct{}
+
+func (r) Read(b []byte) (int, error) { panic("x") }
+func main()                          { *h.P() = r{}; a.F() }
+`,
+		}},
+		// A read registers nothing, so go2lean does not look at the package (issue #1698).
+		{"a read of rand.Reader", regRand, "", map[string]string{
+			"m": `package main
+
+import (
+	"crypto/rand"
+	"example.com/p/a"
+	"io"
+)
+
+type t struct{ r io.Reader }
+
+func main() { _ = &t{rand.Reader}; undefined(); a.F() }
 `,
 		}},
 		{"expvar", `package a

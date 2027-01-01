@@ -60,8 +60,11 @@ type depModel struct {
 	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
-	slots           map[packageSlot]string
-	sync            map[string]bool
+	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
+	// are not known.
+	ifaceParams, boxedParams map[string]bool
+	slots                    map[packageSlot]string
+	sync                     map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -302,6 +305,9 @@ type depFacts struct {
 	forgeSigs map[string]forged
 	// textBytes has each function that gives the bytes of a string (translator.textBytes).
 	textBytes map[string]bool
+	// argUses has each method with a body (translator.argUses), or anyMethod if they are not known.
+	// It is nil for a package of another module.
+	argUses map[string][]memUse
 	// givesText has each function that gives a string with shared memory (translator.givesShared),
 	// or is nil if this is not known.
 	givesText map[string]bool
@@ -346,11 +352,11 @@ type factsKey struct {
 }
 
 // findFacts gives the depFacts of the package. Of a package of another module
-// (Options.source) it does not give leaky and onlyCalls.
+// (Options.source) it does not give leaky, argUses and onlyCalls.
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true, argUses: map[string][]memUse{anyMethod: {methodUse | usedHidden}}} // not known
 		}
 	}()
 	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, givesReader: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
@@ -404,6 +410,12 @@ func (t *translator) findFacts() (d *depFacts) {
 	}
 	d.captures = t.captures()
 	d.leaky = slices.ContainsFunc(t.allMethods(), t.leaky)
+	d.argUses = map[string][]memUse{}
+	for _, m := range t.allMethods() {
+		if t.declOf(m).Body != nil {
+			d.argUses[funcKey(m)] = t.argUses(m)
+		}
+	}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		t.onlyCalls(fn, 0)
 		d.onlyCalls[funcKey(fn)] = t.callsOnly[fn]
@@ -514,6 +526,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for obj := range dt.embeddedTypes() {
 		m.embeds[typeKey(obj)] = true
 	}
+	dt.findConvs()
+	m.ifaceParams, m.boxedParams = dt.paramKeys(dt.ifaceParams), dt.paramKeys(dt.boxedParams)
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {
 		m.handOut[funcKey(fn)] = fl

@@ -2103,7 +2103,8 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 			l.dstLong, l.srcLong = l.dstLong || r.aLong, l.srcLong || r.bLong
 		}
 		for _, l := range to.leaves {
-			if !fl.holds(fl.typeAt(l.src)) {
+			// A place in an interface has no type here, and it can hold memory (#1708).
+			if ty := fl.typeAt(l.src); ty != nil && !fl.holds(ty) {
 				continue // Push of a Stack[int]
 			}
 			d := map[int]pairDest{0: {at: l.src}}

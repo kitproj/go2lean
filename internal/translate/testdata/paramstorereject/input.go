@@ -91,3 +91,39 @@ func (l *List) Set(n *Node) { l.head = n }
 
 // Literal: a function literal has no summary.
 var Literal = func(l *List, n *Node) { l.head = n }
+
+type Bytes struct{ s []int }
+
+type Cell struct{ v int }
+
+type Ptr struct{ c *Cell }
+
+type Slot struct{ x any }
+
+func setAny(v []any, s []int)          { v[0] = Bytes{s} }
+func setAt(x *any, s []int)            { *x = Bytes{s} }
+func setKey(m map[string]any, c *Cell) { m["a"] = Ptr{c} }
+func (l *Slot) set(s []int)            { l.x = Bytes{s} }
+
+// InAny: the function puts the memory in an any (issue #1708).
+func InAny(v []any, s []int) {
+	setAny(v, s)
+	s[0] = 7
+}
+
+func InAnyAt(s []int) any {
+	var x any
+	setAt(&x, s)
+	s[0] = 7
+	return x
+}
+
+func InAnyKey(m map[string]any, c *Cell) {
+	setKey(m, c)
+	c.v = 7
+}
+
+func InAnyField(l *Slot, s []int) {
+	l.set(s)
+	s[0] = 7
+}
