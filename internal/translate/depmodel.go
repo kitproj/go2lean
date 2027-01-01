@@ -60,10 +60,11 @@ type depModel struct {
 	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
-	// ifaceParams is translator.ifaceParamKeys, or nil if it is not known.
-	ifaceParams map[string]bool
-	slots       map[packageSlot]string
-	sync        map[string]bool
+	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
+	// are not known.
+	ifaceParams, boxedParams map[string]bool
+	slots                    map[packageSlot]string
+	sync                     map[string]bool
 	// impure gives, for each String and Error method of the package, why it
 	// is not pure, or "" (depPurity), by funcKey. Read it with fmtImpurity.
 	impure map[string]string
@@ -516,7 +517,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for obj := range dt.embeddedTypes() {
 		m.embeds[typeKey(obj)] = true
 	}
-	m.ifaceParams = dt.ifaceParamKeys()
+	dt.findConvs()
+	m.ifaceParams, m.boxedParams = dt.paramKeys(dt.ifaceParams), dt.paramKeys(dt.boxedParams)
 	m.handOut = map[string]flow{}
 	for fn, fl := range dt.handOut {
 		m.handOut[funcKey(fn)] = fl

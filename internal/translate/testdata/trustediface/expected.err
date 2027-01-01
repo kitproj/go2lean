@@ -1,4 +1,4 @@
-input.go:11:6: unsupported: the interface I: code that is left out of the model makes a value of it from a any, at input.go:77:14, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+input.go:11:6: unsupported: the interface I: code that is left out of the model makes a value of it from a w[int], at input.go:86:41, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
     Give the interface only such structs, or make the code translate, or use a struct with function fields.
 input.go:35:6: unsupported: the interface I in a struct or in a named type (the sum type of an interface has a case for each struct)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

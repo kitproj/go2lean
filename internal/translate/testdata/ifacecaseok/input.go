@@ -108,3 +108,13 @@ func Generic() int {
 	}
 	return F(same[D](ds[0]))
 }
+
+func id[P any](p P) P { return p }
+
+// A pointer to the interface that only the code here uses.
+func Pointer() int {
+	wait()
+	var d D = K{}
+	p := id(&d)
+	return F(*p)
+}

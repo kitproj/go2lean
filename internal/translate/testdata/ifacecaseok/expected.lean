@@ -141,4 +141,13 @@ abbrev same.spec : Prop :=
   ∀ {T : Type} [Inhabited T] (x : T),
     ⦃ True ⦄ same (T := T) x ⦃ fun _ => True ⦄
 
+/-- `func id[P any](p P) P` (input.go:112) -/
+def id {P : Type} [Inhabited P] (p : P) : GoM P := do
+  return p
+
+/-- The contract of `id`. -/
+abbrev id.spec : Prop :=
+  ∀ {P : Type} [Inhabited P] (p : P),
+    ⦃ True ⦄ id (P := P) p ⦃ fun _ => True ⦄
+
 end ifacecaseok

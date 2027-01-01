@@ -492,3 +492,174 @@ func Reflect() int {
 	reflect.ValueOf(&d).Elem().Set(reflect.ValueOf(L{1}))
 	return FReflect(d)
 }
+
+// A pointer to the interface with a name, and in generic code.
+type ptrNamed *INamedPtr
+
+type INamedPtr interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FNamedPtr(d INamedPtr) int { return d.Do() }
+
+func NamedPtr() int {
+	wait()
+	var d INamedPtr
+	errors.As(error(L{1}), ptrNamed(&d))
+	return FNamedPtr(d)
+}
+
+func as[P any](p P) { errors.As(error(L{1}), p) }
+
+func asNew[T any]() T {
+	var d T
+	as(&d)
+	return d
+}
+
+type IBoxedPtr interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FBoxedPtr(d IBoxedPtr) int { return d.Do() }
+
+func BoxedPtr() int {
+	wait()
+	var d IBoxedPtr
+	as(&d)
+	return FBoxedPtr(d)
+}
+
+type IBoxedNew interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FBoxedNew(d IBoxedNew) int { return d.Do() }
+
+func BoxedNew() int {
+	wait()
+	return FBoxedNew(asNew[IBoxedNew]())
+}
+
+func asCore[P ~*ICorePtr](p P) { errors.As(error(L{1}), p) }
+
+type ICorePtr interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCorePtr(d ICorePtr) int { return d.Do() }
+
+func CorePtr() int {
+	wait()
+	var d ICorePtr
+	asCore(&d)
+	return FCorePtr(d)
+}
+
+// Type parameters whose constraint says what they are.
+func coreSlice[S ~[]ICoreSlice]() S { return S{L{1}} }
+
+type ICoreSlice interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreSlice(d ICoreSlice) int { return d.Do() }
+
+func CoreSlice() int {
+	wait()
+	return FCoreSlice(coreSlice[[]ICoreSlice]()[0])
+}
+
+func coreMap[M ~map[int]ICoreMap]() M { return M{1: L{1}} }
+
+type ICoreMap interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreMap(d ICoreMap) int { return d.Do() }
+
+func CoreMap() int {
+	wait()
+	return FCoreMap(coreMap[map[int]ICoreMap]()[1])
+}
+
+func coreKey[M ~map[ICoreKey]int]() M { return M{&P{}: 1} }
+
+type ICoreKey interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreKey(d ICoreKey) int { return d.Do() }
+
+func CoreKey() int {
+	wait()
+	for d := range coreKey[map[ICoreKey]int]() {
+		return FCoreKey(d)
+	}
+	return 0
+}
+
+func coreIndex[M ~map[ICoreIndex]int](m M) { m[&P{}] = 1 }
+
+type ICoreIndex interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreIndex(d ICoreIndex) int { return d.Do() }
+
+func CoreIndex() int {
+	wait()
+	m := map[ICoreIndex]int{}
+	coreIndex(m)
+	for d := range m {
+		return FCoreIndex(d)
+	}
+	return 0
+}
+
+func coreRange[S ~[]L](s S) ICoreRange {
+	var d ICoreRange
+	for _, d = range s {
+	}
+	return d
+}
+
+type ICoreRange interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreRange(d ICoreRange) int { return d.Do() }
+
+func CoreRange() int {
+	wait()
+	return FCoreRange(coreRange([]L{{1}}))
+}
+
+func coreStruct[S ~struct{ X ICoreStruct }]() S { return S{X: L{1}} }
+
+type ICoreStruct interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FCoreStruct(d ICoreStruct) int { return d.Do() }
+
+func CoreStruct() int {
+	wait()
+	return FCoreStruct(struct{ X ICoreStruct }(coreStruct[struct{ X ICoreStruct }]()).X)
+}
+
+// The pointer goes through two generic functions.
+func asFar[Q any](q Q) { as(q) }
+
+type IBoxedFar interface{ Do() int }
+
+//lean:requires d != nil
+//lean:ensures result == 1
+func FBoxedFar(d IBoxedFar) int { return d.Do() }
+
+func BoxedFar() int {
+	wait()
+	var d IBoxedFar
+	asFar(&d)
+	return FBoxedFar(d)
+}

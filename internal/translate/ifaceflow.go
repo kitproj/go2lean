@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // Values of an interface that the model has no case for (issue #1768).
@@ -78,18 +79,18 @@ func (t *translator) findConvs() {
 	}
 	t.ifaceConvs = map[*types.TypeName][]ifaceConv{}
 	t.ifaceParams = map[*types.TypeParam]bool{}
+	t.boxedParams = map[*types.TypeParam]bool{}
 	t.findIfaceConvs()
 	t.findArgConvs()
 }
 
-// ifaceParamKeys gives the type parameters of the package to which its code converts a value,
-// by typeParamKey, for the packages that import it.
-func (t *translator) ifaceParamKeys() map[string]bool {
-	t.findConvs()
+// paramKeys gives the type parameters of the package that are in set (ifaceParams or
+// boxedParams), by typeParamKey, for the packages that import it.
+func (t *translator) paramKeys(set map[*types.TypeParam]bool) map[string]bool {
 	out := map[string]bool{}
 	add := func(tps *types.TypeParamList, owner string) {
 		for i := range tps.Len() {
-			if t.ifaceParams[tps.At(i)] {
+			if set[tps.At(i)] {
 				out[typeParamKey(owner, i)] = true
 			}
 		}
@@ -143,6 +144,9 @@ func (t *translator) isCase(ty types.Type, it *types.TypeName) bool {
 	return isStruct
 }
 
+// anyType is any, which the messages write as any for each version of Go.
+var anyType = types.Universe.Lookup("any").Type()
+
 // passesArgs are the packages of the library whose generic code gives only values of a type
 // argument that it got. errors.AsType and reflect.TypeAssert make one from an interface.
 var passesArgs = map[string]bool{
@@ -150,7 +154,9 @@ var passesArgs = map[string]bool{
 }
 
 // findArgConvs adds a conversion from any for each interface of the package that is the type
-// argument of a type parameter to which generic code converts a value (ifaceParams).
+// argument of a type parameter to which generic code converts a value (ifaceParams), and for
+// each one behind a pointer that is the type argument of one that generic code converts to an
+// interface (boxedParams): as(&d), where as gives its parameter to errors.As.
 func (t *translator) findArgConvs() {
 	pairs := t.typeArgPairs()
 	// The type parameter of a method is not the one of its type.
@@ -162,38 +168,98 @@ func (t *translator) findArgConvs() {
 			}
 		}
 	})
-	made := func(a typeArgPair) bool {
+	// in tells if the type parameter of a is in own, or in the set dep of another package.
+	in := func(a typeArgPair, own map[*types.TypeParam]bool, dep func(*depModel) map[string]bool) bool {
 		p := a.tp.Obj().Pkg()
-		if t.ifaceParams[a.tp] || p == nil || p == t.pkg {
-			return t.ifaceParams[a.tp]
+		if own[a.tp] || p == nil || p == t.pkg {
+			return own[a.tp]
 		}
 		if t.isDep(p) {
-			params := t.depModelOfPkg(p).ifaceParams
+			params := dep(t.depModelOfPkg(p))
 			return params == nil || params[a.key]
 		}
 		return !passesArgs[p.Path()]
 	}
+	made := func(a typeArgPair) bool {
+		return in(a, t.ifaceParams, func(m *depModel) map[string]bool { return m.ifaceParams })
+	}
+	boxed := func(a typeArgPair) bool {
+		return in(a, t.boxedParams, func(m *depModel) map[string]bool { return m.boxedParams })
+	}
+	mark := func(set map[*types.TypeParam]bool, ty types.Type) bool {
+		tp, ok := types.Unalias(ty).(*types.TypeParam)
+		if !ok || set[tp] {
+			return false
+		}
+		set[tp] = true
+		return true
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, p := range pairs {
-			if tp, ok := types.Unalias(p.ty).(*types.TypeParam); ok && made(p) && !t.ifaceParams[tp] {
-				t.ifaceParams[tp], changed = true, true
+			if made(p) && mark(t.ifaceParams, p.ty) {
+				changed = true
+			}
+			if boxed(p) {
+				changed = mark(t.boxedParams, p.ty) || changed
+				for _, ty := range pointedIfaces(p.ty) {
+					changed = mark(t.ifaceParams, ty) || changed
+				}
 			}
 		}
 	}
-	for _, p := range pairs {
-		if it := ifaceName(p.ty); it != nil && t.closedName(it) && made(p) {
-			t.ifaceConvs[it] = append(t.ifaceConvs[it], ifaceConv{types.NewInterfaceType(nil, nil), p.at})
+	add := func(ty types.Type, at ast.Node) {
+		if it := ifaceName(ty); it != nil && t.closedName(it) {
+			t.ifaceConvs[it] = append(t.ifaceConvs[it], ifaceConv{anyType, at})
 		}
 	}
+	for _, p := range pairs {
+		if made(p) {
+			add(p.ty, p.at)
+		}
+		if boxed(p) {
+			for _, ty := range pointedIfaces(p.ty) {
+				add(ty, p.at)
+			}
+		}
+	}
+}
+
+// pointedIfaces gives the interfaces and type parameters to which a value of type ty points,
+// also through more pointers, or through the types of its constraint.
+func pointedIfaces(ty types.Type) (out []types.Type) {
+	seen := map[types.Type]bool{}
+	var walk func(ty types.Type)
+	walk = func(ty types.Type) {
+		if seen[ty] {
+			return
+		}
+		seen[ty] = true
+		for _, e := range pointedTo(types.Unalias(ty)) {
+			if types.IsInterface(e) { // also a type parameter
+				out = append(out, e)
+			}
+			walk(e)
+		}
+	}
+	walk(ty)
+	return out
 }
 
 // findIfaceConvs fills ifaceConvs from the code that is not in the model: a declaration that
 // nothing with a contract uses can be left out, and the body of a //lean:trusted function is.
 //
 // A trusted function cannot give or keep a value of the interface (trustediface.go, issue #892), so
-// its conversions count only for the interfaces that a function takes that it uses.
+// its conversions count only for the interfaces that a function takes that it uses, and for the
+// interfaces whose values are converted to one that counts.
 func (t *translator) findIfaceConvs() {
+	type conv struct {
+		to    *types.TypeName
+		taken map[*types.TypeName]bool
+		ifaceConv
+	}
+	var private []conv // of trusted functions, for other interfaces
+	add := func(to *types.TypeName, c ifaceConv) { t.ifaceConvs[to] = append(t.ifaceConvs[to], c) }
 	for _, f := range t.files {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
@@ -204,18 +270,35 @@ func (t *translator) findIfaceConvs() {
 				sig, _ := t.info.Defs[d.Name].Type().(*types.Signature)
 				if docHas(d.Doc, "//lean:trusted") {
 					taken := t.ifacesTaken(d.Body)
-					t.convsIn(d.Body, sig, func(it *types.TypeName) bool { return taken[it] })
+					t.convsIn(d.Body, sig, func(to *types.TypeName, c ifaceConv) { private = append(private, conv{to, taken, c}) })
 				} else if t.scope.skippable(t.info.Defs[d.Name]) {
-					t.convsIn(d.Body, sig, nil)
+					t.convsIn(d.Body, sig, add)
 				}
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
 					if vs, ok := s.(*ast.ValueSpec); ok && d.Tok == token.VAR && t.scope.skippable(t.info.Defs[vs.Names[0]]) {
-						t.convsIn(vs, nil, nil)
+						t.convsIn(vs, nil, add)
 					}
 				}
 			}
 		}
+	}
+	from := map[*types.TypeName]bool{} // the interfaces whose values go to one that counts
+	for _, cs := range t.ifaceConvs {
+		for _, c := range cs {
+			from[ifaceName(c.from)] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		private = slices.DeleteFunc(private, func(c conv) bool {
+			if !c.taken[c.to] && !from[c.to] {
+				return false
+			}
+			add(c.to, c.ifaceConv)
+			from[ifaceName(c.from)], changed = true, true
+			return true
+		})
 	}
 }
 
@@ -230,34 +313,56 @@ func (t *translator) ifacesTaken(n ast.Node) map[*types.TypeName]bool {
 	})
 	taken, seen := map[*types.TypeName]bool{}, map[*types.Func]bool{}
 	var look func(n ast.Node)
+	params := func(sig *types.Signature) {
+		walkFlow(sig.Params(), false, func(ty types.Type, _ bool) bool {
+			if it := ifaceName(ty); it != nil {
+				taken[it] = true
+			}
+			return false
+		})
+	}
 	look = func(n ast.Node) {
 		ast.Inspect(n, func(n ast.Node) bool {
-			id, ok := n.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			fn, ok := t.info.Uses[id].(*types.Func)
-			if !ok || fn.Pkg() != t.pkg {
-				return true
-			}
-			sig := fn.Type().(*types.Signature)
-			if sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
-				return true // x.Do() runs the method that x has
-			}
-			if fd := trusted[fn.Origin()]; fd != nil {
-				if !seen[fn.Origin()] && fd.Body != nil {
-					seen[fn.Origin()] = true
-					look(fd.Body)
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				// A function value, a method of an interface, and a function of another
+				// package can run a function with a contract.
+				if _, isLit := ast.Unparen(n.Fun).(*ast.FuncLit); isLit || t.info.Types[n.Fun].IsBuiltin() || t.info.Types[n.Fun].IsType() {
+					return true // look sees the literal
 				}
-				return true
-			}
-			for _, p := range allParams(sig) {
-				walkFlow(p.Type(), false, func(ty types.Type, _ bool) bool {
-					if it := ifaceName(ty); it != nil {
-						taken[it] = true
+				if fn := t.callee(n); fn != nil && (trusted[fn.Origin()] != nil || fn.Pkg() != nil && isStdPath(fn.Pkg().Path())) {
+					return true
+				}
+				for _, ty := range termsOf(t.typeOf(n.Fun)) {
+					sig, ok := ty.Underlying().(*types.Signature)
+					if !ok {
+						continue
 					}
-					return false
-				})
+					if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+						// D.Do(x) runs the method that x has.
+						if s := t.info.Selections[sel]; s != nil && s.Kind() == types.MethodExpr && types.IsInterface(s.Recv()) {
+							sig = s.Obj().Type().(*types.Signature)
+						}
+					}
+					params(sig)
+				}
+			case *ast.Ident:
+				fn, ok := t.info.Uses[n].(*types.Func)
+				if !ok || fn.Pkg() != t.pkg {
+					return true
+				}
+				if fd := trusted[fn.Origin()]; fd != nil {
+					if !seen[fn.Origin()] && fd.Body != nil {
+						seen[fn.Origin()] = true
+						look(fd.Body)
+					}
+					return true
+				}
+				sig := fn.Type().(*types.Signature)
+				params(sig)
+				if r := sig.Recv(); r != nil && !types.IsInterface(r.Type()) {
+					params(types.NewSignatureType(nil, nil, nil, types.NewTuple(r), nil, false))
+				}
 			}
 			return true
 		})
@@ -267,8 +372,8 @@ func (t *translator) ifacesTaken(n ast.Node) map[*types.TypeName]bool {
 }
 
 // convsIn adds the conversions to an interface of the package in n, which is in the body of a
-// function with the signature sig. If only is not nil, it adds those to the interfaces of only.
-func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.TypeName) bool) {
+// function with the signature sig: it gives each one to record.
+func (t *translator) convsIn(n ast.Node, sig *types.Signature, record func(to *types.TypeName, c ifaceConv)) {
 	var add func(from, to types.Type, at ast.Node)
 	add = func(from, to types.Type, at ast.Node) {
 		if from == nil || to == nil || types.Identical(from, to) {
@@ -278,20 +383,22 @@ func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.
 			t.ifaceParams[tp] = true
 			return
 		}
-		if p, ok := types.Unalias(from).(*types.Pointer); ok && types.IsInterface(to) && types.IsInterface(p.Elem()) {
-			add(types.NewInterfaceType(nil, nil), p.Elem(), at) // errors.As(err, &d), also for a type parameter
+		if types.IsInterface(to) {
+			if tp, ok := types.Unalias(from).(*types.TypeParam); ok {
+				t.boxedParams[tp] = true
+			}
+			for _, ty := range pointedIfaces(from) {
+				add(anyType, ty, at) // errors.As(err, &d), also for a type parameter
+			}
 		}
-		it := (*types.TypeName)(nil)
-		if to != nil {
-			it = ifaceName(to)
-		}
-		if it == nil || from == nil || !t.closedName(it) || only != nil && !only(it) || types.Identical(from, to) {
+		it := ifaceName(to)
+		if it == nil || !t.closedName(it) {
 			return
 		}
 		if b, ok := from.(*types.Basic); ok && b.Kind() == types.UntypedNil {
 			return
 		}
-		t.ifaceConvs[it] = append(t.ifaceConvs[it], ifaceConv{types.Default(from), at})
+		record(it, ifaceConv{types.Default(from), at})
 	}
 	// give adds the conversions of the values es to the types of the places.
 	give := func(es []ast.Expr, n int, to func(i int) types.Type) {
@@ -323,7 +430,7 @@ func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			s, _ := t.info.Types[n].Type.Underlying().(*types.Signature)
-			t.convsIn(n.Body, s, only)
+			t.convsIn(n.Body, s, record)
 			return false
 		case *ast.ReturnStmt:
 			if sig != nil {
@@ -348,22 +455,28 @@ func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.
 			if n.Tok != token.ASSIGN {
 				return true
 			}
-			k, v := rangeTypes(t.typeOf(n.X))
-			if n.Key != nil {
-				add(k, place(n.Key), n.Key)
-			}
-			if n.Value != nil {
-				add(v, place(n.Value), n.Value)
+			for _, ty := range termsOf(types.Unalias(t.typeOf(n.X))) {
+				k, v := rangeTypes(ty)
+				if n.Key != nil {
+					add(k, place(n.Key), n.Key)
+				}
+				if n.Value != nil {
+					add(v, place(n.Value), n.Value)
+				}
 			}
 		case *ast.SendStmt:
-			for _, ty := range termsOf(t.typeOf(n.Chan)) {
+			for _, ty := range termsOf(types.Unalias(t.typeOf(n.Chan))) {
 				if c, ok := ty.Underlying().(*types.Chan); ok {
 					add(t.info.Types[n.Value].Type, c.Elem(), n.Value)
 				}
 			}
 		case *ast.IndexExpr:
-			if m, ok := t.typeOfAny(n.X).(*types.Map); ok {
-				add(t.info.Types[n.Index].Type, m.Key(), n.Index)
+			if ty := t.info.Types[n.X].Type; ty != nil {
+				for _, ty := range termsOf(types.Unalias(ty)) {
+					if m, ok := ty.Underlying().(*types.Map); ok {
+						add(t.info.Types[n.Index].Type, m.Key(), n.Index)
+					}
+				}
 			}
 		case *ast.CompositeLit:
 			t.literalConvs(n, add)
@@ -420,20 +533,20 @@ func (t *translator) convsIn(n ast.Node, sig *types.Signature, only func(*types.
 	})
 }
 
-// typeOfAny is the underlying type of an expression, or nil.
-func (t *translator) typeOfAny(e ast.Expr) types.Type {
-	if ty := t.info.Types[e].Type; ty != nil {
-		return ty.Underlying()
-	}
-	return nil
-}
-
 // literalConvs calls add for each value in a composite literal.
 func (t *translator) literalConvs(c *ast.CompositeLit, add func(from, to types.Type, at ast.Node)) {
-	ty := t.typeOfAny(c)
-	if p, ok := ty.(*types.Pointer); ok {
-		ty = p.Elem().Underlying() // &T{} written as {} in a slice of *T
+	for _, ty := range termsOf(types.Unalias(t.typeOf(c))) {
+		if p, ok := ty.Underlying().(*types.Pointer); ok {
+			ty = p.Elem() // &T{} written as {} in a slice of *T
+		}
+		for _, ty := range termsOf(types.Unalias(ty)) {
+			t.literalConvsOf(c, ty.Underlying(), add)
+		}
 	}
+}
+
+// literalConvsOf is literalConvs for a literal with the underlying type ty.
+func (t *translator) literalConvsOf(c *ast.CompositeLit, ty types.Type, add func(from, to types.Type, at ast.Node)) {
 	for i, e := range c.Elts {
 		kv, hasKey := e.(*ast.KeyValueExpr)
 		if hasKey {
@@ -444,8 +557,10 @@ func (t *translator) literalConvs(c *ast.CompositeLit, add func(from, to types.T
 		case *types.Struct:
 			if hasKey {
 				if id, ok := kv.Key.(*ast.Ident); ok {
-					if v, ok := t.info.Uses[id].(*types.Var); ok {
-						to = v.Type()
+					for f := range u.Fields() {
+						if f.Name() == id.Name {
+							to = f.Type()
+						}
 					}
 				}
 			} else if i < u.NumFields() {

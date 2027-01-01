@@ -68,3 +68,25 @@ input.go:470:6: unsupported: the interface IAs: code that is left out of the mod
     Give the interface only such structs, or make the code translate, or use a struct with function fields.
 input.go:483:6: unsupported: the interface IReflect: code that is left out of the model makes a value of it from a any, at input.go:492:18, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
     Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:499:6: unsupported: the interface INamedPtr: code that is left out of the model makes a value of it from a any, at input.go:508:25, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:520:6: unsupported: the interface IBoxedPtr: code that is left out of the model makes a value of it from a any, at input.go:529:2, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:533:6: unsupported: the interface IBoxedNew: code that is left out of the model makes a value of it from a any, at input.go:541:19, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:546:6: unsupported: the interface ICorePtr: code that is left out of the model makes a value of it from a any, at input.go:544:57, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:562:6: unsupported: the interface ICoreSlice: code that is left out of the model makes a value of it from a L, at input.go:560:48, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:575:6: unsupported: the interface ICoreMap: code that is left out of the model makes a value of it from a L, at input.go:573:53, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:588:6: unsupported: the interface ICoreKey: code that is left out of the model makes a value of it from a *P, at input.go:586:50, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:604:6: unsupported: the interface ICoreIndex: code that is left out of the model makes a value of it from a *P, at input.go:602:48, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:627:6: unsupported: the interface ICoreRange: code that is left out of the model makes a value of it from a L, at input.go:622:9, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:640:6: unsupported: the interface ICoreStruct: code that is left out of the model makes a value of it from a L, at input.go:638:63, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
+input.go:654:6: unsupported: the interface IBoxedFar: code that is left out of the model makes a value of it from a any, at input.go:663:2, and the model has a case only for the struct types of the package that implement it with value receivers (issue #1768)
+    Give the interface only such structs, or make the code translate, or use a struct with function fields.
