@@ -88,7 +88,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `os.Getenv`, `flag.String`, `flag.Int`, `flag.Bool`, `time.Now`, `os.Stdin`, `os.Stdout`, `os.Stderr` | Inputs that the model does not know (opaque values; `time.Now` has a new value at each call, see "The world of the inputs"). |
 | `runtime.FuncForPC(pc)`, `f.Name()`, `f.FileLine(pc)` | A fresh optional handle with opaque metadata, for direct observations only. |
 | `runtime.Callers(skip, pc)` | Writes an unknown prefix of return addresses to a writable slice and returns the number written. |
-| `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
+| `os.Open`, `os.Create`, `os.OpenFile`, `os.ReadFile`, `os.WriteFile`, `os.Stat` (`fi.Name()`, `fi.Size()`, `fi.IsDir()`, `fi.ModTime()` on a fresh local), `os.Chdir`, `os.Chmod` (with a constant mode), `os.Remove`, `os.RemoveAll`, `os.Mkdir`, `os.MkdirAll`, `os.MkdirTemp`, `os.Getwd`, `os.Getuid`, `os.Getgid`, `filepath.Glob`, `exec.LookPath`, `debug.Stack`, `f.Close()`, `f.Sync()`, `f.Read(p)`, `f.WriteString(s)`, `io.WriteString(w, s)`, `io.ReadAll(r)` | Files: the data and the errors are inputs that the model does not know (opaque), and what is written is not in the model. `f.Read(p)` gives `p` back with new bytes. See "Files, the environment, flags, loggers and sync.Once" below. |
 | `os.Args`, `os.LookupEnv`, `syscall.Getenv`, `runtime.NumCPU`, `runtime.Version`, `os.Setenv`, `os.Unsetenv`, `os.Environ`, `flag.Args`, `flag.Arg`, `flag.NArg`, `flag.Duration`, `flag.StringVar`, `flag.IntVar`, `flag.BoolVar`, `flag.DurationVar` | The environment, the flags, the number of processors and the version of Go, as inputs (opaque values, the same for the whole run). A proof does not know that `runtime.NumCPU()` is positive. `flag.StringVar(&x, …)` and the others change the variable `x`. |
 | `flag.NewFlagSet`, `FlagSet.IntVar`, `BoolVar`, `StringVar`, bounded `Var`, `Parse`, `FlagSet.Name`, `Parsed`, `NFlag`, `NArg`, `Arg`, `Args`, `Lookup` nil tests and metadata | A read-only snapshot, and the registration and `Parse` of a local `ContinueOnError` set in one idiom. See “Local flag sets” below. |
 | `log.New`, `log.Default`, `log.SetFlags`, `log.SetPrefix`, `log.SetOutput`; the methods of a `*log.Logger`: `Print`, `Printf`, `Println`, `Fatal`, `Fatalf`, `Fatalln`, `Panic`, `Panicf`, `Panicln`, `SetFlags`, `SetPrefix`, `SetOutput`; `log.Panic`, `log.Panicf`, `log.Panicln` | Each output call of a logger is a fresh outcome in `GoIO`: the writer can panic in `Write`, even before `Fatal*` exits or `Panic*` panics, so the contract needs `//lean:may_panic` (issues #462, #606). The text is not in the model. |
@@ -855,6 +855,8 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   A directory or a package with such a name is another thing, because its namespace would hide the library:
   `Exec`, `Strconv`, `Io` or `List` in the path of a package gets a trailing `_` in the namespace (`foo/Exec` is `foo.Exec_`).
   A proof that names such a function writes the prime (`get'.spec`); contracts name the Go name as before.
+  `true` and `false` are in the list too, as Go lets a program declare them (issue #1831).
+  A field with the name `Err`, `get`, `set`, `modify`, `max`, `min` or `done` keeps its name.
   A parameter or a local with the name of a binder that the translator makes in a write through a pointer or a slice element (`s0`, `s1`, ...) gets a suffix (`s0_1`), as any other name that is used twice.
   `TestLeanReservedNames` finds each name that the models of this repository write without a qualifier and that Lean reads as a name of the library, and fails if it is not in the list.
 - **Methods** have the name `T.M` and the receiver as the first parameter.
@@ -949,7 +951,10 @@ Each place where Go can see the field that is left out is an error:
 - the struct as a type argument, and a value of a generic type that has the struct as one, as a field of type `box[S]`: code that does not use this field is no error;
 - a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
 - a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
-- a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.
+- a package-level variable of the struct that changes, and a `//lean:heap` node with one in it.
+
+A `//lean:system` program can use the struct.
+Its model has the fields from the Go types and does not use this structure, and it has an error of its own at each place that reads, writes, copies or compares the field (issue #1853).
 
 The same is true for each type that has such a struct in it, and for an interface with an implementation that has one.
 
@@ -1404,6 +1409,7 @@ A loop must end: a `range` over a slice, an array, a string, a map or an integer
 A recursion is not pure: a method that calls itself, directly, through another function or through an interface method, or through fmt (a `String` that prints its receiver, `fmt.Sprintf("%v", c)` in `c.String()`, or a field, an element or a wrapped value of its own type, which can be a cycle).
 In Go such a recursion that does not end is a fatal stack overflow, which fmt does not recover, and the model of the print call returns.
 The one recursion that is pure: an `Error` method that does not assign its receiver and that prints, or calls `Error` of, an `error` field of it (`fmt.Sprintf("key %q: %v", e.Key, e.Err)`, `e.Err.Error()`), through `Error` methods alone.
+For a print, the format is a constant with one verb for each argument, and the verb of the error is `%v`, `%s`, `%q` (or `%w` in `fmt.Errorf`) with no `#`: with `%d` or `%#v`, fmt prints the fields of the error, and calls a `Format` or a `GoString` in them (issue #1836).
 Each such call goes to an error inside the one before, and the errors of the model are finite trees: a pointer as an error is only `&T{…}`, so code in the subset cannot make an error that wraps itself.
 (Code outside the subset can, and an error that wraps itself is not a value of the model.)
 A finite tree can still be deep: an error wrapped a few million times (or nested `errors.Join`) overflows the stack when it is printed, in Go, and that fatal error is not detected; see below.
@@ -1557,6 +1563,7 @@ A `for` loop needs a `//lean:decreases` line, but go2lean supplies the measure o
 | `for …; i > e; i--` | `i - e` |
 | `for …; i >= e; i--` | `i - e + 1` |
 
+The condition can also have more parts (`i < e && x[i] != 0`), and `i++` can be a statement of the body, if the loop has no post statement and its body has no `continue` and no `goto`.
 Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
 Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
 A write of an element (`x[i] = 0`) does not change `len(x)`.
@@ -1845,6 +1852,12 @@ These models are in `lean/Go2Lean/Sys.lean`.
     `os.Open`, `os.Create` and `os.OpenFile` give a `*os.File` (never nil in the model: in Go it is nil if the error is not) and an error.
     The error, the bytes of `os.ReadFile(name)` and `io.ReadAll(r)`, and the result of `os.Stat` are `opaque` values that a proof cannot use: the specs say only that the call does not panic.
     They are the values that Go gives for a file that does not exist (an error, no bytes), so a program that reads a name that no file has gives the same result in Go and in the model.
+    Use `fi.ModTime()` on a fresh local from `fi, err := os.Stat(path)` after checking for success.
+    A failed lookup gives a nil interface and the method panics.
+    The proof rule requires a successful lookup even with `//lean:may_panic`.
+    The result is the modification time in that snapshot, with the [UTC assumption](#time) of the time model.
+    A direct `defer fi.ModTime()` or defer of another `FileInfo` method is rejected because a nil receiver panics at registration (#1838).
+    All uses of `fi` must be direct calls of `Name`, `Size`, `IsDir` or `ModTime` outside function literals.
     The flags and the permissions of `os.OpenFile`, `os.Mkdir`, `os.MkdirAll` and `os.WriteFile` must be constants (they are not in the model).
     `f.Close()`, `f.Sync()`, `os.Remove`, `os.WriteFile` and the other functions that give only an error give an opaque error that the program can test (`if err != nil`).
     A call of `f.Write`, `f.WriteString` and `io.WriteString` is a statement (see "Output") because Go gives a count and an error that the model does not have.

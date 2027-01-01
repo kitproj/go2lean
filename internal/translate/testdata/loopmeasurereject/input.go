@@ -143,3 +143,70 @@ func MapLen(m map[int]int) {
 		m[i] = 1
 	}
 }
+
+// A continue goes around the step.
+func Continue(x []int) {
+	i := 0
+	for i < len(x) {
+		if x[i] == 0 {
+			continue
+		}
+		i++
+	}
+}
+
+// Not each pass has the step.
+func Sometimes(x []int) {
+	i := 0
+	for i < len(x) {
+		if x[i] == 0 {
+			i++
+		}
+	}
+}
+
+// Two steps can go past the largest int.
+func Twice(x []int) {
+	i := 0
+	for i < len(x) {
+		i++
+		i++
+	}
+}
+
+func TwiceWithPost(x []int) {
+	for i := 0; i < len(x); i++ {
+		i++
+	}
+}
+
+// The step has a variable of its own.
+func Inner(n int) {
+	i := 0
+	for i < n {
+		i := 0
+		i++
+	}
+}
+
+// Or is not and.
+func Or(n int, ok bool) {
+	for i := 0; i < n || ok; i++ {
+	}
+}
+
+func WrongWay(n int) {
+	i := 0
+	for i < n {
+		i--
+	}
+}
+
+// The step is not the last change of i.
+func After(n int) {
+	i := 0
+	for i < n {
+		i++
+		i = 0
+	}
+}
