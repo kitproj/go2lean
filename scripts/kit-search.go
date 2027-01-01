@@ -15,7 +15,8 @@
 //
 //	go run ./scripts/kit-search.go [-jobs n] [-src dir] [variant...]
 //
-// Build the library first (cd lean && lake build); make kit-search does. It needs
+// Build the library first (cd lean && lake build); make kit-search does. It also sets
+// GOTOOLCHAIN: this needs the Go version of Kit, or a newer one. It needs
 // six to fifteen minutes for all variants with -jobs 3, and about 2 GB for each job.
 package main
 
@@ -259,7 +260,9 @@ func mainErr() error {
 		if flag.NArg() > 0 && !slices.Contains(flag.Args(), v.name) {
 			continue
 		}
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			slots <- true
 			defer func() { <-slots }()
 			got, err := searchOne(*src, work, root, v.name, v.edits)
@@ -275,7 +278,7 @@ func mainErr() error {
 			default:
 				fmt.Printf("%s: ok: %s\n", v.name, got)
 			}
-		})
+		}()
 	}
 	wg.Wait()
 	if failed > 0 {

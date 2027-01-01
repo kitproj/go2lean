@@ -4,7 +4,7 @@
 
 ```sh
 make kit-search                              # all five programs
-go run ./scripts/kit-search.go quiet         # one of them (build lean/ first)
+go run ./scripts/kit-search.go quiet         # one of them (build lean/ first, with Go 1.26 or newer)
 ```
 
 It runs every night, and fails if a result or a number of states is not the one in [expected.txt](expected.txt). go2lean is the commit that you run it from.
