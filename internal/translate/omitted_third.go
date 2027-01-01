@@ -521,7 +521,8 @@ func (t *translator) hidesInCall(b *bodyFlow, c *ast.CallExpr, into func(ty type
 // code has and that can keep another argument. The library keeps a node only there: maps.Copy(m, x),
 // l.PushBack(x), errors.As(x, &v), slices.IndexFunc(s, h.Keep), heap.Push(h.Queue, x).
 func (t *translator) stdOpens(b *bodyFlow, c *ast.CallExpr, fn *types.Func, recv ast.Expr) bool {
-	if recv != nil && !b.ownMemory(recv) && !b.ownLibValue(recv) && !stdOnlyReads(fn) {
+	// ownMemory does not know what a *log.Logger has.
+	if recv != nil && (!holdsVisible(t.typeOf(recv)) && !b.ownPlace(recv) || !b.ownMemory(recv)) && !b.ownLibValue(recv) && !stdOnlyReads(fn) {
 		ty := t.typeOf(recv)
 		if n := namedOf(ty); n != nil && n.Obj().Pkg() != nil && isStdPath(n.Obj().Pkg().Path()) && !types.IsInterface(n) && stdTakesAny(n) || t.hidesNodeIn(ty) {
 			return true

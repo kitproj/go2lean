@@ -148,6 +148,8 @@ func TestThirdPackage(t *testing.T) {
 		{"string: a setter in a variable", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; f := log.SetPrefix; f(mk(b)); k.Pull(); return k.F(b) }", "", "", true},
 		{"string: ok a setter with a constant", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; log.SetPrefix(\"x\"); println(mk(b)); k.Pull(); return k.F(b) }", "", "", false},
 		{"node: ok a logger of h", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; h.L.Println(x); h.Do(); k.Set(x); return k.Two(x, y) }", "var L = log.New(nil, \"\", 0)\n\nfunc Do() { _ = reflect.TypeOf(1) }", "", false},
+		{"node: a writer for a logger of h", thirdNodes, "type g struct{ x, y *k.Node }\n\nfunc (g g) Get() any { return []any{g.x, g.y} }\n\nfunc (g g) Write([]byte) (int, error) { return 0, nil }\n\nfunc T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; h.L.SetOutput(g{x, y}); h.Do(); k.Set(x); return k.Two(x, y) }", "var L = log.New(nil, \"\", 0)\n\nfunc Do() { s := L.Writer().(interface{ Get() any }).Get().([]any); reflect.ValueOf(s[0]).Elem().Set(reflect.ValueOf(s[1]).Elem()) }", "", true},
+		{"node: a function variable for slices.IndexFunc", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; f := h.F; slices.IndexFunc([]any{x, y}, f); h.Do(); k.Set(x); return k.Two(x, y) }", "var A, B any\n\nvar F = func(x any) bool { A, B = B, x; return false }\n\nfunc Do() { reflect.ValueOf(A).Elem().Set(reflect.ValueOf(B).Elem()) }", "", true},
 		{"node: a local list in h", thirdNodes, "func T() byte { x, y := &k.Node{}, &k.Node{B: []byte{0}}; l := list.New(); h.L = l; l.PushBack(x); l.PushBack(y); h.Do(); k.Set(x); return k.Two(x, y) }", "var L *list.List\n\nfunc Do() { reflect.ValueOf(L.Front().Value).Elem().Set(reflect.ValueOf(L.Back().Value).Elem()) }", "", true},
 		{"string: two importers and two packages", indirectText, "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; x.Put(mk(b)); app2.Pull(); return k.F(b) }\npackage app2\nfunc Pull() { k.SetS(h.Get()) }", "func Get() string { return x.Get() }", "var cur string\n\nfunc Put(s string) { cur = s }\n\nfunc Get() string { return cur }", true},
 		{"string: ok log.Println", indirectText + "\nfunc Pull() { SetS(log.Prefix()) }\n", "func mk(b []byte) string { return unsafe.String(&b[0], len(b)) }\n\nfunc T() bool { b := []byte{5}; log.Println(len(mk(b))); k.Pull(); return k.F(b) }", "", "", false},
@@ -181,7 +183,7 @@ func TestThirdPackage(t *testing.T) {
 			add("h", tc.h)
 			add("x", tc.x)
 			_, err := Dir(filepath.Join(writeFiles(t, files), "k"), Options{})
-			if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1775|1532|1434|1535|723)\)`).MatchString(err.Error()) {
+if tc.bad != (err != nil) || err != nil && !regexp.MustCompile(`issue #(1775|1532|1434|1535|723)\)`).MatchString(err.Error()) {
 				t.Errorf("error = %v, want an error: %v", err, tc.bad)
 			}
 		})
