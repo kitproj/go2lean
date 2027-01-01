@@ -293,6 +293,8 @@ Still to do:
 
   - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
 
+  - `errors.Is` in a function of another package, which does not run an `Unwrap` method of your package. We have not got a false proof from this one yet ([#1679](https://github.com/kitproj/go2lean/issues/1679))
+
 ### Functions as values
 
 Supported:
@@ -320,6 +322,10 @@ Still to do:
 - a sort with a less or cmp function (or a use of a function that sorts with one) is an error in a `//lean:may_panic` function, because the model calls the function on each pair of elements ([the rules](docs/subset.md#function-values))
 
 - `iter.Seq` as a type and an iterator that you write, `slices.Chunk`, `strings.Lines`, and the rest of [#45](https://github.com/kitproj/go2lean/issues/45)
+
+- known cases where a proof can be false:
+
+  - a stable sort with a less function that is not an order ([#1743](https://github.com/kitproj/go2lean/issues/1743))
 
 ### Pointers and shared state
 
@@ -380,6 +386,12 @@ Still to do:
   - a function that the model leaves out and that keeps its argument in a node of another package ([#1532](https://github.com/kitproj/go2lean/issues/1532))
 
   - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
+
+  - the initial value of a package-level variable, when it gives a node or a string memory that has a second name ([#1752](https://github.com/kitproj/go2lean/issues/1752))
+
+  - a `range` over a slice or a map of a node, when the body writes it through another name or in a function that it calls ([#1754](https://github.com/kitproj/go2lean/issues/1754))
+
+  - a conversion between pointers to two node types, in code that the model leaves out ([#1730](https://github.com/kitproj/go2lean/issues/1730))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
