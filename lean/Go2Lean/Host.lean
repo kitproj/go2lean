@@ -85,10 +85,10 @@ theorem runtimeFuncForPC_run (pc : UInt64) (w : World) :
 
 /-- Go `(*runtime.Func).Name` returns the empty string on nil. -/
 def runtimeFuncName (f : Option RuntimeFunc) : GoM GoString :=
-  pure ((f.map RuntimeFunc.name).getD default)
+  pure ((f.map RuntimeFunc.name).getD (.ofString ""))
 
 @[spec] theorem runtimeFuncName_spec (f : Option RuntimeFunc) :
-    ⦃ True ⦄ runtimeFuncName f ⦃ fun r => r = (f.map RuntimeFunc.name).getD default ⦄ := by
+    ⦃ True ⦄ runtimeFuncName f ⦃ fun r => r = (f.map RuntimeFunc.name).getD (.ofString "") ⦄ := by
   vcgen [runtimeFuncName]
 
 /-- Go `(*runtime.Func).FileLine` dereferences its receiver even for an invalid PC. -/
