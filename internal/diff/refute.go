@@ -162,6 +162,9 @@ func Refute(dir, name string, args []string, leanDir string, cells ...string) (*
 	if sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0 {
 		return nil, fmt.Errorf("%s is generic: go2lean refute takes a function with no type parameters", name)
 	}
+	if why := depTypeWhy(*fn); why != "" {
+		return nil, fmt.Errorf("%s: %s", name, why)
+	}
 	// The initial heap: the nodes that the pointer arguments reach. A
 	// function whose contract reads the heap runs from it too, from the empty
 	// one when it has no pointer argument.

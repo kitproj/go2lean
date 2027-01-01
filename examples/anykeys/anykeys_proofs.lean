@@ -42,4 +42,9 @@ theorem Use.correct : Use.spec := by
   go_verify [Use]
 go_spec Use.correct
 
+theorem Port.correct : Port.spec := by
+  intro m
+  go_verify [Port]
+go_spec Port.correct
+
 end examples.anykeys

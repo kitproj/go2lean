@@ -7,6 +7,7 @@ description of the machine (#1475). They continue `Os.lean`.
 |---|---|
 | `filepath.Glob(pattern)` | `Std.filepathGlob` |
 | `exec.LookPath(file)` | `Std.execLookPath` |
+| `runtime.Callers(skip, pc)` | `Std.runtimeCallers` |
 | `debug.Stack()` | `Std.debugStack` |
 | `os.Chmod(name, mode)`, `os.RemoveAll(path)` | `Std.osChmod`, `osRemoveAll` |
 | `os.MkdirTemp(dir, pattern)` | `Std.osMkdirTemp` |
@@ -25,6 +26,7 @@ environment does. A proof does not know the value, not even that the number of
 processors is positive.
 -/
 import Go2Lean.Os
+import Go2Lean.Sub
 
 open Std.WP
 
@@ -37,6 +39,11 @@ opaque globNames : Nat → GoString → Slice GoString := fun k _ => placeholder
 
 /-- The path of a program at a tick. -/
 opaque lookPathText : Nat → GoString → GoString := fun k _ => placeholderAt "lookPathText" k fun _ => default
+
+/-- Return PCs available after skipping frames at this call. The model
+makes no assumptions about addresses, inlining or stack depth. -/
+opaque callerPCs : Nat → GoInt → Slice UInt64 :=
+  fun k _ => placeholderAt "callerPCs" k fun _ => default
 
 /-- The text of the stack of the goroutine at a tick. -/
 opaque stackText : Nat → Slice UInt8 := fun k => placeholderAt "stackText" k fun _ => default
@@ -80,6 +87,47 @@ theorem execLookPath_run (w : World) (file : GoString) :
 @[spec] theorem execLookPath_spec (file : GoString) :
     ⦃ fun _ => True ⦄ execLookPath file ⦃ fun _ _ => True ⦄ := by
   vcgen [execLookPath, World.fresh]
+
+/-- Go `runtime.Callers(skip, pc)`. Status: havoc for the stack, exact
+prefix write and result count for the supplied PCs. A zero-length buffer
+always gives zero.
+[Go 1.24.11, runtime/traceback.go](https://github.com/golang/go/blob/go1.24.11/src/runtime/traceback.go#L620-L653) -/
+def runtimeCallers (skip : GoInt) (pc : Slice UInt64) : GoIO (GoInt × Slice UInt64) := do
+  let src := callerPCs (← World.fresh) skip
+  let r ← pc.copyInto src
+  return r
+
+theorem runtimeCallers_run (skip : GoInt) (pc : Slice UInt64) (w : World) :
+    (runtimeCallers skip pc).run w =
+      (do
+        let r ← pc.copyInto (callerPCs w.tick skip)
+        pure (r, {tick := w.tick + 1})) := rfl
+
+@[spec] theorem runtimeCallers_spec (skip : GoInt) (pc : Slice UInt64) :
+    ⦃ fun _ => True ⦄ runtimeCallers skip pc
+    ⦃ fun r _ => 0 ≤ r.1.toInt ∧ r.1.toInt ≤ (pc.size : Int) ∧ r.2.size = pc.size ∧
+      ∀ i : Nat, r.1.toInt ≤ (i : Int) → i < pc.size → r.2.at! i = pc.at! i ⦄ := by
+  vcgen [runtimeCallers, World.fresh]
+  case vc1 =>
+    rename_i h
+    rw [h.2.1]
+    exact Int.natCast_nonneg _
+  case vc2 =>
+    rename_i h
+    rw [h.2.1]
+    exact Int.ofNat_le.mpr (Nat.min_le_left _ _)
+  case vc3 =>
+    rename_i h
+    exact h.1
+  case vc4 =>
+    rename_i h i hn hi
+    rw [h.2.1] at hn
+    have bound := Int.ofNat_le.mp hn
+    rw [h.2.2 i hi]
+    split
+    · rename_i hs
+      exact False.elim (Nat.not_lt_of_ge bound (Nat.lt_min.mpr ⟨hi, hs⟩))
+    · rfl
 
 /-- Go `debug.Stack()`. Status: havoc. The addresses and the lines of the text
 can differ for two calls.
