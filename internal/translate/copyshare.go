@@ -1114,7 +1114,11 @@ func (sc *sharedCopies) checkRanges(writes []writeAt, seen map[token.Position]bo
 // r at the index of the pass, or a field of it: x[i] or x[i].f, with x the
 // range expression and i the key of r, which the body does not change.
 func (sc *sharedCopies) thisElem(r *ast.RangeStmt, e ast.Expr) bool {
-	t := sc.lc.f.t
+	return sc.lc.f.t.rangeElem(r, e)
+}
+
+// rangeElem is thisElem.
+func (t *translator) rangeElem(r *ast.RangeStmt, e ast.Expr) bool {
 	key, ok := r.Key.(*ast.Ident)
 	if !ok || key.Name == "_" {
 		return false
