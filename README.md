@@ -605,6 +605,8 @@ Supported:
 
 - a package-level variable that another package of the module writes is not a constant of the model, and `gen` names the exported variables that a model takes as constants
 
+- a struct with another field that does not translate: the model has the other fields, and the code that can see that one is an error ([the rules](docs/subset.md#a-field-with-no-model))
+
 - an [`any`](docs/subset.md#any-and-type-assertions) that a function of another package takes or gives, also with a value of a type of another package in it, or in a field of a struct
 
 - `fmt` can print a type of another package if go2lean finds, in that package, that its `String` or `Error` method is [pure](docs/subset.md)
@@ -613,7 +615,7 @@ Supported:
 
 Still to do:
 
-- the methods of a struct with one field that does not translate ([#146](https://github.com/kitproj/go2lean/issues/146))
+- a struct with an embedded field that does not translate, or with one that holds a lock, a channel or a context ([#1789](https://github.com/kitproj/go2lean/issues/1789)): the model leaves out the whole struct
 
 - an interface of another package, and an interface of the package in a field of a struct ([#751](https://github.com/kitproj/go2lean/issues/751))
 

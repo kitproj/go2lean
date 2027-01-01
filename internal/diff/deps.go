@@ -235,14 +235,24 @@ func canImport(from, path string) bool {
 	return true
 }
 
-// depTypeWhy gives the reason why the test cannot call fn: a type of another package that
-// the Lean side cannot print, or that the Go side cannot write, or "".
-func depTypeWhy(fn translate.Func) string {
+// omittedWhy gives the reason why the test cannot call fn if the model leaves out a field of a
+// struct in its parameters or results (issue #1789), or "".
+func omittedWhy(fn translate.Func) string {
 	sig := fn.Obj.Type().(*types.Signature)
 	for _, v := range append(allParams(sig), slices.Collect(sig.Results().Variables())...) {
 		if testOmitted != nil && testOmitted(v.Type()) {
 			return "the model leaves out a field of a struct in " + types.TypeString(v.Type(), messageQualifier) + ", so it does not have the whole value"
 		}
+	}
+	return ""
+}
+
+// depTypeWhy gives the reason why the test cannot call fn: a type of another package that
+// the Lean side cannot print, or that the Go side cannot write, or "".
+func depTypeWhy(fn translate.Func) string {
+	sig := fn.Obj.Type().(*types.Signature)
+	if why := omittedWhy(fn); why != "" {
+		return why
 	}
 	name := func(t types.Type) string { return types.TypeString(t, messageQualifier) }
 	for _, p := range allParams(sig) {

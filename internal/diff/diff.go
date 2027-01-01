@@ -308,6 +308,9 @@ func makeCalls(res *translate.Result, opts Options, only string) (calls []call, 
 			if why := skipReason(fn); why != "" {
 				reasons[fn.Name] = "the test cannot make a heap for its pointers: " + why
 			}
+			if why := omittedWhy(fn); why != "" {
+				reasons[fn.Name] = why
+			}
 			continue
 		}
 		if printsNoErrorText(fn) {

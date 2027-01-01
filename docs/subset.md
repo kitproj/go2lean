@@ -913,6 +913,35 @@ This holds for `==` and `!=`, for slices with elements of an integer, boolean or
 It is an error in the same places as `s == nil`, and in each contract.
 All other comparisons of addresses of elements are errors.
 
+## A field with no model
+
+A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself).
+The model of the struct then has the other fields (issue #1789).
+`gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
+
+The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
+A contract can name the other fields.
+
+Each place where Go can see the field that is left out is an error:
+
+- the field by its name, a literal with no keys, and a contract that names it;
+- `==` and `!=` of two values of the struct, a `switch` on one, and a map with such a key. Also in a contract;
+- a value of the struct as an interface (`any`, `error`, an argument of `fmt`), also behind a pointer, a slice or a map, and a type assertion to the struct;
+- the struct as a type argument;
+- a value of the struct as an argument, a receiver or a result of a `//lean:trusted` function, a function value, a method of an interface, or a function of the standard library or of another module. The model has that code only as a function of its arguments, and the field is not one of them;
+- a `//lean:def` function that gets or gives one, and a call in a contract with one, other than `old` and `len`;
+- a package-level variable of the struct that changes, a `//lean:heap` node with one in it, and a `//lean:system` function that uses one.
+
+The same is true for each type that has such a struct in it, and for an interface with an implementation that has one.
+
+The model leaves out the whole struct, as for a type with no model, in these cases:
+
+- the field is embedded, or its name is `_`;
+- the type of the field has a type of `sync`, `sync/atomic` or `context`, a channel, a `//lean:heap` node or an `unsafe.Pointer` in it;
+- the struct is a `//lean:heap` node, an error type, or implements an interface of the package.
+
+`run-diff` skips a function that gets or gives such a struct, and `refute` gives the reason as an error.
+
 ## Any and type assertions
 
 `any` (and `interface{}`) is `GoAny`, one type of the Lean library for all packages (`lean/Go2Lean/Any.lean`).
