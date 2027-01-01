@@ -625,6 +625,8 @@ func (d *DAG) Walk(start string, n int) map[string]bool {
   In `t.Each(func(x int) { n += x })`, go2lean makes a copy of `Each` for the literal: the models are `F_EachWith` (the copy, without the function parameter and with `n *int`) and `F_EachFunc` (the literal).
   The called function must be a function or a method of the same package that is not generic, not variadic, and has no `//lean:trusted`, `//lean:may_panic`, `//lean:on_panic`, `//lean:may_block` or `//lean:weak` line.
   If it is in another file and uses an import that the file of the call does not have, the copy has that import, unless the name means something else there.
+  A `//lean:` line of the function that names an import (`math.MaxInt64`) needs the same import in the file of the call.
+  The two files must have the same Go version (`//go:build go1.21` gives a file its own).
   It can only call the parameter, or give it to itself or to another such function.
   The copy has the `//lean:` lines of the called function, except those that name the parameter.
   The lines directly before the statement are the contract of the literal, and the ones with `callee` are about the copy, which has a proof of its own:

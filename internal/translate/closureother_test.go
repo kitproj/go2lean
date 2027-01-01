@@ -194,3 +194,54 @@ func TestOtherFileVersion(t *testing.T) {
 		}
 	}
 }
+
+// A //lean: line of the other file can name a package that the file of the call
+// does not import, or that is another one there: the call stays.
+func TestOtherFileContractImport(t *testing.T) {
+	t.Parallel()
+	const list = `package p
+
+import "math"
+
+//lean:requires n < math.MaxInt64
+func Doc(n int, f func(x int)) { f(n + 1) }
+
+func Loop(n int, f func(x int)) {
+	//lean:invariant 0 <= i && i <= math.MaxInt64
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		f(i)
+	}
+}
+
+func Big() int { return math.MaxInt64 }
+`
+	const use = `package p
+IMPORT
+//lean:ensures true
+func Count(n int) int {
+	c := 0
+	CALL(n, func(x int) { c = max(c, x) })
+	return c
+}
+
+//lean:ensures true
+func F(x float64) bool { return USE }
+`
+	for _, call := range []string{"Doc", "Loop"} {
+		for _, test := range []struct {
+			imp, use string
+			lifts    bool
+		}{
+			{"", "x > 1", false},
+			{"\nimport \"math\"\n", "math.IsNaN(x)", true},
+			{"\nimport math \"math/bits\"\n", "math.Len(3) > 1", false},
+		} {
+			text := strings.NewReplacer("IMPORT", test.imp, "CALL", call, "USE", test.use).Replace(use)
+			_, err := Sources(map[string][]byte{"list.go": []byte(list), "use.go": []byte(text)}, Options{})
+			if (err == nil) != test.lifts || err != nil && !strings.Contains(err.Error(), "a function literal that changes the variable c") {
+				t.Errorf("%s with %q: the error is %v", call, test.imp, err)
+			}
+		}
+	}
+}

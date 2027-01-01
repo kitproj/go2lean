@@ -568,6 +568,37 @@ func (x *argExpander) sameNames(n ast.Node, at token.Pos, need map[string]string
 	return ok
 }
 
+// contractImports tells if each package that a //lean: line of fd names is the
+// same one at the place at. A missing import cannot be added for a comment: Go
+// would say that it is not used.
+func (x *argExpander) contractImports(fd *ast.FuncDecl, at token.Pos) bool {
+	f := x.fileOf(fd.Pos())
+	if f.file == x.file {
+		return true
+	}
+	l := &lifter{pkg: x.pkg, info: x.info, fset: x.fset, file: f.file, src: f.src, fd: fd}
+	from, to := x.pkg.Scope().Innermost(fd.Body.Lbrace+1), x.pkg.Scope().Innermost(at)
+	for _, g := range f.file.Comments {
+		if g != fd.Doc && !within(fd.Body, g.Pos()) {
+			continue
+		}
+		for _, d := range g.List {
+			for _, n := range l.contractNames(d, nil) {
+				_, o := from.LookupParent(n.name, fd.Body.Lbrace+1)
+				p, isPkg := o.(*types.PkgName)
+				if !isPkg {
+					continue
+				}
+				_, o = to.LookupParent(n.name, at)
+				if q, ok := o.(*types.PkgName); !ok || q.Imported() != p.Imported() {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // copies adds the copy of fd, whose parameter param gets the literal, and of
 // the functions that it gives the parameter to. It tells if the parameter is
 // only called in them. busy has the functions that are not complete.
@@ -595,6 +626,9 @@ func (x *argExpander) copies(a *litArg, fd *ast.FuncDecl, param int, around map[
 	inside := func(o types.Object) bool { return within(fd, o.Pos()) }
 	if !x.sameNames(fd.Body, a.stmt.Pos(), a.imports, inside) || !x.sameNames(fd.Type, a.stmt.Pos(), a.imports, inside) ||
 		fd.Recv != nil && !x.sameNames(fd.Recv, a.stmt.Pos(), a.imports, inside) {
+		return false
+	}
+	if !x.contractImports(fd, a.stmt.Pos()) {
 		return false
 	}
 	called := map[*ast.Ident]bool{}
