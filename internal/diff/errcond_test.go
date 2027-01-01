@@ -17,11 +17,18 @@ import (
 // recover (issue #1630): the proof of each function Bad… fails, and no other.
 func TestErrCondProof(t *testing.T) {
 	t.Parallel()
+	badProofs(t, "errcondproof", 8)
+}
+
+// badProofs checks the package testdata/dir: the proof of each of its n functions
+// Bad… fails, and no other.
+func badProofs(t *testing.T, dir string, n int) {
+	t.Helper()
 	lean, err := filepath.Abs(needLean(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := translate.Dir(filepath.Join("testdata", "errcondproof"), translate.Options{})
+	res, err := translate.Dir(filepath.Join("testdata", dir), translate.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +38,8 @@ func TestErrCondProof(t *testing.T) {
 			want = append(want, f.Name)
 		}
 	}
-	if len(want) != 8 {
-		t.Fatalf("the functions with no proof are %v, want 8", want)
+	if len(want) != n {
+		t.Fatalf("the functions with no proof are %v, want %d", want, n)
 	}
 	slices.Sort(want)
 	proofs := strings.Replace(translate.ProofFile(res, ""), "import "+res.GenModule+"\n", "", 1)

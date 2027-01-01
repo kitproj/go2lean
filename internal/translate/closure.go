@@ -577,12 +577,6 @@ func (t *translator) funcValueSig(c *ast.CallExpr) *types.Signature {
 
 // funcValueCall translates a call of a function value.
 func (f *funcCtx) funcValueCall(c *ast.CallExpr, sig *types.Signature) string {
-	t := f.t
-	if len(c.Args) == 1 {
-		if tup, ok := t.info.Types[c.Args[0]].Type.(*types.Tuple); ok && tup.Len() > 1 {
-			return t.unsupported(c, "f(g()) with a multi-value g")
-		}
-	}
 	n := sig.Params().Len()
 	if _, isLit := ast.Unparen(c.Fun).(*ast.FuncLit); isLit || n > 4 {
 		// A literal is the function itself; a function of more than 4
