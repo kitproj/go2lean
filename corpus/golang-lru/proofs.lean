@@ -1,6 +1,399 @@
+/-
+Proofs of the contracts of package simplelru.
+
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
+-/
 import simplelru.simplelru_gen
+
 open Go2Lean Std.WP
+
 namespace simplelru
+
+/-- A triple with `//lean:may_panic` from the runs that end with no panic. -/
+theorem triple_run {σ α : Type} {x : HeapM σ α} {P : σ → Prop} {Q : α → σ → Prop}
+    (H : ∀ h, P h → ∀ a h', x h = Except.ok (a, h') → Q a h') : ⦃ P ⦄ x ⦃ Q; fun _ => True ⦄ := by
+  refine ⟨fun h hp => ?_⟩
+  rw [StateT.wp_apply_eq]
+  have := H h hp
+  show (wp (x h) _ _)
+  cases hx : x h with
+  | ok p => exact this p.1 p.2 hx
+  | error e => trivial
+
+theorem ok_bind {σ α β : Type} {x : HeapM σ α} {f : α → HeapM σ β} {h h' : σ} {b : β}
+    (H : (x >>= f) h = Except.ok (b, h')) : ∃ a h1, x h = Except.ok (a, h1) ∧ f a h1 = Except.ok (b, h') := by
+  change (StateT.bind x f) h = _ at H
+  unfold StateT.bind at H
+  cases hx : x h with
+  | ok p => exact ⟨p.1, p.2, rfl, by rw [hx] at H; exact H⟩
+  | error e => rw [hx] at H; exact absurd H (by intro hh; cases hh)
+
+theorem ok_load {σ α β : Type} [HasWorld σ] [HasStore σ α β] [RefTo α β] {p : Option (Ref α)} {h h' : σ} {b : β}
+    (H : (Heap.load p : HeapM σ β) h = Except.ok (b, h')) : ∃ r, p = some r ∧ b = (HasStore.store h).read r ∧ h' = h := by
+  cases p with
+  | none => exact absurd H (by intro hh; cases hh)
+  | some r => cases H; exact ⟨r, rfl, rfl, rfl⟩
+
+theorem ok_modify {σ α β : Type} [HasStore σ α β] [RefTo α β] {p : Option (Ref α)} {f : β → β} {h h' : σ} {u : Unit}
+    (H : (Heap.modify p (fun s => pure (f s)) : HeapM σ Unit) h = Except.ok (u, h')) :
+    ∃ r, p = some r ∧ h' = HasStore.setStore h ((HasStore.store h).write r (f ((HasStore.store h).read r))) := by
+  cases p with
+  | none => exact absurd H (by intro hh; cases hh)
+  | some r => cases H; exact ⟨r, rfl, rfl⟩
+variable {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V]
+
+theorem ok_pure {σ α : Type} {a b : α} {h h' : σ} (H : (pure a : HeapM σ α) h = Except.ok (b, h')) : b = a ∧ h' = h := by
+  cases H; exact ⟨rfl, rfl⟩
+
+/-- What a change of the links of the nodes keeps. own says if it also keeps the owner of each
+node, and the length of each list. -/
+structure Keeps (own : Bool) (h h' : MemOf K V) : Prop where
+  world : h'.world = h.world
+  next : h'.heapinternal_Entry.next = h.heapinternal_Entry.next
+  data : ∀ r, (h'.heapinternal_Entry.read r).Key = (h.heapinternal_Entry.read r).Key ∧ (h'.heapinternal_Entry.read r).Value = (h.heapinternal_Entry.read r).Value ∧ (h'.heapinternal_Entry.read r).ExpiresAt = (h.heapinternal_Entry.read r).ExpiresAt ∧ (h'.heapinternal_Entry.read r).ExpireBucket = (h.heapinternal_Entry.read r).ExpireBucket
+  list : own = true → (∀ r, (h'.heapinternal_Entry.read r).list = (h.heapinternal_Entry.read r).list) ∧ h'.heapinternal_LruList = h.heapinternal_LruList
+  lnext : h'.heapinternal_LruList.next = h.heapinternal_LruList.next
+  root : ∀ r, (h'.heapinternal_LruList.read r).root = (h.heapinternal_LruList.read r).root
+
+theorem Keeps.refl (own : Bool) (h : MemOf K V) : Keeps own h h :=
+  ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun _ => ⟨fun _ => rfl, rfl⟩, rfl, fun _ => rfl⟩
+
+theorem Keeps.load {own : Bool} {α β : Type} [HasStore (MemOf K V) α β] [RefTo α β] {p : Option (Ref α)} {h h1 h' : MemOf K V} {b : β}
+    (F : Keeps own h h1) (H : (Heap.load p : HeapM (MemOf K V) β) h1 = Except.ok (b, h')) : Keeps own h h' := by
+  obtain ⟨_, _, _, rfl⟩ := ok_load H; exact F
+
+theorem Keeps.modE {own : Bool} {p : Option (Ref (internal_Entry.Tag' K V))} {f : internal_Entry K V → internal_Entry K V} {h h1 h' : MemOf K V} {u : Unit}
+    (F : Keeps own h h1) (H : (Heap.modify p (fun s => pure (f s)) : HeapM (MemOf K V) Unit) h1 = Except.ok (u, h'))
+    (hf : ∀ s, ((f s).Key = s.Key ∧ (f s).Value = s.Value ∧ (f s).ExpiresAt = s.ExpiresAt ∧ (f s).ExpireBucket = s.ExpireBucket) ∧ (own = true → (f s).list = s.list)) :
+    Keeps own h h' := by
+  obtain ⟨r, rfl⟩ : ∃ r, h' = { h1 with heapinternal_Entry := h1.heapinternal_Entry.write r (f (h1.heapinternal_Entry.read r)) } := by
+    obtain ⟨r, -, hh⟩ := ok_modify H; exact ⟨r, hh⟩
+  have hr : ∀ x, ((h1.heapinternal_Entry.write r (f (h1.heapinternal_Entry.read r))).read x) = if x = r then f (h1.heapinternal_Entry.read r) else h1.heapinternal_Entry.read x := fun x => by rw [Store.read_write]
+  refine ⟨F.world, F.next, fun x => ?_, fun ho => ⟨fun x => ?_, (F.list ho).2⟩, F.lnext, F.root⟩
+  · show ((h1.heapinternal_Entry.write r _).read x).Key = _ ∧ ((h1.heapinternal_Entry.write r _).read x).Value = _ ∧ ((h1.heapinternal_Entry.write r _).read x).ExpiresAt = _ ∧ ((h1.heapinternal_Entry.write r _).read x).ExpireBucket = _
+    rw [hr]; split
+    · rename_i hh; subst hh; obtain ⟨⟨a, b, c, d⟩, -⟩ := hf (h1.heapinternal_Entry.read x); rw [a, b, c, d]; exact F.data x
+    · exact F.data x
+  · show ((h1.heapinternal_Entry.write r _).read x).list = _
+    rw [hr]; split
+    · rename_i hh; subst hh; rw [(hf _).2 ho]; exact (F.list ho).1 x
+    · exact (F.list ho).1 x
+
+theorem Keeps.modL {p : Option (Ref (internal_LruList.Tag' K V))} {f : internal_LruList K V → internal_LruList K V} {h h1 h' : MemOf K V} {u : Unit}
+    (F : Keeps false h h1) (H : (Heap.modify p (fun s => pure (f s)) : HeapM (MemOf K V) Unit) h1 = Except.ok (u, h'))
+    (hf : ∀ s, (f s).root = s.root) : Keeps false h h' := by
+  obtain ⟨r, rfl⟩ : ∃ r, h' = { h1 with heapinternal_LruList := h1.heapinternal_LruList.write r (f (h1.heapinternal_LruList.read r)) } := by
+    obtain ⟨r, -, hh⟩ := ok_modify H; exact ⟨r, hh⟩
+  refine ⟨F.world, F.next, F.data, by simp, F.lnext, fun x => ?_⟩
+  show ((h1.heapinternal_LruList.write r _).read x).root = _
+  rw [Store.read_write]; split
+  · rename_i hh; subst hh; rw [hf]; exact F.root x
+  · exact F.root x
+
+/-- One step of a function: the state so far is in F, and the rest of the run in H. -/
+macro "step" F:ident H:ident : tactic => `(tactic| (
+  obtain ⟨_, _, H1, $H⟩ := ok_bind $H
+  first
+    | replace $F := Keeps.load $F H1
+    | replace $F := Keeps.modE $F H1 (fun s => ⟨⟨rfl, rfl, rfl, rfl⟩, by simp⟩)
+    | replace $F := Keeps.modL $F H1 (fun s => rfl)
+  clear H1))
+
+theorem internal_LruList.Init.correct : internal_LruList.Init.spec := by
+  intro K V _ _ _ l
+  intro h0
+  go_verify_heap [internal_LruList.Init]
+go_spec internal_LruList.Init.correct
+
+theorem internal_NewList.correct : internal_NewList.spec := by
+  intro K V _ _ _
+  intro h0
+  go_verify_heap [internal_NewList]
+go_spec internal_NewList.correct
+
+theorem NewLRU.correct : NewLRU.spec := by
+  intro K V _ _ _ size onEvict
+  have h_onEvict := fun a0 a1 => GoM.triple_returns (GoFunc.call2 onEvict a0 a1)
+  intro h0
+  go_verify_heap [NewLRU]
+go_spec NewLRU.correct
+
+theorem internal_LruList.move.correct : internal_LruList.move.spec := by
+  intro K V _ _ _ l e at' h0
+  refine triple_run ?_
+  rintro h ⟨rfl, -⟩ u h' H
+  have F := Keeps.refl true h
+  unfold internal_LruList.move at H
+  split at H
+  · obtain ⟨-, rfl⟩ := ok_pure H; simp
+  · repeat step F H
+    obtain ⟨-, rfl⟩ := ok_pure H
+    exact ⟨trivial, F.world, F.next, fun r => ⟨(F.list rfl).1 r, F.data r⟩, (F.list rfl).2⟩
+go_spec internal_LruList.move.correct
+
+theorem internal_LruList.MoveToFront.correct : internal_LruList.MoveToFront.spec := by
+  intro K V _ _ _ l e
+  intro h0
+  go_verify_heap [internal_LruList.MoveToFront]
+go_spec internal_LruList.MoveToFront.correct
+
+theorem internal_LruList.lazyInit.correct : internal_LruList.lazyInit.spec := by
+  intro K V _ _ _ l
+  intro h0
+  go_verify_heap [internal_LruList.lazyInit]
+go_spec internal_LruList.lazyInit.correct
+
+theorem internal_LruList.insert.correct : internal_LruList.insert.spec := by
+  intro K V _ _ _ l e at' h0
+  refine triple_run ?_
+  rintro h ⟨rfl, -⟩ u h' H
+  have F := Keeps.refl false h
+  unfold internal_LruList.insert at H
+  repeat step F H
+  obtain ⟨-, rfl⟩ := ok_pure H
+  exact ⟨trivial, F.world, F.next, F.data, F.lnext, F.root⟩
+go_spec internal_LruList.insert.correct
+
+theorem internal_LruList.insertValue.correct : internal_LruList.insertValue.spec := by
+  intro K V _ _ _ l k v expiresAt «at»
+  intro h0
+  go_verify_heap [internal_LruList.insertValue]
+go_spec internal_LruList.insertValue.correct
+
+theorem internal_LruList.PushFront.correct : internal_LruList.PushFront.spec := by
+  intro K V _ _ _ l k v
+  intro h0
+  go_verify_heap [internal_LruList.PushFront]
+go_spec internal_LruList.PushFront.correct
+
+theorem internal_LruList.Length.correct : internal_LruList.Length.spec := by
+  intro K V _ _ _ l
+  intro h0
+  go_verify_heap [internal_LruList.Length]
+go_spec internal_LruList.Length.correct
+
+theorem internal_LruList.Back.correct : internal_LruList.Back.spec := by
+  intro K V _ _ _ l
+  intro h0
+  go_verify_heap [internal_LruList.Back]
+go_spec internal_LruList.Back.correct
+
+theorem internal_LruList.Remove.correct : internal_LruList.Remove.spec := by
+  intro K V _ _ _ l e h0
+  refine triple_run ?_
+  rintro h ⟨rfl, -⟩ u h' H
+  have F := Keeps.refl false h
+  unfold internal_LruList.Remove at H
+  repeat step F H
+  obtain ⟨-, rfl⟩ := ok_pure H
+  exact ⟨trivial, F.world, F.next, F.data, F.lnext, F.root⟩
+go_spec internal_LruList.Remove.correct
+
+theorem LRU.removeElement.correct : LRU.removeElement.spec := by
+  intro K V _ _ _ c e h0
+  exact triple_run fun _ _ _ _ _ => ⟨trivial, trivial⟩
+go_spec LRU.removeElement.correct
+
+theorem LRU.removeOldest.correct : LRU.removeOldest.spec := by
+  intro K V _ _ _ c
+  intro h0
+  go_verify_heap [LRU.removeOldest]
+go_spec LRU.removeOldest.correct
+
+theorem LRU.Add.correct : LRU.Add.spec := by
+  intro K V _ _ _ c key value h0
+  exact triple_run fun _ _ _ _ _ => ⟨trivial, trivial⟩
+go_spec LRU.Add.correct
+
+theorem LRU.Get.correct : LRU.Get.spec := by
+  intro K V _ _ _ c key
+  intro h0
+  go_verify_heap [LRU.Get]
+go_spec LRU.Get.correct
+
+theorem LRU.Contains.correct : LRU.Contains.spec := by
+  intro K V _ _ _ c key
+  go_verify [LRU.Contains]
+go_spec LRU.Contains.correct
+
+theorem LRU.Peek.correct : LRU.Peek.spec := by
+  intro K V _ _ _ c key
+  intro h0
+  go_verify_heap [LRU.Peek]
+go_spec LRU.Peek.correct
+
+theorem LRU.Remove.correct : LRU.Remove.spec := by
+  intro K V _ _ _ c key
+  intro h0
+  go_verify_heap [LRU.Remove]
+go_spec LRU.Remove.correct
+
+theorem LRU.RemoveOldest.correct : LRU.RemoveOldest.spec := by
+  intro K V _ _ _ c
+  intro h0
+  go_verify_heap [LRU.RemoveOldest]
+go_spec LRU.RemoveOldest.correct
+
+theorem LRU.GetOldest.correct : LRU.GetOldest.spec := by
+  intro K V _ _ _ c
+  intro h0
+  go_verify_heap [LRU.GetOldest]
+go_spec LRU.GetOldest.correct
+
+theorem internal_Entry.PrevEntry.correct : internal_Entry.PrevEntry.spec := by
+  intro K V _ _ _ e
+  intro h0
+  go_verify_heap [internal_Entry.PrevEntry]
+go_spec internal_Entry.PrevEntry.correct
+
+theorem ok_lift {σ α : Type} {x : GoM α} {h h' : σ} {a : α}
+    (H : (liftM x : HeapM σ α) h = Except.ok (a, h')) : x = Except.ok a ∧ h' = h := by
+  cases x with
+  | ok b => cases H; exact ⟨rfl, rfl⟩
+  | error e => exact absurd H (by intro hh; cases hh)
+
+theorem ok_get {σ : Type} {h h' s : σ} (H : (get : HeapM σ σ) h = Except.ok (s, h')) : s = h ∧ h' = h := by
+  cases H; exact ⟨rfl, rfl⟩
+
+theorem ok_set {α : Type} [Inhabited α] {a b : Slice α} {i : Int64} {v : α} (H : Slice.set a i v = Except.ok b) :
+    0 ≤ i.toInt ∧ i.toInt < a.size ∧ b.size = a.size := by
+  unfold Slice.set at H
+  split at H
+  · rename_i hh; cases H; exact ⟨hh.1, hh.2, by simp [Slice.size]⟩
+  · exact absurd H (by intro hh; cases hh)
+
+/-- A call with a contract that says that the state stays. -/
+theorem same_state {α : Type} {x : HeapM (MemOf K V) α} {P : Prop}
+    (T : ∀ h0, ⦃ fun h => h = h0 ∧ P ⦄ x ⦃ fun _ h => True ∧ h.world = h0.world ∧ h.heapinternal_Entry = h0.heapinternal_Entry ∧ h.heapinternal_LruList = h0.heapinternal_LruList; fun _ => True ⦄)
+    (hp : P) {h h' : MemOf K V} {a : α} (H : x h = Except.ok (a, h')) : h' = h := by
+  have t := (T h).le_wp h ⟨rfl, hp⟩
+  rw [StateT.wp_apply_eq] at t
+  have t2 : wp (x h) (fun (p : α × MemOf K V) => True ∧ p.2.world = h.world ∧ p.2.heapinternal_Entry = h.heapinternal_Entry ∧ p.2.heapinternal_LruList = h.heapinternal_LruList) (fun _ => True) := t
+  rw [H] at t2
+  obtain ⟨-, a1, a2, a3⟩ := t2
+  cases h; cases h'; cases a1; cases a2; cases a3; rfl
+
+theorem loop_eq {σ β : Type} (l : Lean.Loop) (s : β) (f : Unit → β → HeapM σ (ForInStep β)) :
+    forIn l s f = (do match ← f () s with | .done b => pure b | .yield b => forIn l b f) :=
+  Lean.Loop.forIn_eq_of_monadTail
+
+/-- The loops of `Keys` and `Values` change no state. -/
+theorem walk_same {α : Type} [Inhabited α] (f : internal_Entry K V → α) (n : Nat) :
+    ∀ (a : Slice α) (i : Int64) (p : Option (Ref (internal_Entry.Tag' K V))) (h h' : MemOf K V) (r : Slice α × Int64 × Option (Ref (internal_Entry.Tag' K V))),
+      (a.size - i.toInt).toNat ≤ n →
+      (forIn (Lean.Loop.mk) (a, i, p) (fun (_ : Unit) (s : Slice α × Int64 × Option (Ref (internal_Entry.Tag' K V))) =>
+        (if s.2.2.isSome then do
+          let e ← Heap.load s.2.2
+          let b ← (Slice.set s.1 s.2.1 (f e) : GoM (Slice α))
+          let p ← internal_Entry.PrevEntry s.2.2
+          pure (ForInStep.yield (b, s.2.1 + 1, p))
+        else pure (ForInStep.done (s.1, s.2.1, s.2.2)) : HeapM (MemOf K V) _)) : HeapM (MemOf K V) _) h = Except.ok (r, h') → h' = h := by
+  induction n with
+  | zero =>
+    intro a i p h h' r hn H
+    rw [loop_eq] at H
+    obtain ⟨_, _, A, B⟩ := ok_bind H
+    clear H
+    split at A
+    · obtain ⟨_, _, _, A2⟩ := ok_bind A
+      obtain ⟨_, _, A3, _⟩ := ok_bind A2
+      have := ok_set (ok_lift A3).1
+      simp at this; omega
+    · obtain ⟨rfl, rfl⟩ := ok_pure A
+      exact (ok_pure B).2
+  | succ n ih =>
+    intro a i p h h' r hn H
+    rw [loop_eq] at H
+    obtain ⟨_, _, A, B⟩ := ok_bind H
+    clear H
+    split at A
+    · obtain ⟨_, _, A1, A2⟩ := ok_bind A
+      obtain ⟨_, -, -, rfl⟩ := ok_load A1
+      obtain ⟨_, _, A3, A4⟩ := ok_bind A2
+      obtain ⟨h2, rfl⟩ := ok_lift A3
+      obtain ⟨a1, a2, a3⟩ := ok_set h2
+      change 0 ≤ i.toInt at a1
+      change i.toInt < a.size at a2
+      obtain ⟨_, _, A5, A6⟩ := ok_bind A4
+      have := same_state (fun h0 => internal_Entry.PrevEntry.correct _ h0) trivial A5
+      subst this
+      obtain ⟨rfl, rfl⟩ := ok_pure A6
+      refine ih _ _ _ _ _ _ ?_ B
+      have hl := a.size_lt
+      have hi : (i + 1).toInt = i.toInt + 1 := by
+        have hl2 : a.size < 2 ^ 63 := hl
+        rw [Int64.toInt_add, Int64.toInt_one, Int.bmod_eq_of_le] <;> omega
+      simp only [a3, hi] at hn ⊢
+      omega
+    · obtain ⟨rfl, rfl⟩ := ok_pure A
+      exact (ok_pure B).2
+
+theorem LRU.Keys.correct : LRU.Keys.spec := by
+  intro K V _ _ _ c h0
+  refine triple_run ?_
+  rintro h ⟨rfl, -⟩ u h' H
+  unfold LRU.Keys at H
+  obtain ⟨_, _, A1, H1⟩ := ok_bind H; obtain ⟨-, rfl⟩ := ok_lift A1
+  obtain ⟨_, _, A2, H2⟩ := ok_bind H1
+  have := same_state (fun h0 => internal_LruList.Length.correct _ h0) trivial A2
+  subst this
+  obtain ⟨_, _, A3, H3⟩ := ok_bind H2; obtain ⟨-, rfl⟩ := ok_lift A3
+  obtain ⟨_, _, A4, H4⟩ := ok_bind H3; obtain ⟨-, rfl⟩ := ok_lift A4
+  obtain ⟨_, _, A5, H5⟩ := ok_bind H4
+  have := same_state (fun h0 => internal_LruList.Back.correct _ h0) trivial A5
+  subst this
+  obtain ⟨_, _, A6, H6⟩ := ok_bind H5
+  obtain ⟨-, rfl⟩ := ok_get A6
+  obtain ⟨⟨_, _, _⟩, _, A7, H7⟩ := ok_bind H6
+  have := walk_same (·.Key) _ _ _ _ _ _ _ (Nat.le_refl _) A7
+  subst this
+  obtain ⟨-, rfl⟩ := ok_pure H7
+  exact ⟨trivial, rfl, rfl, rfl⟩
+go_spec LRU.Keys.correct
+
+theorem LRU.Values.correct : LRU.Values.spec := by
+  intro K V _ _ _ c h0
+  refine triple_run ?_
+  rintro h ⟨rfl, -⟩ u h' H
+  unfold LRU.Values at H
+  obtain ⟨_, _, A1, H1⟩ := ok_bind H; obtain ⟨-, rfl⟩ := ok_lift A1
+  obtain ⟨_, _, A2, H2⟩ := ok_bind H1; obtain ⟨-, rfl⟩ := ok_lift A2
+  obtain ⟨_, _, A3, H3⟩ := ok_bind H2; obtain ⟨-, rfl⟩ := ok_lift A3
+  obtain ⟨_, _, A4, H4⟩ := ok_bind H3
+  have := same_state (fun h0 => internal_LruList.Back.correct _ h0) trivial A4
+  subst this
+  obtain ⟨_, _, A5, H5⟩ := ok_bind H4
+  obtain ⟨-, rfl⟩ := ok_get A5
+  obtain ⟨⟨_, _, _⟩, _, A6, H6⟩ := ok_bind H5
+  have := walk_same (·.Value) _ _ _ _ _ _ _ (Nat.le_refl _) A6
+  subst this
+  obtain ⟨-, rfl⟩ := ok_pure H6
+  exact ⟨trivial, rfl, rfl, rfl⟩
+go_spec LRU.Values.correct
+
+theorem LRU.Len.correct : LRU.Len.spec := by
+  intro K V _ _ _ c
+  intro h0
+  go_verify_heap [LRU.Len]
+go_spec LRU.Len.correct
+
+theorem LRU.Resize.correct : LRU.Resize.spec := by
+  intro K V _ _ _ c size h0
+  exact triple_run fun _ _ _ _ _ => ⟨trivial, trivial⟩
+go_spec LRU.Resize.correct
+
+theorem internal_LruList.PushFrontExpirable.correct : internal_LruList.PushFrontExpirable.spec := by
+  intro K V _ _ _ l k v expiresAt
+  intro h0
+  go_verify_heap [internal_LruList.PushFrontExpirable]
+go_spec internal_LruList.PushFrontExpirable.correct
+
+/-! # The headline theorems
+
+The rest of the file is not about one contract: it says what the calls do, one after the other. -/
+
+section Headline
 variable {K V : Type} [Inhabited K] [DecidableEq K] [Inhabited V]
 
 abbrev ERef (K V : Type) := Ref (internal_Entry.Tag' K V)
@@ -800,9 +1193,455 @@ theorem lru_ok (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : size.t
   obtain ⟨n, c1, _, c3⟩ := Len_ok b2
   exact ⟨h2, c2, l, r, n2, n, by simp [a1, b1], b2, by rw [b4, a3]; rfl, c1, by rw [b3, a3] at c3; exact c3⟩
 
-#print axioms lru_ok
-#print axioms NewLRU_ok
-#print axioms Len_ok
-#print axioms Get_ok
-#print axioms Add_ok
+theorem Inv.weak {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) : Inv' h c l r ns :=
+  { list := I.list, root := I.root, len := I.len, ring := I.ring, nodup := I.nodup, valid := I.valid, own := I.own, keys := I.keys, items := I.items, live := I.live, count := I.count, pos := I.pos, small := I.small, bound := by have := I.bound; omega, cb := I.cb }
+
+theorem back_nil {h : MemOf K V} {c : LRU K V} {l r} (I : Inv h c l r []) :
+    internal_LruList.Back (some l) h = Except.ok (none, h) := by
+  have h3 : (h.heapinternal_LruList.read l).len = 0 := by
+    have := I.len; simp at this; exact Int64.toInt_inj.mp (by simpa using this)
+  unfold internal_LruList.Back
+  simp [h3]
+
+/-- A key that is not in the map is in no pair. -/
+theorem Inv.not_found {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) {k : K}
+    (hk : c.items.get? k = none) : (view h ns).find? (·.1 = k) = none := by
+  rw [List.find?_eq_none]
+  intro p hp; simp only [view, List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
+  simp only [decide_eq_true_eq]
+  intro hh
+  have := (I.items k (some x)).mpr ⟨x, hx, hh, rfl⟩
+  rw [hk] at this; exact absurd this (by simp)
+
+/-- `Contains` tells if a pair has the key, and changes nothing. -/
+theorem Contains_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (k : K) :
+    LRU.Contains (some c) k = Except.ok ((view h ns).find? (·.1 = k)).isSome := by
+  unfold LRU.Contains
+  cases hk : c.items.get? k with
+  | none => rw [I.not_found hk]; simp [Ptr.get, GoMap.has, hk]; rfl
+  | some x =>
+    obtain ⟨e, xs, ys, rfl, rfl, rfl⟩ := I.find hk
+    rw [find_view I.keys]; simp [Ptr.get, GoMap.has, hk]; rfl
+
+/-- `Peek` gives the value, and changes nothing. -/
+theorem Peek_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (k : K) :
+    LRU.Peek (some c) k h = Except.ok ((specGet k (view h ns)).1, h) := by
+  unfold LRU.Peek
+  cases hk : c.items.get? k with
+  | none => simp [specGet, I.not_found hk, Ptr.get, GoMap.has, hk]
+  | some x =>
+    obtain ⟨e, xs, ys, rfl, rfl, rfl⟩ := I.find hk
+    simp [specGet, find_view I.keys, Ptr.get, GoMap.has, GoMap.find, hk]
+
+/-- `Remove` takes the pair of the key away, and tells if there was one. -/
+theorem Remove_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (k : K) :
+    ∃ h' c' ns', LRU.Remove (some c) k h =
+        Except.ok ((((view h ns).find? (·.1 = k)).isSome, some c'), h') ∧
+      Inv h' c' l r ns' ∧ c'.size = c.size ∧ view h' ns' = (view h ns).filter (·.1 ≠ k) := by
+  unfold LRU.Remove
+  cases hk : c.items.get? k with
+  | none =>
+    refine ⟨h, c, ns, ?_, I, rfl, ?_⟩
+    · rw [I.not_found hk]; simp [Ptr.get, GoMap.has, hk]
+    · have := I.not_found hk
+      rw [List.find?_eq_none] at this
+      exact (List.filter_eq_self.mpr fun p hp => by simpa using this p hp).symm
+  | some x =>
+    obtain ⟨e, xs, ys, rfl, rfl, rfl⟩ := I.find hk
+    obtain ⟨h', c', b1, b2, b3, b4⟩ := removeElement_ok I.weak
+    refine ⟨h', c', _, ?_, b2, b3, ?_⟩
+    · rw [find_view I.keys]; simp [Ptr.get, GoMap.has, GoMap.find, hk, b1]
+    · rw [← view_others I.keys]; simp only [view, (b4 _).1, (b4 _).2]
+
+/-- The oldest pair, and if there is one. -/
+def oldest (ps : List (K × V)) : K × V × Bool :=
+  match ps.getLast? with
+  | some p => (p.1, p.2, true)
+  | none => (default, default, false)
+
+/-- `GetOldest` gives the last pair, and changes nothing. -/
+theorem GetOldest_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    LRU.GetOldest (some c) h = Except.ok (oldest (view h ns), h) := by
+  unfold LRU.GetOldest
+  rcases List.eq_nil_or_concat ns with rfl | ⟨xs, e, rfl⟩
+  · simp [Ptr.get, I.list, back_nil I, oldest, view]
+  · have := back_ok I.weak (by simp)
+    simp at this
+    simp [Ptr.get, I.list, this, oldest, view]
+
+theorem removeOldest_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    ∃ h' c' ns', LRU.removeOldest (some c) h = Except.ok (some c', h') ∧
+      Inv h' c' l r ns' ∧ c'.size = c.size ∧ view h' ns' = (view h ns).dropLast := by
+  unfold LRU.removeOldest
+  rcases List.eq_nil_or_concat ns with rfl | ⟨xs, e, rfl⟩
+  · exact ⟨h, c, [], by simp [Ptr.get, I.list, back_nil I], I, rfl, by simp [view]⟩
+  · have hb := back_ok I.weak (by simp)
+    obtain ⟨h', c', b1, b2, b3, b4⟩ := removeElement_ok (by simpa using I.weak : Inv' h c l r (xs ++ e :: []))
+    simp at hb
+    have hl := I.list
+    refine ⟨h', c', xs, ?_, by simpa using b2, b3, ?_⟩
+    · simp [Ptr.get, hl, hb, b1]
+    · simp [view, (b4 _).1, (b4 _).2]
+
+/-- `RemoveOldest` takes the last pair away, and gives it. -/
+theorem RemoveOldest_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    ∃ h' c' ns', LRU.RemoveOldest (some c) h =
+        Except.ok (((oldest (view h ns)).1, (oldest (view h ns)).2.1, (oldest (view h ns)).2.2, some c'), h') ∧
+      Inv h' c' l r ns' ∧ c'.size = c.size ∧ view h' ns' = (view h ns).dropLast := by
+  unfold LRU.RemoveOldest
+  rcases List.eq_nil_or_concat ns with rfl | ⟨xs, e, rfl⟩
+  · exact ⟨h, c, [], by simp [Ptr.get, I.list, back_nil I, oldest, view], I, rfl, by simp [view]⟩
+  · have hb := back_ok I.weak (by simp)
+    obtain ⟨h', c', b1, b2, b3, b4⟩ := removeElement_ok (by simpa using I.weak : Inv' h c l r (xs ++ e :: []))
+    simp at hb
+    have hl := I.list
+    refine ⟨h', c', xs, ?_, by simpa using b2, b3, ?_⟩
+    · simp [Ptr.get, hl, hb, b1, oldest, view, (b4 _).1, (b4 _).2]
+    · simp [view, (b4 _).1, (b4 _).2]
+
+/-- The loop of `Resize` removes the oldest pair `n` times. -/
+theorem resize_loop (diff : Int64) (n : Nat) : ∀ {h : MemOf K V} {c : LRU K V} {l r ns} (i : Int64),
+    Inv h c l r ns → i.toInt + n = diff.toInt →
+    ∃ h' c' ns', (forIn (Lean.Loop.mk) (some c, i) (fun (_ : Unit) (s : Option (LRU K V) × Int64) =>
+        (if s.2 < diff then do
+          let r ← LRU.removeOldest s.1
+          pure (ForInStep.yield (r, s.2 + 1))
+        else pure (ForInStep.done (s.1, s.2)) : HeapM (MemOf K V) _)) : HeapM (MemOf K V) _) h =
+          Except.ok ((some c', diff), h') ∧
+      Inv h' c' l r ns' ∧ c'.size = c.size ∧ view h' ns' = (view h ns).take ((view h ns).length - n) := by
+  induction n with
+  | zero =>
+    intro h c l r ns i I hi
+    have : i = diff := Int64.toInt_inj.mp (by simpa using hi)
+    subst this
+    refine ⟨h, c, ns, ?_, I, rfl, by simp⟩
+    rw [loop_eq]; simp
+  | succ n ih =>
+    intro h c l r ns i I hi
+    obtain ⟨h1, c1, n1, a1, a2, a3, a4⟩ := removeOldest_ok I
+    have hd := diff.toInt_lt
+    have hl := i.le_toInt
+    have hi1 : (i + 1).toInt = i.toInt + 1 := by
+      rw [Int64.toInt_add, Int64.toInt_one, Int.bmod_eq_of_le] <;> omega
+    obtain ⟨h2, c2, n2, b1, b2, b3, b4⟩ := ih (i + 1) a2 (by rw [hi1]; omega)
+    refine ⟨h2, c2, n2, ?_, b2, by rw [b3, a3], ?_⟩
+    · rw [loop_eq]
+      have : i < diff := by rw [Int64.lt_iff_toInt_lt]; omega
+      simpa [this, a1] using b1
+    · rw [b4, a4, List.dropLast_eq_take, List.take_take, List.length_take]; congr 1; omega
+
+/-- The cache after `c.size = size`. -/
+theorem Inv.resized {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) {size : Int64}
+    (h0 : 0 < size.toInt) (h1 : size.toInt < 2 ^ 62) (hb : (ns.length : Int) ≤ size.toInt) :
+    Inv h { c with size := size } l r ns :=
+  { list := I.list, root := I.root, len := I.len, ring := I.ring, nodup := I.nodup, valid := I.valid, own := I.own, keys := I.keys, items := I.items, live := I.live, count := I.count, pos := h0, small := h1, bound := hb, cb := I.cb }
+
+/-- `Resize` keeps the `m` newest pairs for a size `m`, and gives the number of those that went. -/
+theorem Resize_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (size : Int64) (m : Nat)
+    (hm : size.toInt = m) (h0 : 0 < m) (h1 : m < 2 ^ 62) :
+    ∃ h' c' ns' d, LRU.Resize (some c) size h = Except.ok ((d, some c'), h') ∧
+      d.toInt = ((view h ns).length - m : Nat) ∧
+      Inv h' c' l r ns' ∧ c'.size = size ∧ view h' ns' = (view h ns).take m := by
+  obtain ⟨n, a1, a2, a3⟩ := Len_ok I
+  have hs := I.small
+  have hsub : (n - size).toInt = n.toInt - size.toInt := by
+    rw [Int64.toInt_sub, Int.bmod_eq_of_le] <;> omega
+  have hlt : (n - size < 0) ↔ (view h ns).length < m := by
+    rw [Int64.lt_iff_toInt_lt, hsub, Int64.toInt_zero]; omega
+  have hv : ∀ (h : MemOf K V) ns, (view h ns).length = ns.length := fun h ns => by simp [view]
+  obtain ⟨d, hd, hds⟩ : ∃ d : Int64, (if n - size < 0 then 0 else n - size) = d ∧
+      d.toInt = ((view h ns).length - m : Nat) := by
+    refine ⟨_, rfl, ?_⟩
+    split
+    · rename_i hh; have := hlt.mp hh; rw [Int64.toInt_zero]; omega
+    · rename_i hh; have := mt hlt.mpr hh; rw [hsub]; omega
+  obtain ⟨h2, c2, n2, b1, b2, b3, b4⟩ := resize_loop d ((view h ns).length - m) 0 I
+    (by rw [hds, Int64.toInt_zero]; omega)
+  have hview : view h2 n2 = (view h ns).take m := by
+    rw [b4]; by_cases hh : (view h ns).length ≤ m
+    · rw [List.take_of_length_le (by omega), List.take_of_length_le hh]
+    · congr 1; omega
+  have hlen : n2.length ≤ m := by rw [← hv h2, hview, List.length_take]; omega
+  refine ⟨h2, { c2 with size := size }, n2, d, ?_, hds, b2.resized (by omega) (by omega) (by omega), rfl, hview⟩
+  unfold LRU.Resize
+  simp at b1
+  by_cases hh : n - size < 0
+  · simp only [hh, ite_true] at hd; subst hd
+    simp [a1, hh, Gadget.forInLoopWithInvariantAndVariant, b1, Ptr.modify, Ptr.get]
+  · simp only [hh, ite_false] at hd; subst hd
+    simp [a1, hh, Gadget.forInLoopWithInvariantAndVariant, b1, Ptr.modify, Ptr.get]
+
+theorem Ring.prev_of {s : EStore K V} {r e : ERef K V} {xs ys : List (ERef K V)}
+    (h : Ring s r (xs ++ e :: ys)) : (s.read e).prev = some (xs.getLastD r) := by
+  have hpre : r :: xs = (r :: xs).dropLast ++ [xs.getLastD r] := by
+    rcases List.eq_nil_or_concat xs with rfl | ⟨zs, z, rfl⟩
+    · simp
+    · rw [List.concat_eq_append, ← List.cons_append, List.dropLast_concat]; simp
+  obtain ⟨b', post, hpost⟩ : ∃ b' post, ys ++ [r] = b' :: post := by
+    cases ys with
+    | nil => exact ⟨r, [], rfl⟩
+    | cons y ys => exact ⟨y, ys ++ [r], rfl⟩
+  have e1 : r :: (xs ++ e :: ys ++ [r]) = (r :: xs).dropLast ++ xs.getLastD r :: e :: b' :: post := by
+    have : r :: (xs ++ e :: ys ++ [r]) = (r :: xs) ++ e :: (ys ++ [r]) := by simp
+    rw [this, hpost]; conv => lhs; rw [hpre]
+    simp
+  unfold Ring at h
+  rw [e1, chain_mid] at h
+  simp only [chain_cc] at h
+  exact h.2.1.2
+
+/-- `PrevEntry` gives the node before e, and nil for the first one. -/
+theorem PrevEntry_ok {h : MemOf K V} {c : LRU K V} {l r} {e : ERef K V} {xs ys} (I : Inv h c l r (xs ++ e :: ys)) :
+    internal_Entry.PrevEntry (some e) h = Except.ok (xs.getLast?, h) := by
+  have hp := I.ring.prev_of
+  have ho := I.own e (by simp)
+  unfold internal_Entry.PrevEntry
+  rcases List.eq_nil_or_concat xs with rfl | ⟨zs, z, rfl⟩
+  · simp at hp; simp [hp, ho, I.root]
+  · have hz : z ≠ r := by rintro rfl; have := I.nodup; simp at this
+    simp at hp; simp [hp, ho, I.root, hz]
+
+/-- A slice with the elements xs. -/
+def Has {α : Type} (a : Slice α) (xs : List α) : Prop := a.data.toList = xs
+
+theorem set_has {α : Type} [Inhabited α] {a : Slice α} {xs : List α} {x y : α} {ys : List α} (i : Int64) (ha : Has a (xs ++ x :: ys))
+    (hi : i.toInt = xs.length) : ∃ b, Slice.set a i y = Except.ok b ∧ Has b (xs ++ y :: ys) := by
+  have hs : a.size = xs.length + ys.length + 1 := by
+    have := congrArg List.length ha; simp at this; simp [Slice.size]; omega
+  refine ⟨_, by unfold Slice.set; rw [ite_eq_left (by omega)]; rfl, ?_⟩
+  simp only [Has] at ha ⊢
+  rw [Array.toList_setIfInBounds, ha, hi]; simp
+
+/-- The loop of `Keys` and `Values`, where f is the field. -/
+theorem walk_loop {α : Type} [Inhabited α] (f : internal_Entry K V → α) {h : MemOf K V} {c : LRU K V} {l r ns}
+    (I : Inv h c l r ns) : ∀ (xs ys : List (ERef K V)) (a : Slice α) (i : Int64), ns = xs ++ ys →
+      Has a ((ys.reverse.map fun x => f (h.heapinternal_Entry.read x)) ++ List.replicate xs.length default) →
+      i.toInt = ys.length →
+    ∃ b j, (forIn (Lean.Loop.mk) (a, i, xs.getLast?) (fun (_ : Unit) (s : Slice α × Int64 × Option (ERef K V)) =>
+        (if s.2.2.isSome then do
+          let e ← Heap.load s.2.2
+          let b ← (Slice.set s.1 s.2.1 (f e) : GoM (Slice α))
+          let p ← internal_Entry.PrevEntry s.2.2
+          pure (ForInStep.yield (b, s.2.1 + 1, p))
+        else pure (ForInStep.done (s.1, s.2.1, s.2.2)) : HeapM (MemOf K V) _)) : HeapM (MemOf K V) _) h =
+          Except.ok ((b, j, none), h) ∧
+      Has b (ns.reverse.map fun x => f (h.heapinternal_Entry.read x)) := by
+  intro xs
+  induction hn : xs.length generalizing xs with
+  | zero =>
+    intro ys a i e1 ha hi
+    have : xs = [] := List.eq_nil_of_length_eq_zero hn
+    subst this
+    refine ⟨a, i, ?_, by simpa [e1] using ha⟩
+    rw [loop_eq]; simp
+  | succ n ih =>
+    intro ys a i e1 ha hi
+    rcases List.eq_nil_or_concat xs with rfl | ⟨zs, z, rfl⟩
+    · simp at hn
+    · simp at hn
+      subst e1
+      obtain ⟨b, b1, b2⟩ := set_has (y := f (h.heapinternal_Entry.read z)) i (by simpa [List.replicate_succ] using ha) (by simpa using hi)
+      have hp := PrevEntry_ok (xs := zs) (e := z) (ys := ys) (by simpa using I)
+      have hb := I.bound
+      have hs := I.small
+      have hi1 : (i + 1).toInt = i.toInt + 1 := by
+        simp at hb
+        rw [Int64.toInt_add, Int64.toInt_one, Int.bmod_eq_of_le] <;> omega
+      obtain ⟨b', j, c1, c2⟩ := ih zs hn (z :: ys) b (i + 1) (by simp) (by simpa [hn] using b2) (by rw [hi1]; simp; omega)
+      refine ⟨b', j, ?_, c2⟩
+      rw [loop_eq]
+      simpa [b1, hp] using c1
+
+@[simp] theorem get_ap {σ : Type} (h : σ) : (get : HeapM σ σ) h = Except.ok (h, h) := rfl
+
+theorem back_any {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    internal_LruList.Back (some l) h = Except.ok (ns.getLast?, h) := by
+  by_cases hn : ns = []
+  · subst hn; simpa using back_nil I
+  · rw [back_ok I.weak hn, List.getLast?_eq_some_getLast hn]
+
+theorem make_has {α : Type} [Inhabited α] (n : Int64) (m : Nat) (hn : n.toInt = m) :
+    ∃ a, (Slice.make n : GoM (Slice α)) = Except.ok a ∧ Has a (List.replicate m default) := by
+  refine ⟨_, by unfold Slice.make; rw [dite_eq_left (by omega)]; rfl, ?_⟩
+  simp [Has, hn]
+
+/-- `Keys` gives the keys, the oldest first, and changes nothing. -/
+theorem Keys_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    ∃ a, LRU.Keys (some c) h = Except.ok (a, h) ∧ a.data.toList = (view h ns).reverse.map (·.1) := by
+  obtain ⟨a, a1, a2⟩ := make_has (α := K) (h.heapinternal_LruList.read l).len ns.length I.len
+  obtain ⟨b, j, b1, b2⟩ := walk_loop (·.Key) I ns [] a 0 (by simp) (by simpa using a2) (by simp)
+  refine ⟨b, ?_, by rw [b2]; simp [view]⟩
+  unfold LRU.Keys internal_LruList.Length
+  simp at b1
+  simp [Ptr.get, I.list, a1, back_any I, Gadget.forInLoopWithInvariantAndVariant, b1]
+
+/-- `Values` gives the values, the oldest first, and changes nothing. -/
+theorem Values_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) :
+    ∃ a, LRU.Values (some c) h = Except.ok (a, h) ∧ a.data.toList = (view h ns).reverse.map (·.2) := by
+  obtain ⟨a, a1, a2⟩ := make_has (α := V) c.items.len ns.length (by rw [GoMap.toInt_len, I.count])
+  obtain ⟨b, j, b1, b2⟩ := walk_loop (·.Value) I ns [] a 0 (by simp) (by simpa using a2) (by simp)
+  refine ⟨b, ?_, by rw [b2]; simp [view]⟩
+  unfold LRU.Values
+  simp at b1
+  simp [Ptr.get, I.list, a1, back_any I, Gadget.forInLoopWithInvariantAndVariant, b1]
+
+/-- A call of a method of the cache. The size of `resize` is positive and below 2^62. -/
+inductive Call (K V : Type) where
+  | add (k : K) (v : V)
+  | get (k : K)
+  | contains (k : K)
+  | peek (k : K)
+  | remove (k : K)
+  | removeOldest
+  | getOldest
+  | keys
+  | values
+  | len
+  | resize (size : Int64) (h0 : 0 < size.toInt) (h1 : size.toInt < 2 ^ 62)
+
+/-- What a call returns. -/
+inductive Ret (K V : Type) where
+  | bool (b : Bool)
+  | value (v : V) (ok : Bool)
+  | pair (k : K) (v : V) (ok : Bool)
+  | keys (ks : List K)
+  | values (vs : List V)
+  | int (n : Int)
+
+/-- The call in the model of the Go code. -/
+def Call.run (c : Option (LRU K V)) : Call K V → HeapM (MemOf K V) (Ret K V × Option (LRU K V))
+  | .add k v => do let r ← LRU.Add c k v; pure (.bool r.1, r.2)
+  | .get k => do let r ← LRU.Get c k; pure (.value r.1 r.2, c)
+  | .contains k => do let r ← (LRU.Contains c k : GoM Bool); pure (.bool r, c)
+  | .peek k => do let r ← LRU.Peek c k; pure (.value r.1 r.2, c)
+  | .remove k => do let r ← LRU.Remove c k; pure (.bool r.1, r.2)
+  | .removeOldest => do let r ← LRU.RemoveOldest c; pure (.pair r.1 r.2.1 r.2.2.1, r.2.2.2)
+  | .getOldest => do let r ← LRU.GetOldest c; pure (.pair r.1 r.2.1 r.2.2, c)
+  | .keys => do let r ← LRU.Keys c; pure (.keys r.data.toList, c)
+  | .values => do let r ← LRU.Values c; pure (.values r.data.toList, c)
+  | .len => do let r ← LRU.Len c; pure (.int r.toInt, c)
+  | .resize n _ _ => do let r ← LRU.Resize c n; pure (.int r.1.toInt, r.2)
+
+/-- An LRU cache: its size and its pairs, the newest first. -/
+structure Cache (K V : Type) where
+  size : Nat
+  pairs : List (K × V)
+
+/-- The call on an LRU cache. -/
+def Call.result (c : Cache K V) : Call K V → Ret K V × Cache K V
+  | .add k v => match c.pairs.find? (·.1 = k) with
+    | some _ => (.bool false, { c with pairs := (k, v) :: c.pairs.filter (·.1 ≠ k) })
+    | none => (.bool (c.size < c.pairs.length + 1), { c with pairs := ((k, v) :: c.pairs).take c.size })
+  | .get k => match c.pairs.find? (·.1 = k) with
+    | some p => (.value p.2 true, { c with pairs := p :: c.pairs.filter (·.1 ≠ k) })
+    | none => (.value default false, c)
+  | .contains k => (.bool (c.pairs.find? (·.1 = k)).isSome, c)
+  | .peek k => match c.pairs.find? (·.1 = k) with
+    | some p => (.value p.2 true, c)
+    | none => (.value default false, c)
+  | .remove k => (.bool (c.pairs.find? (·.1 = k)).isSome, { c with pairs := c.pairs.filter (·.1 ≠ k) })
+  | .removeOldest => (.pair (oldest c.pairs).1 (oldest c.pairs).2.1 (oldest c.pairs).2.2, { c with pairs := c.pairs.dropLast })
+  | .getOldest => (.pair (oldest c.pairs).1 (oldest c.pairs).2.1 (oldest c.pairs).2.2, c)
+  | .keys => (.keys (c.pairs.reverse.map (·.1)), c)
+  | .values => (.values (c.pairs.reverse.map (·.2)), c)
+  | .len => (.int c.pairs.length, c)
+  | .resize n _ _ => (.int (c.pairs.length - n.toInt.toNat : Nat), { size := n.toInt.toNat, pairs := c.pairs.take n.toInt.toNat })
+
+/-- The calls, one after the other, with what each returns. -/
+def runAll (c : Option (LRU K V)) : List (Call K V) → HeapM (MemOf K V) (List (Ret K V) × Option (LRU K V))
+  | [] => pure ([], c)
+  | o :: os => do let r ← o.run c; let s ← runAll r.2 os; pure (r.1 :: s.1, s.2)
+
+def specAll (c : Cache K V) : List (Call K V) → List (Ret K V) × Cache K V
+  | [] => ([], c)
+  | o :: os => let r := o.result c; let s := specAll r.2 os; (r.1 :: s.1, s.2)
+
+/-- The cache of a state. -/
+def cacheOf (h : MemOf K V) (c : LRU K V) (ns : List (ERef K V)) : Cache K V := ⟨c.size.toInt.toNat, view h ns⟩
+
+theorem call_ok {h : MemOf K V} {c : LRU K V} {l r ns} (I : Inv h c l r ns) (o : Call K V) :
+    ∃ h' c' ns', o.run (some c) h = Except.ok (((o.result (cacheOf h c ns)).1, some c'), h') ∧
+      Inv h' c' l r ns' ∧ cacheOf h' c' ns' = (o.result (cacheOf h c ns)).2 := by
+  have hp := I.pos
+  have hbd := I.bound
+  have hv : (view h ns).length = ns.length := by simp [view]
+  cases o with
+  | add k v =>
+    obtain ⟨h1, c1, n1, a1, a2, a3, a4⟩ := Add_ok I k v
+    cases hf : (view h ns).find? (·.1 = k) with
+    | some p =>
+      simp only [specAdd, hf] at a1 a4
+      exact ⟨h1, c1, n1, by simp only [Call.run, Call.result, cacheOf, hf, bind_ap, a1, pure_ap], a2,
+        by simp only [Call.result, cacheOf, hf, a3, a4]⟩
+    | none =>
+      simp only [specAdd, hf] at a1 a4
+      by_cases hb : c.size.toInt < (view h ns).length + 1
+      · simp only [hb, ite_true] at a1 a4
+        have hb' : c.size.toInt.toNat < (view h ns).length + 1 := by omega
+        refine ⟨h1, c1, n1, by simp only [Call.run, Call.result, cacheOf, hf, bind_ap, a1, pure_ap, hb', decide_true], a2, ?_⟩
+        simp only [Call.result, cacheOf, hf, a3, a4, List.dropLast_eq_take, List.length_cons]
+        congr 2; omega
+      · simp only [hb, ite_false] at a1 a4
+        have hb' : ¬ c.size.toInt.toNat < (view h ns).length + 1 := by omega
+        refine ⟨h1, c1, n1, by simp only [Call.run, Call.result, cacheOf, hf, bind_ap, a1, pure_ap, hb', decide_false], a2, ?_⟩
+        simp only [Call.result, cacheOf, hf, a3, a4]
+        rw [List.take_of_length_le (by simp only [List.length_cons]; omega)]
+  | get k =>
+    obtain ⟨h1, n1, a1, a2, a3⟩ := Get_ok I k
+    cases hf : (view h ns).find? (·.1 = k) <;> simp only [specGet, hf] at a1 a3 <;>
+      exact ⟨h1, c, n1, by simp only [Call.run, Call.result, cacheOf, hf, bind_ap, a1, pure_ap], a2,
+        by simp only [Call.result, cacheOf, hf, a3]⟩
+  | contains k => exact ⟨h, c, ns, by simp [Call.run, Call.result, cacheOf, Contains_ok I], I, rfl⟩
+  | peek k =>
+    refine ⟨h, c, ns, ?_, I, ?_⟩ <;> cases hf : (view h ns).find? (·.1 = k) <;>
+      simp [Call.run, Call.result, cacheOf, Peek_ok I, specGet, hf]
+  | remove k =>
+    obtain ⟨h1, c1, n1, a1, a2, a3, a4⟩ := Remove_ok I k
+    exact ⟨h1, c1, n1, by simp [Call.run, Call.result, cacheOf, a1], a2, by simp only [Call.result, cacheOf, a3, a4]⟩
+  | removeOldest =>
+    obtain ⟨h1, c1, n1, a1, a2, a3, a4⟩ := RemoveOldest_ok I
+    exact ⟨h1, c1, n1, by simp [Call.run, Call.result, cacheOf, a1], a2, by simp only [Call.result, cacheOf, a3, a4]⟩
+  | getOldest => exact ⟨h, c, ns, by simp [Call.run, Call.result, cacheOf, GetOldest_ok I], I, rfl⟩
+  | keys =>
+    obtain ⟨a, a1, a2⟩ := Keys_ok I
+    exact ⟨h, c, ns, by simp [Call.run, Call.result, cacheOf, a1, a2], I, rfl⟩
+  | values =>
+    obtain ⟨a, a1, a2⟩ := Values_ok I
+    exact ⟨h, c, ns, by simp [Call.run, Call.result, cacheOf, a1, a2], I, rfl⟩
+  | len =>
+    obtain ⟨n, a1, a2, a3⟩ := Len_ok I
+    exact ⟨h, c, ns, by simp [Call.run, Call.result, cacheOf, a1, a2], I, rfl⟩
+  | resize n h0 h1 =>
+    obtain ⟨h2, c1, n1, d, a1, a2, a3, a4, a5⟩ := Resize_ok I n n.toInt.toNat (by omega) (by omega) (by omega)
+    exact ⟨h2, c1, n1, by simp only [Call.run, Call.result, cacheOf, bind_ap, a1, a2, pure_ap], a3, by simp only [Call.result, cacheOf, a4, a5]⟩
+
+theorem runAll_ok (os : List (Call K V)) : ∀ {h : MemOf K V} {c : LRU K V} {l r ns}, Inv h c l r ns →
+    ∃ h' c' ns', runAll (some c) os h = Except.ok (((specAll (cacheOf h c ns) os).1, some c'), h') ∧
+      Inv h' c' l r ns' ∧ cacheOf h' c' ns' = (specAll (cacheOf h c ns) os).2 := by
+  induction os with
+  | nil => intro h c l r ns I; exact ⟨h, c, ns, rfl, I, rfl⟩
+  | cons o os ih =>
+    intro h c l r ns I
+    obtain ⟨h1, c1, n1, a1, a2, a3⟩ := call_ok I o
+    obtain ⟨h2, c2, n2, b1, b2, b3⟩ := ih a2
+    rw [a3] at b1 b3
+    exact ⟨h2, c2, n2, by simp [runAll, a1, b1, specAll], b2, b3⟩
+
+/-- **`simplelru` is an LRU cache.** From `NewLRU(size, nil)` with `0 < size < 2^62`, each sequence
+of calls ends with no panic, and each call returns what it returns on an LRU cache of that size.
+The cache never has more pairs than its size. -/
+theorem simplelru_ok (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : size.toInt < 2 ^ 62)
+    (os : List (Call K V)) :
+    ∃ h' c', (do let c ← NewLRU size none; runAll c.1 os) h =
+        Except.ok (((specAll ⟨size.toInt.toNat, []⟩ os).1, some c'), h') ∧
+      (specAll ⟨size.toInt.toNat, []⟩ os).2.pairs.length ≤ (specAll ⟨size.toInt.toNat, []⟩ os).2.size := by
+  obtain ⟨h1, c, l, r, a1, a2, a3⟩ := NewLRU_ok h size h0 h1
+  obtain ⟨h2, c2, n2, b1, b2, b3⟩ := runAll_ok os a2
+  have e : cacheOf h1 c [] = ⟨size.toInt.toNat, []⟩ := by simp only [cacheOf, a3]; rfl
+  rw [e] at b1 b3
+  refine ⟨h2, c2, by simp only [bind_ap, a1, b1], ?_⟩
+  rw [← b3]; have := b2.bound; have hp := b2.pos; simp only [cacheOf, view, List.length_map]; omega
+
+end Headline
+
 end simplelru
