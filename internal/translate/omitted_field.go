@@ -112,6 +112,14 @@ func guardsType(ty types.Type, seen map[types.Type]bool) bool {
 		return guardsType(u.Elem(), seen)
 	case *types.Map:
 		return guardsType(u.Key(), seen) || guardsType(u.Elem(), seen)
+	case *types.Signature:
+		for _, vs := range []*types.Tuple{u.Params(), u.Results()} {
+			for v := range vs.Variables() {
+				if guardsType(v.Type(), seen) {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }
@@ -311,6 +319,14 @@ func (t *translator) omittedUses(n ast.Node, info *types.Info, sig *types.Signat
 				if n.Tag != nil && t.hasOmitted(info.TypeOf(n.Tag)) {
 					add(n.Tag, "a switch on a value of type "+shown(info.TypeOf(n.Tag)))
 				}
+				for _, c := range n.Body.List {
+					for _, e := range c.(*ast.CaseClause).List {
+						// switch x { case s: } with an x of type any is x == s.
+						if n.Tag != nil && !isNil(info, e) && t.hasOmitted(info.TypeOf(e)) {
+							add(e, "a case of a switch with a value of type "+shown(info.TypeOf(e)))
+						}
+					}
+				}
 			case *ast.TypeAssertExpr:
 				if n.Type != nil && t.hasOmitted(info.TypeOf(n.Type)) {
 					add(n, "a type assertion to "+shown(info.TypeOf(n.Type)))
@@ -354,6 +370,21 @@ func (t *translator) omittedUses(n ast.Node, info *types.Info, sig *types.Signat
 					convert(n.Index, m.Key())
 				}
 			case *ast.RangeStmt:
+				if n.Tok == token.ASSIGN {
+					// for k, v = range m, with a v of type any.
+					k, v := rangeTypes(info.TypeOf(n.X))
+					for _, p := range []struct {
+						e  ast.Expr
+						ty types.Type
+					}{{n.Key, k}, {n.Value, v}} {
+						if p.e == nil || p.ty == nil || info.TypeOf(p.e) == nil {
+							continue // not there, or _
+						}
+						if to := info.TypeOf(p.e); types.IsInterface(to) && !types.Identical(p.ty, to) && t.hasOmitted(p.ty) {
+							add(p.e, "a value of type "+shown(p.ty)+" as an interface")
+						}
+					}
+				}
 				if f, ok := underlying(info.TypeOf(n.X)).(*types.Signature); ok && t.hasOmitted(f) {
 					add(n.X, "a range over a function with a value of type "+shown(f))
 				}

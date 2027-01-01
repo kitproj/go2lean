@@ -70,6 +70,26 @@ func Print(s S) string { return fmt.Sprint(s) }
 func takes(x any) int    { return 0 }
 func two(s S) (S, error) { return s, errors.New("e") }
 
+func CaseOfAny(x any, s S) bool {
+	switch x {
+	case s:
+		return true
+	}
+	return false
+}
+
+func RangeToAny(xs []S) (v any) {
+	for _, v = range xs {
+	}
+	return v
+}
+
+func RangeMapToAny(xs map[string]*S) (v any) {
+	for _, v = range xs {
+	}
+	return v
+}
+
 // Code that the model has only as a function of its arguments.
 
 func Value(f func(S) int, s S) int { return f(s) }
@@ -153,4 +173,9 @@ type Waits struct {
 	c chan int
 }
 
-func Use(a Embeds, b Blank, c *Err, d Waits) int { return a.N + b.N + c.N + d.N }
+type Gives struct {
+	N int
+	f func(chan int)
+}
+
+func Use(a Embeds, b Blank, c *Err, d Waits, e Gives) int { return a.N + b.N + c.N + d.N + e.N }
