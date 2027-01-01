@@ -141,6 +141,9 @@ func TestCopyNodesTrusted(t *testing.T) {
 		want  string
 	}{
 		"nothing trusted": {map[string]string{"use": "package use\n\nimport \"m/lib\"\n\n" + strings.Replace(f, "T(); ", "", 1)}, ""},
+		"a variable and nothing trusted": {map[string]string{
+			"other": "package other\n\nvar Saved any\n\n//lean:ensures true\nfunc One() int { return 1 }\n",
+			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + strings.Replace(f, "T(); ", "other.One(); ", 1)}, ""},
 		"trusted with no node": {map[string]string{
 			"other": "package other\n\nvar N int\n\nfunc Touch() { N++ }\n",
 			"use":   "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n" + call + f}, ""},
