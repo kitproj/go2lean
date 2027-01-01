@@ -174,7 +174,7 @@ func leanModule(t *testing.T, name string, files map[string]string, pkgs ...stri
 }
 
 // TestCopyNodes runs functions that use the nodes of another package (#1850): Go uses the
-// package, and the model the copy. The package p also calls q, which has a copy of its own.
+// package, and the model the copy. The package p calls q, and has no copy.
 func TestCopyNodes(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{}
@@ -186,7 +186,7 @@ func TestCopyNodes(t *testing.T) {
 		files[name] = strings.ReplaceAll(string(src), "example.com/copynodes/", "copies/")
 	}
 	mod := leanModule(t, "copies", files, "lib", "q", "p")
-	for pkg, calls := range map[string]int{"q": 80, "p": 120} {
+	for pkg, calls := range map[string]int{"q": 80, "p": 80} {
 		r, err := Run(filepath.Join(mod, pkg), Options{LeanDir: mod, Cases: 40, Seed: 1})
 		if err != nil {
 			t.Fatal(err)

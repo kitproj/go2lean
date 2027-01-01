@@ -12,7 +12,7 @@ import (
 // TestCopyNodes checks the copy of the nodes of another package (issue #1850). Run with
 // -update to write the expected files.
 func TestCopyNodes(t *testing.T) {
-	for _, pkg := range []string{"q", "p", "r"} {
+	for _, pkg := range []string{"q", "p", "r", "two", "both"} {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join("testdata", "copynodes", pkg)
 			var gen string
@@ -67,6 +67,20 @@ type Node struct {
 		"an embedded node": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
 			use:  "type T struct{ *lib.Node }\n\n//lean:may_panic\nfunc F(v int) int { return T{lib.New(v)}.Get() }",
 			want: "a struct embeds the node Node"},
+		"a variable with a node": {lib: node + "\nvar top *Node\n\nfunc Put(n *Node) { top = n }\n\nfunc Bump() { top.V = 7 }\n\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+			want: "its package-level variable top can have a node in it"},
+		"a variable that hides a node": {lib: node + "\nvar top any\n\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+			want: "its package-level variable top can have a node in it"},
+		"a node that is an error": {lib: node + "\nvar last error\n\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }\n\nfunc (n *Node) Error() string { return \"\" }",
+			want: "the node Node has an Error method"},
+		"a variable of the importer": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "var top struct{ n []*lib.Node }\n\n" + use, want: "the package-level variable top can have a node in it"},
+		"a conversion": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
+			use: "type plain struct {\n\tV    int\n\tNext *lib.Node\n}\n\nfunc G(p *plain) *lib.Node { return (*lib.Node)(p) }\n\n" + use, want: "line 10 converts a pointer to a node"},
+		"a conversion in the package": {lib: node + "\ntype plain struct {\n\tV    int\n\tNext *Node\n}\n\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return (*Node)(n).V }",
+			want: "its type plain has the node Node in it"},
+		"a conversion in a copy": {lib: node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return (*Node)(n).V }",
+			want: "converts a pointer to a node"},
 		"a Go version": {lib: "//go:build go1.21\n\npackage lib\n\n" + node + "\nfunc New(v int) *Node { return &Node{V: v} }\n\nfunc (n *Node) Get() int { return n.V }",
 			want: "a file of it has a Go version of its own"},
 	}

@@ -2915,6 +2915,8 @@ After the copy, go2lean checks that each name and each expression means what it 
 The node stays an error, with the reason, if
 
 - another type of its package has a marked type in it;
+- a package-level variable of its package or of the importer can have a node in it, also in an `any`, an interface or a function: then other code can write the node, and the copy does not see it;
+- the importer or a copied function converts a pointer to or from a node (#1730), or a node type has an `Error` method;
 - a copied declaration uses another name of its package, such as a variable, a constant, a type that is not marked, or a function that has no node, or uses `reflect`, `runtime` or `unsafe`;
 - a copied function has a `//lean:` line other than `requires`, `ensures`, `invariant`, `decreases` and `may_panic`, or a contract with a name that one of the two packages declares;
 - a struct embeds the node;
@@ -2922,6 +2924,8 @@ The node stays an error, with the reason, if
 - the importer has a node that it got from a third package: Go has one type there, and the copies are two.
 
 A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
+But only one package of those in its model can have a copy of the nodes of a package.
+With two, a caller could give both the same node, and the model would have two, so that is an error.
 
 `run-diff` and `refute` do not make such a node, so they skip a function that gets or returns one.
 A function that makes it itself runs: Go uses the real package, and the model the copy.

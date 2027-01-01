@@ -31,6 +31,10 @@ import (
 //	                                       func internal_NewList() *internal_List { … }
 //	                                       func (l *internal_List) Len() int { … }
 //
+// The model then has two stores for the nodes that are one in Go, so no other code may write a
+// node that the importer has: collect and into refuse a variable that can have one, and
+// checkNodeCopies refuses a second copy.
+//
 // The copy has the marked types, all their methods, and the functions that use a marked type
 // and that the importer calls, itself or through a copy. The rest of the package stays where it
 // is. The two programs do the same in Go, as long as nothing sees the identity of the types:
@@ -43,6 +47,8 @@ import (
 type nodeCopies struct {
 	// types are the positions of the types of the new package that are a copy.
 	types map[token.Pos]bool
+	// from are the paths of the packages that the copies are of.
+	from []string
 	// why says for the path of an imported package why go2lean does not copy its nodes.
 	why map[string]string
 }
@@ -193,6 +199,14 @@ func (c *nodeCopy) collect(named []*types.Func) {
 			})
 		})
 	}
+	// Another function of the package can write a node that a variable of it has, and a caller
+	// can give the importer the same node.
+	c.variables(c.from, "its package-level variable ")
+	for tn := range c.marked {
+		if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, c.from, "Error"); m != nil {
+			c.fail("the node %s has an Error method", tn.Name())
+		}
+	}
 	var todo []*types.Func
 	add := func(fn *types.Func) {
 		if fn = fn.Origin(); !c.objs[fn] {
@@ -224,9 +238,51 @@ func (c *nodeCopy) collect(named []*types.Func) {
 	}
 }
 
+// variables fails if a package-level variable of p can have a node in it.
+func (c *nodeCopy) variables(p *types.Package, what string) {
+	for _, name := range p.Scope().Names() {
+		v, ok := p.Scope().Lookup(name).(*types.Var)
+		if !ok {
+			continue
+		}
+		typesIn(v.Type(), func(ty types.Type) {
+			_, isFunc := ty.Underlying().(*types.Signature)
+			b, isBasic := ty.Underlying().(*types.Basic)
+			hidden := isFunc || types.IsInterface(ty) && !isError(ty) || isBasic && b.Kind() == types.UnsafePointer
+			writtenTypes(ty, func(n *types.Named) { hidden = hidden || c.isMarked(n.Obj()) })
+			if hidden {
+				c.fail("%s%s can have a node in it", what, name)
+			}
+		})
+	}
+}
+
+// conversions fails for a conversion of a pointer to a node, or to one: then the node has
+// another name (heapconvert.go).
+func (c *nodeCopy) conversions(root ast.Node, info *types.Info) {
+	has := func(ty types.Type) (found bool) {
+		if ty == nil {
+			return false
+		}
+		if p, ok := types.Unalias(ty).(*types.TypeParam); ok {
+			ty = p.Constraint().Underlying()
+		}
+		writtenTypes(ty, func(n *types.Named) { found = found || c.isMarked(n.Obj()) })
+		return found
+	}
+	ast.Inspect(root, func(n ast.Node) bool {
+		if e, ok := n.(*ast.CallExpr); ok && len(e.Args) == 1 && info.Types[ast.Unparen(e.Fun)].IsType() &&
+			(has(info.TypeOf(e)) || has(info.TypeOf(e.Args[0]))) {
+			c.fail("line %d converts a pointer to a node", c.fset.Position(e.Pos()).Line)
+		}
+		return true
+	})
+}
+
 // declaration looks at the names in the declaration n of what, and calls add for each function
 // that the copy needs.
 func (c *nodeCopy) declaration(n ast.Node, what string, add func(*types.Func)) {
+	c.conversions(n, c.info)
 	ast.Inspect(n, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
 		if !ok {
@@ -398,6 +454,10 @@ func (c *nodeCopy) contract(l *ast.Comment, scope *types.Scope) {
 // there is nothing to copy.
 func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files []*ast.File, opts *Options, check func(path string, files []*ast.File) (*types.Package, *types.Info, error)) (*types.Package, *types.Info, []*ast.File, *nodeCopies) {
 	out := &nodeCopies{types: map[token.Pos]bool{}, why: map[string]string{}}
+	// The checks of the packages that import the checked one look for the real nodes.
+	if opts.source || opts.noCopies || opts.looks.off {
+		return pkg, info, files, out
+	}
 	for _, p := range pkg.Imports() {
 		if isStdPath(p.Path()) || opts.goPackages == nil || opts.modules[p.Path()] != opts.modules[opts.sourcePkgPath] {
 			continue
@@ -424,6 +484,7 @@ func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files 
 			continue
 		}
 		pkg, info, files = npkg, ninfo, nfiles
+		out.from = append(out.from, p.Path())
 		for tn := range c.marked {
 			out.types[tn.Pos()] = true
 		}
@@ -466,6 +527,10 @@ func (c *nodeCopy) into(pkg *types.Package, info *types.Info, files []*ast.File,
 		}
 	}
 	slices.SortFunc(named, func(a, b *types.Func) int { return int(a.Pos() - b.Pos()) })
+	c.variables(pkg, "the package-level variable ")
+	for _, f := range files {
+		c.conversions(f, info)
+	}
 	c.collect(named)
 	if c.why != "" {
 		return nil, nil, nil
@@ -613,5 +678,25 @@ func (c *nodeCopy) same(files []*ast.File, info, ninfo *types.Info, npkg *types.
 			}
 			return true
 		})
+	}
+}
+
+// checkNodeCopies rejects the package if its state has two copies of the nodes of a package: a
+// caller can give the two the same node, and the model has two.
+func (t *translator) checkNodeCopies() {
+	owners := map[string]string{}
+	add := func(owner string, from []string) {
+		for _, path := range from {
+			if o := owners[path]; o != "" && o != owner {
+				t.unsupportedFix(t.files[0].Name, "two copies of the nodes of another package",
+					"two copies of the //lean:heap nodes of "+path+": the packages "+o+" and "+owner+" each have a copy of them in the model, and in Go they can share a node (issue #1850)",
+					"Use the nodes in one of the packages only.")
+			}
+			owners[path] = owner
+		}
+	}
+	add(t.pkg.Path(), t.copies.from)
+	for _, pkg := range t.programImports() {
+		add(pkg.Path(), t.depModelOfPkg(pkg).copies)
 	}
 }

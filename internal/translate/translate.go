@@ -90,6 +90,9 @@ type Options struct {
 	// looks has what the run knows of the packages that import the checked one
 	// (omitted_importer.go). Each run for a package below it has the same.
 	looks *importerLooks
+	// noCopies: the nodes of other packages get no copy (copynodes.go), as the run only looks at
+	// what the package does with the real ones.
+	noCopies bool
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -2420,6 +2423,7 @@ func (t *translator) run() (*Result, error) {
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.checkNodeConversions()
+	t.checkNodeCopies()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {

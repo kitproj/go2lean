@@ -60,6 +60,8 @@ type depModel struct {
 	argStructs map[string]bool
 	// nodeConversions are translator.nodeConversions, by typeKey.
 	nodeConversions map[string]bool
+	// copies are the packages whose nodes the model of this one has a copy of (copynodes.go).
+	copies []string
 	// ifaceParams and boxedParams are those of translator, by paramKeys, or nil if they
 	// are not known.
 	ifaceParams, boxedParams map[string]bool
@@ -561,6 +563,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		m.marked[tn.Name()] = true
 	}
 	m.argStructs = dt.argStructs()
+	m.copies = dt.copies.from
 	m.nodeConversions = map[string]bool{}
 	for tn := range dt.nodeConversions {
 		m.nodeConversions[typeKey(tn)] = true
