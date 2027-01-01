@@ -275,6 +275,9 @@ type Result struct {
 	// sortTaint gives the functions that can reach a sort with a less or
 	// cmp function, and unixTaint those that can reach time.Unix (sortpanic.go).
 	sortTaint, unixTaint map[string]bool
+	// stopTaint gives the functions that can reach code that need not return, and
+	// orderTaint those that can reach an operand that panics before it (panicorder.go).
+	stopTaint, orderTaint map[string]bool
 	// deferTaint gives the functions that can reach a deferred call that Go
 	// runs after a panic, and the model does not (recover.go).
 	deferTaint map[string]bool
@@ -498,6 +501,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The address of a node in a node is a pointer in the node (innernode.go).
+	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
+	if undoInner != nil {
+		loweredInfo := newInfo()
+		loweredConf := conf
+		loweredConf.DisableUnusedImportCheck = true
+		if loweredPkg, err := checkTypes(&loweredConf, pkgPath, fset, files, loweredInfo, opts.Dir); err == nil {
+			pkg, info = loweredPkg, loweredInfo
+		} else {
+			undoInner(err)
+		}
+	}
 	// Lower immediate field access before any reflection handles or alias
 	// information are observed. A second Go type check validates the exact
 	// field selection and scalar conversions introduced by the lowering.
@@ -656,6 +671,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		unions:  unions,
 
 		embedLow: embeds,
+		inner:    inner,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -719,6 +735,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
 	urlLimit   *string                // the result of urlLimitIn, once computed
@@ -804,6 +821,8 @@ type translator struct {
 	// sort with a less or cmp function (sortpanic.go), once it is computed.
 	// unixTaint is the set of those that reach time.Unix.
 	sortTaint, unixTaint map[types.Object]bool
+	// stopTaint and orderTaint are those of orderTainted (panicorder.go).
+	stopTaint, orderTaint map[types.Object]bool
 	// deferTaint is the set of the functions of the package that reach a
 	// defer that panicDefers finds (recover.go), once it is computed.
 	deferTaint map[types.Object]bool
@@ -2675,6 +2694,8 @@ func (t *translator) run() (*Result, error) {
 	t.sortTainted()
 	res.sortTaint, res.unixTaint = taintNames(t.sortTaint), taintNames(t.unixTaint)
 	res.recTaint = t.recTaintNames()
+	t.orderTainted()
+	res.stopTaint, res.orderTaint = taintNames(t.stopTaint), taintNames(t.orderTaint)
 	res.recovers, res.deferTaint = t.recoverNames(), t.panicDeferNames()
 	res.Gen = strings.Replace(b.String(), "@@DEPS@@\n", imports, 1)
 	res.Gen = strings.Replace(res.Gen, "@@ANY@@", t.anyDecl(res.Structs, namedOK), 1)

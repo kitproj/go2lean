@@ -107,7 +107,10 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		scope.Insert(v)
 		resObjs[v] = f.resultNames[i]
 		if t.embedLow != nil {
-			t.embedLow.nameResult(f.fd, name, i)
+			nameResult(t.embedLow.pkg, t.embedLow.info, f.fd, name, i)
+		}
+		if t.inner != nil {
+			nameResult(t.inner.pkg, t.inner.info, f.fd, name, i)
 		}
 	}
 
@@ -343,6 +346,7 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
+	e, innerErr := t.inner.contract(t.fset, e, scopePos)
 	// The promoted fields of the source, as in the code (embed.go).
 	pkg, promoted := t.pkg, &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
 	if t.embedLow != nil {
@@ -357,6 +361,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 			msg = te.Msg
 		}
 		return t.errorf(d.pos, "//lean:%s: %s", d.kind, msg)
+	}
+	if innerErr != nil && t.inner.uses(info) {
+		return t.errorf(d.pos, "//lean:%s: %v", d.kind, innerErr)
 	}
 	if x, n := t.exprNode(e, info); n != nil {
 		return t.errorf(d.pos, "//lean:%s: %s has a node of the //lean:heap type %s.%s of another package: the nodes are in the state of that package (issue #1785)", d.kind, types.ExprString(x), n.Obj().Pkg().Name(), n.Obj().Name())
