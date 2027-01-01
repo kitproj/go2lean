@@ -376,6 +376,9 @@ func (t *translator) findFacts() (d *depFacts) {
 	d.heapAny, d.guardsAny = t.ownHeapAny(), t.heapAny() != ""
 	d.givesText = map[string]bool{}
 	d.losesText = t.sharedTexts().lost != nil
+	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
+		d.losesText = d.losesText || fn.Exported() && t.asmWritesText(fn) // only an importer can call it
+	})
 	for fn := range t.sharedTexts().gives {
 		d.givesText[funcKey(fn)] = true
 	}

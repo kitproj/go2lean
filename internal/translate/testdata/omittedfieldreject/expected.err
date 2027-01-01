@@ -172,3 +172,23 @@ input.go:171:6: unsupported: zero value of chan int
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:176:6: unsupported: channels
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:194:35: unsupported: the field root of Ring, which the model leaves out (the field root of Ring names Link, and the fields of Link lead back to Ring: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:196:37: unsupported: the field in of Link, which the model leaves out (the field in of Link names Ring, and the fields of Ring lead back to Link: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:198:27: unsupported: the field root of Ring, which the model leaves out (the field root of Ring names Link, and the fields of Link lead back to Ring: Lean defines a structure from the ones before it, so it has no order for these (issue #1810)) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:200:36: unsupported: comparison of Link, which has a pointer that is not to a //lean:heap type (the value model compares the pointed-to values, not the addresses)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:200:36: unsupported: a comparison of two values of type Link (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:207:15: unsupported: a map with a key of a type with an omitted field (ViaKey) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:207:37: unsupported: a map with a key of a type with an omitted field (*Keyer) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:209:15: unsupported: a map with a key of a type with an omitted field (Keyer) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs
+input.go:209:39: unsupported: a map key that may require pointer identity (the value model stores only the pointed-to value)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:209:39: unsupported: a map with a key of a type with an omitted field (map[ViaKey]int) (issue #1789)
+    The struct has a field that go2lean has no model for, so this place is not supported. Use the other fields, or give the code the fields that it needs

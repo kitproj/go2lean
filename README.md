@@ -166,7 +166,7 @@ To be good enough for most services and CLIs, the main gaps are shared pointers,
 
 For the Standard library bar: in 25 popular modules, 3,936 of 6,133 calls to the standard library (64.17%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
-For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 129 of them translate (16.4%, counted on 1 January 2027). 77 of the 129 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 178 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and the other 48 came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
+For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 128 of them translate (16.3%, counted on 1 January 2027). 78 of the 128 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 175 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
 Nothing measures the other bars. For one of them we count something close to it, in the same 25 modules (on 1 January 2027, at commit 85fff63a), and we show the count here and not in the bar:
 
@@ -401,8 +401,6 @@ Still to do:
   - a string or a node that shares memory and comes from a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
   - a string that shares memory and comes from another package through an interface ([#1794](https://github.com/kitproj/go2lean/issues/1794))
-
-  - a string that an assembly function makes of a slice ([#1790](https://github.com/kitproj/go2lean/issues/1790))
 
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
@@ -674,7 +672,7 @@ Still to do:
 
 - `mutate` for `//lean:system` programs, and the weak contracts it finds in the examples ([#186](https://github.com/kitproj/go2lean/issues/186))
 
-- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149), [#660](https://github.com/kitproj/go2lean/issues/660))
+- opaque models in `run-diff` ([#149](https://github.com/kitproj/go2lean/issues/149)): it compares no result that depends on one, and none of a function that can read a constant of the run, such as `os.Args`, if the result is not the one of Go
 
 - kernel limits in `check` ([#149](https://github.com/kitproj/go2lean/issues/149))
 

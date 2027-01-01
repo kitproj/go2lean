@@ -179,3 +179,31 @@ type Gives struct {
 }
 
 func Use(a Embeds, b Blank, c *Err, d Waits, e Gives) int { return a.N + b.N + c.N + d.N + e.N }
+
+// Two structs that contain each other: the model leaves out the fields of the cycle.
+type Ring struct {
+	root *Link
+	N    int
+}
+
+type Link struct {
+	in *Ring
+	N  int
+}
+
+func Root(r *Ring) int { return r.root.N }
+
+func InRing(l Link) bool { return l.in == nil }
+
+func SetRoot(r *Ring) { r.root = nil }
+
+func Same(a, b Link) bool { return a == b }
+
+// The cycle goes through a map key.
+type ViaKey struct{ p *Keyer }
+
+type Keyer struct{ m map[ViaKey]int }
+
+func KeyPtr(v ViaKey) bool { return v.p == nil }
+
+func KeyLen(k Keyer) int { return len(k.m) }
