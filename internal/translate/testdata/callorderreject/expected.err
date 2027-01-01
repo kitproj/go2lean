@@ -60,3 +60,7 @@ input.go:113:55: unsupported: a call of callorderreject.Push, which writes an ar
     Give the result to a variable in a statement of its own.
 input.go:113:65: unsupported: a call of callorderreject.Push, which writes an argument or locks a mutex of it, in an expression: the statement also uses s, which can have the memory that the call writes: Go does not say which is first
     Give the result to a variable in a statement of its own.
+input.go:135:10: unsupported: a call of callorderreject.renew, which writes an argument or locks a mutex of it, in an expression: the statement also uses n, which can have the memory that the call writes: Go does not say which is first
+    Give the result to a variable in a statement of its own.
+input.go:142:10: unsupported: a call of callorderreject.renew, which writes an argument or locks a mutex of it, in an expression: the statement also uses n, which can have the memory that the call writes: Go does not say which is first
+    Give the result to a variable in a statement of its own.

@@ -77,10 +77,11 @@ func (s *condSplitter) ordered(lhs, ptrs, rhs []ast.Expr) bool {
 				return false
 			}
 			// c.Next() for a struct c with a method of *T takes the address of c, which no
-			// call changes.
+			// call changes. A pointer to a //lean:heap node is a value that Go reads, and
+			// callArgs gives addr for it too.
 			_, _, addr := s.t.callArgs(c)
 			id, isID := ast.Unparen(sel.X).(*ast.Ident)
-			if !s.simple(sel.X) && !(addr && isID && s.local(id)) {
+			if !s.simple(sel.X) && !(addr && !isPointerType(s.t.typeOf(sel.X)) && isID && s.local(id)) {
 				return false
 			}
 		}
@@ -109,7 +110,7 @@ func (s *condSplitter) simple(e ast.Expr) bool {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		v, ok := info.Uses[e].(*types.Var)
-		return ok && s.local(e) && !(&funcCtx{t: s.t, fd: s.fd}).addressed(v)
+		return ok && s.local(e) && !(&funcCtx{t: s.t, fd: s.fd}).addressTaken(v, false)
 	case *ast.UnaryExpr:
 		if id, ok := ast.Unparen(e.X).(*ast.Ident); ok && e.Op == token.AND {
 			return s.local(id) // the address, and not the value

@@ -152,3 +152,27 @@ func Nil(k uint8) (int, int) {
 	a, b := t.Pop(), u.Pop()
 	return a, b
 }
+
+//lean:may_panic
+func (n *N) Push(v int) *N {
+	n.next = mk(v)
+	n.next.id += n.id
+	return n.next
+}
+
+// Methods calls methods of two nodes, or of one node twice, and writes the nodes.
+//
+//lean:may_panic
+func Methods(k int8, same bool) (int, int, int, int) {
+	cnt = int(k)
+	a := mk(3)
+	b := a
+	if !same {
+		b = mk(5)
+	}
+	a.next, b.next = b.Push(1), a.Push(int(k))
+	p, q := a.next, b.next
+	a, b = b.Push(7), a.Push(9)
+	p, q = p.Push(2), q.Push(4)
+	return p.id, q.id, a.id, b.id
+}

@@ -97,3 +97,18 @@ func Union(a, b *Node) {
 		ra.next = rb
 	}
 }
+
+//lean:may_panic
+func (n *Node) Push(id int) *Node {
+	n.next = &Node{id: id, next: n.next}
+	return n.next
+}
+
+// Methods calls methods of two nodes, and writes the nodes.
+//
+//lean:may_panic
+func Methods(a, b *Node) {
+	a.next, b.next = b.Push(1), a.Push(2)
+	a, b = b.Push(3), a.Push(4)
+	a.id = b.id
+}

@@ -111,3 +111,37 @@ type embeds struct{ *Stack }
 
 //lean:may_panic
 func Embedded(s *Stack, e embeds) (int, int) { return s.Push(), e.Push() }
+
+//lean:heap
+type node struct{ v int }
+
+//lean:may_panic
+func (n *node) Up() int {
+	n.v++
+	return n.v
+}
+
+//lean:may_panic
+func renew(p **node) int {
+	*p = &node{v: 50}
+	return 1
+}
+
+// Pointer: renew changes n, and Go does not say when it reads n for the call of Up.
+//
+//lean:may_panic
+func Pointer(k int) (int, int) {
+	n := &node{v: k}
+	a, b := renew(&n), n.Up()
+	return a, b
+}
+
+//lean:may_panic
+func PointerArgument(k int, xs []int) (int, int) {
+	n := &node{v: k}
+	a, b := renew(&n), up(n)
+	return a, b
+}
+
+//lean:may_panic
+func up(n *node) int { return n.Up() }

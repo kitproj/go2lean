@@ -255,4 +255,40 @@ abbrev Union.spec : Prop :=
         (h.heapNode.next = h0.heapNode.next) ∧
         (∀ r, (h.heapNode.read r).id = (h0.heapNode.read r).id); fun e => e = .blocked ⦄
 
+/-- `func (n *Node) Push(id int) *Node` (input.go:102) -/
+def Node.Push (n : (Option (Ref Node))) (id : Int64) : (HeapM Mem) (Option (Ref Node)) := do
+  let v := (← Heap.new ({ id := id, next := (← Heap.load n).next } : Node))
+  Heap.modify n (fun s0 => pure { s0 with next := v })
+  return (← Heap.load n).next
+
+/-- The contract of `Push`. -/
+abbrev Node.Push.spec : Prop :=
+  ∀ (n : (Option (Ref Node))) (id : Int64) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Node.Push n id
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world); fun _ => True ⦄
+
+/-- `func Methods(a *Node, b *Node)` (input.go:110) -/
+def Methods (a : (Option (Ref Node))) (b : (Option (Ref Node))) : (HeapM Mem) Unit := do
+  let mut a_1 := a
+  let mut b_1 := b
+  let v : (Option (Ref Node)) := (← Node.Push b_1 1)
+  let v_1 : (Option (Ref Node)) := (← Node.Push a_1 2)
+  Heap.modify a_1 (fun s0 => pure { s0 with next := v })
+  Heap.modify b_1 (fun s0 => pure { s0 with next := v_1 })
+  let t := (← Node.Push b_1 3)
+  let t_1 := (← Node.Push a_1 4)
+  a_1 := t
+  b_1 := t_1
+  let v_2 := (← Heap.load b_1).id
+  Heap.modify a_1 (fun s0 => pure { s0 with id := v_2 })
+  pure ()
+
+/-- The contract of `Methods`. -/
+abbrev Methods.spec : Prop :=
+  ∀ (a : (Option (Ref Node))) (b : (Option (Ref Node))) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ True ⦄ Methods a b
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world); fun _ => True ⦄
+
 end callorder
