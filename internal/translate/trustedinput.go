@@ -1395,8 +1395,9 @@ func (t *translator) showsCap(fn *types.Func) (shows bool) {
 }
 
 // unseenInputs gives the trusted functions that read an input that findInputs
-// does not see. A function that gives nothing back and does not change the
-// state is not one: there is no value to equate.
+// does not see. A function that gives nothing back, does not change the
+// state and cannot panic is not one: there is nothing to equate. A caller that
+// recovers can see a panic (issue #1898).
 func (t *translator) unseenInputs(funcs []*ast.FuncDecl) map[*types.Func]bool {
 	out := map[*types.Func]bool{}
 	for _, fd := range funcs {
@@ -1405,7 +1406,7 @@ func (t *translator) unseenInputs(funcs []*ast.FuncDecl) map[*types.Func]bool {
 			continue
 		}
 		fn := t.funcObj(fd)
-		if fn.Type().(*types.Signature).Results().Len() == 0 && len(t.inout[fn]) == 0 && !u.writes() {
+		if fn.Type().(*types.Signature).Results().Len() == 0 && len(t.inout[fn]) == 0 && !u.writes() && !docHas(fd.Doc, "//lean:may_panic") && !docHas(fd.Doc, "//lean:on_panic") {
 			continue
 		}
 		input := u.input
