@@ -71,6 +71,15 @@ func TestCopiesValue(t *testing.T) {
 		{"ok pointer generic", "func Id[X any](x X) X { return x }\n\nfunc T() { SET(Id(&NODE{N: 1})) }", false},
 		{"ok one value", "func T() { a := NODE{B: make([]byte, 2)}; SET(&a) }", false},
 		{"ok two", "func T() { SET(&NODE{B: make([]byte, 2), Next: &NODE{B: []byte{1}}}) }", false},
+		{"ok returned local", "func mk() NODE { var n NODE; n.B = make([]byte, 1); return n }\n\nfunc T() { n := mk(); SET(&n) }", false},
+		{"ok returned named result", "func mk() (n NODE) { n.B = make([]byte, 1); return n }\n\nfunc T() { n := mk(); SET(&n) }", false},
+		{"ok reset", "func T(p *NODE) { var z NODE; *p = z; SET(p) }", false},
+		{"returned with address", "func mk() (NODE, *NODE) { var n NODE; n.B = make([]byte, 1); return n, &n }\n\nfunc T() { n, p := mk(); n.Next = p; SET(&n) }", true},
+		{"returned with address before", "func mk(f func(*NODE)) NODE { var n NODE; n.B = make([]byte, 1); f(&n); return n }\n\nfunc T() { n := mk(SET); SET(&n) }", true},
+		{"returned twice", "func mk() (NODE, NODE) { var n NODE; n.B = make([]byte, 1); return n, n }\n\nfunc T() { n, m := mk(); n.Next = &m; SET(&n) }", true},
+		{"returned with defer", "func mk() (r NODE) { var n NODE; n.B = make([]byte, 1); defer func() { n.Next = &r; SET(&n) }(); return n }\n\nfunc T() { _ = mk() }", true},
+		{"returned with slice", "func mk() ([1]NODE, []NODE) { var n [1]NODE; n[0].B = make([]byte, 1); return n, n[:] }\n\nfunc T() { n, p := mk(); n[0].Next = &p[0]; SET(&n[0]) }", true},
+		{"returned twice to a call", "func mk() (NODE, NODE) { var n NODE; n.B = make([]byte, 1); return n, n }\n\nfunc two(n, m NODE) { n.Next = &m; SET(&n) }\n\nfunc T() { two(mk()) }", true},
 	} {
 		code := func(node, set string) string {
 			imports := ""

@@ -56,6 +56,15 @@ func (t *translator) copiesPlace(b *bodyFlow, e ast.Expr) bool {
 		return false
 	}
 	is := func(x ast.Expr) bool { return ast.Unparen(x) == e }
+	if id, ok := e.(*ast.Ident); ok {
+		v := t.info.Uses[id].(*types.Var)
+		ret, isReturn := b.outer(e).(*ast.ReturnStmt)
+		inReturn := func(id *ast.Ident) bool { return ret.Pos() <= id.Pos() && id.Pos() < ret.End() }
+		if b.isZero(v) || isReturn && b.endsAtReturn(v) &&
+			!slices.ContainsFunc(b.uses[v], func(o *ast.Ident) bool { return o != id && inReturn(o) }) {
+			return false
+		}
+	}
 	switch p := b.outer(e).(type) {
 	case *ast.SelectorExpr:
 		if p.Sel == e {
@@ -92,6 +101,43 @@ func (t *translator) copiesPlace(b *bodyFlow, e ast.Expr) bool {
 		}
 	}
 	return true
+}
+
+// endsAtReturn tells if nothing can use the local variable v after the function returned: no code
+// takes its address, also with a slice of an array or a method, and no function literal has it. A
+// return of v then moves its value.
+func (b *bodyFlow) endsAtReturn(v *types.Var) bool {
+	t := b.t
+	if isGlobalVar(v) || v.Pos() < b.fd.Pos() || v.Pos() >= b.fd.End() {
+		return false
+	}
+	return !slices.ContainsFunc(b.uses[v], func(id *ast.Ident) bool {
+		for n := b.parent[id]; n != nil; n = b.parent[n] {
+			if _, ok := n.(*ast.FuncLit); ok {
+				return true
+			}
+		}
+		for e := ast.Expr(id); ; {
+			switch p := b.outer(e).(type) {
+			case *ast.SelectorExpr:
+				if s := t.info.Selections[p]; s == nil || s.Kind() != types.FieldVal {
+					return true
+				}
+				e = p
+			case *ast.IndexExpr:
+				if ast.Unparen(p.X) != e {
+					return false
+				}
+				e = p
+			case *ast.SliceExpr:
+				return ast.Unparen(p.X) == e
+			case *ast.UnaryExpr:
+				return p.Op == token.AND
+			default:
+				return false
+			}
+		}
+	})
 }
 
 // movesNodes tells if the function fn, which id names, gets a value with a node in it in a type
