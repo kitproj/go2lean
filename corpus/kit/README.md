@@ -27,6 +27,8 @@ It runs every night, and fails if a result or a number of states is not the one 
 
 The last two have a defect put in, to show that the search finds it.
 
+None of the five can run forever: their states have no cycle. That is about the model of the server, where a run has at most one read by one handler, and not about a real server, which gets requests until it stops.
+
 The two findings in Kit as it is:
 
 - **`WaitGroup` misuse.** `StartServer` calls `wg.Add(1)`, and `Run` starts it with `go`. So `wg.Wait()` in `Run` can come first, and the program can end before the server stops.

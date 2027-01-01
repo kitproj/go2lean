@@ -16,7 +16,7 @@
 //	go run ./scripts/kit-search.go [-jobs n] [-src dir] [variant...]
 //
 // Build the library first (cd lean && lake build); make kit-search does. It needs
-// about a quarter of an hour for all variants, and no more than 8 GB for each job.
+// six to fifteen minutes for all variants with -jobs 3, and about 2 GB for each job.
 package main
 
 import (
@@ -83,7 +83,7 @@ open Conc
   let (states, edges) := graph sys %[1]d
   let (raceStates, raceEdges) := graph sys %[1]d (raceSuccessors sys)
   if edges.isNone || raceEdges.isNone then throw (IO.userError "more than %[1]d states")
-  IO.println s!"RESULT {states.size} states, {raceStates.size} race states, data race {raceStates.any (cellRaced sys)}, WaitGroup misuse {raceStates.any (wgRaced sys)}, deadlock {states.any (deadlocked sys)}, panic {states.any (·.panicked)}, ends {states.any (mainDone sys)}"
+  IO.println s!"RESULT {states.size} states, {raceStates.size} race states, data race {raceStates.any (cellRaced sys)}, WaitGroup misuse {raceStates.any (wgRaced sys)}, deadlock {states.any (deadlocked sys)}, panic {states.any (·.panicked)}, ends {states.any (mainDone sys)}, forever {(edges.map cyclic).getD true}"
 `
 
 func run(dir, name string, args ...string) error {
