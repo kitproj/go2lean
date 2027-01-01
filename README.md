@@ -385,10 +385,6 @@ Still to do:
 
   - a function that keeps the memory of one parameter in an `any` of another parameter ([#1708](https://github.com/kitproj/go2lean/issues/1708))
 
-  - a `range` over a slice or a map of a node, when the body writes it through another name or in a function that it calls ([#1754](https://github.com/kitproj/go2lean/issues/1754))
-
-  - a conversion between pointers to two node types, in code that the model leaves out ([#1730](https://github.com/kitproj/go2lean/issues/1730))
-
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency
