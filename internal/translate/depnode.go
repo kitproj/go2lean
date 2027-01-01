@@ -103,45 +103,17 @@ func (t *translator) checkDepNodes(fd *ast.FuncDecl) {
 }
 
 // exprNode gives the first expression in root whose value has a node of another package in it, and
-// the type of the node.
+// the type of the node. A promoted field or method has its path here (e.Node.V for e.V: embed.go).
 func (t *translator) exprNode(root ast.Node, info *types.Info) (at ast.Expr, n *types.Named) {
 	ast.Inspect(root, func(m ast.Node) bool {
 		e, ok := m.(ast.Expr)
 		if !ok || n != nil {
 			return n == nil
 		}
-		if n = t.depNode(info.TypeOf(e)); n == nil {
-			if sel, ok := e.(*ast.SelectorExpr); ok {
-				n = t.promotedNode(info.Selections[sel])
-			}
-		}
-		if n != nil {
+		if n = t.depNode(info.TypeOf(e)); n != nil {
 			at = e
 		}
 		return n == nil
 	})
 	return at, n
-}
-
-// promotedNode gives the marked type of another package if s goes through an embedded field
-// with a node: e.V for type E struct{ *N }.
-func (t *translator) promotedNode(s *types.Selection) *types.Named {
-	if s == nil {
-		return nil
-	}
-	ty := s.Recv()
-	for _, i := range s.Index()[:len(s.Index())-1] {
-		if p, ok := ty.Underlying().(*types.Pointer); ok {
-			ty = p.Elem()
-		}
-		st, ok := ty.Underlying().(*types.Struct)
-		if !ok {
-			return nil
-		}
-		ty = st.Field(i).Type()
-		if n := t.depNode(ty); n != nil {
-			return n
-		}
-	}
-	return nil
 }
