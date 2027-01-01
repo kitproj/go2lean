@@ -269,7 +269,7 @@ Still to do:
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
 
-  - a value of an interface of the package with a type that the model has no case for, when code that the model leaves out gives it to a function ([#1768](https://github.com/kitproj/go2lean/issues/1768))
+  - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
 ### Errors
 
