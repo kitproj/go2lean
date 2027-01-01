@@ -471,8 +471,8 @@ func (t *translator) textMethod(path string) string {
 			return funcKey(m)
 		}
 	}
-	for _, p := range t.programImports() {
-		if p.Path() == path || !t.isDep(p) && !t.otherModule(p) {
+	for _, p := range t.codeImports() {
+		if p.Path() == path {
 			continue
 		}
 		d := t.depFactsOf(p)

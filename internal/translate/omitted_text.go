@@ -111,7 +111,7 @@ func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Ob
 			}
 			switch o := t.info.Uses[id].(type) {
 			case *types.Builtin:
-				if o.Name() == "recover" && slices.ContainsFunc(t.programImports(), from) {
+				if o.Name() == "recover" && slices.ContainsFunc(t.codeImports(), from) {
 					at = id
 				}
 			case *types.Var, *types.TypeName: // an interface of this package can hide a value of the type
@@ -119,9 +119,19 @@ func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Ob
 					at = id
 				}
 			case *types.Func:
-				sig := o.Type().(*types.Signature)
-				if (holdsText(sig.Results()) || slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(p *types.Var) bool { return textPlace(p.Type(), false) })) && from(o.Pkg()) {
+				name := o.Name()
+				if methodByName(o) {
+					name = ""
+				} else if !passesText(o) {
+					break
+				}
+				if from(o.Pkg()) {
 					at = id
+				} else if recv := o.Signature().Recv(); name == "" || recv != nil && types.IsInterface(recv.Type()) {
+					// It can be a method of a type that only an interface names here.
+					if t.hiddenTexts(func(d *depFacts) bool { return d.losesText && d.textMethods[name]&passesIt != 0 }) {
+						at = id
+					}
 				}
 			}
 			return at == nil
@@ -130,6 +140,57 @@ func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Ob
 	t.eachFunc(look)
 	look(t.initCode(), nil)
 	return at
+}
+
+// The flags of depFacts.textMethods.
+const (
+	givesIt  = 1 << iota // the result can share memory with a slice (textMakers.gives)
+	passesIt             // passesText
+)
+
+// findTextMethods gives the flags of the methods of the package by the name of the method, and
+// those of all of them for "". An interface can hide the type of its value, so a call through one
+// can run each method with its name, also of a type that is not exported (issue #1794).
+func (t *translator) findTextMethods() map[string]int {
+	out := map[string]int{}
+	for _, m := range t.allMethods() {
+		use := 0
+		if t.sharedTexts().gives[m] {
+			use |= givesIt
+		}
+		if passesText(m) {
+			use |= passesIt
+		}
+		out[m.Name()] |= use
+		out[""] |= use
+	}
+	return out
+}
+
+// hiddenTexts tells if is holds for the facts of a package below this one, or if go2lean cannot
+// read one.
+func (t *translator) hiddenTexts(is func(*depFacts) bool) bool {
+	return slices.ContainsFunc(t.codeImports(), func(p *types.Package) bool {
+		d := t.depFactsOf(p)
+		return d.givesText == nil || is(d)
+	})
+}
+
+// codeImports is programImports with the packages of other modules.
+func (t *translator) codeImports() []*types.Package {
+	return slices.DeleteFunc(slices.Clone(t.importsOf(t.pkg)), func(p *types.Package) bool { return !t.isDep(p) && !t.otherModule(p) })
+}
+
+// passesText tells if a call of the function can give a string back, in a result or in a place
+// behind a parameter.
+func passesText(fn *types.Func) bool {
+	sig := fn.Signature()
+	return holdsText(sig.Results()) || slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(p *types.Var) bool { return textPlace(p.Type(), false) })
+}
+
+// methodByName tells if fn is a function of package reflect that gives a method of a value or a type.
+func methodByName(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && slices.Contains([]string{"Method", "MethodByName", "Methods"}, fn.Name())
 }
 
 // checkOmittedText rejects each package-level variable that changes and that can get a string
@@ -163,10 +224,13 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 // givesShared tells if the function can give a string back that shares memory.
 func (t *translator) givesShared(m *textMakers, fn *types.Func) bool {
 	fn = fn.Origin()
+	if methodByName(fn) {
+		return t.hiddenTexts(func(d *depFacts) bool { return d.textMethods[""]&givesIt != 0 }) || slices.ContainsFunc(t.allMethods(), func(m2 *types.Func) bool { return m.gives[m2] })
+	}
 	if recv := fn.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
 		return slices.ContainsFunc(t.namedMethods(fn.Name()), func(m2 *types.Func) bool {
 			return !types.IsInterface(m2.Type().(*types.Signature).Recv().Type()) && t.givesShared(m, m2)
-		})
+		}) || holdsText(fn.Type().(*types.Signature).Results()) && t.hiddenTexts(func(d *depFacts) bool { return d.textMethods[fn.Name()]&givesIt != 0 })
 	}
 	if fn.Pkg() == nil || t.isStd(fn) {
 		return fn.FullName() == "reflect.NewAt"

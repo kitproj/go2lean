@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,6 +67,9 @@ type blockedFunc struct {
 	// function, and Count the number of its blockers.
 	Reason string `json:"reason"`
 	Count  int    `json:"count"`
+	// Reasons are the reasons of all the blockers, each one time. A blocker can be in a type
+	// that the function uses, so no position in the function has it.
+	Reasons []string `json:"reasons"`
 }
 
 // reached is a library declaration whose model the translated code uses.
@@ -254,14 +258,20 @@ func funcShare(dir string, funcs []translate.FuncStatus) packageFuncs {
 	for _, f := range funcs {
 		switch {
 		case len(f.Blockers) > 0:
-			b := f.Blockers[0]
+			var reasons []string
+			for _, b := range f.Blockers {
+				r := b.Name
+				if r == "" {
+					r, _, _ = strings.Cut(b.Msg, "\n")
+				}
+				if !slices.Contains(reasons, r) {
+					reasons = append(reasons, r)
+				}
+			}
 			pf.Blocked++
 			pf.BlockedFuncs = append(pf.BlockedFuncs, blockedFunc{Name: f.Name,
 				Position: fmt.Sprintf("%s:%d:%d", f.Pos.Filename, f.Pos.Line, f.Pos.Column),
-				Reason:   b.Name, Count: len(f.Blockers)})
-			if b.Name == "" {
-				pf.BlockedFuncs[len(pf.BlockedFuncs)-1].Reason, _, _ = strings.Cut(b.Msg, "\n")
-			}
+				Reason:   reasons[0], Count: len(f.Blockers), Reasons: reasons})
 		case f.Trusted:
 			pf.Trusted++
 		default:

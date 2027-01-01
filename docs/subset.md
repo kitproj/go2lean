@@ -670,6 +670,7 @@ This holds also if a helper gives the string back, or if a function with a contr
 A function with no Go body, as one in assembly, counts as one that makes such a string if it has a string in a result, or behind a pointer that it gets (issue #1790), also if it has `//lean:trusted`.
 If go2lean loses such a string, for example in a field behind a pointer, each variable that changes and that can hold a string is an error.
 The same holds if another package of the program loses one, and code that is left out uses something of that package that can give a string (`x.Set(b); last = x.Get()`), or calls `recover`, and if a package of the module that imports this one makes such a string and names something of this one that takes a string (issue #1532).
+A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method`, `MethodByName` and `Methods` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
 If code that is left out takes a string from a third package (`last = h.Get()`), the packages of the module that import that one must not put such a string in it (issue #1775).
@@ -683,7 +684,8 @@ If a package-level variable that changes can reach a `//lean:heap` node, such a 
 Else a write through `b` would change the node in Go and not in the model.
 A conversion of the node to or from another type, and a node in `reflect`, are errors too.
 So is a copy of a value that has a node with a slice or a map in it, since the two nodes have one memory (issue #1763): `c := a` for a node, a struct or an array with a node, `a[1] = a[0]`, `for _, v := range nodes`, `append` to a slice of nodes, and a call of a generic function with such a slice (`slices.Clone(nodes)`).
-`v, ok := m[k]`, `[1]T(s)` for a slice `s`, and `x.(T)` copy too, also `x.(T)` for a type parameter `T`.
+`v, ok := m[k]`, `[1]T(s)` for a slice `s`, `x.(T)`, and `errors.As` with a pointer to such a value copy too.
+If generic code of the package has an instance with such a value, each of these is an error for a type parameter too (`c := v` for a `v` of type `T`).
 A method with a value receiver gets a copy at each call, so it must not give the address of the receiver away, nor return the receiver.
 A literal, the result of a call, and a pointer to a node are fine.
 Give the node a copy (`slices.Clone(b)`, `append([]byte(nil), b...)`).
@@ -1185,6 +1187,7 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).
   An `Unwrap() error` method is permitted (on a value receiver or on a pointer receiver); `Is`, `As` and `Unwrap() []error` methods are not.
+  The `Error` and `Unwrap` methods, with the functions that they call, must not make an error of the type itself (`func (e E) Unwrap() error { return e }`), also not through another type whose methods make one (issue #1679).
   The `Error` and `Unwrap` methods must not have `//lean:may_panic` and must not write their receiver: the model reads them as values, so their proofs that they do not panic are necessary (with a pointer receiver, the contract needs `//lean:requires e != nil`).
   The two methods also must not use a `//lean:heap` node or a package-level variable that a function changes (issue #827), if the program makes an `error` of the type. A type whose `Error` the program only calls itself can.
   Another `//lean:requires` is a condition on the values that can be an `error`, such as `w.cause != nil` for a type that wraps an error (issue #1630).
