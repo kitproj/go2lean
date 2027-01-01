@@ -1180,7 +1180,8 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   The model has the slice behind such a pointer as a value, so nothing may write it. go2lean checks that in the whole package, also in code with no proof:
   - the field is not exported, and `stack` is only used in `*stack` (a field, a receiver, a result of an unexported function) and for a local variable of a function that go2lean proves;
   - that variable starts with `make`, a literal or a part of a local array, and the function returns its address, with `return &st`;
-  - code with a `*stack` reads an element or the length, ranges over it, calls a method of it, compares it with `nil`, or gives it on as a `*stack`. It does not write it, and does not give it to a call, an interface or a type parameter.
+  - code with a `*stack` reads an element or the length, ranges over it, calls a method of it, compares it with `nil`, or gives it on as a `*stack`. It does not write it, and does not give it to a call, an interface or a type parameter;
+  - no package that can be in one program with this one imports `unsafe`, `reflect` or `C`, or has assembly: such code can write the slice through the error itself (`reflect.Value.Clear` does, for a field that is not exported). go2lean looks at the packages that import this one, directly or not, and at all that they import, also in other modules. A test file does not count.
 
   Named string errors keep the original string and the Go type identity, so a type assertion or `errors.As` distinguishes two named strings with the same contents.
   An `Unwrap` method with a pointer receiver is visible only through a boxed pointer (issue #686).

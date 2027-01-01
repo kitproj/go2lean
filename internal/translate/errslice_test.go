@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -137,6 +139,50 @@ func TestErrSliceExported(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "is exported") {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Code that gets at the slice through the error, not by the name of its type: with unsafe, with
+// reflect (Value.Clear writes an unexported field), or in assembly. It can be in any package of
+// the program.
+func TestErrSliceUnsafe(t *testing.T) {
+	const (
+		leak  = "import \"unsafe\"\n\nfunc Leak(err error) []uintptr { return **(**[]uintptr)((*[2]unsafe.Pointer)(unsafe.Pointer(&err))[1]) }\n"
+		clear = "import \"reflect\"\n\nfunc Wipe(err error) { reflect.ValueOf(err).Elem().Field(1).Elem().Clear() }\n"
+		user  = "import \"m/p\"\n\nfunc Use() error { return p.Mk() }\n"
+	)
+	own := func(code string) string {
+		imp, rest, _ := strings.Cut(code, "\n")
+		return strings.Replace(errSliceHeader, "import (", imp+"\n\nimport (", 1) + rest
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"plain importer":     {map[string]string{"q/q.go": "package q\n\n" + user}, ""},
+		"not in one program": {map[string]string{"q/q.go": "package q\n\n" + leak, "r/r.go": "package r\n\n" + clear}, ""},
+		"test file":          {map[string]string{"p/p_test.go": "package p\n\n" + leak}, ""},
+
+		"own unsafe":              {map[string]string{"p/p.go": own(leak)}, "imports unsafe"},
+		"own reflect":             {map[string]string{"p/p.go": own(clear)}, "imports reflect"},
+		"own tagged":              {map[string]string{"p/x.go": "//go:build other\n\npackage p\n\n" + leak}, "the package in ./p,"},
+		"own no body":             {map[string]string{"p/x.go": "package p\n\nfunc wipe(err error)\n", "p/x.s": ""}, "has no body"},
+		"importer":                {map[string]string{"q/q.go": "package q\n\nimport \"m/p\"\n" + leak + "\nvar E = p.Mk()\n"}, "the package in ./q,"},
+		"importer of an importer": {map[string]string{"q/q.go": "package q\n\n" + user, "r/r.go": "package r\n\nimport \"m/q\"\n" + clear + "\nvar E = q.Use()\n"}, "the package in ./r,"},
+		"with one importer":       {map[string]string{"q/q.go": "package q\n\n" + leak, "main.go": "package main\n\nimport (\n\t\"m/p\"\n\t\"m/q\"\n)\n\nfunc main() { q.Leak(p.Mk())[0] = 9 }\n"}, "the package in ./q,"},
+		"assembly":                {map[string]string{"q/q.go": "package q\n\n" + user + "\nfunc wipe(err error)\n", "q/q.s": ""}, "the package in ./q,"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"go.mod": "module m\n\ngo 1.24\n", "p/p.go": errSliceHeader}
+			maps.Copy(files, tc.files)
+			_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), "cannot show that nothing writes it") || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
 	}

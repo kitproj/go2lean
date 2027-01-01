@@ -5,6 +5,10 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
 )
 
 // A field of an error type that points to a slice (issue #1630), such as the
@@ -20,7 +24,7 @@ import (
 // of the package, and accepts the type only if it sees no such write:
 //
 //   - The type and the fields are unexported, so another package cannot name
-//     them, and reflect does not write them.
+//     them.
 //   - The name of the type occurs only as *T, for a field, a receiver or a
 //     result, and as the type of a local variable of code with a proof. So no
 //     variable of another type, no parameter and no container can have a T.
@@ -29,6 +33,10 @@ import (
 //     gives its address away one time, in a return. Nothing can use it then.
 //   - Code with a *T reads the slice behind it, calls a method of it, compares
 //     it with nil, or hands it on as a *T. It does not write *p or (*p)[i].
+//   - No package that can be in one program with this one can reach the slice
+//     from the error itself: none uses unsafe, cgo, assembly or reflect, whose
+//     Value.Clear writes the slice behind an unexported field
+//     (unsafeInProgram).
 
 // errSliceType gives the type T if ty is *T for a named slice T of the package
 // whose elements the model of an error has (uint64, uint and uintptr), or nil.
@@ -78,6 +86,9 @@ func (t *translator) findErrSliceProblem(tn *types.TypeName) string {
 	if tn.Exported() {
 		return "the type " + tn.Name() + " is exported, so another package can write the slice"
 	}
+	if why := t.unsafeInProgram(); why != "" {
+		return why
+	}
 	why := ""
 	for _, file := range t.files {
 		for _, d := range file.Decls {
@@ -111,6 +122,52 @@ func (t *translator) findErrSliceProblem(tn *types.TypeName) string {
 		}
 	}
 	return why
+}
+
+// unsafeInProgram tells which code that can be in one program with the package
+// can get at memory through a value that it cannot name, or gives "": a package
+// that uses unsafe, reflect, cgo or assembly. It looks at the packages that
+// import this one, directly or not, and at all that these import, also in other
+// modules. A program of another module is not known here (docs/trust.md).
+func (t *translator) unsafeInProgram() string {
+	for _, f := range t.files {
+		if t.fset.Position(f.Package).Filename == builtinsFile {
+			continue
+		}
+		for _, imp := range f.Imports {
+			if path, _ := strconv.Unquote(imp.Path.Value); givesUnsafe(path) {
+				return "the package imports " + path + ", which can write the slice through the error"
+			}
+		}
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body == nil {
+				return "the function " + fd.Name.Name + " has no body, so it can be assembly that writes the slice through the error"
+			}
+		}
+	}
+	// A package of another module has no model, and the packages of importerLooks are not for one.
+	if t.opts.Dir == "" || t.opts.source || t.opts.looks.off {
+		return ""
+	}
+	root := moduleRoot(t.opts.Dir)
+	if root == "" {
+		return ""
+	}
+	g := t.importerGraphOf(root)
+	if g.unsafe == nil {
+		return "go2lean cannot read " + t.outsideFiles(root).unread
+	}
+	shared := t.sharedNodes(root)
+	for _, at := range slices.Sorted(maps.Keys(g.unsafe)) {
+		if !shared[at] {
+			continue
+		}
+		if rel, err := filepath.Rel(realPath(root), at); err == nil && filepath.IsLocal(rel) {
+			at = "./" + filepath.ToSlash(rel)
+		}
+		return "the package in " + at + ", which can be in one program with this one, uses unsafe, reflect, cgo or assembly, which can write the slice through the error"
+	}
+	return ""
 }
 
 // errSliceUse tells which use of the slice type tn, in the expression e of the
