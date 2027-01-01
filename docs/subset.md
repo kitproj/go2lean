@@ -2298,6 +2298,9 @@ The translator knows:
 - pointers as parameters, results, local variables, fields of other marked types, and values in slices, maps and structs that are not marked (an address is a plain value),
 - methods with a pointer receiver,
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`),
+  The body of a `range` over `p.s` must not write what the loop reads later (issue #1754): an element of the field `s` of a node, through `p` or another pointer, or a call of a function that writes the field `s` of a node.
+  It can write other fields, the element of the pass (`p.s[i] = v`), and a new slice or an append (`q.s = append(q.s, x)`).
+  Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, which reads the element at the pass in the model too,
 - `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`).
 
 **Contracts over the heap.** A `//lean:requires`, a `//lean:ensures` and a loop invariant of a function that uses the heap can read nodes: `p.f`, `p.f.g`, `*p`, `p != nil`. In a postcondition, `old(p.f)` is the value at the call. A read through `nil` in a contract gives the default value of the type (`Heap.at!`), so a contract says `p != nil` where it needs it.
