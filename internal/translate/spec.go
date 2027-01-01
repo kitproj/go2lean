@@ -170,16 +170,36 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		t.errorf(f.fd.Pos(), "//lean:may_panic and //lean:on_panic on one function: //lean:on_panic permits a panic too, and says what is true then")
 	}
 	// A captured variable that a lifted function literal gets by its address
-	// (closurelift.go) is never nil: each call shows it.
-	if l := t.lifted[f.fd.Name.Name]; l != nil && f.sig.Recv() == nil {
-		for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
-			if slices.Contains(l.ptrs, p.Name()) {
-				requires = append(requires, f.paramNames[p]+" ≠ none")
-			}
+	// (closurelift.go) is never nil: each call shows it. The user cannot say so,
+	// because the variable is not a pointer in the code. A caller gets the
+	// pointer back, and gives it to the next call.
+	for _, p := range f.liftedPtrs() {
+		requires = append(requires, f.paramNames[p]+" ≠ none")
+		if final := f.paramNames[p] + "'"; slices.Contains(f.finalNames, final) {
+			ensures = append(ensures, final+" ≠ none")
 		}
 	}
 
 	return requires, ensures
+}
+
+// liftedPtrs gives the parameters of a lifted function literal that are the
+// addresses of captured variables.
+func (f *funcCtx) liftedPtrs() []*types.Var {
+	if f.fd == nil || f.fd.Recv != nil {
+		return nil
+	}
+	l := f.t.lifted[f.fd.Name.Name]
+	if l == nil {
+		return nil
+	}
+	var out []*types.Var
+	for _, p := range allParams(f.sig)[:len(l.ptrs)+l.vals] {
+		if slices.Contains(l.ptrs, p.Name()) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // sliceNil translates s == nil, or s != nil if not, for a slice in a contract
@@ -230,6 +250,13 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			if d.kind == "invariant" {
 				invs = append(invs, f.specExpr(d, pos, nil, false))
 			}
+		}
+	}
+	// The loop can set the variable that has the pointer, from the result of a
+	// call (see contracts).
+	for _, p := range f.liftedPtrs() {
+		if n := f.names[p]; n != "" && n != f.paramNames[p] {
+			invs = append(invs, n+" ≠ none")
 		}
 	}
 	g := t.commentBefore(t.loopLabel(s))

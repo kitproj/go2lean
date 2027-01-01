@@ -68,3 +68,33 @@ func Hidden() int {
 	run2(func(x int) { n += x })
 	return n + run
 }
+
+func twoLoops(n int, f func(int)) {
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		f(i)
+	}
+	//lean:decreases n - i
+	for i := 0; i < n; i++ {
+		f(-i)
+	}
+}
+
+// It is not clear which loop has the invariant.
+//
+//lean:ensures true
+func TwoLoops(a int) int {
+	n := 0
+	//lean:callee invariant n >= 0
+	twoLoops(a, func(x int) { n += x })
+	return n
+}
+
+// The literal changes nothing, so there is no copy.
+//
+//lean:ensures true
+func NoCopy(a int) int {
+	//lean:callee ensures true
+	run(func(x int) {})
+	return a
+}

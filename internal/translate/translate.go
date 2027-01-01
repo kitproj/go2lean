@@ -3115,6 +3115,8 @@ func (t *translator) checkUnusedDirectives() {
 				}
 				if strings.HasPrefix(c.Text, "//lean:import") {
 					t.errorf(c.Pos(), "//lean:import is permitted only before the package clause")
+				} else if _, _, ok := calleeLine(c); ok {
+					t.errorf(c.Pos(), "//lean:callee is not directly before a call that go2lean makes a copy of the called function for: a call, not in the head of a loop, of a function of the same file that only calls the function literal that it gets, where the literal changes a variable around it. The line is //lean:callee with requires, ensures, invariant or decreases, and the last two need a function with one loop")
 				} else if strings.HasPrefix(c.Text, "//lean:") {
 					t.errorf(c.Pos(), "//lean: comment is not in the doc comment of a function or directly before a for loop or a label that starts one, or before a function literal that the code only calls by the one name of its variable")
 				}

@@ -303,6 +303,8 @@ Supported:
 
 - closures, with literals that change the variables around them if the function only calls them ([the rules](docs/subset.md))
 
+- a literal that changes the variables around it as an argument of a function that only calls it (`t.Each(func(x int) { n += x })`), if the function is in the same file and not generic ([the rules](docs/subset.md))
+
 - function values in structs, slices, arrays and maps
 
 - method values
@@ -315,7 +317,7 @@ Supported:
 
 Still to do:
 
-- a literal that changes a variable around it and is passed, stored, returned or deferred
+- a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another file or package, or does more than call it ([the rules](docs/subset.md))
 
 - a call of a function parameter, field or element in a function that uses the heap or a package variable that changes (an error, [why](docs/subset.md))
 

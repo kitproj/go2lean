@@ -39,6 +39,11 @@ import (
 //   - The parameter is only called in the body, or given to a function that is
 //     copied too, so each use of it is a call of the literal.
 //
+// A line //lean:callee ensures E before the statement is a line //lean:ensures E
+// of the copy of the called function, and //lean:callee invariant E is one of
+// its loop. The other //lean: lines there are the contract of the literal. The
+// copy has a proof of its own, so no line can make something false known.
+//
 // If liftClosures does not lift each literal that this makes, the call stays as
 // it was, and checkClosure gives its error for the code of the user.
 
@@ -52,6 +57,10 @@ type litArg struct {
 	fn     string
 	copies []*calleeCopy
 	calls  bool // a copy calls the literal: Go has no unused variables
+	// lines are the //lean:callee lines before the statement: they go to the
+	// copy of the called function.
+	lines   []*ast.Comment
+	written int // how many of lines are in the copy
 }
 
 // calleeCopy is the copy of a function for a literal.
@@ -123,8 +132,15 @@ func expandLitArgs(fset *token.FileSet, pkg *types.Package, info *types.Info, fi
 			}
 			for _, a := range args {
 				at := x.before(a.stmt)
+				for _, c := range a.lines {
+					w.copy(pos, c.Pos())
+					pos = c.End()
+				}
 				w.copy(pos, at)
 				x.write(w, a)
+				if a.written != len(a.lines) {
+					return nil, nil // a line of the user must not get lost
+				}
 				w.copy(at, a.call.Pos())
 				x.writeCall(w, a)
 				pos = a.call.End()
@@ -240,10 +256,89 @@ func (x *argExpander) litArg(l *lifter, c *ast.CallExpr) *litArg {
 	for _, v := range k.caps {
 		around[v.Name()] = true
 	}
+	if !x.calleeLines(a, x.decls[fn]) {
+		return nil
+	}
+	// The contract of the literal names variables around it too.
+	line := x.fset.Position(a.stmt.Pos()).Line
+	for _, g := range x.file.Comments {
+		if g.End() > a.stmt.Pos() || x.fset.Position(g.End()).Line != line-1 {
+			continue
+		}
+		for _, d := range g.List {
+			if _, _, ok := calleeLine(d); ok {
+				continue
+			}
+			for _, n := range l.contractNames(d, nil) {
+				if v, ok := n.obj.(*types.Var); ok && l.isLocal(v) {
+					around[n.name] = true
+				}
+			}
+		}
+	}
 	if !x.copies(a, x.decls[fn], at, around, map[*ast.FuncDecl]bool{}) || !a.calls {
 		return nil
 	}
 	return a
+}
+
+// calleeLines finds the //lean:callee lines before the statement, and tells if
+// the copy of fd can have them.
+func (x *argExpander) calleeLines(a *litArg, fd *ast.FuncDecl) bool {
+	line := x.fset.Position(a.stmt.Pos()).Line
+	for _, g := range x.file.Comments {
+		if g.End() > a.stmt.Pos() || x.fset.Position(g.End()).Line != line-1 {
+			continue
+		}
+		for _, c := range g.List {
+			kind, text, ok := calleeLine(c)
+			if !ok {
+				continue
+			}
+			switch kind {
+			case "requires", "ensures":
+			case "invariant", "decreases":
+				if theLoop(fd) == nil {
+					return false // no loop, or it is not clear which one
+				}
+			default:
+				return false
+			}
+			if text == "" || x.before(a.stmt) != a.stmt.Pos() {
+				return false // a call in the head of a loop: the lines are those of the loop
+			}
+			a.lines = append(a.lines, c)
+		}
+	}
+	return true
+}
+
+// calleeLine gives the parts of a comment //lean:callee kind text.
+func calleeLine(c *ast.Comment) (kind, text string, ok bool) {
+	k, rest, ok := cutDirective(c)
+	if !ok || k != "callee" {
+		return "", "", false
+	}
+	kind, text, _ = strings.Cut(strings.TrimSpace(rest), " ")
+	return kind, strings.TrimSpace(text), true
+}
+
+// theLoop gives the loop of a function that has only one, or nil.
+func theLoop(fd *ast.FuncDecl) ast.Stmt {
+	var loops []ast.Stmt
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ForStmt:
+			loops = append(loops, n)
+		case *ast.RangeStmt:
+			loops = append(loops, n)
+		}
+		return true
+	})
+	if len(loops) != 1 {
+		return nil
+	}
+	return loops[0]
 }
 
 // statement gives the statement that has n and is in a list of statements.
@@ -426,6 +521,9 @@ func (x *argExpander) copies(a *litArg, fd *ast.FuncDecl, param int, around map[
 	// the function with one of their names gets another one.
 	taken := map[string]bool{}
 	ast.Inspect(fd, func(n ast.Node) bool {
+		if ty, isType := n.(*ast.FuncType); isType && ty != fd.Type {
+			return false // the names in a function type mean nothing
+		}
 		if id, isID := n.(*ast.Ident); isID {
 			if v, isVar := x.info.Defs[id].(*types.Var); isVar && !v.IsField() && v != p && around[v.Name()] && k.rename[v] == "" {
 				k.rename[v] = x.fresh(v.Name()+"In", taken)
@@ -454,13 +552,27 @@ func (x *argExpander) before(s ast.Stmt) token.Pos {
 	default:
 		return s.Pos()
 	}
-	line := x.fset.Position(s.Pos()).Line
-	for _, g := range x.file.Comments {
-		if g.End() < s.Pos() && x.fset.Position(g.End()).Line == line-1 && x.fset.Position(g.Pos()).Column == x.fset.Position(s.Pos()).Column {
-			return g.Pos()
-		}
+	if g := x.commentsOf(s); g != nil {
+		return g.Pos()
 	}
 	return s.Pos()
+}
+
+// commentsOf gives the comments that end on the line before s.
+func (x *argExpander) commentsOf(s ast.Stmt) *ast.CommentGroup {
+	at := x.fset.Position(s.Pos())
+	for _, g := range x.file.Comments {
+		if g.End() < s.Pos() && x.fset.Position(g.End()).Line == at.Line-1 && x.fset.Position(g.Pos()).Column == at.Column {
+			return g
+		}
+	}
+	return nil
+}
+
+// lineBefore gives the start of the line before pos.
+func (x *argExpander) lineBefore(pos token.Pos) token.Pos {
+	tf := x.fset.File(pos)
+	return tf.LineStart(max(tf.Line(pos)-1, 1))
 }
 
 // write writes the literal and the copies.
@@ -482,6 +594,14 @@ func (x *argExpander) write(w *liftText, a *litArg) {
 		if k.fd.Doc != nil {
 			x.doc(w, k)
 		}
+		if k == a.copies[len(a.copies)-1] {
+			for _, c := range a.lines {
+				if kind, text, _ := calleeLine(c); kind == "requires" || kind == "ensures" {
+					// On the line before the function, as its doc comment.
+					x.line(w, a, kind, text, x.lineBefore(at))
+				}
+			}
+		}
 		if k.self {
 			w.write(k.name+" = func", at)
 		} else {
@@ -492,6 +612,12 @@ func (x *argExpander) write(w *liftText, a *litArg) {
 		x.render(w, a, k, k.fd.Body)
 		w.write("\n", k.fd.End())
 	}
+}
+
+// line writes a line of the caller in the copy.
+func (x *argExpander) line(w *liftText, a *litArg, kind, text string, at token.Pos) {
+	w.write("//lean:"+kind+" "+text+"\n", at)
+	a.written++
 }
 
 // params writes the parameters of the copy, the receiver first, and the
@@ -649,6 +775,21 @@ func (x *argExpander) render(w *liftText, a *litArg, k *calleeCopy, body ast.Nod
 				}
 			}
 		}
+	}
+	if loop := theLoop(k.fd); loop != nil && k == a.copies[len(a.copies)-1] {
+		from := loop.Pos()
+		if g := x.commentsOf(loop); g != nil {
+			from = g.Pos()
+		}
+		// Before the edits of the lines that the loop has: of two edits at one
+		// place, the first one that is not empty hides the others.
+		var lines []liftEdit
+		for _, c := range a.lines {
+			if kind, text, _ := calleeLine(c); kind == "invariant" || kind == "decreases" {
+				lines = append(lines, liftEdit{from, from, func() { x.line(w, a, kind, text, x.lineBefore(loop.Pos())) }})
+			}
+		}
+		edits = append(lines, edits...)
 	}
 	slices.SortStableFunc(edits, func(a, b liftEdit) int { return int(a.from - b.from) })
 	pos := body.Pos()

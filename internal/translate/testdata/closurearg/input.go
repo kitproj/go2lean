@@ -109,3 +109,31 @@ func Loop(n int, f func(int) bool) {
 		f(i)
 	}
 }
+
+// Add calls f on each element, with an index that the caller also uses.
+func Add(xs []int, f func(i, x int)) {
+	//lean:decreases len(xs) - i
+	for i := 0; i < len(xs); i++ {
+		f(i, xs[i])
+	}
+}
+
+// Lines of the caller about the copy of the function (callee) and about the
+// literal. The loop has a line of its own, and a name of the function with the
+// name of a variable that the literal or its contract uses is iIn in the copy.
+//
+//lean:ensures result <= len(xs)
+func Callee(xs []int) int {
+	i := 0
+	//lean:callee requires i == 0 && len(xsIn) == len(xs)
+	//lean:callee ensures i <= len(xs)
+	//lean:callee invariant 0 <= iIn && i <= iIn && iIn <= len(xs)
+	//lean:requires i < len(xs)
+	//lean:ensures i <= old(i) + 1
+	Add(xs, func(_, x int) {
+		if x > 0 {
+			i++
+		}
+	})
+	return i
+}
