@@ -426,6 +426,8 @@ Supported:
 
 - strings and errors that the program builds (`fmt.Sprintf`, `fmt.Errorf`, `s + t`), as unknown ones
 
+- string keys in maps when only errors or the answers to string predicates are unknown
+
 - deadlock freedom, no data race, termination and `//lean:always` invariants (with `forall`) over all interleavings
 
 - `panic` as an assertion
