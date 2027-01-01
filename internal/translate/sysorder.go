@@ -219,6 +219,8 @@ func (o *sysOrder) expr(e ast.Expr) sysEffects {
 				if _, ok := ty.Underlying().(*types.Pointer); ok {
 					// Go reads the pointer, and can do so after the calls in the
 					// arguments: l.Print(f()) if f changes l.
+					// This is the type of sel.X, and not of an embedded pointer that a
+					// promoted method reads: such a call is an error in another place.
 					recv = o.expr(sel.X)
 				}
 				recv.panics = recv.panics || sf.derefs(sel.X) ||
