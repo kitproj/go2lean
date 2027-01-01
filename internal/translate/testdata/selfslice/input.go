@@ -73,3 +73,14 @@ type odd struct {
 
 //lean:ensures len(result.mk) == 1
 func Odd(n int) odd { return odd{mk: []odd{{n: n}}} }
+
+// The struct is before the named slice, and has the name of the slice in a field.
+type item struct {
+	subs items
+	n    int
+}
+
+type items []item
+
+//lean:ensures result == len(i.subs)
+func (i item) Count() int { return len(i.subs) }

@@ -53,7 +53,7 @@ func rawField(owner types.Type, name string) (raw, ptr bool) {
 		owner = types.Unalias(p.Elem())
 	}
 	n, ok := owner.(*types.Named)
-	if !ok || heapNamed(n) != nil {
+	if !ok {
 		return false, false
 	}
 	st, ok := n.Underlying().(*types.Struct)

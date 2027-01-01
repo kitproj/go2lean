@@ -62,6 +62,18 @@ structure odd where
 /-- The field `mk` of `odd`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
 @[simp, go_simp] def odd.mk' (x : odd) : Slice odd := Slice.ofArray x.mk'raw
 
+/-- `type items []item` -/
+abbrev items := (Slice item)
+
+/-- `type item struct` -/
+structure item where
+  subs'raw : Array item := #[]
+  n : Int64 := 0
+  deriving Repr, Inhabited
+
+/-- The field `subs` of `item`. The structure has its array, as Lean permits no `Slice` of a type in the type itself. -/
+@[simp, go_simp] def item.subs (x : item) : Slice item := Slice.ofArray x.subs'raw
+
 /-- `func (n *Node) Add(k int)` (input.go:12) -/
 def Node.Add (n : (Option Node)) (k : Int64) : GoM (Option Node) := do
   let mut n_1 := n
@@ -159,5 +171,14 @@ def Odd (n : Int64) : GoM odd := do
 abbrev Odd.spec : Prop :=
   ∀ (n : Int64),
     ⦃ True ⦄ Odd n ⦃ fun result => (result.mk'.size : Int) = 1 ⦄
+
+/-- `func (i item) Count() int` (input.go:86) -/
+def item.Count (i : item) : GoM Int64 := do
+  return i.subs.len
+
+/-- The contract of `Count`. -/
+abbrev item.Count.spec : Prop :=
+  ∀ (i : item),
+    ⦃ True ⦄ item.Count i ⦃ fun result => result.toInt = (i.subs.size : Int) ⦄
 
 end selfslice

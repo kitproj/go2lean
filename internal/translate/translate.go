@@ -3014,7 +3014,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	} else if containsGeneric(obj.Type(), map[types.Type]bool{}) {
 		// A generic structure derives neither (above), so a structure that
 		// holds one cannot. A comparison of two is an error (expr.go).
-	} else if len(selfPtr) > 0 || len(rawFields(obj.Type())) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
+	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || holdsAny(obj.Type()) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
 		containsBigInt(obj.Type(), map[types.Type]bool{}) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
