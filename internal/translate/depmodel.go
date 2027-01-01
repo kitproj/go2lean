@@ -104,6 +104,8 @@ type depModel struct {
 	// path and the name, issue #776).
 	consts    map[string]bool
 	sentinels map[string]string
+	// omitted is translator.omitted of the package.
+	omitted map[string]map[string]string
 	// stringErrors are the named string types of the package that its model
 	// has as error types, with an ErrType dictionary.
 	stringErrors map[string]bool
@@ -570,7 +572,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		return m
 	}
 	m.kept, m.why, m.capTaint, m.capHidden, m.sortTaint, m.unixTaint, m.recTaint = res.kept, res.why, res.capTaint, res.capHidden, res.sortTaint, res.unixTaint, res.recTaint
-	m.anyMaps = res.anyMaps
+	m.anyMaps, m.omitted = res.anyMaps, dt.omitted
 	m.recovers, m.deferTaint, m.readTaint = res.recovers, res.deferTaint, res.readTaint
 	m.consts, m.sentinels = map[string]bool{}, map[string]string{}
 	for obj, l := range dt.pkgVarNames {
