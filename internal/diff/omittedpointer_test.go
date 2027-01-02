@@ -21,3 +21,10 @@ func TestOmittedPointer(t *testing.T) {
 		t.Errorf("%d calls of %d functions, want %d; skipped %v", r.Calls, r.Calls/cases, funcs, r.Skipped)
 	}
 }
+
+// The functions of a struct with an interface of the package in a field, which the model leaves
+// out, have their default proofs, and a false contract has none (issue #1566).
+func TestOmittedInterfaceProofs(t *testing.T) {
+	t.Parallel()
+	badProofs(t, "omittediface", 1)
+}

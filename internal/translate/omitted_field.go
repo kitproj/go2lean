@@ -143,7 +143,28 @@ func (t *translator) omitNamed(tn *types.TypeName, f *types.Var) bool {
 	if raw, _ := rawField(tn.Type(), f.Name()); raw {
 		return false
 	}
-	return t.selfNamed(f.Type()) != nil && t.omitField(tn, f)
+	return (t.selfNamed(f.Type()) != nil || t.fieldIface(f.Type())) && t.omitField(tn, f)
+}
+
+// fieldIface tells if ty has an interface of the package in it, other than behind the name of another
+// type. leanType refuses it in a struct, so the model leaves out the field, and the struct does not
+// need the declaration of the interface.
+func (t *translator) fieldIface(ty types.Type) bool {
+	ty = types.Unalias(ty)
+	if t.ifaceOf(ty) != nil {
+		return true
+	}
+	switch u := ty.(type) {
+	case *types.Pointer:
+		return t.fieldIface(u.Elem())
+	case *types.Slice:
+		return t.fieldIface(u.Elem())
+	case *types.Array:
+		return t.fieldIface(u.Elem())
+	case *types.Map:
+		return t.fieldIface(u.Key()) || t.fieldIface(u.Elem())
+	}
+	return false
 }
 
 // omittedField tells if omitNamed is true for the fields that the line n of the struct s
