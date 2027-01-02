@@ -37,8 +37,7 @@ type lockDecl struct {
 	kind, name string // def, const, var or type; T.M for a method
 	text       string
 	file       *lockSrc
-	expr       string          // what to look for names in: Go, or Lean for a def
-	params     map[string]bool // the parameters of a def
+	expr       string // what to look for names in: Go, or Lean for a def
 }
 
 // A lockSrc is a file, for the names of its imports.
@@ -53,6 +52,7 @@ type lockPkg struct {
 	root      *goPackage // a package of the same module
 	decls     map[string][]*lockDecl
 	methods   map[string][]*lockDecl // the //lean:def methods, by the name after the dot
+	imports   []*ast.ImportSpec      // of all its files
 }
 
 // lockPkgs reads each package once, by its path from the root of the module.
@@ -64,6 +64,7 @@ func (ps lockPkgs) add(pkg *goPackage, rel string, fset *token.FileSet, files []
 	ps[pkg.Module.Dir+"\x00"+rel] = p
 	for _, f := range files {
 		p.name = f.Name.Name
+		p.imports = append(p.imports, f.Imports...)
 		src := &lockSrc{pkg: p, imports: f.Imports}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
@@ -122,6 +123,20 @@ func (ps lockPkgs) imported(from *lockPkg, spec *ast.ImportSpec) *lockPkg {
 	return ps.add(from.root, rel, fset, files)
 }
 
+// reach gives the package, and the packages of the same module that it imports, directly or
+// through another one.
+func (ps lockPkgs) reach(p *lockPkg) []*lockPkg {
+	out := []*lockPkg{p}
+	for i := 0; i < len(out); i++ {
+		for _, spec := range out[i].imports {
+			if q := ps.imported(out[i], spec); q != nil && !slices.Contains(out, q) {
+				out = append(out, q)
+			}
+		}
+	}
+	return out
+}
+
 // defDecl gives the definition of a //lean:def function, or nil.
 func defDecl(fset *token.FileSet, fd *ast.FuncDecl) *lockDecl {
 	if fd.Doc == nil {
@@ -139,7 +154,7 @@ func defDecl(fset *token.FileSet, fd *ast.FuncDecl) *lockDecl {
 	}
 	sig := *fd
 	sig.Doc, sig.Body = nil, nil
-	d := &lockDecl{kind: "def", name: funcName(fd), expr: strings.Join(lines, "\n"), params: paramNames(fd)}
+	d := &lockDecl{kind: "def", name: funcName(fd), expr: strings.Join(lines, "\n")}
 	// A line break cannot be in a line of the lock.
 	d.text = declText(printNode(fset, &sig)) + " := " + strings.ReplaceAll(strings.ReplaceAll(d.expr, `\`, `\\`), "\n", `\n`)
 	return d
@@ -344,11 +359,16 @@ func (ps lockPkgs) usesOf(src *lockSrc, lines []string, params map[string]bool, 
 				inGo(d.file, d.expr, nil, true)
 				continue
 			}
+			// Lean finds a name in a namespace around the text, and x.ok by the type of x. So each
+			// part of a name can be a definition of each package that the model imports, also if
+			// it is the name of a parameter too: k.one one. A constant of another package does not
+			// count: the models have its value, and no name for it.
+			pkgs := ps.reach(d.file.pkg)
 			for _, name := range leanNameRE.FindAllString(d.expr, -1) {
-				if !d.params[name] {
-					use(d.file.pkg.decls[name], false)
+				for i, p := range pkgs {
+					use(slices.DeleteFunc(slices.Clone(p.decls[name]), func(c *lockDecl) bool { return i > 0 && c.kind == "const" }), false)
+					use(p.methods[name], false)
 				}
-				use(d.file.pkg.methods[name], false)
 			}
 		}
 	}

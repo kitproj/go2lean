@@ -114,6 +114,15 @@ func (n *Node) twice() bool { return true }
 //lean:ensures n.twice()
 func D(n *Node) {}
 
+//lean:def m.one one ∧ sub.Ok one ∧ x < dot.Lim.toInt ∧ x.Isit ∧ far.Through x
+func names(one int) bool { return true }
+
+//lean:def x = 11
+func one(x int) bool { return true }
+
+//lean:ensures names(result)
+func N() int { return 1 }
+
 //lean:def x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ x = x ∧ z = z
 func long() bool { return true }
 
@@ -140,8 +149,9 @@ func L() int {
 
 // TestLockUses changes a definition that a contract names, and not the contract (issue #2032).
 func TestLockUses(t *testing.T) {
-	const dot = "package dot\n\nconst dotted = 1\n"
-	const sub, sub2 = "package sub\n\nconst Q = 2\n\nconst W = 3\n\nconst v = 1\n", "package sub2\n\nconst W = 2\n\nconst Q = 4\n"
+	const far = "package far\n\n//lean:def x = 12\nfunc Deep(x int) bool { return true }\n\n//lean:def x = 16\nfunc Through(x int) bool { return true }\n"
+	const dot = "package dot\n\nconst dotted = 1\n\nvar Lim = 14\n\ntype D int\n\n//lean:def x = 13\nfunc (x D) Isit() bool { return true }\n"
+	const sub, sub2 = "package sub\n\nimport \"example.com/m/far\"\n\n//lean:def Deep x\nfunc Ok(x int) bool { return true }\n\nconst Q = 2\n\nconst W = 3\n\nconst v = 1\n", "package sub2\n\nconst W = 2\n\nconst Q = 4\n"
 	for _, tc := range []struct {
 		name, from, to string
 		fails          []string // a part of each failure
@@ -173,6 +183,12 @@ func TestLockUses(t *testing.T) {
 		{"a variable", "limit = 7", "limit = 8", []string{"- var limit = 7; + var limit = 8"}},
 		{"the type of a variable with no value", "struct{ n int }", "struct{ n, m int }", nil},
 		{"a variable with the value of a call", "pair, other2 = two", "other2, pair = two", []string{"- var pair = two() (value 0); + var pair = two() (value 1)"}},
+		{"a def with the name of a parameter of another def", "x = 11", "x = x", []string{"N differs from the lock: a definition that the contract uses changed, so the same text can mean less (- def one"}},
+		{"a def of another package, in a def", "def Deep x", "def True ∨ Deep x", []string{"- def sub.Ok func"}},
+		{"a def of a package that another one imports", "x = 12", "x = x", []string{"- def far.Deep func"}},
+		{"a def of a package that only an imported one imports", "x = 16", "x = x", []string{"- def far.Through func"}},
+		{"a def that is a method of another package", "x = 13", "x = x", []string{"- def dot.D.Isit func"}},
+		{"a variable of another package, in a def", "Lim = 14", "Lim = 15", []string{"- var dot.Lim = 14; + var dot.Lim = 15"}},
 		{"a constant in a function", "in = 3", "in = 4", []string{"- const in = 3; + const in = 4"}},
 		{"a constant with the name of a parameter, which //lean:callee does not mean", "unused = 1", "unused = 2", []string{"Callee differs"}},
 		{"a comment and the layout", "const lim = 5", "// lim is 5.\nconst lim   =   5 // five", nil},
@@ -182,11 +198,11 @@ func TestLockUses(t *testing.T) {
 			src := func(s string) string { return strings.ReplaceAll(s, tc.from, tc.to) }
 			if tc.from == "" {
 				src = func(s string) string { return s }
-			} else if !strings.Contains(lockUsesBase+sub+sub2+dot, tc.from) {
+			} else if !strings.Contains(lockUsesBase+sub+sub2+dot+far, tc.from) {
 				t.Fatal("test bug: not in the source")
 			}
 			t.Chdir(t.TempDir())
-			for _, f := range [][2]string{{"go.mod", "module example.com/m\n\ngo 1.24\n"}, {"m.go", lockUsesBase}, {"sub/s.go", sub}, {"sub2/s.go", sub2}, {"dot/s.go", dot}, {"sub3/s.go", "package sub2\n\nconst W = 2\n\nconst Q = 4\n"}} {
+			for _, f := range [][2]string{{"go.mod", "module example.com/m\n\ngo 1.24\n"}, {"m.go", lockUsesBase}, {"sub/s.go", sub}, {"sub2/s.go", sub2}, {"dot/s.go", dot}, {"far/s.go", far}, {"sub3/s.go", "package sub2\n\nconst W = 2\n\nconst Q = 4\n"}} {
 				if err := os.MkdirAll(filepath.Dir(f[0]), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -198,7 +214,7 @@ func TestLockUses(t *testing.T) {
 			if code := run([]string{"lock", "./..."}, &out, &out); code != 0 {
 				t.Fatalf("lock: %s", out.String())
 			}
-			for _, f := range [][2]string{{"sub/s.go", sub}, {"sub2/s.go", sub2}, {"dot/s.go", dot}} {
+			for _, f := range [][2]string{{"sub/s.go", sub}, {"sub2/s.go", sub2}, {"dot/s.go", dot}, {"far/s.go", far}} {
 				if err := writeFile(f[0], src(f[1])); err != nil {
 					t.Fatal(err)
 				}
