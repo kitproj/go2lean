@@ -57,7 +57,73 @@ decreasing_by cases x'; simp; omega
     T.chainLength (some x') = T.chainLength x'.p + 1 := by
   rw [T.chainLength]
 
-/-- `func (t *T) add(y int)` (input.go:21) -/
+/-- `type A struct` -/
+structure A where
+  a : (Slice Int64) := default
+  c : (Slice Int64) := default
+  n : Int64 := 0
+  h : (Slice Int64) := Slice.ofList (List.replicate 2 0)
+  deriving Repr, DecidableEq
+
+/-- The zero value of `A`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
+instance : Inhabited A := ⟨{}⟩
+
+/-- `func (t *A) push(y int)` (input.go:28) -/
+def A.push (t : (Option A)) (y : Int64) : GoM (Option A) := do
+  let mut t_1 := t
+  let v := y
+  let v_1 := (← ((← Ptr.get t_1).c).push v)
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with c := v_1 })
+  return t_1
+
+/-- The contract of `push`. -/
+abbrev A.push.spec : Prop :=
+  ∀ (t : (Option A)) (y : Int64),
+    ⦃ True ⦄ A.push t y ⦃ fun _ => True ⦄
+
+/-- `func (t *A) inc()` (input.go:30) -/
+def A.inc (t : (Option A)) : GoM (Option A) := do
+  let mut t_1 := t
+  let v := ((← Ptr.get t_1).n) + 1
+  t_1 ← Ptr.modify t_1 (fun s0 => pure { s0 with n := v })
+  let v_1 := (← Ptr.get t_1).n
+  t_1 ← Ptr.modify t_1 (fun s0 => (do return { s0 with h := (← s0.h.set 1 v_1) }))
+  return t_1
+
+/-- The contract of `inc`. -/
+abbrev A.inc.spec : Prop :=
+  ∀ (t : (Option A)),
+    ⦃ True ⦄ A.inc t ⦃ fun _ => True ⦄
+
+/-- `func (t *A) Array() int` (input.go:33) -/
+def A.Array (t : (Option A)) : GoM (Int64 × (Option A)) := do
+  let mut t_1 := t
+  let mut s : Int64 := 0
+  let xs := (← Ptr.get t_1).a
+  let n := xs.len
+  let mut i : Int64 := 0
+  while i < n
+    invariant done =>
+      (0 ≤ i.toInt ∧ i.toInt ≤ n.toInt) ∧
+        ((xs.size : Int) = n.toInt) ∧
+        (done → ¬ i < n)
+    decreasing (n.toInt - i.toInt).toNat
+  do
+    let v : Int64 := (← xs.get i)
+    i := i + 1
+    let r ← A.push t_1 v
+    t_1 := r
+    let r_1 ← A.inc t_1
+    t_1 := r_1
+    s := s + v
+  return ((s + (← ((← Ptr.get t_1).h).get 1)), t_1)
+
+/-- The contract of `Array`. -/
+abbrev A.Array.spec : Prop :=
+  ∀ (t : (Option A)),
+    ⦃ True ⦄ A.Array t ⦃ fun _ => True ⦄
+
+/-- `func (t *T) add(y int)` (input.go:43) -/
 def T.add (t : (Option T)) (y : Int64) : GoM (Option T) := do
   let mut t_1 := t
   let v := y
@@ -70,7 +136,7 @@ abbrev T.add.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.add t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) addc(y int)` (input.go:23) -/
+/-- `func (t *T) addc(y int)` (input.go:45) -/
 def T.addc (t : (Option T)) (y : Int64) : GoM (Option T) := do
   let mut t_1 := t
   let v := y
@@ -83,7 +149,7 @@ abbrev T.addc.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.addc t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) This(y int) int` (input.go:26) -/
+/-- `func (t *T) This(y int) int` (input.go:48) -/
 def T.This (t : (Option T)) (y : Int64) : GoM (Int64 × (Option T)) := do
   let mut t_1 := t
   let mut s : Int64 := 0
@@ -113,7 +179,7 @@ abbrev T.This.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.This t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) Next(y int) int` (input.go:37) -/
+/-- `func (t *T) Next(y int) int` (input.go:59) -/
 def T.Next (t : (Option T)) (y : Int64) : GoM (Int64 × (Option T)) := do
   let mut t_1 := t
   let mut s : Int64 := 0
@@ -139,7 +205,7 @@ abbrev T.Next.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.Next t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) Add(y int) int` (input.go:47) -/
+/-- `func (t *T) Add(y int) int` (input.go:69) -/
 def T.Add (t : (Option T)) (y : Int64) : GoM (Int64 × (Option T)) := do
   let mut t_1 := t
   let mut s : Int64 := 0
@@ -166,7 +232,7 @@ abbrev T.Add.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.Add t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) AddSwap(y int) int` (input.go:57) -/
+/-- `func (t *T) AddSwap(y int) int` (input.go:79) -/
 def T.AddSwap (t : (Option T)) (y : Int64) : GoM (Int64 × (Option T)) := do
   let mut t_1 := t
   let mut s : Int64 := 0
@@ -198,7 +264,7 @@ abbrev T.AddSwap.spec : Prop :=
   ∀ (t : (Option T)) (y : Int64),
     ⦃ True ⦄ T.AddSwap t y ⦃ fun _ => True ⦄
 
-/-- `func (t *T) New(y int) int` (input.go:70) -/
+/-- `func (t *T) New(y int) int` (input.go:92) -/
 def T.New (t : (Option T)) (y : Int64) : GoM (Int64 × (Option T)) := do
   let mut t_1 := t
   let mut s : Int64 := 0

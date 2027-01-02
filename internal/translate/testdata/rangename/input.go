@@ -18,6 +18,28 @@ type T struct {
 	es   []E
 }
 
+// A has an array, which is not the memory of its slice.
+type A struct {
+	a, c []int
+	n    int
+	h    [2]int
+}
+
+func (t *A) push(y int) { t.c = append(t.c, y) }
+
+func (t *A) inc() { t.n++; t.h[1] = t.n }
+
+// Array calls methods that write the array and the fields.
+func (t *A) Array() int {
+	s := 0
+	for _, v := range t.a {
+		t.push(v)
+		t.inc()
+		s += v
+	}
+	return s + t.h[1]
+}
+
 func (t *T) add(y int) { t.a = append(t.a, y) }
 
 func (t *T) addc(y int) { t.c = append(t.c, y) }

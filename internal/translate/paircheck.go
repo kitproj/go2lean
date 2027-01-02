@@ -287,8 +287,9 @@ func (fl *pairFlow) writeTo(p sharePlace, w writeAt, s shareState, later bool) {
 					continue
 				}
 				// A call that writes only fields, as p.a = v, writes no element of the slice or the
-				// map of the loop, unless an element holds the struct. checkRanges has this rule too.
-				if over := u.Type(); !w.elem && noPointers(over) && !t.inElem(w.e, over) && (isPlaceWrite(w) || !holdsTarget(over, t.typeOf(w.e))) {
+				// map of the loop, unless an element holds the struct or the loop goes over an
+				// array of it. checkRanges has this rule too.
+				if over := u.Type(); (!w.elem || w.array && !fl.inArray(r.a)) && noPointers(over) && !t.inElem(w.e, over) && (isPlaceWrite(w) || !holdsTarget(over, t.typeOf(w.e))) {
 					continue
 				}
 				// An append of a called function writes past the length of its slice, and the
@@ -555,6 +556,20 @@ func (fl *pairFlow) laterPass(r sharePair, p sharePlace) bool {
 		}
 	}
 	return true
+}
+
+// inArray tells whether p is an array, or in one.
+func (fl *pairFlow) inArray(p sharePlace) bool {
+	for i := range len(p.path) + 1 {
+		ty := fl.typeAt(sharePlace{v: p.v, path: p.path[:i]})
+		if ty == nil {
+			return true // not known
+		}
+		if _, ok := ty.Underlying().(*types.Array); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsTarget tells if a value of type ty can have in it what a call writes through an argument of
