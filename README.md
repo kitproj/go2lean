@@ -359,6 +359,8 @@ Supported:
 
 - pointers with one owner (lists, trees), also with any number of children (`kids []*T`, `kids []T`, `kids *[]*T`)
 
+- literals of pointers with the type left out (`[]*T{{k: 1}, {k: 2}}`)
+
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)

@@ -2334,6 +2334,7 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
+	t.writeElided()
 	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
