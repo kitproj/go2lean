@@ -170,7 +170,7 @@ For the Standard library bar: in 25 popular modules, 3,953 of 6,133 calls to the
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 132 of them translate (16.8%, counted on 1 January 2027). 82 of the 132 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 173 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-For the Pointers and shared state bar: 1,026 of the 4,578 functions with a pointer, a slice or a map are in the model (22.4%, in the same 25 modules, counted on 2 January 2027 with #1900). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,603 of those something else is missing too.
+For the Pointers and shared state bar: 1,041 of the 4,578 functions with a pointer, a slice or a map are in the model (22.7%, in the same 25 modules, counted on 2 January 2027 with #1914). **This area is not done.** It still stops 2,697 of the 4,578, and for 2,583 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
 - **The target for GA is 2,000 functions, 44%.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone. At 44%, more than half of these functions still have no model, so GA does not mean that go2lean handles any code with pointers.
@@ -279,10 +279,6 @@ Still to do:
 
   - a `//lean:trusted` function that waits in the standard library, or through the data of another module, while another goroutine changes memory that its caller reads ([an assumption](docs/trust.md))
 
-  - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
-
-  - a `//lean:trusted` function with no result that can panic and that reads an input: in the model it panics at each call, or at none ([#1898](https://github.com/kitproj/go2lean/issues/1898))
-
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
 ### Errors
@@ -358,6 +354,8 @@ Still to do:
 Supported:
 
 - pointers with one owner (lists, trees), also with any number of children (`kids []*T`, `kids []T`, `kids *[]*T`)
+
+- literals of pointers with the type left out (`[]*T{{k: 1}, {k: 2}}`)
 
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
@@ -676,12 +674,6 @@ Still to do:
 - a package-level variable that holds a function of the package (an error)
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
-
-- known cases where a proof can be false:
-
-  - a `//lean:trusted` function that writes a `//lean:heap` node of another package ([#1876](https://github.com/kitproj/go2lean/issues/1876))
-
-  - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
 
 ### Tooling
 

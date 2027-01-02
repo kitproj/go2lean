@@ -11,7 +11,7 @@ import (
 )
 
 // TestLoopSteps checks with Lean the measures that go2lean supplies for loops with a step other
-// than 1, or that scan (issue #1843). In ends and scans each loop ends, and its measure has a proof. In wraps the step can
+// than 1, or that scan (issue #1843). In ends, scans and inner each loop ends, and its measure has a proof. In wraps the step can
 // wrap, so that the loop does not end for some input, and each proof must fail.
 func TestLoopSteps(t *testing.T) {
 	if testing.Short() {
@@ -45,7 +45,7 @@ func TestLoopSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, pkg := range []string{"./ends", "./scans"} {
+	for _, pkg := range []string{"./ends", "./scans", "./inner"} {
 		if out, code := go2lean("check", "-no-lock", pkg); code != 0 || !strings.Contains(out, " contracts, 0 without a proof") {
 			t.Errorf("check %s = %d:\n%s", pkg, code, out)
 		}

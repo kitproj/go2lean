@@ -160,10 +160,11 @@ type Func struct {
 	// the Lean functions that these use (unionswitch.go).
 	Switches   []int
 	SwitchDefs []string
-	Obj        *types.Func // the Go function
-	InOut      []int       // the slice parameters that it writes (see findInOut)
-	HasLoop    bool        // the body has a loop
-	Trusted    bool        // //lean:trusted: no Lean body, and the contract is an axiom
+	Obj        *types.Func                            // the Go function
+	omits      func(ty types.Type, field string) bool // the model of the struct ty leaves out its field
+	InOut      []int                                  // the slice parameters that it writes (see findInOut)
+	HasLoop    bool                                   // the body has a loop
+	Trusted    bool                                   // //lean:trusted: no Lean body, and the contract is an axiom
 	// Lifted is the name of the Go function that has the function literal that
 	// this function is made from, or "" (closurelift.go). The Go package has
 	// no function with this name.
@@ -734,6 +735,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
 	// methods (errcond.go).
@@ -2334,6 +2336,7 @@ func (t *translator) record(e *Error) string {
 }
 
 func (t *translator) run() (*Result, error) {
+	t.writeElided()
 	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
@@ -2769,7 +2772,7 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
 		outer = l.outer
 	}
-	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj,
+	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj, omits: t.omitsField,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, OnPanic: fn.onPanic, Pos: t.fset.Position(fd.Pos()),
 		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
