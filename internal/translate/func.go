@@ -783,6 +783,7 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 			return
 		}
 		// A deferred call of a mutex: the receiver is evaluated here.
+		errs := len(t.errs)
 		if term, _, ok := f.sysCall(call); ok {
 			if parts := strings.SplitN(term, " ", 2); len(parts) == 2 {
 				tn := f.tmp("d")
@@ -797,8 +798,10 @@ func (f *funcCtx) deferStmtAt(s *ast.DeferStmt, ind int) {
 				return
 			}
 		}
-		t.unsupportedFix(s, t.deferReason(call), t.deferReason(call), "Make the call before each return in place of the defer.")
-		f.insideCall(call, ind)
+		if len(t.errs) == errs { // else sysCall gave the reason
+			t.unsupportedFix(s, t.deferReason(call), t.deferReason(call), "Make the call before each return in place of the defer.")
+			f.insideCall(call, ind)
+		}
 		return
 	}
 	if fn := t.callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg && len(t.inoutArgs(call)) == 0 {
