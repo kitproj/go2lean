@@ -1639,24 +1639,51 @@ theorem Holds.bound {h : MemOf K V} {c : Cache K V} {s : Contents K V} (H : Hold
   have := I.bound; have := I.pos
   simp only [cacheOf, view, List.length_map]; omega
 
+/-- The memory of the cache `c` is the same in `a` and `b`: its list, and each entry that is in it. The
+nodes of other caches, and the clock of the model, can be different. -/
+def SameCache (c : Cache K V) (a b : MemOf K V) : Prop :=
+  ∀ u l, c.lru = some u → u.evictList = some l →
+    b.heapinternal_LruList.read l = a.heapinternal_LruList.read l ∧
+    ∀ x, a.heapinternal_Entry.valid x →
+      (some x = (a.heapinternal_LruList.read l).root ∨ (a.heapinternal_Entry.read x).list = some l) →
+      b.heapinternal_Entry.valid x ∧ b.heapinternal_Entry.read x = a.heapinternal_Entry.read x
+
+/-- So the contents are the same too. -/
+theorem Holds.same {a b : MemOf K V} {c : Cache K V} {s} (H : Holds a c s) (S : SameCache c a b) : Holds b c s := by
+  obtain ⟨u, l, r, ns, e1, e2, I, rfl⟩ := H
+  obtain ⟨S1, S2⟩ := S u l e1 I.list
+  have R : ∀ x ∈ r :: ns, b.heapinternal_Entry.valid x ∧ b.heapinternal_Entry.read x = a.heapinternal_Entry.read x := by
+    intro x hx
+    refine S2 x (I.valid x hx) ?_
+    rcases List.mem_cons.mp hx with rfl | h
+    · exact .inl I.root.symm
+    · exact .inr (I.own x h)
+  have R' : ∀ x ∈ ns, b.heapinternal_Entry.read x = a.heapinternal_Entry.read x := fun x h => (R x (by simp [h])).2
+  have hv : view b ns = view a ns := List.map_congr_left fun x h => by rw [R' x h]
+  refine ⟨u, l, r, ns, e1, e2, ?_, by simp only [cacheOf, hv]⟩
+  refine { list := I.list, root := by rw [S1]; exact I.root, len := by rw [S1]; exact I.len, ring := ?_, nodup := I.nodup, valid := fun x h => (R x h).1, own := fun x h => by rw [R' x h]; exact I.own x h, keys := ?_, items := ?_, live := I.live, count := I.count, pos := I.pos, small := I.small, bound := I.bound, cb := I.cb }
+  · refine chain_frame _ _ _ ?_ ?_ I.ring <;> intro x hx
+    · rw [(R x (by rw [← List.cons_append, List.dropLast_concat] at hx; exact hx)).2]
+    · rw [(R x (by simp at hx; rcases hx with h | h <;> simp [h])).2]
+  · rw [List.map_congr_left fun x h => by rw [R' x h]]; exact I.keys
+  · intro k x
+    rw [I.items k x]
+    constructor <;> rintro ⟨n, h, h1, h2⟩ <;> refine ⟨n, h, ?_, h2⟩
+    · rw [R' n h]; exact h1
+    · rw [← R' n h]; exact h1
+
 /-- The calls of one cache, in the order in which they got its lock, and what each returned. The first
-argument is the cache before the first call, and the second one the memory. Each call finds what the
-one before it left (`lock` and `same`): that is what the mutex gives in Go, and here it is a condition.
-Only `world` can be different, which is the clock of the model: each lock changes it. The calls can be
-of different goroutines, so a call can start in any state `h`. -/
+argument is the cache before the first call, and the second one the memory. Each call finds the cache as
+the call before it left it (`lock` and `same`): that is what the mutex gives in Go, and here it is a
+condition. The rest of the memory can be different. The calls can be of different goroutines, so a call
+can start in any state `h`. -/
 inductive History : Cache K V → MemOf K V → List (Method K V × Ret K V) → Prop where
   | nil (c h) : History c h []
   | call {c found c' : Cache K V} {h h0 h' left : MemOf K V} {m : Method K V} {x : Ret K V} {ms}
       (lock : underLock c h = Except.ok (some found, h0))
-      (same : left = { h0 with world := left.world })
+      (same : SameCache found left h0)
       (run : m.run (some c) h = Except.ok ((x, some c'), h'))
       (rest : History c' h' ms) : History found left ((m, x) :: ms)
-
-/-- That a cache is correct does not depend on the clock of the model. -/
-theorem Holds.world {h : MemOf K V} {c : Cache K V} {s : Contents K V} (H : Holds h c s) (w : World) :
-    Holds { h with world := w } c s := by
-  obtain ⟨u, l, r, ns, a, b, I, e⟩ := H
-  exact ⟨u, l, r, ns, a, b, ⟨I.1, I.2, I.3, I.4, I.5, I.6, I.7, I.8, I.9, I.10, I.11, I.12, I.13, I.14, I.15⟩, e⟩
 
 /-- What the calls return on an LRU cache. -/
 def results (s : Contents K V) : List (Method K V) → List (Ret K V)
@@ -1670,10 +1697,7 @@ theorem history_ok {c : Cache K V} {h : MemOf K V} {s : Contents K V} {ms : List
   induction hs generalizing s with
   | nil => rfl
   | @call c found c' h h0 h' left m x ms lock same run rest ih =>
-    have H0 : Holds h0 found s := by
-      have := H.world h0.world
-      rw [same] at this; exact this
-    obtain ⟨c1, h1, a1, a2⟩ := method_ok _ _ lock H0
+    obtain ⟨c1, h1, a1, a2⟩ := method_ok _ _ lock (H.same same)
     rw [run] at a1
     injection a1 with a1
     simp only [Prod.mk.injEq, Option.some.injEq] at a1
@@ -1682,28 +1706,56 @@ theorem history_ok {c : Cache K V} {h : MemOf K V} {s : Contents K V} {ms : List
 
 /-- There are histories: if a lock gives back what was there, as it does when no other goroutine has the
 cache, each list of calls from a correct cache has one. The model does not say what a lock gives, so
-that is a hypothesis (`hu` and `hs`). -/
+that is a hypothesis (`hu` and `hs`). The calls start in `h'`, where the cache is as it was in `h`. -/
 theorem history_exists (hu : ∀ k (x : MemOf K V), MemOf.unknown k x = x) (hs : ∀ k (x : Cache K V), shared k x = x)
-    (ms : List (Method K V)) {c : Cache K V} {h : MemOf K V} {s : Contents K V} (H : Holds h c s) :
-    ∃ xs, xs.map (·.1) = ms ∧ History c h xs := by
-  induction ms generalizing c h s with
+    (ms : List (Method K V)) {c : Cache K V} {h h' : MemOf K V} {s : Contents K V} (H : Holds h c s)
+    (S : SameCache c h h') : ∃ xs, xs.map (·.1) = ms ∧ History c h xs := by
+  induction ms generalizing c h h' s with
   | nil => exact ⟨[], rfl, .nil _ _⟩
   | cons m ms ih =>
-    have L : underLock c h = Except.ok (some (shared h.world.tick c),
-      { MemOf.unknown (h.world.tick + 1) { h with world := { tick := h.world.tick + 1 } } with
-        world := { tick := h.world.tick + 2 } }) := rfl
+    have L : underLock c h' = Except.ok (some (shared h'.world.tick c),
+      { MemOf.unknown (h'.world.tick + 1) { h' with world := { tick := h'.world.tick + 1 } } with
+        world := { tick := h'.world.tick + 2 } }) := rfl
     rw [hu, hs] at L
-    obtain ⟨c', h', a1, a2⟩ := method_ok c m L (H.world _)
-    obtain ⟨xs, b1, b2⟩ := ih a2
-    exact ⟨(m, _) :: xs, by simp [b1], .call L rfl a1 b2⟩
+    have S' : SameCache c h { h' with world := { tick := h'.world.tick + 2 } } := S
+    obtain ⟨c', h2, a1, a2⟩ := method_ok c m L (H.same S')
+    obtain ⟨xs, b1, b2⟩ := ih a2 (h' := h2) fun _ _ _ _ => ⟨rfl, fun _ hv _ => ⟨hv, rfl⟩⟩
+    exact ⟨(m, _) :: xs, by simp [b1], .call L S' a1 b2⟩
 
-/-- The same for the calls after `New`, in the state that it leaves. -/
+/-- A second `New` leaves the memory of the first cache as it is, so the calls of `history_exists` can
+start after it. -/
+theorem New_same {h h1 h2 : MemOf K V} {size size2 : Int64} {a b : Cache K V} (h0 : 0 < size.toInt) (h0' : 0 < size2.toInt)
+    (ea : New size h = Except.ok ((some a, none), h1)) (eb : New size2 h1 = Except.ok ((some b, none), h2)) :
+    SameCache a h1 h2 := by
+  have hs : ¬ size ≤ 0 := by simp only [Int64.le_iff_toInt_le]; simp; omega
+  have hs' : ¬ size2 ≤ 0 := by simp only [Int64.le_iff_toInt_le]; simp; omega
+  have hl : ∀ u l, a.lru = some u → u.evictList = some l → h1.heapinternal_LruList.valid l := by
+    simp [New, NewWithEvictNil, simplelru_NewLRU, internal_NewList, internal_LruList.Init, hs, Ptr.get, Ptr.modify] at ea
+    obtain ⟨rfl, rfl⟩ := ea
+    intro u l e1 e2
+    injection e1 with e1; subst e1
+    injection e2 with e2; subst e2
+    simp [Store.valid]
+  simp [New, NewWithEvictNil, simplelru_NewLRU, internal_NewList, internal_LruList.Init, hs', Ptr.get, Ptr.modify] at eb
+  obtain ⟨_, rfl⟩ := eb
+  intro u l e1 e2
+  have v := hl u l e1 e2
+  simp only [Store.valid] at v
+  constructor
+  · have : l.addr ≠ h1.heapinternal_LruList.next := by omega
+    simp [Ref.ext_iff', this]
+  · intro x hx _
+    simp only [Store.valid] at hx
+    have : x.addr ≠ h1.heapinternal_Entry.next := by omega
+    simp [Ref.ext_iff', this, Store.valid]; omega
+
+/-- The same for the calls after `New`, in the memory that it leaves. -/
 theorem New_history_exists (hu : ∀ k (x : MemOf K V), MemOf.unknown k x = x) (hs : ∀ k (x : Cache K V), shared k x = x)
     (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : size.toInt < 2 ^ 62) (ms : List (Method K V)) :
     ∃ c h' xs, New size h = Except.ok ((some c, none), h') ∧ xs.map (·.1) = ms ∧ History c h' xs ∧
       xs.map (·.2) = results ⟨size.toInt.toNat, []⟩ ms := by
   obtain ⟨c, h', a1, a2⟩ := New_ok h size h0 h1
-  obtain ⟨xs, b1, b2⟩ := history_exists hu hs ms a2
+  obtain ⟨xs, b1, b2⟩ := history_exists hu hs ms a2 (h' := h') fun _ _ _ _ => ⟨rfl, fun _ hv _ => ⟨hv, rfl⟩⟩
   exact ⟨c, h', xs, a1, b1, b2, b1 ▸ history_ok a2 b2⟩
 
 /-- `Contains` tells if the key is there, and changes nothing. In the model its state has no nodes, so it

@@ -17,10 +17,9 @@ They are about `Add`, `Get`, `Contains`, `Peek`, `ContainsOrAdd`, `Remove`, `Rem
 
 ## The condition on the lock
 
-**The proof does not show that the lock works.** In the model, everything that the cache holds is unknown after a `Lock` or an `RLock`, because another goroutine can have changed it. So `history_ok` has a condition: each call finds what the call before it left. In Go the mutex gives this, if all the code that touches the contents has the lock. Nothing here checks that.
-(The clock of the model is not a part of the condition, as each lock changes it.)
+**The proof does not show that the lock works.** In the model, everything that the cache holds is unknown after a `Lock` or an `RLock`, because another goroutine can have changed it. So `history_ok` has a condition: each call finds the cache as the call before it left it. "The cache" is the fields of `Cache`, its list, and the entries in the list (`SameCache`). The rest of the memory can change, also the entries of other caches. In Go the mutex gives this condition, if all the code that touches the contents has the lock. Nothing here checks that.
 
-The condition can hold. If a lock gives back what was there, as it does when no other goroutine has the cache, each list of calls after `New` has such a history: `New_history_exists`. That a lock does so is a hypothesis of that theorem, because the model says nothing about what a lock finds.
+The condition can hold. If a lock gives back what was there, as it does when no other goroutine has the cache, each list of calls after `New` has such a history: `New_history_exists`. That a lock does so is a hypothesis of that theorem, because the model says nothing about what a lock finds. A second cache that is made directly after the first one does not break the condition: `New_same`. We did not prove the same for a `New` at a later time, or for the methods of a second cache.
 
 It also follows that `Get` need not give what the same goroutine added before. Another goroutine can have removed it.
 
