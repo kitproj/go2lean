@@ -2,6 +2,8 @@ input.go:18:30: unsupported: a call that can run a method of a value of the call
     Make the call in the function itself.
 input.go:22:40: unsupported: a call that can run a method of a value of the caller, in a function that uses the heap or a package-level variable that changes, in a defer or a go statement: the method can write them, and the model takes them as unknown only after a call in the body (issue #1161)
     Make the call before each return.
+input.go:26:42: unsupported: a part of an array of a package-level variable or a //lean:heap node, buf[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:26:42: unsupported: a call that can run a method of a value of the caller, in a function that uses the heap or a package-level variable that changes, with memory of them as an argument that it writes: the method can write them, and the model takes them as unknown only after a call in the body (issue #1161)
     Give the call a variable of the function, and assign it after the call.
 input.go:26:42: unsupported: a call that writes a package-level variable that a function changes through an argument
