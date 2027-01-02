@@ -9,6 +9,12 @@ The value of the caller is a tree: no two ways lead to the same memory. A `Value
 tree (a path), or a copy. `permits` is the list of the operations that the model has, for each kind.
 Each other one is outside the model, and a translator that uses it must refuse it.
 
+A `Value` of Go has an address, and a path has none. After `f.Set(reflect.New(…))`, a `Value` from
+below the old pointer still means the old memory. So each pointer and each slice of the tree has a
+number, which is new for new memory, and a path has the numbers that it goes through. With an old
+one, the operation stops with `GoError.pastLen`, which no contract permits: the model does not know
+what Go does.
+
 `reflect_diff.lean` and `diff_test.go` compare it with the `reflect` of Go. -/
 
 namespace spike.reflect
@@ -35,8 +41,9 @@ inductive Kind where
   deriving Inhabited, BEq, DecidableEq
 
 mutual
-/-- A type of Go. `name` is "" for a type with no name. Two named types are the same exactly if
-their names are, so a name has the path of its package. -/
+/-- A type of Go. `name` is "" for a type with no name. Two types of Go must be the same exactly if
+they are here. So whoever makes an `RTy` gives each named type a name of its own (two functions can
+each have a local type `T`), and the names of hidden fields the path of their package. -/
 inductive RTy where
   | bool (name : String)
   | string (name : String)
@@ -60,7 +67,8 @@ structure RField where
   deriving Inhabited, BEq
 end
 
-/-- A value. `nil` is the nil pointer and the nil slice. For an opaque kind the model knows only if
+/-- A value. The number of a pointer or a slice is for its memory: see `Step`. `list` is a struct or
+an array. `nil` is the nil pointer and the nil slice. For an opaque kind the model knows only if
 the value is the zero value. -/
 inductive RVal where
   | bool (b : Bool)
@@ -68,7 +76,8 @@ inductive RVal where
   | int (i : Int64)
   | uint (u : UInt64)
   | nil
-  | ptr (v : RVal)
+  | ptr (id : Nat) (v : RVal)
+  | slice (id : Nat) (vs : List RVal)
   | list (vs : List RVal)
   | opaque (zero : Bool)
   deriving Inhabited
@@ -120,19 +129,23 @@ end
 
 /-! ## Places in the tree -/
 
+/-- One step of a path. A step through a pointer or a slice has the number of its memory. -/
 inductive Step where
-  /-- A field of a struct, or an element of an array or a slice. -/
+  /-- A field of a struct, or an element of an array. -/
   | item (i : Nat)
-  | deref
+  | deref (id : Nat)
+  | elem (id i : Nat)
 
 def RVal.child : RVal → Step → Option RVal
   | .list vs, .item i => vs[i]?
-  | .ptr v, .deref => some v
+  | .ptr n v, .deref m => if n = m then some v else none
+  | .slice n vs, .elem m i => if n = m then vs[i]? else none
   | _, _ => none
 
 def RVal.setChild : RVal → Step → RVal → RVal
   | .list vs, .item i, x => .list (vs.set i x)
-  | .ptr _, .deref, x => .ptr x
+  | .ptr n _, .deref _, x => .ptr n x
+  | .slice n vs, .elem _ i, x => .slice n (vs.set i x)
   | v, _, _ => v
 
 def RVal.get : RVal → List Step → Option RVal
@@ -157,8 +170,13 @@ structure Place where
 /-- A `reflect.Value`: `none` is the zero `Value`. -/
 abbrev Value := Option Place
 
-/-- The state is the tree of the caller. -/
-abbrev M := StateT RVal GoM
+/-- The state: the tree of the caller, and a number that no memory in it ever had. -/
+structure St where
+  root : RVal
+  next : Nat
+  deriving Inhabited
+
+abbrev M := StateT St GoM
 
 def Place.ro (v : Place) : Bool := v.sticky || v.embed
 
@@ -168,14 +186,18 @@ def Value.place (v : Value) : M Place :=
   match v with | some p => pure p | none => fail "the zero Value"
 
 def Place.load (v : Place) : M RVal := do
-  match (← get).get v.path with | some x => pure x | none => fail "no such place"
+  match (← get).root.get v.path with | some x => pure x | none => throw .pastLen
+
+def fresh : M Nat := modifyGet fun s => (s.next, { s with next := s.next + 1 })
 
 /-- `mustBeAssignable` of Go. -/
 def Value.settable (v : Value) : M Place := do
   let p ← v.place
   if p.addr && !p.ro then pure p else fail "the Value cannot be set"
 
-def Place.store (v : Place) (x : RVal) : M Unit := modify (·.put v.path x)
+def Place.store (v : Place) (x : RVal) : M Unit := do
+  let _ ← v.load
+  modify fun s => { s with root := s.root.put v.path x }
 
 /-! ## The operations -/
 
@@ -203,8 +225,8 @@ def Value.Elem (v : Value) : M Value := do
   let p ← v.place
   match p.ty with
   | .ptr _ t => match ← p.load with
-    | .nil => pure none
-    | _ => pure (some { ty := t, path := p.path ++ [.deref], addr := true, sticky := p.sticky, embed := p.embed })
+    | .ptr n _ => pure (some { ty := t, path := p.path ++ [.deref n], addr := true, sticky := p.sticky, embed := p.embed })
+    | _ => pure none
   | _ => fail "Elem"
 
 def Value.NumField (v : Value) : M Nat := do
@@ -224,24 +246,28 @@ def Value.Field (v : Value) (i : Int) : M Value := do
   let hidden := !f.exported
   return some { ty := f.ty, path := p.path ++ [.item i.toNat], addr := p.addr, sticky := (p.sticky || (hidden && !f.embedded)), embed := (hidden && f.embedded) }
 
+/-- The length of a pointer to an array is that of the array, also if the pointer is nil. -/
 def Value.Len (v : Value) : M Nat := do
   let p ← v.place
-  match p.ty, ← p.load with
-  | .string _, .string s => pure s.data.size
-  | .array _ n _, _ => pure n
-  | .slice .., .list vs => pure vs.length
-  | .slice .., _ => pure 0
-  | _, _ => fail "Len"
+  match p.ty with
+  | .array _ n _ | .ptr _ (.array _ n _) => pure n
+  | .string _ => match ← p.load with | .string s => pure s.data.size | _ => pure 0
+  | .slice .. => match ← p.load with | .slice _ vs => pure vs.length | _ => pure 0
+  | _ => fail "Len"
 
 /-- An element of a slice can be set also if the slice cannot. Both read-only flags become the one
 that stays. -/
 def Value.Index (v : Value) (i : Int) : M Value := do
   let p ← v.place
-  let n ← match p.ty with | .array .. | .slice .. => v.Len | _ => fail "Index"
-  if i < 0 || n ≤ i.toNat then fail "index out of range" else
   match p.ty with
-  | .array _ _ t => return some { ty := t, path := p.path ++ [.item i.toNat], addr := p.addr, sticky := p.ro }
-  | .slice _ t => return some { ty := t, path := p.path ++ [.item i.toNat], addr := true, sticky := p.ro }
+  | .array _ n t =>
+    if i < 0 || n ≤ i.toNat then fail "index out of range" else
+    return some { ty := t, path := p.path ++ [.item i.toNat], addr := p.addr, sticky := p.ro }
+  | .slice _ t => match ← p.load with
+    | .slice m vs =>
+      if i < 0 || vs.length ≤ i.toNat then fail "index out of range" else
+      return some { ty := t, path := p.path ++ [.elem m i.toNat], addr := true, sticky := p.ro }
+    | _ => fail "index out of range"
   | _ => fail "Index"
 
 def Value.getBool (v : Value) : M Bool := do
@@ -305,20 +331,20 @@ def Value.SetZero (v : Value) : M Unit := do
 /-- `v.Set(reflect.New(v.Type().Elem()))`. The memory is new, so the value is a tree after it. -/
 def Value.SetNew (v : Value) : M Unit := do
   let p ← v.settable
-  match p.ty with | .ptr _ t => p.store (.ptr t.zero) | _ => fail "Set"
+  match p.ty with | .ptr _ t => p.store (.ptr (← fresh) t.zero) | _ => fail "Set"
 
 /-- `v.Set(reflect.MakeSlice(v.Type(), n, n))`. -/
 def Value.SetMakeSlice (v : Value) (n : Int) : M Unit := do
   let p ← v.settable
   match p.ty with
-  | .slice _ t => if n < 0 then fail "MakeSlice" else p.store (.list (List.replicate n.toNat t.zero))
+  | .slice _ t => if n < 0 then fail "MakeSlice" else p.store (.slice (← fresh) (List.replicate n.toNat t.zero))
   | _ => fail "MakeSlice"
 
 /-- `v.Set(reflect.ValueOf([]byte(s)))`: the slice is a new one. -/
 def Value.SetBytesOf (v : Value) (s : GoString) : M Unit := do
   let p ← v.settable
   match p.ty with
-  | .slice _ (.uint "" .uint8) => p.store (.list (s.data.toList.map fun b => .uint b.toUInt64))
+  | .slice _ (.uint "" .uint8) => p.store (.slice (← fresh) (s.data.toList.map fun b => .uint b.toUInt64))
   | _ => fail "Set"
 
 /-- `v.Set(x)` for two places of one flat type: a copy. -/

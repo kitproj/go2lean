@@ -12,6 +12,14 @@ This is a spike: go2lean does not use it, and no theorem depends on it.
 A `Value` is a path in that tree. With a pointer in two fields, a write through one of them changes both in Go, and only one in the model.
 A theorem that uses this model must say so.
 
+**Two types of the model are the same exactly if they are the same in Go.**
+The model compares them by name and form. So a translator must give each named type a name of its own: two functions can each have a local type `T`.
+
+**A `Value` that is older than a write is no assumption: the model checks it.**
+After `e := f.Elem()` and `f.Set(reflect.New(…))`, `e` still means the old memory in Go, which is not in the tree any more.
+Each pointer and each slice has a number, and new memory has a new one. An operation that goes through an old number stops with `GoError.pastLen`.
+No contract permits that error, so a proof has to show that it does not happen.
+
 ## The list
 
 An operation that is not in this list is outside the model. A translator that uses the model must refuse it.
@@ -23,7 +31,7 @@ An operation that is not in this list is outside the model. A translator that us
 | `NumField`, `Field(i)`, `Type().Field(i)` (the name, the tag, exported, embedded) | structs. Each other kind panics |
 | `Elem` | pointers. Not interfaces |
 | `Index(i)` | slices and arrays. Not strings |
-| `Len` | strings, slices and arrays. Not maps and channels |
+| `Len` | strings, slices, arrays, and pointers to arrays. Not maps and channels |
 | `IsNil` | pointers and slices. Not maps, interfaces, channels and functions |
 | `Bool`, `Int`, `Uint` | their kinds. Each other kind panics |
 | `String` | strings. For each other kind it gives the name of the type, which the model does not have |
@@ -50,14 +58,18 @@ Go has two flags for a value that it got through a field that is not exported. T
 
 ## What the test covers
 
-Each operation, with some arguments each, on each place of a value of 43 types: each kind, named types, and some structs and arrays.
+Each operation, with some arguments each, on each place of a value of 44 types: each kind, named types, and some structs and arrays.
 Each type is below an exported, a hidden and two embedded fields, and one more level of these, and also behind pointers, in slices and in an array.
 Each is tested for a pointer to the value and for a copy of it.
 For a write, the test compares the whole tree after it.
 
+`TestOldValue` takes a `Value`, writes a place above it or next to it, and then uses the `Value`.
+It compares the addresses in Go: the model may only say that it does not know if the `Value` means other memory than its path does now.
+
 What it does not cover:
 
 - **The text of a panic.** It compares only that both panic.
-- More than one write. Each operation starts from the same value.
+- More than two writes in a row.
+- `MakeSlice` with a length for which there is no memory. Go panics, and the model does not, as for `make` ([docs/trust.md](../../docs/trust.md)).
 - A type that reaches itself. A type of the model is finite, so there is none.
 - 32-bit platforms: `int`, `uint` and `uintptr` have 64 bits.

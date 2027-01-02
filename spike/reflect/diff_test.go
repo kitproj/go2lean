@@ -136,6 +136,7 @@ func trees() []tree {
 	addK[[]Uint8](add, func() ([]Uint8, []Uint8) { return []Uint8{1}, nil })
 	addK[[]string](add, func() ([]string, []string) { return []string{"a", ""}, nil })
 	addK[[]*int](add, func() ([]*int, []*int) { return []*int{nil, new(int)}, nil })
+	addK[*[2]int](add, func() (*[2]int, *[2]int) { return nil, &[2]int{3, 4} })
 	addK[[2]int](add, func() ([2]int, [2]int) { return [2]int{}, [2]int{0, 1} })
 	addK[[0]int](add, func() ([0]int, [0]int) { return [0]int{}, [0]int{} })
 	addK[[2]*int](add, func() ([2]*int, [2]*int) { return [2]*int{}, [2]*int{nil, new(int)} })
@@ -236,7 +237,11 @@ func valueText(v reflect.Value) string {
 			n = v.Len()
 		}
 		var b strings.Builder
-		b.WriteString("( ")
+		if v.Kind() == reflect.Slice {
+			b.WriteString("[ ")
+		} else {
+			b.WriteString("( ")
+		}
 		for i := range n {
 			if v.Kind() == reflect.Struct {
 				b.WriteString(valueText(v.Field(i)) + " ")
@@ -441,6 +446,132 @@ func TestDiff(t *testing.T) {
 	}
 	checkList(t, seen)
 	t.Logf("%d operations: %d with a result, %d that panic, %d outside the model", len(want), count["result"], count["panic"], count[outside])
+}
+
+// TestOldValue takes a Value x, then writes v, which is x or a place above x or next to it, and then
+// uses x. In Go, x has an address: after a write of a pointer or a slice above it, it is still the
+// old memory. The model must say then that it does not know, and only then.
+func TestOldValue(t *testing.T) {
+	if _, err := exec.LookPath("lake"); err != nil {
+		t.Skip("lake is not installed")
+	}
+	all := map[string]op{}
+	for _, o := range ops() {
+		all[o.text] = o
+	}
+	pick := func(names ...string) []op {
+		var out []op
+		for _, n := range names {
+			if all[n].run == nil {
+				t.Fatalf("no operation %s", n)
+			}
+			out = append(out, all[n])
+		}
+		return out
+	}
+	first := pick("SetZero", "SetNew", "SetMakeSlice 2", "SetBytesOf 6200ff")
+	second := pick("CanSet", "IsNil", "Elem", "Field 0", "Index 0", "Len", "Int", "Uint", "String", "IsZero",
+		"Interface", "SetInt 127", "SetString 6200ff", "SetZero", "SetNew", "SetMakeSlice 2", "Set")
+	types := map[string]bool{"int": true, "*int": true, "**string": true, "[]uint8": true,
+		"[]*int": true, "*[2]int": true, "[1][]int": true, "reflect.Embeds": true}
+	var in, want, where []string
+	var moved []bool
+	for _, tr := range trees() {
+		if !types[tr.name] {
+			continue
+		}
+		v := reflect.ValueOf(tr.make())
+		in = append(in, "T "+typeText(v.Type()), "V "+valueText(v))
+		for _, q := range paths(v, "", nil) {
+			ps := []string{"e f 4 ", "e f 9 "} // PExp and S
+			ws := strings.Fields(q)
+			at := ""
+			for i := 0; i < len(ws); i++ {
+				ps = append(ps, at)
+				at += ws[i] + " "
+				if ws[i] != "e" {
+					i++
+					at += ws[i] + " "
+				}
+			}
+			ps = append(ps, q)
+			for _, p := range ps {
+				for _, o1 := range first {
+					for _, o2 := range second {
+						in = append(in, p+"| "+q+"| "+o1.text+" | "+o2.text)
+						r := reflect.ValueOf(tr.make())
+						res, other := "", false
+						func() {
+							defer func() {
+								if recover() != nil {
+									res = "panic"
+								}
+							}()
+							v, x := walk(r, p), walk(r, q)
+							o1.run(v, v)
+							other = movedFrom(r, x, q)
+							if res = o2.run(x, v); res == "ok" {
+								res += " " + valueText(r)
+							}
+						}()
+						want = append(want, res)
+						moved = append(moved, other)
+						where = append(where, fmt.Sprintf("%s: x := %q; %q.%s; x.%s", tr.name, q, p, o1.text, o2.text))
+					}
+				}
+			}
+		}
+	}
+	lean := runLean(t, in)
+	if len(lean) != len(want) {
+		t.Fatalf("Lean printed %d lines, Go %d", len(lean), len(want))
+	}
+	bad, count := 0, map[string]int{}
+	for i := range want {
+		ok := lean[i] == want[i]
+		switch {
+		case lean[i] == outside:
+			count[outside]++
+			ok = true
+		case lean[i] == "old memory":
+			count["old memory"]++
+			ok = moved[i]
+		case moved[i]:
+			// The operation does not read the memory, or panics first.
+			count["old, but the same"]++
+		default:
+			count["the same"]++
+		}
+		if !ok {
+			if bad++; bad <= 20 {
+				t.Errorf("%s: Go %q, Lean %q, moved %v", where[i], want[i], lean[i], moved[i])
+			}
+		}
+	}
+	if bad > 20 {
+		t.Errorf("and %d more", bad-20)
+	}
+	for _, k := range []string{"old memory", "old, but the same", "the same"} {
+		if count[k] == 0 {
+			t.Errorf("no case of %q in this test", k)
+		}
+	}
+	t.Logf("%d pairs: %v", len(want), count)
+}
+
+// movedFrom tells if the path q does not lead to the memory of x any more, where x is from an
+// earlier walk of q.
+func movedFrom(r, x reflect.Value, q string) (moved bool) {
+	defer func() {
+		if recover() != nil {
+			moved = true // a nil pointer or slice is on the path now
+		}
+	}()
+	y := walk(r, q)
+	if !x.IsValid() || !y.IsValid() {
+		return x.IsValid() != y.IsValid()
+	}
+	return x.CanAddr() && x.UnsafeAddr() != y.UnsafeAddr()
 }
 
 // checkList checks that the test sees each operation that the model has give a result, and panic.

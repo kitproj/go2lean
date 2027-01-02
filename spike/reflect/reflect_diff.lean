@@ -80,8 +80,9 @@ partial def parseVal : Toks → Option (RVal × Toks)
   | "s" :: w :: r => some (.string (goString (name w)), r)
   | "i" :: w :: r => some (.int (Int64.ofInt w.toInt!), r)
   | "u" :: w :: r => some (.uint (UInt64.ofNat w.toNat!), r)
-  | "&" :: r => do let (v, r) ← parseVal r; return (.ptr v, r)
+  | "&" :: r => do let (v, r) ← parseVal r; return (.ptr 0 v, r)
   | "(" :: r => do let (vs, r) ← items r; return (.list vs, r)
+  | "[" :: r => do let (vs, r) ← items r; return (.slice 0 vs, r)
   | _ => none
 where
   items : Toks → Option (List RVal × Toks)
@@ -98,7 +99,8 @@ partial def RVal.show : RVal → String
   | .string s => "s " ++ (if s.data.isEmpty then "-" else hex s)
   | .int i => s!"i {i.toInt}"
   | .uint u => s!"u {u.toNat}"
-  | .ptr v => "& " ++ RVal.show v
+  | .ptr _ v => "& " ++ RVal.show v
+  | .slice _ vs => String.join ("[ " :: vs.map fun v => RVal.show v ++ " ") ++ ")"
   | .list vs => String.join ("( " :: vs.map fun v => RVal.show v ++ " ") ++ ")"
 
 def parseOp : Toks → Option Op
@@ -174,23 +176,35 @@ def split (ws : Toks) : List Toks :=
   ws.foldr (fun w acc => if w == "|" then [] :: acc else
     match acc with | a :: as => (w :: a) :: as | [] => [[w]]) [[]]
 
-/-- One line: the path of `v`, `|`, the path of the argument of `Set`, `|`, the operation. Each
-operation starts from the value of the last `V` line. -/
+/-- What an operation gives, and the value after it if it writes. -/
+def report (act : M String) (op : Op) (root : RVal) : String :=
+  match act.run { root, next := 1 } with
+  | .ok (s, st) => if writes op && s == "ok" then "ok " ++ RVal.show st.root else s
+  | .error (.panic _) => "panic"
+  | .error .pastLen => "old memory"
+  | .error _ => "error"
+
+def permitted (op : Op) (v x : Value) (act : M String) : M String :=
+  if permits op (v.map (·.ty)) (x.map (·.ty)) then act else return "not in the model"
+
+/-- One line: the path of `v`, `|`, the path of `x`, `|`, and one operation, on `v` with `x` as the
+argument of `Set`, or two: the first on `v`, and then the second on `x`, which is older than the first.
+Each line starts from the value of the last `V` line. -/
 def step (t : RTy) (root : RVal) (ws : Toks) : String :=
   match split ws with
-  | [p, q, o] =>
-    match parseOp o with
-    | none => "bad operation"
-    | some op =>
-      let act : M String := do
+  | p :: q :: os =>
+    match os.mapM parseOp with
+    | some [op] => report (do
         let v ← walk (valueOf t) p
         let x ← walk (valueOf t) q
-        if !permits op (v.map (·.ty)) (x.map (·.ty)) then return "not in the model"
-        run v x op
-      match act.run root with
-      | .ok (s, root') => if writes op && s == "ok" then "ok " ++ RVal.show root' else s
-      | .error (.panic _) => "panic"
-      | .error _ => "error"
+        permitted op v x (run v x op)) op root
+    | some [op, op'] => report (do
+        let v ← walk (valueOf t) p
+        let x ← walk (valueOf t) q
+        permitted op v v (permitted op' x v (do
+          let _ ← run v v op
+          run x v op'))) op' root
+    | _ => "bad operation"
   | _ => "bad line"
 
 end spike.reflect.diff
