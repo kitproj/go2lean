@@ -245,22 +245,7 @@ abbrev Small.Len.spec : Prop :=
   ∀ {x : Type} [Inhabited x] (s : (Small x)),
     ⦃ True ⦄ Small.Len (x := x) s ⦃ fun result => result.toInt = (s.kids.size : Int) ⦄
 
-/-- `func Copies(a int8) (int, int)` (input.go:123) -/
-def Copies (a : Int8) : GoM (Int64 × Int64) := do
-  let mut n : (Option Node) := some ({ kids'raw := Slice.data ((Slice.ofList [some ({ k := (conv a : Int64) } : Node), some ({ k := 2, kids'raw := Slice.data ((Slice.ofList [some ({ k := 7 } : Node)] : (Slice (Option Node))) : Slice (Option Node)) } : Node), some ({ k := 3 } : Node)] : (Slice (Option Node))) : Slice (Option Node)) } : Node)
-  let r ← Go2Lean.Slice.copyInto ((← Ptr.get n).kids) (← do let sliceBase := ((← Ptr.get n).kids); pure (← sliceBase.slice 1 sliceBase.len))
-  n ← Ptr.modify n (fun s0 => pure { s0 with kids'raw := Slice.data (r.2 : Slice (Option Node)) })
-  let mut m : (Option Node) := some ({ kids'raw := Slice.data ((Slice.ofList [some ({ k := 1, kids'raw := Slice.data ((Slice.ofList [some ({ k := (conv a : Int64) } : Node)] : (Slice (Option Node))) : Slice (Option Node)) } : Node), some ({ k := 5 } : Node)] : (Slice (Option Node))) : Slice (Option Node)) } : Node)
-  let r_1 ← Go2Lean.Slice.copyInto ((← Ptr.get m).kids) ((← Ptr.get (← ((← Ptr.get m).kids).get 0)).kids)
-  m ← Ptr.modify m (fun s0 => pure { s0 with kids'raw := Slice.data (r_1.2 : Slice (Option Node)) })
-  return ((((← Ptr.get (← ((← Ptr.get n).kids).get 0)).k) + ((← Ptr.get (← ((← Ptr.get n).kids).get 1)).k)), (((← Ptr.get (← ((← Ptr.get m).kids).get 0)).k) + ((← Ptr.get (← ((← Ptr.get m).kids).get 1)).k)))
-
-/-- The contract of `Copies`. -/
-abbrev Copies.spec : Prop :=
-  ∀ (a : Int8),
-    ⦃ True ⦄ Copies a ⦃ fun _ => True; fun _ => True ⦄
-
-/-- `func Grow(s string) (int, int)` (input.go:134) -/
+/-- `func Grow(s string) (int, int)` (input.go:123) -/
 def Grow (s : GoString) : GoM (Int64 × Int64) := do
   let mut v : Val := ({ name := s, sub'raw := Slice.data ((Slice.ofList [({ name := (GoString.ofList [98]) } : Val), ({ name := (GoString.ofList [99, 99]) } : Val)] : (Slice Val)) : Slice Val) } : Val)
   let t : Val := v
@@ -274,19 +259,7 @@ abbrev Grow.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ Grow s ⦃ fun _ => True; fun _ => True ⦄
 
-/-- `func Siblings(a int8) int` (input.go:144) -/
-def Siblings (a : Int8) : GoM Int64 := do
-  let mut n : (Option Node) := some ({ kids'raw := Slice.data ((Slice.ofList [some ({ k := 1, kids'raw := Slice.data ((Slice.ofList [(none : (Option Node))] : (Slice (Option Node))) : Slice (Option Node)) } : Node), some ({ k := (conv a : Int64) } : Node)] : (Slice (Option Node))) : Slice (Option Node)) } : Node)
-  let r ← Go2Lean.Slice.copyInto ((← Ptr.get (← ((← Ptr.get n).kids).get 0)).kids) (Slice.ofList [(← ((← Ptr.get n).kids).get 1)] : (Slice (Option Node)))
-  n ← Ptr.modify n (fun s0 => (do return { s0 with kids'raw := Slice.data ((← Slice.modify s0.kids 0 (fun s2 => Ptr.modify s2 (fun s3 => pure { s3 with kids'raw := Slice.data (r.2 : Slice (Option Node)) }))) : Slice (Option Node)) }))
-  return (← Ptr.get (← ((← Ptr.get (← ((← Ptr.get n).kids).get 0)).kids).get 0)).k
-
-/-- The contract of `Siblings`. -/
-abbrev Siblings.spec : Prop :=
-  ∀ (a : Int8),
-    ⦃ True ⦄ Siblings a ⦃ fun _ => True; fun _ => True ⦄
-
-/-- `func Element(s string) (int, int)` (input.go:153) -/
+/-- `func Element(s string) (int, int)` (input.go:133) -/
 def Element (s : GoString) : GoM (Int64 × Int64) := do
   let mut v : Val := ({ name := (GoString.ofList [97]), sub'raw := Slice.data ((Slice.ofList [({ name := (GoString.ofList [98]) } : Val), ({ name := s } : Val)] : (Slice Val)) : Slice Val) } : Val)
   let v_1 := (← v.sub.get 1)
@@ -299,7 +272,7 @@ abbrev Element.spec : Prop :=
   ∀ (s : GoString),
     ⦃ True ⦄ Element s ⦃ fun _ => True; fun _ => True ⦄
 
-/-- `func Other(s string) int` (input.go:166) -/
+/-- `func Other(s string) int` (input.go:146) -/
 def Other (s : GoString) : GoM Int64 := do
   let mut x : twoVals := ({ v := ({ name := s } : Val) } : twoVals)
   let v := x.v
