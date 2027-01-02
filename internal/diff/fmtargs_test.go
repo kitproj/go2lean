@@ -6,5 +6,5 @@ import "testing"
 // #1630): the proof of each function Bad… fails, and no other.
 func TestFmtArgsProof(t *testing.T) {
 	t.Parallel()
-	badProofs(t, "fmtargsproof", 3)
+	badProofs(t, "fmtargsproof", 4)
 }

@@ -181,7 +181,7 @@ fmt.Printf	modelled	assumption	Sys.lean:fmtPrintf	Output effects ignored for ext
 fmt.Println	modelled	assumption	Sys.lean:fmtPrintln	Output effects ignored for external sinks
 fmt.Sprint	havoc	havoc	Strings.lean:fmtSprint	Opaque for unsupported formats or values
 fmt.Sprintf	havoc	havoc	Strings.lean:fmtSprintf	Opaque for unsupported formats or values. Exact (not havoc) for plain %v of an error (FmtError.lean:fmtSprintfError), for literal text around %q of a string and %v of an error such as key %q: %v (FmtError.lean:fmtSprintfQuotedError), and for literal text around one plain %d of a *big.Int (BigInt.lean:bigIntFormatD); the Format, GoString, String and Error guards run first. With args...: a new unknown text for each call (FmtArgs.lean:fmtSprintfArgs)
-fmt.Sprintln	not yet	unreviewed	Strings.lean:sprintlnText	Lean helper only, no translator dispatch
+fmt.Sprintln	havoc	havoc	FmtArgs.lean:fmtSprintlnArgs	Only args... with checked formatting methods, fresh unknown bytes followed by a newline
 hash.Hash	not yet	unreviewed	HashState.lean:HashState	Owned standard hashes only, dispatch pending (#449)
 hash.Hash.BlockSize	not yet	unreviewed	HashState.lean:hashBlockSize	Owned standard hashes only, dispatch pending (#449)
 hash.Hash.Reset	not yet	unreviewed	HashState.lean:hashReset	Owned standard hashes only, dispatch pending (#449)
