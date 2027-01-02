@@ -535,6 +535,24 @@ func TestOtherPackage(t *testing.T) {
 	}
 }
 
+// TestValueReceiver compares programs that call methods with a value receiver with Go
+// (#928).
+func TestValueReceiver(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "valuerecv"), Options{LeanDir: needLean(t), Runs: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 9 {
+		t.Fatalf("got %d systems, want 9", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})

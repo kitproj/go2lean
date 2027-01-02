@@ -834,13 +834,15 @@ func (sf *sysFunc) compile(index map[*ast.FuncDecl]int) {
 	sig := sf.sig()
 	// The locals of the arguments, in the order that a call gives them: the
 	// receiver, the parameters, and the variables that a literal uses.
+	var params []types.Object
 	if recv := sig.Recv(); recv != nil {
-		if _, ptr := types.Unalias(recv.Type()).(*types.Pointer); !ptr || sysStruct(recv.Type()) == nil {
-			sf.errorf(sf.fd, "a method with a receiver that is not a pointer to a struct")
+		if _, ptr := types.Unalias(recv.Type()).(*types.Pointer); ptr && sysStruct(recv.Type()) == nil {
+			sf.errorf(sf.fd, "a method with a receiver that is a pointer, and not to a struct")
+		} else if !ptr {
+			params = append(params, recv) // a copy, as a parameter (sysvaluerecv.go)
 		}
 		sf.local(recv)
 	}
-	var params []types.Object
 	for i := 0; i < sig.Params().Len(); i++ {
 		p := sig.Params().At(i)
 		if name := sf.lockValue(p.Type()); name != "" {
@@ -1091,6 +1093,9 @@ func (sf *sysFunc) stmt(s ast.Stmt, index map[*ast.FuncDecl]int) {
 			if sysHasRef(t.info.Types[a].Type) && !sf.owned(a) && !sf.frozen(a) {
 				sf.errorf(a, "a slice or a map for a new goroutine that this one can still change (use slices.Clone or maps.Clone)")
 			}
+		}
+		if sel, ok := ast.Unparen(s.Call.Fun).(*ast.SelectorExpr); ok && t.valueRecv(callee) != nil && sysHasRef(t.info.TypeOf(sel.X)) && !sf.owned(sel.X) && !sf.frozen(sel.X) {
+			sf.errorf(sel.X, "a slice or a map for a new goroutine that this one can still change (use slices.Clone or maps.Clone)")
 		}
 		args := sf.args(s.Call, callee)
 		if isLit {
