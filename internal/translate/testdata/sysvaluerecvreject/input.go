@@ -180,3 +180,33 @@ func Recursion() {
 	n := pair.plus(p, 1)
 	_ = n
 }
+
+func (c count) plus(n int) int {
+	if c == 10 {
+		return 10
+	}
+	return n
+}
+
+func exchange(ch chan int) int {
+	ch <- 0
+	n := <-ch
+	return n
+}
+
+// OrderCell can panic in Go, which can copy c after the call in the argument.
+//
+//lean:system
+func OrderCell() {
+	c := count(1)
+	ch := make(chan int)
+	go func() {
+		<-ch
+		c = 10
+		ch <- 0
+	}()
+	n := c.plus(exchange(ch))
+	if n == 10 {
+		panic("the copy is after the call")
+	}
+}
