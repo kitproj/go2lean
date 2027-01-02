@@ -69,6 +69,7 @@ import Go2Lean.Float
 import Go2Lean.DecimalUnits
 import Go2Lean.Time
 import Go2Lean.Path
+import Go2Lean.FilepathMatch
 import Go2Lean.StringBounds
 import Go2Lean.Conc
 import Go2Lean.Slice
