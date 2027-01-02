@@ -635,7 +635,7 @@ func (v *shareVal) add(o shareVal) {
 // number again.
 //
 // Two equal leaves say more than one: in s.pushAll(v, v), two elements whose index is not known
-// hold v, so they share memory with each other. A third one adds nothing.
+// hold v, so they share memory with each other. A third one says no more than that.
 func (v shareVal) unique() shareVal {
 	type key struct {
 		v                         *types.Var
