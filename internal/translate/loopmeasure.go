@@ -11,7 +11,7 @@ import (
 // defaultMeasure gives the //lean:decreases of a counting loop that has none (issue #1829), as
 // the text of a contract: for for …; i < e; i++ it is e - i, also with another constant step
 // (i += 2), if the condition is i < e && …, or if the step is a statement of the body. For
-// for v > 9 { …; v /= 10 } it is v, and for for i < j { …; i, j = i+1, j-1 } it is j - i. Lean
+// for v > 9 { …; v /= 10 } it is v, for for n != 0 { …; n /= 10 } the absolute value of n, and for for i < j { …; i, j = i+1, j-1 } it is j - i. Lean
 // proves it, as one that the user writes, so a wrong one gives a proof that fails, and not a false
 // proof: i += 2 can wrap in Go, and then the loop may not end.
 //
@@ -37,6 +37,10 @@ func (t *translator) defaultMeasure(n ast.Node) string {
 	}
 	return t.scanMeasure(fs)
 }
+
+// absMeasure is before the text of a measure that is the absolute value of a signed variable. A
+// contract has no expression for that.
+const absMeasure = "abs "
 
 // A varStep is a change of an integer variable by a positive constant k: op is + for v++, v += k
 // and v = v + k, and - , / or >> for the others.
@@ -197,6 +201,10 @@ func (t *translator) countMeasure(whole, c ast.Expr, steps map[types.Object]varS
 		sign := constant.Sign(bound)
 		if cond.Op == token.GTR && sign >= 0 || cond.Op == token.GEQ && sign > 0 || cond.Op == token.NEQ && sign == 0 && isUnsignedInt(t.info.TypeOf(i)) {
 			return i.Name
+		}
+		// Go rounds toward 0, so a negative v gets to 0 too. But -1 >> 1 is -1.
+		if step.op == token.QUO && cond.Op == token.NEQ && sign == 0 {
+			return absMeasure + i.Name
 		}
 	}
 	return ""
