@@ -3417,6 +3417,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     An index alone needs no element read.
     A write to `d.Parents[k][i]` keeps the slice in place.
     The translator rejects a possible replacement, even a write to another entry, a deletion or an assignment to a field of the same map type elsewhere in the system.
+    In `for _, source := range node.Task.Watch`, the loop saves the address and length of the shared slice field and reads each element at the start of its iteration.
+    After expanding embedded fields, each selection must be a direct field, with a variable at the root and no pointer between fields.
+    The translator rejects an assignment to a field of the same underlying slice type or a write through a field or pointer of a struct that contains a slice or map.
     For other shared slices in a range, or a shared slice as an argument, copy it with `slices.Clone` under the lock first.
   - A variable that no code changes after its declaration is given to a function literal, and to `go f(xs)`, as a value: the goroutines only read it.
 - A data race is a bad state, as a deadlock is: two goroutines are each at a read or a write of the same cell, at least one of the two is a write, and they are not both operations of `sync/atomic`.
