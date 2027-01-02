@@ -288,6 +288,11 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 			t.errs = t.errs[:before]
 		}
 	}
+	if fs, ok := s.(*ast.ForStmt); ok {
+		if m, ok := t.innerMoves[fs]; ok {
+			invs = append(invs, f.innerInvariant(m, pos)...)
+		}
+	}
 	_, label := s.(*ast.LabeledStmt)
 	// A function literal has a context of its own, with no directive.
 	if dec == "" && !optionalDec && (label || !f.mayBlock) {
