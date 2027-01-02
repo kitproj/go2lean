@@ -609,6 +609,7 @@ func (t *translator) rewriteAliases() {
 			}
 		}
 	}
+	t.moveParams(funcs)
 	t.inout = nil
 	t.shared = nil
 }
