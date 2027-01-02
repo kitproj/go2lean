@@ -18,6 +18,7 @@ They are about `Add`, `Get`, `Contains`, `Peek`, `ContainsOrAdd`, `Remove`, `Rem
 ## The condition on the lock
 
 **The proof does not show that the lock works.** In the model, everything that the cache holds is unknown after a `Lock` or an `RLock`, because another goroutine can have changed it. So `history_ok` has a condition: each call finds what the call before it left. In Go the mutex gives this, if all the code that touches the contents has the lock. Nothing here checks that.
+Lean does not show that a history with this condition exists either, as the model says nothing about what a lock finds.
 
 It also follows that `Get` need not give what the same goroutine added before. Another goroutine can have removed it.
 
