@@ -538,49 +538,6 @@ def floatMin (x y : Float) : Float :=
 
 namespace Std
 
-/-- The entire outcome for a very large destination or precision, including
-any panic during formatting or slice growth. -/
-opaque extremeAppendFloat : Slice UInt8 → Float → UInt8 → Int64 → Int64 → GoM (Slice UInt8) :=
-  fun dst f fmt prec bits => placeholderOn "extremeAppendFloat" (dst, f, fmt, prec, bits) fun _ => .ok dst
-
-/-- Go `strconv.AppendFloat`. Status: havoc. Both functions use genericFtoa,
-but only FormatFloat allocates a temporary buffer based on prec before
-checking bitSize. Keep ample headroom below Go's allocation limit for
-padding, digits and slice growth. As with AppendInt, sharing is checked
-by the translator.
-[Go 1.24.11, src/strconv/ftoa.go:49–163](https://github.com/golang/go/blob/go1.24.11/src/strconv/ftoa.go#L49-L163) -/
-def strconvAppendFloat (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bitSize : Int64) :
-    GoM (Slice UInt8) :=
-  if bitSize.toInt ≠ 32 ∧ bitSize.toInt ≠ 64 then throw (.panic "strconv: illegal AppendFloat/FormatFloat bitSize")
-  else if dst.size > 2^40 ∨ prec.toInt > 2^40 then extremeAppendFloat dst f fmt prec bitSize
-  else dst.pushAll (GoString.toSlice (formatFloatText f fmt prec bitSize))
-
-theorem strconvAppendFloat_invalid (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bits : Int64)
-    (h : bits.toInt ≠ 32 ∧ bits.toInt ≠ 64) :
-    strconvAppendFloat dst f fmt prec bits = throw (.panic "strconv: illegal AppendFloat/FormatFloat bitSize") := by
-  simp [strconvAppendFloat, h]
-
-@[spec] theorem strconvAppendFloat_spec (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bits : Int64) :
-    ⦃ (bits.toInt = 32 ∨ bits.toInt = 64) ∧ dst.size ≤ 2^40 ∧ prec.toInt ≤ 2^40 ∧
-      dst.size + (formatFloatText f fmt prec bits).size < 2^63 ⦄
-    strconvAppendFloat dst f fmt prec bits
-    ⦃ fun r => r.data = dst.data ++ (formatFloatText f fmt prec bits).data ⦄ := by
-  unfold strconvAppendFloat
-  split
-  · vcgen; omega
-  split
-  · cases extremeAppendFloat dst f fmt prec bits with
-    | ok r =>
-      change ⦃ _ ⦄ (pure r : GoM (Slice UInt8)) ⦃ _ ⦄
-      vcgen; omega
-    | error e =>
-      change ⦃ _ ⦄ (throw e : GoM (Slice UInt8)) ⦃ _ ⦄
-      vcgen; omega
-  unfold Slice.pushAll GoString.toSlice
-  split
-  · vcgen
-  · vcgen; dsimp only at *; omega
-
 /-- Go `math.Trunc(x)`. Status: exact.
 [Go 1.24.11, src/math/floor.go:61–74](https://github.com/golang/go/blob/go1.24.11/src/math/floor.go#L61-L74) -/
 def mathTrunc (x : Float) : GoM Float := pure (floatTrunc x)
@@ -1163,6 +1120,54 @@ def formatFloatWrapped (f : Float) (fmt : UInt8) (prec bitSize : Int64) : GoM Go
   else if scientific || fmt == 102 || fmt == 120 || fmt == 88 then -- f, x, X
     extremeFormatFloat f fmt prec bitSize
   else pure (formatFloatText f fmt prec bitSize)
+
+/-- The entire outcome for a very large destination or precision, including
+any panic during formatting or slice growth. The executable stand-in
+reuses genericFtoa's scientific digit-count overflow behavior at MaxInt.
+AppendFloat never makes the temporary slice that FormatFloat does. -/
+opaque extremeAppendFloat : Slice UInt8 → Float → UInt8 → Int64 → Int64 → GoM (Slice UInt8) :=
+  fun dst f fmt prec bits => do
+    if prec == Int64.maxValue && (fmt == 101 || fmt == 69) then
+      let _ ← formatFloatWrapped f fmt prec bits
+    placeholderOn "extremeAppendFloat" (dst, f, fmt, prec, bits) fun _ => .ok dst
+
+/-- Go `strconv.AppendFloat`. Status: havoc. Both functions use genericFtoa,
+but only FormatFloat allocates a temporary buffer based on prec before
+checking bitSize. Keep ample headroom below Go's allocation limit for
+padding, digits and slice growth. As with AppendInt, sharing is checked
+by the translator.
+[Go 1.24.11, src/strconv/ftoa.go:49–163](https://github.com/golang/go/blob/go1.24.11/src/strconv/ftoa.go#L49-L163) -/
+def strconvAppendFloat (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bitSize : Int64) :
+    GoM (Slice UInt8) :=
+  if bitSize.toInt ≠ 32 ∧ bitSize.toInt ≠ 64 then throw (.panic "strconv: illegal AppendFloat/FormatFloat bitSize")
+  else if dst.size > 2^40 ∨ prec.toInt > 2^40 then extremeAppendFloat dst f fmt prec bitSize
+  else dst.pushAll (GoString.toSlice (formatFloatText f fmt prec bitSize))
+
+theorem strconvAppendFloat_invalid (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bits : Int64)
+    (h : bits.toInt ≠ 32 ∧ bits.toInt ≠ 64) :
+    strconvAppendFloat dst f fmt prec bits = throw (.panic "strconv: illegal AppendFloat/FormatFloat bitSize") := by
+  simp [strconvAppendFloat, h]
+
+@[spec] theorem strconvAppendFloat_spec (dst : Slice UInt8) (f : Float) (fmt : UInt8) (prec bits : Int64) :
+    ⦃ (bits.toInt = 32 ∨ bits.toInt = 64) ∧ dst.size ≤ 2^40 ∧ prec.toInt ≤ 2^40 ∧
+      dst.size + (formatFloatText f fmt prec bits).size < 2^63 ⦄
+    strconvAppendFloat dst f fmt prec bits
+    ⦃ fun r => r.data = dst.data ++ (formatFloatText f fmt prec bits).data ⦄ := by
+  unfold strconvAppendFloat
+  split
+  · vcgen; omega
+  split
+  · cases extremeAppendFloat dst f fmt prec bits with
+    | ok r =>
+      change ⦃ _ ⦄ (pure r : GoM (Slice UInt8)) ⦃ _ ⦄
+      vcgen; omega
+    | error e =>
+      change ⦃ _ ⦄ (throw e : GoM (Slice UInt8)) ⦃ _ ⦄
+      vcgen; omega
+  unfold Slice.pushAll GoString.toSlice
+  split
+  · vcgen
+  · vcgen; dsimp only at *; omega
 
 /-- Go `strconv.FormatFloat(f, fmt, prec, bitSize)`. Status: havoc for
 text and unallocatable padded outputs. Go checks the initial byte
