@@ -428,8 +428,6 @@ Still to do:
 
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
-  - a part of an array in a package-level variable or in a node (`table[4:]`), when a function that you call then writes the array ([#1977](https://github.com/kitproj/go2lean/issues/1977))
-
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency
