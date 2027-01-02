@@ -7,318 +7,223 @@ set_option linter.unusedVariables false
 
 namespace anytypes
 
-/-- `type Kind uint8` -/
-abbrev Kind := UInt8
+/-- `type Conf struct` -/
+structure Conf where
+  Name : GoString := default
+  Val : GoAny := GoAny.nil
+  deriving Repr, Inhabited
 
-/-- `type Point struct` -/
-structure Point where
-  X : Int64 := 0
-  Y : Int64 := 0
-  deriving Repr, DecidableEq, Inhabited
-
-/-- `type CodeErr struct` -/
-structure CodeErr where
-  Code : Int64 := 0
-  deriving Repr, DecidableEq, Inhabited
-
-/-- `type PtrErr struct` -/
-structure PtrErr where
-  Code : Int64 := 0
-  deriving Repr, DecidableEq, Inhabited
-
-/-- The form of `Point` in an `any`. -/
-@[simp, go_simp] def Point.anyForm : AnyForm Point where
-  to x := .named "local:anytypes.Point" [AnyForm.int.to x.X, AnyForm.int.to x.Y]
+/-- The form of `Conf` in an `any`. -/
+@[simp, go_simp] def Conf.anyForm : AnyForm Conf where
+  to x := .named "local:anytypes.Conf" [AnyForm.string.to x.Name, AnyForm.any.to x.Val]
   of
-    | .named n [f0, f1] => if n = "local:anytypes.Point" then do return { X := ← AnyForm.int.of f0, Y := ← AnyForm.int.of f1 } else none
+    | .named n [f0, f1] => if n = "local:anytypes.Conf" then do return { Name := ← AnyForm.string.of f0, Val := ← AnyForm.any.of f1 } else none
     | _ => none
   of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
-/-- The form of `Kind` in an `any`. -/
-@[simp, go_simp] def Kind.anyForm : AnyForm Kind := .named "local:anytypes.Kind" AnyForm.uint8
+/-- `func DurRound(d time.Duration) (result time.Duration, ok bool)` (input.go:7) -/
+def DurRound (d : Go2Lean.Duration) : GoM (Go2Lean.Duration × Bool) := do
+  let mut result : Go2Lean.Duration := 0
+  let mut ok : Bool := false
+  let x : GoAny := (AnyForm.named "time.Duration" AnyForm.int64).to d
+  let r := match ((AnyForm.named "time.Duration" AnyForm.int64).of x) with | some v => (v, true) | none => (0, false)
+  result := r.1
+  ok := r.2
+  return (result, ok)
 
-/-- The form of `PtrErr` in an `any`. -/
-@[simp, go_simp] def PtrErr.anyForm : AnyForm PtrErr where
-  to x := .named "local:anytypes.PtrErr" [AnyForm.int.to x.Code]
-  of
-    | .named n [f0] => if n = "local:anytypes.PtrErr" then do return { Code := ← AnyForm.int.of f0 } else none
-    | _ => none
-  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+/-- The contract of `DurRound`. -/
+abbrev DurRound.spec : Prop :=
+  ∀ (d : Go2Lean.Duration),
+    ⦃ True ⦄ DurRound d ⦃ fun (result, ok) => (ok = true) ∧ (result.toInt = d.toInt) ⦄
 
-/-- `var ErrOther = errors.New(…)` (no function changes it): a sentinel error. -/
-@[go_simp] def ErrOther : Option Go2Lean.Err :=
-  errorsSentinel "local:anytypes.ErrOther" (GoString.ofList [111, 116, 104, 101, 114])
-
-/-- `func (e CodeErr) Error() string` (input.go:11) -/
-def CodeErr.Error (e : CodeErr) : GoM GoString := do
-  return GoString.ofList [99, 111, 100, 101]
-
-/-- The contract of `Error`. -/
-abbrev CodeErr.Error.spec : Prop :=
-  ∀ (e : CodeErr),
-    ⦃ True ⦄ CodeErr.Error e ⦃ fun _ => True ⦄
-
-/-- `CodeErr` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
-instance : ErrType CodeErr where
-  name := "local:anytypes.CodeErr"
-  fields x := [.int64 x.Code]
-  errs x := []
-  ofFields fs es := match fs, es with
-    | [.int64 f0], [] => some { Code := f0 }
-    | _, _ => none
-  ofFields_fields _ := rfl
-  error x := (CodeErr.Error x).valueD default
-  unwrap x := none
-
-@[simp, go_simp] theorem CodeErr.errType_name : ErrType.name CodeErr = "local:anytypes.CodeErr" := rfl
-
-@[simp, go_simp] theorem CodeErr.errType_error (x : CodeErr) :
-    ErrType.error x = (CodeErr.Error x).valueD default := rfl
-
-@[simp, go_simp] theorem CodeErr.errType_unwrap (x : CodeErr) :
-    ErrType.unwrap x = none := rfl
-
-/-- `func (e *PtrErr) Error() string` (input.go:88) -/
-def PtrErr.Error (e : (Option PtrErr)) : GoM GoString := do
-  return GoString.ofList [112, 116, 114]
-
-/-- The contract of `Error`. -/
-abbrev PtrErr.Error.spec : Prop :=
-  ∀ (e : (Option PtrErr)),
-    ⦃ True ⦄ PtrErr.Error e ⦃ fun _ => True ⦄
-
-/-- `PtrErr` is an error type: a value of it can be an `error`, and `errors.As` can find it. -/
-instance : ErrType PtrErr where
-  name := "local:anytypes.PtrErr"
-  fields x := [.int64 x.Code]
-  errs x := []
-  ofFields fs es := match fs, es with
-    | [.int64 f0], [] => some { Code := f0 }
-    | _, _ => none
-  ofFields_fields _ := rfl
-  error x := (PtrErr.Error (some x)).valueD default
-  unwrap x := none
-
-@[simp, go_simp] theorem PtrErr.errType_name : ErrType.name PtrErr = "local:anytypes.PtrErr" := rfl
-
-@[simp, go_simp] theorem PtrErr.errType_error (x : PtrErr) :
-    ErrType.error x = (PtrErr.Error (some x)).valueD default := rfl
-
-@[simp, go_simp] theorem PtrErr.errType_unwrap (x : PtrErr) :
-    ErrType.unwrap x = none := rfl
-
-/-- `func Describe(x any) int` (input.go:15) -/
-def Describe (x : GoAny) : GoM Int64 := do
-  let x_1 := x
-  if x_1.isNil then
-    let v := x_1
-    return -1
-  else if let some v_1 := (match x_1 with | .int v => some v | _ => none) then
-    let v_2 := v_1
-    return v_2
-  else if let some v_3 := (match x_1 with | .string v => some v | _ => none) then
-    let v_4 := v_3
-    return v_4.len
-  else if let some v_5 := (match x_1 with | .bool v => some v | _ => none) then
-    let v_6 := v_5
-    if v_6 then
-      return 1
-    return 0
-  else if let some v_7 := (Point.anyForm.of x_1) then
-    let v_8 := v_7
-    return v_8.X + v_8.Y
-  else if let some v_9 := (Kind.anyForm.of x_1) then
-    let v_10 := v_9
-    return (conv v_10 : Int64)
-  else if let some v_11 := (GoAny.toError x_1) then
-    let v_12 := some v_11
-    return 100
-  else if (match x_1 with | .int8 v => some v | _ => none).isSome || (match x_1 with | .int16 v => some v | _ => none).isSome then
-    let v_13 := x_1
-    return 7
-  else
-    return -2
-
-/-- The contract of `Describe`. -/
-abbrev Describe.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ Describe x ⦃ fun _ => True ⦄
-
-/-- `func AsInt(x any) (int, bool)` (input.go:41) -/
-def AsInt (x : GoAny) : GoM (Int64 × Bool) := do
-  let r := match (match x with | .int v => some v | _ => none) with | some v => (v, true) | none => (0, false)
-  let n : Int64 := r.1
-  let ok : Bool := r.2
-  return (n, ok)
-
-/-- The contract of `AsInt`. -/
-abbrev AsInt.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ AsInt x ⦃ fun _ => True ⦄
-
-/-- `func MustString(x any) string` (input.go:46) -/
-def MustString (x : GoAny) : GoM GoString := do
-  return (← match (match x with | .string v => some v | _ => none) with | some asv => pure asv | none => throw (.panic "interface conversion"))
-
-/-- The contract of `MustString`. -/
-abbrev MustString.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ MustString x ⦃ fun _ => True ⦄
-
-/-- `func Box(i int, s string, p Point, k Kind) []any` (input.go:50) -/
-def Box (i : Int64) (s : GoString) (p : Point) (k : Kind) : GoM (Slice GoAny) := do
-  return (Slice.ofList [GoAny.int i, GoAny.string s, Point.anyForm.to p, Kind.anyForm.to k, GoAny.nil, GoAny.bool true] : (Slice GoAny))
-
-/-- The contract of `Box`. -/
-abbrev Box.spec : Prop :=
-  ∀ (i : Int64) (s : GoString) (p : Point) (k : Kind),
-    ⦃ True ⦄ Box i s p k ⦃ fun _ => True ⦄
-
-/-- `func Wrap(e error) any` (input.go:54) -/
-def Wrap (e : (Option Go2Lean.Err)) : GoM GoAny := do
-  return GoAny.ofError e
-
-/-- The contract of `Wrap`. -/
-abbrev Wrap.spec : Prop :=
-  ∀ (e : (Option Go2Lean.Err)),
-    ⦃ True ⦄ Wrap e ⦃ fun _ => True ⦄
-
-/-- `func Code(err error) int` (input.go:56) -/
-def Code (err : (Option Go2Lean.Err)) : GoM Int64 := do
-  let r := match (match err with | some e => Err.asType CodeErr false e | none => none) with | some v => (v, true) | none => ({}, false)
-  let ce : CodeErr := r.1
-  let ok : Bool := r.2
-  if ok then
-    return ce.Code
-  return 0
-
-/-- The contract of `Code`. -/
-abbrev Code.spec : Prop :=
-  ∀ (err : (Option Go2Lean.Err)),
-    ⦃ True ⦄ Code err ⦃ fun _ => True ⦄
-
-/-- `func Classify(err error) int` (input.go:63) -/
-def Classify (err : (Option Go2Lean.Err)) : GoM Int64 := do
-  let x := err
-  if x.isNone then
-    let e := x
-    return 0
-  else if let some v := (match x with | some e => Err.asType CodeErr false e | none => none) then
-    let e_1 := v
-    return e_1.Code
-  else
-    return -1
-
-/-- The contract of `Classify`. -/
-abbrev Classify.spec : Prop :=
-  ∀ (err : (Option Go2Lean.Err)),
-    ⦃ True ⦄ Classify err ⦃ fun _ => True ⦄
-
-/-- `func IsNil(x any) bool` (input.go:74) -/
-def IsNil (x : GoAny) : GoM Bool := do
-  return x.isNil
-
-/-- The contract of `IsNil`. -/
-abbrev IsNil.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ IsNil x ⦃ fun _ => True ⦄
-
-/-- `func NotNil(x any) bool` (input.go:75) -/
-def NotNil (x : GoAny) : GoM Bool := do
-  return !x.isNil
-
-/-- The contract of `NotNil`. -/
-abbrev NotNil.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ NotNil x ⦃ fun _ => True ⦄
-
-/-- `func ErrOf(x any) error` (input.go:77) -/
-def ErrOf (x : GoAny) : GoM (Option Go2Lean.Err) := do
-  let r := match (GoAny.toError x) with | some v => ((some v), true) | none => (none, false)
-  let e : (Option Go2Lean.Err) := r.1
-  let ok : Bool := r.2
-  if ok then
-    return e
-  return (none : Option Go2Lean.Err)
-
-/-- The contract of `ErrOf`. -/
-abbrev ErrOf.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ ErrOf x ⦃ fun _ => True ⦄
-
-/-- `func Conv(x int) any` (input.go:84) -/
-def Conv (x : Int64) : GoM GoAny := do
-  return GoAny.int x
-
-/-- The contract of `Conv`. -/
-abbrev Conv.spec : Prop :=
-  ∀ (x : Int64),
-    ⦃ True ⦄ Conv x ⦃ fun _ => True ⦄
-
-/-- `func MakeP(c int) error` (input.go:90) -/
-def MakeP (c : Int64) : GoM (Option Go2Lean.Err) := do
-  return toErrPtr ({ Code := c } : PtrErr)
-
-/-- The contract of `MakeP`. -/
-abbrev MakeP.spec : Prop :=
-  ∀ (c : Int64),
-    ⦃ True ⦄ MakeP c ⦃ fun _ => True ⦄
-
-/-- `func PCode(err error) int` (input.go:92) -/
-def PCode (err : (Option Go2Lean.Err)) : GoM Int64 := do
-  let r := match (match err with | some e => Err.asType PtrErr true e | none => none) with | some v => ((some v), true) | none => (none, false)
-  let pe : (Option PtrErr) := r.1
-  let ok : Bool := r.2
-  if ok then
-    return (← Ptr.get pe).Code
-  return 0
-
-/-- The contract of `PCode`. -/
-abbrev PCode.spec : Prop :=
-  ∀ (err : (Option Go2Lean.Err)),
-    ⦃ True ⦄ PCode err ⦃ fun _ => True ⦄
-
-/-- `func PSwitch(err error) int` (input.go:99) -/
-def PSwitch (err : (Option Go2Lean.Err)) : GoM Int64 := do
-  let x := err
-  if let some v := (match x with | some e => Err.asType PtrErr true e | none => none) then
-    let e := some v
-    return (← Ptr.get e).Code
-  else if let some v_1 := (match x with | some e => Err.asType CodeErr false e | none => none) then
-    let e_1 := v_1
-    return -e_1.Code
-  else
-    pure ()
-  return 0
-
-/-- The contract of `PSwitch`. -/
-abbrev PSwitch.spec : Prop :=
-  ∀ (err : (Option Go2Lean.Err)),
-    ⦃ True ⦄ PSwitch err ⦃ fun _ => True ⦄
-
-/-- `func PAny(x any) bool` (input.go:109) -/
-def PAny (x : GoAny) : GoM Bool := do
-  let r := match (match x with | .err e => Err.asType PtrErr true e | _ => none) with | some v => ((some v), true) | none => (none, false)
+/-- `func DurNotInt(d time.Duration) bool` (input.go:14) -/
+def DurNotInt (d : Go2Lean.Duration) : GoM Bool := do
+  let x : GoAny := (AnyForm.named "time.Duration" AnyForm.int64).to d
+  let r := match (match x with | .int64 v => some v | _ => none) with | some v => (v, true) | none => (0, false)
   let ok : Bool := r.2
   return ok
 
-/-- The contract of `PAny`. -/
-abbrev PAny.spec : Prop :=
-  ∀ (x : GoAny),
-    ⦃ True ⦄ PAny x ⦃ fun _ => True ⦄
+/-- The contract of `DurNotInt`. -/
+abbrev DurNotInt.spec : Prop :=
+  ∀ (d : Go2Lean.Duration),
+    ⦃ True ⦄ DurNotInt d ⦃ fun result => ¬ (result = true) ⦄
 
-/-- `func Both(x any) int` (input.go:114) -/
-def Both (x : GoAny) : GoM Int64 := do
+/-- `func IntNotDur(d int64) bool` (input.go:21) -/
+def IntNotDur (d : Int64) : GoM Bool := do
+  let x : GoAny := GoAny.int64 d
+  let r := match ((AnyForm.named "time.Duration" AnyForm.int64).of x) with | some v => (v, true) | none => (0, false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `IntNotDur`. -/
+abbrev IntNotDur.spec : Prop :=
+  ∀ (d : Int64),
+    ⦃ True ⦄ IntNotDur d ⦃ fun result => ¬ (result = true) ⦄
+
+/-- `func Slice(s []int) (r []int, ok bool)` (input.go:28) -/
+def Slice' (s : (Slice Int64)) : GoM ((Slice Int64) × Bool) := do
+  let mut r : (Slice Int64) := default
+  let mut ok : Bool := false
+  let x : GoAny := (AnyForm.named "[]int" (AnyForm.slice AnyForm.int)).to (← (default : (Slice Int64)).pushAll s)
+  let r_1 := match ((AnyForm.named "[]int" (AnyForm.slice AnyForm.int)).of x) with | some v => (v, true) | none => (default, false)
+  r := r_1.1
+  ok := r_1.2
+  return (r, ok)
+
+/-- The contract of `Slice`. -/
+abbrev Slice'.spec : Prop :=
+  ∀ (s : (Slice Int64)),
+    ⦃ True ⦄ Slice' s ⦃ fun (r, ok) => (ok = true) ∧ ((r.size : Int) = (s.size : Int)) ⦄
+
+/-- `func EmptyOther() bool` (input.go:35) -/
+def EmptyOther : GoM Bool := do
+  let x : GoAny := (AnyForm.named "[]int" (AnyForm.slice AnyForm.int)).to (Slice.ofList [] : (Slice Int64))
+  let r := match ((AnyForm.named "[]string" (AnyForm.slice AnyForm.string)).of x) with | some v => (v, true) | none => (default, false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `EmptyOther`. -/
+abbrev EmptyOther.spec : Prop :=
+  ⦃ True ⦄ EmptyOther ⦃ fun result => ¬ (result = true) ⦄
+
+/-- `func DurSlice() bool` (input.go:42) -/
+def DurSlice : GoM Bool := do
+  let x : GoAny := (AnyForm.named "[]time.Duration" (AnyForm.slice (AnyForm.named "time.Duration" AnyForm.int64))).to (Slice.ofList [] : (Slice Go2Lean.Duration))
+  let r := match ((AnyForm.named "[]int64" (AnyForm.slice AnyForm.int64)).of x) with | some v => (v, true) | none => (default, false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `DurSlice`. -/
+abbrev DurSlice.spec : Prop :=
+  ⦃ True ⦄ DurSlice ⦃ fun result => ¬ (result = true) ⦄
+
+/-- `func FloatOther(f float64) bool` (input.go:49) -/
+def FloatOther (f : Float) : GoM Bool := do
+  let x : GoAny := GoAny.float64 f
+  let r := match (match x with | .float32 v => some v | _ => none) with | some v => (v, true) | none => ((0.0 : Float32), false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `FloatOther`. -/
+abbrev FloatOther.spec : Prop :=
+  ∀ (f : Float),
+    ⦃ True ⦄ FloatOther f ⦃ fun result => ¬ (result = true) ⦄
+
+/-- `func Switch(f float32) int` (input.go:56) -/
+def Switch (f : Float32) : GoM Int64 := do
+  let x : GoAny := GoAny.float32 f
   let x_1 := x
-  if (match x_1 with | .err e => Err.asType CodeErr false e | _ => none).isSome || (GoAny.toError x_1).isSome then
+  if let some v := (match x_1 with | .float64 v => some v | _ => none) then
     return 1
+  else if let some v_1 := (match x_1 with | .float32 v => some v | _ => none) then
+    return 2
+  else if let some v_2 := ((AnyForm.named "[]float32" (AnyForm.slice AnyForm.float32)).of x_1) then
+    return 3
+  else
+    pure ()
+  return 4
+
+/-- The contract of `Switch`. -/
+abbrev Switch.spec : Prop :=
+  ∀ (f : Float32),
+    ⦃ True ⦄ Switch f ⦃ fun result => result.toInt = 2 ⦄
+
+/-- `func NilSliceNotNil() bool` (input.go:70) -/
+def NilSliceNotNil : GoM Bool := do
+  let x : GoAny := (AnyForm.named "[]int" (AnyForm.slice AnyForm.int)).to (default : (Slice Int64))
+  return !x.isNil
+
+/-- The contract of `NilSliceNotNil`. -/
+abbrev NilSliceNotNil.spec : Prop :=
+  ⦃ True ⦄ NilSliceNotNil ⦃ fun result => result = true ⦄
+
+/-- `func Bytes() bool` (input.go:78) -/
+def Bytes : GoM Bool := do
+  let x : GoAny := (AnyForm.named "[]uint8" (AnyForm.slice AnyForm.uint8)).to (Slice.ofList [1] : (Slice UInt8))
+  let r := match ((AnyForm.named "[]uint8" (AnyForm.slice AnyForm.uint8)).of x) with | some v => (v, true) | none => (default, false)
+  let ok : Bool := r.2
+  return ok
+
+/-- The contract of `Bytes`. -/
+abbrev Bytes.spec : Prop :=
+  ⦃ True ⦄ Bytes ⦃ fun result => result = true ⦄
+
+/-- `func NilSlice() (n int, ok bool)` (input.go:87) -/
+def NilSlice : GoM (Int64 × Bool) := do
+  let mut n : Int64 := 0
+  let mut ok : Bool := false
+  let x : GoAny := (AnyForm.named "[]string" (AnyForm.slice AnyForm.string)).to (default : (Slice GoString))
+  let r := match ((AnyForm.named "[]string" (AnyForm.slice AnyForm.string)).of x) with | some v => (v, true) | none => (default, false)
+  let s : (Slice GoString) := r.1
+  ok := r.2
+  return (s.len, ok)
+
+/-- The contract of `NilSlice`. -/
+abbrev NilSlice.spec : Prop :=
+  ⦃ True ⦄ NilSlice ⦃ fun (n, ok) => (n.toInt = 0) ∧ (ok = true) ⦄
+
+/-- `func InField(d time.Duration) time.Duration` (input.go:99) -/
+def InField (d : Go2Lean.Duration) : GoM Go2Lean.Duration := do
+  let c : Conf := ({ Name := (GoString.ofList [100]), Val := ((AnyForm.named "time.Duration" AnyForm.int64).to d) } : Conf)
+  let r := match ((AnyForm.named "time.Duration" AnyForm.int64).of c.Val) with | some v => (v, true) | none => (0, false)
+  let v : Go2Lean.Duration := r.1
+  let ok : Bool := r.2
+  if !ok then
+    return 0
+  return v
+
+/-- The contract of `InField`. -/
+abbrev InField.spec : Prop :=
+  ∀ (d : Go2Lean.Duration),
+    ⦃ True ⦄ InField d ⦃ fun result => result.toInt = d.toInt ⦄
+
+/-- `func Conv(s []string) any` (input.go:109) -/
+def Conv (s : (Slice GoString)) : GoM GoAny := do
+  let out : (Slice Bool) := (← (Slice.make s.len : GoM (Slice Bool)))
+  return (AnyForm.named "[]bool" (AnyForm.slice AnyForm.bool)).to out
+
+/-- The contract of `Conv`. -/
+abbrev Conv.spec : Prop :=
+  ∀ (s : (Slice GoString)),
+    ⦃ True ⦄ Conv s ⦃ fun result => result ≠ GoAny.nil ⦄
+
+/-- `func Give(d time.Duration, f float64, k int) any` (input.go:115) -/
+def Give (d : Go2Lean.Duration) (f : Float) (k : Int64) : GoM GoAny := do
+  if k = 0 then
+    return (AnyForm.named "time.Duration" AnyForm.int64).to d
+  else if k = 1 then
+    return GoAny.float64 f
+  else if k = 2 then
+    return (AnyForm.named "[]time.Duration" (AnyForm.slice (AnyForm.named "time.Duration" AnyForm.int64))).to (Slice.ofList [d] : (Slice Go2Lean.Duration))
+  else if k = 3 then
+    return GoAny.float32 (Float.toFloat32 f)
+  return (AnyForm.named "[]float64" (AnyForm.slice AnyForm.float64)).to (Slice.ofList [f, f] : (Slice Float))
+
+/-- The contract of `Give`. -/
+abbrev Give.spec : Prop :=
+  ∀ (d : Go2Lean.Duration) (f : Float) (k : Int64),
+    ⦃ True ⦄ Give d f k ⦃ fun result => result ≠ GoAny.nil ⦄
+
+/-- `func Take(x any) int` (input.go:132) -/
+def Take (x : GoAny) : GoM Int64 := do
+  let x_1 := x
+  if (match x_1 with | .float64 v => some v | _ => none).isSome || (match x_1 with | .float32 v => some v | _ => none).isSome then
+    let v := x_1
+    return 1
+  else if let some v_1 := ((AnyForm.named "[]string" (AnyForm.slice AnyForm.string)).of x_1) then
+    let v_2 := v_1
+    if v_2.len = 0 then
+      return 2
+  else if let some v_3 := ((AnyForm.named "time.Duration" AnyForm.int64).of x_1) then
+    let v_4 := v_3
+    return 3
   else
     pure ()
   return 0
 
-/-- The contract of `Both`. -/
-abbrev Both.spec : Prop :=
+/-- The contract of `Take`. -/
+abbrev Take.spec : Prop :=
   ∀ (x : GoAny),
-    ⦃ True ⦄ Both x ⦃ fun _ => True ⦄
+    ⦃ True ⦄ Take x ⦃ fun result => (0 ≤ result.toInt) ∧ (result.toInt ≤ 3) ⦄
 
 end anytypes

@@ -231,7 +231,7 @@ Supported:
 
 - methods, named types, generics, interfaces
 
-- `any` with type switches
+- `any` with type switches, also with a float, a `time.Duration` or a slice of basic types in it
 
 - a type switch on the type parameter of a generic struct ([the rules](docs/subset.md#type-switches-on-a-type-parameter))
 
