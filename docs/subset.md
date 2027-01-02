@@ -302,7 +302,8 @@ The errors are:
   The check knows that a called function cuts a slice and appends to it, but not in which order, so a function that appends first is an error too;
 - an append, in a function with a parameter such as `p P`, to a part of `p.a` that the function made shorter (`p.a = p.a[:0]; p.a = append(p.a, 5)`): the caller has the longer slice;
 - a part of a slice that ends before the slice does, as the argument of a function that appends to it (`length(x[:1])`): the append writes `x[1]`. Give it a copy;
-- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface of the program has: the caller does not know which function it calls;
+- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface can call: the caller does not know which function it calls.
+  In the model, an interface of the program can call a method of a struct of its package that implements it. It can't call a method with a pointer receiver, as it holds no pointer to a struct, unless the struct embeds the pointer. For an interface of the standard library or one with no name, each method with the name counts;
 - an argument with a slice, a map or a pointer for a `...` parameter, when the function writes the memory behind it (`func Set(a ...*T) { a[0].n = 5 }`): Go puts the arguments in a new slice, but the caller sees the write.
 
 These are not errors: a function that returns such a pair, and a caller that only reads it; a write after the last use of the other name; a name that gets a new value before the write; and names with new memory of their own (`return &T{}, &T{}`, a loop that appends `make([]int, n)`).
