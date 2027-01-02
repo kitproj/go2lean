@@ -152,8 +152,9 @@ func (c *nodeCopy) carriers() bool {
 }
 
 // needed tells if the importer with the types of info needs the copy of a package with carriers. It
-// does for generic code, and if it has the nodes of below itself. Else its calls run in the state of
-// the package (packagestate.go), and it keeps the contracts that are proved there.
+// does for generic code, and if it has the nodes of a package of below itself. A struct of a package
+// in the middle is no reason, unless that package needs a copy. Else its calls run in the state of the
+// package (packagestate.go), and it keeps the contracts that are proved there.
 func (c *nodeCopy) needed(info *types.Info) bool {
 	for _, o := range info.Uses {
 		fn, ok := o.(*types.Func)
@@ -165,11 +166,12 @@ func (c *nodeCopy) needed(info *types.Info) bool {
 	for _, tv := range info.Types {
 		if tv.Type != nil && !found {
 			writtenTypes(tv.Type, func(n *types.Named) {
-				found = found || c.isMarked(n.Obj()) && n.TypeArgs().Len() > 0 || !c.isMarked(n.Obj()) && c.hasNode(n.Obj())
+				found = found || c.isMarked(n.Obj()) && n.TypeArgs().Len() > 0 ||
+					slices.ContainsFunc(c.below, func(b *nodeCopy) bool { return len(b.below) == 0 && b.isMarked(n.Obj()) })
 			})
 		}
 	}
-	return found
+	return found || slices.ContainsFunc(c.below, func(b *nodeCopy) bool { return len(b.below) > 0 && b.needed(info) })
 }
 
 // hasNode is isMarked, also for the nodes of the packages of below.

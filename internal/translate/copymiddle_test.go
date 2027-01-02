@@ -83,3 +83,40 @@ func TestCopyMiddle(t *testing.T) {
 		})
 	}
 }
+
+// TestCopyMiddleNotNeeded: a package gets no copy of its own for a struct of a package in the middle
+// that is not generic, so the contracts that are proved in the package stay. With a generic struct
+// there, both packages get one.
+func TestCopyMiddleNotNeeded(t *testing.T) {
+	t.Parallel()
+	const in = "package in\n\n//lean:heap\ntype N struct{ V int }\n"
+	for name, tc := range map[string]struct {
+		mid, box, want, not string
+		direct              string
+	}{
+		"a struct of the middle":         {mid: "type Box struct{ n *in.N }", box: "mid.Box", want: "far.C.Hits", not: "far_C.Hits"},
+		"a generic struct of the middle": {mid: "type Box[T any] struct {\n\tn *in.N\n\tt T\n}", box: "mid.Box[int]", want: "far_C.Hits", not: "far.C.Hits"},
+		"the node itself":                {mid: "type Box struct{ n *in.N }", box: "mid.Box", want: "far_C.Hits", not: "far.C.Hits", direct: "\n//lean:requires n != nil\n//lean:ensures result == n.V\nfunc G(n *in.N) int { return n.V }\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			imp := ""
+			if tc.direct != "" {
+				imp = "\t\"m/in\"\n"
+			}
+			res, err := Dir(filepath.Join(writeFiles(t, map[string]string{
+				"go.mod":     "module m\n\ngo 1.24\n",
+				"in/in.go":   in,
+				"mid/mid.go": "package mid\n\nimport \"m/in\"\n\n" + tc.mid + "\n",
+				"far/far.go": "package far\n\nimport \"m/mid\"\n\ntype C struct {\n\tB *" + tc.box + "\n\th int\n}\n\n//lean:requires c != nil\n//lean:ensures result == c.h\nfunc (c *C) Hits() int { return c.h }\n",
+				"top/top.go": "package top\n\nimport (\n\t\"m/far\"\n" + imp + "\t\"m/mid\"\n)\n\n//lean:requires c != nil && b != nil\n//lean:ensures result == 0\nfunc F(c *far.C, b *" + tc.box + ") int { return c.Hits() - c.Hits() }\n" + tc.direct,
+			}), "top"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(res.Gen, tc.want) || strings.Contains(res.Gen, tc.not) {
+				t.Errorf("the model must call %s and not %s:\n%s", tc.want, tc.not, res.Gen)
+			}
+		})
+	}
+}
