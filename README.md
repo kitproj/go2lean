@@ -279,10 +279,6 @@ Still to do:
 
   - a `//lean:trusted` function that waits in the standard library, or through the data of another module, while another goroutine changes memory that its caller reads ([an assumption](docs/trust.md))
 
-  - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
-
-  - a `//lean:trusted` function with no result that can panic and that reads an input: in the model it panics at each call, or at none ([#1898](https://github.com/kitproj/go2lean/issues/1898))
-
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
 ### Errors
@@ -678,12 +674,6 @@ Still to do:
 - a package-level variable that holds a function of the package (an error)
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
-
-- known cases where a proof can be false:
-
-  - a `//lean:trusted` function that writes a `//lean:heap` node of another package ([#1876](https://github.com/kitproj/go2lean/issues/1876))
-
-  - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
 
 ### Tooling
 
