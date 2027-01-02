@@ -461,32 +461,33 @@ func (t *translator) usesNodes(u *stateUse, p *types.Package) {
 }
 
 // importsWithNodes gives the other packages of the program that have a //lean:heap type and that
-// this one imports, directly or not: a value in an interface can have a node of each.
+// this one imports, directly or not: a value in an interface can have a node of each. It asks for
+// the model only of a package whose source has the directive: the analysis of a dependency must not
+// translate what that imports, which can take minutes and all the memory (issue #1966).
 func (t *translator) importsWithNodes() []*types.Package {
-	return slices.DeleteFunc(slices.Clone(t.programImports()), func(p *types.Package) bool { return len(t.depMarked(p)) == 0 })
-}
-
-// depMarked gives the names of the //lean:heap types of the package p of the program. A model takes long,
-// and a package has no such type if neither it nor an import has the text.
-func (t *translator) depMarked(p *types.Package) map[string]bool {
-	if t.opts.depModels[p.Path()] == nil && !slices.ContainsFunc(append([]*types.Package{p}, t.importsOf(p)...), t.saysHeap) {
-		return nil
+	if t.nodeImports == nil {
+		out := slices.DeleteFunc(slices.Clone(t.programImports()), func(p *types.Package) bool { return len(t.depMarked(p)) == 0 })
+		t.nodeImports = &out
 	}
-	return t.depModelOfPkg(p).marked
+	return slices.Clone(*t.nodeImports)
 }
 
-// saysHeap tells if a file of the package p has the text //lean:heap, or if go2lean cannot read it.
-func (t *translator) saysHeap(p *types.Package) bool {
+// depMarked gives the names of the //lean:heap types of the package p of the program.
+func (t *translator) depMarked(p *types.Package) map[string]bool {
 	says, ok := t.heapText[p.Path()]
 	if !ok {
 		srcs, err := t.opts.readPackage(p.Path())
-		says = err != nil || slices.ContainsFunc(slices.Collect(maps.Values(srcs)), func(b []byte) bool { return bytes.Contains(b, []byte("//lean:heap")) })
+		has := func(b []byte) bool { return bytes.Contains(b, []byte("//lean:heap")) }
+		says = err == nil && slices.ContainsFunc(slices.Collect(maps.Values(srcs)), has)
 		if t.heapText == nil {
 			t.heapText = map[string]bool{}
 		}
 		t.heapText[p.Path()] = says
 	}
-	return says
+	if !says {
+		return nil
+	}
+	return t.depModelOfPkg(p).marked
 }
 
 // depNodesIn gives the other packages of the program whose nodes a value of type ty reaches, also
