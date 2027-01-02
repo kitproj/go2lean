@@ -354,7 +354,7 @@ func (t *translator) zero(ty types.Type, at ast.Node) string {
 	}
 	if isAny(ty) {
 		t.usesAny = true
-		return "GoAny.nil"
+		return t.anyNil()
 	}
 	if isError(ty) || reflectNamed(ty) == "Type" || isHTTPHandler(ty) {
 		return "none"

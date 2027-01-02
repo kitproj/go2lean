@@ -948,7 +948,7 @@ func (c *specCtx) expr(e ast.Expr) specVal {
 						if it := c.f.t.ifaceOf(c.info.Types[pair[0]].Type); it != nil {
 							nilName = leanName(it.Name()) + ".nil"
 						} else if isAny(c.info.Types[pair[0]].Type) {
-							nilName = "GoAny.nil"
+							nilName = c.f.t.anyNil()
 						}
 						if nilName != "" {
 							v := c.expr(pair[0])

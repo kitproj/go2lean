@@ -1087,7 +1087,7 @@ func (f *funcCtx) specText(name string, tbinders, binders, tparams, params []str
 // is none: the function returns.
 func (f *funcCtx) errorPost() string {
 	switch {
-	case f.mayPanic && f.t.capTaint[f.t.funcObj(f.fd)]:
+	case f.mayPanic && (f.t.capTaint[f.t.funcObj(f.fd)] || f.t.tree()):
 		return "; GoError.mayPanic"
 	case f.mayPanic:
 		return "; fun _ => True"

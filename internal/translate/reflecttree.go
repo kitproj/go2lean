@@ -2,11 +2,11 @@ package translate
 
 // A reflect.Value that can write (issue #1910).
 //
-// A package that calls a method Set… of a reflect.Value, in code that the model
-// has, gets another model of reflect than the one of reflect.go, which only reads:
-// Go2Lean.ReflectTree (lean/Go2Lean/ReflectTree.lean). The value that the caller
-// gives as an any is a tree in the state Mem of the package, and a reflect.Value
-// is a place in it. So two Values of one place see the same writes, as in Go.
+// A package that gives a parameter of type any to reflect.ValueOf, and calls SetString of a
+// reflect.Value, gets another model of reflect than the one of reflect.go, which only reads:
+// Go2Lean.ReflectTree (lean/Go2Lean/ReflectTree.lean). The value that the caller gives as an any is
+// a tree in the state Mem of the package, and a reflect.Value is a place in it. So two Values of one
+// place see the same writes, as in Go.
 //
 //	func Fill(spec any, text string) { v := reflect.ValueOf(spec).Elem(); … }
 //
@@ -20,8 +20,10 @@ package translate
 //     in an interface, a struct or a function literal, and never compared.
 //   - The tree is all of the memory that the package has: it has no variable that
 //     changes, no //lean:heap type, no trusted function, and a function with an any
-//     has no other parameter with memory in it. Then no write of the tree can
-//     change anything else, and no other write can change the tree (checkTree).
+//     has no other parameter with memory in it. It has and uses no exported variable, as
+//     the caller can give a pointer to one, and calls no other package of the program.
+//     Then no write of the tree can change anything else, and no other write can change
+//     the tree (checkTree).
 //   - The contract of a function with an any assumes that the argument is a tree
 //     (ReflectTree.Arg, docs/trust.md).
 
@@ -30,7 +32,6 @@ import (
 	"go/ast"
 	"go/types"
 	"slices"
-	"strings"
 )
 
 // treeValueType is the Lean type of a reflect.Value in such a package.
@@ -73,21 +74,35 @@ func (t *translator) reflectValueMethod(c *ast.CallExpr) (*types.Func, *ast.Sele
 
 func isReflectValue(ty types.Type) bool { return reflectNamed(ty) == "Value" }
 
-// findTree finds out if the package has the model of this file.
+// findTree finds out if the package has the model of this file: a function gives its parameter of
+// type any to reflect.ValueOf, and a function calls a method of a reflect.Value that the model has and that writes.
 func (t *translator) findTree(funcs []*ast.FuncDecl) {
 	t.treeAt = nil
+	takes := false
 	for _, fd := range funcs {
 		if fd.Body == nil || docHas(fd.Doc, "//lean:trusted") {
 			continue
 		}
+		ps := allParams(t.funcObj(fd).Signature())
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok && t.treeAt == nil {
-				if fn, _ := t.reflectValueMethod(c); fn != nil && strings.HasPrefix(fn.Name(), "Set") {
-					t.treeAt = c
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if isPkgFunc(t.info, c, "reflect", "ValueOf") && len(c.Args) == 1 {
+				if id, ok := ast.Unparen(c.Args[0]).(*ast.Ident); ok && isAny(t.typeOf(id)) {
+					v, _ := t.info.Uses[id].(*types.Var)
+					takes = takes || slices.Contains(ps, v)
 				}
 			}
-			return t.treeAt == nil
+			if fn, _ := t.reflectValueMethod(c); fn != nil && t.treeAt == nil && reflectTreeMethods[fn.Name()].write {
+				t.treeAt = c
+			}
+			return true
 		})
+	}
+	if !takes {
+		t.treeAt = nil
 	}
 }
 
@@ -166,15 +181,28 @@ func (t *translator) checkTree(funcs []*ast.FuncDecl, imported bool) {
 	no := func(at ast.Node, why string) {
 		t.unsupportedIn(at, why+", in a package that writes the value of its caller through a reflect.Value ("+t.shortPos(t.treeAt.Pos())+"): the model has that value as a tree, which nothing else can reach", issueTree)
 	}
+	// A function with an error and no contract is not in the model. So each function with the value
+	// of the caller gets the error, and not only the first one.
+	why := ""
 	switch {
 	case len(t.stateOrder) > 0:
-		no(t.treeAt, "the package-level variable "+t.stateOrder[0].Name()+", which a function changes")
+		why = "the package-level variable " + t.stateOrder[0].Name() + ", which a function changes"
 	case len(t.heapStores) > 0 || len(t.genericStores) > 0 || len(t.packageViews) > 0:
-		no(t.treeAt, "a //lean:heap type or the state of another package")
+		why = "a //lean:heap type or the state of another package"
 	case t.docsHave("//lean:system"):
-		no(t.treeAt, "a concurrent program")
+		why = "a concurrent program"
 	case imported:
-		no(t.treeAt, "a call from another package, which gives an argument of its own type")
+		why = "a call from another package, which gives an argument of its own type"
+	}
+	for _, n := range t.pkg.Scope().Names() {
+		if v, ok := t.pkg.Scope().Lookup(n).(*types.Var); ok && why == "" && t.treeVar(v) {
+			why = "the exported variable " + n + ", which the caller can give a pointer to"
+		}
+	}
+	for _, fd := range funcs {
+		if why != "" && (t.heapFuncs[t.funcObj(fd)] || t.takesTree(t.funcObj(fd))) {
+			no(fd, why)
+		}
 	}
 	t.treeParams = map[*types.Var]bool{}
 	for _, fd := range funcs {
@@ -239,14 +267,28 @@ func (t *translator) checkTreeUses(fd *ast.FuncDecl, no func(ast.Node, string)) 
 		stack = append(stack, n)
 		e, ok := n.(ast.Expr)
 		if !ok {
-			if g, ok := n.(*ast.GoStmt); ok {
-				no(g, "a go statement")
+			switch n := n.(type) {
+			case *ast.GoStmt:
+				no(n, "a go statement")
+			case *ast.DeferStmt:
+				no(n, "a defer statement")
 			}
 			return true
 		}
 		if _, ok := e.(*ast.FuncLit); ok {
 			no(e, "a function literal")
 			return true
+		}
+		if c, ok := e.(*ast.CallExpr); ok {
+			t.checkTreeArgs(c, no)
+			if fn := t.callee(c); fn != nil && fn.Pkg() != t.pkg && !t.isStd(fn) {
+				no(e, "a call of "+fn.FullName()+", which can read a variable that the caller gives a pointer to")
+			}
+		}
+		if id, ok := e.(*ast.Ident); ok {
+			if v, ok := t.info.Uses[id].(*types.Var); ok && t.treeVar(v) {
+				no(e, "the exported variable "+v.Name()+", which the caller can give a pointer to")
+			}
 		}
 		tv := t.info.Types[e]
 		ty := tv.Type
@@ -286,6 +328,28 @@ func (t *translator) checkTreeUses(fd *ast.FuncDecl, no func(ast.Node, string)) 
 		}
 		return true
 	})
+}
+
+// treeVar tells if v is a package-level variable that the caller can have a pointer to: an exported
+// one. Nothing can write an error of errors.New or io.EOF, and the methods in reflectTreeMethods
+// write no variable of an interface type.
+func (t *translator) treeVar(v *types.Var) bool {
+	return isGlobalVar(v) && v.Exported() && !(isError(v.Type()) && (t.sentinels[v] || stdSentinelKey(v) != ""))
+}
+
+// checkTreeArgs rejects an argument that becomes an any at the call c: the value of an any is the
+// value of the caller. fmt and the like take one too, and print it.
+func (t *translator) checkTreeArgs(c *ast.CallExpr, no func(ast.Node, string)) {
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() != t.pkg {
+		return
+	}
+	ps := fn.Signature().Params()
+	for i, a := range c.Args {
+		if i < ps.Len() && isAny(ps.At(i).Type()) && !isAny(t.typeOf(a)) {
+			no(a, "an argument of type "+types.TypeString(t.typeOf(a), t.qualifier)+" for the parameter "+ps.At(i).Name()+" of type any")
+		}
+	}
 }
 
 // ownCallArg tells if e is an argument of the call c of a function of the package, and its
@@ -358,4 +422,12 @@ func (t *translator) takesTree(fn *types.Func) bool {
 	return t.tree() && slices.ContainsFunc(allParams(fn.Signature()), func(p *types.Var) bool {
 		return isAny(p.Type()) || isReflectValue(p.Type())
 	})
+}
+
+// anyNil is the Lean term of a nil any.
+func (t *translator) anyNil() string {
+	if t.tree() {
+		return "none"
+	}
+	return "GoAny.nil"
 }

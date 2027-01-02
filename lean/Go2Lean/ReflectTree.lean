@@ -201,6 +201,10 @@ def Place.ro (v : Place) : Bool := v.sticky || v.embed
 
 def fail {α : Type} (why : String) : GoM α := throw (.panic ("reflect: " ++ why))
 
+/-- The operation is not in the list (`permits`): the model does not know what Go does, and no
+contract permits this error. It must not be a panic: Go can go on. -/
+def outside {α : Type} : GoM α := throw .pastLen
+
 def Value.place (v : Value) : GoM Place :=
   match v with | some p => pure p | none => fail "the zero Value"
 
@@ -236,12 +240,14 @@ def Value.CanInterface (v : Value) : GoM Bool := do return !(← v.place).ro
 /-- `v.Interface()` for a flat type: the copy. -/
 def Value.Interface (v : Value) : HeapM σ RVal := do
   let p ← v.place
+  if !p.ty.flat then outside else
   if p.ro then fail "Interface of a field that is not exported" else p.load
 
 def Value.IsNil (v : Value) : HeapM σ Bool := do
   let p ← v.place
   match p.ty with
   | .ptr .. | .slice .. => match ← p.load with | .nil => pure true | _ => pure false
+  | .opaque .. => outside
   | _ => fail "IsNil"
 
 def Value.Elem (v : Value) : HeapM σ Value := do
@@ -250,6 +256,7 @@ def Value.Elem (v : Value) : HeapM σ Value := do
   | .ptr _ t => match ← p.load with
     | .ptr n _ => pure (some { ty := t, path := p.path ++ [.deref n], addr := true, sticky := p.sticky, embed := p.embed })
     | _ => pure none
+  | .opaque .. => outside -- an interface has an Elem
   | _ => fail "Elem"
 
 def Value.NumField (v : Value) : GoM Nat := do
@@ -276,6 +283,7 @@ def Value.Len (v : Value) : HeapM σ Nat := do
   | .array _ n _ | .ptr _ (.array _ n _) => pure n
   | .string _ => match ← p.load with | .string s => pure s.data.size | _ => pure 0
   | .slice .. => match ← p.load with | .slice _ vs => pure vs.length | _ => pure 0
+  | .opaque .. => outside
   | _ => fail "Len"
 
 /-- An element of a slice can be set also if the slice cannot. Both read-only flags become the one
@@ -291,6 +299,7 @@ def Value.Index (v : Value) (i : Int) : HeapM σ Value := do
       if i < 0 || vs.length ≤ i.toNat then fail "index out of range" else
       return some { ty := t, path := p.path ++ [.elem m i.toNat], addr := true, sticky := p.ro }
     | _ => fail "index out of range"
+  | .string _ | .opaque .. => outside
   | _ => fail "Index"
 
 def Value.getBool (v : Value) : HeapM σ Bool := do
@@ -299,9 +308,9 @@ def Value.getInt (v : Value) : HeapM σ Int64 := do
   match ← (← v.place).load with | .int i => pure i | _ => fail "Int"
 def Value.getUint (v : Value) : HeapM σ UInt64 := do
   match ← (← v.place).load with | .uint u => pure u | _ => fail "Uint"
-/-- `v.String()`, which for another kind is the name of the type. -/
+/-- `v.String()`, which for another kind has the name of the type. -/
 def Value.getString (v : Value) : HeapM σ GoString := do
-  match ← (← v.place).load with | .string s => pure s | _ => fail "String"
+  match v with | none => outside | some p => match ← p.load with | .string s => pure s | _ => outside
 
 def truncInt (bits : Nat) (i : Int64) : Int64 := Int64.ofInt (i.toInt.bmod (2 ^ bits))
 def truncUint (bits : Nat) (u : UInt64) : UInt64 := UInt64.ofNat (u.toNat % 2 ^ bits)
@@ -330,7 +339,7 @@ end
 
 def Value.IsZero (v : Value) : HeapM σ Bool := do
   let p ← v.place
-  return isZero p.ty (← p.load)
+  if !p.ty.known then outside else return isZero p.ty (← p.load)
 
 def Value.SetBool (v : Value) (b : Bool) : HeapM σ Unit := do
   let p ← v.settable
@@ -354,13 +363,16 @@ def Value.SetZero (v : Value) : HeapM σ Unit := do
 /-- `v.Set(reflect.New(v.Type().Elem()))`. The memory is new, so the value is a tree after it. -/
 def Value.SetNew (v : Value) : HeapM σ Unit := do
   let p ← v.settable
-  match p.ty with | .ptr _ t => p.store (.ptr (← fresh) t.zero) | _ => fail "Set"
+  match p.ty with
+  | .opaque .. => outside
+  | .ptr _ t => if !t.known then outside else p.store (.ptr (← fresh) t.zero)
+  | _ => fail "Set"
 
 /-- `v.Set(reflect.MakeSlice(v.Type(), n, n))`. -/
 def Value.SetMakeSlice (v : Value) (n : Int) : HeapM σ Unit := do
   let p ← v.settable
   match p.ty with
-  | .slice _ t => if n < 0 then fail "MakeSlice" else p.store (.slice (← fresh) (List.replicate n.toNat t.zero))
+  | .slice _ t => if !t.known then outside else if n < 0 then fail "MakeSlice" else p.store (.slice (← fresh) (List.replicate n.toNat t.zero))
   | _ => fail "MakeSlice"
 
 /-- `v.Set(reflect.ValueOf([]byte(s)))`: the slice is a new one. -/
@@ -368,6 +380,7 @@ def Value.SetBytesOf (v : Value) (s : GoString) : HeapM σ Unit := do
   let p ← v.settable
   match p.ty with
   | .slice _ (.uint "" .uint8) => p.store (.slice (← fresh) (s.data.toList.map fun b => .uint b.toUInt64))
+  | .opaque .. => outside -- an interface can hold it
   | _ => fail "Set"
 
 /-- `v.Set(x)` for two places of one flat type: a copy. -/
@@ -375,7 +388,7 @@ def Value.Set (v x : Value) : HeapM σ Unit := do
   let p ← v.settable
   let q ← x.place
   if q.ro then fail "Set from a field that is not exported" else
-  if p.ty == q.ty then p.store (← q.load) else fail "Set"
+  if p.ty == q.ty && p.ty.flat then p.store (← q.load) else outside
 
 /-! ## The list -/
 

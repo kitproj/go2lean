@@ -393,7 +393,7 @@ func (c *specCtx) defCall(e *ast.CallExpr, d *leanDef) specVal {
 			}
 			if isAny(in[i]) {
 				t.usesAny = true
-				call += " GoAny.nil"
+				call += " " + t.anyNil()
 				continue
 			}
 			if isMap(in[i]) || isSliceType(in[i]) {
