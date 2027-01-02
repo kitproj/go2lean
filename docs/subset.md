@@ -3265,6 +3265,8 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A function that reads or writes a package-level variable is an error, and so are a function of another module, and an HTTP server or a handler in a function of another package.
   A message and a position of `explore` name such a file with its directory (`lib/lib.go:12`).
   `run-diff` changes the timing of the statements only in the files of the package.
+  In a package with a `//lean:system` function, go2lean also sees the types that the other packages do not export.
+  So it can refuse a print of an error in the sequential code of such a package that it accepts in a package with no concurrent program: put the program in a package of its own.
 - **The timers of `time.AfterFunc` in a concurrent program** (issue #710): `t := time.AfterFunc(d, func() { … })`, and `t.Stop()` and `t.Reset(d)` as statements, also `defer t.Stop()`.
   As for a `time.Sleep`, there is no real time: a timer that is set can fire at any moment, and then the function runs in a goroutine of its own.
   `Stop` does not wait for a function that has started, and after a `Reset` two runs of the function can overlap, as in Go.

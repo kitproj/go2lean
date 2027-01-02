@@ -28,6 +28,8 @@ lib/lib.go:94:27: unsupported: the package-level variable total in a function of
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 lib/lib.go:94:27: unsupported: the name total in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/lib.go:118:11: unsupported: a call in a concurrent program of a function with a contract (or one that calls such a function), where two arguments can share memory and the function writes one of them (the contract is about separate values)
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 lib/old.go:7:2: unsupported: a loop variable i that is shared (with & or in a function literal that changes it): copy it to a variable first in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 lib/serve.go:10:2: unsupported: this value of a pointer to a struct (only &T{...}, new(T), &c and another pointer variable) in a concurrent program

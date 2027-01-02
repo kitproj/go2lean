@@ -171,6 +171,10 @@ func (t *translator) hasContract(fd *ast.FuncDecl) bool {
 // write memory that it can reach in two ways.
 func (t *translator) checkSysOverlap(funcs []*ast.FuncDecl, only map[*ast.FuncDecl]bool) {
 	byObj := t.sysFuncs(funcs)
+	if t.sysDeps != nil {
+		// The calls in the functions of the other packages too.
+		funcs = append(slices.Clone(funcs), t.sysDeps.decls...)
+	}
 	for _, fd := range funcs {
 		if !only[fd] || fd.Body == nil {
 			continue

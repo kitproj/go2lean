@@ -111,3 +111,9 @@ func Wait(n int) {
 	for n > 0 {
 	}
 }
+
+// Twice breaks the contract of Move.
+func Twice() {
+	n := 1
+	Move(&n, &n)
+}

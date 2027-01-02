@@ -67,3 +67,8 @@ func Overlap() {
 	n := 1
 	lib.Move(&n, &n)
 }
+
+//lean:system
+func OverlapInside() {
+	lib.Twice()
+}
