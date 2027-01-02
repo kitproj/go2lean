@@ -1073,6 +1073,43 @@ func (t *translator) nodeBoxes() *nodeBoxes {
 	return x
 }
 
+// addStd adds the struct type n of the library, and each one in which code can get what is in n: the
+// flag.Flag of a flag.FlagSet, or the io.PipeReader of an io.PipeWriter. These are the types of its
+// package, those of its fields, and those that its methods give or hand to a function.
+func (x *nodeBoxes) addStd(n *types.Named) {
+	if x.std[n.Obj()] || !stdTakesAny(n) {
+		return
+	}
+	x.std[n.Obj()] = true
+	add := func(ty types.Type) {
+		typesIn(ty, func(ty types.Type) {
+			if m := stdStruct(ty); m != nil {
+				x.addStd(m)
+			}
+		})
+	}
+	add(n.Underlying())
+	scope := n.Obj().Pkg().Scope()
+	for _, name := range scope.Names() {
+		if tn, ok := scope.Lookup(name).(*types.TypeName); ok && !tn.IsAlias() {
+			add(tn.Type())
+		}
+	}
+	ms := types.NewMethodSet(types.NewPointer(n))
+	for i := range ms.Len() {
+		m, ok := ms.At(i).Obj().(*types.Func)
+		if !ok || !m.Exported() {
+			continue
+		}
+		add(m.Signature().Results())
+		for v := range m.Signature().Params().Variables() {
+			if f, ok := v.Type().Underlying().(*types.Signature); ok {
+				add(f.Params())
+			}
+		}
+	}
+}
+
 func (x *nodeBoxes) size() int {
 	n := len(x.std) + len(x.unnamed)
 	for _, b := range []bool{x.errors, x.contexts} {
@@ -1087,8 +1124,8 @@ func (x *nodeBoxes) size() int {
 // a call.
 func (t *translator) boxedAt(n ast.Node, x *nodeBoxes) {
 	box := func(ty types.Type) {
-		if n := stdStruct(ty); n != nil && stdTakesAny(n) {
-			x.std[n.Obj()] = true
+		if n := stdStruct(ty); n != nil {
+			x.addStd(n)
 		}
 	}
 	// into is for the store of the value e, or of the value i of a call, in the place l. With no value it
@@ -1255,9 +1292,20 @@ func (t *translator) nodeTypes(ty types.Type, named bool) bool {
 		case *types.Interface:
 			return !isError(ty) || t.errorHasNode()
 		case *types.Signature:
-			return slices.ContainsFunc(slices.Collect(u.Results().Variables()), func(v *types.Var) bool {
-				return look(v.Type())
-			})
+			// It gives a result, hands a value to a function that it gets, as an iterator does, or
+			// fills a slice.
+			if look(u.Results()) {
+				return true
+			}
+			for v := range u.Params().Variables() {
+				if f, ok := v.Type().Underlying().(*types.Signature); ok {
+					if look(f.Params()) {
+						return true
+					}
+				} else if named && !t.nodePtr(v.Type()) && t.reachesNode(v.Type()) {
+					return true
+				}
+			}
 		case *types.Pointer:
 			return look(u.Elem())
 		case *types.Slice:
@@ -1334,7 +1382,7 @@ func (t *translator) seesNodes(p *types.Package) bool {
 }
 
 // methodGivesNode tells if a method of a value of type ty, of a package that can have a node, gives
-// something that can have one.
+// something that can have one, in a result or to a function or a slice that it gets.
 func (t *translator) methodGivesNode(ty types.Type) bool {
 	if ty == nil || types.IsInterface(ty) {
 		return false
@@ -1345,7 +1393,7 @@ func (t *translator) methodGivesNode(ty types.Type) bool {
 		if !ok || m.Pkg() == nil || m.Pkg() != t.pkg && !t.seesNodes(m.Pkg()) {
 			continue
 		}
-		if slices.ContainsFunc(slices.Collect(m.Signature().Results().Variables()), func(v *types.Var) bool { return t.nodeTypes(v.Type(), true) }) {
+		if t.nodeTypes(m.Signature(), true) {
 			return true
 		}
 	}
