@@ -372,6 +372,8 @@ Supported:
 
 - the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
 
+- the address of a place of a parameter as a result, also in a new value (`return &Part{parent: b, conf: &b.conf}`)
+
 - the address of a `strings.Builder` or a `bytes.Buffer` given to a function that writes it (`add(&out, s)`)
 
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
@@ -517,8 +519,6 @@ Still to do:
 - known cases where a proof can be false:
 
   - outside a `//lean:system` program, a misuse of a mutex through another function or through a second name for the mutex ([what the check does not find](docs/trust.md))
-
-  - a `Get` of a `sync.Pool`: a function keeps what it knew of shared memory before it ([#1924](https://github.com/kitproj/go2lean/issues/1924))
 
 ### Standard library
 

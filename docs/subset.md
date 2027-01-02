@@ -423,7 +423,8 @@ With the summaries, these translate:
 
 - `&x` as an argument of a call that does not write it and does not keep it: `sum(&p)`. The model passes `some x`, and nothing changes `x`;
 - a method with a pointer receiver on a value that is a variable or a place, if the method does not keep the receiver: `c.Next()` with `c Counter`;
-- `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move;
+- `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move.
+  The address can also be in a new value that the return makes: `return &Part{parent: b, conf: &b.conf}`, `return []*Conf{&b.conf, &b.confs[0]}` (issue #1566);
 - a return of a place of a parameter: `return l.head`, `return p.items`, `return a[1:]` for a slice parameter `a`;
 - the same through a variable, in a function that writes no slice, map or pointer: `a = a[1:]; return a`, `rest := bytes.TrimSpace(b); return rest`, `b := a; return b`. The elements must hold no slice, map or pointer. If the function writes a slice, it is an error: the caller gets a parameter that a function writes back, and after `a = a[1:]` that would be the part;
 - the result of a call that gives new memory, as a new value: `c := NewCounter(); c.n = 5`.
@@ -442,7 +443,7 @@ The caller of a function whose result is a place of a parameter takes the result
   A method that only the library calls (`Len` for `sort.Sort`) must use a slice or a map of a node by the rules of a translated function.
   A trusted function that copies a node with a slice or a map (`c := *p`) is an error too.
   So is one that converts a pointer to a node, or to a type with the same fields, to a pointer to another marked type, or to a plain type for a use that is not safe (`return (*Z)(p)`);
-- `return &x` of a parameter that is not a pointer, of a variable of the package, or in a function with `defer`; and a return of a place of a parameter as an interface value (`error`, `any`);
+- `return &x` of a variable of the package, of a slice parameter or an element of it (`return &a[0]`), or in a function with `defer`, also in a new value; and a return of a place of a parameter as an interface value (`error`, `any`);
 - a result that is a slice of an array in the memory of a parameter: `return id(s.arr[:])` with `s *S`, where the result of `id` shares its argument. A write of `s.arr[0]` or `*s` changes the result in Go. Return a copy.
 
 The summaries are in `internal/translate/keeps.go`.
@@ -2161,6 +2162,11 @@ The rules are in `internal/translate/pool.go`:
   For assembly, `//go:noescape` promises that.
   It calls no method of an element (`t[i].m()`), which could get `&t[i]`.
   After the `Put` nothing uses `t`, and no function literal and no other `defer` has it.
+- **A `Get` is an acquire** (issue #1924): another goroutine can change shared memory and then `Put` a table, and the goroutine that gets the table sees the change, with no data race.
+  So a `Get` is an error in a function with a parameter that can reach shared memory, and so is a call of a function with one, as for a `Lock` of a package-level mutex (see "Mutexes").
+  The code above is accepted there, since it cannot see what the pool gave: the `if` that makes a new table with `new(T)` or `&T{}` comes just after the `Get`, `clear(t[:])` comes just after the `if`, and nothing else uses `ok`.
+  `t := table[[1024]byte](&tables)` with `clear(t[:])` just after it is accepted too.
+  Go permits a `Get` to take any pool for an empty one, so a program that needs such a `Get` to order a write of another goroutine before a read has a data race in the run where the `Get` gives nothing.
 - **Not modelled.** A pool of slices, structs or other pointers, and a pool in a struct or in a local variable. Put the `Get` in a `//lean:trusted` function.
 
 ## Mutexes
