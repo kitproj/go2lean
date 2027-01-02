@@ -207,6 +207,7 @@ again:
 		goto again
 	}
 	return n
+	//lean:decreases 0
 full:
 	return -n
 }

@@ -496,4 +496,43 @@ abbrev WithGoto_put.spec : Prop :=
   ∀ (b : (Slice Int64)) (n : (Option Int64)) (v : Int64),
     ⦃ n ≠ none ⦄ WithGoto_put b n v ⦃ fun (result, b', n') => n' ≠ none ⦄
 
+/-- `func WithGoto(b []int, a int) int` (input.go:190) -/
+def WithGoto (b : (Slice Int64)) (a : Int64) : GoM (Int64 × (Slice Int64)) := do
+  let mut b_1 := b
+  let mut ret : Option (Int64 × (Slice Int64)) := none
+  let mut n : Int64 := 0
+  let mut i : Int64 := 0
+  let mut label : Int64 := 1
+  while true
+    invariant done =>
+      (ret = none → (¬ done → label = 1 ∨ label = 2)) ∧
+        (¬ done → ret = none) ∧
+        (done → ret = none → ¬ true)
+    decreasing (if label = 1 then 2 * (a.toInt - i.toInt).toNat + 1 else 2 * 0)
+  do
+    if label = 1 then
+      let r ← WithGoto_put b_1 (some n) i
+      b_1 := r.2.1
+      n := r.2.2.getD default
+      if !r.1 then
+        label := 2
+        continue
+      if i < a then
+        i := i + 1
+        label := 1
+        continue
+      ret := some (n, b_1)
+      break
+    ret := some ((-n), b_1)
+    break
+  match ret with
+  | some retv => return retv
+  | none => pure ()
+  throw (.panic "unreachable")
+
+/-- The contract of `WithGoto`. -/
+abbrev WithGoto.spec : Prop :=
+  ∀ (b : (Slice Int64)) (a : Int64),
+    ⦃ True ⦄ WithGoto b a ⦃ fun _ => True ⦄
+
 end closurelift
