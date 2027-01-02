@@ -441,7 +441,7 @@ Supported:
 
 - strings and errors that the program builds (`fmt.Sprintf`, `fmt.Errorf`, `s + t`), as unknown ones
 
-- string keys in maps when only errors or the answers to string predicates are unknown
+- string keys in maps when only errors or the answers to string predicates are unknown, including a string built directly for `fmt.Errorf` or `errors.New`
 
 - deadlock freedom, no data race, termination and `//lean:always` invariants (with `forall`) over all interleavings
 
@@ -477,7 +477,7 @@ Still to do:
 
   - the result of a receive from a buffered channel that two goroutines receive from, in a program that also shares memory other than atomics, or has an `Add` and a `Wait` in two goroutines (use a channel with no buffer)
 
-  - a map with string keys in a program that builds strings
+  - a map with string keys in a program that builds strings for other uses
 
   - a read of shared memory in a statement with a call, a receive or an atomic operation
 
