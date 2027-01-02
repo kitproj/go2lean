@@ -1044,6 +1044,7 @@ type translator struct {
 	nodeInst     *bool                 // nodeInstance, or nil before it ran
 	textsIn      map[string]bool       // of textIn, by import path
 	boxes        *nodeBoxes            // of nodeBoxes
+	heapText     map[string]bool       // of saysHeap, by package
 	stdPut       map[string]string     // of stdTextPut, by stdKey
 	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam

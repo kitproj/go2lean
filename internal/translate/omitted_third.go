@@ -615,6 +615,10 @@ func (t *translator) textPutBy(from func(*importerGraph) map[string]bool, gives 
 		if x == own || !g.inModule[x] || !makers[x] {
 			continue
 		}
+		// The whole look at a package takes long, and its types are enough to see that it gives nothing.
+		if it, why := t.typesOfImporter(x); why == "" && (it == nil || !gives(it, holdsText) && !gives(it, hidesType)) {
+			continue
+		}
 		it, name, why := t.lookAtImporter(x)
 		if it == nil {
 			if why != "" {
