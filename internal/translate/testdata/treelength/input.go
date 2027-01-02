@@ -119,8 +119,8 @@ func (t *Tree) chainLength() int { return 1 }
 
 func (l *List[T]) chainLength() int { return 2 }
 
-// Other has pointers to other instances of itself, and a slice of itself. The model leaves those
-// fields out, and the length follows only next.
+// Other has pointers to other instances of itself, which the model leaves out, and a slice of
+// itself. The length follows only next.
 type Other[K, V any] struct {
 	a    *Other[V, K]
 	b    *Other[int, string]

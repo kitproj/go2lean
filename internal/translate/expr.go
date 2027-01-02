@@ -1506,12 +1506,12 @@ func (f *funcCtx) compositeLitOf(e *ast.CompositeLit, ty types.Type) string {
 			if v, ok := t.info.Uses[id].(*types.Var); ok {
 				ft = v.Type()
 			}
-			fields = append(fields, modelField(ty, id.Name)+" := "+fieldValue(kv.Value, ft))
+			fields = append(fields, t.fieldInit(ty, id.Name, fieldValue(kv.Value, ft), kv))
 		} else {
 			if name := noModelField(ty, st.Field(i).Name()); name != "" {
 				return t.missingModel(el, "field "+name, name, 0, noModelFieldFix)
 			}
-			fields = append(fields, modelField(ty, st.Field(i).Name())+" := "+fieldValue(el, st.Field(i).Type()))
+			fields = append(fields, t.fieldInit(ty, st.Field(i).Name(), fieldValue(el, st.Field(i).Type()), el))
 		}
 	}
 	for _, fd := range fields[:len(fields)-1] {
