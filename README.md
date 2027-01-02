@@ -726,13 +726,15 @@ Supported:
 
 - `needs` (it lists the same for the translated code, the status of a library call with no model, and the gaps inside a goroutine, a `select` or a deferred literal that it rejects)
 
-- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong), also for a function literal with a contract
+- `lock` and `contracts.lock` (a changed contract fails `check`, unless Lean proves it at least as strong; so does a changed constant or `//lean:def` function that it names), also for a function literal with a contract
 
 - a check of what the body of a `//lean:trusted` function can change, keep, write after it returns and read ([the rules](docs/subset.md))
 
 - the Unicode version of the models (17.0.0, Go 1.27.4): `check` and `run-diff` say when a result depends on it and the `go` command has another ([docs/trust.md](docs/trust.md))
 
 Still to do:
+
+- a contract that means less because a type changed, or something that the body of a `//lean:trusted` function calls: `contracts.lock` does not see it ([what it does not see](docs/agents.md#the-contract-lock))
 
 - the stronger-contract check for methods, named types, pointers, inputs, generics and `//lean:always` ([#352](https://github.com/kitproj/go2lean/issues/352); those still need a new lock)
 
