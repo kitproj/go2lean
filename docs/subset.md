@@ -1602,8 +1602,11 @@ In Go `i += 2` can wrap, and then the loop may not end: for `i < len(x)` or `i <
 For a constant `e`, and for `i -= 2` with an `e` that is not near the smallest number, `go_verify` proves it.
 For `v /= k`, `c` is a constant that is not negative (and not 0 for `>=`), and `k` is a constant of 2 or more.
 go2lean knows no measure for `i+8 <= len(x)`, `i != e` or `i *= 2`.
-A loop that scans has a measure too: each path of the body that gets to the next pass makes a step, and each other path leaves the loop with `break` or `return` (`if digit(b[i]) { i++; continue }` and then `break`).
-The steps of `i` must all go toward `e`, and a step in an inner loop does not count.
+A loop that scans has a measure too: each path of the body that gets to the next pass goes forward (`i++`, or `i += 5` and then `i--`), and each other path leaves the loop with `break` or `return` (`if digit(b[i]) { i++; continue }` and then `break`).
+A path that leaves the loop can change `i` in any way.
+An inner `for` can move `i` too, if its condition has a bound of `i` and its steps all go toward `e` (`for ; i < len(s) && s[i] != '"'; i++ {}`).
+Then go2lean also supplies what the proof needs to know of the inner loop: `i` does not go back, and it is not past the bound by more than the steps of one pass.
+For a bound that is not a constant the contract must say that it is not near the largest number (`//lean:requires len(s) < 1000000`), as `i` can wrap.
 In place of an index, each path can cut a slice or a string `b`, a variable of the function: `b = b[k:]`, `b = b[x+k:]` or `b = b[:len(b)-k]` with a constant `k` of 1 or more, also in a `for` with no condition.
 The measure is then `len(b)`.
 The condition can also have more parts (`i < e && x[i] != 0`), and the step can be a statement of the body, if the loop has no post statement and its body has no `continue` and no `goto`.
@@ -2781,6 +2784,8 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   `s == nil` where an empty `s` can be nil or not (also as `switch s { case nil: }`, `unsafe.SliceData(s)` and `unsafe.StringData(x)` other than in `unsafe.String` or `unsafe.Slice` with the length of the same variable or field (`unsafe.String(unsafe.SliceData(s), len(s))`), and `(*[0]int)(s)`), `cap(s)`, and a value that can have an empty slice in it given to `json.Marshal` (`null` or `[]`), `xml.Marshal`, `asn1.Marshal`, `ast.Fprint`, `json.RawMessage.MarshalJSON`, a template, a function of `reflect`, or `fmt` with the flag `#` or a format that is not a constant.
   A method `Encode`, `EncodeElement`, `Execute`, `ExecuteTemplate` or `MarshalJSON` of an interface is one too if an argument (for `MarshalJSON`, the receiver) can hold a slice, also of an interface of the program such as `interface{ Execute(args []string) error }`: a value of the library can be behind it.
   It is no input if the results of the `Marshal` are dropped, or if the body only calls methods such as `Len`, `Index` or `SetInt` on `reflect.ValueOf(s)`, in one expression.
+  A package-level variable of another package of the program is an input too (issue #1897) if it can change and is in no model, such as a `bytes.Buffer`, a pointer, a function or an `any` (go2lean gives an error at the variable in its own package), also if another function that the body calls reads it.
+  A function with no result that can panic (`//lean:on_panic`, `//lean:may_panic`) is an input as the others are, since a caller that recovers sees the panic (issue #1898).
   A trusted function that reads an input cannot give a function value: a function value of the model gives the same result for the same arguments.
   The same holds for the capacity and the header of a slice that the function gets (issue #1076):
   `s[:n]` with an `n` that is not visibly at most `len(s)`, also of an element (`s[0][:2]`), of a field (`p.s[:2]`, issue #1530) and in a helper;
