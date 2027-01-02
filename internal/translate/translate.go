@@ -980,6 +980,8 @@ type translator struct {
 	shareSums  *shareSums
 	pkgPairs   shareState
 	ifaceNames map[string]bool
+	// ifaceOthers are the methods of the interfaces with no model (calledByInterface).
+	ifaceOthers map[string]bool
 	// aliasPlace gives the place of each alias that rewriteAliases
 	// rewrote, as text, for the error of a contract that names the alias.
 	aliasPlace map[types.Object]string
