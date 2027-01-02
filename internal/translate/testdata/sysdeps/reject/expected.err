@@ -28,6 +28,16 @@ lib/lib.go:94:27: unsupported: the package-level variable total in a function of
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 lib/lib.go:94:27: unsupported: the name total in a concurrent program
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/old.go:7:2: unsupported: a loop variable i that is shared (with & or in a function literal that changes it): copy it to a variable first in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/serve.go:10:2: unsupported: this value of a pointer to a struct (only &T{...}, new(T), &c and another pointer variable) in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/serve.go:11:55: unsupported: a value for the field Handler in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/serve.go:14:3: unsupported: a call of (*net/http.Server).ListenAndServe in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+lib/serve.go:17:2: unsupported: a call of (*net/http.Server).Shutdown in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:8:6: unsupported: the heap in a concurrent program (//lean:system)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:26:2: unsupported: the variable f of the type func() int in a concurrent program
@@ -43,4 +53,6 @@ input.go:32:12: unsupported: the heap in a concurrent program (//lean:system)
 input.go:50:6: unsupported: the heap in a concurrent program (//lean:system)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
 input.go:51:2: unsupported: a call of a variadic function in a concurrent program
+    Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:68:15: unsupported: a call in a concurrent program of a function with a contract (or one that calls such a function), where two arguments can share memory and the function writes one of them (the contract is about separate values)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

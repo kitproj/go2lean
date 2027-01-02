@@ -94,3 +94,20 @@ func (o *Outer) Inc() { o.N++ }
 func Store(p *int) { *p = total }
 
 func Variadic(ns ...int) int { return len(ns) }
+
+// Move is right only for two places.
+//
+//lean:ensures *b == 0
+func Move(a, b *int) {
+	*a = *b
+	*b = 0
+}
+
+// Wait can wait forever.
+//
+//lean:may_block
+//lean:ensures true
+func Wait(n int) {
+	for n > 0 {
+	}
+}

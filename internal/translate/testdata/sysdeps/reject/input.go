@@ -50,3 +50,20 @@ func Pointers() {
 	lib.Store(&n)
 	lib.Variadic(1, 2)
 }
+
+//lean:system
+func OldLoop() {
+	ch := make(chan int, 2)
+	lib.Each(ch)
+}
+
+//lean:system
+func Server() {
+	lib.Serve()
+}
+
+//lean:system
+func Overlap() {
+	n := 1
+	lib.Move(&n, &n)
+}

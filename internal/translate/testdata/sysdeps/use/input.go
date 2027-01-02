@@ -37,3 +37,13 @@ func Started() {
 		panic("the value is wrong")
 	}
 }
+
+//lean:system
+func Move() {
+	n, m := 0, 1
+	lib.Move(&n, &m)
+	lib.Wait(0)
+	if n != 1 || m != 0 {
+		panic("the values are wrong")
+	}
+}

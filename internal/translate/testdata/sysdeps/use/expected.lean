@@ -121,4 +121,43 @@ def Started.system : Conc.Sys := { main := 0, funcs := [
       .ret [(.wrap 64 true (.mul (.var 0) (.lit 2)))],
       .halt] }] }
 
+-- The strings of the package are numbers: 0 is "", 1 is "Always", 2 is "service", 3 is "Never", 4 is "job".
+/-- The concurrent program that `Move` starts (input.go:42): a state machine. -/
+def Move.system : Conc.Sys := { main := 0, funcs := [
+  { name := "Move", nlocals := 9,
+    pos := ["input.go:43", "input.go:43", "input.go:43", "input.go:43", "input.go:43", "input.go:43", "input.go:44", "input.go:45", "input.go:46", "input.go:46", "input.go:46", "input.go:46", "input.go:46", "input.go:46", "input.go:47", "input.go:46", "input.go:49"],
+    code := [
+      .assign 0 (.lit 0),
+      .assign 1 (.lit 1),
+      .assign 3 (.var 0),
+      .alloc 2 [(.var 3)],
+      .assign 5 (.var 1),
+      .alloc 4 [(.var 5)],
+      .call 1 [(.var 2), (.var 4)] [],
+      .call 2 [(.lit 0)] [],
+      .load 6 (.var 2) false,
+      .assign 7 (.not (.not (.not (.eq (.var 6) (.lit 1))))),
+      .jz (.not (.var 7)) 13,
+      .load 8 (.var 4) false,
+      .assign 7 (.not (.not (.not (.eq (.var 8) (.lit 0))))),
+      .jz (.var 7) 16,
+      .panic,
+      .jmp 16,
+      .ret []] },
+  { name := "Move", nlocals := 5,
+    pos := ["lib/lib.go:102", "lib/lib.go:102", "lib/lib.go:102", "lib/lib.go:103", "lib/lib.go:103", "lib/lib.go:104"],
+    code := [
+      .load 3 (.var 1) false,
+      .assign 2 (.var 3),
+      .store (.var 0) (.var 2) false,
+      .assign 4 (.lit 0),
+      .store (.var 1) (.var 4) false,
+      .ret []] },
+  { name := "Wait", nlocals := 1,
+    pos := ["lib/lib.go:111", "lib/lib.go:111", "lib/lib.go:113"],
+    code := [
+      .jz (.lt (.lit 0) (.var 0)) 2,
+      .jmp 0,
+      .ret []] }] }
+
 end use
