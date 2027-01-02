@@ -327,6 +327,8 @@ Supported:
 
 - method values
 
+- a call with `nil` for a callback that the callee replaces by a method value with a pointer receiver (`if f != nil { f = c.drop }`) ([the rules](docs/subset.md))
+
 - a function of another package of the program as a value (`treemap.NewWith(utils.IntComparator)`), if it is not variadic and not generic ([the rules](docs/subset.md))
 
 - a call of a function parameter or field in a function that uses the heap or a package variable that changes, with an unknown result ([the rules](docs/subset.md))
@@ -342,6 +344,8 @@ Supported:
 Still to do:
 
 - a literal that changes a variable around it and is stored, returned or deferred, or passed to a function that is generic, in another package, or does more than call it ([the rules](docs/subset.md))
+
+- a method value of a method with a pointer receiver (`f = c.drop`), other than for the calls with `nil` above ([the rules](docs/subset.md))
 
 - what a function parameter or field gives in a function that uses the heap or a package variable that changes: after a call, its result and all of the state are unknown, so a proof cannot say that a search with a `less` function finds a key ([the rules](docs/subset.md)). A call that gives or gets memory, and a call in a function with no state (`slices.IndexFunc(xs, f)`), are errors
 

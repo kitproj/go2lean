@@ -760,6 +760,11 @@ A struct with a function in it can be in a slice, in a map value and in another 
 - The zero value of a function field is nil (`none`), and a call of it panics with "call of a nil function", as a call of a nil function panics in Go. `Op{Apply: nil}` is the same. `o.Apply == nil` and `o.Apply != nil` work (issue #241, see "Nil").
 - A method value `x.M` (in a field or anywhere a function value can be) is a function that calls `M` on the value of `x` at the time the method value is made, as in Go. go2lean permits a method of the package with a value receiver.
   A method with a pointer receiver (`c.Inc` with `func (c *Counter) Inc`) is an error: the method can write through the pointer, and the model gives the function a copy.
+  One form works for the callers that have no callback (issue #1935): a function of the package with `if f != nil { f = c.drop }` for its parameter `f`, where the call gives the literal `nil` for `f`.
+  The model then has a copy of the function for these calls, `WithNil` for `With`, where `f` is a variable that is nil and the `if` is not there.
+  The code can assign `f` only in an `if f != nil` with no `else` and no other condition, and cannot take `&f`.
+  The function is not a method, is not variadic and has no `//lean:` lines, and no local variable is used only in such an `if`.
+  A contract for the function itself, or a call with another value for `f`, is still an error.
   A method with a value receiver on a pointer (`p.get` with `p *T`) copies `*p` when the method value is made, so it panics there if `p` is nil, as in Go (issue #345).
   If the receiver has slices, maps or pointers in it, the method reads their memory when it is called; so, as for a variable that a function literal uses, the code must not change the variable of `x` after the method value is made, and a use of `x` there counts as a use in a function literal for the checks of copies.
 - A function value that lives on. A function literal or a method value has the values of the variables that it uses when it is made, and Go reads the memory behind them (the elements of a slice, a map, the value that a pointer points to) when it is called.

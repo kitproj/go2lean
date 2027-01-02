@@ -168,6 +168,10 @@ type Func struct {
 	// this function is made from, or "" (closurelift.go). The Go package has
 	// no function with this name.
 	Lifted string
+	// NilCopy is the name of the Go function that this function is a copy of,
+	// for the calls with nil for a callback, or "" (nilcallback.go). The Go
+	// package has no function with this name.
+	NilCopy string
 	// Input: the function reads an input and runs in GoIO (see inputs.go):
 	// a run of the model is (F args).run' {}.
 	Input bool
@@ -497,6 +501,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A call with nil for a callback has a callee without the code for one (nilcallback.go).
+	var nilCopies map[string]string
+	if !opts.source {
+		if nfiles, nsrcs, copies := expandNilCalls(fset, info, files, srcs); copies != nil {
+			nilInfo := newInfo()
+			nilConf := conf
+			nilConf.DisableUnusedImportCheck = true
+			if nilPkg, err := checkTypes(&nilConf, pkgPath, fset, nfiles, nilInfo, opts.Dir); err == nil {
+				pkg, info, files, srcs, nilCopies = nilPkg, nilInfo, nfiles, nsrcs, copies
+			}
+		}
+	}
 	// Function literals that change the variables around them, and that the
 	// code only calls, become functions (closurelift.go, closurearg.go).
 	pkg, info, files, _, lifted := liftLits(fset, pkg, info, files, srcs, func(files []*ast.File) (*types.Package, *types.Info, error) {
@@ -670,19 +686,20 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
 	t := &translator{
-		imp:     conf.Importer,
-		csv:     newCsvInfo(),
-		json:    newJsonInfo(),
-		flagMut: newFlagMutInfo(),
-		fset:    fset,
-		files:   files,
-		pkg:     pkg,
-		info:    info,
-		opts:    opts,
-		used:    map[*ast.CommentGroup]bool{},
-		lifted:  lifted,
-		jumps:   jumps,
-		unions:  unions,
+		imp:       conf.Importer,
+		csv:       newCsvInfo(),
+		json:      newJsonInfo(),
+		flagMut:   newFlagMutInfo(),
+		fset:      fset,
+		files:     files,
+		pkg:       pkg,
+		info:      info,
+		opts:      opts,
+		used:      map[*ast.CommentGroup]bool{},
+		lifted:    lifted,
+		nilCopies: nilCopies,
+		jumps:     jumps,
+		unions:    unions,
 
 		embedLow: embeds,
 		inner:    inner,
@@ -744,6 +761,7 @@ type translator struct {
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	nilCopies  map[string]string      // the functions made for calls with nil, and their originals (nilcallback.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
 	fullSlices map[types.Object]bool  // the slices with no room past their length (fullslice.go)
 	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
@@ -2769,7 +2787,11 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
 		outer = l.outer
 	}
-	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj,
+	nilCopy := ""
+	if fd.Recv == nil {
+		nilCopy = t.nilCopies[fobj.Name()]
+	}
+	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, NilCopy: nilCopy, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, OnPanic: fn.onPanic, Pos: t.fset.Position(fd.Pos()),
 		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
