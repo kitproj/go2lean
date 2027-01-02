@@ -84,7 +84,10 @@ func (b *bodyFlow) readsUnseen(n ast.Node) bool {
 		}
 		switch fn.Pkg().Path() {
 		case "fmt":
-			return b.printsAddress(n) || slices.Contains([]string{"Print", "Printf", "Println"}, fn.Name()) && !b.dropsResults(n)
+			if slices.Contains([]string{"Print", "Printf", "Println"}, fn.Name()) {
+				return !b.dropsResults(n) // the text goes only to the output
+			}
+			return b.printsAddress(n)
 		case "text/template", "html/template":
 			// {{printf "%p" .X}} in the text of the template.
 			return (fn.Name() == "Execute" || fn.Name() == "ExecuteTemplate") && holdsReference(t.typeOf(n.Args[len(n.Args)-1]))

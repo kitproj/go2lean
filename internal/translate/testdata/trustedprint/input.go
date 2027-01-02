@@ -163,7 +163,7 @@ func Numbers(s string) string {
 //lean:trusted
 //lean:ensures true
 func Dropped(k int) int {
-	fmt.Println("x")
+	fmt.Println(&k)
 	_, _ = fmt.Printf("%d", k)
 	defer fmt.Print("y")
 	return k + 1
