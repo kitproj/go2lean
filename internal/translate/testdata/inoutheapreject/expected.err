@@ -14,5 +14,7 @@ input.go:46:43: unsupported: a call of inoutheapreject.bump, which writes an arg
     Give the result to a variable in a statement of its own.
 input.go:53:13: unsupported: builtin copy in an expression: the call writes a place in a node or in a variable of the package that changes
     Give the count to a variable in a statement of its own.
+input.go:53:18: unsupported: a part of an array of a package-level variable or a //lean:heap node, arr[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:53:18: unsupported: a call that writes a package-level variable that a function changes through an argument
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134

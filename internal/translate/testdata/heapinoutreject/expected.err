@@ -64,12 +64,18 @@ input.go:152:36: unsupported: the address of p.a[1] in a call of r6, which write
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
 input.go:157:38: unsupported: the address of p.xs[1] in a call of r7, which writes the field xs of a node: the model gives the function a copy of the place
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
+input.go:162:35: unsupported: a part of an array of a package-level variable or a //lean:heap node, p.a[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:162:35: unsupported: the address of p.a[:] in a call of r8, which writes the field a of a node: the model gives the function a copy of the place
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
 input.go:169:38: unsupported: the address of p.n in a call of r9, which writes the field n of a node: the model gives the function a copy of the place
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
+input.go:171:36: unsupported: a part of an array of a package-level variable or a //lean:heap node, q.a[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:171:36: unsupported: a slice or pointer argument that the function writes must be a variable, a field, an element or a part of a slice (it is a part of an array in a struct behind a pointer (another name can reach the array))
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:174:36: unsupported: a part of an array of a package-level variable or a //lean:heap node, p.a[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:174:36: unsupported: the address of p.a[:] in a call of r10, which writes the field a of a node: the model gives the function a copy of the place
     Let the function reach the place in one way only: through the address, or through the node. If the path to the place reads what the function writes, give the index or the pointer to a variable first.
 input.go:179:43: unsupported: the address of a variable (two names for one value)

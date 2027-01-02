@@ -1,7 +1,11 @@
 input.go:14:1: unsupported: a result that is a slice of an array in the memory of a parameter (return a copy)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:17:12: unsupported: a part of an array of a package-level variable or a //lean:heap node, t.arr[:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:20:1: unsupported: a result that is a slice of an array in the memory of a parameter (return a copy)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, t.arr[:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
 input.go:27:1: unsupported: a result that is a slice of an array in the memory of a parameter (return a copy)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
 input.go:30:7: unsupported: the address of a variable (two names for one value)

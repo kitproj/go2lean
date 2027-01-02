@@ -2584,6 +2584,10 @@ The rules, so that the model is the same as Go:
   A slice or a map in a variable is used only by an index (a read or a write of an element), `len`, `cap`, `delete`, a `range`, a comparison with `nil`, an append to itself, or as an argument of a standard library function that writes no argument and whose result holds no slice, map or pointer (`strings.Join(names, ",")`).
   A new value of it must be new memory: a literal, `make`, `nil`, an append to itself.
   So `c := cache`, `return cache`, `names[1:]`, `f(cache)` for a function of the package and `names = other` are errors: a copy would share the memory, and the model would copy it.
+  A part of an array, `table[4:]`, is a slice with the memory of the array (issue #1977).
+  It is fine where code reads it at once (an index, `len`, a `range`, a conversion to a string, the elements of an `append`), and as an argument of a call that does not write the array and does not keep the part.
+  With a name (`b := table[4:]`), or in another value, it is fine only in a function that does not write the array, also not in a function that it calls.
+  The rule is the same for an array in a `//lean:heap` node.
 - **The types.** A variable that changes cannot hold a pointer to a type that is not `//lean:heap`, an interface other than `error`, a function, a channel, or a slice or a map in a slice or a map. A variable of a type of the standard library (a `sync.Mutex`, an atomic, a `strings.Builder`) keeps the rules of its type.
 - **An `io.Reader` variable (issue #489).**
   `var rander = rand.Reader` that a function changes is a field of `Mem` of the type `Go2Lean.Reader`: a source with no identity, whose reads take a new tick of the world (see "The world of the inputs").
@@ -2670,6 +2674,7 @@ The translator knows:
 - methods with a pointer receiver,
 - a slice or a map field of a node: an index, `len`, `delete`, a `range`, a comparison with `nil`, and an append to itself. A slice or a map that is written to a node must be new (`make`, a literal, `nil`, or an append to one of these),
 - a part of a slice of a node, where nothing else gets its memory: the elements of an append (`append([]*T(nil), p.s[i:]...)`, `q.s = append(q.s, p.s...)`), `copy` from it and to it with no call in an operand (`copy(p.s[i+1:], p.s[i:])`), and a part of the slice for the node itself (`p.s = p.s[:k]`),
+- a part of an array of a node, `p.h[4:]`, where no write can change it: see "The memory of a variable is its own" below,
 - `//lean:decreases length(p)` in a loop that steps `p = p.f`: the number of steps from `p` to `nil` (`Heap.length`),
 - a function that calls itself, with a measure that can read the nodes (see "Recursion").
 

@@ -660,6 +660,7 @@ func (t *translator) checkHeapUses(fd *ast.FuncDecl) {
 	t.checkNodeContainers(fd.Body)
 	if !docHas(fd.Doc, "//lean:trusted") { // the model has no loop of a trusted body
 		t.checkNodeRanges(fd.Body)
+		t.checkArrayParts(fd)
 	}
 	t.checkUnseenCode(fd)
 	t.checkOutsideCalls(fd)
