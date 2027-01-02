@@ -184,3 +184,29 @@ func Loop(a []int) int {
 	count()
 	return n + i
 }
+
+type Out struct {
+	b []int
+	n int
+}
+
+func (o *Out) put(v int) int {
+	o.b[o.n] = v
+	o.n++
+	return o.n
+}
+
+// PointerMethod: a method call on a pointer does not take the address of o, so the
+// function of the literal gets o itself (issue #1979).
+func (o *Out) PointerMethod(a int) int {
+	n := 0
+	put := func(v int) bool {
+		n = o.put(v)
+		return n > 1
+	}
+	if put(a) {
+		return 0
+	}
+	put(a + 1)
+	return n
+}

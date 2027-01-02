@@ -23,6 +23,12 @@ structure P where
 /-- The zero value of `P`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/
 instance : Inhabited P := ⟨{}⟩
 
+/-- `type Out struct` -/
+structure Out where
+  b : (Slice Int64) := default
+  n : Int64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func Sum_add(total *int, x int)` (input.go:11), a function literal in Sum -/
 def Sum_add (total : (Option Int64)) (x : Int64) : GoM (Option Int64) := do
   let mut total_1 := total
@@ -478,5 +484,52 @@ def Loop (a : (Slice Int64)) : GoM Int64 := do
 abbrev Loop.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ Loop a ⦃ fun _ => True ⦄
+
+/-- `func (o *Out) put(v int) int` (input.go:193) -/
+def Out.put (o : (Option Out)) (v : Int64) : GoM (Int64 × (Option Out)) := do
+  let mut o_1 := o
+  let i := (← Ptr.get o_1).n
+  o_1 ← Ptr.modify o_1 (fun s0 => (do return { s0 with b := (← s0.b.set i v) }))
+  let v_1 := ((← Ptr.get o_1).n) + 1
+  o_1 ← Ptr.modify o_1 (fun s0 => pure { s0 with n := v_1 })
+  return ((← Ptr.get o_1).n, o_1)
+
+/-- The contract of `put`. -/
+abbrev Out.put.spec : Prop :=
+  ∀ (o : (Option Out)) (v : Int64),
+    ⦃ True ⦄ Out.put o v ⦃ fun _ => True ⦄
+
+/-- `func Out_PointerMethod_put(o *Out, n *int, v int) bool` (input.go:203), a function literal in Out_PointerMethod -/
+def Out_PointerMethod_put (o : (Option Out)) (n : (Option Int64)) (v : Int64) : GoM (Bool × (Option Out) × (Option Int64)) := do
+  let mut o_1 := o
+  let mut n_1 := n
+  let r ← Out.put o_1 v
+  o_1 := r.2
+  n_1 ← Ptr.modify n_1 (fun s0 => pure r.1)
+  return (decide ((← Ptr.get n_1) > 1), o_1, n_1)
+
+/-- The contract of `Out_PointerMethod_put`. -/
+abbrev Out_PointerMethod_put.spec : Prop :=
+  ∀ (o : (Option Out)) (n : (Option Int64)) (v : Int64),
+    ⦃ n ≠ none ⦄ Out_PointerMethod_put o n v ⦃ fun (result, o', n') => n' ≠ none ⦄
+
+/-- `func (o *Out) PointerMethod(a int) int` (input.go:201) -/
+def Out.PointerMethod (o : (Option Out)) (a : Int64) : GoM (Int64 × (Option Out)) := do
+  let mut o_1 := o
+  let mut n : Int64 := 0
+  let r ← Out_PointerMethod_put o_1 (some n) a
+  o_1 := r.2.1
+  n := r.2.2.getD default
+  if r.1 then
+    return (0, o_1)
+  let r_1 ← Out_PointerMethod_put o_1 (some n) (a + (1 : Int64))
+  o_1 := r_1.2.1
+  n := r_1.2.2.getD default
+  return (n, o_1)
+
+/-- The contract of `PointerMethod`. -/
+abbrev Out.PointerMethod.spec : Prop :=
+  ∀ (o : (Option Out)) (a : Int64),
+    ⦃ True ⦄ Out.PointerMethod o a ⦃ fun _ => True ⦄
 
 end closurelift
