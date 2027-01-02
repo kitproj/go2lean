@@ -2012,6 +2012,10 @@ These models are in `lean/Go2Lean/Sys.lean`.
     go2lean does not see which entry the function uses.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
+    `Do` also waits for another goroutine that runs its function in the same `Do`, and then sees what that goroutine wrote, as after a `Lock`.
+    So `c.once.Do(f)` with a `c` that another goroutine can reach makes the struct that holds the `sync.Once` unknown, and the `//lean:heap` nodes that it reaches (issue #1937), and the function that calls it reads an input.
+    A `sync.Once` in a local variable or in a local struct changes nothing else.
+    `defer once.Do(f)` is an error (issue #1952).
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
     `f` is a function value and has its rules (see "Function values"): it uses the variables around it by value, so a function literal that changes one is an error.
 
