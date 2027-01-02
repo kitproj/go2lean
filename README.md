@@ -314,8 +314,6 @@ Still to do:
 
   - an error so deep that a print of it, or `errors.Is`, overflows the stack of Go ([an assumption](docs/trust.md))
 
-  - a function that gives the pointer in a package-level error variable as its result, when the caller writes through it ([#1962](https://github.com/kitproj/go2lean/issues/1962))
-
 ### Functions as values
 
 Supported:
