@@ -1318,7 +1318,13 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 			return c.errorf("length needs a struct with a field that points to the same struct, and %s has none", named.Obj().Name())
 		}
 		x := c.expr(e.Args[0])
-		return specVal{s: "(" + leanName(named.Obj().Name()) + ".chainLength " + atom(x.s) + " : Int)", kind: kInt}
+		name := leanName(named.Obj().Name())
+		if t := c.f.t; t.isDep(named.Obj().Pkg()) {
+			// The function is in the model of the package of the struct (issue #1955).
+			t.useDep(named.Obj().Pkg())
+			name = t.depModule(named.Obj().Pkg()) + "." + name
+		}
+		return specVal{s: "(" + name + ".chainLength " + atom(x.s) + " : Int)", kind: kInt}
 	case "lean_implies":
 		a, b := c.expr(e.Args[0]), c.expr(e.Args[1])
 		if a.kind != kProp || b.kind != kProp {
