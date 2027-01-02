@@ -346,6 +346,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
+	if name := t.copies.otherName(t.pkg, e, scopePos); name != "" {
+		return t.errorf(d.pos, "//lean:%s: the name %s means something else with the copy of the nodes of another package (issue #1892)", d.kind, name)
+	}
 	e, innerErr := t.inner.contract(t.fset, e, scopePos)
 	// The promoted fields of the source, as in the code (embed.go).
 	pkg, promoted := t.pkg, &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
