@@ -170,7 +170,7 @@ elab "go_tables" : tactic => withMainContext do
 (`[]T{a, b}[1]`). First it reads the element in the goal only: `grind` has one case for each
 element of a table with an index that is a variable. Then, for a short literal, it reads the
 elements in the hypotheses too, as a write of an element is there. It reads a literal before
-`simp_all`, which has another form for an element with a constant index. -/
+`simp_all`, which has another form for an element with a constant index. The last step has that form: the literal can be in a node that the heap gives. -/
 macro "go_literal" : tactic => `(tactic| (
   go_tables
   go_has_literal 64
@@ -178,13 +178,14 @@ macro "go_literal" : tactic => `(tactic| (
   | (simp only [Go2Lean.Slice.ofList_data_size, Go2Lean.Slice.ofList_getElem!,
       Go2Lean.Slice.cons_getElem!, Int.reduceToNat, Nat.reduceAdd, Nat.reduceLeDiff,
       Nat.le_refl, Nat.zero_le, reduceIte]
-     first | rfl | grind (splits := 70))
+     first | rfl | grind)
   | (go_has_literal 8
-     go_norm <;> (try go_inst) <;>
+     go_norm <;>
       (simp only [Go2Lean.Slice.ofList_data_size, Go2Lean.Slice.ofList_getElem!,
       Go2Lean.Slice.cons_getElem!, Int.reduceToNat, Nat.reduceAdd, Nat.reduceLeDiff,
       Nat.le_refl, Nat.zero_le, reduceIte] at *) <;>
-      first | omega | (simp_all <;> done) | grind | (simp_all <;> grind))))
+      first | omega | (simp_all <;> done) | grind | (simp_all <;> grind))
+  | (go_norm <;> simp_all [Go2Lean.Slice.ofList_data_size, Go2Lean.Slice.ofList_getElem] <;> done)))
 
 /-- `go_vcs` tries the automatic steps of `go_verify` on each verification
 condition, and fails with a message on the first one that it cannot

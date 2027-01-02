@@ -77,3 +77,33 @@ var names = []string{"zero", "one", "two"}
 func Name() string { return names[1] }
 
 const hex = "0123456789abcdef"
+
+type Tree struct {
+	kids []*Tree
+	k    int
+}
+
+//lean:ensures len(r.kids) == 3 && r.kids[2].k == 7
+func Three() (r Tree) { return Tree{kids: []*Tree{&Tree{}, &Tree{k: 1}, &Tree{k: 7}}} }
+
+//lean:heap
+type H struct {
+	xs []int
+	k  int
+}
+
+//lean:ensures result.xs[1] == 5
+func Heap() *H { return &H{xs: []int{4, 5}} }
+
+//lean:ensures result.xs[1] == 4
+func BadHeap() *H { return &H{xs: []int{4, 5}} }
+
+//lean:requires h != nil
+//lean:ensures len(h.xs) == 2 && h.xs[0] == a
+func Put(h *H, a int) { h.xs = []int{a, 2} }
+
+var big = [...]int{20, 27, 21, 28, 22, 29, 23, 30, 24, 31, 25, 32, 26, 20, 27, 21, 28, 22, 29, 23, 30, 24, 31, 25, 32, 26, 20, 27, 21, 28, 22, 29, 23, 30, 24, 31, 25, 32, 26, 20, 27, 21, 28, 22, 29, 23, 30, 24, 31, 25, 32, 26, 20, 27, 21, 28, 22, 29, 23, 30}
+
+//lean:requires 0 <= i && i < 60
+//lean:ensures result >= 20 && result < 33
+func Big(i int) int { return big[i] }

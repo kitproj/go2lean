@@ -6,5 +6,5 @@ import "testing"
 // (go_literal): the true contracts have one, and the false ones do not.
 func TestLiteralProof(t *testing.T) {
 	t.Parallel()
-	badProofs(t, "literalproof", 5)
+	badProofs(t, "literalproof", 6)
 }

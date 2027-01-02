@@ -77,6 +77,12 @@ theorem ofList_getElem! [Inhabited α] (l : List α) (h : l.length < 2 ^ 63) (i 
     (ofList l h).data[i]! = l[i - 0]! := by
   simp [ofList]
 
+/-- `ofList_getElem!` for an index that `simp` knows to be in range. -/
+theorem ofList_getElem (l : List α) (h : l.length < 2 ^ 63) (i : Nat)
+    (hi : i < (ofList l h).data.size) :
+    (ofList l h).data[i] = l[i]'(by simpa [ofList] using hi) := by
+  simp [ofList]
+
 /-- Element `i - k` of a list with a first element. With `k` the conditions for a literal are
 `i ≤ 0`, `i ≤ 1`, …, and not a subtraction for each element before it. -/
 theorem cons_getElem! [Inhabited α] (a : α) (l : List α) (i k : Nat) :
