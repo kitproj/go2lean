@@ -187,6 +187,23 @@ macro "go_literal" : tactic => `(tactic| (
       first | omega | (simp_all <;> done) | grind | (simp_all <;> grind))
   | (go_norm <;> simp_all [Go2Lean.Slice.ofList_data_size, Go2Lean.Slice.ofList_getElem] <;> done)))
 
+open Lean Elab Tactic in
+/-- `go_limit n tac` runs `tac` with a limit of `n` thousand heartbeats of its own, and fails if
+`tac` fails or reaches it. Without this, a step that reaches the limit of the proof ends the
+proof: the steps after it do not run, and the message of `go_verify` is lost. A condition about
+two elements of a literal with variable indexes can need much more than 40. -/
+elab "go_limit " n:num tac:tactic : tactic => do
+  let s ← saveState
+  let start ← IO.getNumHeartbeats
+  tryCatchRuntimeEx
+    (withTheReader Core.Context
+      (fun c => { c with maxHeartbeats := n.getNat * 1000 * 1000, initHeartbeats := start })
+      (evalTactic tac))
+    fun _ => do
+      s.restore
+      IO.setNumHeartbeats start
+      throwError "go_limit: no proof"
+
 /-- `go_vcs` tries the automatic steps of `go_verify` on each verification
 condition, and fails with a message on the first one that it cannot
 prove. -/
@@ -207,7 +224,7 @@ macro "go_vcs" : tactic => `(tactic| (
     | go_nodeep grind
     | go_nodeep go_after_ret
     | go_nodeep go_heap_cases
-    | go_nodeep go_literal
+    | go_limit 40 go_nodeep go_literal
     | go_nodeep bv_decide
     | ((first | go_nodeep go_norm | skip) <;> fail "go_verify could not prove this condition. \
         Write its proof by hand in the proof file, or correct the contract or the code.")))

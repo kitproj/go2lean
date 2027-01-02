@@ -107,3 +107,20 @@ var big = [...]int{20, 27, 21, 28, 22, 29, 23, 30, 24, 31, 25, 32, 26, 20, 27, 2
 //lean:requires 0 <= i && i < 60
 //lean:ensures result >= 20 && result < 33
 func Big(i int) int { return big[i] }
+
+// BadTwo has a case for each pair of elements, which is too many: the error is the one of
+// go_verify, and not a timeout.
+//
+//lean:requires 0 <= i && i < 8 && 0 <= j && j < 8
+//lean:ensures result >= 3
+func BadTwo(i, j int) int { t := []int{1, 2, 3, 4, 5, 6, 7, 8}; return t[i] + t[j] }
+
+// BadWrites is the same with two writes.
+//
+//lean:ensures result1 == a
+func BadWrites(i, j, a, b uint8) (uint8, uint8) {
+	t := []uint8{1, 2, 3, 4, 5, 6, 7, 8}
+	t[i&7] = a
+	t[j&7] = b
+	return t[i&7], (a ^ b) ^ b
+}
