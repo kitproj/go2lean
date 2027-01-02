@@ -10,9 +10,10 @@ import (
 // other checks: []*T{{k: 1}} is []*T{&T{k: 1}} (gofmt -s makes the first form). So each rule
 // for &T{…} applies to it: new memory, a node of the heap, and a second name.
 func (t *translator) writeElided() {
+	// The type of a literal is a pointer only if the literal leaves it out.
 	elided := func(e ast.Expr) ast.Expr {
 		lit, ok := e.(*ast.CompositeLit)
-		if !ok || lit.Type != nil {
+		if !ok {
 			return e
 		}
 		tv, ok := t.info.Types[lit]
