@@ -47,6 +47,9 @@ type stateUse struct {
 	hidden map[string]bool
 	// deps are the packages of the program whose state it can use.
 	deps map[string]*types.Package
+	// globals are the package-level variables of the program that it names, itself or in a
+	// function of its package that it calls (hiddenvars.go).
+	globals map[globalVar]bool
 	// changes are the paths of the packages whose state it can change. Unlike deps it has each
 	// one, also if this package does not import it or it has no model (registeredFor).
 	changes map[string]bool
@@ -82,7 +85,7 @@ type stateUse struct {
 
 func newStateUse() *stateUse {
 	return &stateUse{eff: newHeapEffect(), calls: map[*types.Func]bool{}, dynamic: map[string]bool{}, hidden: map[string]bool{}, changes: map[string]bool{},
-		deps: map[string]*types.Package{}, vars: map[*types.Package]bool{}, given: map[*types.Func][]*types.TypeName{}, givenDeps: map[*types.Func][]*types.Package{}}
+		deps: map[string]*types.Package{}, globals: map[globalVar]bool{}, vars: map[*types.Package]bool{}, given: map[*types.Func][]*types.TypeName{}, givenDeps: map[*types.Func][]*types.Package{}}
 }
 
 // addBody adds what the body with the use o itself does.
@@ -95,6 +98,7 @@ func (u *stateUse) addBody(o *stateUse) {
 	maps.Copy(u.dynamic, o.dynamic)
 	maps.Copy(u.hidden, o.hidden)
 	maps.Copy(u.deps, o.deps)
+	maps.Copy(u.globals, o.globals)
 	maps.Copy(u.vars, o.vars)
 	for fn, tns := range o.given {
 		u.given[fn] = append(u.given[fn], tns...)
@@ -227,7 +231,7 @@ func (t *translator) findStateUses() {
 		changed = false
 		for _, b := range bodies {
 			u := b.u
-			n := len(u.dynamic) + len(u.hidden) + len(u.deps)
+			n := len(u.dynamic) + len(u.hidden) + len(u.deps) + len(u.globals)
 			uses := u.uses
 			from := func(f *types.Func, caller *ast.FuncDecl) {
 				o := t.stateUses[f]
@@ -243,6 +247,7 @@ func (t *translator) findStateUses() {
 					maps.Copy(u.dynamic, o.dynamic)
 					maps.Copy(u.hidden, o.hidden)
 					maps.Copy(u.deps, o.deps)
+					maps.Copy(u.globals, o.globals)
 				}
 			}
 			for _, f := range u.early {
@@ -323,10 +328,11 @@ func (t *translator) findStateUses() {
 				t.addFuncs(r)
 				changed = true
 			}
-			changed = changed || u.uses != uses || len(u.dynamic)+len(u.hidden)+len(u.deps) != n
+			changed = changed || u.uses != uses || len(u.dynamic)+len(u.hidden)+len(u.deps)+len(u.globals) != n
 		}
 	}
 	t.findRegisteredWhy()
+	t.findHiddenReads()
 }
 
 // varCode gives a function with the values of the package-level variables that
@@ -538,6 +544,7 @@ func (t *translator) bodyState(fd *ast.FuncDecl) *stateUse {
 		case *ast.Ident:
 			u.runs |= t.runsLibrary(n)
 			if v, ok := t.info.Uses[n].(*types.Var); ok && isGlobalVar(v) && (v.Pkg() == t.pkg || t.isDep(v.Pkg())) {
+				u.globals[globalVar{v.Pkg().Path(), v.Name()}] = true
 				if holdsCode(v.Type()) {
 					u.vars[v.Pkg()] = true
 					u.held = u.held || v.Pkg() == t.pkg && t.captures() || v.Pkg() != t.pkg && t.depFactsOf(v.Pkg()).captures
