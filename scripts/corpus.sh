@@ -50,9 +50,11 @@ comment_only() {
 # file and line in the model. The model can also have functions that are not in the file:
 # copies of functions of another package, whose file can have the same name, and functions
 # that go2lean makes of a function literal or for a nil callback. So the type of the
-# receiver and the name must be those of the func line of the file (issue #1987).
+# receiver and the name must be those of the func line of the file (issue #1987). A method
+# with its receiver over more than one line, or with parentheses in it, does not count.
+# LC_ALL=C is for gawk, which refuses a range of bytes in UTF-8.
 translated_in() {
-	awk -v file="$(basename "$1")" '
+	LC_ALL=C awk -v file="$(basename "$1")" '
 		# key gives "Type.Name" for the text after "func ".
 		function key(s, recv) {
 			recv = ""
@@ -72,7 +74,13 @@ translated_in() {
 			place = substr(place, RSTART + 3, RLENGTH - 4)
 			line = place
 			sub(/.*:/, "", line)
-			if (place == file ":" line && at[line] == key(substr($0, 11))) n++
+			name = key(substr($0, 11))
+			if (place != file ":" line || !(line in at)) next
+			# The model does not say the receiver of a //lean:trusted method.
+			if (at[line] == name || name ~ /^\./ && substr(at[line], index(at[line], ".")) == name) {
+				n++
+				delete at[line] # the model has a generic function once for each type
+			}
 		}
 		END { print n + 0 }
 	' "$1" "$2"
