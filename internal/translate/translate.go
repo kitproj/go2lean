@@ -758,6 +758,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	// A range over slices.All(s) and the like is the loop over s (seqrange.go).
 	t.rewriteSeqRanges()
 	t.rewriteDepFuncs()
+	t.writeStringArgs()
 	return t, nil
 }
 
@@ -772,6 +773,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	stringArgs []stringArg                // the arguments of fmt that are calls of String (stringarg.go)
 	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
@@ -2509,6 +2511,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStateSync(funcs)
 	t.checkReadVars(varDecls)
 	t.checkReadKeepers()
+	t.checkStringArgs()
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
