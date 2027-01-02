@@ -49,3 +49,14 @@ func TestSameStd(t *testing.T) {
 		}
 	}
 }
+
+// A function that is not in samestd.txt is an input.
+func TestSameStdUnknown(t *testing.T) {
+	tr := &translator{pkg: types.NewPackage("p", "p")}
+	for name, want := range map[string]bool{"ToUpper": true, "NewInTheNextGo": false} {
+		fn := types.NewFunc(token.NoPos, types.NewPackage("strings", "strings"), name, types.NewSignatureType(nil, nil, nil, nil, nil, false))
+		if got := tr.isSameStd(fn); got != want {
+			t.Errorf("isSameStd(strings.%s) = %v, want %v", name, got, want)
+		}
+	}
+}
