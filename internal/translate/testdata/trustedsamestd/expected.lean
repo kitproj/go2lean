@@ -7,7 +7,7 @@ set_option linter.unusedVariables false
 
 namespace trustedsamestd
 
-/-- `func Nonce() int` (input.go:23), trusted: go2lean did not translate its body. -/
+/-- `func Nonce() int` (input.go:22), trusted: go2lean did not translate its body. -/
 opaque Nonce : GoIO Int64 :=
   placeholder "Nonce" fun _ => default
 
@@ -19,7 +19,7 @@ abbrev Nonce.spec : Prop :=
 axiom Nonce.trusted : Nonce.spec
 go_spec Nonce.trusted
 
-/-- `func Left() string` (input.go:33), trusted: go2lean did not translate its body. -/
+/-- `func Left() string` (input.go:32), trusted: go2lean did not translate its body. -/
 opaque Left : GoIO GoString :=
   placeholder "Left" fun _ => default
 
@@ -31,7 +31,7 @@ abbrev Left.spec : Prop :=
 axiom Left.trusted : Left.spec
 go_spec Left.trusted
 
-/-- `func Names(s string) string` (input.go:43), trusted: go2lean did not translate its body. -/
+/-- `func Names(s string) string` (input.go:42), trusted: go2lean did not translate its body. -/
 opaque Names (s : GoString) : GoIO GoString :=
   placeholder "Names" fun _ => default
 
@@ -44,7 +44,7 @@ abbrev Names.spec : Prop :=
 axiom Names.trusted : Names.spec
 go_spec Names.trusted
 
-/-- `func HTML(s string) string` (input.go:47), trusted: go2lean did not translate its body. -/
+/-- `func HTML(s string) string` (input.go:46), trusted: go2lean did not translate its body. -/
 opaque HTML (s : GoString) : GoIO GoString :=
   placeholder "HTML" fun _ => default
 
@@ -57,7 +57,7 @@ abbrev HTML.spec : Prop :=
 axiom HTML.trusted : HTML.spec
 go_spec HTML.trusted
 
-/-- `func Scope(a string, b string) string` (input.go:51), trusted: go2lean did not translate its body. -/
+/-- `func Scope(a string, b string) string` (input.go:50), trusted: go2lean did not translate its body. -/
 opaque Scope (a : GoString) (b : GoString) : GoIO GoString :=
   placeholder "Scope" fun _ => default
 
@@ -70,7 +70,7 @@ abbrev Scope.spec : Prop :=
 axiom Scope.trusted : Scope.spec
 go_spec Scope.trusted
 
-/-- `func Walk(a string, b string) (n string)` (input.go:60), trusted: go2lean did not translate its body. -/
+/-- `func Walk(a string, b string) (n string)` (input.go:59), trusted: go2lean did not translate its body. -/
 opaque Walk (a : GoString) (b : GoString) : GoIO GoString :=
   placeholder "Walk" fun _ => default
 
@@ -83,7 +83,7 @@ abbrev Walk.spec : Prop :=
 axiom Walk.trusted : Walk.spec
 go_spec Walk.trusted
 
-/-- `func Dial(a string) bool` (input.go:73), trusted: go2lean did not translate its body. -/
+/-- `func Dial(a string) bool` (input.go:72), trusted: go2lean did not translate its body. -/
 opaque Dial (a : GoString) : GoIO Bool :=
   placeholder "Dial" fun _ => default
 
@@ -96,7 +96,20 @@ abbrev Dial.spec : Prop :=
 axiom Dial.trusted : Dial.spec
 go_spec Dial.trusted
 
-/-- `func GCM() int` (input.go:79), trusted: go2lean did not translate its body. -/
+/-- `func Funcs(a string, b string) (s string)` (input.go:78), trusted: go2lean did not translate its body. -/
+opaque Funcs (a : GoString) (b : GoString) : GoIO GoString :=
+  placeholder "Funcs" fun _ => default
+
+/-- The contract of `Funcs`. -/
+abbrev Funcs.spec : Prop :=
+  ∀ (a : GoString) (b : GoString),
+    ⦃ fun _ => True ⦄ Funcs a b ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Funcs` is trusted (//lean:trusted). -/
+axiom Funcs.trusted : Funcs.spec
+go_spec Funcs.trusted
+
+/-- `func GCM() int` (input.go:88), trusted: go2lean did not translate its body. -/
 opaque GCM : GoM Int64 :=
   placeholder "GCM" fun _ => default
 
@@ -108,20 +121,20 @@ abbrev GCM.spec : Prop :=
 axiom GCM.trusted : GCM.spec
 go_spec GCM.trusted
 
-/-- `func Text(s string) string` (input.go:87), trusted: go2lean did not translate its body. -/
-opaque Text (s : GoString) : GoIO GoString :=
-  placeholder "Text" fun _ => default
+/-- `func Parses(s string) bool` (input.go:96), trusted: go2lean did not translate its body. -/
+opaque Parses (s : GoString) : GoM Bool :=
+  placeholder "Parses" fun _ => default
 
-/-- The contract of `Text`. -/
-abbrev Text.spec : Prop :=
+/-- The contract of `Parses`. -/
+abbrev Parses.spec : Prop :=
   ∀ (s : GoString),
-    ⦃ fun _ => True ⦄ Text s ⦃ fun _ _ => True ⦄
+    ⦃ True ⦄ Parses s ⦃ fun _ => True ⦄
 
-/-- The contract of `Text` is trusted (//lean:trusted). -/
-axiom Text.trusted : Text.spec
-go_spec Text.trusted
+/-- The contract of `Parses` is trusted (//lean:trusted). -/
+axiom Parses.trusted : Parses.spec
+go_spec Parses.trusted
 
-/-- `func Exported(s string) bool` (input.go:95), trusted: go2lean did not translate its body. -/
+/-- `func Exported(s string) bool` (input.go:100), trusted: go2lean did not translate its body. -/
 opaque Exported (s : GoString) : GoM Bool :=
   placeholder "Exported" fun _ => default
 
