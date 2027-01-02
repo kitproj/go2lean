@@ -2155,6 +2155,9 @@ A mutex has no state in code that is not `//lean:system` (`lean/Go2Lean/Sys.lean
   A contract can relate the result to the fields at the return (`result == s.n` for a getter with `defer s.mu.Unlock()`): the caller sees them, because a later `Lock` makes the struct new again and a read with no lock in between is the same memory in a program with no data race.
   `Unlock`, `RUnlock` and `defer s.mu.Unlock()` do nothing.
 - **What a mutex guards.** go2lean takes a mutex to guard the struct that holds it, and the memory that the fields of the struct reach (a pointer field, a slice, a map).
+  If the struct can reach a `//lean:heap` node, all of the state is unknown after the lock (issue #1922), as after a method of a caller: see "Where the state is unknown".
+  The contract then says nothing of the nodes from before the lock, and the function runs in the heap.
+  The same holds for an acquire of an atomic in such a struct, and for a call of a function of another package that locks, if it gets a value that can reach a node (`lib.Box[*node]`).
   Memory that a mutex in a struct guards and that the struct does not hold (another pointer parameter) is not made new: see `docs/trust.md`.
   A mutex that is not a field of a struct that the function can write (a package-level mutex, a field of a package-level variable, a `*sync.Mutex` variable or field) guards memory that go2lean does not know.
   A package-level variable does not change in the subset, so such a lock is an error only in a function with a parameter that can reach shared memory (a pointer, a slice, a map, an interface; a mutex, an atomic, a `sync.Map`, a pointer or a slice of them, an `io.Writer`, an `io.Reader` and a `time.Time` do not count).
