@@ -650,3 +650,19 @@ func TestDeferredText(t *testing.T) {
 		}
 	}
 }
+
+func TestSliceNil(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "sysslicenil"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 5 {
+		t.Fatalf("got %d systems, want 5", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}

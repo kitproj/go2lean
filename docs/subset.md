@@ -82,6 +82,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `bufio.ScanBytes`, `bufio.ScanLines`, `bufio.ScanRunes`, `bufio.ScanWords` | Direct calls to split functions. The token may share memory with the input, so the same restrictions as for `bytes.Cut` apply. `ScanBytes` and `ScanRunes` require nonempty input or EOF. `ScanRunes` waits for incomplete UTF-8 before EOF and consumes one byte per malformed encoding, returning U+FFFD. `ScanWords` skips leading Unicode whitespace and consumes one delimiter after a word. Before EOF it leaves an unterminated word in the buffer. |
 | `bytes.Cut`, `bytes.CutPrefix`, `bytes.CutSuffix`, `bytes.SplitN`, `bytes.Replace`, `bytes.ReplaceAll`, `bytes.ToValidUTF8`, `bytes.Runes`, `bytes.IndexFunc`, `bytes.LastIndexFunc`, `bytes.ContainsFunc`, `bytes.TrimFunc`, `bytes.TrimLeftFunc`, `bytes.TrimRightFunc`, `bytes.FieldsFunc`, `bytes.Map`, `strings.ContainsFunc` | Lean models (`lean/Go2Lean/Runes.lean`): the `strings` model of the same name on the bytes, with its proved facts. The results of `Cut`, `CutPrefix`, `CutSuffix`, `SplitN` and the `Trim…Func` and `FieldsFunc` functions share memory with the argument, so the rules for `bytes.TrimSpace` below apply to them. |
 | `bytes.Equal`, `bytes.Compare`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Contains`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.Count`, `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split`, `bytes.Fields`, `bytes.Join`, `bytes.Repeat`, `bytes.ToLower`, `bytes.ToUpper`, `bytes.EqualFold` | Lean models with proved specs (`lean/Go2Lean/Bytes.lean`): the models of `strings` on the bytes. See "Shared memory" below. |
+| `fmt.Sprintln(args...)` | Fresh unknown text ending in a newline for a checked slice of arguments. |
 | `fmt.Sprintf`, `fmt.Sprint` | The model knows the text of `%d`, `%v`, `%s`, `%t` and `%%` with integer, `string` and `bool` arguments; other texts are unknown. `fmt.Sprintf(format, args...)` has a new unknown text for each call. See "Errors" below. |
 | `print`, `println` with numbers, strings and bools | The model evaluates the arguments, which can panic. The text goes to the standard error, which is not in the model. |
 | `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf`, `log.Print`, `log.Println`, `log.Printf`, `w.Write(p)`, `io.Copy(w, r)`, `flag.Parse` | Output (`flag.Parse` can also exit: `//lean:may_panic`), as a statement (also `_, _ = …`). The model writes nothing and the proof does not depend on the text. `w.Write(p)`, `io.Copy(w, r)`, `fmt.Fprint`, `fmt.Fprintln` and `fmt.Fprintf` to an opaque writer have results and may panic (`//lean:may_panic`): see "Output is an effect" below. For the others the results (the count and the error) are not available. See "Input, output, exit and mutexes" below. |
@@ -279,7 +280,7 @@ It is an error, as before, if:
 
 A function that a concurrent program can run keeps the rules for concurrent programs, and the body of a `//lean:trusted` function does not change.
 
-These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
+These are not errors: a new value (`make`, a literal, `nil`, `&T{…}`, `[]byte(s)`, the result of a call that gives new memory); a package-level error that nothing can write (`s.err = io.EOF`, or `ErrX` from `errors.New`); a new local that is not read after the store (`p := &N{}; …; u.p = p`), also when the reads are only past a `return` after the store; a store of the old value of the place itself (`u.items = grow(u.items)`, `l.head = l.head.next`); and a swap (`a[i], a[j] = a[j], a[i]`).
 A rotation of three or more elements is not an error either if constants tell their indexes apart (`a[i], a[i+1], a[i+2] = a[i+1], a[i+2], a[i]`).
 If two indexes can be the same, as in `a[i], a[j], a[k] = a[k], a[i], a[j]`, one value can get into two elements, so a later write to one of them is an error.
 A copy of a new pointer into a local is the same:
@@ -760,6 +761,12 @@ A struct with a function in it can be in a slice, in a map value and in another 
 - The zero value of a function field is nil (`none`), and a call of it panics with "call of a nil function", as a call of a nil function panics in Go. `Op{Apply: nil}` is the same. `o.Apply == nil` and `o.Apply != nil` work (issue #241, see "Nil").
 - A method value `x.M` (in a field or anywhere a function value can be) is a function that calls `M` on the value of `x` at the time the method value is made, as in Go. go2lean permits a method of the package with a value receiver.
   A method with a pointer receiver (`c.Inc` with `func (c *Counter) Inc`) is an error: the method can write through the pointer, and the model gives the function a copy.
+  One form works for the callers that have no callback (issue #1935): a function of the package with `if f != nil { f = c.drop }` for its parameter `f`, where the call gives the literal `nil` for `f`.
+  The model then has a copy of the function for these calls, `WithNil` for `With`, where `f` is a variable that is nil and the `if` is not there.
+  The code can assign `f` only in an `if f != nil` with no `else` and no other condition, and cannot take `&f`.
+  The function is not a method, is not variadic and has no `//lean:` lines, and no local variable is used only in such an `if`.
+  A contract for the function itself, or a call with another value for `f`, is still an error.
+  So is a call that gives `nil` for two such parameters: only the first one gets this.
   A method with a value receiver on a pointer (`p.get` with `p *T`) copies `*p` when the method value is made, so it panics there if `p` is nil, as in Go (issue #345).
   If the receiver has slices, maps or pointers in it, the method reads their memory when it is called; so, as for a variable that a function literal uses, the code must not change the variable of `x` after the method value is made, and a use of `x` there counts as a use in a function literal for the checks of copies.
 - A function value that lives on. A function literal or a method value has the values of the variables that it uses when it is made, and Go reads the memory behind them (the elements of a slice, a map, the value that a pointer points to) when it is called.
@@ -888,7 +895,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
   A method with the name of a type of its package (`func (l *List) Iter() Iter`) has a prime too (`List.Iter'`): in `def List.Iter`, Lean reads `Iter` as the function itself.
   A method with a name that go2lean or Lean makes in the namespace of the type has a prime too (issue #107):
-  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
+  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none`, `chainLength_some`, `chainLength_elem` and `chainLength_elem_ptr` of a struct with a pointer to itself or a slice of itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
   In a method of `T` and in `structure T`, Lean reads a name that is also a field or a method of `T` as that field or method, so the name of a type, a function or a variable of the package that is also a field or a method of `T` is the full name there (`Test.Pkg.Pos` for a field `Pos Pos`, `Test.Pkg.Done` for a function `Done` and a method `T.Done`), as is a name that go2lean or Lean makes for `T` (`madenames.chainLength` for a function `chainLength` in a method of a list `Node`).
   The same holds for the name of a struct in the dispatch of an interface (`def Shape.Grow (x : Shape) (a0 : Test.Pkg.Sq)`), where `Sq` is a case of `Shape`.
 - **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
@@ -1312,14 +1319,21 @@ The result has at most that many bytes (`Fmt.bound`), so a contract can bound th
 `fmt.Sprint` is the same (`Fmt.sprintBound`: one more byte for each argument).
 See `examples/text` (`Sprintf`, `Sprint`, `Format`, `SprintAll`) and `examples/httpget`.
 
-The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, which can have a `String` method) or be an `error` (or a value of an error type of the package).
+The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, but for the forms below) or be an `error` (or a value of an error type of the package).
 The model gives each argument as its Go type and its value, so the same arguments give the same text, as in Go.
 A named integer with a translated type can also be formatted with `fmt.Sprintf` and a constant format containing one plain `%d` and literal text, including `%%`.
 The call uses the underlying integer and requires that its method set have no `Format` method.
+In `fmt.Errorf` and `fmt.Sprintf` with a constant format, an argument for a plain `%s`, `%v` or `%q`, also with a width or a flag other than `#`, can have a named type of the package with a `String` method: the model calls the method, as fmt does, and gives fmt the string.
+The method needs a value receiver, and the type no `Error`, `Format` or `GoString` method and no slice, map or pointer.
+It must be pure (see below), and it must not panic, as fmt recovers a panic of `String` and prints it: its contract has no `//lean:may_panic` and no `//lean:requires`, or nothing in its body can panic.
+Another package that calls the function does not see the proofs of this one, so there nothing in the body of `String` may be able to panic.
 An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag.
 Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have.
 `fmt.Sprintf(format, args...)` has an unknown text, which is an input (`GoIO`, `Std.fmtSprintfArgs`): an element can hold a pointer, and the program can write that memory between two calls, so a proof cannot say that two calls give the same text (issue #1630). A proof can use that the text has at most 2^61 bytes, such as for `prefix + fmt.Sprintf(format, args...)`.
-For this form alone, an element can have a `Format` method of the package: see "Format and GoString methods" below.
+`fmt.Sprintln(args...)` also reads a fresh input, with the same bound on the result including its final newline.
+Use the call as a value with a typed slice.
+A standalone call statement and separate arguments are unsupported.
+Both slice forms allow checked `Format` methods of the package (see "Format and GoString methods" below).
 `fmt.Sprint` and `fmt.Errorf` with `args...` are errors.
 
 **Exact text of an error in `fmt.Sprintf`** (issue #640).
@@ -1368,7 +1382,7 @@ For a call with several results as the arguments (`fmt.Println(f())`), each resu
 A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 
-One print accepts a `Format` method of the package: `fmt.Sprintf(format, args...)`, since the model does not know its text (issue #1630, `internal/translate/fmtfree.go`).
+Both `fmt.Sprintf(format, args...)` and `fmt.Sprintln(args...)` accept a `Format` method of the package because the model leaves the formatted bytes unknown (issue #1630, `internal/translate/fmtfree.go`).
 The method must end, and must change nothing but the text, by the rule for a pure `String` or `Error` method below, with these changes:
   - it can call `Flag`, `Width`, `Precision` and `Write` of its `fmt.State`, write to it with `io.WriteString` and `fmt.Fprint*`, and give it to a function or method of the package for a parameter of the type `fmt.State`. Any other use of the state is an error: an assignment, a conversion, a type assertion, a function literal, `go` and `defer`;
   - a switch on the verb counts for each verb by itself, so a method can call itself with another verb (`f.Format(s, 's')` in the case of `'v'`), but not with the same one, directly or not;
@@ -1743,6 +1757,7 @@ These are errors: a recursion through a function value, an interface method, a d
 A function with type parameters can call itself only with the same type parameters (`F(x, n-1)` in `F[T any]`), and not if a constraint has a union; in a cycle of more functions, they have the same type parameters, with the same names and constraints.
 A function literal that calls itself (`var f func(int) int; f = …`) needs the measure in the comment before it (see "Function values").
 A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list, and of one into both children of a tree (`1 + max(Height(t.l), Height(t.r))`): it is the number of nodes.
+The children can be in a slice (`for _, c := range t.kids { s += Sum(c) }`): the default proof knows that each element of `t.kids` has fewer nodes than `t`.
 
 **With `//lean:heap` nodes or package variables that change (issue #1566).** The measure can read them: it is the value at the call.
 A recursion down a tree can use a field of the node, and one along a list can use its length:
@@ -2012,6 +2027,10 @@ These models are in `lean/Go2Lean/Sys.lean`.
     go2lean does not see which entry the function uses.
   - *Once.* A `sync.Once` is a flag in the model.
     `once.Do(f)` runs `f` the first time and sets the flag after it (an in-out call, as for a `strings.Builder`), so it needs a variable or a field of a struct (also through a pointer to the struct: `c.once.Do(f)`), not a `*sync.Once`.
+    `Do` also waits for another goroutine that runs its function in the same `Do`, and then sees what that goroutine wrote, as after a `Lock`.
+    So `c.once.Do(f)` with a `c` that another goroutine can reach makes the struct that holds the `sync.Once` unknown, and the `//lean:heap` nodes that it reaches (issue #1937), and the function that calls it reads an input.
+    A `sync.Once` in a local variable or in a local struct changes nothing else.
+    `defer once.Do(f)` is an error (issue #1952).
     When `f` panics, Go sets the flag, and the model does not (a function that recovers cannot use `sync`).
     `f` is a function value and has its rules (see "Function values"): it uses the variables around it by value, so a function literal that changes one is an error.
 
@@ -2779,7 +2798,12 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
 - any concurrency of the body with the data of another module that go2lean does not find (issue #1183): the model takes it that none changes memory of the caller (an assumption in [trust.md](trust.md)). Examples are an atomic, a lock that is let go of, a hook that the program registered there, and a pipe behind an interface;
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
-  **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
+  **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`internal/translate/samestd.txt` has each function of these packages by name, so one that a new version of Go adds is an input; `math/rand`, `os/exec`, `net/http`, `runtime` are not in it, and some functions of the packages in it are not the same each time, such as `cipher.NewGCMWithRandomNonce`, `context.WithTimeout`, `ast.Inspect` and `Template.DefinedTemplates`, issue #1938), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
+  fmt can print an address in more ways than `%p` (issue #1956), and each one is an input:
+  a pointer inside a value (`[]*T`), also as a `*T` with a `String` method in a field that is not exported, because fmt calls no method there;
+  an error in such a field, or with a verb that does not print its text (`%#v`, `%d`, or a format that is not a constant);
+  a `reflect.Value`; a value of an interface type that is not `error`, also a parameter `x any`; and a template whose data has a pointer, a map, a slice or an interface in it.
+  The results of `fmt.Print`, `Printf` and `Println` are an input if the body uses them, and so is each use of `os.Stdout` and `os.Stderr` (`bufio.NewWriter(os.Stdout)`), because another goroutine can close the file.
   A comparison of two addresses is an input too (#1381), since two pointers to equal values are equal in the model:
   `==`, `!=` or a `switch` of pointers, channels, interfaces or structs that hold one, a map or a `sync.Map` with one in its keys, a generic function or type that can compare one (`slices.Contains`), and `errors.Is`.
   It is no input to compare with nil, with a `//lean:heap` node, or with an error of a package-level variable such as `io.EOF`.
@@ -2977,7 +3001,16 @@ The model of the cache has the types `internal_List` and `internal_Node` and the
 The copy has the marked types, all their methods, and the functions that use a marked type and that the importer calls.
 Each importer has a copy of its own, with its own proofs: the proofs in `internal` say nothing about it.
 
-It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value.
+**A package in the middle** (issue #1902). The package with the nodes can be one step further away: in golang-lru, `Cache` has a `*simplelru.LRU`, and that struct has the nodes of `internal`.
+`simplelru` marks no type of its own.
+Then the importer gets a copy of the struct types of `simplelru` that have a node in them, with their methods and the functions that use them, and of the nodes of `internal`.
+This also works with more than one package in the middle.
+go2lean makes this copy only if the importer needs it: if it uses a generic type or function of the package in the middle, or has the nodes itself too.
+Else its calls run in the state of the package in the middle, and the contracts that are proved there hold.
+The rules below are for the types of the package in the middle too, where "marked" is then a struct type with a node in it.
+Such a copy can also have a function type with no methods, such as `type EvictCallback[K comparable, V any] func(key K, value V)`.
+
+It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value, and neither is a struct with one in it.
 After the copy, go2lean checks that each name and each expression means what it did before.
 
 The node stays an error, with the reason, if
@@ -2994,6 +3027,7 @@ The node stays an error, with the reason, if
 A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
 But only one package of those in its model can have a copy of the nodes of a package.
 With two, a caller could give both the same node, and the model would have two, so that is an error.
+The package in the middle has a copy for its own functions, and that is no error if the checked package has its own copy and calls nothing that runs in the state of the one in the middle.
 
 A `//lean:trusted` function can call code that has no model.
 So if a program with a copy has one, no other package of it can use these nodes, or have a package-level variable that can have one in it (also an `any`, an interface or a function).
@@ -3342,6 +3376,10 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `q := p` copies it, `p == q` compares it (an error if it has a blank field), and it can be a parameter, a result and an element of a channel.
     A struct that has a `sync.Mutex`, a `sync.WaitGroup` or an atomic value, or whose address the program takes (`&c`, a method call, a function literal that uses it), has one cell for each field, as before; a field of it can be a string, an array, a slice or a map.
   - Slices: `append(s, v…)`, `len`, `s[i]`, `s[i] = v`, `s[a:b]`, `make([]T, n)` with a constant `n` (a capacity must be a constant, or `len(x)` for the length 0; a constant of more than 65536 is an error, also for a channel), a literal, `nil`, `slices.Clone` and `for i, v := range s`.
+    A local slice can be compared with `nil` by `==` or `!=` when all its assignments show that an empty value is nil, or all show that it is never nil.
+    For example, a function returning only `nil` or a nonempty literal gives the first case, and `s := make([]int, 0)` gives the second.
+    The comparison still reads a shared variable even when the answer is constant.
+    A field, a slice parameter or a local that can be both nil and allocated empty has no such comparison.
     Maps: `m[k]`, `v, ok := m[k]`, `m[k] = v`, `delete`, `len`, `make`, a literal, `m == nil`, `maps.Clone` and `for k, v := range m`.
     The model of a `range` over a map takes the entries in each order that Go can take, so the number of states grows fast with the entries (three are cheap).
     The body can `delete` from the map, or assign `m[k]` for the key `k` of the loop, and not both; any other change of the map in the body is an error, since Go can give a new entry to the loop or not.

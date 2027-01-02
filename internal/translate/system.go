@@ -2219,7 +2219,11 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 		}
 	case *ast.BinaryExpr:
 		if e.Op == token.EQL || e.Op == token.NEQ {
-			if eq, ok := sf.ptrEq(e.X, e.Y); ok {
+			eq, ok := sf.ptrEq(e.X, e.Y)
+			if !ok {
+				eq, ok = sf.sliceNilEq(e.X, e.Y)
+			}
+			if ok {
 				if e.Op == token.NEQ {
 					return "(.not " + eq + ")"
 				}

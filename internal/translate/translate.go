@@ -169,6 +169,10 @@ type Func struct {
 	// this function is made from, or "" (closurelift.go). The Go package has
 	// no function with this name.
 	Lifted string
+	// NilCopy is the name of the Go function that this function is a copy of,
+	// for the calls with nil for a callback, or "" (nilcallback.go). The Go
+	// package has no function with this name.
+	NilCopy string
 	// Input: the function reads an input and runs in GoIO (see inputs.go):
 	// a run of the model is (F args).run' {}.
 	Input bool
@@ -516,6 +520,18 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A call with nil for a callback has a callee without the code for one (nilcallback.go).
+	var nilCopies map[string]string
+	if !opts.source {
+		if nfiles, nsrcs, copies := expandNilCalls(fset, info, files, srcs); copies != nil {
+			nilInfo := newInfo()
+			nilConf := conf
+			nilConf.DisableUnusedImportCheck = true
+			if nilPkg, err := checkTypes(&nilConf, pkgPath, fset, nfiles, nilInfo, opts.Dir); err == nil {
+				pkg, info, files, srcs, nilCopies = nilPkg, nilInfo, nfiles, nsrcs, copies
+			}
+		}
+	}
 	// Function literals that change the variables around them, and that the
 	// code only calls, become functions (closurelift.go, closurearg.go).
 	pkg, info, files, _, lifted := liftLits(fset, pkg, info, files, srcs, func(files []*ast.File) (*types.Package, *types.Info, error) {
@@ -707,10 +723,11 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		jumps:   jumps,
 		unions:  unions,
 
-		embedLow: embeds,
-		inner:    inner,
-		copies:   copies,
-		asserts:  asserts,
+		nilCopies: nilCopies,
+		embedLow:  embeds,
+		inner:     inner,
+		copies:    copies,
+		asserts:   asserts,
 
 		goVersion: opts.goVersion(),
 		diskFiles: diskFiles,
@@ -744,6 +761,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	// A range over slices.All(s) and the like is the loop over s (seqrange.go).
 	t.rewriteSeqRanges()
 	t.rewriteDepFuncs()
+	t.writeStringArgs()
 	return t, nil
 }
 
@@ -758,6 +776,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	stringArgs []stringArg                // the arguments of fmt that are calls of String (stringarg.go)
 	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
@@ -769,6 +788,7 @@ type translator struct {
 	nilFacts   *nilFacts              // the slices that s == nil has a model for (slicenil.go)
 	comp       map[*types.Func]int    // the strongly connected set of calls of each function (findCycles)
 	lifted     map[string]*liftedFunc // the functions made from function literals (closurelift.go)
+	nilCopies  map[string]string      // the functions made for calls with nil, and their originals (nilcallback.go)
 	jumps      *jumpInfo              // the loops made from labels and goto (jumps.go)
 	fullSlices map[types.Object]bool  // the slices with no room past their length (fullslice.go)
 	readFields map[*types.Var]bool    // the fields with //lean:reads, once computed (readfield.go)
@@ -1045,6 +1065,7 @@ type translator struct {
 	// computed.
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
+	nodeImports  *[]*types.Package // see importsWithNodes
 	methodsNamed map[string][]*types.Func
 	unequalArgs  map[*types.TypeParam]*unequalArg // of unequalArgOf
 	ifaceConvs   map[*types.TypeName][]ifaceConv  // of noCase
@@ -2051,8 +2072,8 @@ func madeName(named *types.Named, name string) bool {
 		switch name {
 		case "anyForm":
 			return true
-		case "chainLength", "chainLength_none", "chainLength_some":
-			return len(selfPointers(named)) > 0
+		case "chainLength", "chainLength_none", "chainLength_some", "chainLength_elem", "chainLength_elem_ptr":
+			return hasLength(named)
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -2495,6 +2516,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkStateSync(funcs)
 	t.checkReadVars(varDecls)
 	t.checkReadKeepers()
+	t.checkStringArgs()
 	vars := t.pkgVars(varDecls, allFuncs, inits)
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
@@ -2704,6 +2726,7 @@ func (t *translator) run() (*Result, error) {
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
 	t.checkUnusedDirectives()
+	t.checkLostLines()
 	t.genText = b.String()
 
 	if len(t.errs) > 0 {
@@ -2801,8 +2824,13 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
 		outer = l.outer
 	}
+	nilCopy := ""
+	if fd.Recv == nil {
+		nilCopy = t.nilCopies[fobj.Name()]
+	}
 	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj, omits: t.omitsField,
-		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
+		NilCopy: nilCopy,
+		InOut:   t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, OnPanic: fn.onPanic, Pos: t.fset.Position(fd.Pos()),
 		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
 }
@@ -3108,7 +3136,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
 	b.WriteString(t.rawFieldFuncs(obj, tparams, s))
-	b.WriteString(t.chainLength(obj, selfPtr, tparams))
+	if heapNamed(obj.Type()) == nil {
+		b.WriteString(t.chainLength(obj, tparams))
+	}
 	return b.String()
 }
 
