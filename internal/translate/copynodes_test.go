@@ -1,6 +1,11 @@
 package translate
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,5 +198,181 @@ func TestCopyNodesTrusted(t *testing.T) {
 				t.Errorf("want %q, got %v", test.want, err)
 			}
 		})
+	}
+}
+
+// An error that a caller gives can write a copied node in its method, so a trusted function that
+// runs it does not keep the nodes (#1885).
+func TestCopyNodesOutsideError(t *testing.T) {
+	t.Parallel()
+	const lib = "package lib\n\n//lean:heap\ntype Node struct {\n\tV    int\n\tNext *Node\n}\n\nfunc New(v int) *Node { return &Node{V: v} }\n"
+	const other = "package other\n\nvar saved error\n\nfunc Keep(e error) { saved = e }\n\nfunc Touch() {\n\tif saved != nil {\n\t\t_ = %s\n\t}\n}\n"
+	const use = "package use\n\nimport (\n\t\"m/lib\"\n\t\"m/other\"\n)\n\n//lean:trusted\n//lean:ensures true\nfunc T() { other.Touch() }\n\n//lean:requires n != nil\n//lean:may_panic\nfunc F(n *lib.Node) int { T(); return n.V }\n"
+	for _, test := range []struct {
+		expr  string
+		keeps bool
+	}{{"saved.Error()", false}, {"saved == nil", true}} {
+		dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "lib/lib.go": lib, "other/other.go": fmt.Sprintf(other, test.expr), "use/use.go": use})
+		res, err := Dir(filepath.Join(dir, "use"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, spec, _ := strings.Cut(res.Gen, "abbrev T.spec ")
+		spec, _, ok := strings.Cut(spec, "axiom T.trusted")
+		if keeps := strings.Contains(spec, "h.heaplib_Node = h0.heaplib_Node"); !ok || keeps != test.keeps {
+			t.Errorf("%s: the contract of T keeps the nodes = %v, want %v:\n%s", test.expr, keeps, test.keeps, spec)
+		}
+	}
+}
+
+// A copy has a longer name than the type, and the scopes of the parameters and of the variables
+// stay (#1892). Else a name in a contract means the declaration around them.
+func TestCopyNodesContractNames(t *testing.T) {
+	t.Parallel()
+	const lib = `package linkedlist_with_a_name_that_is_longer_than_a_line_of_the_code_after_it_and_its_contract
+
+//lean:heap
+type Node struct {
+	Size int
+	Next *Node
+}
+
+//lean:may_panic
+func New() *Node { return &Node{Size: 6} }
+
+//lean:may_panic
+func Last(n *Node, k int) *Node {
+	p := n
+	if k > 0 {
+		var p *Node
+		//lean:invariant p == nil || p.Size == 6
+		//lean:decreases k
+		for k > 0 {
+			p = New()
+			k--
+		}
+		return p
+	}
+	return p
+}
+`
+	const lastName = "linkedlist_with_a_name_that_is_longer_than_a_line_of_the_code_after_it_and_its_contract_Last"
+	const use = `package p
+
+import list "m/linkedlist"
+
+const size = 6
+
+//lean:ensures result != nil && result.Size == size
+func Result(size int) *list.Node { return list.New() }
+
+//lean:ensures result != nil && result.Size == size
+func Named(size int) (result *list.Node) { return list.New() }
+
+//lean:requires size > 0 && n != nil
+//lean:ensures n.Size == size
+func Param(size int, n *list.Node) { n.Size = size }
+
+type T struct{ n *list.Node }
+
+//lean:ensures result == nil || size == 0
+func (t T) Method(size int) *list.Node { return nil }
+
+//lean:may_panic
+func Local(n *list.Node, k int) *list.Node {
+	p := n
+	if k > 0 {
+		var p *list.Node
+		//lean:invariant p == nil || p.Size == size
+		//lean:decreases k
+		for k > 0 {
+			p = list.New()
+			k--
+		}
+		return p
+	}
+	return list.Last(p, k)
+}
+`
+	dir := writeFiles(t, map[string]string{"go.mod": "module m\n\ngo 1.24\n", "linkedlist/l.go": lib, "p/p.go": use})
+	res, err := Dir(filepath.Join(dir, "p"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// part gives the declaration that starts with the text.
+	part := func(start string) string {
+		_, rest, ok := strings.Cut(res.Gen, start)
+		if !ok {
+			t.Fatalf("no %q in the model:\n%s", start, res.Gen)
+		}
+		text, _, _ := strings.Cut(rest, "\n\n")
+		return text
+	}
+	for _, name := range []string{"Result", "Named", "Param", "T.Method"} {
+		if text := part("abbrev " + name + ".spec "); !strings.Contains(text, "size.toInt") || strings.Contains(text, "= 6") {
+			t.Errorf("the contract of %s does not have its parameter: %s", name, text)
+		}
+	}
+	// In the two loops the variable of the block is p_1, and p is the one around it.
+	for _, name := range []string{"Local", lastName} {
+		_, loop, _ := strings.Cut(part("def "+name+" "), "invariant")
+		inv, _, _ := strings.Cut(loop, "decreasing")
+		if !strings.Contains(inv, "p_1") || strings.Contains(strings.ReplaceAll(inv, "p_1", ""), " p ") {
+			t.Errorf("the invariant in %s has another variable: %s", name, inv)
+		}
+	}
+}
+
+// TestNodeCopiesOtherName moves the end of a signature as a copy without keepEnds does, and
+// checks that otherName sees that a name of a contract has another declaration.
+func TestNodeCopiesOtherName(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+
+const size, other = 6, 7
+
+type N int
+
+type A_name_that_is_longer_than_the_body_of_the_function = N
+
+func F(size int) N { return 0 }
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() *types.Package {
+		p, err := new(types.Config).Check("p", fset, []*ast.File{f}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	before, same := check(), check()
+	fd := f.Decls[len(f.Decls)-1].(*ast.FuncDecl)
+	fd.Type.Results.List[0].Type.(*ast.Ident).Name = "A_name_that_is_longer_than_the_body_of_the_function"
+	moved := check()
+
+	copies := &nodeCopies{before: []*types.Package{before}}
+	for _, c := range []struct {
+		name, expr, want string
+		copies           *nodeCopies
+		pkg              *types.Package
+	}{
+		{"moved", "size > 0", "size", copies, moved},
+		{"moved, in a selector", "size.Field > 0", "size", copies, moved},
+		{"moved, a field of that name", "other.size > 0", "", copies, moved},
+		{"moved, another name", "other > 0 && true", "", copies, moved},
+		{"not moved", "size > 0 && other > 0 && true", "", copies, same},
+		{"no copy", "size > 0", "", nil, moved},
+	} {
+		e, err := parser.ParseExpr(c.expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.copies.otherName(c.pkg, e, fd.Body.Rbrace); got != c.want {
+			t.Errorf("%s: otherName(%s) = %q, want %q", c.name, c.expr, got, c.want)
+		}
 	}
 }

@@ -253,7 +253,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 			x := atom(f.value(se.X))
 			if f.pure {
 				lo, _ := f.partBounds(se, x)
-				return val{s: fmt.Sprintf("(%s.at! (%s.toInt + %s.toInt).toNat)", x, lo, atom(f.index(e.Index)))}
+				return val{s: fmt.Sprintf("(%s.at! (%s.toInt + %s.toInt).toNat)", x, typedInt64(lo), typedInt64(atom(f.index(e.Index))))}
 			}
 			return f.withSliceBase(x, func(base string) string {
 				return fmt.Sprintf("%s.get (← %s)", base, f.partIdx(se, base, e.Index))
@@ -277,7 +277,7 @@ func (f *funcCtx) expr(e ast.Expr) val {
 		i := atom(f.index(e.Index))
 		if f.pure {
 			// For an invariant: the loop ends only after the index was in range.
-			return val{s: fmt.Sprintf("(%s.at! %s.toInt.toNat)", a, i)}
+			return val{s: fmt.Sprintf("(%s.at! %s.toInt.toNat)", a, typedInt64(i))}
 		}
 		return val{s: fmt.Sprintf("(← %s.get %s)", a, i)}
 	case *ast.SliceExpr:
@@ -1762,6 +1762,14 @@ func containsTime(ty types.Type, seen map[types.Type]bool) bool {
 		}
 	}
 	return false
+}
+
+// typedInt64 gives s, the text of an Int64, with its type if it is a number: 0.toInt is no Lean.
+func typedInt64(s string) string {
+	if s != "" && strings.Trim(s, "0123456789") == "" {
+		return "(" + s + " : Int64)"
+	}
+	return s
 }
 
 // index translates the index e of a slice element to a GoInt.

@@ -537,6 +537,10 @@ func (sf *sysFunc) invariants() []sysInvariant {
 		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{},
 			Defs:       map[*ast.Ident]types.Object{},
 			Selections: map[*ast.SelectorExpr]*types.Selection{}}
+		if name := t.copies.otherName(t.pkg, e, sf.fd.Body.Rbrace); name != "" {
+			t.errorf(d.pos, "//lean:always: the name %s means something else with the copy of the nodes of another package (issue #1892)", name)
+			continue
+		}
 		// The scope at the end of the body: the variables of its top level.
 		if err := types.CheckExpr(t.fset, t.pkg, sf.fd.Body.Rbrace, e, info); err != nil {
 			msg := err.Error()

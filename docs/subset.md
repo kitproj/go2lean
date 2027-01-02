@@ -1601,6 +1601,10 @@ In Go `i += 2` can wrap, and then the loop may not end: for `i < len(x)` or `i <
 For a constant `e`, and for `i -= 2` with an `e` that is not near the smallest number, `go_verify` proves it.
 For `v /= k`, `c` is a constant that is not negative (and not 0 for `>=`), and `k` is a constant of 2 or more.
 go2lean knows no measure for `i+8 <= len(x)`, `i != e` or `i *= 2`.
+A loop that scans has a measure too: each path of the body that gets to the next pass makes a step, and each other path leaves the loop with `break` or `return` (`if digit(b[i]) { i++; continue }` and then `break`).
+The steps of `i` must all go toward `e`, and a step in an inner loop does not count.
+In place of an index, each path can cut a slice or a string `b`, a variable of the function: `b = b[k:]`, `b = b[x+k:]` or `b = b[:len(b)-k]` with a constant `k` of 1 or more, also in a `for` with no condition.
+The measure is then `len(b)`.
 The condition can also have more parts (`i < e && x[i] != 0`), and the step can be a statement of the body, if the loop has no post statement and its body has no `continue` and no `goto`.
 Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
 Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
@@ -2793,7 +2797,7 @@ So in a function that uses the state, a call that can run such a method makes al
 The function gets no frame, and neither does a function that calls it. It runs with the world of the inputs, as a function that reads an input.
 
 - *Which calls.* A method of such a value (`err.Error()`, `r.Read(b)`), a function of the library that gets one (`io.ReadFull(r, b)`, `errors.Is(err, X)`, `fmt.Errorf("%w", err)`, `fmt.Fprintln(w, …)`), and a function of the program, also a `//lean:trusted` one or one of another package, that does one of these.
-- *Which values.* A parameter or the receiver, a package-level variable that changes, a value from a field of a node, and each value that can have one of these in it: a struct, a slice, a map, a pointer, an `any`, a wrapped error, or the result of a call. A value that the function or the program made is known (`errors.New("a")`, `io.EOF`, `bufio.NewScanner(strings.NewReader(s))`, `os.Stderr`). A value of an interface of the program is known only if no type of the program for it can hold a value of a caller: `type box struct{ e error }` with a method of the interface can. A function value of the program counts too, if it gets such a value as an argument, or if it is a method value or a literal that has one.
+- *Which values.* A parameter or the receiver, a package-level variable that changes (also one of another package, and one that only another package of the module writes), a value from a field of a node, and each value that can have one of these in it: a struct, a slice, a map, a pointer, an `any`, a wrapped error, or the result of a call. A value that the function or the program made is known (`errors.New("a")`, `io.EOF`, `bufio.NewScanner(strings.NewReader(s))`, `os.Stderr`). A value of an interface of the program is known only if no type of the program for it can hold a value of a caller: `type box struct{ e error }` with a method of the interface can. A function value of the program counts too, if it gets such a value as an argument, or if it is a method value or a literal that has one. If code of the program asserts a value to an interface of the program (`err.(interface{ Poke() })`), each value of such an interface can be one of the caller. The same holds for an assertion to a type parameter. So a call of a method of such an interface, and a `range` over one, can run code of the caller, also if the program has a method with that name. A `//lean:trusted` function that can run a method of such a value has no frame: its contract says nothing of the state after it, unless you write it (issue #1885).
 - *What a contract can say.* What the function writes after the call (`count = n`), its results and its arguments. A loop invariant cannot say that the state stays the same if the body has such a call. See `examples/outside`.
 - *Errors.* Such a call in a function literal, a `defer` or a `go` statement, a call that writes a part of the state through an argument (`io.ReadFull(r, buf[:])` for a package-level `buf`), and a read of the state in the same statement (`count + len(err.Error())`), because Go does not say which is first.
 
@@ -3289,7 +3293,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     So a proof covers each text, and a search can report a panic that Go does not have (`if fmt.Sprint(1) != "1" { panic(…) }`).
     In a program with one of these, `==` of structs or arrays with strings in them and a comparison of strings in `//lean:always` are errors.
     A map with strings in its keys is also an error, except for a string key when only errors or the answers to string predicates are unknown.
-    For example, `fmt.Errorf("missing %q", name)` allows a `map[string]int`, but `fmt.Errorf("missing %q", strings.ToLower(name))` builds a string too.
+    A string built as a direct argument of `fmt.Errorf` or `errors.New` can only contribute to the error, so `fmt.Errorf("cycle %s", strings.Join(cycle, " -> "))` allows a `map[string]int`.
+    The check still looks inside that argument for other built strings, as in `fmt.Errorf("%s", strings.ToUpper(m[fmt.Sprint(n)]))`.
+    Storing the built string in a variable first also keeps the restriction.
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
     The argument of `panic` alone does not count as text that the program builds.
     When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
