@@ -70,6 +70,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `strings.Replace`, `strings.ReplaceAll`, `strings.SplitN`, `strings.EqualFold`, `strings.Fields`, `strings.ToValidUTF8`, `strings.Repeat`, `strings.LastIndex`, `strings.IndexByte`, `strings.Count`, `strings.ToUpper`, `strings.Trim`, `strings.TrimLeft`, `strings.TrimRight`, `strconv.FormatInt`, `strconv.FormatUint`, `strconv.ParseBool`, `strconv.FormatBool`, `strconv.Quote`; `[]rune(s)`, `string(runes)`, `string(r)` for a rune | Lean models with proved specs (`lean/Go2Lean/StringsMore.lean`). See "Strings" below. |
 | `strings.NewReplacer` and the method `Replace` of `*strings.Replacer` | A Lean model with proved lemmas (`lean/Go2Lean/Replacer.lean`). See "Strings" below. |
 | `html.EscapeString` | A Lean model with a proved spec (`lean/Go2Lean/Html.lean`). It replaces each original `&`, `'`, `<`, `>` and `"` byte with its Go entity in input order and preserves all other bytes, including invalid UTF-8. The escaped length must fit in a Go string. |
+| `http.Handler`, `http.NotFoundHandler()`, `http.RedirectHandler(url, code)` | A handler that code keeps and never calls, as a router does when it chooses one (`examples/handlers`, issue #1906). It is nil, or a value that the model knows nothing about. Code can give it to a function, keep it in a field, a slice or the values of a map, and compare it with nil. The two functions give a handler that is not nil. An error: a call of `ServeHTTP`, a comparison of two handlers (also inside a struct, and in a contract), a type assertion or a type switch, a handler as an `any` or a map key, and any other value as an `http.Handler`, such as `http.HandlerFunc(f)` or a struct of the package. A `//lean:trusted` function that gets a handler can call it, so the model says nothing of the state of the package after the call. `run-diff` does not run a function with a handler in a parameter or a result. In a `//lean:system` program, a handler has the rules of that section. |
 | `http.CanonicalHeaderKey` | Canonicalizes ASCII header keys and returns the original bytes if any byte is invalid in a header key. A private immutable package variable can use a call with a constant string argument as its initializer. |
 | `strings.IndexRune`, `strings.ContainsRune`, `strings.IndexAny`, `strings.ContainsAny`, `strings.LastIndexAny`, `strings.LastIndexByte`, `strings.Compare`, `strings.Clone`, `strings.CutPrefix`, `strings.CutSuffix`, and the `bytes` functions of the same names that give an index or a `bool` | Lean models with proved bounds (`lean/Go2Lean/Runes.lean`): the runes as `range` decodes them, or from the end as `utf8.DecodeLastRuneInString` does, as in Go. |
 | `strconv.AppendInt`, `strconv.AppendUint`, `strconv.AppendBool` | Lean models (`lean/Go2Lean/Runes.lean`): the `FormatInt`, `FormatUint` or `FormatBool` model, appended to `dst`. They are append functions, as `slices.Insert`: write `b = strconv.AppendInt(b, …)` on a local slice `b`. |
@@ -1786,7 +1787,7 @@ func Collatz(n int) int {
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
   A call of the library is trusted not to wait for a goroutine of the same program that changes this memory ([the assumption](trust.md)).
-  go2lean does not see a wait in another module ([#1183](https://github.com/kitproj/go2lean/issues/1183)), and then a proof can be false.
+  The concurrency of a trusted body with the data of another module is not checked ([the assumption](trust.md)): go2lean finds the plain forms of a wait there, see "A wait in another module" below, and no more.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2625,6 +2626,10 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
   A call of `Error()` of an `error` can run each `Error`, `String`, `GoString` and `Format` of the program, as the error of the library can print a value in it (the `Addr` of a `*net.OpError`, issue #1721).
   The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
+- **A node of another package** (issue #1876).
+  The state of that package is unknown after a body that has a value with such a node (`c.Node().V++`), that goes through one in an embedded field, or that gives the library, or code of another package that can give it to the library, a value that reaches one, also through a field that is not exported.
+  A pointer to a struct with a node in it reaches the node, in the package of the node too: `json.Unmarshal(b, c)` can write `c.L.V` (issue #1895).
+  The same holds for what a function of a third package does with such a node, and for a value in an interface, which can have a node of each package that this one imports.
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
@@ -2745,6 +2750,13 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
   A mutex that is a field of the writer counts as one that guards only the writer.
 
+- **A wait in another module** (issue #1183): that a trusted body hands no memory of the program over through the data of another module is an assumption, whatever form that has ([trust.md](trust.md)).
+  go2lean finds the plain forms, as a help: it reads the functions of other modules that a trusted function calls, and the functions that these call.
+  There it counts a use of a channel, a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, a context, and a package-level variable that holds one of these, if the code did not make it itself.
+  A mutex or an atomic that the program gives to such a function counts too, and so does a function that returns with a lock of its own, such as the `Lock` method of a mutex type of that module.
+  A package-level variable that can hold a function counts if a function value of its package can wait, such as a literal in the first value of the variable, in `init` or in a table.
+  A lock that the function lets go of, a `sync.Once`, a `sync.Map`, a `sync.Pool` and an atomic in the data of the other module do not count: many modules have a cache with one.
+
 **What go2lean does not see, and you must check:**
 
 - a value or a function that the body registers in the library where go2lean does not know the registration: a table of the library that is not in the list of issue #1438 (see "Code in another table of the library"), or a value that `reflect` puts in one.
@@ -2758,7 +2770,7 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
 - a wait in a function of the library for a goroutine of the program that changes the shared memory of the caller: the model takes it that there is none (issue #1183, an assumption in [trust.md](trust.md)). Such a wait can be an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
-- the same wait in a function of another module (issue #1183);
+- any concurrency of the body with the data of another module that go2lean does not find (issue #1183): the model takes it that none changes memory of the caller (an assumption in [trust.md](trust.md)). Examples are an atomic, a lock that is let go of, a hook that the program registered there, and a pipe behind an interface;
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
