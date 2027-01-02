@@ -646,6 +646,8 @@ Supported:
 
 - `reflect.StructTag.Get` and `Lookup` on tag strings
 
+- a function that sets the string fields of a struct that the caller gives as an `any`, through a `reflect.Value` ([docs/subset.md](docs/subset.md#writing-the-value-of-the-caller)): only `Elem`, `NumField`, `Field`, `CanSet`, `CanAddr`, `Kind`, `IsValid` and `SetString`
+
 Still to do:
 
 - more models ([#139](https://github.com/kitproj/go2lean/issues/139), [#60](https://github.com/kitproj/go2lean/issues/60))
@@ -656,7 +658,7 @@ Still to do:
 
 - `io.Reader`/`io.Writer`
 
-- the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, and a `Type` or `Value` supplied by a caller
+- the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, a `Type` or `Value` supplied by a caller, and the other methods that write ([#1910](https://github.com/kitproj/go2lean/issues/1910))
 
 - known cases where a proof can be false:
 
