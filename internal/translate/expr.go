@@ -767,8 +767,8 @@ func (f *funcCtx) binop(op token.Token, x, y ast.Expr, ty types.Type, at ast.Nod
 func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type, at ast.Node) string {
 	t := f.t
 	yt := t.typeOf(y)
-	if !isInteger(yt) || isSigned(yt) && f.pure {
-		return t.unsupported(at, "shift by a signed value that is not a constant")
+	if !isInteger(yt) {
+		return t.unsupported(at, "shift by a value of a type parameter")
 	}
 	w := intBits(ty)
 	lt := t.leanType(ty, at)
@@ -777,6 +777,10 @@ func (f *funcCtx) varShift(op token.Token, xs string, y ast.Expr, ty types.Type,
 		lt = t.leanType(t.substType(ty).Underlying(), at)
 	}
 	ys := f.value(y)
+	if isSigned(yt) && f.pure {
+		// The condition after a loop: Go evaluated it, so the count is not negative.
+		return shiftIf(op, xs, atom(ys)+".toInt.toNat", lt, w, isSigned(ty))
+	}
 	if isSigned(yt) {
 		// Go panics on a negative count.
 		return fmt.Sprintf("((fun x n => %s) %s (← goShiftCount %s.toInt))", shiftIf(op, "x", "n", lt, w, isSigned(ty)), atom(xs), atom(ys))
@@ -1095,20 +1099,15 @@ func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 		}
 		return f.stdCall(s, m, c)
 	}
-	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
-	var targs []ast.Expr
-	switch ix := ast.Unparen(c.Fun).(type) {
-	case *ast.IndexExpr:
-		targs = []ast.Expr{ix.Index}
-	case *ast.IndexListExpr:
-		targs = ix.Indices
-	}
-	if len(targs) > 0 {
-		tps := fn.Type().(*types.Signature).TypeParams()
-		for i, ta := range targs {
-			if tps != nil && i < tps.Len() {
-				s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(t.info.Types[ta].Type, c))
-			}
+	// Each call names its type arguments, also if Go infers them: F(x) → (F (T := Int64) x). A
+	// constant has no type in Lean, so without them F(1) - F(2) would be in Nat (issue #1957).
+	if tps := fn.Type().(*types.Signature).TypeParams(); tps.Len() > 0 {
+		targs := t.info.Instances[calleeIdent(c)].TypeArgs
+		if targs.Len() != tps.Len() {
+			return t.unsupported(c, "a call of a generic function with unknown type arguments")
+		}
+		for i := range tps.Len() {
+			s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(targs.At(i), c))
 		}
 	}
 	s = f.recCall(s, fn)

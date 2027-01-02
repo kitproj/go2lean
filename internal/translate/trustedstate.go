@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"bytes"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -460,9 +461,22 @@ func (t *translator) usesNodes(u *stateUse, p *types.Package) {
 }
 
 // importsWithNodes gives the other packages of the program that have a //lean:heap type and that
-// this one imports, directly or not: a value in an interface can have a node of each.
+// this one imports, directly or not: a value in an interface can have a node of each. It asks for
+// the model only of a package whose source has the directive: the analysis of a dependency must not
+// translate what that imports, which can take minutes and all the memory (issue #1966).
 func (t *translator) importsWithNodes() []*types.Package {
-	return slices.DeleteFunc(slices.Clone(t.programImports()), func(p *types.Package) bool { return len(t.depModelOfPkg(p).marked) == 0 })
+	if t.nodeImports == nil {
+		out := []*types.Package{}
+		for _, p := range t.programImports() {
+			srcs, err := t.opts.readPackage(p.Path())
+			has := func(b []byte) bool { return bytes.Contains(b, []byte("//lean:heap")) }
+			if err == nil && slices.ContainsFunc(slices.Collect(maps.Values(srcs)), has) && len(t.depModelOfPkg(p).marked) > 0 {
+				out = append(out, p)
+			}
+		}
+		t.nodeImports = &out
+	}
+	return slices.Clone(*t.nodeImports)
 }
 
 // depNodesIn gives the other packages of the program whose nodes a value of type ty reaches, also
