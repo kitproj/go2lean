@@ -256,7 +256,7 @@ Still to do:
 
 - embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
-- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader` ([#1840](https://github.com/kitproj/go2lean/issues/1840))
+- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader`
 
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
@@ -277,6 +277,8 @@ Still to do:
   - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+
+  - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
 
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
@@ -352,7 +354,7 @@ Still to do:
 
 Supported:
 
-- pointers with one owner (lists, trees)
+- pointers with one owner (lists, trees), also with any number of children (`kids []*T`, `kids []T`, `kids *[]*T`)
 
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
@@ -444,6 +446,8 @@ Supported:
 
 - `time.Sleep`, and `<-time.After(d)` also in a `select` with no `default`, where each wait can end at any time ([the rules](docs/subset.md#concurrency))
 
+- timers of `time.AfterFunc` with a function literal, and `Stop` and `Reset` as statements: a timer that is set can fire at any time ([the rules](docs/subset.md#concurrency))
+
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
 
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
@@ -456,7 +460,7 @@ Still to do:
 
   - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
-  - timers such as `time.AfterFunc`, `time.NewTimer` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
+  - the results of `Stop` and `Reset` of a timer, `time.NewTimer`, `time.NewTicker` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
   - the other functions of `context` (`WithValue`, `Cause`) and general error values beyond `context` and the checked HTTP lifecycle
 
@@ -663,6 +667,16 @@ Still to do:
 - a package-level variable that holds a function of the package (an error)
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
+
+- known cases where a proof can be false:
+
+  - a `//lean:trusted` function that writes a `//lean:heap` node of another package ([#1876](https://github.com/kitproj/go2lean/issues/1876))
+
+  - a `//lean:trusted` function that runs the `Error` method of an error in a variable of another package, when that method writes a node ([#1885](https://github.com/kitproj/go2lean/issues/1885))
+
+  - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
+
+  - a package-level constant with the name of a parameter, in a contract of a package that uses the `//lean:heap` nodes of another one ([#1892](https://github.com/kitproj/go2lean/issues/1892))
 
 ### Tooling
 

@@ -924,7 +924,7 @@ func (f *funcCtx) heapAssign(l ast.Expr, value string, ind int) bool {
 				t.heapNeeds(x, "a write through a pointer that is not //lean:heap in a //lean:heap node")
 				return true
 			}
-			steps = append(steps, step{kind: 'f', name: leanField(x.Sel.Name)})
+			steps = append(steps, step{kind: 'f', name: x.Sel.Name, owner: t.typeOf(x.X), at: x})
 		case *ast.StarExpr:
 			// *p = v: the whole node.
 		case *ast.IndexExpr:

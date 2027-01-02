@@ -887,6 +887,7 @@ type translator struct {
 	httpErrsChecked    bool           // httpErrChanges has looked at the package
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
 	sysHTTP            sysHTTPProgram // checked local HTTP servers
+	sysTimers          sysTimers      // the timers of time.AfterFunc (sysafterfunc.go)
 	sysDone            bool           // the concurrent program calls the method Done of a context
 	sysByObj           map[types.Object]*ast.FuncDecl
 	sysCells           map[types.Object]bool
@@ -2899,6 +2900,9 @@ func (t *translator) orderStructs(structs []*ast.TypeSpec) []*ast.TypeSpec {
 		}
 		seen[s] = true
 		ast.Inspect(s.Type, func(n ast.Node) bool {
+			if t.omittedField(s, n) {
+				return false // the structure does not name the type of the field
+			}
 			if p, ok := n.(*ast.StarExpr); ok {
 				// Ref T.Tag' does not name the structure T.
 				if tn := heapPtrElem(t.info.TypeOf(p)); tn != nil && heapTagged(tn.Obj()) {
@@ -3008,6 +3012,10 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 			fmt.Fprintf(&b, "  -- The model leaves out the field %s: %s.\n", f.Name(), why)
 			continue
 		}
+		if raw, _ := rawField(obj.Type(), f.Name()); raw {
+			b.WriteString(t.rawFieldDecl(f, s))
+			continue
+		}
 		fmt.Fprintf(&b, "  %s : %s := %s\n", leanField(f.Name()), ty, zero)
 	}
 	// Lean derives Inhabited from the `default` of the field types, which is
@@ -3064,6 +3072,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		}
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
+	b.WriteString(t.rawFieldFuncs(obj, tparams, s))
 	b.WriteString(t.chainLength(obj, selfPtr, tparams))
 	return b.String()
 }

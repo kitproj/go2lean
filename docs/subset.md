@@ -232,6 +232,7 @@ This is so in a function that writes memory behind a slice, a map or a pointer (
 **A node that reaches itself (issue #1877).** In the value model a pointer is the one owner of what it points to, so a node cannot reach itself.
 `b := &T{next: a}; a.next = b` is an error, also if nothing uses `b` later.
 So is each assignment to memory of `a` of a value through which the code can reach `a`: `a.next = f(b)`, `a.next = &T{next: b}`, `a.next = xs[0]`, `*a = *b`.
+So is `copy(a.kids[0].kids, a.kids)`, where a child gets its parent's slice.
 A store of a part that is below `a` is fine (`a.next = b.next.next`, where `b.next` is `a`).
 In an assignment of two or more values, each value counts: `a.next, c.next = c, b`, where `b.next` is `a`, makes a cycle too.
 For nodes with a cycle, mark the type with `//lean:heap`.
@@ -523,10 +524,12 @@ These are errors: `x := m[k]` and then a write through one of `x` and `m[k]` whi
 `m[k] == nil` translates; for a slice in `m` it is an input for an empty slice, as for a slice in a field (issue #948).
 A map of slices or maps in a variable of the package that a function changes is an error; see "Types that contain themselves" below.
 
-**Types that contain themselves.** A slice, an array, a map or a function type that can hold a value of its own type is an error, because Lean cannot define it:
-`type T struct{ kids []T }`, `type L []L`, `type M map[string]M`, `type T struct{ kids map[string][]T }`, `type M map[string]func(M)`.
-A pointer to the struct itself (`next *T`) translates, but a slice or a map of them in the struct (`kids []*T`) does only with `//lean:heap` on `T`: then a pointer is an address, and a node holds no other node.
-So for a tree with any number of children, mark the type.
+**Types that contain themselves.** A field of the struct `T` can be a pointer or a slice of the struct itself: `next *T`, `kids []T`, `kids []*T`, `kids *[]*T`, or a named type of such a slice (`kids edges`, for `type edges []T`).
+Lean permits no `Slice` of a structure in the structure itself, so the model of `T` has the array of the slice, `kids'raw`, and a function `T.kids` that gives the `Slice`. In a contract and in a proof, `t.kids` is the slice, as for other fields.
+`v.sub = append(v.sub, v)` for a struct `v` is an error: the Go compiler (1.24 to 1.27, with optimization) can write `v.sub` before it copies `v`, which is not what the Go specification says. Use `t := v` and then `append(v.sub, t)`.
+Another slice, array, map or function type that can hold a value of its own type is an error, because Lean cannot define it:
+`type L []L`, `type M map[string]M`, `type T struct{ kids map[string]T }`, `type T struct{ kids [][]T }`, `type M map[string]func(M)`.
+In `T` without `//lean:heap` each node has one owner, as with `next *T`. With a second pointer to a node (a parent, or an index of the nodes), or with a map of them, mark `T` with `//lean:heap`: then a pointer is an address, and a node holds no other node.
 A struct with a field of such a type still has a model, without that field: see "A field with no model" below.
 Two structs that name each other (`type list struct{ root *entry }` and `type entry struct{ in *list }`) have no model of the fields of the cycle, also with more structs in it: Lean defines a structure from the ones before it. See "A field with no model" below.
 Mark them with `//lean:heap`, or remove a field of the cycle.
@@ -727,6 +730,7 @@ The error is in the package with the variable and names the place in the other o
 A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
 A node must not go to a place whose type does not name it, such as `h.V = n` for a variable `V any` of a third package, a map or a channel of `any`, or a function that gives the node as an `any` (issue #1775).
 The same holds for a call of the standard library that gets a node and something that other code has, such as `maps.Copy(h.M, m)`.
+An `error`, a `context.Context` or a struct of the standard library is such a place if the code of the package can put a node in one, as in `&http.Server{Handler: s}` for an `s` with a node in a field.
 This holds only if a package that does not import the one with the node uses `reflect` or `unsafe`, as it can then copy the node.
 go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
 
@@ -957,9 +961,9 @@ All other comparisons of addresses of elements are errors.
 
 ## A field with no model
 
-A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a slice of the struct itself, or a field through which two structs contain each other).
+A struct can have a field whose type go2lean has no model for (`w io.Writer` in a struct, a map of the struct itself, or a field through which two structs contain each other).
 The model of the struct then has the other fields (issue #1789).
-The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges []edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
+The type of the field can also be a named type of the package that contains itself (`edges edges`, for `type edges map[string]edge` and a struct `edge` with such a field): the model does not have `edges`, and it has the struct without the field.
 `gen` and `check` name the field that is left out, with the reason, and so does a comment in the model.
 
 The code can read and write the other fields, copy the struct, and make one with a literal that has keys.
@@ -3256,7 +3260,16 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A wait gives no order: `x = 1` in a goroutine and a read of `x` after a `time.Sleep` is a data race, as in Go.
   A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
   go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
-  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.AfterFunc`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+  Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+- **The timers of `time.AfterFunc` in a concurrent program** (issue #710): `t := time.AfterFunc(d, func() { … })`, and `t.Stop()` and `t.Reset(d)` as statements, also `defer t.Stop()`.
+  As for a `time.Sleep`, there is no real time: a timer that is set can fire at any moment, and then the function runs in a goroutine of its own.
+  `Stop` does not wait for a function that has started, and after a `Reset` two runs of the function can overlap, as in Go.
+  So a variable that the function writes needs a lock, a channel or an atomic value, also after a `Stop`.
+  A `*time.Timer` can be a variable, a parameter, a result, a field, an element of a slice or a map, and a value of a channel.
+  `==` is exact, and a call of `Stop` or `Reset` of a nil timer panics.
+  The result of `Stop` and of `Reset` is an error: it can show what another goroutine did, and Go gives no order for that, so the program can have a data race that the model does not show.
+  A program that makes a timer, or calls `Reset`, again and again has no finite number of states.
+  Other errors: a function that is not a function literal (write `func() { f() }`), a timer that `time.AfterFunc` did not make, its `C`, `go t.Stop()`, `t.Stop` as a value, an embedded timer, and a timer in `//lean:always`.
 - Shared memory. A variable that two goroutines can reach is a cell of the state, and each read and each write of it is a step. See `examples/shared` and `examples/twophase`. The variables that are cells:
   - an integer or a boolean with `&x` in the program, used through the pointer (`*p = v`, `*p += 1`, `v := *p`), also as an argument (`go add(&n, &mu)`);
   - an integer or a boolean that a function literal uses, if the program assigns it after its declaration;
