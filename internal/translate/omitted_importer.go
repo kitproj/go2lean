@@ -26,8 +26,14 @@ func (t *translator) checkImporterNodes(nodeVars []*ast.Ident, vars map[types.Ob
 	if len(nodeVars) == 0 {
 		return
 	}
-	for _, dir := range t.importersInModule(false) {
-		at := t.importerShares(dir)
+	// If one gives a node as an any, all code of each is looked at.
+	dirs := t.importersInModule(false)
+	todo := slices.Concat(dirs, dirs)
+	for i, dir := range todo {
+		if i >= len(dirs) && !t.hidden {
+			return
+		}
+		at := t.importerShares(dir, i >= len(dirs))
 		if at == "" {
 			continue
 		}
@@ -52,6 +58,8 @@ type importerLooks struct {
 	// or it would not end.
 	off  bool
 	read map[string]*importerRead
+	// typed has the packages with their types only (typesOfImporter).
+	typed map[string]*importerRead
 	// session has the analysis of the packages below them. It is not the one of the run: there
 	// off is not set.
 	session *Session
@@ -71,6 +79,7 @@ type importerRead struct {
 type importerGraph struct {
 	inModule, unsafe map[string]bool
 	importers        map[string][]string
+	dirs             map[string]string // the directory of each import path
 }
 
 // importerGraphOf gives the graph of the module at root.
@@ -98,7 +107,11 @@ func (t *translator) importerGraphOf(root string) *importerGraph {
 		}
 	})
 	outside := t.outsideFiles(root)
+	g.dirs = map[string]string{}
 	for path, n := range outside.nodes {
+		if n.dir != "" {
+			g.dirs[path] = realPath(n.dir)
+		}
 		if n.asm || slices.ContainsFunc(n.imports, givesUnsafe) {
 			if n.dir != "" {
 				path = realPath(n.dir)
@@ -132,17 +145,38 @@ func (t *translator) importersInModule(text bool) []string {
 	}
 	g, own := t.importerGraphOf(root), realPath(t.opts.Dir)
 	makers := map[string]bool{}
-	if text && g.unsafe != nil {
-		makers = reachNodes(t.textMakersIn(g, own), g.importers)
+	if text {
+		makers = t.textMakersOf(g)
 	}
 	var out []string
 	for dir := range reachNodes(map[string]bool{own: true}, g.importers) {
-		if dir != own && g.inModule[dir] && (!text || g.unsafe == nil || makers[dir]) {
+		if dir != own && g.inModule[dir] && (!text || makers[dir]) {
 			out = append(out, dir)
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// textMakersOf gives the packages that can get a string that shares memory, also through a package
+// that they import, or those in the module if go2lean does not know.
+func (t *translator) textMakersOf(g *importerGraph) map[string]bool {
+	if g.unsafe == nil {
+		return g.inModule
+	}
+	return reachNodes(t.textMakersIn(g, realPath(t.opts.Dir)), g.importers)
+}
+
+// textMade tells if a package of the module, other than this one, can get such a string.
+func (t *translator) textMade() bool {
+	g := t.importerGraphOf(moduleRoot(t.opts.Dir))
+	own := realPath(t.opts.Dir)
+	for dir := range t.textMakersOf(g) {
+		if dir != own && g.inModule[dir] {
+			return true
+		}
+	}
+	return false
 }
 
 // textMakersIn gives the packages of g.unsafe without this one and those below it that give no
@@ -245,16 +279,27 @@ func (t *translator) lookAtImporter(dir string) (it *translator, name, why strin
 
 // importerShares says where the package in dir gives a node of this package memory that is not
 // new, or gives "".
-func (t *translator) importerShares(dir string) string {
+func (t *translator) importerShares(dir string, hidden bool) string {
 	it, name, why := t.lookAtImporter(dir)
 	if it == nil {
 		return why
 	}
 	path := t.opts.sourcePkgPath
-	marked := it.marked
+	marked, boxes := it.marked, it.boxes
 	it.markNodesOf(t.pkg, path)
-	defer func() { it.marked = marked }()
+	it.boxes = nil
+	if hidden { // each can have the node that a function gives with no name of its type
+		it.boxes = &nodeBoxes{errors: true, contexts: true, allStd: true}
+	}
+	defer func() { it.marked, it.boxes = marked, boxes }()
 	at, todo, seen := "", []*ast.FuncDecl{it.initCode()}, map[*ast.FuncDecl]bool{}
+	hides := t.copiesElsewhere()
+	what := func(fd *ast.FuncDecl) string {
+		if fd == it.initValues {
+			return "the initial value"
+		}
+		return fd.Name.Name
+	}
 	it.eachFunc(func(fd *ast.FuncDecl, _ *types.Func) {
 		if fd.Body != nil && (it.namesNodeOf(fd.Body, path) || it.namesReflect(fd.Body)) {
 			todo = append(todo, fd)
@@ -274,13 +319,27 @@ func (t *translator) importerShares(dir string) string {
 			}
 		})
 		if n != nil {
-			what := fd.Name.Name
-			if fd == it.initValues {
-				what = "the initial value"
+			at = what(fd) + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", gives a slice, a map or the address of a place of a node a second name"
+			continue
+		}
+		if hides {
+			n, result := it.hidesNode(fd)
+			if t.hidden = t.hidden || result; n != nil {
+				at = what(fd) + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", gives a node to code that can copy it with no name of its type (issue #1775)"
 			}
-			at = what + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", gives a slice, a map or the address of a place of a node a second name"
 		}
 	}
+	if at != "" || !hides || !hidden {
+		return at
+	}
+	// A function gives a node as an any, so each other one can have it.
+	look := func(fd *ast.FuncDecl, _ *types.Func) {
+		if n, _ := it.hidesNode(fd); n != nil && at == "" {
+			at = what(fd) + " at " + it.filePos(n.Pos()) + ", in the package in " + name + ", can give a node to code that can copy it with no name of its type (issue #1775)"
+		}
+	}
+	it.eachFunc(look)
+	look(it.initCode(), nil)
 	return at
 }
 
@@ -371,6 +430,33 @@ func (t *translator) importerTexts() string {
 			return "the package in " + name + ", which imports this one, can give it a value with the method " + m + ", which makes such a string"
 		}
 	}
+	return t.importerPulls()
+}
+
+// importerPulls says where a package of the module that imports this one can get such a string from
+// a third package, which another one gave it, and give it to this one, or gives "" (issue #1775).
+func (t *translator) importerPulls() string {
+	for _, dir := range t.importersInModule(false) {
+		if !t.textMade() {
+			return ""
+		}
+		it, name, why := t.lookAtImporter(dir)
+		if it == nil {
+			if why != "" {
+				return why
+			}
+			continue
+		}
+		if !it.givesTextTo(t.opts.sourcePkgPath, holdsText) {
+			continue
+		}
+		at := it.namesText(func(p *types.Package) bool {
+			return p.Path() != t.opts.sourcePkgPath && t.textIn(p, it)
+		}, func(o types.Object) bool { return t.stdTextPut(stdKey(o)) != "" })
+		if at != nil {
+			return "the package in " + name + ", which imports this one, can get such a string from another package at " + it.filePos(at.Pos())
+		}
+	}
 	return ""
 }
 
@@ -413,17 +499,29 @@ func (t *translator) givesTextTo(path string, holds func(types.Type) bool) bool 
 		}
 		return to[p]
 	}
-	for _, o := range t.usesInCode() {
+	found := false
+	t.eachUse(func(stack []ast.Node, id *ast.Ident, o types.Object) {
+		if found {
+			return
+		}
 		switch o := o.(type) {
 		case *types.Var:
-			if takes(o.Pkg()) && holds(o.Type()) {
-				return true
-			}
+			found = takes(o.Pkg()) && holds(o.Type())
 		case *types.Func:
-			if takes(o.Pkg()) && holds(o.Signature().Params()) {
-				return true
+			if !takes(o.Pkg()) {
+				return
+			}
+			if holds(o.Signature().Params()) {
+				found = true
+				return
+			}
+			// A result can be a place for the string: *h.P() = s, h.L()[0] = s.
+			if c := calledIn(stack, id); c != nil {
+				found = t.opensPlace(stack[:len(stack)-callDepth(stack, c)], c, true)
+			} else {
+				found = openPlace(o.Signature().Results(), true)
 			}
 		}
-	}
-	return false
+	})
+	return found
 }

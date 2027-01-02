@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"sync"
 )
 
 // checkOmittedStorage checks uses outside the proof's dependency graph.
@@ -54,11 +55,17 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 		}
 	}
 	t.checkOmittedText(decls)
+	hides := sync.OnceValue(t.copiesElsewhere)
 	lookNodes := func(fd *ast.FuncDecl, name string) {
 		if len(nodeVars) == 0 {
 			return
 		}
-		at := t.sharedNode(fd, "", func(*types.Func) {})
+		at, gives := t.sharedNode(fd, "", func(*types.Func) {}), "gives a slice, a map or the address of a place of a node a second name, and the model, which leaves that code out, would not see a change through the other name (issue #1434)"
+		if at == nil && hides() {
+			n, result := t.hidesNode(fd)
+			t.hidden = t.hidden || result
+			at, gives = n, "gives a node to code that can copy it with no name of its type, and the model would not see that the copy has the same memory (issue #1775)"
+		}
 		if at == nil {
 			return
 		}
@@ -68,7 +75,7 @@ func (t *translator) checkOmittedStorage(decls []*ast.GenDecl, allFuncs, sequent
 				continue
 			}
 			what := "the package-level variable " + id.Name + ", which can reach a //lean:heap node that shares memory with other code"
-			t.unsupportedFix(vs, what, what+": "+name+" at "+t.filePos(at.Pos())+" gives a slice, a map or the address of a place of a node a second name, and the model, which leaves that code out, would not see a change through the other name (issue #1434)",
+			t.unsupportedFix(vs, what, what+": "+name+" at "+t.filePos(at.Pos())+" "+gives,
 				"Give the node a copy: slices.Clone(x) or maps.Clone(x).")
 			t.stateRejected[vs] = true
 		}

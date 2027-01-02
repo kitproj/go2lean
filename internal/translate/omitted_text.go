@@ -20,6 +20,7 @@ import (
 type textMakers struct {
 	gives map[*types.Func]bool
 	lost  ast.Node
+	got   bool // lost gets the string from another package (namesLost)
 }
 
 // sharedTexts follows each string that the package makes with unsafe.
@@ -68,6 +69,7 @@ func (t *translator) sharedTexts() *textMakers {
 	look(t.initCode(), nil) // it can call a function that gives one
 	if m.lost == nil {
 		m.lost = t.namesLost()
+		m.got = m.lost != nil
 	}
 	return m
 }
@@ -77,14 +79,22 @@ func (t *translator) sharedTexts() *textMakers {
 // dep.Cur. It is nil if there is none. A recover can get one from each package below this one, as
 // a panic goes through the functions of the packages between.
 func (t *translator) namesLost() (at ast.Node) {
+	return t.namesText(func(p *types.Package) bool {
+		d := t.depFactsOf(p)
+		return d.givesText == nil || d.losesText || t.textIn(p, t)
+	}, func(o types.Object) bool { return t.stdTextPut(stdKey(o)) != "" })
+}
+
+// namesText is namesLost for the packages that lost tells, and for the objects of stdHasText that
+// std tells.
+func (t *translator) namesText(lost func(*types.Package) bool, std func(types.Object) bool) (at ast.Node) {
 	loses := map[*types.Package]bool{}
 	from := func(p *types.Package) bool {
 		if p == nil || p == t.pkg || !t.isDep(p) && !t.otherModule(p) {
 			return false
 		}
 		if _, ok := loses[p]; !ok {
-			d := t.depFactsOf(p)
-			loses[p] = d.givesText == nil || d.losesText
+			loses[p] = lost(p)
 		}
 		return loses[p]
 	}
@@ -96,6 +106,10 @@ func (t *translator) namesLost() (at ast.Node) {
 			id, ok := n.(*ast.Ident)
 			if !ok || at != nil {
 				return at == nil
+			}
+			if o := t.info.Uses[id]; stdHasText(o) && std(o) {
+				at = id
+				return false
 			}
 			switch o := t.info.Uses[id].(type) {
 			case *types.Builtin:
@@ -195,6 +209,9 @@ func (t *translator) checkOmittedText(decls []*ast.GenDecl) {
 				where := ""
 				if at := t.sharedTexts().lost; at != nil {
 					where = "the code at " + t.filePos(at.Pos()) + " makes such a string with unsafe or in assembly, and go2lean does not see that it stays out of the variable"
+					if t.sharedTexts().got {
+						where = "the code at " + t.filePos(at.Pos()) + " can get such a string from another package, which makes it or got it from a third one, and go2lean does not see that it stays out of the variable"
+					}
 				} else if at := t.importerTexts(); at != "" {
 					where = at + " (issue #1532)"
 				} else {

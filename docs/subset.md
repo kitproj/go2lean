@@ -708,6 +708,7 @@ The same holds if another package of the program loses one, and code that is lef
 A call through an interface counts as a call of each method with that name in the program, also of a type that another package does not export, and `Method`, `MethodByName` and `Methods` of package `reflect` as a use of every method (issue #1794).
 An initial value counts as such code (`var s = unsafe.String(&b[0], 1)`, issue #1752).
 A package of the module that has a method that gives such a string must not call something of this one that takes an interface, which can run the method.
+If code that is left out takes a string from a third package (`last = h.Get()`), the packages of the module that import that one, or a package that it imports, must not put such a string in it (issue #1775).
 Accepted: a string that the code only reads (`strconv.Atoi(unsafe.String(&b[0], len(b)))`), and a string of a new slice that stays in the function.
 Else make a new string: `string(b)`, `strings.Clone(s)`.
 
@@ -731,6 +732,10 @@ The same rule holds for each package of the module that imports the one with the
 after `k.Set(&k.Node{B: b})`, a call `k.F(b)` gives the package the same memory twice, and no contract of `k` holds for it.
 The error is in the package with the variable and names the place in the other one.
 A helper of the other package that gets the node in a type parameter or an `any` has the check too (`func clone[T any](p *T) *T`).
+A node must not go to a place whose type does not name it, such as `h.V = n` for a variable `V any` of a third package, a map or a channel of `any`, or a function that gives the node as an `any` (issue #1775).
+The same holds for a call of the standard library that gets a node and something that other code has, such as `maps.Copy(h.M, m)`.
+An `error`, a `context.Context` or a struct of the standard library is such a place if the code of the package can put a node in one, as in `&http.Server{Handler: s}` for an `s` with a node in a field.
+This holds only if a package that does not import the one with the node uses `reflect` or `unsafe`, as it can then copy the node.
 go2lean does not look at test files, and does not see a caller out of the module: see `docs/trust.md` for what such a caller must ensure.
 
 **A node with two types (issue #1730).**

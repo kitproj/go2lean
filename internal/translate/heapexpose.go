@@ -752,17 +752,8 @@ func (t *translator) carriesNode(ty types.Type) (found bool) {
 	return found
 }
 
-// errorHasNode tells if a type of an error in the package has a pointer to a node.
-func (t *translator) errorHasNode() (found bool) {
-	for _, o := range t.info.Defs {
-		if tn, ok := o.(*types.TypeName); ok && !found && !types.IsInterface(tn.Type()) && t.isErrorType(tn.Type()) {
-			typesIn(tn.Type(), func(ty types.Type) {
-				found = found || t.nodePtr(ty) || types.IsInterface(ty) && !isError(ty)
-			})
-		}
-	}
-	return found
-}
+// errorHasNode tells if an error that the code of the package has can have a pointer to a node.
+func (t *translator) errorHasNode() bool { return t.nodeBoxes().errors }
 
 // nodeStruct tells if ty is the type of a node, or can be converted to one.
 func (t *translator) nodeStruct(ty types.Type) bool {
