@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The libraries below are in the 19, and we have 11 of 20: `golang-lru` does not count yet, as its proof is only for the package `simplelru`. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem. Kit's HTTP server has [such a search](corpus/kit/README.md) now, for one small driver; Kit isn't done.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The libraries below are in the 19, and we have 11 of 20: `golang-lru` doesn't count yet, as its proof is only for the package `simplelru` and not for the cache that people use, which has a lock. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem. Kit's HTTP server has [such a search](corpus/kit/README.md) now, for one small driver; Kit isn't done.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -156,7 +156,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Core language](#core-language) | `█████████░` 90% | 90% |
 | [Errors](#errors) | `█████████░` 90% | 90% |
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
-| [Pointers and shared state](#pointers-and-shared-state) | `██░░░░░░░░` 22% | 80% |
+| [Pointers and shared state](#pointers-and-shared-state) | `██░░░░░░░░` 22% | 44% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
 | [Standard library](#standard-library) | `██████░░░░` [64.45%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
@@ -173,9 +173,9 @@ For the Multi-package programs bar: 13 of the same 25 modules have functions tha
 For the Pointers and shared state bar: 1,026 of the 4,578 functions with a pointer, a slice or a map are in the model (22.4%, in the same 25 modules, counted on 2 January 2027 with #1900). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,603 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
-- **The next step is 2,000 functions.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone.
+- **The target for GA is 2,000 functions, 44%.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone. At 44%, more than half of these functions still have no model, so GA does not mean that go2lean handles any code with pointers.
 - **Nothing may get lost.** At commit a6b0ce7 the count was 486, and we keep each of these functions, unless we refuse one on purpose to fix a wrong translation. That happened to one of them, `LruList.Back` of `golang-lru` ([#1810](https://github.com/kitproj/go2lean/issues/1810)).
-- **What changed on 1 January 2027:** the bar was an estimate of 60%, and the goal was 80% of the functions that only this area can stop. That share reached 90% with most of the work still to do, because a function leaves it when something else stops it too. So the bar is now the count, and the share is no goal any more. go2lean translates no less than before. Whether 80% stays the target for GA, now that it is a part of all 4,578 functions, [is still open](https://github.com/kitproj/go2lean/issues/1602).
+- **What changed on 1 and 2 January 2027:** the bar was an estimate of 60%, and the goal was 80% of the functions that only this area can stop. That share reached 90% with most of the work still to do, because a function leaves it when something else stops it too. So the bar is now the count, and the share is no goal any more. The target went from 80% to 44% for the same reason: the two numbers don't count the same thing, and 80% of the old share was already reached. go2lean translates no less than before.
 
 Nothing measures the other bars.
 
@@ -277,7 +277,7 @@ Still to do:
 
   - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
 
-  - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+  - a `//lean:trusted` function that waits in the standard library, or through the data of another module, while another goroutine changes memory that its caller reads ([an assumption](docs/trust.md))
 
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
@@ -382,6 +382,8 @@ Supported:
 - maps of slices and maps of maps
 
 - heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
+
+- a default proof for the elements of a slice literal and of a table (`days[m-1]`, for `var days = [...]int{31, 28, …}`) with up to 64 elements
 
 - two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
 
@@ -569,7 +571,7 @@ Supported:
 
 - `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`)
 
-- `html.EscapeString`, `http.CanonicalHeaderKey`
+- `html.EscapeString`, `http.CanonicalHeaderKey`, and an `http.Handler` that code keeps and never calls
 
 - `strings` and `bytes` rune searches (`IndexRune`, `IndexAny`, `LastIndexAny`)
 
