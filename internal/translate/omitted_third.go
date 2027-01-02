@@ -662,7 +662,7 @@ func (t *translator) hidesNode(fd *ast.FuncDecl) (at ast.Node, result bool) {
 	b := t.newBodyFlow(fd)
 	// into records the store of the value e, or of the value i of a call, in a place of type ty.
 	into := func(ty types.Type, e ast.Expr, i int) {
-		if at == nil && t.hidesNodeIn(ty) && t.givesNode(b, e, i) {
+		if at == nil && t.hidesNodeIn(ty) && t.givesNode(e, i) {
 			at = e
 		}
 	}
@@ -701,7 +701,7 @@ func (t *translator) hidesNode(fd *ast.FuncDecl) (at ast.Node, result bool) {
 			}
 			for i := range sig.Results().Len() {
 				if len(n.Results) == sig.Results().Len() {
-					result = result || t.hidesNodeIn(sig.Results().At(i).Type()) && t.givesNode(b, n.Results[i], 0)
+					result = result || t.hidesNodeIn(sig.Results().At(i).Type()) && t.givesNode(n.Results[i], 0)
 				} else {
 					result = result || t.hidesNodeIn(sig.Results().At(i).Type())
 				}
@@ -993,22 +993,245 @@ func stdHolds(n *types.Named) bool {
 	return false
 }
 
+// nodeBoxes has the types with no name of a node in which the code of a package puts one. Most errors,
+// contexts and values of the standard library have none, so each such type counts only if the code can
+// make one that does: struct{ error; N any }{nil, n}, &http.Server{Handler: h{n}}.
+type nodeBoxes struct {
+	errors, contexts bool
+	std              map[*types.TypeName]bool
+	allStd           bool         // each struct of the library
+	unnamed          []types.Type // struct types with no name, which a struct of the library can have too
+}
+
+// nodeBoxes finds them. It looks at each type that the code uses, also one with no name, and for the
+// errors at the types that its imports declare. What the code of an import does is not here: if it
+// knows the node, it gives a hidden result (hidesNode), and else it got the node in an any.
+func (t *translator) nodeBoxes() *nodeBoxes {
+	if t.boxes != nil {
+		return t.boxes
+	}
+	x := &nodeBoxes{std: map[*types.TypeName]bool{}}
+	t.boxes = x
+	var errs, ctxs, structs []types.Type
+	seen := map[types.Type]bool{}
+	look := func(ty types.Type, ctx bool) {
+		if p, ok := types.Unalias(ty).(*types.Pointer); ok {
+			ty = p.Elem()
+		}
+		if ty == nil || seen[ty] || types.IsInterface(ty) {
+			return
+		}
+		seen[ty] = true
+		if _, ok := types.Unalias(ty).(*types.Struct); ok {
+			structs = append(structs, ty)
+		}
+		if t.isErrorType(ty) {
+			errs = append(errs, ty)
+		}
+		if ctx && hasEach(ty, t.pkg, "Deadline", "Value") {
+			ctxs = append(ctxs, ty)
+		}
+	}
+	for _, o := range t.info.Defs {
+		if tn, ok := o.(*types.TypeName); ok {
+			look(tn.Type(), true)
+		}
+	}
+	for _, tv := range t.info.Types {
+		look(tv.Type, true)
+	}
+	for _, p := range t.importsOf(t.pkg) {
+		for _, n := range p.Scope().Names() {
+			if tn, ok := p.Scope().Lookup(n).(*types.TypeName); ok {
+				look(tn.Type(), false)
+			}
+		}
+	}
+	has := func(ty types.Type) bool {
+		ptr := types.NewPointer(ty)
+		return t.nodePtr(ptr) || t.nodeTypes(ty, true) || t.methodGivesNode(ptr)
+	}
+	// One can have another.
+	for n := -1; n != x.size(); {
+		n = x.size()
+		x.errors = x.errors || slices.ContainsFunc(errs, has)
+		x.contexts = x.contexts || slices.ContainsFunc(ctxs, has)
+		structs = slices.DeleteFunc(structs, func(ty types.Type) bool {
+			if has(ty) {
+				x.unnamed = append(x.unnamed, ty)
+				return true
+			}
+			return false
+		})
+		for _, f := range t.files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				t.boxedAt(n, x)
+				return true
+			})
+		}
+	}
+	return x
+}
+
+func (x *nodeBoxes) size() int {
+	n := len(x.std) + len(x.unnamed)
+	for _, b := range []bool{x.errors, x.contexts} {
+		if b {
+			n++
+		}
+	}
+	return n
+}
+
+// boxedAt adds to x the types of the standard library that get a node at n: in a literal, a field or
+// a call.
+func (t *translator) boxedAt(n ast.Node, x *nodeBoxes) {
+	box := func(ty types.Type) {
+		if n := stdStruct(ty); n != nil && stdTakesAny(n) {
+			x.std[n.Obj()] = true
+		}
+	}
+	// into is for the store of the value e, or of the value i of a call, in the place l. With no value it
+	// is for an address of l, or for a range.
+	into := func(l, e ast.Expr, i int) {
+		store := func(ty types.Type) {
+			if n := stdStruct(ty); n != nil && !x.std[n.Obj()] && t.hidesNodeIn(t.typeOf(l)) && (e == nil || t.givesNode(e, i)) {
+				box(n)
+			}
+		}
+		for p := l; p != nil; {
+			switch q := ast.Unparen(p).(type) {
+			case *ast.SelectorExpr:
+				p = q.X
+				// The field can be one of an embedded struct of the library.
+				if sel := t.info.Selections[q]; sel != nil && sel.Kind() == types.FieldVal {
+					ty := sel.Recv()
+					for _, j := range sel.Index()[:len(sel.Index())-1] {
+						if p, ok := ty.Underlying().(*types.Pointer); ok {
+							ty = p.Elem()
+						}
+						if u, ok := ty.Underlying().(*types.Struct); ok {
+							ty = u.Field(j).Type()
+							store(ty)
+						}
+					}
+				}
+			case *ast.IndexExpr:
+				p = q.X
+			case *ast.StarExpr:
+				p = q.X
+			default:
+				return
+			}
+			store(t.typeOf(p))
+		}
+	}
+	switch n := n.(type) {
+	case *ast.CompositeLit:
+		if s := stdStruct(t.typeOf(n)); s != nil && !x.std[s.Obj()] && slices.ContainsFunc(n.Elts, func(e ast.Expr) bool {
+			if kv, ok := e.(*ast.KeyValueExpr); ok {
+				e = kv.Value
+			}
+			return t.givesNode(e, 0)
+		}) {
+			box(s)
+		}
+	case *ast.AssignStmt:
+		for i, l := range n.Lhs {
+			if len(n.Lhs) == len(n.Rhs) {
+				into(l, n.Rhs[i], 0)
+			} else {
+				into(l, n.Rhs[0], i)
+			}
+		}
+	case *ast.RangeStmt:
+		for _, l := range []ast.Expr{n.Key, n.Value} {
+			if l != nil {
+				into(l, nil, 0)
+			}
+		}
+	case *ast.UnaryExpr:
+		if n.Op == token.AND {
+			into(n.X, nil, 0)
+		}
+	case *ast.CallExpr:
+		if t.info.Types[n.Fun].IsType() {
+			if t.givesNode(n.Args[0], 0) {
+				box(t.typeOf(n))
+			}
+			return
+		}
+		fn := t.callee(n)
+		if fn == nil || fn.Pkg() == nil || !t.isStd(fn) || fn.Signature().Recv() != nil && stdOnlyReads(fn) || !slices.ContainsFunc(n.Args, func(a ast.Expr) bool { return t.givesNode(a, 0) }) {
+			return
+		}
+		box(recvTypeOf(fn))
+		for v := range fn.Signature().Results().Variables() {
+			box(v.Type())
+			x.contexts = x.contexts || isContext(v.Type())
+		}
+	}
+}
+
+// stdStruct gives the struct type of the standard library that ty is or points to, or nil.
+func stdStruct(ty types.Type) *types.Named {
+	if ty == nil {
+		return nil
+	}
+	n := namedOf(ty)
+	if n == nil || n.Obj().Pkg() == nil || !isStdPath(n.Obj().Pkg().Path()) {
+		return nil
+	}
+	if _, ok := n.Underlying().(*types.Struct); !ok {
+		return nil
+	}
+	return n
+}
+
+// stdHasNode tells if the code can put a node in a value of the struct type n of the library, or in one
+// that it has.
+func (t *translator) stdHasNode(n *types.Named) (found bool) {
+	x := t.nodeBoxes()
+	if x.allStd {
+		return stdTakesAny(n)
+	}
+	if len(x.std)+len(x.unnamed) > 0 {
+		typesIn(n, func(ty types.Type) {
+			m, ok := ty.(*types.Named)
+			found = found || ok && (x.std[m.Obj()] || slices.ContainsFunc(x.unnamed, func(u types.Type) bool { return types.Identical(u, m.Underlying()) }))
+		})
+	}
+	return found
+}
+
+// hasEach tells if ty or a pointer to it has the methods.
+func hasEach(ty types.Type, pkg *types.Package, names ...string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		o, _, _ := types.LookupFieldOrMethod(types.NewPointer(ty), true, pkg, name)
+		_, ok := o.(*types.Func)
+		return !ok
+	})
+}
+
 // hidesNodeIn tells if a place of type ty can have a node that the type does not name.
 func (t *translator) hidesNodeIn(ty types.Type) bool {
 	return t.nodeTypes(ty, false)
 }
 
 // nodeTypes tells if a value of type ty can have a node in an interface, a function or an
-// unsafe.Pointer, or, if named is true, in a pointer to a node too. Of the types of the standard
-// library only those of stdHolds count.
+// unsafe.Pointer, or, if named is true, in a pointer to a node too. An error, a context and a struct of
+// the standard library can only if the code puts one there (nodeBoxes), but for the types of stdHolds.
 func (t *translator) nodeTypes(ty types.Type, named bool) bool {
 	seen := map[types.Type]bool{}
 	var look func(ty types.Type) bool
 	look = func(ty types.Type) bool {
-		if ty = types.Unalias(ty); ty == nil || seen[ty] || isContext(ty) {
+		if ty = types.Unalias(ty); ty == nil || seen[ty] {
 			return false
 		}
 		seen[ty] = true
+		if isContext(ty) {
+			return t.nodeBoxes().contexts
+		}
 		if t.nodePtr(ty) && !isTypeParam(ty) {
 			return named
 		}
@@ -1019,8 +1242,8 @@ func (t *translator) nodeTypes(ty types.Type, named bool) bool {
 			if args := n.TypeArgs(); args != nil {
 				return slices.ContainsFunc(slices.Collect(args.Types()), look)
 			}
-			if _, isFunc := ty.Underlying().(*types.Signature); !isFunc {
-				return false
+			if _, ok := ty.Underlying().(*types.Struct); ok {
+				return t.stdHasNode(n)
 			}
 		}
 		if isTypeParam(ty) {
@@ -1061,7 +1284,7 @@ func (t *translator) nodeTypes(ty types.Type, named bool) bool {
 
 // givesNode tells if the value of e, or the value i if e is a call with more than one, can have a node
 // in it, or a method or a function that gives one.
-func (t *translator) givesNode(b *bodyFlow, e ast.Expr, i int) bool {
+func (t *translator) givesNode(e ast.Expr, i int) bool {
 	e = ast.Unparen(e)
 	if tv := t.info.Types[e]; isNil(t.info, e) || tv.Value != nil {
 		return false
@@ -1079,25 +1302,25 @@ func (t *translator) givesNode(b *bodyFlow, e ast.Expr, i int) bool {
 	switch x := e.(type) {
 	case *ast.UnaryExpr:
 		if lit, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok && x.Op == token.AND && !t.nodePtr(ty) {
-			return t.givesNode(b, lit, 0) || t.methodGivesNode(ty)
+			return t.givesNode(lit, 0) || t.methodGivesNode(ty)
 		}
 	case *ast.CompositeLit:
 		return t.methodGivesNode(ty) || slices.ContainsFunc(x.Elts, func(el ast.Expr) bool {
 			if kv, ok := el.(*ast.KeyValueExpr); ok {
 				el = kv.Value
 			}
-			return t.givesNode(b, el, 0)
+			return t.givesNode(el, 0)
 		})
 	case *ast.CallExpr:
 		if t.info.Types[x.Fun].IsType() {
-			return t.givesNode(b, x.Args[0], 0) || t.methodGivesNode(ty)
+			return t.givesNode(x.Args[0], 0) || t.methodGivesNode(ty)
 		}
 		if isBuiltinCall(t.info, x, "make") || isBuiltinCall(t.info, x, "new") || isBuiltinCall(t.info, x, "recover") {
 			return false
 		}
 		// Code that does not import the package of the node has one only if it got it.
 		if fn := t.callee(x); fn != nil && fn.Pkg() != nil && fn.Pkg() != t.pkg && !t.seesNodes(fn.Pkg()) && !types.IsInterface(recvTypeOf(fn)) {
-			return slices.ContainsFunc(recvArgs(t, x), func(a ast.Expr) bool { return t.givesNode(b, a, 0) })
+			return slices.ContainsFunc(recvArgs(t, x), func(a ast.Expr) bool { return t.givesNode(a, 0) })
 		}
 	}
 	return t.nodeTypes(ty, true) || t.methodGivesNode(ty)

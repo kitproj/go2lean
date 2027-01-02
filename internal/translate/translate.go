@@ -1018,7 +1018,7 @@ type translator struct {
 	hidden       bool                  // left-out code, or an importer, gives a node in a result whose type does not name it (hidesNode)
 	nodeInst     *bool                 // nodeInstance, or nil before it ran
 	textsIn      map[string]bool       // of textIn, by import path
-	nodeErrors   *bool                 // errorHasNode
+	boxes        *nodeBoxes            // of nodeBoxes
 	stdPut       map[string]string     // of stdTextPut, by stdKey
 	initNames    map[*ast.Ident]bool   // the names in initValues that are not in the files
 	textParams   map[*types.Var]memUse // of textParam

@@ -285,9 +285,13 @@ func (t *translator) importerShares(dir string, hidden bool) string {
 		return why
 	}
 	path := t.opts.sourcePkgPath
-	marked := it.marked
+	marked, boxes := it.marked, it.boxes
 	it.markNodesOf(t.pkg, path)
-	defer func() { it.marked = marked }()
+	it.boxes = nil
+	if hidden { // each can have the node that a function gives with no name of its type
+		it.boxes = &nodeBoxes{errors: true, contexts: true, allStd: true}
+	}
+	defer func() { it.marked, it.boxes = marked, boxes }()
 	at, todo, seen := "", []*ast.FuncDecl{it.initCode()}, map[*ast.FuncDecl]bool{}
 	hides := t.copiesElsewhere()
 	what := func(fd *ast.FuncDecl) string {
