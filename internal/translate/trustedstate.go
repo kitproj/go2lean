@@ -154,6 +154,9 @@ func (t *translator) addDep(u *stateUse, p *types.Package, o *stateUse) bool {
 		u.dynamic[anyMethod] = true
 	}
 	maps.Copy(u.hidden, o.hidden)
+	if o.uses {
+		maps.Copy(u.deps, o.deps) // it can use the nodes of a third package
+	}
 	t.usesDep(u, p, o)
 	return u.addFlags(o)
 }
@@ -611,6 +614,9 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 			stores = t.markedTypes()
 		}
 		nodes := t.depNodesIn(ty)
+		if hidden {
+			nodes = t.programImports()
+		}
 		if fn != nil && t.isDep(fn.Pkg()) {
 			u.given[fn.Origin()] = append(u.given[fn.Origin()], stores...)
 			u.givenDeps[fn.Origin()] = append(u.givenDeps[fn.Origin()], nodes...)
