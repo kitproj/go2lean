@@ -1354,8 +1354,8 @@ func CutThenAppend() int {
 
 func CutThenAppendCall() int {
 	s := []int{1, 2}
-	p := P{a: s, b: s[1:]}
+	p := P{a: s, b: s}
 	p.cutA()
 	p.addA()
-	return p.b[0]
+	return p.b[1]
 }
