@@ -13,6 +13,7 @@ var ErrKind = errors.New("kind")
 
 var name = "b"
 
+//lean:may_panic
 func Set(spec any) error {
 	v := reflect.ValueOf(spec)
 	if v.Kind() != reflect.Ptr || v.Elem().Kind() != reflect.String {

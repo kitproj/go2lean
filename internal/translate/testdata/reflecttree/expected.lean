@@ -7,6 +7,14 @@ set_option linter.unusedVariables false
 
 namespace reflecttree
 
+/-- `var ErrKind = errors.New(…)` (no function changes it): a sentinel error. -/
+@[go_simp] def ErrKind : Option Go2Lean.Err :=
+  errorsSentinel "local:reflecttree.ErrKind" (GoString.ofList [107, 105, 110, 100])
+
+/-- `var word` (no function changes it) -/
+@[go_simp] def word : GoString :=
+  GoString.ofList [119]
+
 /-- The state of the package (issues #90, #134): the world of the inputs,
 one store for each type marked `//lean:heap`, and the package-level
 variables that a function changes, with their values after the init
@@ -26,7 +34,7 @@ instance : Go2Lean.ReflectTree.HasTree Mem := ⟨Mem.reflect, fun h t => { h wit
 @[simp, go_simp, heap_simp] theorem Mem.setTree_eq (h : Mem) (t : Go2Lean.ReflectTree.St) :
     Go2Lean.ReflectTree.HasTree.setTree h t = { h with reflect := t } := rfl
 
-/-- `func Kind(spec any) reflect.Kind` (input.go:9) -/
+/-- `func Kind(spec any) reflect.Kind` (input.go:17) -/
 def Kind (spec : Go2Lean.ReflectTree.Value) : GoM UInt64 := do
   return (← pure ((← pure spec)).goKind)
 
@@ -35,7 +43,7 @@ abbrev Kind.spec : Prop :=
   ∀ (spec : Go2Lean.ReflectTree.Value),
     ⦃ spec ≠ none ⦄ Kind spec ⦃ fun _ => True ⦄
 
-/-- `func Set(spec any, text string)` (input.go:14) -/
+/-- `func Set(spec any, text string)` (input.go:22) -/
 def Set (spec : Go2Lean.ReflectTree.Value) (text : GoString) : (HeapM Mem) Unit := do
   let v : Go2Lean.ReflectTree.Value := (← ((← pure spec)).Elem)
   let _ ← (v).SetString text
@@ -48,7 +56,7 @@ abbrev Set.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world); GoError.mayPanic ⦄
 
-/-- `func Twice(spec any)` (input.go:22) -/
+/-- `func Twice(spec any)` (input.go:30) -/
 def Twice (spec : Go2Lean.ReflectTree.Value) : (HeapM Mem) Unit := do
   let _ ← Set spec (GoString.ofList [97])
   let _ ← Set spec (GoString.ofList [98])
@@ -61,7 +69,7 @@ abbrev Twice.spec : Prop :=
     ⦃ fun _ h => True ∧
         (h.world = h0.world); GoError.mayPanic ⦄
 
-/-- `func has(v reflect.Value, i int) bool` (input.go:28) -/
+/-- `func has(v reflect.Value, i int) bool` (input.go:36) -/
 def has (v : Go2Lean.ReflectTree.Value) (i : Int64) : GoM Bool := do
   return (← if (← if ((← if (← pure (v).IsValid) then (do return decide ((← pure (v).goKind) = 25)) else pure false) && (decide (0 ≤ i))) then (do return decide (i < (← (v).goNumField))) else pure false) then (do return (← pure ((← (v).goField i)).CanAddr)) else pure false)
 
@@ -70,7 +78,7 @@ abbrev has.spec : Prop :=
   ∀ (v : Go2Lean.ReflectTree.Value) (i : Int64),
     ⦃ True ⦄ has v i ⦃ fun _ => True ⦄
 
-/-- `func elem(v reflect.Value) reflect.Value` (input.go:32) -/
+/-- `func elem(v reflect.Value) reflect.Value` (input.go:40) -/
 def elem (v : Go2Lean.ReflectTree.Value) : (HeapM Mem) Go2Lean.ReflectTree.Value := do
   return (← (v).Elem)
 
@@ -82,7 +90,7 @@ abbrev elem.spec : Prop :=
         (h.world = h0.world) ∧
         (h.reflect = h0.reflect) ⦄
 
-/-- `func Swap(spec any, n int) bool` (input.go:37) -/
+/-- `func Swap(spec any, n int) bool` (input.go:45) -/
 def Swap (spec : Go2Lean.ReflectTree.Value) (n : Int64) : (HeapM Mem) Bool := do
   let mut v : Go2Lean.ReflectTree.Value := (← pure spec)
   let mut w : Go2Lean.ReflectTree.Value := (← pure spec)
@@ -102,5 +110,20 @@ abbrev Swap.spec : Prop :=
     ⦃ fun h => h = h0 ∧ ((Go2Lean.ReflectTree.Arg spec h.reflect) ∧ True) ⦄ Swap spec n
     ⦃ fun _ h => True ∧
         (h.world = h0.world); GoError.mayPanic ⦄
+
+/-- `func Word(spec any) error` (input.go:57) -/
+def Word (spec : Go2Lean.ReflectTree.Value) : (HeapM Mem) (Option Go2Lean.Err) := do
+  let v : Go2Lean.ReflectTree.Value := (← pure spec)
+  if (← if ((← pure (v).goKind) ≠ 22) then pure true else (do return decide ((← pure ((← (v).Elem)).goKind) ≠ 24))) then
+    return ErrKind
+  let _ ← ((← (v).Elem)).SetString word
+  return (none : Option Go2Lean.Err)
+
+/-- The contract of `Word`. -/
+abbrev Word.spec : Prop :=
+  ∀ (spec : Go2Lean.ReflectTree.Value) (h0 : Mem),
+    ⦃ fun h => h = h0 ∧ ((Go2Lean.ReflectTree.Arg spec h.reflect) ∧ True) ⦄ Word spec
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
 
 end reflecttree

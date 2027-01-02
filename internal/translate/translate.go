@@ -777,6 +777,7 @@ func (o *Options) goVersion() string {
 
 type translator struct {
 	treeAt     *ast.CallExpr              // the first write through a reflect.Value (reflecttree.go)
+	treeIn     string                     // the function of treeAt
 	treeParams map[*types.Var]bool        // the parameters of type any of such a package
 	stringArgs []stringArg                // the arguments of fmt that are calls of String (stringarg.go)
 	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
@@ -2512,7 +2513,6 @@ func (t *translator) run() (*Result, error) {
 		}
 	}
 	t.findHeapEffects(funcs)
-	t.checkTree(funcs, t.opts.Imported)
 	t.checkHeapSystem(allFuncs, sysMembers)
 	t.checkSysOverlap(allFuncs, sysOnly)
 	t.checkStateSync(funcs)
@@ -2520,6 +2520,7 @@ func (t *translator) run() (*Result, error) {
 	t.checkReadKeepers()
 	t.checkStringArgs()
 	vars := t.pkgVars(varDecls, allFuncs, inits)
+	t.checkTree(funcs, t.opts.Imported) // after pkgVars, which finds the sentinels
 	t.dropFailedUnreachable()
 	t.checkFirstReads()
 	t.checkFirstAnyMaps()

@@ -2274,7 +2274,7 @@ These are errors, with the reason:
 
 ### Writing the value of the caller
 
-A package that gives a parameter of type `any` to `reflect.ValueOf`, and calls `SetString` of a `reflect.Value`, has another model of `reflect` (issue #1910, `internal/translate/reflecttree.go`, `lean/Go2Lean/ReflectTree.lean`):
+A package with a function that gives a parameter of type `any` to `reflect.ValueOf`, and one that calls `SetString` of a `reflect.Value`, has another model of `reflect` (issue #1910, `internal/translate/reflecttree.go`, `lean/Go2Lean/ReflectTree.lean`):
 
 ```go
 func Fill(spec any, text string) bool {
@@ -2285,6 +2285,8 @@ func Fill(spec any, text string) bool {
 	v = v.Elem()
 	…
 ```
+
+Both functions must have a contract, or be used by a function with one, if the package has contracts. Else go2lean leaves them out, and the package keeps the model that only reads.
 
 The value of the caller is a tree in the state of the package: a type as data, and its value. A `reflect.Value` is a place in that tree, so two of them for one place see the same writes.
 In the model the parameter `spec` is the `Value` that `reflect.ValueOf(spec)` gives, and the contract holds for each type and each value of it.
@@ -2299,6 +2301,7 @@ It is an error if:
 
 - the package has a variable that a function changes, an exported variable other than an `errors.New` value, a `//lean:heap` type, a `//lean:trusted` function or a concurrent program, or if another package of the program calls it: the tree must be all the memory there is;
 - a function with a parameter of type `any` has a second one, or another parameter with a pointer, a slice, a map, a function or an interface in it;
+- the type of the parameter is a named type or an alias of `any`, such as `type B = any`;
 - a parameter of type `any` has a use other than as the argument of `reflect.ValueOf` or of a function of the package, or an `any` comes from elsewhere;
 - a `reflect.Value` is in a struct, a slice or an interface, is compared, or is the zero `Value` of a `var`;
 - the package has a function literal, a `defer` or a `go` statement in a function.

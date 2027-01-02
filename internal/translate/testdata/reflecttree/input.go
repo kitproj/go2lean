@@ -1,7 +1,15 @@
 // Package reflecttree writes the value of its caller through a reflect.Value.
 package reflecttree
 
-import "reflect"
+import (
+	"errors"
+	"reflect"
+)
+
+// ErrKind is an exported variable, but nothing can write the error behind it.
+var ErrKind = errors.New("kind")
+
+var word = "w"
 
 // Kind reads the kind, and writes nothing.
 //
@@ -43,4 +51,14 @@ func Swap(spec any, n int) bool {
 		return true
 	}
 	return false
+}
+
+// Word gives an error for a value that is not a pointer to a string.
+func Word(spec any) error {
+	v := reflect.ValueOf(spec)
+	if v.Kind() != reflect.Ptr || v.Elem().Kind() != reflect.String {
+		return ErrKind
+	}
+	v.Elem().SetString(word)
+	return nil
 }

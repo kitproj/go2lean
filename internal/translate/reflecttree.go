@@ -32,6 +32,7 @@ import (
 	"go/ast"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // treeValueType is the Lean type of a reflect.Value in such a package.
@@ -75,12 +76,14 @@ func (t *translator) reflectValueMethod(c *ast.CallExpr) (*types.Func, *ast.Sele
 func isReflectValue(ty types.Type) bool { return reflectNamed(ty) == "Value" }
 
 // findTree finds out if the package has the model of this file: a function gives its parameter of
-// type any to reflect.ValueOf, and a function calls a method of a reflect.Value that the model has and that writes.
+// type any to reflect.ValueOf, and a function calls a method of a reflect.Value that the model has
+// and that writes. A function that nothing with a contract uses does not count: go2lean leaves it
+// out if it does not translate, and it must not take the model of the other functions away.
 func (t *translator) findTree(funcs []*ast.FuncDecl) {
 	t.treeAt = nil
 	takes := false
 	for _, fd := range funcs {
-		if fd.Body == nil || docHas(fd.Doc, "//lean:trusted") {
+		if fd.Body == nil || docHas(fd.Doc, "//lean:trusted") || t.scope.skippable(t.funcObj(fd)) {
 			continue
 		}
 		ps := allParams(t.funcObj(fd).Signature())
@@ -96,7 +99,7 @@ func (t *translator) findTree(funcs []*ast.FuncDecl) {
 				}
 			}
 			if fn, _ := t.reflectValueMethod(c); fn != nil && t.treeAt == nil && reflectTreeMethods[fn.Name()].write {
-				t.treeAt = c
+				t.treeAt, t.treeIn = c, strings.TrimPrefix(funcKey(t.funcObj(fd)), t.pkg.Path()+".")
 			}
 			return true
 		})
@@ -162,7 +165,7 @@ func (f *funcCtx) treeCall(c *ast.CallExpr) string {
 
 // treeNo is the error for something of reflect that the model of this file does not have.
 func (t *translator) treeNo(at ast.Node, what string) string {
-	return t.unsupportedIn(at, what+" in a package that writes through a reflect.Value ("+t.shortPos(t.treeAt.Pos())+"): the model of such a package has reflect.ValueOf of a parameter of type any, and of a Value IsValid, Kind, CanSet, CanAddr, Elem, NumField, Field and SetString", issueTree)
+	return t.unsupportedIn(at, what+" in a package that writes through a reflect.Value (in "+t.treeIn+", "+t.shortPos(t.treeAt.Pos())+"): the model of such a package has reflect.ValueOf of a parameter of type any, and of a Value IsValid, Kind, CanSet, CanAddr, Elem, NumField, Field and SetString", issueTree)
 }
 
 const issueTree = 1910
@@ -179,7 +182,7 @@ func (t *translator) checkTree(funcs []*ast.FuncDecl, imported bool) {
 		return
 	}
 	no := func(at ast.Node, why string) {
-		t.unsupportedIn(at, why+", in a package that writes the value of its caller through a reflect.Value ("+t.shortPos(t.treeAt.Pos())+"): the model has that value as a tree, which nothing else can reach", issueTree)
+		t.unsupportedIn(at, why+", in a package that writes the value of its caller through a reflect.Value (in "+t.treeIn+", "+t.shortPos(t.treeAt.Pos())+"): the model has that value as a tree, which nothing else can reach", issueTree)
 	}
 	// A function with an error and no contract is not in the model. So each function with the value
 	// of the caller gets the error, and not only the first one.
@@ -187,8 +190,8 @@ func (t *translator) checkTree(funcs []*ast.FuncDecl, imported bool) {
 	switch {
 	case len(t.stateOrder) > 0:
 		why = "the package-level variable " + t.stateOrder[0].Name() + ", which a function changes"
-	case len(t.heapStores) > 0 || len(t.genericStores) > 0 || len(t.packageViews) > 0:
-		why = "a //lean:heap type or the state of another package"
+	case len(t.markedTypes()) > 0:
+		why = "the //lean:heap type " + t.markedTypes()[0].Name()
 	case t.docsHave("//lean:system"):
 		why = "a concurrent program"
 	case imported:
