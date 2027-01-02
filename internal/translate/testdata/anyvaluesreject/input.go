@@ -191,12 +191,16 @@ func Months(m []time.Month) bool {
 }
 
 // A NaN is not equal to itself.
+//
+//lean:ensures result
 func equalFloats(a, b float64) bool {
 	var x, y any = a, b
 	return x == y
 }
 
 // Go panics: a slice has no ==.
+//
+//lean:ensures result
 func equalSlices(a, b []int) bool {
 	var x any = append([]int(nil), a...)
 	var y any = append([]int(nil), b...)
