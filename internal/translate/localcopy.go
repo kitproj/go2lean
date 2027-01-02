@@ -641,6 +641,8 @@ type writeDepths struct {
 	stores map[int]int
 }
 
+// deepest gives the level for the parameter i. findDeepOut asks for it while it still looks for the
+// writes of the callers, so a write that the check cannot follow has to count here (issue #2017).
 func (w writeDepths) deepest(i int) int {
 	if w.levels[-1] > 0 {
 		return deepLevels

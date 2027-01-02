@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -125,6 +126,58 @@ func (t *T) local2() { t.local() }
 			got := err != nil && (strings.Contains(err.Error(), "second name") || strings.Contains(err.Error(), "a write through a copy"))
 			if got != tc.deep || err != nil && !got {
 				t.Errorf("the error is %v, want one of shared memory: %v", err, tc.deep)
+			}
+		})
+	}
+}
+
+// TestCallDepthPackage: the depth of a call of another package of the module, also where the write is
+// in a function that this one calls.
+func TestCallDepthPackage(t *testing.T) {
+	const lib = `package lib
+
+type T struct {
+	A []int
+	R [][]int
+}
+
+func (t *T) Row(i int) (v []int, ok bool) { return t.R[i], true }
+
+func (t *T) Put(y int) { t.R[0] = []int{y} }
+
+func (t *T) Put2(y int) { t.Put(y) }
+
+func (t *T) Thru(y int) { t.R[0][0] = y }
+
+func (t *T) Thru2(y int) { t.Thru(y) }
+
+func (t *T) Up() { t.A, t.R[0] = t.R[0], t.A }
+
+func (t *T) SetA(y int) { t.A[0] = y }
+
+func (t *T) UpSet(y int) { t.Up(); t.SetA(y) }
+
+func (t *T) local(y int) { q := t.R; t.R = nil; q[0][0] = y }
+
+func (t *T) Local2(y int) { t.local(y) }
+
+func Gen[V any](s [][]V, v []V) { s[0] = v }
+
+func GenThru[V any](s [][]V, v V) { s[0][0] = v }
+`
+	for call, deep := range map[string]bool{
+		"t.Put(y)": false, "t.Put2(y)": false, "t.Thru(y)": true, "t.Thru2(y)": true, "t.Up(); t.SetA(y)": true,
+		"t.UpSet(y)": true, "t.Local2(y)": true, "t.SetA(y)": false, "lib.Gen(t.R, []int{y})": false, "lib.GenThru(t.R, y)": true,
+	} {
+		t.Run(call, func(t *testing.T) {
+			dir := writeFiles(t, map[string]string{
+				"go.mod":     "module m\n\ngo 1.24\n",
+				"lib/lib.go": lib,
+				"top/top.go": "package top\n\nimport \"m/lib\"\n\nfunc F(t *lib.T, y int) (v []int, ok bool) { v, ok = t.Row(0); " + call + "; return }\n",
+			})
+			_, err := Dir(filepath.Join(dir, "top"), Options{})
+			if got := err != nil && strings.Contains(err.Error(), "second name, v"); got != deep || err != nil && !got {
+				t.Errorf("the error is %v, want one of v: %v", err, deep)
 			}
 		})
 	}

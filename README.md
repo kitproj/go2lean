@@ -174,7 +174,7 @@ For the Multi-package programs bar: 13 of the same 25 modules have functions tha
 For the Pointers and shared state bar: 1,041 of the 4,578 functions with a pointer, a slice or a map are in the model (22.7%, in the same 25 modules, counted on 2 January 2027 with #1914). **This area is not done.** It still stops 2,697 of the 4,578, and for 2,583 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
-- **The target for GA is 2,000 functions, 44%.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone. At 44%, more than half of these functions still have no model, so GA does not mean that go2lean handles any code with pointers.
+- **The target for GA is 2,000 functions, which is 43.7% and 44% in the table.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone. At 44%, more than half of these functions still have no model, so GA does not mean that go2lean handles any code with pointers.
 - **Nothing may get lost.** At commit a6b0ce7 the count was 486, and we keep each of these functions, unless we refuse one on purpose to fix a wrong translation. That happened to one of them, `LruList.Back` of `golang-lru` ([#1810](https://github.com/kitproj/go2lean/issues/1810)).
 - **What changed on 1 and 2 January 2027:** the bar was an estimate of 60%, and the goal was 80% of the functions that only this area can stop. That share reached 90% with most of the work still to do, because a function leaves it when something else stops it too. So the bar is now the count, and the share is no goal any more. The target went from 80% to 44% for the same reason: the two numbers don't count the same thing, and 80% of the old share was already reached. go2lean translates no less than before.
 
@@ -282,6 +282,8 @@ Still to do:
 
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
+  - a `//lean:trusted` function that prints an address with `%#v` or from a `reflect.Value`, or that gives the error of `fmt.Println`: the model gives one value for the whole run ([#1956](https://github.com/kitproj/go2lean/issues/1956))
+
 ### Errors
 
 Supported:
@@ -311,6 +313,8 @@ Still to do:
 - known cases where a proof can be false:
 
   - an error so deep that a print of it, or `errors.Is`, overflows the stack of Go ([an assumption](docs/trust.md))
+
+  - a function that gives the pointer in a package-level error variable as its result, when the caller writes through it ([#1962](https://github.com/kitproj/go2lean/issues/1962))
 
 ### Functions as values
 
@@ -426,6 +430,8 @@ Still to do:
 
   - a string or a node that another package gives the checked one through a variable of a third package ([#1775](https://github.com/kitproj/go2lean/issues/1775))
 
+  - a part of an array in a package-level variable or in a node (`table[4:]`), when a function that you call then writes the array ([#1977](https://github.com/kitproj/go2lean/issues/1977))
+
 - a read and a write of the same field of the heap in one expression (an error: Go does not fix the order)
 
 ### Concurrency
@@ -446,6 +452,8 @@ Supported:
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
+- `range` over a shared slice field such as `node.Task.Watch` when no assignment can replace the slice
+
 - `range` over a slice in a shared map field (`d.Parents[k]` or `d.Children[node.Name]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
@@ -465,6 +473,8 @@ Supported:
 - timers of `time.AfterFunc` with a function literal, and `Stop` and `Reset` as statements: a timer that is set can fire at any time ([the rules](docs/subset.md#concurrency))
 
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
+
+- methods with a value receiver in a concurrent program: a copy reads each field, as in Go ([the rules](docs/subset.md#concurrency))
 
 - calls of the functions and the methods of the other packages of the module in a concurrent program ([the rules](docs/subset.md#concurrency))
 
@@ -494,6 +504,8 @@ Still to do:
 
   - a read of shared memory in a statement with a call, a receive or an atomic operation
 
+  - a method with a pointer receiver of a type that is not a struct, and a method value ([#928](https://github.com/kitproj/go2lean/issues/928))
+
   - a function of another package that uses a package-level variable, and a function of another module ([#928](https://github.com/kitproj/go2lean/issues/928))
 
 - more states (a few thousand today)
@@ -507,6 +519,8 @@ Still to do:
 - known cases where a proof can be false:
 
   - outside a `//lean:system` program, a misuse of a mutex through another function or through a second name for the mutex ([what the check does not find](docs/trust.md))
+
+  - a `Get` of a `sync.Pool`: a function keeps what it knew of shared memory before it ([#1924](https://github.com/kitproj/go2lean/issues/1924))
 
 ### Standard library
 
@@ -645,6 +659,10 @@ Still to do:
 - `io.Reader`/`io.Writer`
 
 - the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, and a `Type` or `Value` supplied by a caller
+
+- known cases where a proof can be false:
+
+  - `bits.Add`, `Add64`, `Sub` and `Sub64` with a carry that is not 0 or 1: Go leaves the result open, and the model has one ([#1946](https://github.com/kitproj/go2lean/issues/1946))
 
 ### Multi-package programs
 

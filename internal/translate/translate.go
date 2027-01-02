@@ -141,6 +141,10 @@ type Options struct {
 	// (see depFactsOf). It is shared as depFuncs is.
 	depFacts map[factsKey]*depFacts
 
+	// nodeText tells which packages can have a //lean:heap type, by import path
+	// (see mayHaveNodes). It is shared as depFuncs is.
+	nodeText map[string]bool
+
 	// Session shares the analysis of the dependencies between the
 	// packages of one run that are in one module (issue #369). If it is
 	// nil, each package analyses its dependencies again. The output is
@@ -474,6 +478,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	sort.Strings(names)
 	var files []*ast.File
+	diskFiles := map[string]*token.File{}
 	pkgName := ""
 	for _, n := range names {
 		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
@@ -481,6 +486,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			return nil, err
 		}
 		files = append(files, f)
+		diskFiles[n] = fset.File(f.FileStart)
 		pkgName = f.Name.Name
 	}
 	// The contract built-ins (forall, exists, ==>, old, perm) are rewritten
@@ -702,6 +708,9 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depFacts == nil {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
+	if opts.nodeText == nil {
+		opts.nodeText = map[string]bool{}
+	}
 	if deps != nil {
 		deps.mergeInto(info)
 	}
@@ -728,6 +737,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		asserts:   asserts,
 
 		goVersion: opts.goVersion(),
+		diskFiles: diskFiles,
 	}
 	if opts.source {
 		return t, nil
@@ -981,6 +991,8 @@ type translator struct {
 
 	// goVersion is the Go version of the module ("go1.24"), or "".
 	goVersion string
+	// diskFiles are the files as they are on the disk, by name (sourcePlace).
+	diskFiles map[string]*token.File
 
 	// typeSubst and monoSuffix are the instance of a generic function with
 	// union constraints that is translated now (see mono.go).
@@ -1711,7 +1723,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 		ins := map[string]bool{}
 		t.opts.depInputs[path] = ins
 		if srcs, err := t.opts.readPackage(path); err == nil {
-			opts := Options{looks: t.opts.looks, shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts}
+			opts := Options{looks: t.opts.looks, shared: t.opts.shared, exports: t.opts.exports, modules: t.opts.modules, goPackages: t.opts.goPackages, settings: t.opts.settings, depFuncs: t.opts.depFuncs, depDeep: t.opts.depDeep, depGrow: t.opts.depGrow, depRes: t.opts.depRes, depSum: t.opts.depSum, depPairs: t.opts.depPairs, depInputs: t.opts.depInputs, depFacts: t.opts.depFacts, nodeText: t.opts.nodeText}
 			if dt, err := check(srcs, opts); err == nil {
 				dt.findInOut(dt.funcDecls())
 				for fn, idx := range dt.inout {
