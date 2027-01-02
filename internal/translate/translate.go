@@ -2023,8 +2023,8 @@ func madeName(named *types.Named, name string) bool {
 		switch name {
 		case "anyForm":
 			return true
-		case "chainLength", "chainLength_none", "chainLength_some":
-			return len(selfPointers(named)) > 0
+		case "chainLength", "chainLength_none", "chainLength_some", "chainLength_elem", "chainLength_elem_ptr":
+			return hasLength(named)
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -3077,7 +3077,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
 	b.WriteString(t.rawFieldFuncs(obj, tparams, s))
-	b.WriteString(t.chainLength(obj, selfPtr, tparams))
+	if heapNamed(obj.Type()) == nil {
+		b.WriteString(t.chainLength(obj, tparams))
+	}
 	return b.String()
 }
 
