@@ -1246,6 +1246,8 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
 	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
 	"net/http.CanonicalHeaderKey":      {lean: "Std.httpCanonicalHeaderKey"},
+	"net/http.NotFoundHandler":         {lean: "Std.httpNotFoundHandler"},
+	"net/http.RedirectHandler":         {lean: "Std.httpRedirectHandler"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -3044,11 +3046,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || holdsAny(obj.Type()) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
-		containsBigInt(obj.Type(), map[types.Type]bool{}) {
+		containsBigInt(obj.Type(), map[types.Type]bool{}) || containsHTTPHandler(obj.Type()) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
 		// are not equal in Go. GoAny has none for the same reason. BigInt has none: the pointers of two big.Int
-		// with the same value are not equal in Go.
+		// with the same value are not equal in Go. An http.Handler has none (issue #1906).
 		derives = append(derives, "Repr")
 	} else {
 		derives = append(derives, "Repr", "DecidableEq")
