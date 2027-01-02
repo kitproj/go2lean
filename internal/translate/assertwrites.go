@@ -296,7 +296,7 @@ func (t *translator) errorPtr(ty types.Type) bool {
 		return false
 	}
 	p, ok := ty.Underlying().(*types.Pointer)
-	return ok && !types.IsInterface(p.Elem()) && t.isErrorType(p.Elem())
+	return ok && !types.IsInterface(p.Elem()) && types.Implements(types.NewPointer(p.Elem()), errorIface())
 }
 
 // checkAssertedWrites rejects a write through a pointer that comes out of an interface, or that is an

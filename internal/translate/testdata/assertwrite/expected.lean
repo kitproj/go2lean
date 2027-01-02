@@ -107,7 +107,7 @@ def Switch (n : Int64) : GoM Int64 := do
   let err : (Option Go2Lean.Err) := r.2
   let x := err
   if let some v := (match x with | some e => Err.asType failure true e | none => none) then
-    let f := some v
+    let mut f := some v
     let v_1 := ((← Ptr.get f).line) + 1
     f ← Ptr.modify f (fun s0 => pure { s0 with line := v_1 })
     return (← Ptr.get f).line

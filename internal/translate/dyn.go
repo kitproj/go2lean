@@ -781,7 +781,11 @@ func (f *funcCtx) dynTypeSwitch(s *ast.TypeSwitchStmt, x ast.Expr, subject types
 		obj := t.info.Implicits[cc]
 		bind := func(valueLine string) {
 			if obj != nil {
-				f.line(ind+1, fmt.Sprintf("let %s := %s", f.declare(obj, obj.Name(), 0), valueLine))
+				kw := "let"
+				if f.mut[obj] {
+					kw = "let mut"
+				}
+				f.line(ind+1, fmt.Sprintf("%s %s := %s", kw, f.declare(obj, obj.Name(), 0), valueLine))
 			}
 		}
 		head := "if "

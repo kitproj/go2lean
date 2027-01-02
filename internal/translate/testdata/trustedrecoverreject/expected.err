@@ -22,6 +22,8 @@ input.go:103:14: unsupported: recover that is not the first thing that the funct
     Start the function with r := recover(), if r := recover(); r != nil or if recover() != nil.
 input.go:103:14: unsupported: builtin recover
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:104:3: unsupported: a write through e, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
+    Write a new value: one that the function makes with a literal.
 input.go:109:1: unsupported: the //lean:trusted function Named can write the memory of a value that it recovers, or keep it or give it back: the code that panics can have this memory too, and the model does not see the write (issue #1419)
     Only read the value, or copy what you need from it.
 input.go:114:1: unsupported: the //lean:trusted function Deep can write the memory of a value that it recovers, or keep it or give it back: the code that panics can have this memory too, and the model does not see the write (issue #1419)
