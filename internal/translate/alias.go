@@ -879,7 +879,7 @@ func (f *funcCtx) aliasOf(def ast.Stmt, lhs ast.Expr, e ast.Expr) *alias {
 		if x.Slice3 {
 			return nil
 		}
-		if !isSliceType(t.typeOf(x.X)) && !isArrayType(t.typeOf(x.X)) || t.throughHeap(x.X) {
+		if !isSliceType(t.typeOf(x.X)) && (!isArrayType(t.typeOf(x.X)) || t.throughHeap(x.X)) {
 			return nil
 		}
 		a.kind, a.place = aliasPart, x
