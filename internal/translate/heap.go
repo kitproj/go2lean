@@ -493,6 +493,13 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 			}
 		}
 	}
+	for _, fd := range funcs {
+		// The loop can find a trusted function that does not use the state itself: it calls a
+		// function of another package with a state (issue #1885).
+		if u := t.trustedState(fd); u != nil && !u.uses && t.heapFuncs[t.funcObj(fd)] {
+			t.openState(t.funcObj(fd), u)
+		}
+	}
 	t.findOutsideCalls(funcs)
 	t.findGenericHeap(funcs)
 }

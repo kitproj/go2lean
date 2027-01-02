@@ -5,6 +5,7 @@ package timers
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -242,4 +243,302 @@ func DeferRace() {
 	}()
 	defer time.Sleep(c.d)
 	<-done
+}
+
+// FireOK waits for the function of a timer.
+//
+//lean:system
+func FireOK() {
+	done := make(chan int)
+	n := 0
+	time.AfterFunc(short, func() {
+		n++
+		done <- 1
+	})
+	<-done
+	n++
+	if n != 2 {
+		panic("n")
+	}
+}
+
+// StopOK stops a timer before or after it fires: main ends with each of the two.
+//
+//lean:system
+func StopOK() {
+	var fired atomic.Int64
+	t := time.AfterFunc(short, func() { fired.Add(1) })
+	time.Sleep(short)
+	t.Stop()
+	t.Stop()
+	n := fired.Load()
+	_ = n
+}
+
+// StopDeadlock waits for a timer that it stops, if it does not fire first.
+//
+//lean:system
+func StopDeadlock() {
+	done := make(chan int)
+	t := time.AfterFunc(10000*short, func() { done <- 1 })
+	t.Stop()
+	<-done
+}
+
+// StopRace uses a variable of the function after a Stop, which does not wait for
+// a function that has started.
+//
+//lean:system
+func StopRace() {
+	n := 0
+	t := time.AfterFunc(short, func() { n++ })
+	time.Sleep(10 * short)
+	t.Stop()
+	n++
+}
+
+// ResetOK starts the function again after it has run.
+//
+//lean:system
+func ResetOK() {
+	done := make(chan int)
+	n := 0
+	t := time.AfterFunc(short, func() {
+		n++
+		done <- 1
+	})
+	<-done
+	n++
+	t.Reset(short)
+	<-done
+	if n != 3 {
+		panic("n")
+	}
+}
+
+// ResetStoppedOK sets a timer that was stopped.
+//
+//lean:system
+func ResetStoppedOK() {
+	done := make(chan int, 2)
+	t := time.AfterFunc(10000*short, func() { done <- 1 })
+	t.Stop()
+	t.Reset(short)
+	<-done
+	t.Stop()
+}
+
+// OverlapRace has two runs of the function at once: a Reset does not wait for the
+// first one.
+//
+//lean:system
+func OverlapRace() {
+	done := make(chan int, 2)
+	n := 0
+	t := time.AfterFunc(0, func() {
+		n++
+		done <- 1
+	})
+	time.Sleep(10 * short)
+	t.Reset(0)
+	<-done
+	<-done
+}
+
+// OnePanic fires one time for two calls of Reset, or two times.
+//
+//lean:system
+func OnePanic() {
+	var fired atomic.Int64
+	t := time.AfterFunc(0, func() {
+		if fired.Add(1) == 2 {
+			panic("two")
+		}
+	})
+	time.Sleep(5 * short)
+	t.Reset(0)
+	time.Sleep(20 * short)
+}
+
+type job struct {
+	mu    sync.Mutex
+	phase int // 0 is running, 1 is succeeded, 2 is stalled
+}
+
+func (j *job) stall() {
+	j.mu.Lock()
+	if j.phase == 0 {
+		j.phase = 2
+	}
+	j.mu.Unlock()
+}
+
+// StallOK is the example of #710: a stall timer in a race with the success of a
+// job does not change its final state.
+//
+//lean:system
+func StallOK() {
+	j := &job{}
+	done := make(chan int)
+	stall := time.AfterFunc(2*short, func() { j.stall() })
+	defer stall.Stop()
+	go func() {
+		stall.Reset(short)
+		time.Sleep(short)
+		j.mu.Lock()
+		j.phase = 1
+		j.mu.Unlock()
+		stall.Stop()
+		done <- 1
+	}()
+	<-done
+	j.mu.Lock()
+	if j.phase != 1 {
+		panic("phase")
+	}
+	j.mu.Unlock()
+}
+
+// StallPanic is the same with a stall that does not look at the phase.
+//
+//lean:system
+func StallPanic() {
+	j := &job{}
+	stall := time.AfterFunc(2*short, func() {
+		j.mu.Lock()
+		j.phase = 2
+		j.mu.Unlock()
+	})
+	j.mu.Lock()
+	j.phase = 1
+	j.mu.Unlock()
+	time.Sleep(4 * short)
+	stall.Stop()
+	j.mu.Lock()
+	if j.phase != 1 {
+		panic("phase")
+	}
+	j.mu.Unlock()
+}
+
+// DebounceOK sets a new timer for each event, as Kit does for file events.
+//
+//lean:system
+func DebounceOK() {
+	events := make(chan int)
+	runs := make(chan int, 2)
+	go func() {
+		events <- 1
+		events <- 2
+		close(events)
+	}()
+	timer := time.AfterFunc(0, func() {})
+	for e := range events {
+		timer.Stop()
+		timer = time.AfterFunc(short, func() { runs <- e })
+	}
+	last := <-runs
+	_ = last
+	timer.Stop()
+}
+
+// NilPanic calls a method of a nil timer.
+//
+//lean:system
+func NilPanic() {
+	var t *time.Timer
+	t.Stop()
+}
+
+// MissingPanic resets the timer of a key that is not in the map.
+//
+//lean:system
+func MissingPanic() {
+	byID := map[int]*time.Timer{1: time.AfterFunc(short, func() {})}
+	byID[1].Reset(short)
+	byID[2].Reset(short)
+}
+
+// DeferStopOK stops the timer that the variable had at the defer.
+//
+//lean:system
+func DeferStopOK() {
+	done := make(chan int, 2)
+	t := time.AfterFunc(short, func() { done <- 1 })
+	defer t.Stop()
+	t = time.AfterFunc(short, func() { done <- 2 })
+	<-done
+}
+
+// WriteRace is a write of the function that main does not wait for.
+//
+//lean:system
+func WriteRace() {
+	n := 0
+	time.AfterFunc(short, func() { n = 1 })
+	time.Sleep(20 * short)
+	n = 2
+	_ = n
+}
+
+// AgainOK sets the timer again from its own function.
+//
+//lean:system
+func AgainOK() {
+	done := make(chan int)
+	n := 0
+	var mu sync.Mutex
+	var t *time.Timer
+	mu.Lock()
+	t = time.AfterFunc(0, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		if n < 3 {
+			t.Reset(0)
+		} else {
+			done <- 1
+		}
+	})
+	mu.Unlock()
+	<-done
+}
+
+// AfterFuncRace reads the duration of a timer with no lock.
+//
+//lean:system
+func AfterFuncRace() {
+	c := &config{d: short}
+	done := make(chan int)
+	go func() {
+		c.d = 2 * short
+		done <- 1
+	}()
+	time.AfterFunc(c.d, func() {})
+	<-done
+}
+
+// ResetArgRace is the same for a Reset.
+//
+//lean:system
+func ResetArgRace() {
+	c := &config{d: short}
+	done := make(chan int)
+	t := time.AfterFunc(short, func() {})
+	go func() {
+		c.d = 2 * short
+		done <- 1
+	}()
+	t.Reset(c.d)
+	<-done
+}
+
+// ArgBeforeNilPanic computes the duration before the nil timer panics.
+//
+//lean:system
+func ArgBeforeNilPanic() {
+	var t *time.Timer
+	c := &config{d: short}
+	d := c.next()
+	t.Reset(d)
 }

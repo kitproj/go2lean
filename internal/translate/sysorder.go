@@ -237,6 +237,9 @@ func (o *sysOrder) expr(e ast.Expr) sysEffects {
 		if _, name := sf.contextMethod(e); name == "Err" {
 			out.op = true
 		}
+		if _, ok := sf.t.afterFunc(e); ok {
+			out.op, out.change = true, true // the function can run at once
+		}
 		if sf.contextFunc(e) == "WithCancel" {
 			out.op, out.change = true, true
 		}

@@ -105,6 +105,8 @@ type depModel struct {
 	codeRuns map[string]*codeRun
 	// outsideUses gives translator.outsideUses, by funcKey.
 	outsideUses map[string]*outsideUse
+	// ifaceAsserts is translator.assertsToInterface.
+	ifaceAsserts bool
 	// consts are the package-level variables that the model has as
 	// constants (no package of the module changes them, issue #721), and
 	// sentinels gives, for the ones of them that are sentinel errors, their
@@ -566,7 +568,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 	for fn, r := range dt.codeRuns {
 		m.codeRuns[funcKey(fn)] = r
 	}
-	m.outsideUses = map[string]*outsideUse{}
+	m.outsideUses, m.ifaceAsserts = map[string]*outsideUse{}, dt.assertsToInterface()
 	for fn, u := range dt.outsideUses {
 		m.outsideUses[funcKey(fn)] = u
 	}

@@ -32,6 +32,7 @@ type sysFunc struct {
 	jsonTmp int // the local of the reads of json.Marshal, or 0 (syshttpjson.go)
 	fd      *ast.FuncDecl
 	lit     *ast.FuncLit // the function literal, for a go func() {...}()
+	ofModel bool         // no code of the program: a function for its timers (sysafterfunc.go)
 	invInfo *types.Info  // the types of a //lean:always condition, while it is translated
 	fid     int
 	index   map[*ast.FuncDecl]int // the number of each function of the system
@@ -311,6 +312,9 @@ func (t *translator) sysCallees(fd *ast.FuncDecl, byObj map[types.Object]*ast.Fu
 			if callee := t.sysTarget(n, byObj); callee != nil {
 				out = append(out, callee)
 			}
+			if lit, _ := t.afterFunc(n); lit != nil {
+				out = append(out, t.sysLit(lit))
+			}
 		}
 		return true
 	})
@@ -322,6 +326,15 @@ func (t *translator) sysCallees(fd *ast.FuncDecl, byObj map[types.Object]*ast.Fu
 // and the program no finite number of states. (A function that starts
 // itself with go is not a call.)
 func (t *translator) sysRecursion(order []*ast.FuncDecl, byObj map[types.Object]*ast.FuncDecl) {
+	timerLits := map[*ast.FuncLit]bool{}
+	for _, fd := range order {
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if lit, _ := t.afterFunc(n); lit != nil {
+				timerLits[lit] = true
+			}
+			return true
+		})
+	}
 	calls := map[*ast.FuncDecl][]*ast.FuncDecl{}
 	for _, fd := range order {
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
@@ -343,6 +356,9 @@ func (t *translator) sysRecursion(order []*ast.FuncDecl, byObj map[types.Object]
 				if callee := t.sysTarget(n, byObj); callee != nil {
 					calls[fd] = append(calls[fd], callee)
 				}
+			case *ast.FuncLit:
+				// time.AfterFunc does not call it, but starts a goroutine.
+				return !timerLits[n]
 			}
 			return true
 		})
@@ -421,6 +437,7 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 		t.unsupported(entry, "a //lean:system function with parameters or results")
 	}
 
+	t.findTimers(order)
 	var parts []string
 	var invs []sysInvariant
 	var main *sysFunc
@@ -447,6 +464,10 @@ func (t *translator) systemDecl(entry *ast.FuncDecl, funcs []*ast.FuncDecl) stri
 		if fd == entry {
 			main = sf
 		}
+		parts = append(parts, sf.lean())
+		fns = append(fns, sf)
+	}
+	for _, sf := range t.timerFuncs(entry, index) {
 		parts = append(parts, sf.lean())
 		fns = append(fns, sf)
 	}
@@ -524,6 +545,10 @@ func (sf *sysFunc) invariants() []sysInvariant {
 		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{},
 			Defs:       map[*ast.Ident]types.Object{},
 			Selections: map[*ast.SelectorExpr]*types.Selection{}}
+		if name := t.copies.otherName(t.pkg, e, sf.fd.Body.Rbrace); name != "" {
+			t.errorf(d.pos, "//lean:always: the name %s means something else with the copy of the nodes of another package (issue #1892)", name)
+			continue
+		}
 		// The scope at the end of the body: the variables of its top level.
 		if err := types.CheckExpr(t.fset, t.pkg, sf.fd.Body.Rbrace, e, info); err != nil {
 			msg := err.Error()
@@ -749,6 +774,9 @@ func (sf *sysFunc) errorf(n ast.Node, what string) {
 
 // sig gives the signature of the function.
 func (sf *sysFunc) sig() *types.Signature {
+	if sf.ofModel {
+		return types.NewSignatureType(nil, nil, nil, nil, nil, false)
+	}
 	if sf.lit != nil {
 		return sf.t.info.Types[sf.lit].Type.(*types.Signature)
 	}
@@ -1952,7 +1980,7 @@ func (sf *sysFunc) nilOf(ty types.Type, at ast.Node) string {
 	if _, ok := ty.Underlying().(*types.Chan); ok {
 		return "(.lit (-1))"
 	}
-	if p, ok := types.Unalias(ty).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem()) || isLogger(p.Elem())) {
+	if p, ok := types.Unalias(ty).(*types.Pointer); ok && (sysIntBool(p.Elem()) || sysAtomic(p.Elem()) || isLogger(p.Elem()) || isTimer(p.Elem())) {
 		return "(.lit 0)"
 	}
 	if sysVal(ty) {
@@ -2010,6 +2038,9 @@ func (sf *sysFunc) callStmt(e ast.Expr, at ast.Node) {
 		return
 	}
 	if _, ok := sf.loggerCall(c, true); ok {
+		return
+	}
+	if _, ok := sf.timerCall(c, true); ok {
 		return
 	}
 	if sf.cancelValue(c.Fun) {
@@ -2124,6 +2155,9 @@ func (sf *sysFunc) expr(e ast.Expr) string {
 			return r
 		}
 		if r, ok := sf.loggerCall(e, false); ok {
+			return r
+		}
+		if r, ok := sf.timerCall(e, false); ok {
 			return r
 		}
 		if !sf.cloneCall(e) && sf.libraryCall(e) {
