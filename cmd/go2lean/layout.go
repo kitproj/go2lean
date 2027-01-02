@@ -455,6 +455,9 @@ func (p *project) check(pkgs []*goPackage, stdout, stderr io.Writer) error {
 // write: then the proofs are about another model (issue #2014).
 func (p *project) checkSources(files map[string]string) error {
 	modules := slices.Sorted(maps.Keys(files))
+	if len(modules) == 0 {
+		return nil
+	}
 	args := []string{"query"}
 	for _, m := range modules {
 		args = append(args, "+"+m+":lean")
