@@ -20,10 +20,10 @@ The tool uses `go list -deps -export` and the selected toolchain's
 
 ## Reference measurement
 
-With the pinned toolchain, 869 of 11,123 declarations have mappings.
-The table counts 77 translations, 668 hand models and 124 entries with
-unknown results. In the survey below, 5,073 of 6,133 direct call sites
-target a mapped declaration (82.71%). Of those same 6,133 calls, 1,545
+With the pinned toolchain, 870 of 11,123 declarations have mappings.
+The table counts 77 translations, 668 hand models and 125 entries with
+unknown results. In the survey below, 5,076 of 6,133 direct call sites
+target a mapped declaration (82.76%). Of those same 6,133 calls, 1,545
 target entries marked exact after excluding known restrictions (25.19%),
 including seven `html.EscapeString` calls, six `http.CanonicalHeaderKey`
 calls, 20 `reflect.StructTag.Get` calls, two `reflect.StructTag.Lookup`
@@ -114,8 +114,15 @@ lines 279, 303 and 334) count as exact on Unix. The separate needs survey
 reported only two missing uses, at lines 303 and 334. The inventory counts
 direct calls even in functions with other blockers.
 
-The README uses 3,953 sites (64.45%) after subtracting the restricted
-`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`, `flag.PrintDefaults`, `runtime.Callers`, runtime function metadata
+The scan maps all three `fmt.Sprintln(args...)` calls. It checks the slice
+form and excludes an untyped nil. Count only logrus entry.go:300. Exclude
+Cobra command.go:1441 and 1456 by hand because `needs -all` still rejects
+a possible user-defined String method at both calls. No enclosing function
+becomes translatable. The text is opaque apart from the final newline and
+the size bound.
+
+The README uses 3,954 sites (64.47%) after subtracting the restricted
+`reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`, `flag.PrintDefaults`, `runtime.Callers`, runtime function metadata, `fmt.Sprintln`
 and `io.MultiWriter` sites and the 16 `sync.Pool` sites. Two restricted `hash.Hash.Write` calls
 stay in the bar. The scan checks selected argument shapes. The named pointer and closed
 initializer forms in #688 account for the increase from 19 to 51 counted
