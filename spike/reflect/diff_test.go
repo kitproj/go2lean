@@ -189,9 +189,9 @@ func typeText(t reflect.Type) string {
 	case reflect.Bool, reflect.String:
 		return fmt.Sprintf("%v %s", k, n)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return fmt.Sprintf("int %s %v %d", n, k, t.Bits())
+		return fmt.Sprintf("int %s %v", n, k)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return fmt.Sprintf("uint %s %v %d", n, k, t.Bits())
+		return fmt.Sprintf("uint %s %v", n, k)
 	case reflect.Pointer, reflect.Slice:
 		return fmt.Sprintf("%v %s %s", k, n, typeText(t.Elem()))
 	case reflect.Array:

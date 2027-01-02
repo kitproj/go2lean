@@ -15,22 +15,38 @@ namespace spike.reflect
 
 /-! ## Types and values -/
 
+inductive IntKind where | int | int8 | int16 | int32 | int64
+  deriving Inhabited, BEq, DecidableEq
+inductive UintKind where | uint | uint8 | uint16 | uint32 | uint64 | uintptr
+  deriving Inhabited, BEq, DecidableEq
+/-- The kinds with no values in the model. -/
+inductive OtherKind where
+  | float32 | float64 | complex64 | complex128 | chan | func | map | interface | unsafePointer
+  deriving Inhabited, BEq, DecidableEq
+
+/-- On a platform with 64 bits. -/
+def IntKind.bits : IntKind → Nat | .int => 64 | .int8 => 8 | .int16 => 16 | .int32 => 32 | .int64 => 64
+def UintKind.bits : UintKind → Nat
+  | .uint => 64 | .uint8 => 8 | .uint16 => 16 | .uint32 => 32 | .uint64 => 64 | .uintptr => 64
+
+/-- `reflect.Kind`. -/
+inductive Kind where
+  | invalid | bool | string | int (k : IntKind) | uint (k : UintKind) | ptr | slice | array | struct | other (k : OtherKind)
+  deriving Inhabited, BEq, DecidableEq
+
 mutual
 /-- A type of Go. `name` is "" for a type with no name. Two named types are the same exactly if
 their names are, so a name has the path of its package. -/
 inductive RTy where
   | bool (name : String)
   | string (name : String)
-  /-- `kind` is `int`, `int8`, … -/
-  | int (name kind : String) (bits : Nat)
-  /-- `kind` is `uint`, `uint8`, … or `uintptr`. -/
-  | uint (name kind : String) (bits : Nat)
+  | int (name : String) (kind : IntKind)
+  | uint (name : String) (kind : UintKind)
   | ptr (name : String) (elem : RTy)
   | slice (name : String) (elem : RTy)
   | array (name : String) (len : Nat) (elem : RTy)
   | struct (name : String) (fields : List RField)
-  /-- A kind with no values in the model: floats, `chan`, `func`, `map`, interfaces, … -/
-  | opaque (name kind : String)
+  | opaque (name : String) (kind : OtherKind)
   deriving Inhabited, BEq
 
 /-- A field of a struct. `exported` is for the name of the field: for an embedded field that is the
@@ -57,10 +73,10 @@ inductive RVal where
   | opaque (zero : Bool)
   deriving Inhabited
 
-def RTy.kind : RTy → String
-  | .bool _ => "bool" | .string _ => "string" | .int _ k _ => k | .uint _ k _ => k
-  | .ptr .. => "ptr" | .slice .. => "slice" | .array .. => "array" | .struct .. => "struct"
-  | .opaque _ k => k
+def RTy.kind : RTy → Kind
+  | .bool _ => .bool | .string _ => .string | .int _ k => .int k | .uint _ k => .uint k
+  | .ptr .. => .ptr | .slice .. => .slice | .array .. => .array | .struct .. => .struct
+  | .opaque _ k => .other k
 
 mutual
 /-- No value of the type holds memory that another value can share. -/
@@ -166,7 +182,7 @@ def Place.store (v : Place) (x : RVal) : M Unit := modify (·.put v.path x)
 /-- `reflect.ValueOf(p)`, for the tree of a pointer, and `reflect.ValueOf(x)` for another value. -/
 def valueOf (t : RTy) : Value := some { ty := t, path := [] }
 
-def Value.Kind (v : Value) : String := match v with | some p => p.ty.kind | none => "invalid"
+def Value.Kind (v : Value) : Kind := match v with | some p => p.ty.kind | none => .invalid
 def Value.IsValid (v : Value) : Bool := v.isSome
 def Value.CanAddr (v : Value) : Bool := match v with | some p => p.addr | none => false
 def Value.CanSet (v : Value) : Bool := match v with | some p => p.addr && !p.ro | none => false
@@ -242,9 +258,9 @@ def truncInt (bits : Nat) (i : Int64) : Int64 := Int64.ofInt (i.toInt.bmod (2 ^ 
 def truncUint (bits : Nat) (u : UInt64) : UInt64 := UInt64.ofNat (u.toNat % 2 ^ bits)
 
 def Value.OverflowInt (v : Value) (i : Int64) : M Bool := do
-  match (← v.place).ty with | .int _ _ bits => pure (truncInt bits i != i) | _ => fail "OverflowInt"
+  match (← v.place).ty with | .int _ k => pure (truncInt k.bits i != i) | _ => fail "OverflowInt"
 def Value.OverflowUint (v : Value) (u : UInt64) : M Bool := do
-  match (← v.place).ty with | .uint _ _ bits => pure (truncUint bits u != u) | _ => fail "OverflowUint"
+  match (← v.place).ty with | .uint _ k => pure (truncUint k.bits u != u) | _ => fail "OverflowUint"
 
 mutual
 /-- A field with the name `_` does not count. That is so for a struct that `==` accepts too. -/
@@ -276,10 +292,10 @@ def Value.SetString (v : Value) (s : GoString) : M Unit := do
 /-- The bits that do not fit are dropped. -/
 def Value.SetInt (v : Value) (i : Int64) : M Unit := do
   let p ← v.settable
-  match p.ty with | .int _ _ bits => p.store (.int (truncInt bits i)) | _ => fail "SetInt"
+  match p.ty with | .int _ k => p.store (.int (truncInt k.bits i)) | _ => fail "SetInt"
 def Value.SetUint (v : Value) (u : UInt64) : M Unit := do
   let p ← v.settable
-  match p.ty with | .uint _ _ bits => p.store (.uint (truncUint bits u)) | _ => fail "SetUint"
+  match p.ty with | .uint _ k => p.store (.uint (truncUint k.bits u)) | _ => fail "SetUint"
 
 /-- `v.SetZero()`, and `v.Set(reflect.Zero(v.Type()))`. -/
 def Value.SetZero (v : Value) : M Unit := do
@@ -302,7 +318,7 @@ def Value.SetMakeSlice (v : Value) (n : Int) : M Unit := do
 def Value.SetBytesOf (v : Value) (s : GoString) : M Unit := do
   let p ← v.settable
   match p.ty with
-  | .slice _ (.uint "" "uint8" _) => p.store (.list (s.data.toList.map fun b => .uint b.toUInt64))
+  | .slice _ (.uint "" .uint8) => p.store (.list (s.data.toList.map fun b => .uint b.toUInt64))
   | _ => fail "Set"
 
 /-- `v.Set(x)` for two places of one flat type: a copy. -/

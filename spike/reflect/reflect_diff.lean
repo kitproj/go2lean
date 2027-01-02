@@ -29,12 +29,34 @@ def hex (s : GoString) : String :=
 /-- `-` is the empty name. -/
 def name (w : String) : String := if w == "-" then "" else w
 
+def intKinds : List IntKind := [.int, .int8, .int16, .int32, .int64]
+def uintKinds : List UintKind := [.uint, .uint8, .uint16, .uint32, .uint64, .uintptr]
+def otherKinds : List OtherKind :=
+  [.float32, .float64, .complex64, .complex128, .chan, .func, .map, .interface, .unsafePointer]
+
+/-- The name of a kind in Go. -/
+def kindText : Kind → String
+  | .invalid => "invalid" | .bool => "bool" | .string => "string" | .ptr => "ptr" | .slice => "slice"
+  | .array => "array" | .struct => "struct"
+  | .int k => match k with
+    | .int => "int" | .int8 => "int8" | .int16 => "int16" | .int32 => "int32" | .int64 => "int64"
+  | .uint k => match k with
+    | .uint => "uint" | .uint8 => "uint8" | .uint16 => "uint16" | .uint32 => "uint32" | .uint64 => "uint64"
+    | .uintptr => "uintptr"
+  | .other k => match k with
+    | .float32 => "float32" | .float64 => "float64" | .complex64 => "complex64" | .complex128 => "complex128"
+    | .chan => "chan" | .func => "func" | .map => "map" | .interface => "interface"
+    | .unsafePointer => "unsafe.Pointer"
+
 partial def parseTy : Toks → Option (RTy × Toks)
   | "bool" :: n :: r => some (.bool (name n), r)
   | "string" :: n :: r => some (.string (name n), r)
-  | "int" :: n :: k :: b :: r => some (.int (name n) k b.toNat!, r)
-  | "uint" :: n :: k :: b :: r => some (.uint (name n) k b.toNat!, r)
-  | "opaque" :: n :: k :: r => some (.opaque (name n) k, r)
+  | "int" :: n :: k :: r => do
+    return (.int (name n) (← intKinds.find? fun i => kindText (.int i) == k), r)
+  | "uint" :: n :: k :: r => do
+    return (.uint (name n) (← uintKinds.find? fun u => kindText (.uint u) == k), r)
+  | "opaque" :: n :: k :: r => do
+    return (.opaque (name n) (← otherKinds.find? fun o => kindText (.other o) == k), r)
   | "ptr" :: n :: r => do let (t, r) ← parseTy r; return (.ptr (name n) t, r)
   | "slice" :: n :: r => do let (t, r) ← parseTy r; return (.slice (name n) t, r)
   | "array" :: n :: l :: r => do let (t, r) ← parseTy r; return (.array (name n) l.toNat! t, r)
@@ -101,10 +123,10 @@ def parseOp : Toks → Option Op
 
 /-- What a `Value` is, without its value. -/
 def Value.show (v : Value) : String :=
-  s!"{v.Kind} {v.CanAddr} {v.CanSet} {v.elim false (·.ro)}"
+  s!"{kindText v.Kind} {v.CanAddr} {v.CanSet} {v.elim false (·.ro)}"
 
 def run (v x : Value) : Op → M String
-  | .Kind => pure v.Kind
+  | .Kind => pure (kindText v.Kind)
   | .IsValid => pure s!"{v.IsValid}"
   | .CanAddr => pure s!"{v.CanAddr}"
   | .CanSet => pure s!"{v.CanSet}"
@@ -115,7 +137,7 @@ def run (v x : Value) : Op → M String
   | .NumField => return s!"{← v.NumField}"
   | .typeField i => do
     let f ← v.typeField i
-    return s!"{f.name} {f.exported} {f.embedded} {f.tag} {f.ty.kind}"
+    return s!"{f.name} {f.exported} {f.embedded} {f.tag} {kindText f.ty.kind}"
   | .Field i => return Value.show (← v.Field i)
   | .Len => return s!"{← v.Len}"
   | .Index i => return Value.show (← v.Index i)
