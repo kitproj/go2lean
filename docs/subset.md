@@ -82,6 +82,7 @@ Named in the command (`go2lean gen ./b`), it is strict.
 | `bufio.ScanBytes`, `bufio.ScanLines`, `bufio.ScanRunes`, `bufio.ScanWords` | Direct calls to split functions. The token may share memory with the input, so the same restrictions as for `bytes.Cut` apply. `ScanBytes` and `ScanRunes` require nonempty input or EOF. `ScanRunes` waits for incomplete UTF-8 before EOF and consumes one byte per malformed encoding, returning U+FFFD. `ScanWords` skips leading Unicode whitespace and consumes one delimiter after a word. Before EOF it leaves an unterminated word in the buffer. |
 | `bytes.Cut`, `bytes.CutPrefix`, `bytes.CutSuffix`, `bytes.SplitN`, `bytes.Replace`, `bytes.ReplaceAll`, `bytes.ToValidUTF8`, `bytes.Runes`, `bytes.IndexFunc`, `bytes.LastIndexFunc`, `bytes.ContainsFunc`, `bytes.TrimFunc`, `bytes.TrimLeftFunc`, `bytes.TrimRightFunc`, `bytes.FieldsFunc`, `bytes.Map`, `strings.ContainsFunc` | Lean models (`lean/Go2Lean/Runes.lean`): the `strings` model of the same name on the bytes, with its proved facts. The results of `Cut`, `CutPrefix`, `CutSuffix`, `SplitN` and the `Trim…Func` and `FieldsFunc` functions share memory with the argument, so the rules for `bytes.TrimSpace` below apply to them. |
 | `bytes.Equal`, `bytes.Compare`, `bytes.HasPrefix`, `bytes.HasSuffix`, `bytes.Contains`, `bytes.Index`, `bytes.LastIndex`, `bytes.IndexByte`, `bytes.Count`, `bytes.TrimSpace`, `bytes.TrimPrefix`, `bytes.TrimSuffix`, `bytes.Trim`, `bytes.TrimLeft`, `bytes.TrimRight`, `bytes.Split`, `bytes.Fields`, `bytes.Join`, `bytes.Repeat`, `bytes.ToLower`, `bytes.ToUpper`, `bytes.EqualFold` | Lean models with proved specs (`lean/Go2Lean/Bytes.lean`): the models of `strings` on the bytes. See "Shared memory" below. |
+| `fmt.Sprintln(args...)` | Fresh unknown text ending in a newline for a checked slice of arguments. |
 | `fmt.Sprintf`, `fmt.Sprint` | The model knows the text of `%d`, `%v`, `%s`, `%t` and `%%` with integer, `string` and `bool` arguments; other texts are unknown. `fmt.Sprintf(format, args...)` has a new unknown text for each call. See "Errors" below. |
 | `print`, `println` with numbers, strings and bools | The model evaluates the arguments, which can panic. The text goes to the standard error, which is not in the model. |
 | `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf`, `log.Print`, `log.Println`, `log.Printf`, `w.Write(p)`, `io.Copy(w, r)`, `flag.Parse` | Output (`flag.Parse` can also exit: `//lean:may_panic`), as a statement (also `_, _ = …`). The model writes nothing and the proof does not depend on the text. `w.Write(p)`, `io.Copy(w, r)`, `fmt.Fprint`, `fmt.Fprintln` and `fmt.Fprintf` to an opaque writer have results and may panic (`//lean:may_panic`): see "Output is an effect" below. For the others the results (the count and the error) are not available. See "Input, output, exit and mutexes" below. |
@@ -1329,7 +1330,10 @@ Another package that calls the function does not see the proofs of this one, so 
 An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag.
 Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have.
 `fmt.Sprintf(format, args...)` has an unknown text, which is an input (`GoIO`, `Std.fmtSprintfArgs`): an element can hold a pointer, and the program can write that memory between two calls, so a proof cannot say that two calls give the same text (issue #1630). A proof can use that the text has at most 2^61 bytes, such as for `prefix + fmt.Sprintf(format, args...)`.
-For this form alone, an element can have a `Format` method of the package: see "Format and GoString methods" below.
+`fmt.Sprintln(args...)` also reads a fresh input, with the same bound on the result including its final newline.
+Use the call as a value with a typed slice.
+A standalone call statement and separate arguments are unsupported.
+Both slice forms allow checked `Format` methods of the package (see "Format and GoString methods" below).
 `fmt.Sprint` and `fmt.Errorf` with `args...` are errors.
 
 **Exact text of an error in `fmt.Sprintf`** (issue #640).
@@ -1378,7 +1382,7 @@ For a call with several results as the arguments (`fmt.Println(f())`), each resu
 A program with no such method is not affected.
 The standard library types that have a `Format` method (`*big.Int`) are not user code and are not rejected.
 
-One print accepts a `Format` method of the package: `fmt.Sprintf(format, args...)`, since the model does not know its text (issue #1630, `internal/translate/fmtfree.go`).
+Both `fmt.Sprintf(format, args...)` and `fmt.Sprintln(args...)` accept a `Format` method of the package because the model leaves the formatted bytes unknown (issue #1630, `internal/translate/fmtfree.go`).
 The method must end, and must change nothing but the text, by the rule for a pure `String` or `Error` method below, with these changes:
   - it can call `Flag`, `Width`, `Precision` and `Write` of its `fmt.State`, write to it with `io.WriteString` and `fmt.Fprint*`, and give it to a function or method of the package for a parameter of the type `fmt.State`. Any other use of the state is an error: an assignment, a conversion, a type assertion, a function literal, `go` and `defer`;
   - a switch on the verb counts for each verb by itself, so a method can call itself with another verb (`f.Format(s, 's')` in the case of `'v'`), but not with the same one, directly or not;
