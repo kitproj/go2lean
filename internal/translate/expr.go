@@ -573,6 +573,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
 		}
+		if yt := t.info.Types[e.Y].Type; !isNil(t.info, e.X) && !isNil(t.info, e.Y) && (t.becomesInterface(xt, yt) || t.becomesInterface(yt, xt)) {
+			return val{s: t.unsupported(e, "comparison of a value of type "+types.TypeString(xt, t.qualifier)+" with one of type "+types.TypeString(yt, t.qualifier)+" (Go makes an interface value of one of them, and the model has no equality of two interface values)")}
+		}
 		_, isFuncX := xt.Underlying().(*types.Signature)
 		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) || isFuncX || isHTTPHandler(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
@@ -1177,7 +1180,8 @@ func (f *funcCtx) callArgs(c *ast.CallExpr, sig *types.Signature, subst func(typ
 	}
 	// The signature of the instance that this call uses, if the function
 	// is generic. A nil argument takes the type of its parameter in the
-	// instance ([]Rec, not []T): T is not in scope in the caller (#392).
+	// instance ([]Rec, not []T): T is not in scope in the caller (#392). So does a
+	// value that becomes an interface: id[I](s) for a struct s (issue #1906).
 	isig, _ := t.info.Types[c.Fun].Type.(*types.Signature)
 	if isig != nil && isig.Params().Len() != params.Len() {
 		isig = nil
@@ -1189,7 +1193,7 @@ func (f *funcCtx) callArgs(c *ast.CallExpr, sig *types.Signature, subst func(typ
 	}
 	s := ""
 	for i, a := range c.Args[:n] {
-		if i < params.Len() && isig != nil && isNil(t.info, a) {
+		if i < params.Len() && isig != nil && (isNil(t.info, a) || t.becomesInterface(t.typeOf(a), isig.Params().At(i).Type())) {
 			ty := isig.Params().At(i).Type()
 			if subst != nil {
 				ty = subst(ty)

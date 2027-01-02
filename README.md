@@ -435,6 +435,8 @@ Supported:
 
 - values: strings, structs, arrays, slices and maps, with one owner each
 
+- a local slice compared with `nil` when the program shows whether an empty value is nil
+
 - maps of pointers to structs, with the identity and the nil of each pointer
 
 - `range` over a slice in a shared map field (`d.Parents[k]` or `d.Children[node.Name]`) when the map and its entries stay in place, with an element read on each value iteration
