@@ -90,6 +90,9 @@ type Options struct {
 	// looks has what the run knows of the packages that import the checked one
 	// (omitted_importer.go). Each run for a package below it has the same.
 	looks *importerLooks
+	// noCopies: the nodes of other packages get no copy (copynodes.go), as the run only looks at
+	// what the package does with the real ones.
+	noCopies bool
 	// goPackages gives source directories and all imports, including blank imports.
 	goPackages map[string]listedPackage
 	// settings are the settings of the go command in Dir.
@@ -503,6 +506,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		liftedPkg, err := checkTypes(&liftedConf, pkgPath, fset, files, liftedInfo, opts.Dir)
 		return liftedPkg, liftedInfo, err
 	})
+	// The nodes of another package of the module get a copy in this one (copynodes.go).
+	var copies *nodeCopies
+	pkg, info, files, copies = copyNodes(fset, pkg, info, files, &opts, func(path string, files []*ast.File) (*types.Package, *types.Info, error) {
+		copyInfo := newInfo()
+		copyConf := conf
+		copyConf.DisableUnusedImportCheck = true
+		copyPkg, err := checkTypes(&copyConf, path, fset, files, copyInfo, opts.Dir)
+		return copyPkg, copyInfo, err
+	})
 	// The address of a node in a node is a pointer in the node (innernode.go).
 	inner, undoInner := lowerInnerNodes(fset, pkg, info, files)
 	if undoInner != nil {
@@ -674,6 +686,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 
 		embedLow: embeds,
 		inner:    inner,
+		copies:   copies,
 		asserts:  asserts,
 
 		goVersion: opts.goVersion(),
@@ -737,6 +750,7 @@ type translator struct {
 	pools      *poolInfo              // the tables from a sync.Pool (pool.go)
 	unions     *unionSwitches         // the type switches on a type parameter (unionswitch.go)
 	asserts    *errAsserts            // the functions for c, ok := err.(I) (errassert.go)
+	copies     *nodeCopies            // the nodes of other packages that have a copy (copynodes.go)
 	inner      *innerNodes            // the nodes in a node that are pointers now (innernode.go)
 	embedLow   *embedLowering         // the embedded structs that have a name now (embed.go)
 	stdBuild   map[string]stdBuild    // the result of stdBuilds, once computed
@@ -806,7 +820,7 @@ type translator struct {
 	pkgImports map[string][]*types.Package
 	fmtWhy     string
 	fmtDecls   map[types.Object]*ast.FuncDecl
-	fmtPure    map[*types.Func]*purity
+	fmtPure    map[purityKey]*purity
 	// fmtNoIface makes a call of a method of an interface, and a print of a
 	// value that can hold an interface, impure: set when the purity is for
 	// another package, which can see types that this one does not
@@ -815,8 +829,18 @@ type translator struct {
 	// fmtStack is the functions whose purity is being decided, outermost
 	// first, and fmtShrink tells if the call that is being checked is an
 	// Error call on an error field of the receiver (fmtpure.go).
-	fmtStack  []*types.Func
+	fmtStack  []purityKey
 	fmtShrink bool
+	// fmtFree is on for a print whose text the model does not know, which can
+	// run a Format method (fmtfree.go). fmtFreePure is fmtPure for it, fmtVerb the
+	// verb of the print, and fmtFrame the function that is being decided.
+	// fmtStd tells that a walk of fmtReach went through a value of the standard
+	// library, which prints with verbs of its own.
+	fmtFree     bool
+	fmtFreePure map[purityKey]*purity
+	fmtVerb     int64
+	fmtFrame    *fmtFrame
+	fmtStd      bool
 	// genText is the Lean text of the declarations, for needs (needs.go).
 	genText string
 	// sortTaint is the set of the functions of the package that reach a
@@ -1527,6 +1551,7 @@ var stdModels = map[string]stdModel{
 	// the path functions, and ToSlash and FromSlash give the path.
 	"path/filepath.Clean":     {lean: "Std.pathClean", contract: "Path.clean"},
 	"path/filepath.Join":      {lean: "Std.filepathJoin", variadic: true},
+	"path/filepath.Match":     {lean: "Std.filepathMatch"},
 	"path/filepath.Split":     {lean: "Std.pathSplit"},
 	"path/filepath.Base":      {lean: "Std.pathBase", contract: "Path.base"},
 	"path/filepath.Dir":       {lean: "Std.pathDir", contract: "Path.dir"},
@@ -1976,7 +2001,7 @@ var leanMadeNames = map[string]bool{
 //     structure and an inductive type (leanMadeNames);
 //   - for an interface, the case nil and the function isNil of its sum type
 //     (interfaceDecl);
-//   - for a struct with one field that points to itself, chainLength,
+//   - for a struct with a field that points to itself, chainLength,
 //     chainLength_none and chainLength_some (structDecl);
 //   - for a struct that is an error, errType_ok, errType_name, errType_error and
 //     errType_unwrap (errTypeInstance).
@@ -1984,7 +2009,7 @@ var leanMadeNames = map[string]bool{
 // It does not depend on the package that translates the type, so a call
 // of a method of another package of the program has the same name.
 func madeName(named *types.Named, name string) bool {
-	switch u := named.Underlying().(type) {
+	switch named.Underlying().(type) {
 	case *types.Interface:
 		return leanMadeNames[name] || leanNumbered(name) || name == "nil" || name == "isNil"
 	case *types.Struct:
@@ -1995,13 +2020,7 @@ func madeName(named *types.Named, name string) bool {
 		case "anyForm":
 			return true
 		case "chainLength", "chainLength_none", "chainLength_some":
-			self := 0
-			for i := 0; i < u.NumFields(); i++ {
-				if p, ok := u.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), named) {
-					self++
-				}
-			}
-			return self == 1
+			return len(selfPointers(named)) > 0
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -2422,6 +2441,7 @@ func (t *translator) run() (*Result, error) {
 	t.findStateVars(varDecls, allFuncs)
 	t.checkOmittedStorage(varDecls, allFuncs, funcs, inits)
 	t.checkNodeConversions()
+	t.checkNodeCopies()
 	t.findHeap(funcs)
 	// After findHeap: crossMethod needs what each method does to the state.
 	for _, file := range t.files {
@@ -3002,11 +3022,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 	}
 	// Lean cannot derive DecidableEq for a structure that contains itself,
 	// or for one that contains such a structure.
-	selfPtr := []string{}
-	for i := 0; i < st.NumFields() && heapNamed(obj.Type()) == nil; i++ {
-		if p, ok := st.Field(i).Type().(*types.Pointer); ok && types.Identical(p.Elem(), obj.Type()) {
-			selfPtr = append(selfPtr, st.Field(i).Name())
-		}
+	var selfPtr []string
+	if heapNamed(obj.Type()) == nil {
+		selfPtr = selfPointers(obj.Type().(*types.Named))
 	}
 	var derives []string
 	if named, ok := obj.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
@@ -3046,15 +3064,7 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		}
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
-	if len(selfPtr) == 1 {
-		// The contract built-in length(p): the number of nodes in the chain.
-		n, f := leanName(s.Name.Name), leanName(selfPtr[0])
-		fmt.Fprintf(&b, "\n/-- The number of nodes in the chain from `p`, along `%s`: `length(p)` in a contract. -/\n", selfPtr[0])
-		fmt.Fprintf(&b, "def %s.chainLength : Option %s → Nat\n  | none => 0\n  | some n => %s.chainLength n.%s + 1\n", n, n, n, f)
-		b.WriteString("termination_by p => sizeOf p\ndecreasing_by cases n; simp; omega\n")
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_none : %s.chainLength none = 0 := by\n  rw [%s.chainLength]\n", n, n, n)
-		fmt.Fprintf(&b, "\n@[simp, go_simp] theorem %s.chainLength_some (n : %s) :\n    %s.chainLength (some n) = %s.chainLength n.%s + 1 := by\n  rw [%s.chainLength]\n", n, n, n, n, f, n)
-	}
+	b.WriteString(t.chainLength(obj, selfPtr, tparams))
 	return b.String()
 }
 

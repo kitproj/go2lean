@@ -125,7 +125,7 @@ func (t *translator) checkDispatched(c *ast.CallExpr, it *types.Named, m *types.
 		return true
 	}
 	t.unsupportedFix(c, "a call of a method of an interface of another package",
-		"a call of "+types.TypeString(it, t.qualifier)+"."+m.Name()+", a method of an interface of another package: the model of that package has the method only if one of its functions calls it through "+it.Obj().Name(),
+		"a call of "+types.TypeString(it, t.qualifier)+"."+m.Name()+", a method of an interface of another package: that package has the method in its model only if a function of the model calls it through "+it.Obj().Name(),
 		"Add a function to the package "+it.Obj().Pkg().Name()+" that calls the method, and call that function.")
 	return false
 }
@@ -189,6 +189,14 @@ func (t *translator) dispatchers(fd *ast.FuncDecl) string {
 		key := it.Name() + "." + m.Name()
 		for _, im := range t.implsOf(it) {
 			if fn, _, _ := types.LookupFieldOrMethod(im.Type(), true, im.Pkg(), m.Name()); fn != nil {
+				if fn, ok := fn.(*types.Func); ok && t.scope.dropped[fn.Origin()] {
+					why := "a call of " + it.Name() + "." + m.Name() + " through the interface: the method of " + im.Name() + " is left out of the model"
+					if w := t.scope.why[fn.Origin()]; w != "" {
+						why += " (" + w + ")"
+					}
+					t.unsupported(c, why)
+					return true
+				}
 				if fn, ok := fn.(*types.Func); ok && t.heapFuncs[fn.Origin()] {
 					t.heapNeeds(c, "a call through an interface of a method that uses the heap")
 					return true
