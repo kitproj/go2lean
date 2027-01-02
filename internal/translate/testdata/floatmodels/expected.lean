@@ -99,4 +99,16 @@ abbrev Append.spec : Prop :=
   ∀ (x : Float) (bits : Int64),
     ⦃ True ⦄ Append x bits ⦃ fun _ => True ⦄
 
+/-- `func AppendSuffix(dst []byte, x float64) []byte` (input.go:64) -/
+def AppendSuffix (dst : (Slice UInt8)) (x : Float) : GoM (Slice UInt8) := do
+  let mut dst_1 := dst
+  dst_1 := (← Std.strconvAppendFloat dst_1 x 103 (-1) 64)
+  dst_1 ← dst_1.push 33
+  return dst_1
+
+/-- The contract of `AppendSuffix`. -/
+abbrev AppendSuffix.spec : Prop :=
+  ∀ (dst : (Slice UInt8)) (x : Float),
+    ⦃ True ⦄ AppendSuffix dst x ⦃ fun _ => True ⦄
+
 end floatmodels
