@@ -1095,20 +1095,15 @@ func (f *funcCtx) seenTerm(c *ast.CallExpr) string {
 		}
 		return f.stdCall(s, m, c)
 	}
-	// Explicit type arguments: F[int, bool](x) → (F (T := Int64) (U := Bool) x).
-	var targs []ast.Expr
-	switch ix := ast.Unparen(c.Fun).(type) {
-	case *ast.IndexExpr:
-		targs = []ast.Expr{ix.Index}
-	case *ast.IndexListExpr:
-		targs = ix.Indices
-	}
-	if len(targs) > 0 {
-		tps := fn.Type().(*types.Signature).TypeParams()
-		for i, ta := range targs {
-			if tps != nil && i < tps.Len() {
-				s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(t.info.Types[ta].Type, c))
-			}
+	// Each call names its type arguments, also if Go infers them: F(x) → (F (T := Int64) x). A
+	// constant has no type in Lean, so without them F(1) - F(2) would be in Nat (issue #1957).
+	if tps := fn.Type().(*types.Signature).TypeParams(); tps.Len() > 0 {
+		targs := t.info.Instances[calleeIdent(c)].TypeArgs
+		if targs.Len() != tps.Len() {
+			return t.unsupported(c, "a call of a generic function with unknown type arguments")
+		}
+		for i := range tps.Len() {
+			s += fmt.Sprintf(" (%s := %s)", typeParamName(tps.At(i)), t.leanType(targs.At(i), c))
 		}
 	}
 	s = f.recCall(s, fn)

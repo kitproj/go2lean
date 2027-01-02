@@ -116,7 +116,7 @@ abbrev Same.spec : Prop :=
 
 /-- `func Handler(h http.Handler) http.Handler` (input.go:45) -/
 def Handler (h : (Option Go2Lean.HttpHandler)) : GoM (Option Go2Lean.HttpHandler) := do
-  return (← id h)
+  return (← id (T := (Option Go2Lean.HttpHandler)) h)
 
 /-- The contract of `Handler`. -/
 abbrev Handler.spec : Prop :=
