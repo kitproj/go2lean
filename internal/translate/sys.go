@@ -227,6 +227,10 @@ func sysType(ty types.Type) (string, bool) {
 		if !ptr {
 			return "Go2Lean.Reader", true
 		}
+	case "net/http.Handler":
+		if !ptr {
+			return httpHandlerType, true
+		}
 	case "os.File":
 		if ptr {
 			return "Go2Lean.File", true
