@@ -641,8 +641,8 @@ func blankInside(ty types.Type) bool {
 
 // rangeList translates for i, v := range x for a slice or an array x. Go
 // computes x once, and reads each element when its iteration starts. For a
-// local we can repeat x if the loop cannot change it. For a shared map
-// entry we keep the original length and read each element from the cell.
+// local we can repeat x if the loop cannot change it. For a shared field
+// or map entry we keep the original length and read each element from the cell.
 func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 	t := sf.t
 	if s.Tok == token.ASSIGN {
@@ -656,6 +656,8 @@ func (sf *sysFunc) rangeList(s *ast.RangeStmt, index map[*ast.FuncDecl]int) {
 		tmp := sf.tmp()
 		sf.assignTo(tmp, s.X, s)
 		x = fmt.Sprintf("(.var %d)", tmp)
+	} else if first, next := sf.sharedFieldRange(s); next != nil {
+		x, read = first, next
 	} else if first, next := sf.sharedEntryRange(s); next != nil {
 		x, read = first, next
 	} else {

@@ -40,3 +40,21 @@ func TestSprintlnInput(t *testing.T) {
 		}
 	}
 }
+
+// #1920: the stand-in can stop where Go returns, but the opposite
+// direction is still a difference (#660).
+func TestSprintfInput(t *testing.T) {
+	r, err := Run(filepath.Join("testdata", "sprintfinput"), Options{LeanDir: needLean(t), Cases: 1, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Calls != 2 || len(r.Skipped) != 0 || len(r.Mismatches) != 1 || len(r.Unknown) != 1 {
+		t.Fatalf("calls %d, skipped %v, mismatches %v, unknown %v", r.Calls, r.Skipped, r.Mismatches, r.Unknown)
+	}
+	if u := r.Unknown[0]; u.Call != "Second()" || u.Go != "98" || u.Lean != "panic" || !slices.Contains(u.Placeholders, "sprintfArgsText") {
+		t.Fatalf("expected an unknown input for the stand-in panic, got %+v", u)
+	}
+	if m := r.Mismatches[0]; m.Call != "PanicInGo()" || m.Go != "panic" || m.Lean != "1" {
+		t.Fatalf("expected a difference for the Go panic, got %+v", m)
+	}
+}
