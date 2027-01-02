@@ -560,8 +560,8 @@ func TestLifted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 2 {
-		t.Fatalf("got %d systems, want 2", len(rep.Systems))
+	if len(rep.Systems) != 4 {
+		t.Fatalf("got %d systems, want 4", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)
