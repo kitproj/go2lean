@@ -897,4 +897,22 @@ abbrev J.spec : Prop :=
   ∀ (t : (Option U)),
     ⦃ True ⦄ J t ⦃ fun _ => True ⦄
 
+/-- `func (n *Node) chainLength() int` (input.go:246) -/
+def Node.chainLength' (n : (Option Node)) : GoM Int64 := do
+  return 1
+
+/-- The contract of `chainLength`. -/
+abbrev Node.chainLength'.spec : Prop :=
+  ∀ (n : (Option Node)),
+    ⦃ True ⦄ Node.chainLength' n ⦃ fun _ => True ⦄
+
+/-- `func Name(n *Node) int` (input.go:249) -/
+def Name (n : (Option Node)) : GoM Int64 := do
+  return (← Node.chainLength' n)
+
+/-- The contract of `Name`. -/
+abbrev Name.spec : Prop :=
+  ∀ (n : (Option Node)),
+    ⦃ True ⦄ Name n ⦃ fun result => result.toInt = 1 ⦄
+
 end lengthkids
