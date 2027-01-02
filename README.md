@@ -372,6 +372,8 @@ Supported:
 
 - the address of a variable that nothing uses again (`o.level = &l`, `&Stamp{at: &at}`)
 
+- the address of a place of a parameter as a result, also in a new value (`return &Part{parent: b, conf: &b.conf}`)
+
 - the address of a `strings.Builder` or a `bytes.Buffer` given to a function that writes it (`add(&out, s)`)
 
 - an append to a new slice anywhere in an expression, if the elements hold no memory (`return append([]string{n}, s...)`)
