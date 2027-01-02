@@ -163,3 +163,73 @@ func NodeElement(p *N) { p.next.s[0] = stop() }
 //lean:may_block
 //lean:on_panic true
 func Waits(s []int) int { return s[0] + stop() }
+
+var limit = 3
+
+func SetLimit(n int) { limit = n }
+
+func global() int {
+	n := 0
+	//lean:decreases limit - i
+	for i := 0; i < limit; i++ {
+		n++
+	}
+	return n
+}
+
+func element(s []int) int {
+	n := 0
+	//lean:decreases s[0] - i
+	for i := 0; i < s[0]; i++ {
+		n++
+	}
+	return n
+}
+
+func grows() int {
+	s := []int{1}
+	//lean:decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		s = append(s, 1)
+	}
+	return len(s)
+}
+
+func address(k int) int {
+	p := &k
+	n := 0
+	//lean:decreases 3 - i
+	for i := 0; i < k; i++ {
+		*p = k + 1
+	}
+	_ = p
+	return n
+}
+
+type list []int
+
+func (l *list) add() { *l = append(*l, 1) }
+
+func named() int {
+	l, n := list{1}, 0
+	//lean:decreases len(l) - i
+	for i := 0; i < len(l); i++ {
+		l.add()
+	}
+	return n
+}
+
+//lean:on_panic true
+func Global(s []int) int { return s[0] + global() }
+
+//lean:on_panic true
+func Element(s []int) int { return s[0] + element(s) }
+
+//lean:on_panic true
+func Grows(s []int) int { return s[0] + grows() }
+
+//lean:on_panic true
+func Address(s []int) int { return s[0] + address(1) }
+
+//lean:on_panic true
+func Named(s []int) int { return s[0] + named() }

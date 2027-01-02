@@ -101,7 +101,7 @@ func Equal(n int) {
 }
 
 func Step(n int) {
-	for i := 0; i < n; i += 2 {
+	for i := 0; i < n; i *= 2 {
 	}
 }
 

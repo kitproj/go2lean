@@ -31,10 +31,21 @@ instance [DecidableEq α] : DecidableEq (Slice α) := fun a b =>
   else
     isFalse (by intro e; subst e; exact h rfl)
 
+/-- The slice of an array in a struct: a struct that contains itself through a slice has the
+array, as Lean permits no `Slice` there. Each such array is the `data` of a slice, so it is not
+too long, and `ofArray_data` gives that slice. -/
+def ofArray (a : Array α) : Slice α := if h : a.size < 2 ^ 63 then ⟨a, h⟩ else ⟨#[], by simp⟩
+
+@[simp, go_simp] theorem ofArray_data (s : Slice α) : ofArray s.data = s := by
+  simp [ofArray, s.size_lt]
+
 /-- The Go zero value of a slice type is an empty (nil) slice. -/
 instance : Inhabited (Slice α) := ⟨⟨#[], by simp⟩⟩
 
 @[simp, go_simp] theorem default_data_size : (default : Slice α).data.size = 0 := rfl
+
+@[simp, go_simp] theorem ofArray_empty : ofArray (#[] : Array α) = default := by
+  simp [ofArray, default]
 
 /-- Prove what the length of a literal is, or a bound of it, without counting the
 elements of a `List.replicate` in it (issue #338). -/

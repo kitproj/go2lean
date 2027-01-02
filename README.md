@@ -121,7 +121,7 @@ Lean checks each proof, and go2lean rejects `sorry`, Lean's way to skip one. But
 
 ## Where the project is going
 
-- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The ten below are in the 19, so we have 10 of 20. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem. Kit's HTTP server has [such a search](corpus/kit/README.md) now, for one small driver; Kit isn't done.
+- **MVP: useful on popular Go libraries.** That means 20 projects: 19 popular libraries with proved headline theorems, and [Kit](https://github.com/kitproj/kit), which isn't done. The libraries below are in the 19, and we have 10 of 20: `golang-lru` does not count yet, as its proof is only for the package `simplelru`. If a theorem about Kit's concurrency is too large for Lean to check, a complete search with `go2lean explore` counts for Kit instead. We will say next to the claim what we searched, and that it isn't a Lean theorem. Kit's HTTP server has [such a search](corpus/kit/README.md) now, for one small driver; Kit isn't done.
 - **GA: the rest.** Nine more libraries, no known case where a proof can be false, and each area of the [progress table](#what-it-supports-and-what-is-left) at its target.
 
 Neither has a date. [Issue #255](https://github.com/kitproj/go2lean/issues/255) has both bars and the numbers of today, and the [progress page](https://kitproj.github.io/go2lean/progress.html) has an estimate for each night.
@@ -142,6 +142,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`hashicorp/go-version`](corpus/hashicorp-go-version/README.md) v1.9.0 | `Compare` never panics on two versions that are not nil (at most 2^56 segments, and 2^60 bytes of prerelease and of metadata). It is a total order on versions with the same number of segments and no prerelease, or one like `rc1` or `beta.2` (the parts after the first dot are numbers, with no leading zero, below 2^63). **It is not an order for all versions**, such as `1.0.0-a.b` ([#1644](https://github.com/kitproj/go2lean/issues/1644)). Nothing about `NewVersion` |
 | [`iancoleman/strcase`](corpus/iancoleman-strcase/README.md) v0.3.0 | On a string of at most 2^39 bytes, `ToSnake` never panics and always ends. It changes only the case of ASCII letters, the separators (space, `_`, `-`, `.`) and the white space at the two ends. Nothing about where the `_` go, or about `ToCamel` |
 | [`oklog/ulid`](corpus/oklog-ulid/README.md) v2.1.2 | `UnmarshalText` never panics and always ends, for an `id` that is not nil, and gives back each ULID that `String` writes. **Nothing about `Parse`**: it depends on an order of evaluation that the Go spec doesn't give. Nothing about the functions that make a ULID |
+| [`hashicorp/golang-lru`](corpus/golang-lru/README.md) v2.0.7 | Only the package `simplelru`, for one goroutine, a size from 1 to 2^62 - 1 (also in `Resize`) and a nil callback: no sequence of calls panics, the cache never has more entries than its size, and each call returns what an LRU cache returns. **Nothing about the cache with a lock** at the root of the module, `Purge`, or keys with a float or an interface |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -156,7 +157,7 @@ The bars show how far we are from the GA bar. They are rough estimates of how mu
 | [Functions as values](#functions-as-values) | `████████░░` 80% | 85% |
 | [Pointers and shared state](#pointers-and-shared-state) | `██░░░░░░░░` 22% | 80% |
 | [Concurrency](#concurrency) | `████████░░` 85% | 85% |
-| [Standard library](#standard-library) | `██████░░░░` [64.40%](cmd/stdinventory/USAGE.md) | 80% |
+| [Standard library](#standard-library) | `██████░░░░` [64.45%](cmd/stdinventory/USAGE.md) | 80% |
 | [Multi-package programs](#multi-package-programs) | `█░░░░░░░░░` 16% | 80% |
 | [Tooling](#tooling) | `████████░░` 80% | 85% |
 
@@ -164,11 +165,11 @@ Concurrent logging and local HTTP servers accept an unused logger installer in a
 
 To be good enough for most services and CLIs, the main gaps are shared pointers, packages of other modules, and `io` streams.
 
-For the Standard library bar: in 25 popular modules, 3,950 of 6,133 calls to the standard library (64.40%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
+For the Standard library bar: in 25 popular modules, 3,953 of 6,133 calls to the standard library (64.45%) go to a function with a model that we count as supported. It's an upper bound, because the count misses most unsupported arguments. The [inventory](cmd/stdinventory/USAGE.md) says how we count and what we leave out, and the [stateful library audit](docs/stateful-models.md) lists the restrictions.
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 132 of them translate (16.8%, counted on 1 January 2027). 82 of the 132 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 173 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-For the Pointers and shared state bar: 1,008 of the 4,578 functions with a pointer, a slice or a map are in the model (22.0%, in the same 25 modules, counted on 1 January 2027 with #1868). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,606 of those something else is missing too.
+For the Pointers and shared state bar: 1,014 of the 4,578 functions with a pointer, a slice or a map are in the model (22.1%, in the same 25 modules, counted on 1 January 2027 with #1884). **This area is not done.** It still stops 2,717 of the 4,578, and for 2,603 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
 - **The next step is 2,000 functions.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone.
@@ -223,7 +224,7 @@ Supported:
 
 - `if`/`switch`/`for`/`range`
 
-- a loop that counts (`for i := 0; i < len(x); i++`) needs no `//lean:decreases` ([the rules](docs/subset.md#loops))
+- a loop that counts (`for i := 0; i < len(x); i++`), also with another constant step or toward another variable (`i, j = i+1, j-1`), or that divides (`v /= 10`), needs no `//lean:decreases` ([the rules](docs/subset.md#loops))
 
 - labels and `goto` ([the rules](docs/subset.md#labels-and-goto))
 
@@ -255,7 +256,7 @@ Still to do:
 
 - embedded structs with methods, embedded interfaces other than `error`, and structs with no name ([#357](https://github.com/kitproj/go2lean/issues/357))
 
-- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader` ([#1840](https://github.com/kitproj/go2lean/issues/1840))
+- `defer` of a function literal, of a function value, or of a method of an interface of the standard library other than `io.Writer` and `io.Reader`
 
 - a nil channel, more types in `any`, and an `any` or an interface in a struct field ([#135](https://github.com/kitproj/go2lean/issues/135))
 
@@ -276,6 +277,8 @@ Still to do:
   - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
 
   - a `//lean:trusted` function that waits in another module, while another goroutine changes memory that its caller reads (for a wait in the library this is [an assumption](docs/trust.md)) ([#1183](https://github.com/kitproj/go2lean/issues/1183))
+
+  - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
 
   - another package gives a function a value of its own type for an interface that the package of the function declares ([an assumption](docs/trust.md))
 
@@ -351,7 +354,7 @@ Still to do:
 
 Supported:
 
-- pointers with one owner (lists, trees)
+- pointers with one owner (lists, trees), also with any number of children (`kids []*T`, `kids []T`, `kids *[]*T`)
 
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
 
@@ -447,6 +450,8 @@ Supported:
 
 - `time.Sleep`, and `<-time.After(d)` also in a `select` with no `default`, where each wait can end at any time ([the rules](docs/subset.md#concurrency))
 
+- timers of `time.AfterFunc` with a function literal, and `Stop` and `Reset` as statements: a timer that is set can fire at any time ([the rules](docs/subset.md#concurrency))
+
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
 
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
@@ -459,9 +464,11 @@ Still to do:
 
   - pointers to structs in a slice, a field or a result ([#928](https://github.com/kitproj/go2lean/issues/928))
 
-  - timers such as `time.AfterFunc`, `time.NewTimer` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
+  - the results of `Stop` and `Reset` of a timer, `time.NewTimer`, `time.NewTicker` and `context.WithTimeout` ([#710](https://github.com/kitproj/go2lean/issues/710))
 
   - the other functions of `context` (`WithValue`, `Cause`) and general error values beyond `context` and the checked HTTP lifecycle
+
+  - a deferred formatting call or `strings.Join` with a slice or map, also inside an array or struct
 
   - `sync.Once`, a type switch, `defer` in a loop
 
@@ -522,6 +529,8 @@ Supported:
 - `math/bits`
 
 - `math/big.Int` through an owned `*big.Int` (`big.NewInt`, and `Set`, `SetInt64`, `Abs`, `Add`, `Sub`, `Mul`, `Div`, `DivMod`, `Sign`, `Cmp`, `IsInt64`, `Int64` and `String`, and `%d` of a `*big.Int` in `fmt.Sprintf`, with the restrictions of [docs/subset.md](docs/subset.md))
+
+- `filepath.Match` and `filepath.ErrBadPattern` on Unix
 
 - `path`, `path/filepath` (pure functions, [bounded joins](docs/subset.md) only, and `Abs`)
 
@@ -662,6 +671,14 @@ Still to do:
 - a package-level variable that holds a function of the package (an error)
 
 - third-party modules, with models shared by their owners ([#78](https://github.com/kitproj/go2lean/issues/78))
+
+- known cases where a proof can be false:
+
+  - a `//lean:trusted` function that writes a `//lean:heap` node of another package ([#1876](https://github.com/kitproj/go2lean/issues/1876))
+
+  - a `//lean:trusted` function that runs the `Error` method of an error in a variable of another package, when that method writes a node ([#1885](https://github.com/kitproj/go2lean/issues/1885))
+
+  - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
 
 ### Tooling
 
