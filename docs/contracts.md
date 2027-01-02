@@ -25,7 +25,7 @@ A contract is a set of `//lean:` comments. The Go file stays valid Go.
 | `//lean:terminates` | with `//lean:system` | go2lean also proves that every execution ends (`S.terminates`), and that a goroutine that waits at a `Lock` gets it (`S.locksGranted`, a `leads_to` property). |
 | `//lean:import M` | before the `package` clause | The Lean body of a `//lean:def` function can name the definitions of `M`, a Lean module of your project. See [subset.md](subset.md#lean-modules-for-contracts-leanimport). |
 
-A `//lean:` comment in another place is an error.
+A `//lean:` comment in another place is an error. So is a line that go2lean would not read because of a typo, such as `// lean:requires` or `//lean requires`, a comment in a condition (`//lean:requires 0 <= i // && i < n`), and a line that goes on with a condition (`// && i < n`): a condition is on one line.
 
 The lines `requires`, `ensures`, `always`, `may_panic`, `on_panic`, `may_block`, `trusted`, `slice` and `weak` are the promise of a function, and `go2lean lock` writes them to `contracts.lock`. A change to `always`, `on_panic`, `trusted`, `slice` or `weak`, or a new `may_panic` or `may_block`, fails `check`, and so does a change to `requires` or `ensures` unless Lean proves that the new contract is at least as strong as the locked one. See [agents.md](agents.md#the-contract-lock).
 
