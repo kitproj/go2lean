@@ -453,6 +453,12 @@ func (t *translator) usesNodes(u *stateUse, p *types.Package) {
 	}
 }
 
+// importsWithNodes gives the other packages of the program that have a //lean:heap type and that
+// this one imports, directly or not: a value in an interface can have a node of each.
+func (t *translator) importsWithNodes() []*types.Package {
+	return slices.DeleteFunc(slices.Clone(t.programImports()), func(p *types.Package) bool { return len(t.depModelOfPkg(p).marked) == 0 })
+}
+
 // depNodesIn gives the other packages of the program whose nodes a value of type ty reaches, also
 // through the fields that only its own package can use: reflect, and a print, can use them too.
 func (t *translator) depNodesIn(ty types.Type) (out []*types.Package) {
@@ -615,7 +621,7 @@ func (t *translator) argsState(u *stateUse, c *ast.CallExpr) {
 		}
 		nodes := t.depNodesIn(ty)
 		if hidden {
-			nodes = t.programImports()
+			nodes = t.importsWithNodes()
 		}
 		if fn != nil && t.isDep(fn.Pkg()) {
 			u.given[fn.Origin()] = append(u.given[fn.Origin()], stores...)
