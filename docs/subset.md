@@ -1601,6 +1601,10 @@ In Go `i += 2` can wrap, and then the loop may not end: for `i < len(x)` or `i <
 For a constant `e`, and for `i -= 2` with an `e` that is not near the smallest number, `go_verify` proves it.
 For `v /= k`, `c` is a constant that is not negative (and not 0 for `>=`), and `k` is a constant of 2 or more.
 go2lean knows no measure for `i+8 <= len(x)`, `i != e` or `i *= 2`.
+A loop that scans has a measure too: each path of the body that gets to the next pass makes a step, and each other path leaves the loop with `break` or `return` (`if digit(b[i]) { i++; continue }` and then `break`).
+The steps of `i` must all go toward `e`, and a step in an inner loop does not count.
+In place of an index, each path can cut a slice or a string `b`, a variable of the function: `b = b[k:]`, `b = b[x+k:]` or `b = b[:len(b)-k]` with a constant `k` of 1 or more, also in a `for` with no condition.
+The measure is then `len(b)`.
 The condition can also have more parts (`i < e && x[i] != 0`), and the step can be a statement of the body, if the loop has no post statement and its body has no `continue` and no `goto`.
 Here `e` is a constant, a variable, a field, the `len` of one that is not a map, or a sum or a difference of these.
 Lean proves the measure, as one that you write, so go2lean supplies none if the body can change `i` or something that `e` reads: an assignment, its address, a method with a pointer receiver, or a pointer that a call gets.
@@ -2621,6 +2625,10 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   A function of another package that calls a method of an interface, other than `Error`, is the same: that package does not see the value that this one puts in the interface.
   A call of `Error()` of an `error` can run each `Error`, `String`, `GoString` and `Format` of the program, as the error of the library can print a value in it (the `Addr` of a `*net.OpError`, issue #1721).
   The same holds for a method value (`f := x.Run`) of such an interface, and for one of a library type that holds an interface (`(&exec.Cmd{Stdout: w}).Run`).
+- **A node of another package** (issue #1876).
+  The state of that package is unknown after a body that has a value with such a node (`c.Node().V++`), that goes through one in an embedded field, or that gives the library, or code of another package that can give it to the library, a value that reaches one, also through a field that is not exported.
+  A pointer to a struct with a node in it reaches the node, in the package of the node too: `json.Unmarshal(b, c)` can write `c.L.V` (issue #1895).
+  The same holds for what a function of a third package does with such a node, and for a value in an interface, which can have a node of each package that this one imports.
 - **A decoder and a node** (issue #1165):
   `json.Unmarshal(d, p)` for a `//lean:heap` node `p` runs the `UnmarshalJSON` or `UnmarshalText` method of the type of a field.
   It is an error if the method can keep its input or other memory in the field:
@@ -3290,7 +3298,9 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     So a proof covers each text, and a search can report a panic that Go does not have (`if fmt.Sprint(1) != "1" { panic(…) }`).
     In a program with one of these, `==` of structs or arrays with strings in them and a comparison of strings in `//lean:always` are errors.
     A map with strings in its keys is also an error, except for a string key when only errors or the answers to string predicates are unknown.
-    For example, `fmt.Errorf("missing %q", name)` allows a `map[string]int`, but `fmt.Errorf("missing %q", strings.ToLower(name))` builds a string too.
+    A string built as a direct argument of `fmt.Errorf` or `errors.New` can only contribute to the error, so `fmt.Errorf("cycle %s", strings.Join(cycle, " -> "))` allows a `map[string]int`.
+    The check still looks inside that argument for other built strings, as in `fmt.Errorf("%s", strings.ToUpper(m[fmt.Sprint(n)]))`.
+    Storing the built string in a variable first also keeps the restriction.
     `fmt.Print`, `Printf` and `Println` are statements that only compute their arguments, and a use of their results is an error.
     The argument of `panic` alone does not count as text that the program builds.
     When the program also builds text elsewhere, the check for string keys includes strings built in panic arguments.
