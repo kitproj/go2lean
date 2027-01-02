@@ -39,6 +39,67 @@ def ofArray (a : Array α) : Slice α := if h : a.size < 2 ^ 63 then ⟨a, h⟩ 
 @[simp, go_simp] theorem ofArray_data (s : Slice α) : ofArray s.data = s := by
   simp [ofArray, s.size_lt]
 
+private theorem le_sum_of_mem (l : List Nat) (x : Nat) (h : x ∈ l) : x ≤ l.sum := by
+  induction l with
+  | nil => simp at h
+  | cons a l ih =>
+    simp only [List.mem_cons] at h
+    simp only [List.sum_cons]
+    rcases h with h | h
+    · omega
+    · have := ih h; omega
+
+/-- A part of a sum over the elements of an array is not more than the sum: the nodes of a tree
+with the children in a slice (`T.chainLength`). `grind` uses it. -/
+theorem ofArray_le_sum [Inhabited α] (a : Array α) (f : α → Nat) (i : Nat)
+    (h : i < (ofArray a).data.size) : f (ofArray a).data[i]! ≤ (a.map f).sum := by
+  unfold ofArray at h ⊢
+  split at h
+  · rename_i hs
+    simp only [hs, dite_true] at h ⊢
+    rw [getElem!_pos a i h]
+    have := le_sum_of_mem (a.map f).toList (f a[i]) (by simp; exact ⟨a[i], by simp, rfl⟩)
+    rw [Array.sum_toList] at this
+    exact this
+  · simp at h
+
+/-- `ofArray_le_sum` for a slice of the nodes themselves, and not of pointers to them. -/
+theorem ofArray_le_sum_some [Inhabited α] (a : Array α) (f : Option α → Nat) (i : Nat)
+    (h : i < (ofArray a).data.size) : f (some (ofArray a).data[i]!) ≤ (a.map (f ∘ some)).sum :=
+  ofArray_le_sum a (f ∘ some) i h
+
+/-- An element of the array behind a pointer is smaller than the pointer: the definition of
+`T.chainLength` ends. -/
+theorem sizeOf_lt_of_mem_getD [SizeOf α] {o : Option (Array α)} {x : α} (h : x ∈ o.getD #[]) :
+    sizeOf x < sizeOf o := by
+  cases o with
+  | none => simp at h
+  | some a =>
+    have := Array.sizeOf_lt_of_mem (as := a) h
+    simp only [Option.some.sizeOf_spec]
+    omega
+
+/-- `ofArray_le_sum` for a pointer to the slice (`kids *[]*T`), which gives the slice `s`. -/
+theorem ofArray_le_sum_ptr [Inhabited α] (a : Option (Array α)) (s : Slice α) (f : α → Nat)
+    (i : Nat) (hs : a.map ofArray = some s) (h : i < s.data.size) :
+    f s.data[i]! ≤ ((a.getD #[]).map f).sum := by
+  cases a with
+  | none => simp at hs
+  | some a =>
+    simp only [Option.map_some, Option.some.injEq] at hs
+    subst hs
+    exact ofArray_le_sum a f i h
+
+/-- `ofArray_le_sum_ptr` for a slice of the nodes themselves. -/
+theorem ofArray_le_sum_ptr_some [Inhabited α] (a : Option (Array α)) (s : Slice α)
+    (f : Option α → Nat) (i : Nat) (hs : a.map ofArray = some s) (h : i < s.data.size) :
+    f (some s.data[i]!) ≤ ((a.getD #[]).map (f ∘ some)).sum :=
+  ofArray_le_sum_ptr a s (f ∘ some) i hs h
+
+grind_pattern ofArray_le_sum => (ofArray a).data[i]!, (a.map f).sum
+grind_pattern ofArray_le_sum_ptr => a.map ofArray, s.data[i]!, ((a.getD #[]).map f).sum
+grind_pattern ofArray_le_sum_some => (ofArray a).data[i]!, (a.map (f ∘ some)).sum
+
 /-- The Go zero value of a slice type is an empty (nil) slice. -/
 instance : Inhabited (Slice α) := ⟨⟨#[], by simp⟩⟩
 
@@ -70,6 +131,29 @@ of elements. `go_heap_cases` uses it. -/
 theorem ofList_data_size (l : List α) (h : l.length < 2 ^ 63) :
     (ofList l h).data.size = l.length := by
   simp [ofList]
+
+/-- Element `i` of a slice literal, in the form that `cons_getElem!` reads. Not a `simp` lemma,
+as `ofList_data_size`: `go_literal` uses it. -/
+theorem ofList_getElem! [Inhabited α] (l : List α) (h : l.length < 2 ^ 63) (i : Nat) :
+    (ofList l h).data[i]! = l[i - 0]! := by
+  simp [ofList]
+
+/-- `ofList_getElem!` for an index that `simp` knows to be in range. -/
+theorem ofList_getElem (l : List α) (h : l.length < 2 ^ 63) (i : Nat)
+    (hi : i < (ofList l h).data.size) :
+    (ofList l h).data[i] = l[i]'(by simpa [ofList] using hi) := by
+  simp [ofList]
+
+/-- Element `i - k` of a list with a first element. With `k` the conditions for a literal are
+`i ≤ 0`, `i ≤ 1`, …, and not a subtraction for each element before it. -/
+theorem cons_getElem! [Inhabited α] (a : α) (l : List α) (i k : Nat) :
+    (a :: l)[i - k]! = if i ≤ k then a else l[i - (k + 1)]! := by
+  by_cases h : i ≤ k
+  · have : i - k = 0 := by omega
+    simp [h, this]
+  · obtain ⟨m, hm⟩ : ∃ m, i - k = m + 1 := ⟨i - k - 1, by omega⟩
+    have : i - (k + 1) = m := by omega
+    simp [h, hm, this]
 
 /-- A literal of `n` equal elements, as `[n]T{}` and `make([]T, n)` of constants
 translate it, has `n` elements. -/

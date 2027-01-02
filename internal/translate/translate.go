@@ -160,10 +160,11 @@ type Func struct {
 	// the Lean functions that these use (unionswitch.go).
 	Switches   []int
 	SwitchDefs []string
-	Obj        *types.Func // the Go function
-	InOut      []int       // the slice parameters that it writes (see findInOut)
-	HasLoop    bool        // the body has a loop
-	Trusted    bool        // //lean:trusted: no Lean body, and the contract is an axiom
+	Obj        *types.Func                            // the Go function
+	omits      func(ty types.Type, field string) bool // the model of the struct ty leaves out its field
+	InOut      []int                                  // the slice parameters that it writes (see findInOut)
+	HasLoop    bool                                   // the body has a loop
+	Trusted    bool                                   // //lean:trusted: no Lean body, and the contract is an axiom
 	// Lifted is the name of the Go function that has the function literal that
 	// this function is made from, or "" (closurelift.go). The Go package has
 	// no function with this name.
@@ -337,6 +338,9 @@ type Error struct {
 	// statement that sets it did not translate (go2lean needs counts it
 	// with its cause). Else it is nil. Only NeedsPackage sets it.
 	Cause *Error
+	// file is the name of the file in the text, if it is not the last part of
+	// the one of Pos: for a file of another package (sysFile).
+	file string
 }
 
 // The kinds of Error.
@@ -351,7 +355,11 @@ const (
 )
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s:%d:%d: %s", filepath.Base(e.Pos.Filename), e.Pos.Line, e.Pos.Column, e.Msg)
+	name := e.file
+	if name == "" {
+		name = filepath.Base(e.Pos.Filename)
+	}
+	return fmt.Sprintf("%s:%d:%d: %s", name, e.Pos.Line, e.Pos.Column, e.Msg)
 }
 
 // Dir translates the Go package in dir. Test files are not read.
@@ -493,6 +501,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	info := newInfo()
 	pkgPath := typesPath(opts.sourcePkgPath, pkgName)
 	conf := types.Config{Importer: newImporter(fset, &opts)}
+	// The other packages of the module, for a concurrent program (sysdeps.go).
+	deps := newSysDeps(srcs, &opts, fset, conf.Importer, func(path string, files []*ast.File, imp types.Importer) (*types.Package, *types.Info, error) {
+		depInfo := newInfo()
+		depPkg, err := checkTypes(&types.Config{Importer: imp}, path, fset, files, depInfo, opts.Dir)
+		return depPkg, depInfo, err
+	})
+	if deps != nil {
+		conf.Importer = deps
+	}
 	pkg, err := checkTypes(&conf, pkgPath, fset, files, info, opts.Dir)
 	if err != nil {
 		return nil, err
@@ -669,7 +686,11 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depFacts == nil {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
+	if deps != nil {
+		deps.mergeInto(info)
+	}
 	t := &translator{
+		sysDeps: deps,
 		imp:     conf.Importer,
 		csv:     newCsvInfo(),
 		json:    newJsonInfo(),
@@ -734,6 +755,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
 	// methods (errcond.go).
@@ -888,6 +910,7 @@ type translator struct {
 	httpEnvChecked     bool           // httpEnvChanges has looked at the package
 	sysHTTP            sysHTTPProgram // checked local HTTP servers
 	sysTimers          sysTimers      // the timers of time.AfterFunc (sysafterfunc.go)
+	sysDeps            *sysDeps       // the functions of the other packages of the module, for a concurrent program (sysdeps.go)
 	sysDone            bool           // the concurrent program calls the method Done of a context
 	sysByObj           map[types.Object]*ast.FuncDecl
 	sysCells           map[types.Object]bool
@@ -1032,6 +1055,9 @@ type translator struct {
 	acquiring    map[*types.Func]bool             // of acquires
 	waiting      map[bool]map[*types.Func]string  // of canWaitIf
 	acquireGiven map[*types.Func]acquireFrom      // of acquiresGiven
+	waitGiven    map[*types.Func]acquireFrom      // of waitsGiven
+	waitStored   *bool                            // of storesWait
+	otherWaits   map[ast.Node]*types.Func         // of waitsElsewhere
 	syncGiven    map[*types.Func]acquireFrom      // of givesSync
 	wordLoads    uint8                            // of loadsWords: 0 is not known, 1 yes, 2 no
 	zeroVars     map[types.Object]bool            // the variables of valueSources that start with their zero value
@@ -1246,6 +1272,8 @@ var stdModels = map[string]stdModel{
 	"math/big.Int.String":              {lean: "Std.bigIntString"},
 	"html.EscapeString":                {lean: "Std.htmlEscapeString"},
 	"net/http.CanonicalHeaderKey":      {lean: "Std.httpCanonicalHeaderKey"},
+	"net/http.NotFoundHandler":         {lean: "Std.httpNotFoundHandler"},
+	"net/http.RedirectHandler":         {lean: "Std.httpRedirectHandler"},
 	"strings.Split":                    {lean: "Std.stringsSplit", contract: "Strings.splitSlice"},
 	"strings.SplitN":                   {lean: "Std.stringsSplitN"},
 	"strings.HasPrefix":                {lean: "Std.stringsHasPrefix", contract: "Strings.hasPrefix"},
@@ -2018,8 +2046,8 @@ func madeName(named *types.Named, name string) bool {
 		switch name {
 		case "anyForm":
 			return true
-		case "chainLength", "chainLength_none", "chainLength_some":
-			return len(selfPointers(named)) > 0
+		case "chainLength", "chainLength_none", "chainLength_some", "chainLength_elem", "chainLength_elem_ptr":
+			return hasLength(named)
 		case "errType_name", "errType_error", "errType_unwrap", "errType_ok":
 			errI := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 			return named.TypeParams().Len() == 0 && (types.Implements(named, errI) || types.Implements(types.NewPointer(named), errI))
@@ -2324,11 +2352,15 @@ func (t *translator) errorf(pos token.Pos, format string, args ...any) string {
 
 // record records an error and returns a placeholder, as errorf does.
 func (t *translator) record(e *Error) string {
+	if name := t.sysFile(e.Pos.Filename); name != filepath.Base(e.Pos.Filename) {
+		e.file = name
+	}
 	t.errs = append(t.errs, e)
 	return "sorry"
 }
 
 func (t *translator) run() (*Result, error) {
+	t.writeElided()
 	t.dropCompileChecks()
 	names := t.names()
 	ns := names.Namespace
@@ -2764,7 +2796,7 @@ func (t *translator) madeFunc(fd *ast.FuncDecl, fn funcOut) Func {
 	if l := t.lifted[fobj.Name()]; l != nil && fd.Recv == nil {
 		outer = l.outer
 	}
-	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj,
+	return Func{TypeBinders: fn.tbinders, TypeParams: fn.tparams, Lifted: outer, Recurses: t.recTaint[fobj], Name: fn.name, Params: fn.params, Switches: fn.switches, SwitchDefs: fn.switchDefs, Obj: fobj, omits: t.omitsField,
 		InOut: t.inout[fobj], HasLoop: hasLoop, Trusted: fn.trusted, Input: t.inputs[fobj], Heap: t.heapFuncs[fobj],
 		Pre: fn.pre, Post: fn.post, MayPanic: fn.mayPanic, MayBlock: fn.mayBlock, OnPanic: fn.onPanic, Pos: t.fset.Position(fd.Pos()),
 		Panicking: !fn.trusted && t.recovers(fobj), Recovers: t.recoverDefer(fd) != nil, HeapContract: fn.heapContract, Defs: fn.defs, Binders: fn.binders, ResultType: fn.resultType}
@@ -3044,11 +3076,11 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		// holds one cannot. A comparison of two is an error (expr.go).
 	} else if len(selfPtr) > 0 || heapNamed(obj.Type()) != nil && heapPointsTo(obj.Type(), obj) || containsRecursive(obj.Type(), map[types.Type]bool{}) || containsMap(obj.Type(), map[types.Type]bool{}) ||
 		containsError(obj.Type(), map[types.Type]bool{}) || holdsAny(obj.Type()) || containsFloat(obj.Type(), map[types.Type]bool{}) ||
-		containsBigInt(obj.Type(), map[types.Type]bool{}) {
+		containsBigInt(obj.Type(), map[types.Type]bool{}) || containsHTTPHandler(obj.Type()) {
 		// GoMap has no DecidableEq, and Go cannot compare such a struct
 		// either. Err has none: two errors of errors.New with the same text
 		// are not equal in Go. GoAny has none for the same reason. BigInt has none: the pointers of two big.Int
-		// with the same value are not equal in Go.
+		// with the same value are not equal in Go. An http.Handler has none (issue #1906).
 		derives = append(derives, "Repr")
 	} else {
 		derives = append(derives, "Repr", "DecidableEq")
@@ -3071,7 +3103,9 @@ func (t *translator) structDecl(s *ast.TypeSpec) string {
 		fmt.Fprintf(&b, "\n/-- The zero value of `%s`: its fields have the zero values of Go, which `default` of a fixed array does not give (issue #388). -/\ninstance%s : Inhabited %s := ⟨{}⟩\n", s.Name.Name, tparams, self)
 	}
 	b.WriteString(t.rawFieldFuncs(obj, tparams, s))
-	b.WriteString(t.chainLength(obj, selfPtr, tparams))
+	if heapNamed(obj.Type()) == nil {
+		b.WriteString(t.chainLength(obj, tparams))
+	}
 	return b.String()
 }
 
