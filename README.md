@@ -512,8 +512,6 @@ Still to do:
 
   - outside a `//lean:system` program, a misuse of a mutex through another function or through a second name for the mutex ([what the check does not find](docs/trust.md))
 
-  - a `Get` of a `sync.Pool`: a function keeps what it knew of shared memory before it ([#1924](https://github.com/kitproj/go2lean/issues/1924))
-
 ### Standard library
 
 Supported:
