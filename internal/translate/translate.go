@@ -1148,10 +1148,8 @@ type translator struct {
 	// resShares gives, for each function of the package and each of its
 	// results, the parameters whose memory the result can share. See
 	// findResShares.
-	resShares map[*types.Func][]map[int]bool
-	// newResults and assertedResults are of givesNew and givesAsserted.
-	newResults      map[newKey]bool
-	assertedResults map[*types.Func]bool
+	resShares  map[*types.Func][]map[int]bool
+	newResults map[newKey]bool // of givesNew
 
 	// sums gives the summary of each function of the package: the
 	// parameters that it can keep after the call. See findSummaries.

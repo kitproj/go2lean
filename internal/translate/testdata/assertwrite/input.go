@@ -91,3 +91,11 @@ func Taken() int {
 	s.bump()
 	return s.f.line
 }
+
+// Beside has the error of the variable in a field that nothing writes.
+func Beside() int {
+	s := state{err: pick()}
+	s.parse()
+	s.bump()
+	return s.f.line
+}

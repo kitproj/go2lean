@@ -34,3 +34,11 @@ input.go:155:2: unsupported: a write through s, a pointer from an interface valu
     Write a new value: one that the function makes with a literal.
 input.go:162:2: unsupported: a write through s.f, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
     Write a new value: one that the function makes with a literal.
+input.go:171:2: unsupported: a write through f, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
+    Write a new value: one that the function makes with a literal.
+input.go:182:2: unsupported: a write through f, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
+    Write a new value: one that the function makes with a literal.
+input.go:191:2: unsupported: a write through f, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
+    Write a new value: one that the function makes with a literal.
+input.go:199:3: unsupported: a write through f, a pointer from an interface value that can have a second name: in Go the write is seen through both names, and the model writes a copy (issue #1962)
+    Write a new value: one that the function makes with a literal.

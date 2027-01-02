@@ -217,4 +217,17 @@ def Taken : GoM Int64 := do
 abbrev Taken.spec : Prop :=
   ⦃ True ⦄ Taken ⦃ fun _ => True ⦄
 
+/-- `func Beside() int` (input.go:96) -/
+def Beside : GoM Int64 := do
+  let mut s : state := ({ err := (← pick) } : state)
+  let r ← state.parse (some s)
+  s := r.getD default
+  let r_1 ← state.bump (some s)
+  s := r_1.getD default
+  return (← Ptr.get s.f).line
+
+/-- The contract of `Beside`. -/
+abbrev Beside.spec : Prop :=
+  ⦃ True ⦄ Beside ⦃ fun _ => True ⦄
+
 end assertwrite

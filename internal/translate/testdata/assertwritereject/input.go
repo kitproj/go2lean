@@ -162,3 +162,41 @@ func InsideWrite() int {
 	s.f.code = 2
 	return now()
 }
+
+func twice() (int, error) { return two() }
+
+func Twice() int {
+	_, err := twice()
+	f := err.(*failure)
+	f.code = 2
+	return now()
+}
+
+func named() (err error) {
+	err = errF
+	return
+}
+
+func Named() int {
+	f := named().(*failure)
+	f.code = 2
+	return now()
+}
+
+func hold(err error) holder { return holder{err} }
+
+func Held() int {
+	h := hold(pick())
+	f := h.err.(*failure)
+	f.code = 2
+	return now()
+}
+
+func Range() int {
+	list := []error{pick()}
+	for _, err := range list {
+		f := err.(*failure)
+		f.code = 2
+	}
+	return now()
+}

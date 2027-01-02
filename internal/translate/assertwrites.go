@@ -229,15 +229,9 @@ func (m *madeHere) callIsNew(c *ast.CallExpr, res int, deep bool) bool {
 		}
 		return args(false, shares[res])
 	}
-	if t.isStd(fn) && fn.FullName() == "(*sync.Pool).Get" {
-		return true // the model of a pool has its rules
-	}
 	ty := fn.Signature().Results().At(res).Type()
 	if mayHaveInterface(ty) && (deep || types.IsInterface(ty)) {
 		return false
-	}
-	if t.isStd(fn) {
-		return args(true, nil)
 	}
 	shares, ok := t.resSharesOf(fn)
 	return ok && res < len(shares) && !shares[res][-1] && args(false, shares[res])
@@ -296,53 +290,6 @@ func (t *translator) givesNew(fn *types.Func, res int, deep bool) bool {
 	return ok
 }
 
-// asserted tells if the value of e, or what it is a part of, comes out of an interface.
-func (m *madeHere) asserted(e ast.Expr) (found bool) {
-	t := m.t
-	ast.Inspect(e, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.TypeAssertExpr:
-			found = true
-		case *ast.Ident:
-			if v := m.obj(n); v != nil && !m.busy[v] && len(m.srcs[v]) > 0 {
-				m.busy[v] = true
-				found = found || slices.ContainsFunc(m.srcs[v], func(s varSrc) bool { return s.e != nil && mayHold(v.Type()) && m.asserted(s.e) })
-				delete(m.busy, v)
-			}
-		case *ast.CallExpr:
-			if fn := t.callee(n); fn != nil && fn.Pkg() == t.pkg && !found {
-				found = t.givesAsserted(fn.Origin())
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-// givesAsserted is asserted for the results of a function of the package.
-func (t *translator) givesAsserted(fn *types.Func) bool {
-	if ok, done := t.assertedResults[fn]; done {
-		return ok
-	}
-	if t.assertedResults == nil {
-		t.assertedResults = map[*types.Func]bool{}
-	}
-	t.assertedResults[fn] = false
-	fd := t.declOf(fn)
-	if fd == nil || fd.Body == nil || !mayHold(fn.Signature().Results()) {
-		return false
-	}
-	m := t.newMadeHere(fd)
-	out := slices.ContainsFunc(m.returns, func(r *ast.ReturnStmt) bool { return slices.ContainsFunc(r.Results, m.asserted) }) ||
-		slices.ContainsFunc(m.named, func(v *types.Var) bool {
-			return slices.ContainsFunc(m.srcs[v], func(s varSrc) bool { return s.e != nil && m.asserted(s.e) })
-		})
-	t.assertedResults[fn] = out
-	return out
-}
-
 // errorPtr tells if ty is a pointer to an error type of the program.
 func (t *translator) errorPtr(ty types.Type) bool {
 	if ty == nil {
@@ -369,7 +316,7 @@ func (t *translator) checkAssertedWrites(fd *ast.FuncDecl) {
 			}
 		}
 		m.ptrs = deep
-		if (t.errorPtr(resultAt(t.typeOf(q), res)) || deep || m.asserted(q)) && !m.isNew(q, res, deep) {
+		if (deep || t.errorPtr(resultAt(t.typeOf(q), res))) && !m.isNew(q, res, deep) {
 			t.assertedWrite(q)
 		}
 	}
