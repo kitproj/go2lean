@@ -14,9 +14,9 @@ import (
 // bodies there, and asks for less than in the program: only what hands memory from one goroutine to
 // another by its purpose counts. That is a channel, a Wait, a context, and a mutex or an atomic that
 // the caller itself gives. A mutex, a sync.Once or an atomic in the data of the other module does not
-// count: nearly each such module has a cache or a logger with one, and a rule that counts them refused
-// 11 of 22 usual wrappers, all but a few with no wait for another goroutine. That these locks hand no
-// memory of the program over is in the trust base (docs/trust.md).
+// count: many modules have a cache or a logger with one, and a rule that counts them refused 12 of 22
+// usual wrappers. That these locks hand no memory of the program over is in the trust base
+// (docs/trust.md).
 
 // otherCalls gives the functions of other modules that the node n names. If that is a method of an
 // interface of the program or of another module, these are the methods of the types of other modules
