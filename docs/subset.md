@@ -2977,7 +2977,16 @@ The model of the cache has the types `internal_List` and `internal_Node` and the
 The copy has the marked types, all their methods, and the functions that use a marked type and that the importer calls.
 Each importer has a copy of its own, with its own proofs: the proofs in `internal` say nothing about it.
 
-It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value.
+**A package in the middle** (issue #1902). The package with the nodes can be one step further away: in golang-lru, `Cache` has a `*simplelru.LRU`, and that struct has the nodes of `internal`.
+`simplelru` marks no type of its own.
+Then the importer gets a copy of the struct types of `simplelru` that have a node in them, with their methods and the functions that use them, and of the nodes of `internal`.
+This also works with more than one package in the middle.
+go2lean makes this copy only if the importer needs it: if it uses a generic type or function of the package in the middle, or has the nodes itself too.
+Else its calls run in the state of the package in the middle, and the contracts that are proved there hold.
+The rules below are for the types of the package in the middle too, where "marked" is then a struct type with a node in it.
+Such a copy can also have a function type with no methods, such as `type EvictCallback[K comparable, V any] func(key K, value V)`.
+
+It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value, and neither is a struct with one in it.
 After the copy, go2lean checks that each name and each expression means what it did before.
 
 The node stays an error, with the reason, if
@@ -2994,6 +3003,7 @@ The node stays an error, with the reason, if
 A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
 But only one package of those in its model can have a copy of the nodes of a package.
 With two, a caller could give both the same node, and the model would have two, so that is an error.
+The package in the middle has a copy for its own functions, and that is no error if the checked package has its own copy and calls nothing that runs in the state of the one in the middle.
 
 A `//lean:trusted` function can call code that has no model.
 So if a program with a copy has one, no other package of it can use these nodes, or have a package-level variable that can have one in it (also an `any`, an interface or a function).
