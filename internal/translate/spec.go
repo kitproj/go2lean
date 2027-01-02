@@ -98,9 +98,13 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		if r.Name() == "" {
 			f.resultNames = append(f.resultNames, f.declare(nil, name, i))
 		}
-		if scope.Lookup(name) != nil {
+		if o := scope.Lookup(name); o != nil {
 			// A parameter or a named result has this name; contracts cannot name
-			// the result.
+			// the result. One with no position is ours, from the instance before
+			// this one (monoInstances): its type is the one in the signature.
+			if !o.Pos().IsValid() {
+				resObjs[o] = f.resultNames[i]
+			}
 			continue
 		}
 		v := types.NewVar(token.NoPos, t.pkg, name, r.Type())
