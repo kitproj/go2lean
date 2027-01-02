@@ -311,7 +311,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
+  - an error so deep that a print of it, or `errors.Is`, overflows the stack of Go ([an assumption](docs/trust.md))
 
 ### Functions as values
 
@@ -386,6 +386,8 @@ Supported:
 - maps of slices and maps of maps
 
 - heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
+
+- a default proof for the elements of a slice literal and of a table (`days[m-1]`, for `var days = [...]int{31, 28, …}`) with up to 64 elements
 
 - two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
 
