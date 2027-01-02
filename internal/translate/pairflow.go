@@ -786,7 +786,7 @@ func (fl *pairFlow) call(c *ast.CallExpr) shareVal {
 	if !isTuple {
 		out = out.part(sumRes + "0")
 	}
-	return out
+	return out.unique()
 }
 
 // isProgramFunc tells whether fn is a function that go2lean translates, or a
@@ -2000,17 +2000,24 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 	return s
 }
 
-// argMove is a move of memory in an argument: what was at from can be at to after the call.
-type argMove struct {
+// shareMove says that a call can move the memory at from to the place to.
+type shareMove struct {
 	to, from sharePlace
 	exact    bool
 }
+
+type moveKey struct {
+	to, from sharePlaceKey
+	exact    bool
+}
+
+func (m shareMove) key() moveKey { return moveKey{m.to.key(), m.from.key(), m.exact} }
 
 // argMoves gives the moves that the call c makes in its arguments. known is false if the
 // function has no summary. all tells if ms has each move: it is false for a move in an
 // argument that is no place here, and for a trusted function, whose body can have moves that
 // the flow does not follow.
-func (fl *pairFlow) argMoves(c *ast.CallExpr) (ms []argMove, known, all bool) {
+func (fl *pairFlow) argMoves(c *ast.CallExpr) (ms []shareMove, known, all bool) {
 	if info := fl.t.info; isBuiltinCall(info, c, "clear") || isBuiltinCall(info, c, "copy") && !elemsHold(fl.t.typeOf(c.Args[1])) {
 		return nil, true, true // the elements get values with no memory
 	}
@@ -2025,6 +2032,9 @@ func (fl *pairFlow) argMoves(c *ast.CallExpr) (ms []argMove, known, all bool) {
 	}
 	fd := fl.t.declOf(fn.Origin())
 	all = fd != nil && !docHas(fd.Doc, "//lean:trusted")
+	// Many leaves of an argument are of one place. Each move is here once: moves and afterMoves
+	// give the places of a part as a set.
+	have := map[moveKey]bool{}
 	var args []shareVal
 	for _, r := range sum.sorted() {
 		if !isMove(r) || r.param && !fl.genericHolds(c) {
@@ -2046,7 +2056,11 @@ func (fl *pairFlow) argMoves(c *ast.CallExpr) (ms []argMove, known, all bool) {
 		all = all && len(tos) > 0 && len(froms) > 0
 		for _, to := range tos {
 			for _, from := range froms {
-				ms = append(ms, argMove{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0})
+				m := shareMove{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0}
+				if key := m.key(); !have[key] {
+					have[key] = true
+					ms = append(ms, m)
+				}
 			}
 		}
 	}
@@ -2055,7 +2069,7 @@ func (fl *pairFlow) argMoves(c *ast.CallExpr) (ms []argMove, known, all bool) {
 
 // afterMoves gives the places where the memory at p can be after the moves ms: p is the
 // first.
-func afterMoves(ms []argMove, p sharePlace) []sharePlace {
+func afterMoves(ms []shareMove, p sharePlace) []sharePlace {
 	out := []sharePlace{p}
 	for _, m := range ms {
 		if m.from.v != p.v || !comparablePaths(m.from.path, p.path) {
@@ -2078,7 +2092,7 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 	if !known {
 		for _, a := range fl.t.inoutArgs(c) {
 			if p, ok := fl.writePlace(a); ok && fl.holds(fl.typeAt(p)) {
-				ms = append(ms, argMove{p, p, false})
+				ms = append(ms, shareMove{p, p, false})
 			}
 		}
 	}
@@ -2146,7 +2160,15 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 			l.exact, l.text = l.exact && r.exact, ""
 			l.dstLong, l.srcLong = l.dstLong || r.aLong, l.srcLong || r.bLong
 		}
+		from = from.unique()
+		// Many leaves of an argument are of one place. Two are enough: they can be two elements
+		// whose index is not known, and each of them gets the value (see unique).
+		have := map[sharePlaceKey]int{}
 		for _, l := range to.leaves {
+			key := l.src.key()
+			if have[key]++; have[key] > 2 {
+				continue
+			}
 			// A place in an interface has no type here, and it can hold memory (#1708).
 			if ty := fl.typeAt(l.src); ty != nil && !fl.holds(ty) {
 				continue // Push of a Stack[int]

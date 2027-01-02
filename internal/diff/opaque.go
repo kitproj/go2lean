@@ -981,6 +981,7 @@ func recursionStop(ph []string) bool {
 // have no tick and are computed once, so a call cannot show that it read
 // one (issue #673).
 var inputPlaceholders = map[string]bool{
+	"sprintfArgsText": true, "sprintlnBody": true,
 	"ioError": true, "fileBytes": true, "statInfo": true, "getwdText": true, "uidAt": true, "gidAt": true,
 	"globNames": true, "lookPathText": true, "stackText": true, "callerPCs": true, "funcAtPC": true, "tempDirText": true,
 	"readerBytes": true, "readerCount": true, "readerByte": true, "readerStop": true, "readerAbort": true,
