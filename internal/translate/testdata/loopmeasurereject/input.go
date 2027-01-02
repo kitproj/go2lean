@@ -101,7 +101,7 @@ func Equal(n int) {
 }
 
 func Step(n int) {
-	for i := 0; i < n; i += 2 {
+	for i := 0; i < n; i *= 2 {
 	}
 }
 
@@ -162,21 +162,6 @@ func Sometimes(x []int) {
 		if x[i] == 0 {
 			i++
 		}
-	}
-}
-
-// Two steps can go past the largest int.
-func Twice(x []int) {
-	i := 0
-	for i < len(x) {
-		i++
-		i++
-	}
-}
-
-func TwiceWithPost(x []int) {
-	for i := 0; i < len(x); i++ {
-		i++
 	}
 }
 

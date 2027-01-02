@@ -6,7 +6,7 @@ type flat struct{ k int }
 //lean:ensures length(f) == 0
 func Flat(f *flat) int { return f.k }
 
-// kids has no model of its field kids.
+// kids points to itself only through a slice, which length does not follow.
 type kids struct {
 	kids []kids
 	k    int

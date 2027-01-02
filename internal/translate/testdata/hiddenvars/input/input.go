@@ -19,6 +19,16 @@ func Far() int { return step.Len() }
 //lean:ensures true
 func Mode() bool { return store.Mode == nil }
 
+//lean:trusted
+//lean:ensures true
+func Total() int { return len(store.Total) }
+
+// Count names a variable that is in the state of store.
+//
+//lean:trusted
+//lean:ensures true
+func Count() int { return store.Count }
+
 // Add gives nothing back: there is nothing to equate.
 //
 //lean:trusted

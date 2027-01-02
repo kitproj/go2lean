@@ -2,6 +2,7 @@ package translate
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -47,6 +48,9 @@ import (
 type nodeCopies struct {
 	// types are the positions of the types of the new package that are a copy.
 	types map[token.Pos]bool
+	// before are the packages with the code before a copy: the importer, and each package that a
+	// copy is of. Its files have the positions of the new ones.
+	before []*types.Package
 	// from are the paths of the packages that the copies are of.
 	from []string
 	// why says for the path of an imported package why go2lean does not copy its nodes.
@@ -90,6 +94,8 @@ type nodeCopy struct {
 	// objs are the types and the functions that the copy has, and decls their declarations.
 	objs map[types.Object]bool
 	why  string
+	// parens are the parentheses of keepEnds.
+	parens map[*ast.ParenExpr]bool
 }
 
 // fail sets the reason.
@@ -383,6 +389,7 @@ func (c *nodeCopy) file(f *ast.File, name string, scope *types.Scope) *ast.File 
 		}
 	}
 	for _, d := range decls {
+		keep := c.keepEnds(d)
 		ast.Inspect(d, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.StructType:
@@ -401,6 +408,7 @@ func (c *nodeCopy) file(f *ast.File, name string, scope *types.Scope) *ast.File 
 			}
 			return true
 		})
+		keep()
 	}
 	out := *f
 	out.Name = &ast.Ident{NamePos: f.Name.NamePos, Name: name}
@@ -494,6 +502,10 @@ func copyNodes(fset *token.FileSet, pkg *types.Package, info *types.Info, files 
 			out.why[p.Path()] = c.why
 			continue
 		}
+		if out.before == nil {
+			out.before = []*types.Package{pkg}
+		}
+		out.before = append(out.before, c.from)
 		pkg, info, files = npkg, ninfo, nfiles
 		out.from = append(out.from, p.Path())
 		for tn := range c.marked {
@@ -509,7 +521,7 @@ func loadNodes(fset *token.FileSet, path string, opts *Options, check func(path 
 	if err != nil || !slices.ContainsFunc(slices.Collect(maps.Values(srcs)), func(b []byte) bool { return bytes.Contains(b, []byte("//lean:heap")) }) {
 		return nil
 	}
-	c := &nodeCopy{fset: fset, funcs: map[*types.Func]*ast.FuncDecl{}, objs: map[types.Object]bool{}}
+	c := &nodeCopy{fset: fset, funcs: map[*types.Func]*ast.FuncDecl{}, objs: map[types.Object]bool{}, parens: map[*ast.ParenExpr]bool{}}
 	for _, n := range slices.Sorted(maps.Keys(srcs)) {
 		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
 		if err != nil {
@@ -573,6 +585,95 @@ func (c *nodeCopy) into(pkg *types.Package, info *types.Info, files []*ast.File,
 	return npkg, ninfo, out
 }
 
+// keepEnds gives a function that runs after the names in root changed. A new name is longer, and
+// go/types starts the scope of a parameter at the end of the signature, and of a variable at the
+// end of its declaration. With a later end, a name in a contract can mean another declaration
+// (#1892). So each signature and declaration that ends with a type gets its end back. The
+// function gives one that takes the change back.
+func (c *nodeCopy) keepEnds(root ast.Node) (after func() (undo func())) {
+	type end struct {
+		n   ast.Node
+		end token.Pos
+	}
+	var ends []end
+	ast.Inspect(root, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncType:
+			if n.Results != nil && !n.Results.Closing.IsValid() {
+				ends = append(ends, end{n, n.End()})
+			}
+		case *ast.ValueSpec:
+			if n.Type != nil && len(n.Values) == 0 {
+				ends = append(ends, end{n, n.End()})
+			}
+		}
+		return true
+	})
+	return func() func() {
+		var old []func()
+		for _, e := range ends {
+			if e.n.End() == e.end {
+				continue
+			}
+			switch n := e.n.(type) {
+			case *ast.FuncType: // func F() (*T)
+				n.Results.Opening, n.Results.Closing = n.Results.Pos(), e.end-1
+				old = append(old, func() { n.Results.Opening, n.Results.Closing = token.NoPos, token.NoPos })
+			case *ast.ValueSpec: // var x (*T)
+				ty := n.Type
+				p := &ast.ParenExpr{Lparen: ty.Pos(), X: ty, Rparen: e.end - 1}
+				c.parens[p] = true
+				n.Type = p
+				old = append(old, func() { n.Type = ty })
+			}
+		}
+		return func() {
+			for _, f := range old {
+				f()
+			}
+		}
+	}
+}
+
+// otherName gives a name in the contract e that means another declaration at pos in the package
+// pkg than it did before the copy, or "". keepEnds keeps the scopes, and this is to be sure.
+func (c *nodeCopies) otherName(pkg *types.Package, e ast.Expr, pos token.Pos) (name string) {
+	if c == nil {
+		return ""
+	}
+	at := func(p *types.Package, name string) types.Object {
+		s := p.Scope().Innermost(pos)
+		if s == nil {
+			return nil
+		}
+		_, o := s.LookupParent(name, pos)
+		return o
+	}
+	for _, p := range c.before {
+		if p.Scope().Innermost(pos) == nil {
+			continue
+		}
+		ast.Inspect(e, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				name = cmp.Or(name, c.otherName(pkg, n.X, pos))
+				return false
+			case *ast.Ident:
+				a, b := at(p, n.Name), at(pkg, n.Name)
+				switch {
+				case b != nil && b.Parent() != types.Universe && !b.Pos().IsValid():
+					// A name of a result, which the contracts add to the new package.
+				case (a == nil) != (b == nil), a != nil && a != b && (a.Pos() != b.Pos() || !a.Pos().IsValid()):
+					name = cmp.Or(name, n.Name)
+				}
+			}
+			return true
+		})
+		break
+	}
+	return name
+}
+
 // rename names the copies in the files of the importer. It gives the new names, and the
 // function that takes the change back.
 func (c *nodeCopy) rename(info *types.Info, files []*ast.File) (made map[*ast.Ident]bool, undo func()) {
@@ -604,12 +705,14 @@ func (c *nodeCopy) rename(info *types.Info, files []*ast.File) (made map[*ast.Id
 			}
 			return true
 		})
+		keep := c.keepEnds(f)
 		for _, e := range edits {
 			e()
 		}
+		old = append(old, keep())
 	}
 	return made, func() {
-		for _, f := range old {
+		for _, f := range slices.Backward(old) {
 			f()
 		}
 	}
@@ -680,6 +783,9 @@ func (c *nodeCopy) same(files []*ast.File, info, ninfo *types.Info, npkg *types.
 				if (a == nil) != (b == nil) || a != nil && (a.Kind() != b.Kind() || a.Indirect() != b.Indirect() || !slices.Equal(a.Index(), b.Index())) {
 					fail(n.Sel.Name)
 				}
+			}
+			if p, ok := n.(*ast.ParenExpr); ok && c.parens[p] {
+				return true
 			}
 			if e, ok := n.(ast.Expr); ok {
 				a, b := info.Types[e], ninfo.Types[e]

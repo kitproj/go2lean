@@ -2,6 +2,7 @@
 -- The model of package beyond. `go2lean gen` overwrites this file.
 import Go2Lean
 import step.step_gen
+import store.store_gen
 open Go2Lean Std.WP
 
 set_option linter.unusedVariables false
@@ -15,6 +16,7 @@ functions. -/
 structure Mem where
   world : World := {}
   imported1 := (default : _root_.step.Mem).steps
+  imported2 := (default : _root_.store.Mem).Count
   deriving Inhabited
 
 instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _ _ => rfl⟩
@@ -30,6 +32,14 @@ instance : HasWorld Mem := ⟨Mem.world, fun h w => { h with world := w }, fun _
   put_put _ _ _ := rfl
   world_get _ := rfl
 
+@[go_simp, heap_simp] def Mem.packageView2' : Heap.Package Mem _root_.store.Mem where
+  get h := { world := h.world, Count := h.imported2 }
+  put h s := { h with world := s.world, imported2 := s.Count }
+  get_put _ _ := rfl
+  put_get _ := rfl
+  put_put _ _ _ := rfl
+  world_get _ := rfl
+
 /-- `func Count() int` (beyond.go:9), trusted: go2lean did not translate its body. -/
 opaque Count : (HeapM Mem) Int64 :=
   placeholder "Count" fun _ => default
@@ -38,7 +48,8 @@ opaque Count : (HeapM Mem) Int64 :=
 abbrev Count.spec : Prop :=
   ∀ (h0 : Mem),
     ⦃ fun h => h = h0 ∧ True ⦄ Count
-    ⦃ fun _ h => True ∧ True ⦄
+    ⦃ fun _ h => True ∧
+        (h.world = h0.world) ⦄
 
 /-- The contract of `Count` is trusted (//lean:trusted). -/
 axiom Count.trusted : Count.spec

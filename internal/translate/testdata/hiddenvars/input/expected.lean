@@ -68,7 +68,31 @@ abbrev Mode.spec : Prop :=
 axiom Mode.trusted : Mode.spec
 go_spec Mode.trusted
 
-/-- `func Add()` (input.go:26), trusted: go2lean did not translate its body. -/
+/-- `func Total() int` (input.go:24), trusted: go2lean did not translate its body. -/
+opaque Total : GoIO Int64 :=
+  placeholder "Total" fun _ => default
+
+/-- The contract of `Total`. -/
+abbrev Total.spec : Prop :=
+  ⦃ fun _ => True ⦄ Total ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Total` is trusted (//lean:trusted). -/
+axiom Total.trusted : Total.spec
+go_spec Total.trusted
+
+/-- `func Count() int` (input.go:30), trusted: go2lean did not translate its body. -/
+opaque Count : GoIO Int64 :=
+  placeholder "Count" fun _ => default
+
+/-- The contract of `Count`. -/
+abbrev Count.spec : Prop :=
+  ⦃ fun _ => True ⦄ Count ⦃ fun _ _ => True ⦄
+
+/-- The contract of `Count` is trusted (//lean:trusted). -/
+axiom Count.trusted : Count.spec
+go_spec Count.trusted
+
+/-- `func Add()` (input.go:36), trusted: go2lean did not translate its body. -/
 opaque Add : GoM Unit :=
   placeholder "Add" fun _ => default
 
@@ -80,7 +104,7 @@ abbrev Add.spec : Prop :=
 axiom Add.trusted : Add.spec
 go_spec Add.trusted
 
-/-- `func Check()` (input.go:33), trusted: go2lean did not translate its body. -/
+/-- `func Check()` (input.go:43), trusted: go2lean did not translate its body. -/
 opaque Check : GoIO Unit :=
   placeholder "Check" fun _ => default
 
@@ -92,7 +116,7 @@ abbrev Check.spec : Prop :=
 axiom Check.trusted : Check.spec
 go_spec Check.trusted
 
-/-- `func Grow()` (input.go:44), trusted: go2lean did not translate its body. -/
+/-- `func Grow()` (input.go:54), trusted: go2lean did not translate its body. -/
 opaque Grow : GoIO Unit :=
   placeholder "Grow" fun _ => default
 

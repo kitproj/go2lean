@@ -314,6 +314,10 @@ func heapReach(ty types.Type, seen map[types.Type]bool) []*types.TypeName {
 	}
 	var out []*types.TypeName
 	switch u := ty.Underlying().(type) {
+	case *types.Pointer:
+		out = heapReach(u.Elem(), seen) // a pointer to a type that is not marked
+	case *types.Chan:
+		out = heapReach(u.Elem(), seen)
 	case *types.Slice:
 		out = heapReach(u.Elem(), seen)
 	case *types.Array:
@@ -491,6 +495,13 @@ func (t *translator) findHeap(funcs []*ast.FuncDecl) {
 				t.heapFuncs[fn] = true
 				changed = true
 			}
+		}
+	}
+	for _, fd := range funcs {
+		// The loop can find a trusted function that does not use the state itself: it calls a
+		// function of another package with a state (issue #1885).
+		if u := t.trustedState(fd); u != nil && !u.uses && t.heapFuncs[t.funcObj(fd)] {
+			t.openState(t.funcObj(fd), u)
 		}
 	}
 	t.findOutsideCalls(funcs)
@@ -924,7 +935,7 @@ func (f *funcCtx) heapAssign(l ast.Expr, value string, ind int) bool {
 				t.heapNeeds(x, "a write through a pointer that is not //lean:heap in a //lean:heap node")
 				return true
 			}
-			steps = append(steps, step{kind: 'f', name: leanField(x.Sel.Name)})
+			steps = append(steps, step{kind: 'f', name: x.Sel.Name, owner: t.typeOf(x.X), at: x})
 		case *ast.StarExpr:
 			// *p = v: the whole node.
 		case *ast.IndexExpr:

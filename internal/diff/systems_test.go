@@ -500,14 +500,14 @@ func TestLogger(t *testing.T) {
 	}
 }
 
-// TestTimers: time.Sleep, and a receive from time.After (#710).
+// TestTimers: time.Sleep, a receive from time.After, and time.AfterFunc (#710).
 func TestTimers(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "timers"), Options{LeanDir: needLean(t), Runs: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 14 {
-		t.Fatalf("got %d systems, want 14", len(rep.Systems))
+	if len(rep.Systems) != 33 {
+		t.Fatalf("got %d systems, want 33", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)
@@ -588,8 +588,24 @@ func TestStringKeysWithErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 3 {
-		t.Fatalf("got %d systems, want 3", len(rep.Systems))
+	if len(rep.Systems) != 5 {
+		t.Fatalf("got %d systems, want 5", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
+func TestDeferredText(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "defertext"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 2 {
+		t.Fatalf("got %d systems, want 2", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)

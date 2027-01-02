@@ -346,6 +346,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
+	if name := t.copies.otherName(t.pkg, e, scopePos); name != "" {
+		return t.errorf(d.pos, "//lean:%s: the name %s means something else with the copy of the nodes of another package (issue #1892)", d.kind, name)
+	}
 	e, innerErr := t.inner.contract(t.fset, e, scopePos)
 	// The promoted fields of the source, as in the code (embed.go).
 	pkg, promoted := t.pkg, &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
@@ -398,6 +401,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 	if measure {
 		if v.kind != kInt {
 			return t.errorf(d.pos, "//lean:decreases needs an integer expression")
+		}
+		if strings.Trim(v.s, "0123456789") == "" {
+			return v.s // 0.toNat is not a Lean term
 		}
 		return atom(v.s) + ".toNat"
 	}
@@ -1161,6 +1167,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 				return c.typed("(Std."+strings.ToLower(typ)+"String "+base+")", types.Typ[types.String])
 			}
 		}
+	}
+	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && sel.Sel.Name == "Error" && isError(c.info.Types[sel.X].Type) {
+		// err.Error(): the text that the model has for the error, "" for nil.
+		// It is the text of a call only if no Error method has an effect.
+		if why := c.f.t.errorCallEffect(); why != "" {
+			return c.errorf("Error() of an error can run the Error method of %s, which the model does not run", why)
+		}
+		return c.typed("(Err.textOf "+atom(c.expr(sel.X).s)+")", types.Typ[types.String])
 	}
 	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && sel.Sel.Name == "Load" {
 		// c.Load() of an atomic.Int64 and the like: the value.

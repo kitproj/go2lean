@@ -148,11 +148,11 @@ func TestMultiPkg(t *testing.T) {
 	// A struct of another package with a field that the model leaves out (issue #1789): the
 	// other fields can be used, and a place that can see that one is an error.
 	out, code = go2lean("check", "-no-lock", "./useomits")
-	if code != 0 || !strings.Contains(out, "checked 5 contracts, 0 without a proof") || !strings.Contains(out, "note: the model leaves out the field S.Out (") {
+	if code != 0 || !strings.Contains(out, "checked 6 contracts, 0 without a proof") || !strings.Contains(out, "note: the model leaves out the field S.Out (") {
 		t.Fatalf("check ./useomits = %d:\n%s", code, out)
 	}
 	out, code = go2lean("run-diff", "./useomits")
-	if code != 0 || !strings.Contains(out, ": 40 calls, 0 with different results") || strings.Count(out, "skipped") != 4 || strings.Count(out, "the model leaves out a field of a struct in") != 4 {
+	if code != 0 || !strings.Contains(out, ": 80 calls, 0 with different results") || strings.Count(out, "skipped") != 4 || strings.Count(out, "the model leaves out a field of a struct in") != 4 {
 		t.Errorf("run-diff ./useomits = %d:\n%s", code, out)
 	}
 	out, code = go2lean("refute", "./useomits.Next", "omits.S{N: 1}")

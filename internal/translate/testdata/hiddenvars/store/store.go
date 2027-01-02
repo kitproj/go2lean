@@ -1,4 +1,4 @@
-// Package store has package-level variables. go2lean refuses buf and Mode, so
+// Package store has package-level variables. go2lean refuses buf, Total and Mode, so
 // they are in no model.
 package store
 
@@ -19,6 +19,11 @@ var buf bytes.Buffer
 func Len() int { return buf.Len() }
 
 func Add() { buf.WriteString("x") }
+
+// Total is a variable that an importer can read.
+var Total [][]int
+
+func Raise() { Total = [][]int{{1}} }
 
 // Mode is a variable that an importer can read.
 var Mode any
