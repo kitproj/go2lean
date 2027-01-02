@@ -114,6 +114,11 @@ type depModel struct {
 	// path and the name, issue #776).
 	consts    map[string]bool
 	sentinels map[string]string
+	// unwritten are the package-level variables that no code can write, also if the
+	// package has no model, and fields gives the field of Mem of each one that is in the
+	// state (hiddenvars.go).
+	unwritten map[string]bool
+	fields    map[string]string
 	// omitted is translator.omitted of the package.
 	omitted map[string]map[string]string
 	// stringErrors are the named string types of the package that its model
@@ -337,6 +342,11 @@ type depFacts struct {
 	waits map[bool]map[string]string
 	// acquiresGiven has each function (translator.acquiresGiven).
 	acquiresGiven map[string]acquireFrom
+	// waitsGiven has each function of a package of another module (translator.waitsGiven).
+	waitsGiven map[string]acquireFrom
+	// storesWait tells for such a package if it has a function that waits as a value
+	// (translator.storesWait).
+	storesWait bool
 	// jsonPure has each MarshalJSON (translator.jsonPure).
 	jsonPure map[string]string
 	// givesSync has each function (translator.givesSync).
@@ -371,10 +381,10 @@ type factsKey struct {
 func (t *translator) findFacts() (d *depFacts) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true, argUses: map[string][]memUse{anyMethod: {methodUse | usedHidden}}} // not known
+			d = &depFacts{leaky: true, contextErrs: "a package that go2lean cannot read", httpErrs: "a package that go2lean cannot read", httpEnv: "a package that go2lean cannot read", registers: true, storesWait: true, gets: &libraryGets{map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, map[string]bool{anyMethod: true}, true}, captures: true, anyAcquires: true, loadsWords: true, argUses: map[string][]memUse{anyMethod: {methodUse | usedHidden}}} // not known
 		}
 	}()
-	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, givesReader: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
+	d = &depFacts{registers: t.registers(), gets: t.findLibraryGets(), noMemError: !t.ownMemError(), noErrorsMade: !t.makesErrors(), onlyCalls: map[string][]bool{}, noRetypes: map[string]bool{}, forges: map[string]forged{}, textBytes: map[string]bool{}, lateFuncs: map[string]bool{}, givesReader: map[string]bool{}, acquires: map[string]bool{}, waits: map[bool]map[string]string{false: {}, true: {}}, acquiresGiven: map[string]acquireFrom{}, waitsGiven: map[string]acquireFrom{}, givesSync: map[string]acquireFrom{}}
 	t.eachFunc(func(_ *ast.FuncDecl, fn *types.Func) {
 		d.noRetypes[funcKey(fn)] = !t.retypes(fn)
 		d.forges[funcKey(fn)] = t.forges(fn)
@@ -384,8 +394,14 @@ func (t *translator) findFacts() (d *depFacts) {
 			d.waits[words][funcKey(fn)] = t.canWaitIf(fn, words)
 		}
 		d.acquiresGiven[funcKey(fn)] = t.acquiresGiven(fn)
+		if t.opts.source {
+			d.waitsGiven[funcKey(fn)] = t.waitsGiven(fn)
+		}
 		d.givesSync[funcKey(fn)] = t.givesSync(fn)
 	})
+	if t.opts.source {
+		d.storesWait = t.storesWait()
+	}
 	d.heapAny, d.guardsAny = t.ownHeapAny(), t.heapAny() != ""
 	d.givesText = map[string]bool{}
 	d.losesText = t.sharedTexts().lost != nil
@@ -596,6 +612,8 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 		m.varWhy[name] = "another package of the module can write it (" + w.what + " at " + w.pos.String() + ", issue #721)"
 	}
 	m.err = err
+	m.unwritten = dt.unwrittenVars()
+	defer dt.findOwnHidden(m)
 	m.forFmt(dt)
 	if err != nil {
 		return m
@@ -622,7 +640,7 @@ func (t *translator) depModelOfPkg(p *types.Package) *depModel {
 			m.stringErrors[tn.Name()] = true
 		}
 	}
-	m.mem, m.slots = res.MemName, dt.packageSlots
+	m.mem, m.slots, m.fields = res.MemName, dt.packageSlots, dt.fieldNames()
 	return m
 }
 
