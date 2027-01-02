@@ -384,6 +384,8 @@ Supported:
 
 - heap for `//lean:heap` types with frames and `old()`, and a default proof for small functions whose nodes can be one node
 
+- a default proof for the elements of a slice literal and of a table (`days[m-1]`, for `var days = [...]int{31, 28, …}`) with up to 64 elements
+
 - two or more calls that write in one assignment or `return` (`x, y := g.Add(a), g.Add(b)`, [the rules](docs/subset.md))
 
 - an assignment of two or more values to `//lean:heap` nodes (`e.prev.next, e.next.prev = e.next, e.prev`, [the rules](docs/subset.md))
