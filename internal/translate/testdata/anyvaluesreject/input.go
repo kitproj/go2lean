@@ -1,5 +1,5 @@
-// Package anytypesreject writes the memory of a slice that an any has.
-package anytypesreject
+// Package anyvaluesreject writes the memory of a slice that an any has.
+package anyvaluesreject
 
 import (
 	"slices"

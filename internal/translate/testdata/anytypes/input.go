@@ -1,144 +1,120 @@
-// Package anytypes has a float, a time.Duration and slices of basic types in an any (issue #135).
 package anytypes
 
-import "time"
+import "errors"
 
-//lean:ensures ok && result == d
-func DurRound(d time.Duration) (result time.Duration, ok bool) {
-	var x any = d
-	result, ok = x.(time.Duration)
-	return
-}
+type Kind uint8
 
-//lean:ensures !result
-func DurNotInt(d time.Duration) bool {
-	var x any = d
-	_, ok := x.(int64)
-	return ok
-}
+type Point struct{ X, Y int }
 
-//lean:ensures !result
-func IntNotDur(d int64) bool {
-	var x any = d
-	_, ok := x.(time.Duration)
-	return ok
-}
+type CodeErr struct{ Code int }
 
-//lean:ensures ok && len(r) == len(s)
-func Slice(s []int) (r []int, ok bool) {
-	var x any = append([]int(nil), s...)
-	r, ok = x.([]int)
-	return
-}
+func (e CodeErr) Error() string { return "code" }
 
-//lean:ensures !result
-func EmptyOther() bool {
-	var x any = []int{}
-	_, ok := x.([]string)
-	return ok
-}
+var ErrOther = errors.New("other")
 
-//lean:ensures !result
-func DurSlice() bool {
-	var x any = []time.Duration{}
-	_, ok := x.([]int64)
-	return ok
-}
-
-//lean:ensures !result
-func FloatOther(f float64) bool {
-	var x any = f
-	_, ok := x.(float32)
-	return ok
-}
-
-//lean:ensures result == 2
-func Switch(f float32) int {
-	var x any = f
-	switch x.(type) {
-	case float64:
-		return 1
-	case float32:
-		return 2
-	case []float32:
-		return 3
-	}
-	return 4
-}
-
-//lean:ensures result
-func NilSliceNotNil() bool {
-	var x any = []int(nil)
-	return x != nil
-}
-
-// Byte and uint8 are one type.
-//
-//lean:ensures result
-func Bytes() bool {
-	var x any = []byte{1}
-	_, ok := x.([]uint8)
-	return ok
-}
-
-// A nil slice in an any is a nil slice when it comes out.
-//
-//lean:ensures n == 0 && ok
-func NilSlice() (n int, ok bool) {
-	var x any = []string(nil)
-	s, ok := x.([]string)
-	return len(s), ok
-}
-
-type Conf struct {
-	Name string
-	Val  any
-}
-
-//lean:ensures result == d
-func InField(d time.Duration) time.Duration {
-	c := Conf{"d", d}
-	v, ok := c.Val.(time.Duration)
-	if !ok {
-		return 0
-	}
-	return v
-}
-
-//lean:ensures result != nil
-func Conv(s []string) any {
-	out := make([]bool, len(s))
-	return out
-}
-
-//lean:ensures result != nil
-func Give(d time.Duration, f float64, k int) any {
-	switch k {
-	case 0:
-		return d
-	case 1:
-		return f
-	case 2:
-		return []time.Duration{d}
-	case 3:
-		return float32(f)
-	}
-	return []float64{f, f}
-}
-
-// Take gets each value that an any can have.
-//
-//lean:ensures 0 <= result && result <= 3
-func Take(x any) int {
+func Describe(x any) int {
 	switch v := x.(type) {
-	case float64, float32:
-		return 1
-	case []string:
-		if len(v) == 0 {
-			return 2
+	case nil:
+		return -1
+	case int:
+		return v
+	case string:
+		return len(v)
+	case bool:
+		if v {
+			return 1
 		}
-	case time.Duration:
-		return 3
+		return 0
+	case Point:
+		return v.X + v.Y
+	case Kind:
+		return int(v)
+	case error:
+		return 100
+	case int8, int16:
+		return 7
+	default:
+		return -2
+	}
+}
+
+func AsInt(x any) (int, bool) {
+	n, ok := x.(int)
+	return n, ok
+}
+
+func MustString(x any) string {
+	return x.(string)
+}
+
+func Box(i int, s string, p Point, k Kind) []any {
+	return []any{i, s, p, k, nil, true}
+}
+
+func Wrap(e error) any { return e }
+
+func Code(err error) int {
+	if ce, ok := err.(CodeErr); ok {
+		return ce.Code
+	}
+	return 0
+}
+
+func Classify(err error) int {
+	switch e := err.(type) {
+	case nil:
+		return 0
+	case CodeErr:
+		return e.Code
+	default:
+		return -1
+	}
+}
+
+func IsNil(x any) bool  { return x == nil }
+func NotNil(x any) bool { return x != nil }
+
+func ErrOf(x any) error {
+	if e, ok := x.(error); ok {
+		return e
+	}
+	return nil
+}
+
+func Conv(x int) any { return any(x) }
+
+type PtrErr struct{ Code int }
+
+func (e *PtrErr) Error() string { return "ptr" }
+
+func MakeP(c int) error { return &PtrErr{c} }
+
+func PCode(err error) int {
+	if pe, ok := err.(*PtrErr); ok {
+		return pe.Code
+	}
+	return 0
+}
+
+func PSwitch(err error) int {
+	switch e := err.(type) {
+	case *PtrErr:
+		return e.Code
+	case CodeErr:
+		return -e.Code
+	}
+	return 0
+}
+
+func PAny(x any) bool {
+	_, ok := x.(*PtrErr)
+	return ok
+}
+
+func Both(x any) int {
+	switch x.(type) {
+	case CodeErr, error:
+		return 1
 	}
 	return 0
 }
