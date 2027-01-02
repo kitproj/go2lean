@@ -7,7 +7,7 @@ type matcher interface{ Match(n int) bool }
 
 type rx struct{ n int }
 
-func (r *rx) Match(n int) bool { return n > r.n }
+func (r *rx) Match(n int) bool { return r != nil && n > r.n }
 
 func (r *Route) addMatcher(m matcher) { r.list = append(r.list, m) }
 
