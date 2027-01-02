@@ -239,7 +239,7 @@ Supported:
 
 - a deferred function that calls `recover` ([the rules](docs/subset.md#recover))
 
-- recursion with `//lean:decreases`, also into both children of a tree (`length(t)`), on `//lean:heap` nodes and with package variables that change
+- recursion with `//lean:decreases`, also into both children of a tree or into a slice of them (`length(t)`), on `//lean:heap` nodes and with package variables that change
 
 - a function with no body (assembly) that is `//lean:trusted`, or that `//lean:trusted` functions call, also with a struct that holds slices (`//lean:same_pointers`, [the rules](docs/contracts.md))
 
@@ -434,6 +434,8 @@ Supported:
 - shared memory: pointers to integers, structs with locks, variables that a function literal changes, `sync/atomic`
 
 - values: strings, structs, arrays, slices and maps, with one owner each
+
+- a local slice compared with `nil` when the program shows whether an empty value is nil
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
@@ -653,7 +655,7 @@ Supported:
 
 - a call of a function or a method that uses the variables or the `//lean:heap` nodes of its own package, such as `s.l.Add(v)` for a list of another package ([the rules](docs/subset.md))
 
-- the `//lean:heap` nodes of another package of the module, if their code uses nothing else of that package: the importer gets a copy of them ([the rules](docs/subset.md#the-nodes-of-another-package))
+- the `//lean:heap` nodes of another package of the module, if their code uses nothing else of that package: the importer gets a copy of them, also through a package in the middle that has them in its structs, as in golang-lru ([the rules](docs/subset.md#the-nodes-of-another-package))
 
 - a use of a type or a function that the other package leaves out of its model is an error with the reason
 

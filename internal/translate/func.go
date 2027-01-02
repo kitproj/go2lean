@@ -2974,6 +2974,9 @@ func (f *funcCtx) returnStmt(s *ast.ReturnStmt, ind int) {
 		f.hoistAs(s.Results[0], ind)
 		f.hoistScan(s.Results[0], ind)
 	}
+	if f.returnsAsInterface(s) {
+		return
+	}
 	// return g(p, …) where g writes p: the call and its write-back first,
 	// then the return of its results.
 	var override []string
