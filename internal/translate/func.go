@@ -343,6 +343,7 @@ func (t *translator) funcDecl(fd *ast.FuncDecl) funcOut {
 	f.checkReadFields()
 	f.checkAliasing()
 	f.checkPackageResults()
+	t.checkAssertedWrites(fd)
 	f.checkNetInterfaceWrites()
 	f.checkReslice()
 	f.checkSortLess()

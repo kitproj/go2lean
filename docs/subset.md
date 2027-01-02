@@ -1293,6 +1293,8 @@ See "The text of fmt.Sprintf" below. A `strconv` error has the text of Go, but t
   In Go, `pe` then points to the value that the error holds, and in the model it is a copy; so the translator permits only the uses of `pe` that cannot tell the difference:
   `pe == nil`, `pe != nil`, a read of a field, a call of a method that does not write its receiver, and an assignment to `pe`.
   A write through `pe` (`pe.Code = 1`, `pe.Code++`), `&pe.Code` and a copy of `pe` are rejected.
+  A write through the pointer in an error (`f := err.(*T); f.code = 2`) is permitted only if go2lean sees that the error is new: a literal, or the result of functions of the package that give one (issue #1962).
+  It is an error for the result of a function value, of a method of an interface or of another package, and for a function that can give an error that a variable has (`func pick() error { return errF }`).
 - **`*exec.ExitError`.** `errors.As(err, &e)` with `var e *exec.ExitError` finds it, and `e.ExitCode()` gives its exit code (`-1` if a signal ended the process; a panic if `e` is nil).
   The model knows no more of a command that failed: a proof cannot say which code it is.
   The other methods and the fields of `e` (`Stderr`, `ProcessState`, `Pid`) are not modelled, and neither is another `*os.ProcessState`.
