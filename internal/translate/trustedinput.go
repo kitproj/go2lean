@@ -1138,10 +1138,7 @@ func (p *addressPrint) hasText(ty types.Type) bool {
 	if types.TypeString(ty, nil) == "reflect.Value" || types.IsInterface(ty) && !isError(ty) {
 		return false
 	}
-	return p.text && (isError(ty) || p.t.hasTextMethod(ty)) || slices.ContainsFunc(p.t.fmtMethods(ty), func(s *types.Selection) bool {
-		fn := s.Obj().(*types.Func)
-		return fn.Name() == "Format" && isFormatMethod(fn)
-	})
+	return p.text && (isError(ty) || p.t.hasTextMethod(ty))
 }
 
 // in tells if fmt can print an address for a value of type ty inside an argument. hidden: the
