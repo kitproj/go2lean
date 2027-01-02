@@ -146,7 +146,7 @@ func trees() []tree {
 		s := String("x")
 		return Embeds{}, Embeds{1, 2, &s, 3, slice{{1, 2}}, array{{3, 4}}}
 	})
-	addK[Blank](add, func() (Blank, Blank) { return Blank{}, Blank{B: "b"} })
+	addK[Blank](add, func() (Blank, Blank) { return blankSet(), Blank{B: "b"} })
 	addK[Mixed](add, func() (Mixed, Mixed) { return Mixed{}, Mixed{1, 2} })
 	addK[float32](add, func() (float32, float32) { return 0, 1 })
 	addK[float64](add, func() (float64, float64) { return 0, 1 })
@@ -159,6 +159,13 @@ func trees() []tree {
 	addK[func()](add, func() (func(), func()) { return nil, func() {} })
 	addK[unsafe.Pointer](add, func() (unsafe.Pointer, unsafe.Pointer) { return nil, unsafe.Pointer(new(int)) })
 	return ts
+}
+
+// blankSet makes a Blank whose field _ is not 0. Go drops the value of such a field in a literal.
+func blankSet() Blank {
+	var b Blank
+	(*[2]int)(unsafe.Pointer(&b))[1] = 1
+	return b
 }
 
 func addK[K any](add func(name string, ptr, val func() any), vals func() (K, K)) {
