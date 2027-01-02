@@ -200,3 +200,19 @@ func Range() int {
 	}
 	return now()
 }
+
+func Appended() int {
+	var list []error
+	list = append(list, pick())
+	f := list[0].(*failure)
+	f.code = 2
+	return now()
+}
+
+func Copied() int {
+	list := make([]error, 1)
+	copy(list, errs())
+	f := list[0].(*failure)
+	f.code = 2
+	return now()
+}
