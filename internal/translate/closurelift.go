@@ -937,7 +937,8 @@ func (l *lifter) callsIn(k *liftedLit, n ast.Node) bool {
 // writtenVars gives the variables that the function writes after their
 // declaration, or whose address it takes: also where Go takes it, for a
 // method with a pointer receiver, and for a slice of an array. s.p.put() with a
-// pointer s.p counts too: the model writes what s.p points to in s. A return writes the named results.
+// pointer s.p counts too: the model writes what s.p points to in s. A return writes
+// the named results.
 func (l *lifter) writtenVars() map[*types.Var]bool {
 	info := l.info
 	out := map[*types.Var]bool{}
@@ -957,10 +958,12 @@ func (l *lifter) writtenVars() map[*types.Var]bool {
 			mark(n.X)
 		case *ast.SelectorExpr:
 			if sel := info.Selections[n]; sel != nil && sel.Kind() == types.MethodVal {
-				if r := sel.Obj().(*types.Func).Type().(*types.Signature).Recv(); r != nil {
+				m := sel.Obj().(*types.Func)
+				if r := m.Type().(*types.Signature).Recv(); r != nil {
 					_, ok := r.Type().Underlying().(*types.Pointer)
-					if _, isVar := ast.Unparen(n.X).(*ast.Ident); isVar {
-						// o.put() for a pointer o gives the method o itself.
+					if _, isVar := ast.Unparen(n.X).(*ast.Ident); isVar && m.Pkg() == l.pkg {
+						// o.put() for a pointer o gives the method o itself. A type of the
+						// library, as *big.Int, has checks that see the literal.
 						if _, isPtr := info.TypeOf(n.X).Underlying().(*types.Pointer); isPtr {
 							break
 						}
