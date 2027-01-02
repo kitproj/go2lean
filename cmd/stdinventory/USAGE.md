@@ -127,8 +127,8 @@ the size bound.
 
 All three `strconv.AppendFloat` calls map to a model with opaque digits.
 Count the append wrapper in go-toml/v2 marshaler.go:1489. Exclude the two
-logrus text_formatter.go calls at lines 370 and 372 by hand. Both use
-`raw[:0]` in a function that writes a slice, which the sharing check rejects.
+logrus text_formatter.go calls at lines 370 and 372 by hand. Both pass
+`raw[:0]` and assign the result to `num`, which the sharing check rejects.
 
 The README uses 3,957 sites (64.51%) after subtracting the restricted
 `reflect`, `flag.FlagSet.Var`, `ExitCode`, `os.Chdir`, `os.Chmod`, `debug.Stack`, `flag.PrintDefaults`, `runtime.Callers`, runtime function metadata, `strconv.AppendFloat`, `fmt.Sprintln`
