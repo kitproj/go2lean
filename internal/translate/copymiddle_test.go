@@ -20,6 +20,7 @@ func TestCopyMiddle(t *testing.T) {
 		mid   string            // more code of mid
 		top   string            // the code of top, or use
 		files map[string]string // more files
+		alone bool              // without direct
 		want  string
 	}{
 		"a method":                 {},
@@ -33,6 +34,9 @@ func TestCopyMiddle(t *testing.T) {
 		"another package that has no nodes": {top: "//lean:may_panic\nfunc F(a int) int { b := mid.New(far.One(a)); return b.Get() }",
 			files: map[string]string{"far/far.go": "package far\n\nfunc One(v int) int { return v + 1 }\n"}},
 
+		"a generic function":            {mid: "//lean:may_panic\nfunc Gen[T any](b *Box, v T) T { b.n.Set(4); return v }", top: "//lean:may_panic\nfunc F(a int) int { b := mid.New(a); return mid.Gen(b, a) + b.Get() }", alone: true},
+		"a named slice of nodes":        {mid: "type List []*in.N", want: "its type List has the node N in it"},
+		"a conversion of a node in mid": {mid: "type plain struct {\n\tV    int\n\tNext *in.N\n}\n\nfunc (b *Box) P() *plain { return (*plain)(b.n) }", want: "converts a pointer to a node"},
 		"a variable of mid":             {mid: "var last *Box\n\nfunc Keep(b *Box) { last = b }", want: "the package-level variable last can have a node in it"},
 		"a variable of mid with a node": {mid: "var last *in.N", want: "the package-level variable last can have a node in it"},
 		"a variable of top":             {top: "var last []*mid.Box\n\n" + use, want: "the package-level variable last can have a node in it"},
@@ -59,7 +63,9 @@ func TestCopyMiddle(t *testing.T) {
 			if top == "" {
 				top = use
 			}
-			top += "\n\n" + direct
+			if !tc.alone {
+				top += "\n\n" + direct
+			}
 			src := "package top\n\n"
 			for _, path := range []string{"m/far", "m/in", "m/mid", "sync"} {
 				if strings.Contains(strings.ReplaceAll(" "+top, "main.", ""), path[strings.LastIndex(path, "/")+1:]+".") {
