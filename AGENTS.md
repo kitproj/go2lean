@@ -27,7 +27,7 @@ This table is the earlier split, kept for history. Work is assigned by lane and 
    - The first push of real work is a normal commit. A draft runs no CI, so a claim costs none. The claim commit is the only empty commit allowed: never push an empty commit to re-run CI.
    - A PR with no issue is fine for work that needs no discussion.
 4. **Merge `main` once**, just before you land. Merge it earlier only for a conflict, or for a change on `main` that your work needs. Each merge costs a CI run.
-5. **Land when green.** Check the lane and goal labels, and put `Closes #<issue>` in the PR (if there is an issue). Run `make test`, mark the PR ready, then wait for CI and a review from another session. Queue it only when the merge rule in [Lanes](#lanes) holds.
+5. **Land when green.** Check the lane and goal labels, and put `Closes #<issue>` in the PR (if there is an issue). Run `make test`, mark the PR ready, then wait for CI and get a review from a sub-agent ([Lanes](#lanes), step 4). Queue it only when the merge rule in [Lanes](#lanes) holds.
 6. **Let go.** If you stop, close the claim PR with a comment, and delete the branch if you own it.
 7. **Only a release changes `version`** in `lean/lakefile.toml`: its own PR that sets it to the tag without the `v`. Tag the merge commit.
 
@@ -48,9 +48,13 @@ A lane is an area or a role that one session at a time owns, such as `soundness`
    Renew it at least every 2 hours. After `expires`, any session may take the lane over: overwrite the block and comment "taking over".
 2. **Label the work** `lane:<name>`, and `goal:<name>` if it serves a goal. Each item still needs its claim PR.
 3. **Stay in your lane.** If another lane's item blocks yours, you may claim that item. Say so in the claim PR.
-4. **Ask for a review.** Label the PR `needs-review` and name the head SHA in a comment. A session that did not write the PR reviews that head, posts a verdict (`Merge`, `Merge after small changes` or `Changes needed`), and replaces the label with `reviewed`. The `review` lane does this for Claude's PRs. Codex arranges its own. If the session that reviews has no live lease, any other session may take the review role over, but never for its own PR. A stopped reviewer never blocks a PR.
+4. **Get a review from a sub-agent.** Start a new sub-agent (or a new session, if your harness has no sub-agents) for the exact head of your PR, before you land it. It did not write the code, and it follows [the pr-review skill](.claude/skills/pr-review/SKILL.md).
+   - It looks for what makes a proof false: a contract that is false in Go and has a proof, a trusted assumption that is used wrongly, and a translation that differs from Go. Style is not its job.
+   - Give it the PR number, the head SHA and the skill. Don't give it your conclusions, and don't tell it what the verdict should be.
+   - It writes nothing on GitHub and pushes nothing. Post its report as it is on the PR, with the verdict (`Merge`, `Merge after small changes` or `Changes needed`) and the head SHA.
+   - A PR of an outside contributor gets the same review before it merges, from a sub-agent of the lane that lands it.
 5. **Merge rule.** You may land your own PR, at the exact head SHA, only when all of these are true:
-   - The verdict on that head is `Merge`, from another session. A new head, also from a merge of `main`, needs a new verdict on what changed.
+   - The verdict of the review sub-agent on that head is `Merge`, and it is on the PR. A new head, also from a merge of `main`, needs a new verdict on what changed.
    - `go`, `lean`, `unicode-target`, `corpus-gen` and `changes` are green on that head, and `mergeable_state` is `clean`.
 
    Land it through the merge queue of `main`: check that the head is still the reviewed one, then `gh api -X PUT repos/kitproj/go2lean/pulls/<n>/ccr/auto_merge -f merge_method=squash`. The queue tests the PR with `main` and squash-merges it. Never call `pulls/<n>/merge`: GitHub accepts it, but it bypasses the queue. Don't push to a PR in the queue: its new head has no review.
