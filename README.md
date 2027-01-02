@@ -366,7 +366,7 @@ Supported:
 
 - literals of pointers with the type left out (`[]*T{{k: 1}, {k: 2}}`)
 
-- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
+- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`), also a method with the name of an interface method if no interface can call it
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
