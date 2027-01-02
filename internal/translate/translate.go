@@ -2667,6 +2667,7 @@ func (t *translator) run() (*Result, error) {
 	fmt.Fprintf(&b, "\nend %s\n", ns)
 
 	t.checkUnusedDirectives()
+	t.checkLostLines()
 	t.genText = b.String()
 
 	if len(t.errs) > 0 {
