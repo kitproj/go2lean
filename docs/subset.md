@@ -2799,6 +2799,11 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`internal/translate/samestd.txt` has each function of these packages by name, so one that a new version of Go adds is an input; `math/rand`, `os/exec`, `net/http`, `runtime` are not in it, and some functions of the packages in it are not the same each time, such as `cipher.NewGCMWithRandomNonce`, `context.WithTimeout`, `ast.Inspect` and `Template.DefinedTemplates`, issue #1938), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.
+  fmt can print an address in more ways than `%p` (issue #1956), and each one is an input:
+  a pointer inside a value (`[]*T`), also as a `*T` with a `String` method in a field that is not exported, because fmt calls no method there;
+  an error in such a field, or with a verb that does not print its text (`%#v`, `%d`, or a format that is not a constant);
+  a `reflect.Value`; a value of an interface type that is not `error`, also a parameter `x any`; and a template whose data has a pointer, a map, a slice or an interface in it.
+  The results of `fmt.Print`, `Printf` and `Println` are an input if the body uses them, and so is each use of `os.Stdout` and `os.Stderr` (`bufio.NewWriter(os.Stdout)`), because another goroutine can close the file.
   A comparison of two addresses is an input too (#1381), since two pointers to equal values are equal in the model:
   `==`, `!=` or a `switch` of pointers, channels, interfaces or structs that hold one, a map or a `sync.Map` with one in its keys, a generic function or type that can compare one (`slices.Contains`), and `errors.Is`.
   It is no input to compare with nil, with a `//lean:heap` node, or with an error of a package-level variable such as `io.EOF`.
@@ -3309,6 +3314,11 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
   go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
   Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+- **A method with a value receiver in a concurrent program** (issue #928): `p.Get()` for a struct, or for a named integer, boolean, string, array, slice or map.
+  Go copies the receiver before the call, so the call reads each field, also one that the method does not use, and each read can be a data race.
+  A field of a type that the model does not have is permitted if the program does not use it.
+  A receiver with a slice or a map in it has the rules of an argument: it is a variable of the caller that is not shared, and the method does not change it.
+  Errors: a struct with a lock or an atomic value in it (Go copies the lock), a method of an embedded field, a pointer to a type that is not a struct, `p.Get` as a value, `T.Get(p)`, and `defer p.Get()`.
 - **The functions of the other packages of the module in a concurrent program** (issue #928): a call, `go lib.F()` and a method of a type of another package, as for the functions of the package.
   The model has the instructions of the function itself, also if it has a contract or is `//lean:trusted`: a contract does not replace its body here.
   A function that reads or writes a package-level variable is an error, and so are a function of another module, and an HTTP server or a handler in a function of another package.
