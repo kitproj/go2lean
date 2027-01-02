@@ -738,8 +738,8 @@ sync.Map.Swap	rejected	rejected		Unsupported sync.Map operation in internal/tran
 sync.Mutex	modelled	assumption	Sys.lean:Mutex	Sequential model omits lock scheduling and cross-call misuse checks
 sync.Mutex.Lock	modelled	assumption	Sys.lean:mutexLock	Sequential lock discipline, shared state can change
 sync.Mutex.Unlock	modelled	assumption	Sys.lean:mutexUnlock	Sequential lock discipline, shared state can change
-sync.Once	modelled	assumption	Os.lean:Once	A done flag, no recovered panic
-sync.Once.Do	modelled	assumption	Os.lean:onceDo	A done flag, no recovered panic
+sync.Once	modelled	assumption	Os.lean:Once	A done flag, no recovered panic, and the function of a competing call changes only the struct that holds the Once
+sync.Once.Do	modelled	assumption	Os.lean:onceDo	A done flag, no recovered panic, and the function of a competing call changes only the struct that holds the Once
 sync.Pool.Get	havoc	havoc	Sync.lean:poolGet	Arrays of numbers, unknown contents, and only if no Put of the package gives memory with another name
 sync.Pool.Put	havoc	havoc	Sync.lean:poolGet	No effect, because the table has no other name
 sync.RWMutex	modelled	assumption	Sys.lean:RWMutex	Sequential model omits lock scheduling and cross-call misuse checks
