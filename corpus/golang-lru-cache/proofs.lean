@@ -1640,31 +1640,71 @@ theorem Holds.bound {h : MemOf K V} {c : Cache K V} {s : Contents K V} (H : Hold
   simp only [cacheOf, view, List.length_map]; omega
 
 /-- The calls of one cache, in the order in which they got its lock, and what each returned. The first
-argument is what the first call finds. Each later call finds what the one before it left: that is
-what the mutex gives in Go, and here it is a condition. The calls can be of different goroutines. -/
+argument is the cache before the first call, and the second one the memory. Each call finds what the
+one before it left (`lock` and `same`): that is what the mutex gives in Go, and here it is a condition.
+Only `world` can be different, which is the clock of the model: each lock changes it. The calls can be
+of different goroutines, so a call can start in any state `h`. -/
 inductive History : Cache K V → MemOf K V → List (Method K V × Ret K V) → Prop where
   | nil (c h) : History c h []
-  | call {c found c' : Cache K V} {h h0 h' : MemOf K V} {m : Method K V} {x : Ret K V} {ms}
+  | call {c found c' : Cache K V} {h h0 h' left : MemOf K V} {m : Method K V} {x : Ret K V} {ms}
       (lock : underLock c h = Except.ok (some found, h0))
+      (same : left = { h0 with world := left.world })
       (run : m.run (some c) h = Except.ok ((x, some c'), h'))
-      (rest : History c' h' ms) : History found h0 ((m, x) :: ms)
+      (rest : History c' h' ms) : History found left ((m, x) :: ms)
+
+/-- That a cache is correct does not depend on the clock of the model. -/
+theorem Holds.world {h : MemOf K V} {c : Cache K V} {s : Contents K V} (H : Holds h c s) (w : World) :
+    Holds { h with world := w } c s := by
+  obtain ⟨u, l, r, ns, a, b, I, e⟩ := H
+  exact ⟨u, l, r, ns, a, b, ⟨I.1, I.2, I.3, I.4, I.5, I.6, I.7, I.8, I.9, I.10, I.11, I.12, I.13, I.14, I.15⟩, e⟩
 
 /-- What the calls return on an LRU cache. -/
 def results (s : Contents K V) : List (Method K V) → List (Ret K V)
   | [] => []
   | m :: ms => (m.result s).1 :: results (m.result s).2 ms
 
+/-- **`Cache` is an LRU cache.** The calls of a history from a correct cache return what they return on
+an LRU cache that does them one after the other. `New_ok` gives the first correct cache. -/
 theorem history_ok {c : Cache K V} {h : MemOf K V} {s : Contents K V} {ms : List (Method K V × Ret K V)}
     (H : Holds h c s) (hs : History c h ms) : ms.map (·.2) = results s (ms.map (·.1)) := by
   induction hs generalizing s with
   | nil => rfl
-  | call lock run rest ih =>
-    obtain ⟨c1, h1, a1, a2⟩ := method_ok _ _ lock H
+  | @call c found c' h h0 h' left m x ms lock same run rest ih =>
+    have H0 : Holds h0 found s := by
+      have := H.world h0.world
+      rw [same] at this; exact this
+    obtain ⟨c1, h1, a1, a2⟩ := method_ok _ _ lock H0
     rw [run] at a1
     injection a1 with a1
     simp only [Prod.mk.injEq, Option.some.injEq] at a1
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := a1
     simp only [List.map_cons, results, ih a2]
+
+/-- There are histories: if a lock gives back what was there, as it does when no other goroutine has the
+cache, each list of calls from a correct cache has one. The model does not say what a lock gives, so
+that is a hypothesis (`hu` and `hs`). -/
+theorem history_exists (hu : ∀ k (x : MemOf K V), MemOf.unknown k x = x) (hs : ∀ k (x : Cache K V), shared k x = x)
+    (ms : List (Method K V)) {c : Cache K V} {h : MemOf K V} {s : Contents K V} (H : Holds h c s) :
+    ∃ xs, xs.map (·.1) = ms ∧ History c h xs := by
+  induction ms generalizing c h s with
+  | nil => exact ⟨[], rfl, .nil _ _⟩
+  | cons m ms ih =>
+    have L : underLock c h = Except.ok (some (shared h.world.tick c),
+      { MemOf.unknown (h.world.tick + 1) { h with world := { tick := h.world.tick + 1 } } with
+        world := { tick := h.world.tick + 2 } }) := rfl
+    rw [hu, hs] at L
+    obtain ⟨c', h', a1, a2⟩ := method_ok c m L (H.world _)
+    obtain ⟨xs, b1, b2⟩ := ih a2
+    exact ⟨(m, _) :: xs, by simp [b1], .call L rfl a1 b2⟩
+
+/-- The same for the calls after `New`, in the state that it leaves. -/
+theorem New_history_exists (hu : ∀ k (x : MemOf K V), MemOf.unknown k x = x) (hs : ∀ k (x : Cache K V), shared k x = x)
+    (h : MemOf K V) (size : Int64) (h0 : 0 < size.toInt) (h1 : size.toInt < 2 ^ 62) (ms : List (Method K V)) :
+    ∃ c h' xs, New size h = Except.ok ((some c, none), h') ∧ xs.map (·.1) = ms ∧ History c h' xs ∧
+      xs.map (·.2) = results ⟨size.toInt.toNat, []⟩ ms := by
+  obtain ⟨c, h', a1, a2⟩ := New_ok h size h0 h1
+  obtain ⟨xs, b1, b2⟩ := history_exists hu hs ms a2
+  exact ⟨c, h', xs, a1, b1, b2, b1 ▸ history_ok a2 b2⟩
 
 /-- `Contains` tells if the key is there, and changes nothing. In the model its state has no nodes, so it
 is not a `Method`: `h0` is the memory of what it finds. -/
