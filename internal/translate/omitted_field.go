@@ -50,8 +50,10 @@ import (
 //
 // A struct keeps being left out as a whole, as before, if the field is embedded, blank, or
 // has a type of sync, sync/atomic, context, a channel, a //lean:heap node or unsafe.Pointer in
-// it, if the struct is such a node, or if it implements error or an interface of the package: the model has a case for
-// each implementation, and == and a type switch see the whole value.
+// it, if the struct is such a node, or if it implements an interface of the package: the model has
+// a case for each struct that does, and == and a type switch see the whole value. A pointer that
+// implements the interface has no case (implsOf), and each place that makes it a value of one is
+// an error. For error, a pointer counts too.
 
 // omitField tells if the model of the struct tn can leave out its field f, whose type does
 // not translate. structDecl handles an embedded and a blank field before.
@@ -59,15 +61,12 @@ func (t *translator) omitField(tn *types.TypeName, f *types.Var) bool {
 	if heapNamed(tn.Type()) != nil || t.opts.Lib || t.depNode(f.Type()) != nil || guardsType(f.Type(), map[types.Type]bool{}) {
 		return false
 	}
-	implements := func(i *types.Interface) bool {
-		return i.NumMethods() > 0 && (types.Implements(tn.Type(), i) || types.Implements(types.NewPointer(tn.Type()), i))
-	}
-	if implements(errorIface()) {
+	if types.Implements(types.NewPointer(tn.Type()), errorIface()) { // also if the struct does
 		return false
 	}
 	for _, name := range t.pkg.Scope().Names() {
 		if o, ok := t.pkg.Scope().Lookup(name).(*types.TypeName); ok && !o.IsAlias() && !isGenericType(o) {
-			if i, ok := o.Type().Underlying().(*types.Interface); ok && i.IsMethodSet() && implements(i) {
+			if i, ok := o.Type().Underlying().(*types.Interface); ok && i.IsMethodSet() && i.NumMethods() > 0 && types.Implements(tn.Type(), i) {
 				return false
 			}
 		}

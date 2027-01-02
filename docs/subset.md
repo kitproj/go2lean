@@ -991,7 +991,7 @@ The model leaves out the whole struct, as for a type with no model, in these cas
 
 - the field is embedded, or its name is `_`;
 - the type of the field has a type of `sync`, `sync/atomic` or `context`, a channel, a `//lean:heap` node or an `unsafe.Pointer` in it;
-- the struct is a `//lean:heap` node, an error type, or implements an interface of the package.
+- the struct is a `//lean:heap` node, an error type, or implements an interface of the package. If only a pointer to it implements the interface, the struct keeps its other fields, as the interface holds no pointer in the model.
 
 `run-diff` skips a function that gets or gives such a struct, and `refute` gives the reason as an error.
 
