@@ -479,4 +479,21 @@ abbrev Loop.spec : Prop :=
   ∀ (a : (Slice Int64)),
     ⦃ True ⦄ Loop a ⦃ fun _ => True ⦄
 
+/-- `func WithGoto_put(b []int, n *int, v int) bool` (input.go:192), a function literal in WithGoto -/
+def WithGoto_put (b : (Slice Int64)) (n : (Option Int64)) (v : Int64) : GoM (Bool × (Slice Int64) × (Option Int64)) := do
+  let mut b_1 := b
+  let mut n_1 := n
+  if (← Ptr.get n_1) ≥ b_1.len then
+    return (false, b_1, n_1)
+  let i := (← Ptr.get n_1)
+  b_1 ← b_1.set i v
+  let v_1 := (← Ptr.get n_1) + 1
+  n_1 ← Ptr.modify n_1 (fun s0 => pure v_1)
+  return (true, b_1, n_1)
+
+/-- The contract of `WithGoto_put`. -/
+abbrev WithGoto_put.spec : Prop :=
+  ∀ (b : (Slice Int64)) (n : (Option Int64)) (v : Int64),
+    ⦃ n ≠ none ⦄ WithGoto_put b n v ⦃ fun (result, b', n') => n' ≠ none ⦄
+
 end closurelift
