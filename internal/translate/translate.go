@@ -490,6 +490,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		return nil, err
 	}
 	files = append(files, bf)
+	written := files // the rewrites below give new files
 	newInfo := func() *types.Info {
 		return &types.Info{
 			Types:  map[ast.Expr]types.TypeAndValue{},
@@ -713,6 +714,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		flagMut: newFlagMutInfo(),
 		fset:    fset,
 		files:   files,
+		written: written,
 		pkg:     pkg,
 		info:    info,
 		opts:    opts,
@@ -912,6 +914,7 @@ type translator struct {
 	capTypeMethods map[types.Object][]types.Object
 	fset           *token.FileSet
 	files          []*ast.File
+	written        []*ast.File // files before a rewrite, such as that of closurearg.go
 	pkg            *types.Package
 	info           *types.Info
 	opts           Options
