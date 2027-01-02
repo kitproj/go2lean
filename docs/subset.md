@@ -2138,6 +2138,11 @@ The rules are in `internal/translate/pool.go`:
   For assembly, `//go:noescape` promises that.
   It calls no method of an element (`t[i].m()`), which could get `&t[i]`.
   After the `Put` nothing uses `t`, and no function literal and no other `defer` has it.
+- **A `Get` is an acquire** (issue #1924): another goroutine can change shared memory and then `Put` a table, and the goroutine that gets the table sees the change, with no data race.
+  So a `Get` is an error in a function with a parameter that can reach shared memory, and so is a call of a function with one, as for a `Lock` of a package-level mutex (see "Mutexes").
+  The code above is accepted there, since it cannot see what the pool gave: the `if` that makes a new table with `new(T)` or `&T{}` comes just after the `Get`, `clear(t[:])` comes just after the `if`, and nothing else uses `ok`.
+  `t := table[[1024]byte](&tables)` with `clear(t[:])` just after it is accepted too.
+  Go permits a `Get` to take any pool for an empty one, so a program that needs such a `Get` to order a write of another goroutine before a read has a data race in the run where the `Get` gives nothing.
 - **Not modelled.** A pool of slices, structs or other pointers, and a pool in a struct or in a local variable. Put the `Get` in a `//lean:trusted` function.
 
 ## Mutexes
