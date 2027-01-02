@@ -311,7 +311,7 @@ Still to do:
 
 - known cases where a proof can be false:
 
-  - an error so deep that printing it overflows the stack of Go ([#789](https://github.com/kitproj/go2lean/issues/789))
+  - an error so deep that a print of it, or `errors.Is`, overflows the stack of Go ([an assumption](docs/trust.md))
 
 ### Functions as values
 
