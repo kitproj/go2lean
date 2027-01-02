@@ -210,3 +210,14 @@ func (o *Out) PointerMethod(a int) int {
 	put(a + 1)
 	return n
 }
+
+// PointerField: the method writes what s.o points to, which is in s in the model.
+func PointerField(a int) int {
+	s := Holder{o: &Out{b: make([]int, 2)}}
+	put := func(v int) { s.o.put(v) }
+	put(a)
+	put(a + 1)
+	return s.o.n
+}
+
+type Holder struct{ o *Out }

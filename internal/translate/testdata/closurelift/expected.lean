@@ -29,6 +29,11 @@ structure Out where
   n : Int64 := 0
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Holder struct` -/
+structure Holder where
+  o : (Option Out) := none
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `func Sum_add(total *int, x int)` (input.go:11), a function literal in Sum -/
 def Sum_add (total : (Option Int64)) (x : Int64) : GoM (Option Int64) := do
   let mut total_1 := total
@@ -531,5 +536,31 @@ def Out.PointerMethod (o : (Option Out)) (a : Int64) : GoM (Int64 × (Option Out
 abbrev Out.PointerMethod.spec : Prop :=
   ∀ (o : (Option Out)) (a : Int64),
     ⦃ True ⦄ Out.PointerMethod o a ⦃ fun _ => True ⦄
+
+/-- `func PointerField_put(s *Holder, v int)` (input.go:217), a function literal in PointerField -/
+def PointerField_put (s : (Option Holder)) (v : Int64) : GoM (Option Holder) := do
+  let mut s_1 := s
+  let r ← Out.put ((← Ptr.get s_1).o) v
+  s_1 ← Ptr.modify s_1 (fun s0 => pure { s0 with o := r.2 })
+  return s_1
+
+/-- The contract of `PointerField_put`. -/
+abbrev PointerField_put.spec : Prop :=
+  ∀ (s : (Option Holder)) (v : Int64),
+    ⦃ s ≠ none ⦄ PointerField_put s v ⦃ fun s' => s' ≠ none ⦄
+
+/-- `func PointerField(a int) int` (input.go:215) -/
+def PointerField (a : Int64) : GoM Int64 := do
+  let mut s : Holder := ({ o := (some ({ b := (← (Slice.make 2 : GoM (Slice Int64))) } : Out)) } : Holder)
+  let r ← PointerField_put (some s) a
+  s := r.getD default
+  let r_1 ← PointerField_put (some s) (a + (1 : Int64))
+  s := r_1.getD default
+  return (← Ptr.get s.o).n
+
+/-- The contract of `PointerField`. -/
+abbrev PointerField.spec : Prop :=
+  ∀ (a : Int64),
+    ⦃ True ⦄ PointerField a ⦃ fun _ => True ⦄
 
 end closurelift
