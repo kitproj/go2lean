@@ -776,7 +776,7 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 	} else if _, _, ok := selfShares(sum); !ok {
 		return
 	}
-	if f.fd.Recv != nil && t.interfaceMethod(fn.Name()) {
+	if t.calledByInterface(fn) {
 		reject(f.fd.Name, "a method that an interface can call,")
 	}
 	// A function value in the declaration of a variable of the package.
@@ -795,6 +795,68 @@ func (f *funcCtx) checkFuncPairs(fl *pairFlow, fn *types.Func, c *pairCheck) {
 			}
 		}
 	}
+}
+
+// calledByInterface tells whether a call through an interface can run the method fn, in the
+// model. An interface of the program has a model in its own package, and a value of it is nil or
+// a struct of that package that implements it (implsOf), not a pointer to one. So such a call
+// runs a method with a pointer receiver only if the struct embeds the pointer, and none of a
+// struct of another package. An interface of
+// the standard library, or one with no name, has no model. For these the name decides: what the
+// library does with a value is not known. So it does for a generic interface.
+func (t *translator) calledByInterface(fn *types.Func) bool {
+	if fn.Signature().Recv() == nil {
+		return false
+	}
+	if t.ifaceOthers == nil {
+		t.ifaceOthers = map[string]bool{}
+		declared := map[ast.Expr]bool{} // interface{ … } in type I interface{ … }
+		for _, f := range t.files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if ts, ok := n.(*ast.TypeSpec); ok && !ts.Assign.IsValid() && ts.TypeParams == nil {
+					declared[ts.Type] = true
+				}
+				return true
+			})
+		}
+		for e, tv := range t.info.Types {
+			if !tv.IsType() || tv.Type == nil || declared[e] {
+				continue
+			}
+			it, ok := tv.Type.Underlying().(*types.Interface)
+			if n, named := types.Unalias(tv.Type).(*types.Named); !ok || named && n.Obj().Pkg() != nil && (n.Obj().Pkg() == t.pkg || t.isDep(n.Obj().Pkg())) {
+				continue
+			}
+			for m := range it.Methods() {
+				t.ifaceOthers[m.Name()] = true
+			}
+		}
+	}
+	if t.ifaceOthers[fn.Name()] {
+		return true
+	}
+	for _, o := range t.info.Defs { // also the types in a function
+		tn, ok := o.(*types.TypeName)
+		if !ok {
+			continue
+		}
+		it, ok := tn.Type().Underlying().(*types.Interface)
+		if _, param := tn.Type().(*types.TypeParam); !ok || param {
+			continue
+		}
+		for m := range it.Methods() {
+			if m.Name() != fn.Name() {
+				continue
+			}
+			for _, im := range t.implsOf(tn) {
+				// The method can come from an embedded field, also one with a pointer.
+				if g, _, _ := types.LookupFieldOrMethod(im.Type(), false, t.pkg, m.Name()); g == fn.Origin() {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // interfaceMethod tells whether an interface that the package can see has a

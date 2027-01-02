@@ -171,7 +171,7 @@ For the Standard library bar: in 25 popular modules, 3,956 of 6,133 calls to the
 
 For the Multi-package programs bar: 13 of the same 25 modules have functions that use another package of their own module. There are 783, and 132 of them translate (16.8%, counted on 1 January 2027). 82 of the 132 are in one module, `gods`, and 45 are in `tablewriter`, where most are short functions that set a field. Another 173 don't translate, although everything that they name from the other package has a model. The modules have no `//lean:` lines, so a function with a loop that needs one counts as not translated. The count doesn't cover `refute` and `run-diff` across packages. Until 1 January 2027 this bar was an estimate of 45%, which no count of functions supports. The first count was 81 functions (10.3%), and nearly all of the others came when a struct with a field that has no model stopped being left out as a whole. The target is still 80%.
 
-For the Pointers and shared state bar: 1,041 of the 4,578 functions with a pointer, a slice or a map are in the model (22.7%, in the same 25 modules, counted on 2 January 2027 with #1914). **This area is not done.** It still stops 2,697 of the 4,578, and for 2,583 of those something else is missing too.
+For the Pointers and shared state bar: 1,052 of the 4,578 functions with a pointer, a slice or a map are in the model (22.9%, in the same 25 modules, counted on 2 January 2027 with #2003). **This area is not done.** It still stops 2,695 of the 4,578, and for 2,565 of those something else is missing too.
 
 - **What counts:** a function is in the model if go2lean has no error for it, its types, its variables and the functions that it calls. The count misses a function that is called only through an interface, and is a little too high for that.
 - **The target for GA is 2,000 functions, which is 43.7% and 44% in the table.** We chose that number, and nothing measures it. It is about twice the count of today, and this area can't reach it alone. At 44%, more than half of these functions still have no model, so GA does not mean that go2lean handles any code with pointers.
@@ -232,7 +232,7 @@ Supported:
 
 - methods, named types, generics, interfaces
 
-- `any` with type switches
+- `any` with type switches, also with a float, a `time.Duration` or a slice of basic types in it
 
 - a type switch on the type parameter of a generic struct ([the rules](docs/subset.md#type-switches-on-a-type-parameter))
 
@@ -366,7 +366,7 @@ Supported:
 
 - literals of pointers with the type left out (`[]*T{{k: 1}, {k: 2}}`)
 
-- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`)
+- a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`), also a method with the name of an interface method if no interface can call it
 
 - a function that writes a pointer parameter and gives it back in a new struct (`v := new(T); v.f = p; *v.f = x; return v`)
 
@@ -648,6 +648,8 @@ Supported:
 
 - `reflect.StructTag.Get` and `Lookup` on tag strings
 
+- a function that sets the string fields of a struct that the caller gives as an `any`, through a `reflect.Value` ([docs/subset.md](docs/subset.md#writing-the-value-of-the-caller)): only `Elem`, `NumField`, `Field`, `CanSet`, `CanAddr`, `Kind`, `IsValid` and `SetString`
+
 Still to do:
 
 - more models ([#139](https://github.com/kitproj/go2lean/issues/139), [#60](https://github.com/kitproj/go2lean/issues/60))
@@ -658,7 +660,7 @@ Still to do:
 
 - `io.Reader`/`io.Writer`
 
-- the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, and a `Type` or `Value` supplied by a caller
+- the rest of `reflect` ([#851](https://github.com/kitproj/go2lean/issues/851)): payloads, struct fields, other defined type shapes, a `Type` or `Value` supplied by a caller, and the other methods that write ([#1910](https://github.com/kitproj/go2lean/issues/1910))
 
 - known cases where a proof can be false:
 

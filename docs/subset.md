@@ -302,7 +302,8 @@ The errors are:
   The check knows that a called function cuts a slice and appends to it, but not in which order, so a function that appends first is an error too;
 - an append, in a function with a parameter such as `p P`, to a part of `p.a` that the function made shorter (`p.a = p.a[:0]; p.a = append(p.a, 5)`): the caller has the longer slice;
 - a part of a slice that ends before the slice does, as the argument of a function that appends to it (`length(x[:1])`): the append writes `x[1]`. Give it a copy;
-- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface of the program has: the caller does not know which function it calls;
+- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface can call: the caller does not know which function it calls.
+  In the model, an interface of the program can call a method of a struct of its package that implements it. It can't call a method with a pointer receiver, as it holds no pointer to a struct, unless the struct embeds the pointer. For an interface of the standard library or one with no name, each method with the name counts;
 - an argument with a slice, a map or a pointer for a `...` parameter, when the function writes the memory behind it (`func Set(a ...*T) { a[0].n = 5 }`): Go puts the arguments in a new slice, but the caller sees the write.
 
 These are not errors: a function that returns such a pair, and a caller that only reads it; a write after the last use of the other name; a name that gets a new value before the write; and names with new memory of their own (`return &T{}, &T{}`, a loop that appends `make([]int, n)`).
@@ -1027,8 +1028,9 @@ Else a use of the value is an error, because the sum type of the interface has n
 (In v0.38 and earlier, a `case Shape` after a `case error` could use the value.)
 The assertion is an error (`x.(interface{ Unwrap() error })`) if the interface has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`, or if an error type of the program implements it.
 
-An assertion to a type that `GoAny` has no form for (a pointer to a struct that is not an error, a slice, a map, a function, a float) is an error, and so is a value of such a type in an `any`.
+An assertion to a type that `GoAny` has no form for (a pointer to a struct that is not an error, an array, a slice other than one of basic types or of `time.Duration`, a map, a function) is an error, and so is a value of such a type in an `any`.
 A struct can have a slice, an array, a pointer or a float in a field.
+A slice in an `any` is a second name for its memory, so a write through one of the two names is an error, as for a slice in a struct.
 It has no form, with the reason in the error, if a field has a map, a function, a channel, a mutex, an error type of the program, a generic type, an interface other than `error`, or the struct itself.
 An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument.
 An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
@@ -2278,6 +2280,43 @@ These are errors, with the reason:
 - a parameter or a receiver with a `reflect.Type` or a `reflect.Value` in it, of an exported function or of a method, an exported package-level variable with one, and a function in a result that takes or gives one: another package can give a `Type` or `Value` whose dynamic type is outside the represented subset.
   An unexported function can take them: in the package every `Type` and `Value` comes from a call above.
 
+### Writing the value of the caller
+
+A package with a function that gives a parameter of type `any` to `reflect.ValueOf`, and one that calls `SetString` of a `reflect.Value`, has another model of `reflect` (issue #1910, `internal/translate/reflecttree.go`, `lean/Go2Lean/ReflectTree.lean`):
+
+```go
+func Fill(spec any, text string) bool {
+	v := reflect.ValueOf(spec)
+	if v.Kind() != reflect.Ptr {
+		return false
+	}
+	v = v.Elem()
+	…
+```
+
+Both functions must have a contract, or be used by a function with one, if the package has contracts. Else go2lean leaves them out, and the package keeps the model that only reads.
+
+The value of the caller is a tree in the state of the package: a type as data, and its value. A `reflect.Value` is a place in that tree, so two of them for one place see the same writes.
+In the model the parameter `spec` is the `Value` that `reflect.ValueOf(spec)` gives, and the contract holds for each type and each value of it.
+See `examples/reflectfill`, which has the proof.
+
+The model has `reflect.ValueOf` of such a parameter, and of a `Value`: `IsValid`, `Kind`, `CanSet`, `CanAddr`, `Elem`, `NumField`, `Field` and `SetString`. Each other function and method of `reflect` is an error in such a package.
+Where the model does not know what Go does, it stops with an error that no contract permits, also with `//lean:may_panic`: for the `Elem` of an interface, and for a `Value` from before a write of a pointer above it.
+
+**The contract assumes that the value of the caller is a tree**: no two ways lead to the same memory. With one pointer in two fields, Go changes both places, and the model one. See [trust.md](trust.md).
+
+It is an error if:
+
+- the package has a variable that a function changes, an exported variable other than an `errors.New` value, a `//lean:heap` type, a `//lean:trusted` function or a concurrent program, or if another package of the program calls it: the tree must be all the memory there is;
+- a function with a parameter of type `any` has a second one, or another parameter with a pointer, a slice, a map, a function or an interface in it;
+- the type of the parameter is a named type or an alias of `any`, such as `type B = any`;
+- a parameter of type `any` has a use other than as the argument of `reflect.ValueOf` or of a function of the package, or an `any` comes from elsewhere;
+- a `reflect.Value` is in a struct, a slice or an interface, is compared, or is the zero `Value` of a `var`;
+- the package has a function literal, a `defer` or a `go` statement in a function.
+
+A `//lean:def` function can say what is in the tree: `v.fields` are the fields of a struct, `v.field k` is a field, `v.elem h.reflect` is what a pointer points to, and `v.at h.reflect` is the value of a place.
+`go2lean run-diff` skips these functions. `spike/reflect` compares each operation of the library with Go.
+
 ## Net/url and regexp
 
 These models are in `lean/Go2Lean/Url.lean` and `lean/Go2Lean/Regexp.lean`.
@@ -2863,7 +2902,7 @@ func (l *List) nodes() []*Node { … }
 go2lean makes a Lean definition with that body:
 `def List.nodes (h : Mem) (l : Option (Ref List)) : _root_.List (Ref Node)`.
 The body can name the parameters and `h`, the heap.
-A body that names `h0` (the heap at the call) is for postconditions only: the definition takes both heaps, and it cannot be called in a precondition, an invariant or `old(…)`.
+A body that names `h0` (the heap at the call) is for postconditions and for the invariants of loops: the definition takes both heaps, and it cannot be called in a precondition or `old(…)`.
 A generic function gives a generic definition, with the instances of its constraint.
 The type of the result: `bool` is `Prop`, an integer is `Int`, `[]*T` is a Lean list of addresses (`len` of it in a contract is its length), and Lean infers the others.
 The arguments in a contract are variables, fields, constants, `nil`, `old(…)` of one, or calls of other definitions whose result is not a `bool` or an integer.
