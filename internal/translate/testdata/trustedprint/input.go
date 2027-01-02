@@ -17,9 +17,13 @@ import (
 
 type N struct{ n int }
 
-type Hidden struct{ u *url.URL }
+type Label struct{ s string }
 
-type Shown struct{ U *url.URL }
+func (l *Label) String() string { return "label" }
+
+type Hidden struct{ u *Label }
+
+type Shown struct{ U *Label }
 
 type HiddenErr struct{ err error }
 
@@ -57,7 +61,7 @@ func SharpURL() string { return fmt.Sprintf("%#v", &url.URL{User: url.User("a")}
 //
 //lean:trusted
 //lean:ensures true
-func HiddenField() string { return fmt.Sprint(Hidden{&url.URL{Path: "a"}}) }
+func HiddenField() string { return fmt.Sprint(Hidden{&Label{"a"}}) }
 
 //lean:trusted
 //lean:ensures true
@@ -133,7 +137,7 @@ func Encoded() bool { return json.NewEncoder(os.Stderr).Encode(1) == nil }
 
 //lean:trusted
 //lean:ensures true
-func ShownField() string { return fmt.Sprint(Shown{&url.URL{Path: "a"}}) }
+func ShownField() string { return fmt.Sprint(Shown{&Label{"a"}}) }
 
 //lean:trusted
 //lean:ensures true
