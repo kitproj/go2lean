@@ -678,8 +678,6 @@ Still to do:
 
   - a `//lean:trusted` function that reads a variable of another package that no model has: the model gives one value for the whole run ([#1897](https://github.com/kitproj/go2lean/issues/1897))
 
-  - a package-level constant with the name of a parameter, in a contract of a package that uses the `//lean:heap` nodes of another one ([#1892](https://github.com/kitproj/go2lean/issues/1892))
-
 ### Tooling
 
 Supported:
