@@ -105,9 +105,9 @@ type Options struct {
 	depFuncs map[string]map[string][]int
 
 	// depDeep gives, by import path and then by funcKey of the
-	// function, the parameters that the function can write deep (see
-	// deepWrites). It is filled with depFuncs.
-	depDeep map[string]map[string]map[int]bool
+	// function, the level of the deepest write of the function through each
+	// parameter (see deepLevel). It is filled with depFuncs.
+	depDeep map[string]map[string]map[int]int
 
 	// depGrow gives, by import path and then by funcKey of the function, what
 	// the function does to the length of its slices (see growth). It is filled
@@ -679,7 +679,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		opts.depFuncs = map[string]map[string][]int{}
 	}
 	if opts.depDeep == nil {
-		opts.depDeep = map[string]map[string]map[int]bool{}
+		opts.depDeep = map[string]map[string]map[int]int{}
 	}
 	if opts.depGrow == nil {
 		opts.depGrow = map[string]map[string]*growth{}
@@ -1137,9 +1137,9 @@ type translator struct {
 	callsOnly map[*types.Func][]bool
 
 	// deepOut gives, for each function of the package, the parameters
-	// through whose own slices, maps or pointers the function can write.
-	// See deepWrites.
-	deepOut map[*types.Func]map[int]bool
+	// through whose own slices, maps or pointers the function can write, with
+	// the level of the deepest write. See deepLevel.
+	deepOut map[*types.Func]map[int]int
 
 	// growth gives, for each function of the package, what it does to the
 	// length of the slices of its parameters. See findGrowth.
@@ -1698,7 +1698,7 @@ func (t *translator) depInOut(fn *types.Func) []int {
 	funcs, ok := t.opts.depFuncs[path]
 	if !ok {
 		funcs = map[string][]int{}
-		deep := map[string]map[int]bool{}
+		deep := map[string]map[int]int{}
 		// Set first, so that a cycle that go list would reject cannot loop.
 		t.opts.depFuncs[path] = funcs
 		t.opts.depDeep[path] = deep

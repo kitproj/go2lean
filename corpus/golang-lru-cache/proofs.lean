@@ -1390,6 +1390,7 @@ inductive Ret (K V : Type) where
   | values (vs : List V)
   | int (n : Int)
   | bools (a b : Bool)
+  | peeked (v : V) (ok evicted : Bool)
 
 /-- The call in the model of the Go code. -/
 def Call.run (c : Option (simplelru_LRU K V)) : Call K V → HeapM (MemOf K V) (Ret K V × Option (simplelru_LRU K V))
@@ -1502,6 +1503,7 @@ inductive Method (K V : Type) where
   | get (k : K)
   | peek (k : K)
   | containsOrAdd (k : K) (v : V)
+  | peekOrAdd (k : K) (v : V)
   | remove (k : K)
   | removeOldest
   | getOldest
@@ -1515,6 +1517,7 @@ def Method.run (c : Option (Cache K V)) : Method K V → HeapM (MemOf K V) (Ret 
   | .get k => do let r ← Cache.Get c k; pure (.value r.1 r.2.1, r.2.2)
   | .peek k => do let r ← Cache.Peek c k; pure (.value r.1 r.2.1, r.2.2)
   | .containsOrAdd k v => do let r ← Cache.ContainsOrAdd c k v; pure (.bools r.1 r.2.1, r.2.2)
+  | .peekOrAdd k v => do let r ← Cache.PeekOrAdd c k v; pure (.peeked r.1 r.2.1 r.2.2.1, r.2.2.2)
   | .remove k => do let r ← Cache.Remove c k; pure (.bool r.1, r.2)
   | .removeOldest => do let r ← Cache.RemoveOldest c; pure (.pair r.1 r.2.1 r.2.2.1, r.2.2.2)
   | .getOldest => do let r ← Cache.GetOldest c; pure (.pair r.1 r.2.1 r.2.2.1, r.2.2.2)
@@ -1530,6 +1533,9 @@ def Method.result (s : Contents K V) : Method K V → Ret K V × Contents K V
   | .containsOrAdd k v =>
     if (s.pairs.find? (·.1 = k)).isSome then (.bools true false, s)
     else (.bools false (s.size < s.pairs.length + 1), { s with pairs := ((k, v) :: s.pairs).take s.size })
+  | .peekOrAdd k v => match s.pairs.find? (·.1 = k) with
+    | some p => (.peeked p.2 true false, s)
+    | none => (.peeked default false (s.size < s.pairs.length + 1), { s with pairs := ((k, v) :: s.pairs).take s.size })
   | .remove k => (Call.remove k).result s
   | .removeOldest => Call.removeOldest.result s
   | .getOldest => Call.getOldest.result s
@@ -1594,6 +1600,24 @@ theorem method_ok (c : Cache K V) (m : Method K V) {found : Cache K V} {h h0 : M
       refine ⟨⟨some u1, f2, f3, none, f5⟩, h2, ?_, u1, l, r, n1, rfl, rfl, a2, ?_⟩
       · simp [Method.run, Cache.ContainsOrAdd, hu', hc, hg, b, b1, Method.result, cacheOf, hk, Std.rwUnlock, Ptr.get, Ptr.modify]
       · simp only [Method.result, cacheOf, hk, a3, Bool.false_eq_true, ite_false]
+  | peekOrAdd k v =>
+    have hc := Peek_ok I k
+    cases hk : (view h0 ns).find? (·.1 = k) with
+    | some p =>
+      simp only [specGet, hk] at hc
+      exact ⟨⟨some u, f2, f3, none, f5⟩, h0,
+        by simp [Method.run, Cache.PeekOrAdd, hu', hc, Method.result, cacheOf, hk, Std.rwUnlock, Ptr.get],
+        u, l, r, ns, rfl, rfl, I, by simp only [Method.result, cacheOf, hk]⟩
+    | none =>
+      simp only [specGet, hk] at hc
+      obtain ⟨h1, u1, n1, a1, a2, a3⟩ := call_ok I (.add k v)
+      rcases hg : simplelru_LRU.Add (some u) k v h0 with e | ⟨p, h2⟩ <;> simp [Call.run, hg] at a1
+      obtain ⟨⟨b1, b⟩, rfl⟩ := a1
+      simp only [Call.result, cacheOf, hk] at b1 a3
+      injection b1 with b1
+      refine ⟨⟨some u1, f2, f3, none, f5⟩, h2, ?_, u1, l, r, n1, rfl, rfl, a2, ?_⟩
+      · simp [Method.run, Cache.PeekOrAdd, hu', hc, hg, b, b1, Method.result, cacheOf, hk, Std.rwUnlock, Ptr.get, Ptr.modify]
+      · simp only [Method.result, cacheOf, hk, a3]
   | remove k =>
     refine one (.remove k) (fun _ => rfl) fun u1 h1 x a => ?_
     rcases hg : simplelru_LRU.Remove (some u) k h0 with e | ⟨p, h2⟩ <;> simp [Call.run, hg] at a
@@ -1829,6 +1853,11 @@ theorem Cache.ContainsOrAdd.correct : Cache.ContainsOrAdd.spec := by
   intro K V _ _ _ c key value h0
   exact triple_run fun _ _ _ _ _ => ⟨trivial, trivial⟩
 go_spec Cache.ContainsOrAdd.correct
+
+theorem Cache.PeekOrAdd.correct : Cache.PeekOrAdd.spec := by
+  intro K V _ _ _ c key value h0
+  exact triple_run fun _ _ _ _ _ => ⟨trivial, trivial⟩
+go_spec Cache.PeekOrAdd.correct
 
 theorem Cache.Remove.correct : Cache.Remove.spec := by
   intro K V _ _ _ c key h0

@@ -29,7 +29,7 @@ type Session struct {
 // dep fields of Options are.
 type sharedDeps struct {
 	depFuncs  map[string]map[string][]int
-	depDeep   map[string]map[string]map[int]bool
+	depDeep   map[string]map[string]map[int]int
 	depGrow   map[string]map[string]*growth
 	depRes    map[string]map[string][]map[int]bool
 	depSum    map[string]map[string]*funcSummary
@@ -81,7 +81,7 @@ func (s *Session) attach(opts *Options) {
 	if sh == nil {
 		sh = &sharedDeps{
 			depFuncs:  map[string]map[string][]int{},
-			depDeep:   map[string]map[string]map[int]bool{},
+			depDeep:   map[string]map[string]map[int]int{},
 			depGrow:   map[string]map[string]*growth{},
 			depRes:    map[string]map[string][]map[int]bool{},
 			depSum:    map[string]map[string]*funcSummary{},

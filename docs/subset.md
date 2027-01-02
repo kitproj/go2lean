@@ -219,8 +219,12 @@ So these are errors:
 
 These are not errors: a write to the place that does not reach the shared memory (`t := *p; p.n = 1`, `x := t.items; t.items = append(t.items, 1)`), a copy that is not read after the write, a copy or a place that takes a new value between the copy and the write (`x = make([]int, n)`, `t.items = nil`), a write in the other branch of an `if`, and the result of a call that gives new memory (`slices.Clone(t.items)`).
 For a function of the package, or of another package of the program, the check finds the parameters whose memory each result can share; a function of the standard library gives new memory (the results that share memory, as `bytes.TrimSpace`, have the rules above).
-The check is on the text: two places share memory if they have the same root variable and no two fields on their paths differ, and a call that writes through a pointer writes all the memory behind it.
-So it is conservative: `x := t.items; t.f(); return x[0]` is an error if `f` writes anything behind `t`.
+The check is on the text: two places share memory if they have the same root variable and no two fields on their paths differ, and a call that writes through a pointer writes all the memory behind it, down to the depth of its deepest write.
+So it is conservative: `x := t.items; t.f(); return x[0]` is an error if `f` writes an entry of a map or an element of any slice of `t`.
+The depth counts the pointers, slices and maps on the way: `t.m[k] = v` and `delete(t.m, k)` have the depth 2, and `t.m[k][0] = 1` has 3.
+So `x := t.m[k]; t.set(k, v); return x[0]` is no error if `set` only replaces entries: Go leaves the memory behind the old entry as it is.
+A local variable for a place that a call gives (`x, ok := t.get(k)`) is stricter: the check does not know how deep in `t` that place is, so each write of `set` behind `t` counts. For a named result of the function (`x, ok = t.get(k)`), it knows.
+The depth of a call is not known, and counts as all of the memory, if the function (or one that it calls) appends to a slice of the parameter or cuts one, writes through a local that is not new, writes a buffer, goes more than 8 deep, is a `//lean:trusted` function that writes more than fields, or is from the standard library.
 A slice or map parameter whose memory the function does not write can take the value of a place too (`hist = s.dict`), with the same checks.
 A call that writes only the fields of a struct with no array in it does not reach the elements of a slice.
 The same holds for a call of a `//lean:trusted` function whose body uses the pointer only to write fields (`s.n = 1`, `s.prev[i] = v` with an array `prev`) and to read fields that are numbers, booleans or strings.

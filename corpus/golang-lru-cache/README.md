@@ -11,7 +11,7 @@ The theorems are for a cache that `New(size)` made, so one with no callback, and
 | **All the calls, of any number of goroutines.** In the order in which the calls get the lock, each one returns what it returns on one LRU cache that does them one after the other | `history_ok` |
 | The cache never has more entries than its size | `Holds.bound` |
 
-They are about `Add`, `Get`, `Contains`, `Peek`, `ContainsOrAdd`, `Remove`, `RemoveOldest`, `GetOldest`, `Keys`, `Values` and `Len`. `history_ok` has all of them but `Contains`.
+They are about `Add`, `Get`, `Contains`, `Peek`, `ContainsOrAdd`, `PeekOrAdd`, `Remove`, `RemoveOldest`, `GetOldest`, `Keys`, `Values` and `Len`. `history_ok` has all of them but `Contains`.
 
 `Method.result` and `Call.result` in `proofs.lean` say what an LRU cache does, on a list of pairs with the newest first. Read them to see what the theorems say of each method.
 
@@ -25,7 +25,7 @@ It also follows that `Get` need not give what the same goroutine added before. A
 
 ## What the proofs do not cover
 
-- **`Purge`, `PeekOrAdd` and `Resize`.** go2lean does not translate them yet. A program that calls them is not one of the histories of `history_ok`.
+- **`Purge` and `Resize`.** go2lean does not translate them yet. A program that calls them is not one of the histories of `history_ok`.
 - **A cache with a callback**, from `NewWithEvict`. go2lean knows nothing of the state after it calls a function that it does not know.
 - **`TwoQueueCache` and the package `expirable`.**
 - **A deadlock**, and that a call ends when it waits for the lock.
