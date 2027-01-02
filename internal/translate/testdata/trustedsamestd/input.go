@@ -3,6 +3,7 @@
 package trustedsamestd
 
 import (
+	"bufio"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,6 +12,7 @@ import (
 	"go/token"
 	html "html/template"
 	"net/textproto"
+	"strings"
 	"text/template"
 	"time"
 )
@@ -79,6 +81,21 @@ func Funcs(a, b string) (s string) {
 	defer func() { s = recover().(error).Error() }()
 	template.New("a").Funcs(template.FuncMap{a: nil, b: nil})
 	return ""
+}
+
+// Escaped has an address in its text.
+//
+//lean:trusted
+//lean:ensures true
+func Escaped() string { return template.HTMLEscaper(struct{ p *int }{new(int)}) }
+
+//lean:trusted
+//lean:ensures true
+func Line() string {
+	var b strings.Builder
+	w := bufio.NewWriter(&b)
+	_ = textproto.NewWriter(w).PrintfLine("%v", struct{ p *int }{new(int)})
+	return b.String()
 }
 
 // These give the same result each time.
