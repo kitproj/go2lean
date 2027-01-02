@@ -1320,7 +1320,8 @@ An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format wit
 Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have.
 `fmt.Sprintf(format, args...)` has an unknown text, which is an input (`GoIO`, `Std.fmtSprintfArgs`): an element can hold a pointer, and the program can write that memory between two calls, so a proof cannot say that two calls give the same text (issue #1630). A proof can use that the text has at most 2^61 bytes, such as for `prefix + fmt.Sprintf(format, args...)`.
 `fmt.Sprintln(args...)` also reads a fresh input, with the same bound on the result including its final newline.
-The slice must be typed, and the model does not handle separate arguments.
+Use the call as a value with a typed slice.
+A standalone call statement and separate arguments are unsupported.
 Both slice forms allow checked `Format` methods of the package (see "Format and GoString methods" below).
 `fmt.Sprint` and `fmt.Errorf` with `args...` are errors.
 
