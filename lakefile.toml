@@ -169,4 +169,5 @@ roots = [
   "spike.heap.heap_diff",
   "spike.heap.heap_translated",
   "spike.heap.heap_verify",
+  "spike.reflect.reflect_model",
 ]
