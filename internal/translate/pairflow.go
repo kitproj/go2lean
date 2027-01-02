@@ -786,7 +786,7 @@ func (fl *pairFlow) call(c *ast.CallExpr) shareVal {
 	if !isTuple {
 		out = out.part(sumRes + "0")
 	}
-	return out
+	return out.unique()
 }
 
 // isProgramFunc tells whether fn is a function that go2lean translates, or a
@@ -1987,6 +1987,13 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 		exact    bool
 	}
 	var ms []move
+	// Many leaves of an argument are of one place, and each move is here once.
+	type moveKey struct {
+		to, from         *types.Var
+		toPath, fromPath string
+		exact            bool
+	}
+	have := map[moveKey]bool{}
 	var sum shareState
 	known := false
 	if fn := fl.t.callee(c); fn != nil {
@@ -2010,7 +2017,11 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 				}
 				for _, to := range args[k].part(r.a.path[1:]...).leaves {
 					for _, from := range args[k].part(r.b.path[1:]...).leaves {
-						ms = append(ms, move{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0})
+						m := move{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0}
+						if key := (moveKey{m.to.v, m.from.v, pathKey(m.to.path), pathKey(m.from.path), m.exact}); !have[key] {
+							have[key] = true
+							ms = append(ms, m)
+						}
 					}
 				}
 			}
@@ -2102,7 +2113,19 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 			l.exact, l.text = l.exact && r.exact, ""
 			l.dstLong, l.srcLong = l.dstLong || r.aLong, l.srcLong || r.bLong
 		}
+		from = from.unique()
+		// Many leaves of an argument are of one place: the function stores the value there once.
+		type placeKey struct {
+			v    *types.Var
+			path string
+		}
+		have := map[placeKey]bool{}
 		for _, l := range to.leaves {
+			key := placeKey{l.src.v, pathKey(l.src.path)}
+			if have[key] {
+				continue
+			}
+			have[key] = true
 			// A place in an interface has no type here, and it can hold memory (#1708).
 			if ty := fl.typeAt(l.src); ty != nil && !fl.holds(ty) {
 				continue // Push of a Stack[int]

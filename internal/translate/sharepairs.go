@@ -630,6 +630,40 @@ func (v *shareVal) add(o shareVal) {
 	v.rels = append(v.rels, o.rels...)
 }
 
+// unique gives v with each leaf and each relation once. Many parts of a summary give the same
+// ones, and the next call of a chain a.F().G().H() would multiply their number again.
+func (v shareVal) unique() shareVal {
+	type key struct {
+		v                         *types.Var
+		a, b, text                string
+		exact, cell, long1, long2 bool
+		param, old                bool
+		group                     int
+	}
+	seen := make(map[key]bool, len(v.leaves)+len(v.rels))
+	isNew := func(k key) bool {
+		n := !seen[k]
+		seen[k] = true
+		return n
+	}
+	var out shareVal
+	for _, l := range v.leaves {
+		if isNew(key{v: l.src.v, a: pathKey(l.dst), b: pathKey(l.src.path), text: l.text, exact: l.exact, cell: l.cell, long1: l.dstLong, long2: l.srcLong, old: l.old, group: l.group}) {
+			out.leaves = append(out.leaves, l)
+		}
+	}
+	clear(seen)
+	for _, r := range v.rels {
+		if isNew(key{a: pathKey(r.a.path), b: pathKey(r.b.path), exact: r.exact, cell: r.cell, long1: r.aLong, long2: r.bLong, param: r.param}) {
+			out.rels = append(out.rels, r)
+		}
+	}
+	return out
+}
+
+// pathKey gives a text for the steps of a path, for a map.
+func pathKey(p []string) string { return strings.Join(p, "\x00") }
+
 // part gives the value at the steps path of v.
 func (v shareVal) part(path ...string) shareVal {
 	if len(path) == 0 {
