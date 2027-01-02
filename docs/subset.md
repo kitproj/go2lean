@@ -231,6 +231,7 @@ This is so in a function that writes memory behind a slice, a map or a pointer (
 **A node that reaches itself (issue #1877).** In the value model a pointer is the one owner of what it points to, so a node cannot reach itself.
 `b := &T{next: a}; a.next = b` is an error, also if nothing uses `b` later.
 So is each assignment to memory of `a` of a value through which the code can reach `a`: `a.next = f(b)`, `a.next = &T{next: b}`, `a.next = xs[0]`, `*a = *b`.
+So is `copy(a.kids[0].kids, a.kids)`, where a child gets its parent's slice.
 A store of a part that is below `a` is fine (`a.next = b.next.next`, where `b.next` is `a`).
 In an assignment of two or more values, each value counts: `a.next, c.next = c, b`, where `b.next` is `a`, makes a cycle too.
 For nodes with a cycle, mark the type with `//lean:heap`.
@@ -524,6 +525,7 @@ A map of slices or maps in a variable of the package that a function changes is 
 
 **Types that contain themselves.** A field of the struct `T` can be a pointer or a slice of the struct itself: `next *T`, `kids []T`, `kids []*T`, `kids *[]*T`, or a named type of such a slice (`kids edges`, for `type edges []T`).
 Lean permits no `Slice` of a structure in the structure itself, so the model of `T` has the array of the slice, `kids'raw`, and a function `T.kids` that gives the `Slice`. In a contract and in a proof, `t.kids` is the slice, as for other fields.
+`v.sub = append(v.sub, v)` for a struct `v` is an error: the Go compiler (1.24 to 1.27, with optimization) can write `v.sub` before it copies `v`, which is not what the Go specification says. Use `t := v` and then `append(v.sub, t)`.
 Another slice, array, map or function type that can hold a value of its own type is an error, because Lean cannot define it:
 `type L []L`, `type M map[string]M`, `type T struct{ kids map[string]T }`, `type T struct{ kids [][]T }`, `type M map[string]func(M)`.
 In `T` without `//lean:heap` each node has one owner, as with `next *T`. With a second pointer to a node (a parent, or an index of the nodes), or with a map of them, mark `T` with `//lean:heap`: then a pointer is an address, and a node holds no other node.
