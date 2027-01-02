@@ -31,6 +31,7 @@ func New(n int) *C { return With(n, nil) }
 		{"no other use", `func With(n int, f func(int)) *C { c := &C{n: n}; if f != nil { f = c.add; f(1) }; return c }`, "WithNil", ""},
 		{"name taken", `func With(n int, f func(int)) *C { c := &C{n: n}; if f != nil { f = c.add }; c.in = f; return c }; func WithNil() {}`, "WithNil2", ""},
 		{"one type for two", `func With2(n int, f, g func(int)) *C { c := &C{n: n}; if f != nil { f = c.add }; c.in = f; if g != nil { c.in = g }; return c }; func With(n int, f func(int)) *C { return With2(n, nil, f) }`, "With2Nil", ""},
+		{"two of them", `func With(n int, f func(int)) *C { return With2(n, nil, nil) }; func With2(n int, f, g func(int)) *C { c := &C{n: n}; if f != nil { f = c.add }; if g != nil { g = c.add }; c.in = f; return c }`, "", "pointer receiver"},
 		{"value receiver", `func With(n int, f func(int)) *C { c := C{n: n}; if f != nil { f = c.get }; return &C{n: c.n, in: f} }`, "", ""},
 		{"no method value", `func With(n int, f func(int)) *C { c := &C{n: n}; if f != nil { c.in = f }; return c }`, "", ""},
 		{"label", `func With(n int, f func(int)) *C { c := &C{n: n}; if n > 1 { goto end }; if f != nil { f = c.add }; c.in = f; end: return c }`, "WithNil", ""},
