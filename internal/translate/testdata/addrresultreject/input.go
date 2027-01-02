@@ -48,6 +48,10 @@ func Any(b *Builder) any { return Part{conf: &b.conf} }
 
 func Index(b *Builder) *Part { return &Part{conf: &b.confs[b.inc()]} }
 
+func Captured(b *Builder) (*Part, func() int) {
+	return &Part{conf: &b.conf}, func() int { return b.conf.x }
+}
+
 func Before(b *Builder) *Part {
 	p := &Part{conf: &b.conf}
 	b.conf.x = 5
