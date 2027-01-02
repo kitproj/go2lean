@@ -457,6 +457,8 @@ Supported:
 
 - a `*log.Logger` from `log.New` for `os.Stdout`, `os.Stderr` or `io.Discard`, with `Print`, `Printf` and `Println` ([the rules](docs/subset.md#concurrency))
 
+- calls of the functions and the methods of the other packages of the module in a concurrent program ([the rules](docs/subset.md#concurrency))
+
 - a [local HTTP server with a read-only address and handlers that respond, only read shared memory (also with `json.Marshal`) and take a stream of events](docs/subset.md#concurrency)
 
 - a test that samples schedules in Go and compares them with the model (`run-diff`; it does not compare a model with a data race, nor the fields of a shared struct)
@@ -482,6 +484,8 @@ Still to do:
   - a map with string keys in a program that builds strings for other uses
 
   - a read of shared memory in a statement with a call, a receive or an atomic operation
+
+  - a function of another package that uses a package-level variable, and a function of another module ([#928](https://github.com/kitproj/go2lean/issues/928))
 
 - more states (a few thousand today)
 
