@@ -1312,10 +1312,14 @@ The result has at most that many bytes (`Fmt.bound`), so a contract can bound th
 `fmt.Sprint` is the same (`Fmt.sprintBound`: one more byte for each argument).
 See `examples/text` (`Sprintf`, `Sprint`, `Format`, `SprintAll`) and `examples/httpget`.
 
-The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, which can have a `String` method) or be an `error` (or a value of an error type of the package).
+The arguments of `fmt.Errorf`, `fmt.Sprintf` and `fmt.Sprint` must have a basic type (an integer type, `string` or `bool`, not a named type, but for the forms below) or be an `error` (or a value of an error type of the package).
 The model gives each argument as its Go type and its value, so the same arguments give the same text, as in Go.
 A named integer with a translated type can also be formatted with `fmt.Sprintf` and a constant format containing one plain `%d` and literal text, including `%%`.
 The call uses the underlying integer and requires that its method set have no `Format` method.
+In `fmt.Errorf` and `fmt.Sprintf` with a constant format, an argument for a plain `%s`, `%v` or `%q`, also with a width or a flag other than `#`, can have a named type of the package with a `String` method: the model calls the method, as fmt does, and gives fmt the string.
+The method needs a value receiver, and the type no `Error`, `Format` or `GoString` method and no slice, map or pointer.
+It must be pure (see below), and it must not panic, as fmt recovers a panic of `String` and prints it: its contract has no `//lean:may_panic` and no `//lean:requires`, or nothing in its body can panic.
+Another package that calls the function does not see the proofs of this one, so there nothing in the body of `String` may be able to panic.
 An `error` argument of `fmt.Errorf` or `fmt.Sprintf` needs a constant format with one verb for each argument, and the verb of the error must be `%v`, `%s` or `%q` (or `%w` in `fmt.Errorf`), with no `#` flag.
 Other verbs (`%T`, `%d`, `%#v`) and an extra argument print the dynamic type of the error, which the model does not have.
 `fmt.Sprintf(format, args...)` has an unknown text, which is an input (`GoIO`, `Std.fmtSprintfArgs`): an element can hold a pointer, and the program can write that memory between two calls, so a proof cannot say that two calls give the same text (issue #1630). A proof can use that the text has at most 2^61 bytes, such as for `prefix + fmt.Sprintf(format, args...)`.
