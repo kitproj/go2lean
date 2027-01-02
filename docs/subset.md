@@ -3353,6 +3353,10 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
     `q := p` copies it, `p == q` compares it (an error if it has a blank field), and it can be a parameter, a result and an element of a channel.
     A struct that has a `sync.Mutex`, a `sync.WaitGroup` or an atomic value, or whose address the program takes (`&c`, a method call, a function literal that uses it), has one cell for each field, as before; a field of it can be a string, an array, a slice or a map.
   - Slices: `append(s, v…)`, `len`, `s[i]`, `s[i] = v`, `s[a:b]`, `make([]T, n)` with a constant `n` (a capacity must be a constant, or `len(x)` for the length 0; a constant of more than 65536 is an error, also for a channel), a literal, `nil`, `slices.Clone` and `for i, v := range s`.
+    A local slice can be compared with `nil` by `==` or `!=` when all its assignments show that an empty value is nil, or all show that it is never nil.
+    For example, a function returning only `nil` or a nonempty literal gives the first case, and `s := make([]int, 0)` gives the second.
+    The comparison still reads a shared variable even when the answer is constant.
+    A field, a slice parameter or a local that can be both nil and allocated empty has no such comparison.
     Maps: `m[k]`, `v, ok := m[k]`, `m[k] = v`, `delete`, `len`, `make`, a literal, `m == nil`, `maps.Clone` and `for k, v := range m`.
     The model of a `range` over a map takes the entries in each order that Go can take, so the number of states grows fast with the entries (three are cheap).
     The body can `delete` from the map, or assign `m[k]` for the key `k` of the loop, and not both; any other change of the map in the body is an error, since Go can give a new entry to the loop or not.
