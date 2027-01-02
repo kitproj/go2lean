@@ -443,6 +443,8 @@ Supported:
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
+- `range` over a shared slice field such as `node.Task.Watch` when no assignment can replace the slice
+
 - `range` over a slice in a shared map field (`d.Parents[k]` or `d.Children[node.Name]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
