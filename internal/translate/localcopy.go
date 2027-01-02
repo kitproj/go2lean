@@ -605,7 +605,7 @@ func (t *translator) deepLevel(fn *types.Func, i int) int {
 		if !ok {
 			return deepLevels
 		}
-		return out[i]
+		return out.deepest(i)
 	}
 	if t.deepOut == nil {
 		t.findDeepOut()
@@ -614,7 +614,38 @@ func (t *translator) deepLevel(fn *types.Func, i int) int {
 	if !ok {
 		return deepLevels
 	}
-	return out[i]
+	return out.deepest(i)
+}
+
+// storeLevel gives 1 and the level of the shallowest store of the function into its parameter i of
+// memory that is not new, or 0 if there is none (writeDepths).
+func (t *translator) storeLevel(fn *types.Func, i int) int {
+	if t.deepLevel(fn, i) >= deepLevels {
+		return 1
+	}
+	if t.isDep(fn.Pkg()) {
+		return t.opts.depDeep[fn.Pkg().Path()][funcKey(fn)].stores[i]
+	}
+	return t.deepOut[fn.Origin()].stores[i]
+}
+
+// writeDepths says how deep a function writes the memory behind each of its parameters (the receiver
+// is 0).
+type writeDepths struct {
+	// levels has the level of the deepest write past the memory of the parameter itself (deepLevel).
+	// -1 is for a write that the check cannot follow, which counts for each parameter.
+	levels map[int]int
+	// stores has 1 and the level of the shallowest store of memory that is not new: 2 for t.z = t.r[0].
+	// That memory can come from below, so a write through the new place can write memory that was
+	// deeper before: t.z[0] = 1 writes the old memory of t.r[0][0].
+	stores map[int]int
+}
+
+func (w writeDepths) deepest(i int) int {
+	if w.levels[-1] > 0 {
+		return deepLevels
+	}
+	return w.levels[i]
 }
 
 // funcKey names a function or a method in its package: T.M for a method.
@@ -710,19 +741,19 @@ end:
 // set of parameters that a write reaches, with the level of the deepest write
 // (deepLevel), to a fixed point over the calls.
 func (t *translator) findDeepOut() {
-	t.deepOut = map[*types.Func]map[int]int{}
+	t.deepOut = map[*types.Func]writeDepths{}
 	var fds []*ast.FuncDecl
 	for _, file := range t.files {
 		for _, d := range file.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
 				if fn, ok := t.info.Defs[fd.Name].(*types.Func); ok {
 					fds = append(fds, fd)
-					t.deepOut[fn] = map[int]int{}
+					t.deepOut[fn] = writeDepths{map[int]int{}, map[int]int{}}
 					if docHas(fd.Doc, "//lean:trusted") {
 						params := allParams(fn.Type().(*types.Signature))
 						for i, use := range t.paramUses[fn] {
 							if use&usedWrite != 0 && !(i >= 0 && i < len(params) && t.onlyFields(fd.Body, params[i])) {
-								t.deepOut[fn][i] = deepLevels
+								t.deepOut[fn].levels[i] = deepLevels
 							}
 						}
 					}
@@ -737,7 +768,7 @@ func (t *translator) findDeepOut() {
 		g := t.growth[fn]
 		for k := range allParams(fn.Type().(*types.Signature)) {
 			if growthHas(g.appends, k) && growthHas(g.shrinks, k) {
-				out[k] = deepLevels
+				out.levels[k] = deepLevels
 			}
 		}
 	}
@@ -745,7 +776,8 @@ func (t *translator) findDeepOut() {
 		changed = false
 		for _, fd := range fds {
 			fn := t.info.Defs[fd.Name].(*types.Func)
-			out := t.deepOut[fn]
+			out, stores := t.deepOut[fn].levels, t.deepOut[fn].stores
+			top := map[int]int{} // the deepest write, also one to the memory of the parameter itself
 			index := map[types.Object]int{}
 			for k, p := range allParams(fn.Type().(*types.Signature)) {
 				index[p] = k
@@ -778,6 +810,7 @@ func (t *translator) findDeepOut() {
 					o = t.info.Defs[id]
 				}
 				if k, ok := index[o]; ok {
+					top[k] = max(top[k], level)
 					_, ptr := o.Type().Underlying().(*types.Pointer)
 					if level >= 2 || !ptr && level >= 1 {
 						set(k, level)
@@ -810,13 +843,38 @@ func (t *translator) findDeepOut() {
 				}
 				set(-1, deepLevels)
 			}
+			// store records a store of a value into the place e at the given level. x is the
+			// value, or nil if it is not known.
+			store := func(e ast.Expr, level int, x ast.Expr) {
+				id, _ := t.placeRoot(e)
+				if id == nil || x != nil && t.ownMemory(x) {
+					return
+				}
+				if k, ok := index[t.info.Uses[id]]; ok && (stores[k] == 0 || level+1 < stores[k]) {
+					stores[k], changed = level+1, true
+				}
+			}
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				switch n := n.(type) {
+				case *ast.RangeStmt:
+					for _, l := range []ast.Expr{n.Key, n.Value} {
+						if l != nil && mayHold(t.typeOf(l)) {
+							store(l, t.levels(l), nil)
+						}
+					}
 				case *ast.AssignStmt:
-					for _, l := range n.Lhs {
+					for i, l := range n.Lhs {
 						if t.sharedRoot(l) != nil {
 							mark(l, t.levels(l))
 						}
+						if !mayHold(t.typeOf(l)) {
+							continue
+						}
+						var x ast.Expr
+						if len(n.Lhs) == len(n.Rhs) {
+							x = n.Rhs[i]
+						}
+						store(l, t.levels(l), x)
 					}
 				case *ast.IncDecStmt:
 					if t.sharedRoot(n.X) != nil {
@@ -828,6 +886,9 @@ func (t *translator) findDeepOut() {
 							switch b.Name() {
 							case "delete", "clear", "copy":
 								mark(n.Args[0], t.levels(n.Args[0])+1)
+								if b.Name() == "copy" && mayHold(t.typeOf(n.Args[0]).Underlying().(*types.Slice).Elem()) {
+									store(n.Args[0], t.levels(n.Args[0])+1, nil)
+								}
 							}
 						}
 					}
@@ -845,21 +906,54 @@ func (t *translator) findDeepOut() {
 					for _, a := range t.inoutArgs(n) {
 						level := t.argLevel(n, a)
 						mark(a, level)
+						if s := t.calleeDepth(n, a, t.storeLevel); s > 0 && !isBuiltinCall(t.info, n, "copy") && !isBuiltinCall(t.info, n, "clear") {
+							// The level of the store in the callee, from a.
+							store(a, max(0, level-max(1, t.calleeLevel(n, a))+s-1), nil)
+						}
 					}
 				}
 				return true
 			})
+			for k, s := range stores {
+				if top[k] >= s {
+					set(-1, deepLevels) // a write below the store
+				}
+			}
 		}
 	}
 	// A function with a write that the check cannot follow writes each
 	// parameter.
 	for fn, out := range t.deepOut {
-		if out[-1] > 0 {
+		if out.levels[-1] > 0 {
 			for k := range allParams(fn.Type().(*types.Signature)) {
-				out[k] = deepLevels
+				out.levels[k] = deepLevels
 			}
 		}
 	}
+}
+
+// ownMemory tells if the value x shares no memory with a place of the program: it has none, or it is
+// nil, make, new, or a literal with such values.
+func (t *translator) ownMemory(x ast.Expr) bool {
+	x = ast.Unparen(x)
+	if !mayHold(t.typeOf(x)) || isNil(t.info, x) {
+		return true
+	}
+	switch x := x.(type) {
+	case *ast.UnaryExpr:
+		_, lit := ast.Unparen(x.X).(*ast.CompositeLit)
+		return x.Op == token.AND && lit && t.ownMemory(x.X)
+	case *ast.CompositeLit:
+		return !slices.ContainsFunc(x.Elts, func(e ast.Expr) bool {
+			if kv, ok := e.(*ast.KeyValueExpr); ok {
+				e = kv.Value // a key of a map holds no memory that a write can reach
+			}
+			return !t.ownMemory(e)
+		})
+	case *ast.CallExpr:
+		return isBuiltinCall(t.info, x, "make") || isNewOfType(t.info, x)
+	}
+	return false
 }
 
 // deepLevels is more levels than a type has: a write of a callee that goes
@@ -888,6 +982,12 @@ func (t *translator) argLevel(call *ast.CallExpr, a ast.Expr) int {
 // calleeLevel gives the deepLevel of the function that the call calls, for the parameter that gets
 // the in-out argument a.
 func (t *translator) calleeLevel(call *ast.CallExpr, a ast.Expr) int {
+	return t.calleeDepth(call, a, t.deepLevel)
+}
+
+// calleeDepth gives what level says of the function that the call calls, for the parameter that gets
+// the in-out argument a.
+func (t *translator) calleeDepth(call *ast.CallExpr, a ast.Expr, level func(*types.Func, int) int) int {
 	callee := t.calledFunc(call)
 	var all []ast.Expr
 	if callee != nil {
@@ -903,9 +1003,9 @@ func (t *translator) calleeLevel(call *ast.CallExpr, a ast.Expr) int {
 		}
 	}
 	if j < 0 {
-		return deepLevels
+		return level(nil, 0)
 	}
-	return t.deepLevel(callee, j)
+	return level(callee, j)
 }
 
 // levels gives the number of steps through a pointer, a slice or a map in

@@ -55,6 +55,19 @@ func trusted(r [][][]int) { r[0][0][0] = 1 }
 
 type W struct{ rr [][][]int }
 
+func (t *T) up() { t.s.a, t.rr[0][0] = t.rr[0][0], t.s.a }
+
+func (t *T) setA() { t.s.a[0] = 1 }
+
+func (t *T) both() { t.up(); t.setA() }
+
+func (t *T) keep(a []int) { t.s.a = a }
+
+// The write through q is one that the check does not follow.
+func (t *T) local() { q := t.p; t.p = nil; q.a[0] = 1 }
+
+func (t *T) local2() { t.local() }
+
 `
 	for name, tc := range map[string]struct {
 		typ, get, set string
@@ -69,6 +82,16 @@ type W struct{ rr [][][]int }
 		"a name of the place":              {"[]int", "t.rr[0][0]", "q := t.rr[0]; q[0][0] = 1", true},
 		"a new struct with the slice":      {"[]int", "t.rr[0][0]", "w := &W{rr: t.rr}; w.rr[0][0][0] = 1", true},
 		"a trusted function":               {"[]int", "t.rr[0][0]", "trusted(t.rr)", true},
+		"a swap up, then a write":          {"[]int", "t.rr[0][0]", "t.s.a, t.rr[0][0] = t.rr[0][0], t.s.a; t.s.a[0] = 1", true},
+		"a swap up in a call":              {"[]int", "t.rr[0][0]", "t.up(); t.s.a[0] = 1", true},
+		"a write in a call after a swap":   {"[]int", "t.rr[0][0]", "t.s.a, t.rr[0][0] = t.rr[0][0], t.s.a; t.setA()", true},
+		"both in calls":                    {"[]int", "t.rr[0][0]", "t.up(); t.setA()", true},
+		"both in calls, one call up":       {"[]int", "t.rr[0][0]", "t.both()", true},
+		"a swap of structs":                {"[]int", "t.p.a", "*t.p, t.s = t.s, *t.p; t.s.a[0] = 1", true},
+		"a swap at one depth":              {"[]int", "t.r[0]", "t.r[0], t.r[1] = t.r[1], t.r[0]", false},
+		"a store of another value":         {"[]int", "t.m[0]", "t.keep([]int{1})", false},
+		"a local that is not followed":     {"[]int", "t.p.a", "t.local()", true},
+		"the same, one call up":            {"[]int", "t.p.a", "t.local2()", true},
 		"an entry of the map itself":       {"map[int][]int", "t.m", "t.m[0] = nil", true},
 		"an element":                       {"[]int", "t.r[0]", "t.r[0] = nil", false},
 		"through the element":              {"[]int", "t.r[0]", "t.r[0][0] = 1", true},

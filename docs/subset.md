@@ -224,7 +224,14 @@ So it is conservative: `x := t.items; t.f(); return x[0]` is an error if `f` wri
 The depth counts the pointers, slices and maps on the way: `t.m[k] = v` and `delete(t.m, k)` have the depth 2, and `t.m[k][0] = 1` has 3.
 So `x := t.m[k]; t.set(k, v); return x[0]` is no error if `set` only replaces entries: Go leaves the memory behind the old entry as it is.
 A local variable for a place that a call gives (`x, ok := t.get(k)`) is stricter: the check does not know how deep in `t` that place is, so each write of `set` behind `t` counts. For a named result of the function (`x, ok = t.get(k)`), it knows.
-The depth of a call is not known, and counts as all of the memory, if the function (or one that it calls) appends to a slice of the parameter or cuts one, writes through a local that is not new, writes a buffer, goes more than 8 deep, is a `//lean:trusted` function that writes more than fields, or is from the standard library.
+The depth of a call is not known, and counts as all of the memory, if one of these is true of the function, or of one that it calls:
+
+- it stores memory that is not new in a place behind the parameter, and then writes deeper than that place: after `t.a, t.r[0] = t.r[0], t.a`, a write of `t.a[0]` is one of the memory that `t.r[0]` had;
+- it appends to a slice of the parameter, or cuts one;
+- it writes through a local that is not new, or writes a buffer;
+- it goes more than 8 deep;
+- it is a `//lean:trusted` function that writes more than fields, or a function of the standard library.
+
 A slice or map parameter whose memory the function does not write can take the value of a place too (`hist = s.dict`), with the same checks.
 A call that writes only the fields of a struct with no array in it does not reach the elements of a slice.
 The same holds for a call of a `//lean:trusted` function whose body uses the pointer only to write fields (`s.n = 1`, `s.prev[i] = v` with an array `prev`) and to read fields that are numbers, booleans or strings.
