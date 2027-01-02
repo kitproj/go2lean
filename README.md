@@ -448,6 +448,8 @@ Supported:
 
 - maps of pointers to structs, with the identity and the nil of each pointer
 
+- `range` over a shared slice field such as `node.Task.Watch` when no assignment can replace the slice
+
 - `range` over a slice in a shared map field (`d.Parents[k]` or `d.Children[node.Name]`) when the map and its entries stay in place, with an element read on each value iteration
 
 - `range` over a map, in each order
@@ -513,8 +515,6 @@ Still to do:
 - known cases where a proof can be false:
 
   - outside a `//lean:system` program, a misuse of a mutex through another function or through a second name for the mutex ([what the check does not find](docs/trust.md))
-
-  - a `Get` of a `sync.Pool`: a function keeps what it knew of shared memory before it ([#1924](https://github.com/kitproj/go2lean/issues/1924))
 
 ### Standard library
 

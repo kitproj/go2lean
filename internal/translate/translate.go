@@ -478,6 +478,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	}
 	sort.Strings(names)
 	var files []*ast.File
+	diskFiles := map[string]*token.File{}
 	pkgName := ""
 	for _, n := range names {
 		f, err := parser.ParseFile(fset, n, noLineDirectives(srcs[n]), parser.ParseComments)
@@ -485,6 +486,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 			return nil, err
 		}
 		files = append(files, f)
+		diskFiles[n] = fset.File(f.FileStart)
 		pkgName = f.Name.Name
 	}
 	// The contract built-ins (forall, exists, ==>, old, perm) are rewritten
@@ -735,6 +737,7 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 		asserts:   asserts,
 
 		goVersion: opts.goVersion(),
+		diskFiles: diskFiles,
 	}
 	if opts.source {
 		return t, nil
@@ -988,6 +991,8 @@ type translator struct {
 
 	// goVersion is the Go version of the module ("go1.24"), or "".
 	goVersion string
+	// diskFiles are the files as they are on the disk, by name (sourcePlace).
+	diskFiles map[string]*token.File
 
 	// typeSubst and monoSuffix are the instance of a generic function with
 	// union constraints that is translated now (see mono.go).
