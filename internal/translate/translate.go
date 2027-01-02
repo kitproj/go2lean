@@ -983,6 +983,9 @@ type translator struct {
 	// aliasPlace gives the place of each alias that rewriteAliases
 	// rewrote, as text, for the error of a contract that names the alias.
 	aliasPlace map[types.Object]string
+	// moves has the parameters that move into a local struct, by the body of the
+	// function (movestruct.go).
+	moves map[*ast.BlockStmt]*structMove
 
 	// sortTypes are the named slice types with Len, Less and Swap in the
 	// standard form, for sort.Sort and sort.Stable (see sorttype.go).
@@ -2206,6 +2209,7 @@ func (t *translator) findInOut(funcs []*ast.FuncDecl) {
 				}
 				return true
 			})
+			t.movedWrites(fd, written)
 			var idx []int
 			for i, p := range params {
 				if isHeapPtr(p.Type()) {
