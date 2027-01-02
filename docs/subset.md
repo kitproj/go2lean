@@ -3256,6 +3256,11 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   A wait ends, so a program in which a goroutine waits for a time is not in a deadlock.
   go2lean computes `d` as Go does, with its panics and its reads of shared memory, and the model does not use the value.
   Errors: `time.After` in a `select` with a `default` (the model does not know if the time is over), the channel of `time.After` in a variable or in another expression, the value that it gives, `go time.Sleep(d)`, `time.NewTimer`, `time.NewTicker` and `time.Tick`.
+- **The functions of the other packages of the module in a concurrent program** (issue #928): a call, `go lib.F()` and a method of a type of another package, as for the functions of the package.
+  The model has the instructions of the function itself, also if it has a contract or is `//lean:trusted`: a contract does not replace its body here.
+  A function that reads or writes a package-level variable is an error, and so are a function of another module, and an HTTP server or a handler in a function of another package.
+  A message and a position of `explore` name such a file with its directory (`lib/lib.go:12`).
+  `run-diff` changes the timing of the statements only in the files of the package.
 - **The timers of `time.AfterFunc` in a concurrent program** (issue #710): `t := time.AfterFunc(d, func() { … })`, and `t.Stop()` and `t.Reset(d)` as statements, also `defer t.Stop()`.
   As for a `time.Sleep`, there is no real time: a timer that is set can fire at any moment, and then the function runs in a goroutine of its own.
   `Stop` does not wait for a function that has started, and after a `Reset` two runs of the function can overlap, as in Go.

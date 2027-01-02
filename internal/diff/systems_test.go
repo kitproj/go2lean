@@ -517,6 +517,24 @@ func TestTimers(t *testing.T) {
 	}
 }
 
+// TestOtherPackage compares programs that call the functions of another package of the
+// module with Go (#928).
+func TestOtherPackage(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "otherpkg"), Options{LeanDir: needLean(t), Runs: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 13 {
+		t.Fatalf("got %d systems, want 13", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})

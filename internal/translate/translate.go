@@ -337,6 +337,9 @@ type Error struct {
 	// statement that sets it did not translate (go2lean needs counts it
 	// with its cause). Else it is nil. Only NeedsPackage sets it.
 	Cause *Error
+	// file is the name of the file in the text, if it is not the last part of
+	// the one of Pos: for a file of another package (sysFile).
+	file string
 }
 
 // The kinds of Error.
@@ -351,7 +354,11 @@ const (
 )
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s:%d:%d: %s", filepath.Base(e.Pos.Filename), e.Pos.Line, e.Pos.Column, e.Msg)
+	name := e.file
+	if name == "" {
+		name = filepath.Base(e.Pos.Filename)
+	}
+	return fmt.Sprintf("%s:%d:%d: %s", name, e.Pos.Line, e.Pos.Column, e.Msg)
 }
 
 // Dir translates the Go package in dir. Test files are not read.
@@ -493,6 +500,15 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	info := newInfo()
 	pkgPath := typesPath(opts.sourcePkgPath, pkgName)
 	conf := types.Config{Importer: newImporter(fset, &opts)}
+	// The other packages of the module, for a concurrent program (sysdeps.go).
+	deps := newSysDeps(srcs, &opts, fset, conf.Importer, func(path string, files []*ast.File, imp types.Importer) (*types.Package, *types.Info, error) {
+		depInfo := newInfo()
+		depPkg, err := checkTypes(&types.Config{Importer: imp}, path, fset, files, depInfo, opts.Dir)
+		return depPkg, depInfo, err
+	})
+	if deps != nil {
+		conf.Importer = deps
+	}
 	pkg, err := checkTypes(&conf, pkgPath, fset, files, info, opts.Dir)
 	if err != nil {
 		return nil, err
@@ -669,7 +685,11 @@ func check(srcs map[string][]byte, opts Options) (*translator, error) {
 	if opts.depFacts == nil {
 		opts.depFacts = map[factsKey]*depFacts{}
 	}
+	if deps != nil {
+		deps.mergeInto(info)
+	}
 	t := &translator{
+		sysDeps: deps,
 		imp:     conf.Importer,
 		csv:     newCsvInfo(),
 		json:    newJsonInfo(),
@@ -734,6 +754,9 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	// sysDeps has the functions of the other packages of the module, if the package
+	// has a concurrent program (sysdeps.go).
+	sysDeps *sysDeps
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
 	// methods (errcond.go).
@@ -2322,6 +2345,9 @@ func (t *translator) errorf(pos token.Pos, format string, args ...any) string {
 
 // record records an error and returns a placeholder, as errorf does.
 func (t *translator) record(e *Error) string {
+	if name := t.sysFile(e.Pos.Filename); name != filepath.Base(e.Pos.Filename) {
+		e.file = name
+	}
 	t.errs = append(t.errs, e)
 	return "sorry"
 }
