@@ -1,40 +1,52 @@
-input.go:56:16: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:59:16: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:58:15: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:61:15: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:60:19: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:63:19: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:62:13: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:65:13: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:66:17: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:69:17: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:70:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:73:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:76:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:79:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:84:11: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:87:11: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:90:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:93:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:97:11: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:100:11: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:104:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:107:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:115:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, grid[1][4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:118:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, grid[1][4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:121:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, grid[1:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:124:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, grid[1:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:127:23: unsupported: a part of an array of a package-level variable or a //lean:heap node, buf[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:130:23: unsupported: a part of an array of a package-level variable or a //lean:heap node, buf[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:127:23: unsupported: the slice of bytes.NewReader that another name has (the buffer or the reader uses the memory of the slice, so a later write through the slice would change what it reads: pass a new slice, such as []byte(s), make([]byte, n), nil or the result of a call)
+input.go:130:23: unsupported: the slice of bytes.NewReader that another name has (the buffer or the reader uses the memory of the slice, so a later write through the slice would change what it reads: pass a new slice, such as []byte(s), make([]byte, n), nil or the result of a call)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:134:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:137:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:135:2: unsupported: defer of a function literal (put the code before each return, or in a function of its own)
+input.go:138:2: unsupported: defer of a function literal (put the code before each return, or in a function of its own)
     Upgrade go2lean: go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
-input.go:151:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:144:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[2:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:157:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:150:14: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[2:] in a call that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
-input.go:163:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+input.go:158:2: unsupported: a deferred call of store with a slice, a map, a pointer or another value that can hold one, in a function that writes such memory after the defer (line 159): in Go the deferred call sees the write, and the model gives it the memory as it is at the defer (issue #971)
+    Make the call before each return in place of the defer, or defer a call with only numbers and strings.
+input.go:158:14: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
+input.go:164:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, table[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
+input.go:180:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
+input.go:186:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
+input.go:192:10: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:], which can be read after this function returns: in Go the part has the memory of the array, and the model has a copy (issue #1977)
+    Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).
+input.go:196:7: unsupported: a part of an array of a package-level variable or a //lean:heap node, n.h[4:] with a name or in another value, in a function that writes the array: in Go the part has the memory of the array, and the model has a copy (issue #1977)
     Use the array and an index, or copy the part: append([]T(nil), a[i:j]...).

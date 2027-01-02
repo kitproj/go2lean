@@ -53,14 +53,8 @@ func (t *translator) checkArrayParts(fd *ast.FuncDecl) {
 		}
 		name := types.ExprString(e)
 		if call != nil {
-			eff := t.heapEffectOf(call)
-			if fn := t.callee(call); fn != nil && fn.FullName() == "(io.Writer).Write" {
-				// The writer of a caller can write the state, but the model does not say what bytes it gets.
-				eff = newHeapEffect()
-				eff.add(t.heapEffectOf(call.Fun))
-				eff.add(t.heapEffectOf(call.Args[0]))
-			}
-			if writes(eff) {
+			// The writer of a caller can write the state, but the model does not say what bytes it gets.
+			if fn := t.callee(call); (fn == nil || fn.FullName() != "(io.Writer).Write") && writes(t.heapEffectOf(call)) {
 				t.arrayPart(e, name+" in a call that writes the array")
 			}
 			return true

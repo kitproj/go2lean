@@ -2,7 +2,10 @@
 // that can be read after a write of the array: the model has a copy (issue #1977).
 package arraypartreject
 
-import "bytes"
+import (
+	"bytes"
+	"io"
+)
 
 var (
 	table [8]int
@@ -137,6 +140,32 @@ func Later() (r int) {
 	return 0
 }
 
+func Part() int {
+	b := table[2:][2:]
+	set()
+	return b[0]
+}
+
+func PartCall() int {
+	return call(table[2:][2:])
+}
+
+var out int
+
+func store(b []int) { out = b[0] }
+
+func Deferred() {
+	defer store(table[4:])
+	set()
+}
+
+// Outside calls a writer of the caller, which can call set.
+func Outside(w io.Writer) int {
+	b := table[4:]
+	w.Write(nil)
+	return b[0]
+}
+
 //lean:heap
 type node struct {
 	h [8]int
@@ -161,4 +190,10 @@ func NodeCleared(n *node) int {
 
 func NodeBack(n *node, p *box) {
 	keep(p, n.h[4:])
+}
+
+func NodeOutside(n *node, w io.Writer) int {
+	b := n.h[4:]
+	w.Write(nil)
+	return b[0]
 }
