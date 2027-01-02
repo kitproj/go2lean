@@ -35,6 +35,35 @@ func Run(f func(*T)) { f(hidden.(*T)) }
 var c = make(chan int)
 
 func Wait() { <-c }
+func Make() func() { return func() { <-c } }
+
+var F = func() { <-c }
+`,
+	"other/hook/hook.go": `package hook
+
+var Hook func()
+
+func Call() {
+	if Hook != nil {
+		Hook()
+	}
+}
+`,
+	"other/cache/cache.go": `package cache
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+var (
+	mu    sync.Mutex
+	cache sync.Map
+	once  sync.Once
+	count atomic.Int64
+)
+
+func Count() int64 { mu.Lock(); defer mu.Unlock(); once.Do(func() {}); cache.Load(1); return count.Add(1) }
 `,
 	"other/sig/sig.go": `package sig
 
@@ -42,7 +71,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"other/in"
@@ -53,11 +81,6 @@ var (
 	req, done = make(chan int), make(chan int)
 	group     = new(sync.WaitGroup)
 	cond      = sync.NewCond(new(sync.Mutex))
-	mu        sync.Mutex
-	cache     sync.Map
-	once      sync.Once
-	count     atomic.Int64
-	hook      func()
 	lock      Lock
 	pool      sync.Pool
 	timeout   time.Duration // fmt can call its String, a method of the library
@@ -95,7 +118,7 @@ func Own3() { var w sync.WaitGroup; w.Add(1); go w.Done(); w.Wait() }
 
 func run(f func(*S), s *S) { f(s) }
 func Value() { run((*S).Step, def) }
-var hidden any = New()
+var hidden interface{ Step() } = New()
 func pick() *S { s, _ := hidden.(*S); return s }
 func (s *S) take(n int) { <-s.c }
 func Value3() { f := pick().take; f(1) }
@@ -140,7 +163,7 @@ func newLexer() *lexer { return &lexer{s: start, items: make(chan item, 9)} }
 func Lex() int { l := &lexer{s: start, items: make(chan item, 2)}; return l.next().n }
 func Print(v any) string { return fmt.Sprint(v) }
 
-func Count() int64 { mu.Lock(); defer mu.Unlock(); once.Do(func() {}); cache.Load(1); return count.Add(1) }
+
 func Hold() { lock.Lock() }
 func Do() { lock.Do() }
 func Pool() { pool.Put(&lock) }
@@ -152,7 +175,6 @@ var emb embeds
 
 func Embedded() { emb.do() }
 func Do2() { lock.Lock(); defer lock.Unlock() }
-func Hook() { if hook != nil { hook() } }
 
 // Lock is a mutex.
 type Lock struct{ mu sync.Mutex }
@@ -163,7 +185,10 @@ func (l *Lock) Do() { l.mu.Lock(); defer l.mu.Unlock() }
 `,
 	"q/q.go": `package q
 
-import "other/sig"
+import (
+	"other/cache"
+	"other/sig"
+)
 
 //lean:trusted
 //lean:ensures true
@@ -171,7 +196,7 @@ func Wait() { sig.Step() }
 
 //lean:trusted
 //lean:ensures true
-func Count() { sig.Count() }
+func Count() { cache.Count() }
 `,
 }
 
@@ -221,18 +246,18 @@ func TestOtherModuleWaits(t *testing.T) {
 		{"a context of the body", trusted + "func h() { sig.Ctx(context.Background()) }" + same, false},
 		{"no shared memory", trusted + "func h() { sig.Step() }\n\nfunc Same(n int) { h() }", false},
 		// docs/trust.md has these as an assumption.
-		{"a cache", trusted + "func h() { sig.Count() }" + same, false},
+		{"a cache", trusted + "func h() { cache.Count() }" + same, false},
 		{"a cache of another package", "//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; q.Count(); return x == g.N }", false},
 		{"a lock that it lets go of", trusted + "func h() { sig.Do() }" + same, false},
 		{"a lock of its own type that it lets go of", trusted + "func h() { sig.Do2() }" + same, false},
 		{"a pool with a lock", trusted + "func h() { sig.Pool() }" + same, false},
 		{"a struct with a lock in it", trusted + "func h() { sig.Embedded() }" + same, false},
-		{"a hook", trusted + "func h() { sig.Hook() }" + same, false},
+		{"a hook", trusted + "func h() { hook.Call() }" + same, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			src := "package p\n\n"
-			for _, path := range []string{"context", "log", "m/q", "other/sig", "sync", "third"} {
+			for _, path := range []string{"context", "log", "m/q", "other/cache", "other/hook", "other/sig", "sync", "third"} {
 				if strings.Contains(tc.code, path[strings.LastIndex(path, "/")+1:]+".") {
 					src += "import \"" + path + "\"\n\n"
 				}
@@ -244,6 +269,65 @@ func TestOtherModuleWaits(t *testing.T) {
 			_, err := Dir(filepath.Join(writeFiles(t, files), "p"), Options{})
 			if got := err != nil && (strings.Contains(err.Error(), "(issue #1556)") || strings.Contains(err.Error(), "(issue #1640)")); got != tc.bad || !tc.bad && err != nil {
 				t.Errorf("error = %v, want an error of issue #1556 or #1640: %v", err, tc.bad)
+			}
+		})
+	}
+}
+
+// TestOtherModuleStoredWaits has a function in a variable of another module that a trusted function
+// runs. Each form is the only one of its module.
+func TestOtherModuleStoredWaits(t *testing.T) {
+	t.Parallel()
+	const c = "var c, d = make(chan int), make(chan int)\n\n"
+	for _, tc := range []struct {
+		name, code string
+		bad        bool
+	}{
+		{"a literal", c + "var f = func() { c <- 1; <-d }\n\nfunc Call() { f() }", true},
+		{"a map", c + "var f = map[string]func(){\"a\": func() { c <- 1; <-d }}\n\nfunc Call() { f[\"a\"]() }", true},
+		{"two literals with one channel", "var put, take = pair()\n\nfunc pair() (a, b func()) {\n\tc := make(chan int)\n\treturn func() { c <- 1 }, func() { <-c }\n}\n\nfunc Call() { take() }", true},
+		{"a literal with a WaitGroup around it", "var f = make1()\n\nfunc make1() func() {\n\tvar w sync.WaitGroup\n\tw.Add(1)\n\treturn func() { w.Wait() }\n}\n\nfunc Call() { f() }", true},
+		{"a literal with a struct around it", "type S struct{ w sync.WaitGroup }\n\nvar f = make1()\n\nfunc make1() func() {\n\tvar s S\n\ts.w.Add(1)\n\treturn func() { s.w.Wait() }\n}\n\nfunc Call() { f() }", true},
+		{"a literal that calls a function", c + "func wait(c chan int) { <-c }\n\nvar f = func() { wait(c) }\n\nfunc Call() { f() }", true},
+		{"a literal that calls a method", "type S struct{ c chan int }\n\nfunc (s *S) wait() { <-s.c }\n\nvar f = make1()\n\nfunc make1() func() {\n\ts := &S{make(chan int)}\n\treturn func() { s.wait() }\n}\n\nfunc Call() { f() }", true},
+		{"OnceFunc", c + "var f = sync.OnceFunc(func() { <-c })\n\nfunc Call() { f() }", true},
+		{"a name", c + "func wait() { <-c }\n\nvar f = wait\n\nfunc Call() { f() }", true},
+		{"a method value", "type S struct{ c chan int }\n\nfunc (s *S) wait() { <-s.c }\n\nvar f = (&S{make(chan int)}).wait\n\nfunc Call() { f() }", true},
+		{"a value that init sets", c + "var f func()\n\nfunc init() { f = func() { <-c } }\n\nfunc Call() { f() }", true},
+		{"a sync.Map", c + "var m sync.Map\n\nfunc init() { m.Store(1, func() { <-c }) }\n\nfunc Call() { f, _ := m.Load(1); f.(func())() }", true},
+		{"a struct", c + "type S struct{ f func() }\n\nvar s = &S{func() { <-c }}\n\nfunc Call() { s.f() }", true},
+		{"a list", c + "var l = []any{func() { <-c }}\n\nfunc Call() { l[0].(func())() }", true},
+		{"another package", "var f = in.Make()\n\nfunc Call() { f() }", true},
+		{"a name of another package", "var f = in.Wait\n\nfunc Call() { f() }", true},
+		{"a variable of another package", "func Call() { in.F() }", true},
+		{"a channel in a reflect.Value", "var v = reflect.ValueOf(make(chan int))\n\nfunc Call() { v.Recv() }", true},
+
+		{"no wait", "var f = func() int { return 1 }\n\nfunc Call() { f() }", false},
+		{"its own wait", "var f = func() { c := make(chan int, 1); c <- 1; <-c }\n\nfunc Call() { f() }", false},
+		{"a wait that runs where it is", "var f = func() int { return 1 }\n\nfunc Other() { c := make(chan int, 1); func() { c <- 1 }(); <-c }\n\nfunc Call() { f() }", false},
+		{"a wait in a call of the library", "var f = func() int { return 1 }\n\nvar o sync.Once\n\nfunc Other(c chan int) { o.Do(func() { <-c }) }\n\nfunc Call() { f() }", false},
+		{"a struct with a context", "type Cmd struct {\n\tctx context.Context\n\tName string\n}\n\nvar visit = func(f func()) { f() }\n\nfunc Name(c *Cmd) { visit(func() { c.Name = \"a\" }) }\n\nfunc Call() { visit(func() {}) }", false},
+		{"a name of the library", "var f = strings.ToUpper\n\nfunc Call() { f(\"a\") }", false},
+		{"a reflect.Value around a literal", "var f = func(g func() string) string { return g() }\n\nfunc Name(v reflect.Value) string { return f(func() string { return v.String() }) }\n\nfunc Call() { f(func() string { return \"\" }) }", false},
+		{"no use of the variable", c + "var F = func() { <-c }\n\nfunc Call() {}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package st\n\n"
+			for _, path := range []string{"context", "other/in", "reflect", "strings", "sync"} {
+				if strings.Contains(tc.code, path[strings.LastIndex(path, "/")+1:]+".") {
+					src += "import \"" + path + "\"\n\n"
+				}
+			}
+			_, err := Dir(filepath.Join(writeFiles(t, map[string]string{
+				"go.mod":         "module m\n\ngo 1.24\n\nrequire other v0.0.0\n\nreplace other => ./other\n",
+				"other/go.mod":   "module other\n\ngo 1.24\n",
+				"other/in/in.go": otherWaitModules["other/in/in.go"],
+				"other/st/st.go": src + tc.code + "\n",
+				"p/p.go":         "package p\n\nimport \"other/st\"\n\ntype G struct{ N int }\n\n//lean:trusted\n//lean:ensures true\nfunc h() { st.Call() }\n\n//lean:requires g != nil\nfunc Same(g *G) bool { x := g.N; h(); return x == g.N }\n",
+			}), "p"), Options{})
+			if got := err != nil && strings.Contains(err.Error(), "(issue #1556)"); got != tc.bad || !tc.bad && err != nil {
+				t.Errorf("error = %v, want an error of issue #1556: %v", err, tc.bad)
 			}
 		})
 	}

@@ -564,15 +564,18 @@ func (t *translator) acquiresGiven(fn *types.Func) acquireFrom {
 	return t.acquireGiven[fn]
 }
 
+// givenCall is a use of the function fn in the body of another one. args tells where its arguments
+// come from.
+type givenCall struct {
+	at   ast.Node
+	fn   *types.Func
+	args acquireFrom
+}
+
 // flowGiven writes what acquiresGiven says, or with waits what waitsGiven says, for each function of
 // the package to given.
 func (t *translator) flowGiven(given map[*types.Func]acquireFrom, waits bool) {
-	type call struct {
-		at   ast.Node
-		fn   *types.Func
-		args acquireFrom // where the arguments come from
-	}
-	calls := map[*types.Func][]call{}
+	calls := map[*types.Func][]givenCall{}
 	var values []funcValue
 	if waits {
 		values = t.funcValues()
@@ -622,14 +625,28 @@ func (t *translator) flowGiven(given map[*types.Func]acquireFrom, waits bool) {
 				if _, byLibrary := n.(*ast.CallExpr); waits && byLibrary && g.Name() == "Lock" {
 					continue // only a Cond calls it, and its Wait counts
 				}
-				calls[fn] = append(calls[fn], call{n, g, from})
+				calls[fn] = append(calls[fn], givenCall{n, g, from})
 			}
 			for _, g := range t.otherCalls(n) {
-				calls[fn] = append(calls[fn], call{n, g, from})
+				calls[fn] = append(calls[fn], givenCall{n, g, from})
 			}
 			return true
 		})
 	})
+	t.passGiven(given, waits, calls)
+	if waits {
+		// What a call of a stored function waits for is known only now.
+		t.eachFunc(func(fd *ast.FuncDecl, fn *types.Func) {
+			if fd.Body != nil && t.runsStored(fd) {
+				given[fn] = fromOther
+			}
+		})
+		t.passGiven(given, waits, calls)
+	}
+}
+
+// passGiven gives what each function can acquire to the ones that call it.
+func (t *translator) passGiven(given map[*types.Func]acquireFrom, waits bool, calls map[*types.Func][]givenCall) {
 	for changed := true; changed; {
 		changed = false
 		for fn, cs := range calls {

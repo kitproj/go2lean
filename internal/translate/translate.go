@@ -1033,6 +1033,7 @@ type translator struct {
 	waiting      map[bool]map[*types.Func]string  // of canWaitIf
 	acquireGiven map[*types.Func]acquireFrom      // of acquiresGiven
 	waitGiven    map[*types.Func]acquireFrom      // of waitsGiven
+	waitStored   *bool                            // of storesWait
 	otherWaits   map[ast.Node]*types.Func         // of waitsElsewhere
 	syncGiven    map[*types.Func]acquireFrom      // of givesSync
 	wordLoads    uint8                            // of loadsWords: 0 is not known, 1 yes, 2 no
