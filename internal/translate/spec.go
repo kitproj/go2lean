@@ -402,6 +402,9 @@ func (f *funcCtx) specExpr(d directive, scopePos token.Pos, resObjs map[types.Ob
 		if v.kind != kInt {
 			return t.errorf(d.pos, "//lean:decreases needs an integer expression")
 		}
+		if strings.Trim(v.s, "0123456789") == "" {
+			return v.s // 0.toNat is not a Lean term
+		}
 		return atom(v.s) + ".toNat"
 	}
 	if v.kind != kProp {
@@ -1164,6 +1167,14 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 				return c.typed("(Std."+strings.ToLower(typ)+"String "+base+")", types.Typ[types.String])
 			}
 		}
+	}
+	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && sel.Sel.Name == "Error" && isError(c.info.Types[sel.X].Type) {
+		// err.Error(): the text that the model has for the error, "" for nil.
+		// It is the text of a call only if no Error method has an effect.
+		if why := c.f.t.errorCallEffect(); why != "" {
+			return c.errorf("Error() of an error can run the Error method of %s, which the model does not run", why)
+		}
+		return c.typed("(Err.textOf "+atom(c.expr(sel.X).s)+")", types.Typ[types.String])
 	}
 	if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && len(e.Args) == 0 && sel.Sel.Name == "Load" {
 		// c.Load() of an atomic.Int64 and the like: the value.
