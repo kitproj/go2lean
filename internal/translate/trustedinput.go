@@ -1089,7 +1089,9 @@ func (b *bodyFlow) printsAddress(c *ast.CallExpr) bool {
 			if ok && v.verb == 'T' {
 				continue
 			}
-			how.text = !c.Ellipsis.IsValid() && ok && (v.printsText(fn.Name() == "Errorf") || strings.ContainsRune("xX", v.verb) && !strings.Contains(v.flags, "#"))
+			// %w of a value that is not an error is a wrong verb: fmt prints the value, with no method.
+			wraps := fn.Name() == "Errorf" && types.Implements(tv.Type, errorIface())
+			how.text = !c.Ellipsis.IsValid() && ok && (v.printsText(wraps) || strings.ContainsRune("xX", v.verb) && !strings.Contains(v.flags, "#"))
 			if t.info.Types[c.Args[format]].Value == nil {
 				switch tv.Type.Underlying().(type) {
 				case *types.Pointer, *types.Slice, *types.Map:

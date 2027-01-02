@@ -21,6 +21,10 @@ type Label struct{ s string }
 
 func (l *Label) String() string { return "label" }
 
+type Tagged struct{ p *N }
+
+func (t Tagged) String() string { return "tagged" }
+
 type Hidden struct{ u *Label }
 
 type Shown struct{ U *Label }
@@ -48,6 +52,16 @@ func Sharp(err error) string { return fmt.Sprintf("%#v", err) }
 //lean:trusted
 //lean:ensures true
 func Decimal(err error) string { return fmt.Sprintf("%s: %d", "a", err) }
+
+// NoError prints %!w(trustedprint.Tagged={0x…}): a Tagged is not an error.
+//
+//lean:trusted
+//lean:ensures true
+func NoError(x Tagged) string { return fmt.Errorf("%w", x).Error() }
+
+//lean:trusted
+//lean:ensures true
+func NoErrors(xs []*Label) error { return fmt.Errorf("%w", xs) }
 
 //lean:trusted
 //lean:ensures true
@@ -144,6 +158,10 @@ func ShownField() string { return fmt.Sprint(Shown{&Label{"a"}}) }
 func Text(x ShownErr, errs []error, k int) string {
 	return fmt.Sprintf("%d %v %+v %q %x %T", k, x, errs, x.Err, x.Err, x.Err)
 }
+
+//lean:trusted
+//lean:ensures true
+func Tag(x Tagged) string { return fmt.Errorf("%v %s", x, x).Error() }
 
 // Around prints &{1}.
 //

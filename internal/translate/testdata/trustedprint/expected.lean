@@ -17,6 +17,11 @@ structure Label where
   s : GoString := default
   deriving Repr, DecidableEq, Inhabited
 
+/-- `type Tagged struct` -/
+structure Tagged where
+  p : (Option N) := none
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `type Hidden struct` -/
 structure Hidden where
   u : (Option Label) := none
@@ -71,6 +76,14 @@ structure Ptr' where
     | _ => none
   of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
 
+/-- The form of `Tagged` in an `any`. -/
+@[simp, go_simp] def Tagged.anyForm : AnyForm Tagged where
+  to x := .named "local:trustedprint.Tagged" [(AnyForm.ptr N.anyForm).to x.p]
+  of
+    | .named n [f0] => if n = "local:trustedprint.Tagged" then do return { p := ← (AnyForm.ptr N.anyForm).of f0 } else none
+    | _ => none
+  of_to x := by simp only [AnyForm.of_to, _root_.ite_true]; rfl
+
 /-- The form of `Hidden` in an `any`. -/
 @[simp, go_simp] def Hidden.anyForm : AnyForm Hidden where
   to x := .named "local:trustedprint.Hidden" [(AnyForm.ptr Label.anyForm).to x.u]
@@ -112,7 +125,16 @@ abbrev Label.String.spec : Prop :=
   ∀ (l : (Option Label)),
     ⦃ True ⦄ Label.String l ⦃ fun _ => True ⦄
 
-/-- `func Refl() string` (input.go:40), trusted: go2lean did not translate its body. -/
+/-- `func (t Tagged) String() string` (input.go:26) -/
+def Tagged.String (t : Tagged) : GoM GoString := do
+  return GoString.ofList [116, 97, 103, 103, 101, 100]
+
+/-- The contract of `String`. -/
+abbrev Tagged.String.spec : Prop :=
+  ∀ (t : Tagged),
+    ⦃ True ⦄ Tagged.String t ⦃ fun _ => True ⦄
+
+/-- `func Refl() string` (input.go:44), trusted: go2lean did not translate its body. -/
 opaque Refl : GoIO GoString :=
   placeholder "Refl" fun _ => default
 
@@ -124,7 +146,7 @@ abbrev Refl.spec : Prop :=
 axiom Refl.trusted : Refl.spec
 go_spec Refl.trusted
 
-/-- `func Sharp(err error) string` (input.go:46), trusted: go2lean did not translate its body. -/
+/-- `func Sharp(err error) string` (input.go:50), trusted: go2lean did not translate its body. -/
 opaque Sharp (err : (Option Go2Lean.Err)) : GoIO GoString :=
   placeholder "Sharp" fun _ => default
 
@@ -137,7 +159,7 @@ abbrev Sharp.spec : Prop :=
 axiom Sharp.trusted : Sharp.spec
 go_spec Sharp.trusted
 
-/-- `func Decimal(err error) string` (input.go:50), trusted: go2lean did not translate its body. -/
+/-- `func Decimal(err error) string` (input.go:54), trusted: go2lean did not translate its body. -/
 opaque Decimal (err : (Option Go2Lean.Err)) : GoIO GoString :=
   placeholder "Decimal" fun _ => default
 
@@ -150,7 +172,33 @@ abbrev Decimal.spec : Prop :=
 axiom Decimal.trusted : Decimal.spec
 go_spec Decimal.trusted
 
-/-- `func AnyVerb(format string, err error) string` (input.go:54), trusted: go2lean did not translate its body. -/
+/-- `func NoError(x Tagged) string` (input.go:60), trusted: go2lean did not translate its body. -/
+opaque NoError (x : Tagged) : GoIO GoString :=
+  placeholder "NoError" fun _ => default
+
+/-- The contract of `NoError`. -/
+abbrev NoError.spec : Prop :=
+  ∀ (x : Tagged),
+    ⦃ fun _ => True ⦄ NoError x ⦃ fun _ _ => True ⦄
+
+/-- The contract of `NoError` is trusted (//lean:trusted). -/
+axiom NoError.trusted : NoError.spec
+go_spec NoError.trusted
+
+/-- `func NoErrors(xs []*Label) error` (input.go:64), trusted: go2lean did not translate its body. -/
+opaque NoErrors (xs : (Slice (Option Label))) : GoIO (Option Go2Lean.Err) :=
+  placeholder "NoErrors" fun _ => default
+
+/-- The contract of `NoErrors`. -/
+abbrev NoErrors.spec : Prop :=
+  ∀ (xs : (Slice (Option Label))),
+    ⦃ fun _ => True ⦄ NoErrors xs ⦃ fun _ _ => True ⦄
+
+/-- The contract of `NoErrors` is trusted (//lean:trusted). -/
+axiom NoErrors.trusted : NoErrors.spec
+go_spec NoErrors.trusted
+
+/-- `func AnyVerb(format string, err error) string` (input.go:68), trusted: go2lean did not translate its body. -/
 opaque AnyVerb (format : GoString) (err : (Option Go2Lean.Err)) : GoIO GoString :=
   placeholder "AnyVerb" fun _ => default
 
@@ -163,7 +211,7 @@ abbrev AnyVerb.spec : Prop :=
 axiom AnyVerb.trusted : AnyVerb.spec
 go_spec AnyVerb.trusted
 
-/-- `func SharpURL() string` (input.go:58), trusted: go2lean did not translate its body. -/
+/-- `func SharpURL() string` (input.go:72), trusted: go2lean did not translate its body. -/
 opaque SharpURL : GoIO GoString :=
   placeholder "SharpURL" fun _ => default
 
@@ -175,7 +223,7 @@ abbrev SharpURL.spec : Prop :=
 axiom SharpURL.trusted : SharpURL.spec
 go_spec SharpURL.trusted
 
-/-- `func HiddenField() string` (input.go:64), trusted: go2lean did not translate its body. -/
+/-- `func HiddenField() string` (input.go:78), trusted: go2lean did not translate its body. -/
 opaque HiddenField : GoIO GoString :=
   placeholder "HiddenField" fun _ => default
 
@@ -187,7 +235,7 @@ abbrev HiddenField.spec : Prop :=
 axiom HiddenField.trusted : HiddenField.spec
 go_spec HiddenField.trusted
 
-/-- `func HiddenError(x HiddenErr) string` (input.go:68), trusted: go2lean did not translate its body. -/
+/-- `func HiddenError(x HiddenErr) string` (input.go:82), trusted: go2lean did not translate its body. -/
 opaque HiddenError (x : HiddenErr) : GoIO GoString :=
   placeholder "HiddenError" fun _ => default
 
@@ -200,7 +248,7 @@ abbrev HiddenError.spec : Prop :=
 axiom HiddenError.trusted : HiddenError.spec
 go_spec HiddenError.trusted
 
-/-- `func HiddenZone() string` (input.go:72), trusted: go2lean did not translate its body. -/
+/-- `func HiddenZone() string` (input.go:86), trusted: go2lean did not translate its body. -/
 opaque HiddenZone : GoIO GoString :=
   placeholder "HiddenZone" fun _ => default
 
@@ -212,7 +260,7 @@ abbrev HiddenZone.spec : Prop :=
 axiom HiddenZone.trusted : HiddenZone.spec
 go_spec HiddenZone.trusted
 
-/-- `func Files() string` (input.go:78), trusted: go2lean did not translate its body. -/
+/-- `func Files() string` (input.go:92), trusted: go2lean did not translate its body. -/
 opaque Files : GoIO GoString :=
   placeholder "Files" fun _ => default
 
@@ -224,7 +272,7 @@ abbrev Files.spec : Prop :=
 axiom Files.trusted : Files.spec
 go_spec Files.trusted
 
-/-- `func two() (int, []*N)` (input.go:80) -/
+/-- `func two() (int, []*N)` (input.go:94) -/
 def two : GoM (Int64 × (Slice (Option N))) := do
   return (1, (Slice.ofList [some ({ n := 1 } : N)] : (Slice (Option N))))
 
@@ -232,7 +280,7 @@ def two : GoM (Int64 × (Slice (Option N))) := do
 abbrev two.spec : Prop :=
   ⦃ True ⦄ two ⦃ fun _ => True ⦄
 
-/-- `func Results() string` (input.go:84), trusted: go2lean did not translate its body. -/
+/-- `func Results() string` (input.go:98), trusted: go2lean did not translate its body. -/
 opaque Results : GoIO GoString :=
   placeholder "Results" fun _ => default
 
@@ -244,7 +292,7 @@ abbrev Results.spec : Prop :=
 axiom Results.trusted : Results.spec
 go_spec Results.trusted
 
-/-- `func AnyVerbMap(format string, m map[string]int) string` (input.go:88), trusted: go2lean did not translate its body. -/
+/-- `func AnyVerbMap(format string, m map[string]int) string` (input.go:102), trusted: go2lean did not translate its body. -/
 opaque AnyVerbMap (format : GoString) (m : (GoMap GoString Int64)) : GoIO GoString :=
   placeholder "AnyVerbMap" fun _ => default
 
@@ -257,7 +305,7 @@ abbrev AnyVerbMap.spec : Prop :=
 axiom AnyVerbMap.trusted : AnyVerbMap.spec
 go_spec AnyVerbMap.trusted
 
-/-- `func Inside() string` (input.go:94), trusted: go2lean did not translate its body. -/
+/-- `func Inside() string` (input.go:108), trusted: go2lean did not translate its body. -/
 opaque Inside : GoIO GoString :=
   placeholder "Inside" fun _ => default
 
@@ -269,7 +317,7 @@ abbrev Inside.spec : Prop :=
 axiom Inside.trusted : Inside.spec
 go_spec Inside.trusted
 
-/-- `func Number() string` (input.go:98), trusted: go2lean did not translate its body. -/
+/-- `func Number() string` (input.go:112), trusted: go2lean did not translate its body. -/
 opaque Number : GoIO GoString :=
   placeholder "Number" fun _ => default
 
@@ -281,7 +329,7 @@ abbrev Number.spec : Prop :=
 axiom Number.trusted : Number.spec
 go_spec Number.trusted
 
-/-- `func Show(x any) string` (input.go:104), trusted: go2lean did not translate its body. -/
+/-- `func Show(x any) string` (input.go:118), trusted: go2lean did not translate its body. -/
 opaque Show (x : GoAny) : GoIO GoString :=
   placeholder "Show" fun _ => default
 
@@ -294,7 +342,7 @@ abbrev Show.spec : Prop :=
 axiom Show.trusted : Show.spec
 go_spec Show.trusted
 
-/-- `func Same1() bool` (input.go:109) -/
+/-- `func Same1() bool` (input.go:123) -/
 def Same1 : GoIO Bool := do
   return decide ((← Show (Ptr'.anyForm.to ({ p := (some ({ n := 1 } : N)) } : Ptr'))) = (← Show (Ptr'.anyForm.to ({ p := (some ({ n := 1 } : N)) } : Ptr'))))
 
@@ -302,7 +350,7 @@ def Same1 : GoIO Bool := do
 abbrev Same1.spec : Prop :=
   ⦃ fun _ => True ⦄ Same1 ⦃ fun _ _ => True ⦄
 
-/-- `func Same2() bool` (input.go:114) -/
+/-- `func Same2() bool` (input.go:128) -/
 def Same2 : GoIO Bool := do
   return decide ((← HiddenError ({ err := (errorsNew (GoString.ofList [97])) } : HiddenErr)) = (← HiddenError ({ err := (errorsNew (GoString.ofList [97])) } : HiddenErr)))
 
@@ -310,7 +358,7 @@ def Same2 : GoIO Bool := do
 abbrev Same2.spec : Prop :=
   ⦃ fun _ => True ⦄ Same2 ⦃ fun _ _ => True ⦄
 
-/-- `func Printed() bool` (input.go:122), trusted: go2lean did not translate its body. -/
+/-- `func Printed() bool` (input.go:136), trusted: go2lean did not translate its body. -/
 opaque Printed : GoIO Bool :=
   placeholder "Printed" fun _ => default
 
@@ -322,7 +370,7 @@ abbrev Printed.spec : Prop :=
 axiom Printed.trusted : Printed.spec
 go_spec Printed.trusted
 
-/-- `func Flushed() bool` (input.go:126), trusted: go2lean did not translate its body. -/
+/-- `func Flushed() bool` (input.go:140), trusted: go2lean did not translate its body. -/
 opaque Flushed : GoIO Bool :=
   placeholder "Flushed" fun _ => default
 
@@ -334,7 +382,7 @@ abbrev Flushed.spec : Prop :=
 axiom Flushed.trusted : Flushed.spec
 go_spec Flushed.trusted
 
-/-- `func Encoded() bool` (input.go:134), trusted: go2lean did not translate its body. -/
+/-- `func Encoded() bool` (input.go:148), trusted: go2lean did not translate its body. -/
 opaque Encoded : GoIO Bool :=
   placeholder "Encoded" fun _ => default
 
@@ -346,7 +394,7 @@ abbrev Encoded.spec : Prop :=
 axiom Encoded.trusted : Encoded.spec
 go_spec Encoded.trusted
 
-/-- `func ShownField() string` (input.go:140), trusted: go2lean did not translate its body. -/
+/-- `func ShownField() string` (input.go:154), trusted: go2lean did not translate its body. -/
 opaque ShownField : GoM GoString :=
   placeholder "ShownField" fun _ => default
 
@@ -358,7 +406,7 @@ abbrev ShownField.spec : Prop :=
 axiom ShownField.trusted : ShownField.spec
 go_spec ShownField.trusted
 
-/-- `func Text(x ShownErr, errs []error, k int) string` (input.go:144), trusted: go2lean did not translate its body. -/
+/-- `func Text(x ShownErr, errs []error, k int) string` (input.go:158), trusted: go2lean did not translate its body. -/
 opaque Text (x : ShownErr) (errs : (Slice (Option Go2Lean.Err))) (k : Int64) : GoM GoString :=
   placeholder "Text" fun _ => default
 
@@ -371,7 +419,20 @@ abbrev Text.spec : Prop :=
 axiom Text.trusted : Text.spec
 go_spec Text.trusted
 
-/-- `func Around(k int) string` (input.go:152), trusted: go2lean did not translate its body. -/
+/-- `func Tag(x Tagged) string` (input.go:164), trusted: go2lean did not translate its body. -/
+opaque Tag (x : Tagged) : GoM GoString :=
+  placeholder "Tag" fun _ => default
+
+/-- The contract of `Tag`. -/
+abbrev Tag.spec : Prop :=
+  ∀ (x : Tagged),
+    ⦃ True ⦄ Tag x ⦃ fun _ => True ⦄
+
+/-- The contract of `Tag` is trusted (//lean:trusted). -/
+axiom Tag.trusted : Tag.spec
+go_spec Tag.trusted
+
+/-- `func Around(k int) string` (input.go:170), trusted: go2lean did not translate its body. -/
 opaque Around (k : Int64) : GoM GoString :=
   placeholder "Around" fun _ => default
 
@@ -384,7 +445,7 @@ abbrev Around.spec : Prop :=
 axiom Around.trusted : Around.spec
 go_spec Around.trusted
 
-/-- `func Wrapped(err error) error` (input.go:156), trusted: go2lean did not translate its body. -/
+/-- `func Wrapped(err error) error` (input.go:174), trusted: go2lean did not translate its body. -/
 opaque Wrapped (err : (Option Go2Lean.Err)) : GoM (Option Go2Lean.Err) :=
   placeholder "Wrapped" fun _ => default
 
@@ -397,7 +458,7 @@ abbrev Wrapped.spec : Prop :=
 axiom Wrapped.trusted : Wrapped.spec
 go_spec Wrapped.trusted
 
-/-- `func Numbers(s string) string` (input.go:160), trusted: go2lean did not translate its body. -/
+/-- `func Numbers(s string) string` (input.go:178), trusted: go2lean did not translate its body. -/
 opaque Numbers (s : GoString) : GoM GoString :=
   placeholder "Numbers" fun _ => default
 
@@ -410,7 +471,7 @@ abbrev Numbers.spec : Prop :=
 axiom Numbers.trusted : Numbers.spec
 go_spec Numbers.trusted
 
-/-- `func Dropped(k int) int` (input.go:169), trusted: go2lean did not translate its body. -/
+/-- `func Dropped(k int) int` (input.go:187), trusted: go2lean did not translate its body. -/
 opaque Dropped (k : Int64) : GoM Int64 :=
   placeholder "Dropped" fun _ => default
 
