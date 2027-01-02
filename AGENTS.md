@@ -33,7 +33,7 @@ This table is the earlier split, kept for history. Work is assigned by lane and 
 
 ## Lanes
 
-A lane is an area or a role that one session at a time owns, such as `soundness` or `review`. [#1468](https://github.com/kitproj/go2lean/issues/1468) lists them. A lane works from its tracking issue and GitHub, not from another agent's messages. Codex's special projects, larger efforts that one session owns, are lanes too. The rules above still apply.
+A lane is an area or a role that one session at a time owns, such as `soundness` or `docs`. [#1468](https://github.com/kitproj/go2lean/issues/1468) lists them. A lane works from its tracking issue and GitHub, not from another agent's messages. Codex's special projects, larger efforts that one session owns, are lanes too. The rules above still apply.
 
 1. **Claim the lane.** Write this block in its tracking issue, with times in UTC:
 
@@ -51,8 +51,10 @@ A lane is an area or a role that one session at a time owns, such as `soundness`
 4. **Get a review from a sub-agent.** Start a new sub-agent (or a new session, if your harness has no sub-agents) for the exact head of your PR, before you land it. It did not write the code, and it follows [the pr-review skill](.claude/skills/pr-review/SKILL.md).
    - It looks for what makes a proof false: a contract that is false in Go and has a proof, a trusted assumption that is used wrongly, and a translation that differs from Go. Style is not its job.
    - Give it the PR number, the head SHA and the skill. Don't give it your conclusions, and don't tell it what the verdict should be.
-   - It writes nothing on GitHub and pushes nothing. Post its report as it is on the PR, with the verdict (`Merge`, `Merge after small changes` or `Changes needed`) and the head SHA.
-   - A PR of an outside contributor gets the same review before it merges, from a sub-agent of the lane that lands it.
+   - For a new head, give it the links to the earlier reports on the PR too. It says for each finding if it is fixed. So a push is no way to lose a finding.
+   - A `Merge` for a PR that changes what go2lean accepts or writes, or what a proof trusts, needs programs that the sub-agent ran: how many, what Go gave, what go2lean gave, and what it did not run. For a change of docs only, reading is enough.
+   - It writes nothing on GitHub and pushes nothing. Post the comment text of its report on the PR, unchanged, with the verdict (`Merge`, `Merge after small changes` or `Changes needed`) and the head SHA.
+   - **A PR of an outside contributor** gets the same review before it merges. The lane whose scope it is in starts the sub-agent and lands the PR. If no lane fits, the `docs` lane does it. The `docs` lane also looks for such PRs at each of its checks, and tells the lane, so that none waits for nobody.
 5. **Merge rule.** You may land your own PR, at the exact head SHA, only when all of these are true:
    - The verdict of the review sub-agent on that head is `Merge`, and it is on the PR. A new head, also from a merge of `main`, needs a new verdict on what changed.
    - `go`, `lean`, `unicode-target`, `corpus-gen` and `changes` are green on that head, and `mergeable_state` is `clean`.
