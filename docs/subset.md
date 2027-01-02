@@ -888,7 +888,7 @@ The type has no instance of its own: the model does not keep `ID` and `string` a
   The name of a method that starts with a lower case letter has a prime in Lean (`ID.get'`), so that it is not read as an operation of the library (`x.get i`).
   A method with the name of a type of its package (`func (l *List) Iter() Iter`) has a prime too (`List.Iter'`): in `def List.Iter`, Lean reads `Iter` as the function itself.
   A method with a name that go2lean or Lean makes in the namespace of the type has a prime too (issue #107):
-  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none` and `chainLength_some` of a struct with a pointer to itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
+  `isNil` and `nil` of an interface, `chainLength`, `chainLength_none`, `chainLength_some`, `chainLength_elem` and `chainLength_elem_ptr` of a struct with a pointer to itself or a slice of itself, `errType_name`, `errType_error`, `errType_unwrap` and `errType_ok` of an error type, and `mk`, `rec`, `recOn`, `casesOn`, `noConfusion`, `noConfusionType`, `ctorIdx`, `ctorElim`, `ctorElimType`, `below` and `brecOn` of any struct or interface (`Node.chainLength'`).
   In a method of `T` and in `structure T`, Lean reads a name that is also a field or a method of `T` as that field or method, so the name of a type, a function or a variable of the package that is also a field or a method of `T` is the full name there (`Test.Pkg.Pos` for a field `Pos Pos`, `Test.Pkg.Done` for a function `Done` and a method `T.Done`), as is a name that go2lean or Lean makes for `T` (`madenames.chainLength` for a function `chainLength` in a method of a list `Node`).
   The same holds for the name of a struct in the dispatch of an interface (`def Shape.Grow (x : Shape) (a0 : Test.Pkg.Sq)`), where `Sq` is a case of `Shape`.
 - **Conversions** between the type and its underlying type (`ID(s)`, `string(id)`, `Kind(i)`, `int(k)`, `IDs(a)`) are the conversions of Go: the same value, and for integers the value modulo 2^n.
@@ -1743,6 +1743,7 @@ These are errors: a recursion through a function value, an interface method, a d
 A function with type parameters can call itself only with the same type parameters (`F(x, n-1)` in `F[T any]`), and not if a constraint has a union; in a cycle of more functions, they have the same type parameters, with the same names and constraints.
 A function literal that calls itself (`var f func(int) int; f = …`) needs the measure in the comment before it (see "Function values").
 A pointer with one owner is fine: `//lean:decreases length(p)` is the measure of a recursion along a linked list, and of one into both children of a tree (`1 + max(Height(t.l), Height(t.r))`): it is the number of nodes.
+The children can be in a slice (`for _, c := range t.kids { s += Sum(c) }`): the default proof knows that each element of `t.kids` has fewer nodes than `t`.
 
 **With `//lean:heap` nodes or package variables that change (issue #1566).** The measure can read them: it is the value at the call.
 A recursion down a tree can use a field of the node, and one along a list can use its length:
@@ -2977,7 +2978,16 @@ The model of the cache has the types `internal_List` and `internal_Node` and the
 The copy has the marked types, all their methods, and the functions that use a marked type and that the importer calls.
 Each importer has a copy of its own, with its own proofs: the proofs in `internal` say nothing about it.
 
-It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value.
+**A package in the middle** (issue #1902). The package with the nodes can be one step further away: in golang-lru, `Cache` has a `*simplelru.LRU`, and that struct has the nodes of `internal`.
+`simplelru` marks no type of its own.
+Then the importer gets a copy of the struct types of `simplelru` that have a node in them, with their methods and the functions that use them, and of the nodes of `internal`.
+This also works with more than one package in the middle.
+go2lean makes this copy only if the importer needs it: if it uses a generic type or function of the package in the middle, or has the nodes itself too.
+Else its calls run in the state of the package in the middle, and the contracts that are proved there hold.
+The rules below are for the types of the package in the middle too, where "marked" is then a struct type with a node in it.
+Such a copy can also have a function type with no methods, such as `type EvictCallback[K comparable, V any] func(key K, value V)`.
+
+It is the same program in Go, as nothing sees the name of a node type: a node is never an interface value, and neither is a struct with one in it.
 After the copy, go2lean checks that each name and each expression means what it did before.
 
 The node stays an error, with the reason, if
@@ -2994,6 +3004,7 @@ The node stays an error, with the reason, if
 A package can call the methods of a struct of another package that has such a node in it, as it does for the nodes of that package.
 But only one package of those in its model can have a copy of the nodes of a package.
 With two, a caller could give both the same node, and the model would have two, so that is an error.
+The package in the middle has a copy for its own functions, and that is no error if the checked package has its own copy and calls nothing that runs in the state of the one in the middle.
 
 A `//lean:trusted` function can call code that has no model.
 So if a program with a copy has one, no other package of it can use these nodes, or have a package-level variable that can have one in it (also an `any`, an interface or a function).
