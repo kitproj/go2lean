@@ -107,7 +107,7 @@ func (f *funcCtx) readParam(v *types.Var) bool {
 // memory a slice can share. The struct is not an element itself: another name of
 // the slice has its fields too, as a range over it does.
 func (t *translator) writesFields(call *ast.CallExpr, a ast.Expr) bool {
-	if t.argLevel(call, a) >= deepLevels || hasIndex(a) {
+	if t.calleeLevel(call, a) > 0 || hasIndex(a) {
 		return false
 	}
 	ty := t.typeOf(a)

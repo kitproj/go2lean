@@ -10,7 +10,7 @@ Hello. We are the authors of [go2lean](https://github.com/kitproj/go2lean), whic
 
 **What is proved**, with the Lean kernel, for a `Cache` from `New(size)` with a size from 1 to 2^62 - 1, and keys with no float and no interface in them:
 
-- Take the calls of `Add`, `Get`, `Peek`, `ContainsOrAdd`, `Remove`, `RemoveOldest`, `GetOldest`, `Keys`, `Values` and `Len` of any number of goroutines, in the order in which they get the lock. Each one returns what it returns on an LRU cache that does them one after the other. `Contains` is right for the contents that it finds.
+- Take the calls of `Add`, `Get`, `Peek`, `ContainsOrAdd`, `PeekOrAdd`, `Remove`, `RemoveOldest`, `GetOldest`, `Keys`, `Values` and `Len` of any number of goroutines, in the order in which they get the lock. Each one returns what it returns on an LRU cache that does them one after the other. `Contains` is right for the contents that it finds.
 - None of these calls panics.
 - The cache never has more entries than its size.
 
@@ -18,7 +18,7 @@ The proof includes `simplelru` and the linked list in `internal/list.go`.
 
 **What is assumed:** that a call finds under the lock what the call before it left. That is what the mutex is for, and we did not prove it.
 
-**What is not proved:** anything about `Purge`, `PeekOrAdd`, `Resize`, a cache with an eviction callback, `TwoQueueCache`, `expirable`, deadlocks, or time and memory.
+**What is not proved:** anything about `Purge`, `Resize`, a cache with an eviction callback, `TwoQueueCache`, `expirable`, deadlocks, or time and memory.
 
 **How.** The contracts are comments, in a patch over v2.0.7; the code is not changed. The proofs and the patch are in [`corpus/golang-lru-cache`](https://github.com/kitproj/go2lean/tree/main/corpus/golang-lru-cache) of the go2lean repository. No function is assumed correct without a proof. The proofs trust go2lean's translation; [docs/trust.md](https://github.com/kitproj/go2lean/blob/main/docs/trust.md) lists what is trusted.
 

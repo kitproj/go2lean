@@ -144,7 +144,7 @@ These are popular Go libraries, at a pinned version, with their code unchanged. 
 | [`oklog/ulid`](corpus/oklog-ulid/README.md) v2.1.2 | `UnmarshalText` never panics and always ends, for an `id` that is not nil, and gives back each ULID that `String` writes. **Nothing about `Parse`**: it depends on an order of evaluation that the Go spec doesn't give. Nothing about the functions that make a ULID |
 | [`pkg/errors`](corpus/pkg-errors/README.md) v0.9.1 | `Cause` never panics, always ends and gives the original error (the same type, fields and text; the proof does not say the same pointer), for an error with no `Cause` method and any number of `Wrap`, `WithMessage` and `WithStack` on it. The text of `Wrap` is the message, `: ` and the text of the error (a message of at most 2^61 bytes, a text of at most 2^62). Nothing about a `Cause` method of another package, or about what `%+v` prints |
 | [`hashicorp/golang-lru`](corpus/golang-lru/README.md) v2.0.7 | Only the package `simplelru`, for one goroutine, a size from 1 to 2^62 - 1 (also in `Resize`) and a nil callback: no sequence of calls panics, the cache never has more entries than its size, and each call returns what an LRU cache returns. Nothing about `Purge`, or keys with a float or an interface |
-| [`hashicorp/golang-lru`](corpus/golang-lru-cache/README.md) v2.0.7, the cache with a lock | `Cache` from `New(size)`, so with no callback, for a size from 1 to 2^62 - 1: in the order in which the calls of any number of goroutines get the lock, each one returns what an LRU cache returns, and none panics (`Contains` has a theorem of its own, for one call). **This assumes that each call finds under the lock what the call before it left**: in Go the mutex gives that, and we don't prove it. Nothing about `Purge`, `PeekOrAdd`, `Resize`, a cache with a callback, or keys with a float or an interface |
+| [`hashicorp/golang-lru`](corpus/golang-lru-cache/README.md) v2.0.7, the cache with a lock | `Cache` from `New(size)`, so with no callback, for a size from 1 to 2^62 - 1: in the order in which the calls of any number of goroutines get the lock, each one returns what an LRU cache returns, and none panics (`Contains` has a theorem of its own, for one call). **This assumes that each call finds under the lock what the call before it left**: in Go the mutex gives that, and we don't prove it. Nothing about `Purge`, `Resize`, a cache with a callback, or keys with a float or an interface |
 
 [corpus/README.md](corpus/README.md) says how to check them yourself.
 
@@ -365,6 +365,8 @@ Supported:
 - pointers with one owner (lists, trees), also with any number of children (`kids []*T`, `kids []T`, `kids *[]*T`)
 
 - literals of pointers with the type left out (`[]*T{{k: 1}, {k: 2}}`)
+
+- a name for the old value of an entry or an element that a call then replaces (`prev, ok = c.peek(k); c.add(k, v)`), if `prev` is a named result ([the rules](docs/subset.md#pointers))
 
 - a second name for a pointer in a function that writes, if no write reaches memory whose other name is read later ([the rules](docs/subset.md#pointers)), a function that stores a parameter in another one (`c.in = in`), also a method with the name of an interface method if no interface can call it
 

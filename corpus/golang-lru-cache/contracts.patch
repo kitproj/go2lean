@@ -127,7 +127,7 @@ index 5cd74a0..ca18989 100644
  	if e.list != l || l.root.next == e {
  		return
 diff --git a/lru.go b/lru.go
-index a2655f1..ed11308 100644
+index a2655f1..1ffe641 100644
 --- a/lru.go
 +++ b/lru.go
 @@ -24,6 +24,8 @@ type Cache[K comparable, V any] struct {
@@ -209,7 +209,17 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) ContainsOrAdd(key K, value V) (ok, evicted bool) {
  	var k K
  	var v V
-@@ -165,6 +188,9 @@ func (c *Cache[K, V]) PeekOrAdd(key K, value V) (previous V, ok, evicted bool) {
+@@ -143,6 +166,9 @@ func (c *Cache[K, V]) ContainsOrAdd(key K, value V) (ok, evicted bool) {
+ // PeekOrAdd checks if a key is in the cache without updating the
+ // recent-ness or deleting it for being stale, and if not, adds the value.
+ // Returns whether found and whether an eviction occurred.
++//
++//lean:requires c != nil
++//lean:may_panic
+ func (c *Cache[K, V]) PeekOrAdd(key K, value V) (previous V, ok, evicted bool) {
+ 	var k K
+ 	var v V
+@@ -165,6 +191,9 @@ func (c *Cache[K, V]) PeekOrAdd(key K, value V) (previous V, ok, evicted bool) {
  }
  
  // Remove removes the provided key from the cache.
@@ -219,7 +229,7 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) Remove(key K) (present bool) {
  	var k K
  	var v V
-@@ -201,6 +227,9 @@ func (c *Cache[K, V]) Resize(size int) (evicted int) {
+@@ -201,6 +230,9 @@ func (c *Cache[K, V]) Resize(size int) (evicted int) {
  }
  
  // RemoveOldest removes the oldest item from the cache.
@@ -229,7 +239,7 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) RemoveOldest() (key K, value V, ok bool) {
  	var k K
  	var v V
-@@ -218,6 +247,9 @@ func (c *Cache[K, V]) RemoveOldest() (key K, value V, ok bool) {
+@@ -218,6 +250,9 @@ func (c *Cache[K, V]) RemoveOldest() (key K, value V, ok bool) {
  }
  
  // GetOldest returns the oldest entry
@@ -239,7 +249,7 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) GetOldest() (key K, value V, ok bool) {
  	c.lock.RLock()
  	key, value, ok = c.lru.GetOldest()
-@@ -226,6 +258,9 @@ func (c *Cache[K, V]) GetOldest() (key K, value V, ok bool) {
+@@ -226,6 +261,9 @@ func (c *Cache[K, V]) GetOldest() (key K, value V, ok bool) {
  }
  
  // Keys returns a slice of the keys in the cache, from oldest to newest.
@@ -249,7 +259,7 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) Keys() []K {
  	c.lock.RLock()
  	keys := c.lru.Keys()
-@@ -234,6 +269,9 @@ func (c *Cache[K, V]) Keys() []K {
+@@ -234,6 +272,9 @@ func (c *Cache[K, V]) Keys() []K {
  }
  
  // Values returns a slice of the values in the cache, from oldest to newest.
@@ -259,7 +269,7 @@ index a2655f1..ed11308 100644
  func (c *Cache[K, V]) Values() []V {
  	c.lock.RLock()
  	values := c.lru.Values()
-@@ -242,6 +280,9 @@ func (c *Cache[K, V]) Values() []V {
+@@ -242,6 +283,9 @@ func (c *Cache[K, V]) Values() []V {
  }
  
  // Len returns the number of items in the cache.
