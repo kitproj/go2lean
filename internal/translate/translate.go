@@ -1058,6 +1058,7 @@ type translator struct {
 	// computed.
 	marked       *[]*types.TypeName
 	progImports  *[]*types.Package
+	nodeImports  *[]*types.Package // see importsWithNodes
 	methodsNamed map[string][]*types.Func
 	unequalArgs  map[*types.TypeParam]*unequalArg // of unequalArgOf
 	ifaceConvs   map[*types.TypeName][]ifaceConv  // of noCase
