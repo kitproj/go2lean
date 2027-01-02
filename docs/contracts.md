@@ -79,7 +79,7 @@ for i < n {
 }
 ```
 
-The proof shows the fact where the condition is false and at each `break`. In a loop with a `return`, it need not hold at the `return`, as for each other invariant (see "Loops" in [subset.md](subset.md)). `ended()` is an error in a loop that a `goto`, or a `break` or `continue` with the label of an outer loop, leaves or goes to.
+The proof shows the fact where the condition is false and at each `break`. In a loop with a `return`, or with a `goto`, `break` or `continue` that leaves it for another place, it need not hold there, as for each other invariant (see "Loops" in [subset.md](subset.md)). A `break` of an inner loop with the label of this one ends it too, and there `ended()` is true. `ended()` is an error at a label that a `goto` jumps back to.
 
 ## In a range loop
 
