@@ -243,6 +243,8 @@ func I(t T) int { return t.k }
 func J(t *U) int { return t.chainLength_elem() }
 
 // The method has the name of the definition.
+//
+//lean:ensures result == 1
 func (n *Node) chainLength() int { return 1 }
 
 //lean:ensures result == 1
