@@ -1111,6 +1111,9 @@ func (f *funcCtx) heapSpecText(call string, tbinders, binders []string, pre, pos
 	t := f.t
 	var b strings.Builder
 	h, h0 := f.heapName, f.heapOldName
+	if args := t.treeArgs(f, h); len(args) > 0 {
+		pre = conj(append(args, pre))
+	}
 	eff := t.heapEff[t.funcObj(f.fd)]
 	if eff == nil {
 		eff = newHeapEffect()
