@@ -98,9 +98,13 @@ func (f *funcCtx) contracts() (requires, ensures []string) {
 		if r.Name() == "" {
 			f.resultNames = append(f.resultNames, f.declare(nil, name, i))
 		}
-		if scope.Lookup(name) != nil {
+		if o := scope.Lookup(name); o != nil {
 			// A parameter or a named result has this name; contracts cannot name
-			// the result.
+			// the result. One with no position is ours, from the instance before
+			// this one (monoInstances): its type is the one in the signature.
+			if !o.Pos().IsValid() {
+				resObjs[o] = f.resultNames[i]
+			}
 			continue
 		}
 		v := types.NewVar(token.NoPos, t.pkg, name, r.Type())
@@ -286,6 +290,11 @@ func (f *funcCtx) loopContracts(s ast.Node, pos token.Pos, optionalDec bool) (in
 				f.line(f.loopInd, "-- go2lean supplies the measure of this loop. A //lean:decreases line before it replaces the measure.")
 			}
 			t.errs = t.errs[:before]
+		}
+	}
+	if fs, ok := s.(*ast.ForStmt); ok {
+		if m, ok := t.innerMoves[fs]; ok {
+			invs = append(invs, f.innerInvariant(m, pos)...)
 		}
 	}
 	_, label := s.(*ast.LabeledStmt)
@@ -1309,7 +1318,7 @@ func (c *specCtx) call(e *ast.CallExpr) specVal {
 		if !ok {
 			return c.errorf("length needs a pointer to a struct type")
 		}
-		if len(selfPointers(named)) == 0 {
+		if !hasLength(named) {
 			return c.errorf("length needs a struct with a field that points to the same struct, and %s has none", named.Obj().Name())
 		}
 		x := c.expr(e.Args[0])
