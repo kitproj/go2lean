@@ -103,3 +103,80 @@ func Pointers() {
 func through(p *count) {
 	p.get()
 }
+
+type crate struct {
+	m map[int]int
+	n int
+}
+
+func (b crate) send(ch, start chan int) {
+	<-start
+	ch <- b.m[1]
+}
+
+func giveCrate(ch, start chan int) crate {
+	b := crate{m: map[int]int{1: 1}}
+	go b.send(ch, start)
+	return b
+}
+
+// GivenMap panics in Go: the goroutine and b have one map.
+//
+//lean:system
+func GivenMap() {
+	ch, start := make(chan int), make(chan int)
+	b := giveCrate(ch, start)
+	b.m[1] = 7
+	start <- 0
+	n := <-ch
+	if n == 7 {
+		panic("the goroutine saw the write")
+	}
+}
+
+func (l list) send(ch chan int) { ch <- l[0] }
+
+func giveList(ch chan int) list {
+	l := list{1}
+	go l.send(ch)
+	return l
+}
+
+// GivenSlice has a data race in Go.
+//
+//lean:system
+func GivenSlice() {
+	ch := make(chan int)
+	l := giveList(ch)
+	l[0] = 7
+	n := <-ch
+	_ = n
+}
+
+func (b *crate) inc() { b.n++ }
+
+// write has a copy with its own n, and with the map of the caller.
+func (b crate) write() int {
+	b.inc()
+	b.m[1] = 9
+	return b.n
+}
+
+//lean:system
+func SharedElements() {
+	b := crate{m: map[int]int{1: 1}}
+	n := b.write()
+	_ = n
+}
+
+func chain(n int) pair {
+	go chain(n).plus(1)
+	return pair{n, n}
+}
+
+//lean:system
+func Recursion() {
+	p := chain(1)
+	n := pair.plus(p, 1)
+	_ = n
+}

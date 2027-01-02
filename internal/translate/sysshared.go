@@ -227,7 +227,7 @@ func (t *translator) sysAnalyze(order []*ast.FuncDecl) {
 					}
 				}
 			case *ast.GoStmt:
-				for _, a := range n.Call.Args {
+				for _, a := range t.copiedArgs(n.Call) {
 					if obj := root(a); obj != nil && sysHasRef(t.info.TypeOf(a)) {
 						t.sysGiven[obj] = true
 					}

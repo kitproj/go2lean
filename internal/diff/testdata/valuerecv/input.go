@@ -161,6 +161,25 @@ func (l list) total() int {
 	return n
 }
 
+func (l list) first() int { return l[0] }
+
+func (l list) sendFirst(ch chan int) { ch <- l.first() }
+
+// NewListOK: nothing else has the elements of the receivers.
+//
+//lean:system
+func NewListOK() {
+	ch := make(chan int)
+	n := list{4, 5}.first()
+	go list{6}.sendFirst(ch)
+	a := <-ch
+	l := list{7, 8}
+	go l.sendFirst(ch)
+	b := l.total()
+	c := <-ch
+	_, _, _, _ = n, a, b, c
+}
+
 type table map[int]int
 
 func (t table) has(k int) bool {
@@ -228,5 +247,25 @@ func NilFirstPanic() {
 	n := p.getPeriod()
 	p = m[3]
 	n = p.getPeriod()
+	_ = n
+}
+
+// hidden has only a field that the model does not have.
+type hidden struct{ p *action }
+
+func (h hidden) one() int { return 1 }
+
+type holder struct {
+	x hidden
+	n int
+}
+
+// InnerNilPanic: Go goes through the nil pointer for the copy of x.
+//
+//lean:system
+func InnerNilPanic() {
+	m := map[int]*holder{1: {n: 1}}
+	n := m[1].x.one()
+	n += m[2].x.one()
 	_ = n
 }

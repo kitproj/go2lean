@@ -3295,7 +3295,7 @@ Only `make` has a limit of size. go2lean accepts code that needs too much memory
   Go copies the receiver before the call, so the call reads each field, also one that the method does not use, and each read can be a data race.
   A field of a type that the model does not have is permitted if the program does not use it.
   A receiver with a slice or a map in it has the rules of an argument: it is a variable of the caller that is not shared, and the method does not change it.
-  Errors: a struct with a lock or an atomic value in it (Go copies the lock), a method of an embedded field, a pointer to a type that is not a struct, `p.Get` as a value, and `defer p.Get()`.
+  Errors: a struct with a lock or an atomic value in it (Go copies the lock), a method of an embedded field, a pointer to a type that is not a struct, `p.Get` as a value, `T.Get(p)`, and `defer p.Get()`.
 - **The functions of the other packages of the module in a concurrent program** (issue #928): a call, `go lib.F()` and a method of a type of another package, as for the functions of the package.
   The model has the instructions of the function itself, also if it has a contract or is `//lean:trusted`: a contract does not replace its body here.
   A function that reads or writes a package-level variable is an error, and so are a function of another module, and an HTTP server or a handler in a function of another package.

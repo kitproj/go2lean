@@ -38,6 +38,16 @@ func (t *translator) valueRecv(fd *ast.FuncDecl) *types.Var {
 	return recv
 }
 
+// copiedArgs gives the values that Go copies for the call c: a value receiver, and the
+// arguments. A rule about the arguments of a call is about the receiver too.
+func (t *translator) copiedArgs(c *ast.CallExpr) []ast.Expr {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok || t.info.Selections[sel] == nil || t.valueRecv(t.sysTarget(c, t.sysByObj)) == nil {
+		return c.Args
+	}
+	return append([]ast.Expr{sel.X}, c.Args...)
+}
+
 // sysSyncInside gives a field of ty, at any depth, that is a lock, a WaitGroup or an
 // atomic value, or "": a copy of one is another one.
 func (sf *sysFunc) sysSyncInside(ty types.Type) string {
@@ -74,7 +84,11 @@ func (sf *sysFunc) recvRef(x ast.Expr) bool {
 func (sf *sysFunc) recvArgs(c *ast.CallExpr, recv *types.Var) []string {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	s := sf.t.info.Selections[sel]
-	if !ok || s == nil || s.Kind() != types.MethodVal || len(s.Index()) != 1 {
+	if !ok || s == nil || s.Kind() != types.MethodVal {
+		sf.errorf(c.Fun, "a method expression (call the method of a value)")
+		return nil
+	}
+	if len(s.Index()) != 1 {
 		sf.errorf(c.Fun, "a method with a value receiver of an embedded field")
 		return nil
 	}

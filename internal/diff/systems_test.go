@@ -542,8 +542,8 @@ func TestValueReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Systems) != 9 {
-		t.Fatalf("got %d systems, want 9", len(rep.Systems))
+	if len(rep.Systems) != 11 {
+		t.Fatalf("got %d systems, want 11", len(rep.Systems))
 	}
 	for _, r := range rep.Systems {
 		checkSystem(t, r)
