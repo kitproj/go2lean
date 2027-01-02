@@ -568,7 +568,7 @@ var placeSources = []placeSource{
 		call: func(v string) string { return "fill(b, " + v + ")" },
 		mids: map[string]string{"root": "t = u", "index": "t.sl = mk()", "place": "*p = N{x: 5}"}},
 	{name: "overcall", def: "n, b := t.pt, t.sl",
-		aW: ptrW("n"), aR: "n.x + 3*b[1]",
+		aW: func(v string) string { return "n.x = b[1] + " + v }, aR: "n.x + 3*b[1]",
 		rW: func(v string) string { return "setDeep(t, " + v + ")" }, rR: "t.pt.x + 3*t.sl[1]",
 		call: func(v string) string { return "setN(n, " + v + ")\n\tb[1]++" },
 		mids: map[string]string{"root": "newPt(t)", "index": "newSl(t)", "grow": "growSl(t)", "place": "setDeep(t, 6)"}},
