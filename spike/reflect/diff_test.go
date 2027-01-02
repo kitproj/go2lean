@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -457,7 +458,8 @@ func TestDiff(t *testing.T) {
 
 // TestOldValue takes a Value x, then writes v, which is x or a place above x or next to it, and then
 // uses x. In Go, x has an address: after a write of a pointer or a slice above it, it is still the
-// old memory. The model must say then that it does not know, and only then.
+// old memory. The model must say then that it does not know, and only then. For two
+// types, each pair runs again with one more write of v before it takes x.
 func TestOldValue(t *testing.T) {
 	if _, err := exec.LookPath("lake"); err != nil {
 		t.Skip("lake is not installed")
@@ -503,9 +505,17 @@ func TestOldValue(t *testing.T) {
 			}
 			ps = append(ps, q)
 			for _, p := range ps {
-				for _, o1 := range first {
+				for i, o1 := range slices.Concat(first, first[1:]) {
+					twice := i >= len(first)
+					if twice && tr.name != "*int" && tr.name != "[]uint8" {
+						continue
+					}
 					for _, o2 := range second {
-						in = append(in, p+"| "+q+"| "+o1.text+" | "+o2.text)
+						line := p + "| " + q + "| " + o1.text + " | " + o2.text
+						if twice {
+							line += " | twice"
+						}
+						in = append(in, line)
 						r := reflect.ValueOf(tr.make())
 						res, other := "", false
 						func() {
@@ -514,6 +524,10 @@ func TestOldValue(t *testing.T) {
 									res = "panic"
 								}
 							}()
+							if twice {
+								v := walk(r, p)
+								o1.run(v, v)
+							}
 							v, x := walk(r, p), walk(r, q)
 							o1.run(v, v)
 							other = movedFrom(r, x, q)
@@ -523,7 +537,7 @@ func TestOldValue(t *testing.T) {
 						}()
 						want = append(want, res)
 						moved = append(moved, other)
-						where = append(where, fmt.Sprintf("%s: x := %q; %q.%s; x.%s", tr.name, q, p, o1.text, o2.text))
+						where = append(where, fmt.Sprintf("%s: x := %q; %q.%s; x.%s (twice: %v)", tr.name, q, p, o1.text, o2.text, twice))
 					}
 				}
 			}

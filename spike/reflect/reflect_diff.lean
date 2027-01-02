@@ -189,16 +189,21 @@ def permitted (op : Op) (v x : Value) (act : M String) : M String :=
 
 /-- One line: the path of `v`, `|`, the path of `x`, `|`, and one operation, on `v` with `x` as the
 argument of `Set`, or two: the first on `v`, and then the second on `x`, which is older than the first.
+With `| twice`, the first one runs also before `v` and `x` are taken.
 Each line starts from the value of the last `V` line. -/
 def step (t : RTy) (root : RVal) (ws : Toks) : String :=
   match split ws with
   | p :: q :: os =>
-    match os.mapM parseOp with
+    let twice := os.getLast? == some ["twice"]
+    match (if twice then os.dropLast else os).mapM parseOp with
     | some [op] => report (do
         let v ← walk (valueOf t) p
         let x ← walk (valueOf t) q
         permitted op v x (run v x op)) op root
     | some [op, op'] => report (do
+        if twice then
+          let v ← walk (valueOf t) p
+          let _ ← permitted op v v (run v v op)
         let v ← walk (valueOf t) p
         let x ← walk (valueOf t) q
         permitted op v v (permitted op' x v (do
