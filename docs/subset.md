@@ -313,7 +313,8 @@ The errors are:
   The check knows that a called function cuts a slice and appends to it, but not in which order, so a function that appends first is an error too;
 - an append, in a function with a parameter such as `p P`, to a part of `p.a` that the function made shorter (`p.a = p.a[:0]; p.a = append(p.a, 5)`): the caller has the longer slice;
 - a part of a slice that ends before the slice does, as the argument of a function that appends to it (`length(x[:1])`): the append writes `x[1]`. Give it a copy;
-- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface of the program has: the caller does not know which function it calls;
+- a function whose results share memory with each other, as a function value, as a function literal, or as a method that an interface can call: the caller does not know which function it calls.
+  In the model, an interface of the program can call a method of a struct of its package that implements it. It can't call a method with a pointer receiver, as it holds no pointer to a struct, unless the struct embeds the pointer. For an interface of the standard library or one with no name, each method with the name counts;
 - an argument with a slice, a map or a pointer for a `...` parameter, when the function writes the memory behind it (`func Set(a ...*T) { a[0].n = 5 }`): Go puts the arguments in a new slice, but the caller sees the write.
 
 These are not errors: a function that returns such a pair, and a caller that only reads it; a write after the last use of the other name; a name that gets a new value before the write; and names with new memory of their own (`return &T{}, &T{}`, a loop that appends `make([]int, n)`).
@@ -434,7 +435,8 @@ With the summaries, these translate:
 
 - `&x` as an argument of a call that does not write it and does not keep it: `sum(&p)`. The model passes `some x`, and nothing changes `x`;
 - a method with a pointer receiver on a value that is a variable or a place, if the method does not keep the receiver: `c.Next()` with `c Counter`;
-- `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move;
+- `return &x`, where `x` is a local or a place of a pointer parameter, and `x` is not used in a function literal, a `defer` or a `go`: the pointer is a move.
+  The address can also be in a new value that the return makes: `return &Part{parent: b, conf: &b.conf}`, `return []*Conf{&b.conf, &b.confs[0]}` (issue #1566);
 - a return of a place of a parameter: `return l.head`, `return p.items`, `return a[1:]` for a slice parameter `a`;
 - the same through a variable, in a function that writes no slice, map or pointer: `a = a[1:]; return a`, `rest := bytes.TrimSpace(b); return rest`, `b := a; return b`. The elements must hold no slice, map or pointer. If the function writes a slice, it is an error: the caller gets a parameter that a function writes back, and after `a = a[1:]` that would be the part;
 - the result of a call that gives new memory, as a new value: `c := NewCounter(); c.n = 5`.
@@ -453,7 +455,7 @@ The caller of a function whose result is a place of a parameter takes the result
   A method that only the library calls (`Len` for `sort.Sort`) must use a slice or a map of a node by the rules of a translated function.
   A trusted function that copies a node with a slice or a map (`c := *p`) is an error too.
   So is one that converts a pointer to a node, or to a type with the same fields, to a pointer to another marked type, or to a plain type for a use that is not safe (`return (*Z)(p)`);
-- `return &x` of a parameter that is not a pointer, of a variable of the package, or in a function with `defer`; and a return of a place of a parameter as an interface value (`error`, `any`);
+- `return &x` of a variable of the package, of a slice parameter or an element of it (`return &a[0]`), or in a function with `defer`, also in a new value; and a return of a place of a parameter as an interface value (`error`, `any`);
 - a result that is a slice of an array in the memory of a parameter: `return id(s.arr[:])` with `s *S`, where the result of `id` shares its argument. A write of `s.arr[0]` or `*s` changes the result in Go. Return a copy.
 
 The summaries are in `internal/translate/keeps.go`.
@@ -1037,8 +1039,9 @@ Else a use of the value is an error, because the sum type of the interface has n
 (In v0.38 and earlier, a `case Shape` after a `case error` could use the value.)
 The assertion is an error (`x.(interface{ Unwrap() error })`) if the interface has only methods from `Error`, `Unwrap`, `Is`, `As`, `Timeout` and `Temporary`, or if an error type of the program implements it.
 
-An assertion to a type that `GoAny` has no form for (a pointer to a struct that is not an error, a slice, a map, a function, a float) is an error, and so is a value of such a type in an `any`.
+An assertion to a type that `GoAny` has no form for (a pointer to a struct that is not an error, an array, a slice other than one of basic types or of `time.Duration`, a map, a function) is an error, and so is a value of such a type in an `any`.
 A struct can have a slice, an array, a pointer or a float in a field.
+A slice in an `any` is a second name for its memory, so a write through one of the two names is an error, as for a slice in a struct.
 It has no form, with the reason in the error, if a field has a map, a function, a channel, a mutex, an error type of the program, a generic type, an interface other than `error`, or the struct itself.
 An assertion to a type parameter, or to an interface with a type parameter in a method (`x.(interface{ Get() T })`), is an error, because the answer depends on the type argument.
 An `any` can be a field of a struct, and a part of a named type (`type Vals []any`), a slice, a map value or a function type (issue #1618).
@@ -1684,7 +1687,7 @@ A copy of a slice in the model does not see a write to its memory, so these are 
   A read through the value (`v.x`, `get(v)`) is not an error.
   A struct, a slice or a map value has the rules of "Copies that share memory" above.
 
-Write the element through its index instead (`for i := range t.ptrs { t.ptrs[i].x = 1 }`), or write after the loop. The check is in `checkRanges` (`internal/translate/copyshare.go`).
+Write the element through its index instead (`for i := range t.ptrs { t.ptrs[i].x = 1 }`), or write after the loop. A swap in the body gives the memory of the loop another place, so after `t.a, t.b = t.b, t.a` in a loop over `t.a`, a write of an element of `t.b` is an error too, wherever it is in the body (issue #2018). The check is in `checkRanges` (`internal/translate/copyshare.go`).
 
 **Range over a function** (`iter.Seq`, `iter.Seq2`, and `func(yield func(…) bool)` of Go 1.23) has a model only for the iterators of the standard library that loop over a value (issue #45):
 `slices.All(s)`, `slices.Backward(s)`, `slices.Values(s)`, `maps.All(m)`, `maps.Keys(m)`, `maps.Values(m)`, `strings.SplitSeq(s, sep)`, `strings.SplitAfterSeq(s, sep)`, `strings.FieldsSeq(s)` and `strings.FieldsFuncSeq(s, f)`.
@@ -2172,6 +2175,11 @@ The rules are in `internal/translate/pool.go`:
   For assembly, `//go:noescape` promises that.
   It calls no method of an element (`t[i].m()`), which could get `&t[i]`.
   After the `Put` nothing uses `t`, and no function literal and no other `defer` has it.
+- **A `Get` is an acquire** (issue #1924): another goroutine can change shared memory and then `Put` a table, and the goroutine that gets the table sees the change, with no data race.
+  So a `Get` is an error in a function with a parameter that can reach shared memory, and so is a call of a function with one, as for a `Lock` of a package-level mutex (see "Mutexes").
+  The code above is accepted there, since it cannot see what the pool gave: the `if` that makes a new table with `new(T)` or `&T{}` comes just after the `Get`, `clear(t[:])` comes just after the `if`, and nothing else uses `ok`.
+  `t := table[[1024]byte](&tables)` with `clear(t[:])` just after it is accepted too.
+  Go permits a `Get` to take any pool for an empty one, so a program that needs such a `Get` to order a write of another goroutine before a read has a data race in the run where the `Get` gives nothing.
 - **Not modelled.** A pool of slices, structs or other pointers, and a pool in a struct or in a local variable. Put the `Get` in a `//lean:trusted` function.
 
 ## Mutexes
