@@ -553,6 +553,24 @@ func TestValueReceiver(t *testing.T) {
 	}
 }
 
+// TestLifted: the calls of the test are at the right places in a file that go2lean gives
+// a new text (#1963).
+func TestLifted(t *testing.T) {
+	rep, err := Run(filepath.Join("testdata", "lifted"), Options{LeanDir: needLean(t), Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Systems) != 4 {
+		t.Fatalf("got %d systems, want 4", len(rep.Systems))
+	}
+	for _, r := range rep.Systems {
+		checkSystem(t, r)
+		if want := missingOutcome(r); want != "" {
+			t.Errorf("%s: missing %s in %v", r.Name, want, r.Seen)
+		}
+	}
+}
+
 // TestAliasPointer: an alias of a pointer type is the pointer type (#1552).
 func TestAliasPointer(t *testing.T) {
 	rep, err := Run(filepath.Join("testdata", "aliasptr"), Options{LeanDir: needLean(t), Runs: 20})
