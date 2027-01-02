@@ -88,4 +88,15 @@ def Zero : GoM Vec := do
 abbrev Zero.spec : Prop :=
   ⦃ True ⦄ Zero ⦃ fun _ => True ⦄
 
+/-- `func Append(x float64, bits int) []byte` (input.go:57) -/
+def Append (x : Float) (bits : Int64) : GoM (Slice UInt8) := do
+  let mut dst : (Slice UInt8) := (Slice.ofList [42] : (Slice UInt8))
+  dst := (← Std.strconvAppendFloat dst x 102 (-1) bits)
+  return dst
+
+/-- The contract of `Append`. -/
+abbrev Append.spec : Prop :=
+  ∀ (x : Float) (bits : Int64),
+    ⦃ True ⦄ Append x bits ⦃ fun _ => True ⦄
+
 end floatmodels

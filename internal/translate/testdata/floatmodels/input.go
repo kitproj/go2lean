@@ -52,3 +52,10 @@ func Zero() Vec {
 	v.Y = -v.X / 3
 	return v
 }
+
+//lean:ensures true
+func Append(x float64, bits int) []byte {
+	dst := []byte{42}
+	dst = strconv.AppendFloat(dst, x, 'f', -1, bits)
+	return dst
+}

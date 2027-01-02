@@ -38,6 +38,17 @@ def checkFormat (bits : UInt64) (fmt : UInt8) (prec size : Int64) : IO Unit := d
   | .error (.panic msg) => IO.println (if size == 32 || size == 64 then s!"panic {msg}" else "panic")
   | .error _ => throw (IO.userError "unexpected error")
 
+-- AppendFloat checks bit size before any work with the precision.
+example : Std.strconvAppendFloat (Slice.ofList [42]) 1.0 102 Int64.maxValue 64 =
+    Std.extremeAppendFloat (Slice.ofList [42]) 1.0 102 Int64.maxValue 64 := by
+  rfl
+
+def checkAppend (prec size : Int64) : IO Unit := do
+  match Std.strconvAppendFloat (Slice.ofList [42]) 1.25 102 prec size with
+  | .ok b => IO.println s!"prefix {b.data[0]!}"
+  | .error (.panic _) => IO.println "panic"
+  | .error _ => throw (IO.userError "unexpected error")
+
 def main : IO Unit := do
 `)
 	var want []string
@@ -57,6 +68,23 @@ def main : IO Unit := do
 		want = append(want, "return")
 	}
 	maxInt := int(^uint(0) >> 1)
+	checkAppend := func(prec, size int) {
+		fmt.Fprintf(&src, "  checkAppend (%d) (%d)\n", prec, size)
+		defer func() {
+			if recover() != nil {
+				want = append(want, "panic")
+			}
+		}()
+		b := strconv.AppendFloat([]byte{42}, 1.25, 'f', prec, size)
+		want = append(want, fmt.Sprintf("prefix %d", b[0]))
+	}
+	for _, size := range []int{32, 64, 0, 16} {
+		checkAppend(-1, size)
+		checkAppend(2, size)
+		if size == 0 || size == 16 {
+			checkAppend(maxInt-4, size)
+		}
+	}
 	oldGo := version.Compare(runtime.Version(), "go1.26") < 0
 	for _, size := range []int{32, 64, 0, 16} {
 		check(1, 'g', -1, size)
