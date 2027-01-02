@@ -637,34 +637,57 @@ func (v *shareVal) add(o shareVal) {
 // Two equal leaves say more than one: in s.pushAll(v, v), two elements whose index is not known
 // hold v, so they share memory with each other. A third one says no more than that.
 func (v shareVal) unique() shareVal {
-	type key struct {
-		v                         *types.Var
-		a, b, text                string
-		exact, cell, long1, long2 bool
-		param, old                bool
-		group                     int
-	}
-	seen := make(map[key]int, len(v.leaves)+len(v.rels))
-	atMost := func(n int, k key) bool {
-		seen[k]++
-		return seen[k] <= n
-	}
+	leaves, rels := map[leafKey]int{}, map[relKey]bool{}
 	var out shareVal
 	for _, l := range v.leaves {
-		if atMost(2, key{v: l.src.v, a: pathKey(l.dst), b: pathKey(l.src.path), text: l.text, exact: l.exact, cell: l.cell, long1: l.dstLong, long2: l.srcLong, old: l.old, group: l.group}) {
+		k := l.key()
+		if leaves[k]++; leaves[k] <= 2 {
 			out.leaves = append(out.leaves, l)
 		}
 	}
-	clear(seen)
 	for _, r := range v.rels {
-		if atMost(1, key{a: pathKey(r.a.path), b: pathKey(r.b.path), exact: r.exact, cell: r.cell, long1: r.aLong, long2: r.bLong, param: r.param}) {
+		if k := r.key(); !rels[k] {
+			rels[k] = true
 			out.rels = append(out.rels, r)
 		}
 	}
 	return out
 }
 
-// pathKey gives a text for the steps of a path, for a map.
+// The keys below have each field of a place, a leaf, a pair and a move that a check can see:
+// two values with one key say the same. TestShareKeys has a case for each field. The field known
+// of a place is not one of them, as it only says where a table has the place.
+
+type sharePlaceKey struct {
+	v    *types.Var
+	path string
+}
+
+func (p sharePlace) key() sharePlaceKey { return sharePlaceKey{p.v, pathKey(p.path)} }
+
+type leafKey struct {
+	dst                           string
+	src                           sharePlaceKey
+	exact, cell, dstLong, srcLong bool
+	group                         int
+	old                           bool
+	text                          string
+}
+
+func (l shareLeaf) key() leafKey {
+	return leafKey{pathKey(l.dst), l.src.key(), l.exact, l.cell, l.dstLong, l.srcLong, l.group, l.old, l.text}
+}
+
+type relKey struct {
+	a, b                             sharePlaceKey
+	exact, cell, param, aLong, bLong bool
+}
+
+func (p sharePair) key() relKey {
+	return relKey{p.a.key(), p.b.key(), p.exact, p.cell, p.param, p.aLong, p.bLong}
+}
+
+// pathKey gives a text for the steps of a path.
 func pathKey(p []string) string { return strings.Join(p, "\x00") }
 
 // part gives the value at the steps path of v.

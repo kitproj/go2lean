@@ -1978,22 +1978,26 @@ func (fl *pairFlow) calls(n ast.Node, s shareState) shareState {
 	return s
 }
 
+// shareMove says that a call can move the memory at from to the place to.
+type shareMove struct {
+	to, from sharePlace
+	exact    bool
+}
+
+type moveKey struct {
+	to, from sharePlaceKey
+	exact    bool
+}
+
+func (m shareMove) key() moveKey { return moveKey{m.to.key(), m.from.key(), m.exact} }
+
 // moves adds to s the pairs of two parts of one argument after the call c, which
 // writes the argument and can move the parts: func (t *T) pop() { t.xs = t.xs[1:] }
 // (issue #963). The old pairs stay.
 func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
-	type move struct {
-		to, from sharePlace
-		exact    bool
-	}
-	var ms []move
+	var ms []shareMove
 	// Many leaves of an argument are of one place. Each move is here once: after gives the places of
 	// a part as a set.
-	type moveKey struct {
-		to, from         *types.Var
-		toPath, fromPath string
-		exact            bool
-	}
 	have := map[moveKey]bool{}
 	var sum shareState
 	known := false
@@ -2018,8 +2022,8 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 				}
 				for _, to := range args[k].part(r.a.path[1:]...).leaves {
 					for _, from := range args[k].part(r.b.path[1:]...).leaves {
-						m := move{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0}
-						if key := (moveKey{m.to.v, m.from.v, pathKey(m.to.path), pathKey(m.from.path), m.exact}); !have[key] {
+						m := shareMove{to.src, from.src, r.exact && to.exact && from.exact && len(to.dst) == 0 && len(from.dst) == 0}
+						if key := m.key(); !have[key] {
 							have[key] = true
 							ms = append(ms, m)
 						}
@@ -2031,7 +2035,7 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 	if !known {
 		for _, a := range fl.t.inoutArgs(c) {
 			if p, ok := fl.writePlace(a); ok && fl.holds(fl.typeAt(p)) {
-				ms = append(ms, move{p, p, false})
+				ms = append(ms, shareMove{p, p, false})
 			}
 		}
 	}
@@ -2117,13 +2121,9 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 		from = from.unique()
 		// Many leaves of an argument are of one place. Two are enough: they can be two elements
 		// whose index is not known, and each of them gets the value (see unique).
-		type placeKey struct {
-			v    *types.Var
-			path string
-		}
-		have := map[placeKey]int{}
+		have := map[sharePlaceKey]int{}
 		for _, l := range to.leaves {
-			key := placeKey{l.src.v, pathKey(l.src.path)}
+			key := l.src.key()
 			if have[key]++; have[key] > 2 {
 				continue
 			}

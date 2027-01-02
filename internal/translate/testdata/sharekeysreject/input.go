@@ -19,6 +19,21 @@ func Third() int {
 	return v[0]
 }
 
+func (s *S[T]) PushAll(vs ...T) {
+	for _, v := range vs {
+		s.xs = append(s.xs, v)
+	}
+}
+
+// Vars: the parts of an argument differ only in the variable that they come from.
+func Vars() int {
+	u, v, w := []int{1}, []int{2}, []int{3}
+	s := &S[[]int]{}
+	s.PushAll(u, v, w)
+	s.xs[2][0] = 7
+	return w[0]
+}
+
 type Q struct{ a, b, c, d []int }
 
 func (q *Q) from(b bool) {
