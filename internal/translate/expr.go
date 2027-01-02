@@ -50,6 +50,9 @@ func (f *funcCtx) valueAs(e ast.Expr, to types.Type) string {
 		return f.nilOf(to, e)
 	}
 	from := f.t.info.Types[e].Type
+	if isHTTPHandler(to) && !isHTTPHandler(from) {
+		return f.t.unsupported(e, "a value of type "+types.TypeString(from, f.t.qualifier)+" as an http.Handler (the model knows only whether a handler is nil)")
+	}
 	if isError(to) && !isNil(f.t.info, e) && !isError(from) {
 		return f.toError(e, from)
 	}
@@ -98,6 +101,9 @@ func (f *funcCtx) nilOf(ty types.Type, e ast.Expr) string {
 	case *types.Interface:
 		if isError(ty) {
 			return "(none : Option Go2Lean.Err)"
+		}
+		if isHTTPHandler(ty) {
+			return "(none : " + httpHandlerType + ")"
 		}
 		if isAny(ty) {
 			t.usesAny = true
@@ -568,12 +574,15 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			return val{s: "(" + atom(f.value(e.X)) + op + atom(f.value(e.Y)) + ")", prop: true}
 		}
 		_, isFuncX := xt.Underlying().(*types.Signature)
-		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) || isFuncX {
+		if _, isPtr := xt.Underlying().(*types.Pointer); isPtr || isNil(t.info, e.X) || isError(xt) || isFuncX || isHTTPHandler(xt) {
 			// Only a comparison with nil: the model has no pointer identity.
 			other := e.X
 			if isNil(t.info, e.X) {
 				other = e.Y
 			} else if !isNil(t.info, e.Y) {
+				if isHTTPHandler(xt) {
+					return val{s: t.unsupported(e, "comparison of two values of http.Handler (the model knows only whether a handler is nil)")}
+				}
 				return val{s: t.unsupportedShared(e, "comparison of two pointers (the model has no pointer identity)", RuleHeap)}
 			}
 			fn := ".isNone"
@@ -614,6 +623,9 @@ func (f *funcCtx) binary(e *ast.BinaryExpr) val {
 			}
 			if holdsAny(xt) {
 				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+", which has an any in it (Go compares the dynamic types and then the values, by their addresses for a pointer or an error, and the model has no addresses)")}
+			}
+			if containsHTTPHandler(xt) {
+				return val{s: t.unsupported(e, "comparison of "+types.TypeString(xt, t.qualifier)+", which has an http.Handler in it (the model knows only whether a handler is nil)")}
 			}
 			if containsError(xt, map[types.Type]bool{}) {
 				return val{s: t.unsupportedIn(e, "comparison of structs with an error field (each errors.New makes a new error)", issueErrors)}

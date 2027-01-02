@@ -568,7 +568,7 @@ Supported:
 
 - `net/netip` address and prefix values (`ParseAddr`, `MustParsePrefix`, `Addr.IsValid`, `Unmap`, `WithZone`, `String`, and `Prefix.Contains`)
 
-- `html.EscapeString`, `http.CanonicalHeaderKey`
+- `html.EscapeString`, `http.CanonicalHeaderKey`, and an `http.Handler` that code keeps and never calls
 
 - `strings` and `bytes` rune searches (`IndexRune`, `IndexAny`, `LastIndexAny`)
 
