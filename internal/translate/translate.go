@@ -734,6 +734,7 @@ func (o *Options) goVersion() string {
 }
 
 type translator struct {
+	innerMoves map[*ast.ForStmt]innerMove // the inner loops that move the index of an outer one (scanmeasure.go)
 	// errConds are the error types with a //lean:requires on Error or Unwrap,
 	// errCondWhy why one cannot have it, and errPre the preconditions of the
 	// methods (errcond.go).
