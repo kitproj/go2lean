@@ -1987,7 +1987,8 @@ func (fl *pairFlow) moves(c *ast.CallExpr, s shareState) {
 		exact    bool
 	}
 	var ms []move
-	// Many leaves of an argument are of one place, and each move is here once.
+	// Many leaves of an argument are of one place. Each move is here once: after gives the places of
+	// a part as a set.
 	type moveKey struct {
 		to, from         *types.Var
 		toPath, fromPath string
@@ -2114,18 +2115,18 @@ func (fl *pairFlow) stores(c *ast.CallExpr, s shareState) shareState {
 			l.dstLong, l.srcLong = l.dstLong || r.aLong, l.srcLong || r.bLong
 		}
 		from = from.unique()
-		// Many leaves of an argument are of one place: the function stores the value there once.
+		// Many leaves of an argument are of one place. Two are enough: they can be two elements
+		// whose index is not known, and each of them gets the value (see unique).
 		type placeKey struct {
 			v    *types.Var
 			path string
 		}
-		have := map[placeKey]bool{}
+		have := map[placeKey]int{}
 		for _, l := range to.leaves {
 			key := placeKey{l.src.v, pathKey(l.src.path)}
-			if have[key] {
+			if have[key]++; have[key] > 2 {
 				continue
 			}
-			have[key] = true
 			// A place in an interface has no type here, and it can hold memory (#1708).
 			if ty := fl.typeAt(l.src); ty != nil && !fl.holds(ty) {
 				continue // Push of a Stack[int]

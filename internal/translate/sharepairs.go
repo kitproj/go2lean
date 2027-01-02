@@ -630,8 +630,12 @@ func (v *shareVal) add(o shareVal) {
 	v.rels = append(v.rels, o.rels...)
 }
 
-// unique gives v with each leaf and each relation once. Many parts of a summary give the same
-// ones, and the next call of a chain a.F().G().H() would multiply their number again.
+// unique gives v with each relation once, and with each leaf at most two times. Many parts of a
+// summary give the same ones, and the next call of a chain a.F().G().H() would multiply their
+// number again.
+//
+// Two equal leaves say more than one: in s.pushAll(v, v), two elements whose index is not known
+// hold v, so they share memory with each other. A third one adds nothing.
 func (v shareVal) unique() shareVal {
 	type key struct {
 		v                         *types.Var
@@ -640,21 +644,20 @@ func (v shareVal) unique() shareVal {
 		param, old                bool
 		group                     int
 	}
-	seen := make(map[key]bool, len(v.leaves)+len(v.rels))
-	isNew := func(k key) bool {
-		n := !seen[k]
-		seen[k] = true
-		return n
+	seen := make(map[key]int, len(v.leaves)+len(v.rels))
+	atMost := func(n int, k key) bool {
+		seen[k]++
+		return seen[k] <= n
 	}
 	var out shareVal
 	for _, l := range v.leaves {
-		if isNew(key{v: l.src.v, a: pathKey(l.dst), b: pathKey(l.src.path), text: l.text, exact: l.exact, cell: l.cell, long1: l.dstLong, long2: l.srcLong, old: l.old, group: l.group}) {
+		if atMost(2, key{v: l.src.v, a: pathKey(l.dst), b: pathKey(l.src.path), text: l.text, exact: l.exact, cell: l.cell, long1: l.dstLong, long2: l.srcLong, old: l.old, group: l.group}) {
 			out.leaves = append(out.leaves, l)
 		}
 	}
 	clear(seen)
 	for _, r := range v.rels {
-		if isNew(key{a: pathKey(r.a.path), b: pathKey(r.b.path), exact: r.exact, cell: r.cell, long1: r.aLong, long2: r.bLong, param: r.param}) {
+		if atMost(1, key{a: pathKey(r.a.path), b: pathKey(r.b.path), exact: r.exact, cell: r.cell, long1: r.aLong, long2: r.bLong, param: r.param}) {
 			out.rels = append(out.rels, r)
 		}
 	}
