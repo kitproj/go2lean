@@ -962,8 +962,8 @@ func (r *readUses) confine() {
 	// variables that n does not declare count.
 	within := func(n ast.Node, where string, outside bool) {
 		ast.Inspect(n, func(m ast.Node) bool {
-			if sel, ok := m.(*ast.SelectorExpr); ok && !holds(sel) && t.isFieldPath(sel) {
-				return false // w.state has no such field: nothing here uses the rest of w
+			if sel, ok := m.(*ast.SelectorExpr); ok && !holds(sel) && !t.readSelector(sel) && t.isFieldPath(sel) {
+				return false // w.state is no such field and holds none: nothing here has the memory
 			}
 			if id, ok := m.(*ast.Ident); ok {
 				if v, ok := t.info.Uses[id].(*types.Var); ok && !v.IsField() && t.hasReadField(v.Type()) && !(outside && in(n, posNode(v.Pos()))) {
