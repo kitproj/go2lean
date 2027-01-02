@@ -277,7 +277,7 @@ Still to do:
 
   - another package gives a float or an interface to a generic function whose type parameter is `comparable` or `cmp.Ordered` ([an assumption](docs/trust.md))
 
-  - a `//lean:trusted` function that waits in the standard library, or through a hook, an atomic or a lock of another module, while another goroutine changes memory that its caller reads ([an assumption](docs/trust.md))
+  - a `//lean:trusted` function that waits in the standard library, or through the data of another module, while another goroutine changes memory that its caller reads ([an assumption](docs/trust.md))
 
   - a `//lean:trusted` function that gives the library a pointer to a struct with a `//lean:heap` node in it ([#1895](https://github.com/kitproj/go2lean/issues/1895))
 

@@ -1786,7 +1786,7 @@ func Collatz(n int) int {
   Use it for a function that waits for something outside the program, such as a reply from the network.
   Where another goroutine can change memory that a caller reads while the function waits (on a channel, or with a mutex that it lets go of), the call is an error in the forms that go2lean sees: see "A lock or a wait" below.
   A call of the library is trusted not to wait for a goroutine of the same program that changes this memory ([the assumption](trust.md)).
-  In a function of another module, go2lean sees a wait on a channel, a `sync.WaitGroup`, a `sync.Cond` or a context, and takes the locks of that module's own data to hand no memory over ([the assumption](trust.md)).
+  The concurrency of a trusted body with the data of another module is not checked ([the assumption](trust.md)): go2lean finds the plain forms of a wait there, see "A wait in another module" below, and no more.
 - **With `//lean:may_panic`** the contract permits both.
 - **`check`** prints each function that has the directive. `contracts.lock` has the line, and a new one fails `check`.
 - **`run-diff`** and **`refute`** use 10000 turns. A call that needs more does not run in Go: it is a result that the model does not know, and no counterexample.
@@ -2749,7 +2749,8 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
   The code that the program registers in `log`, `log/slog` and `flag` counts too, such as the `Write` of a writer that `log.SetOutput` got: a function that can run it is an error if it has such a parameter and the code acquires or waits (issue #1640).
   A mutex that is a field of the writer counts as one that guards only the writer.
 
-- **A wait in another module** (issue #1183): go2lean reads the functions of other modules that a trusted function calls, and the functions that these call.
+- **A wait in another module** (issue #1183): that a trusted body hands no memory of the program over through the data of another module is an assumption, whatever form that has ([trust.md](trust.md)).
+  go2lean finds the plain forms, as a help: it reads the functions of other modules that a trusted function calls, and the functions that these call.
   There it counts a use of a channel, a `Wait` of a `sync.WaitGroup` or a `sync.Cond`, a context, and a package-level variable that holds one of these, if the code did not make it itself.
   A mutex or an atomic that the program gives to such a function counts too, and so does a function that returns with a lock of its own, such as the `Lock` method of a mutex type of that module.
   A package-level variable that can hold a function counts if a function value of its package can wait, such as a literal in the first value of the variable, in `init` or in a table.
@@ -2768,7 +2769,7 @@ Else write after the loop, or use `for i := range p.s { x := p.s[i] … }`, whic
 - two results of one call that share memory (`return x, x`, issue #913);
 - a library function that go2lean does not know, or a slice expression with a bound greater than the length: it must not write after the end of a slice parameter (`bytes.NewBuffer(s)` and then a write to the buffer);
 - a wait in a function of the library for a goroutine of the program that changes the shared memory of the caller: the model takes it that there is none (issue #1183, an assumption in [trust.md](trust.md)). Such a wait can be an HTTP request to a server in the same program, a file or a socket that the program writes itself, a read of an `io.Reader` that is an `io.PipeReader`, or a value of the library that holds a value of the program with a lock, such as a `log.Logger` with a writer of the program;
-- in a function of another module (issue #1183): an atomic, a `sync.Once` or a lock in that module's data that hands memory of the program from one goroutine to another, and a wait in a hook that the program registered there, or in a value of the library that an interface in a variable of that module holds (`net.Pipe`, an `io.PipeReader`). The model takes it that there is none (an assumption in [trust.md](trust.md));
+- any concurrency of the body with the data of another module that go2lean does not find (issue #1183): the model takes it that none changes memory of the caller (an assumption in [trust.md](trust.md)). Examples are an atomic, a lock that is let go of, a hook that the program registered there, and a pipe behind an interface;
 - a wait on the `C` of a `time.Timer` or a `time.Ticker` that the program made with a channel of its own (`&time.Timer{C: c}`), or in a method of an `error` that another package of the program made (issue #1183);
 - the values: two calls of a trusted function with the same arguments and the same state give the same result in the model, if go2lean sees no input in the body.
   **An input** (issue #897) puts the function in `GoIO`, as `time.Now()` does, and then a proof cannot say that two calls are equal: a call of a function of the library that is not in the list of those that give the same result for the same arguments (`sameStd` in `internal/translate/trustedinput.go`: `math/rand`, `os/exec`, `net/http`, `runtime` are not in it), a read of an `io.Reader`, a call into another module, an address printed or taken as a number (`fmt.Sprintf("%p", p)`, `uintptr`), `select`, `go`, and a `range` over a map whose result can depend on the order.

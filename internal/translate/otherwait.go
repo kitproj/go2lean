@@ -15,8 +15,9 @@ import (
 // another by its purpose counts. That is a channel, a Wait, a context, and a mutex or an atomic that
 // the caller itself gives. A mutex, a sync.Once or an atomic in the data of the other module does not
 // count: many modules have a cache or a logger with one, and a rule that counts them refused 12 of 22
-// usual wrappers. That these locks hand no memory of the program over is in the trust base
-// (docs/trust.md).
+// usual wrappers. That no concurrency with the data of another module hands
+// memory of the program over is in the trust base (docs/trust.md), and this is a help: it finds the
+// plain forms.
 
 // otherCalls gives the functions of other modules that the node n names. If that is a method of an
 // interface of the program or of another module, these are the methods of the types of other modules
